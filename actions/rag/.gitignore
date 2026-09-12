@@ -1,0 +1,6 @@
+# Build output
+/govbot-rag
+
+# Derived index artifacts: rebuilt from the corpus, never committed.
+/index/
+*.bleve
