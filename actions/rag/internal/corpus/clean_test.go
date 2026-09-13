@@ -121,6 +121,60 @@ func TestClean_BareFooterDigitOnAnUnnumberedDocument(t *testing.T) {
 	}
 }
 
+// TestClean_TemplateFurniture_VaryingPageFooter reproduces the exact real
+// text found leaking into a search result from Illinois's HB2: a footer
+// whose page number varies each occurrence ("HB0002- 2 -...", "HB0002- 4
+// -..."), so exact-text matching never sees three identical lines to
+// recognize as furniture. Found by testing the built search index against
+// real queries, not by inspecting Clean()'s output directly.
+func TestClean_TemplateFurniture_VaryingPageFooter(t *testing.T) {
+	body := strings.Join([]string{
+		"Section 3-5 of this Act.",
+		"HB0002- 2 -LRB104 03384 SPS 13406 b",
+		"Before any such change may take effect,",
+		"the county board shall hold a hearing on the matter.",
+		"HB0002- 4 -LRB104 03384 SPS 13406 b",
+		"After the hearing concludes, the board shall issue findings.",
+		"HB0002- 6 -LRB104 03384 SPS 13406 b",
+	}, "\n")
+
+	cleaned, report := Clean(body)
+
+	if strings.Contains(cleaned, "LRB104") {
+		t.Errorf("varying-page-number footer leaked into cleaned text: %q", cleaned)
+	}
+	if len(report.FurnitureLines) == 0 {
+		t.Error("expected at least one line identified as template-matched furniture")
+	}
+	if !strings.Contains(cleaned, "Section 3-5 of this Act.") {
+		t.Error("real content must survive")
+	}
+}
+
+// TestClean_TemplateFurniture_DoesNotSwallowNumberedClauses is the false
+// positive risk digitDensity exists to guard against: three genuinely
+// different, low-digit-density sentences that happen to share a numbered
+// pattern must NOT be treated as repeated furniture.
+func TestClean_TemplateFurniture_DoesNotSwallowNumberedClauses(t *testing.T) {
+	body := strings.Join([]string{
+		"Section 1 of this Act shall take effect immediately upon passage into law today.",
+		"",
+		"Section 2 of this Act shall take effect immediately upon passage into law today.",
+		"",
+		"Section 3 of this Act shall take effect immediately upon passage into law today.",
+	}, "\n")
+
+	cleaned, report := Clean(body)
+	if len(report.FurnitureLines) != 0 {
+		t.Errorf("legitimate repeated numbered-clause phrasing must not be treated as furniture, got %v", report.FurnitureLines)
+	}
+	for _, want := range []string{"Section 1 of this Act", "Section 2 of this Act", "Section 3 of this Act"} {
+		if !strings.Contains(cleaned, want) {
+			t.Errorf("expected %q to survive cleaning, got: %s", want, cleaned)
+		}
+	}
+}
+
 func TestClean_NonNumberedTextIsPreservedAsIs(t *testing.T) {
 	// Illinois/Congress-shaped input: already flowing, nothing repeats.
 	// Clean should not alter it beyond normalizing paragraph joins.

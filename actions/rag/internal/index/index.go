@@ -1,0 +1,120 @@
+// Package index is a hand-written inverted index for BM25 search over
+// govbot's chunked bill text — no third-party search engine. At the
+// corpus's current size (~500K chunks), a term->postings map fits
+// comfortably in memory; see the design notes in the project plan for why
+// this was chosen over a library like Bleve for the lexical half
+// specifically (Bleve's own Search() computes its own relevance score
+// internally, which would make hand-written BM25 not actually true).
+package index
+
+import (
+	"encoding/gob"
+	"fmt"
+	"os"
+)
+
+// Doc is one indexed chunk: everything needed to both score it (WordCount,
+// for BM25's length normalization) and cite it once it's been retrieved.
+type Doc struct {
+	ID           int
+	BillID       string
+	Jurisdiction string
+	Session      string
+	Title        string
+	Section      string
+	Repository   string // e.g. "wy-legislation"
+	Commit       string
+	Path         string // absolute path to the *_extracted.txt this chunk's text came from
+	Body         string // the chunk's own text, for snippets and citation verification
+	WordCount    int
+}
+
+// Posting is one (document, term-frequency) pair in a term's postings
+// list — how many times that term appears in that specific document.
+type Posting struct {
+	DocID int
+	Freq  int
+}
+
+// Index holds the postings lists and the corpus-wide statistics BM25
+// needs (N, AvgDocLen). It holds data only — no ranking logic; that's
+// internal/search/bm25.go, which reads an Index but never mutates one.
+type Index struct {
+	Postings  map[string][]Posting
+	Docs      []Doc
+	N         int
+	AvgDocLen float64
+}
+
+// New returns an empty Index ready for AddDoc calls.
+func New() *Index {
+	return &Index{Postings: make(map[string][]Posting)}
+}
+
+// AddDoc records doc's postings from its pre-tokenized terms and appends
+// it to the index. It assigns doc.ID itself — overwriting whatever the
+// caller set — so ID always matches the document's position in Docs,
+// which the postings lists depend on.
+//
+// terms is passed in rather than tokenized here so callers can reuse one
+// tokenizer (internal/search.Tokenize) for both indexing and querying —
+// see that function's doc comment for why the two must never drift apart.
+func (idx *Index) AddDoc(doc Doc, terms []string) {
+	doc.ID = len(idx.Docs)
+
+	freq := make(map[string]int, len(terms))
+	for _, term := range terms {
+		freq[term]++
+	}
+	for term, f := range freq {
+		idx.Postings[term] = append(idx.Postings[term], Posting{DocID: doc.ID, Freq: f})
+	}
+	idx.Docs = append(idx.Docs, doc)
+}
+
+// Finalize computes corpus-wide statistics from the documents added so
+// far. Must be called once, after every AddDoc and before any scoring —
+// BM25's length normalization needs AvgDocLen for the whole corpus, not a
+// running partial average that would shift as more documents arrive.
+func (idx *Index) Finalize() {
+	idx.N = len(idx.Docs)
+	if idx.N == 0 {
+		idx.AvgDocLen = 0
+		return
+	}
+	total := 0
+	for _, d := range idx.Docs {
+		total += d.WordCount
+	}
+	idx.AvgDocLen = float64(total) / float64(idx.N)
+}
+
+// Save persists the index with encoding/gob — no schema to design, and
+// this file is always rebuilt from source text rather than hand-edited, so
+// a Go-version-coupled binary format is an acceptable tradeoff.
+func (idx *Index) Save(path string) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return fmt.Errorf("creating %s: %w", path, err)
+	}
+	defer f.Close()
+	if err := gob.NewEncoder(f).Encode(idx); err != nil {
+		return fmt.Errorf("encoding index: %w", err)
+	}
+	return nil
+}
+
+// Load reads an index previously written by Save.
+func Load(path string) (*Index, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("opening %s: %w", path, err)
+	}
+	defer f.Close()
+
+	var idx Index
+	if err := gob.NewDecoder(f).Decode(&idx); err != nil {
+		return nil, fmt.Errorf("decoding %s: %w", path, err)
+	}
+	return &idx, nil
+}

@@ -59,7 +59,45 @@ const (
 	numberedLineThreshold  = 0.6 // fraction of non-blank lines that must match to call a doc "numbered"
 	furnitureMinOccurrence = 3
 	furnitureMaxLineLength = 100 // runes; a repeated 100+ char line is content, not furniture
+
+	// templateFurnitureMinDigitDensity gates template-based furniture
+	// matching (see digitDensity) to lines dense enough with digits to be
+	// plausibly a footer or internal drafting code, not ordinary prose
+	// with one embedded number. Verified on real text: Illinois's HB2 has
+	// a footer "HB0002- 2 -LRB104 03384 SPS 13406 b" at density 0.62,
+	// while an ordinary numbered-clause sentence like "Section 1 of this
+	// Act" sits at 0.06 — a wide, safe margin between the two.
+	templateFurnitureMinDigitDensity = 0.3
 )
+
+// digitRunRe matches a maximal run of digits, for normalizeDigits.
+var digitRunRe = regexp.MustCompile(`\d+`)
+
+// normalizeDigits replaces every run of digits in s with a single '#', so
+// two lines that differ only in an embedded number (a page counter, say)
+// compare equal.
+func normalizeDigits(s string) string {
+	return digitRunRe.ReplaceAllString(s, "#")
+}
+
+// digitDensity reports what fraction of s's non-space characters are
+// digits.
+func digitDensity(s string) float64 {
+	var digits, total int
+	for _, r := range s {
+		if r == ' ' || r == '\t' {
+			continue
+		}
+		total++
+		if r >= '0' && r <= '9' {
+			digits++
+		}
+	}
+	if total == 0 {
+		return 0
+	}
+	return float64(digits) / float64(total)
+}
 
 // blankKind distinguishes two things that both look like an empty line
 // after line-number stripping, but mean opposite things for paragraph
@@ -215,13 +253,36 @@ func detectNumbered(lines []string) bool {
 // through it wrongly welds two different headings into one paragraph. So
 // only a literalBlank is ever absorbed; a numberBlank always ends the
 // current paragraph, whether or not furniture was just removed.
+//
+// Exact-text repetition alone misses a real case, found by running the
+// real search index built on top of this and seeing Illinois's HB2 leak
+// "HB0002- 2 -LRB104 03384 SPS 13406 b" into a chunk body: the same class
+// of per-page footer as Wyoming's, but with the page number embedded in
+// the middle of otherwise-fixed text rather than standing alone, so no two
+// occurrences are byte-identical and exact matching never sees the
+// repetition. isFurnitureLine additionally checks whether a line's
+// *template* — its text with every digit run replaced by '#' — repeats,
+// gated by digitDensity so this doesn't also swallow a legitimately
+// repeated numbered-clause phrasing like "Section 1 of this Act", "Section
+// 2 of this Act", ... (low digit density; a footer/code is digit-dense).
 func removeFurnitureAndJoin(tagged []taggedLine, removed map[string]int) string {
 	counts := map[string]int{}
+	templateCounts := map[string]int{}
 	for _, tl := range tagged {
 		if tl.blank != notBlank || len([]rune(tl.text)) > furnitureMaxLineLength {
 			continue
 		}
 		counts[tl.text]++
+		if digitDensity(tl.text) >= templateFurnitureMinDigitDensity {
+			templateCounts[normalizeDigits(tl.text)]++
+		}
+	}
+	isFurniture := func(text string) bool {
+		if counts[text] >= furnitureMinOccurrence {
+			return true
+		}
+		return digitDensity(text) >= templateFurnitureMinDigitDensity &&
+			templateCounts[normalizeDigits(text)] >= furnitureMinOccurrence
 	}
 
 	var paragraphs []string
@@ -236,7 +297,7 @@ func removeFurnitureAndJoin(tagged []taggedLine, removed map[string]int) string 
 	justRemovedFurniture := false
 	for _, tl := range tagged {
 		switch {
-		case tl.blank == notBlank && counts[tl.text] >= furnitureMinOccurrence:
+		case tl.blank == notBlank && isFurniture(tl.text):
 			removed[tl.text]++
 			justRemovedFurniture = true
 		case tl.blank == literalBlank:

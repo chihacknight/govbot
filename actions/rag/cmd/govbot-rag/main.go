@@ -9,13 +9,18 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/chihacknight/govbot/actions/rag/internal/chunk"
 	"github.com/chihacknight/govbot/actions/rag/internal/corpus"
+	"github.com/chihacknight/govbot/actions/rag/internal/index"
+	"github.com/chihacknight/govbot/actions/rag/internal/search"
 )
 
 func main() {
@@ -27,6 +32,8 @@ func main() {
 	switch os.Args[1] {
 	case "index":
 		runIndex(os.Args[2:])
+	case "search":
+		runSearch(os.Args[2:])
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -40,19 +47,29 @@ func usage() {
 	fmt.Fprintln(os.Stderr, `govbot-rag - hybrid search over cloned legislative text
 
 Usage:
-  govbot-rag index --govbot-dir <dir> [--jurisdiction <locale>]... [--dry-run] [--show-versions]
+  govbot-rag index --govbot-dir <dir> --out <path> [--jurisdiction <locale>]...
+  govbot-rag index --govbot-dir <dir> --dry-run [--show-versions] [--show-chunks]
+  govbot-rag search --index <path> "<query>" [--limit N]
 
+  index:
     --govbot-dir      directory passed to 'govbot clone --govbot-dir' (contains repos/)
     --jurisdiction    restrict to these locale codes, e.g. --jurisdiction il --jurisdiction usa
                       (repeatable; default: every cloned repo)
-    --dry-run         discover and classify bills; print stats; write nothing
+    --out             build a real, searchable index and write it here
+    --dry-run         discover and classify bills; print stats; write nothing (mutually
+                      exclusive with --out)
     --show-versions   with --dry-run, also list every bill's versions and which was chosen
-    --show-chunks     with --dry-run, also clean + chunk every bill and print chunk stats`)
+    --show-chunks     with --dry-run, also clean + chunk every bill and print chunk stats
+
+  search:
+    --index           path to an index built with 'govbot-rag index --out'
+    --limit           rows to return (default 20)`)
 }
 
 func runIndex(args []string) {
 	fs := flag.NewFlagSet("index", flag.ExitOnError)
 	govbotDir := fs.String("govbot-dir", "", "directory containing repos/ (required)")
+	out := fs.String("out", "", "build a real index and write it here")
 	dryRun := fs.Bool("dry-run", false, "discover and classify only; write no index")
 	showVersions := fs.Bool("show-versions", false, "print every bill's versions")
 	showChunks := fs.Bool("show-chunks", false, "clean + chunk every bill and print chunk stats")
@@ -65,9 +82,18 @@ func runIndex(args []string) {
 		fmt.Fprintln(os.Stderr, "error: --govbot-dir is required")
 		os.Exit(2)
 	}
-	if !*dryRun {
-		fmt.Fprintln(os.Stderr, "error: only --dry-run is implemented so far (Phase 1)")
+	if *dryRun && *out != "" {
+		fmt.Fprintln(os.Stderr, "error: --dry-run and --out are mutually exclusive")
 		os.Exit(2)
+	}
+	if !*dryRun && *out == "" {
+		fmt.Fprintln(os.Stderr, "error: pass --out to build a real index, or --dry-run to only report stats")
+		os.Exit(2)
+	}
+
+	if !*dryRun {
+		runBuild(*govbotDir, jurisdictions, *out)
+		return
 	}
 
 	bills, stats, err := corpus.Walk(corpus.WalkOptions{
@@ -114,6 +140,66 @@ func runIndex(args []string) {
 				fmt.Printf("  %s %-9s %q\n", marker, kind, v.Note)
 			}
 		}
+	}
+}
+
+// runBuild walks, cleans, chunks, and indexes the corpus, then persists a
+// real, searchable index to disk — the non-dry-run path of `index`.
+func runBuild(govbotDir string, jurisdictions []string, out string) {
+	start := time.Now()
+	idx, stats, err := index.Build(index.BuildOptions{
+		GovbotDir:     govbotDir,
+		Jurisdictions: jurisdictions,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	elapsed := time.Since(start)
+
+	if err := idx.Save(out); err != nil {
+		fmt.Fprintf(os.Stderr, "error saving index: %v\n", err)
+		os.Exit(1)
+	}
+
+	fmt.Printf("Bills indexed:  %d\n", stats.BillsIndexed)
+	fmt.Printf("Bills skipped:  %d\n", stats.BillsSkipped)
+	fmt.Printf("Chunks indexed: %d\n", stats.ChunksIndexed)
+	fmt.Printf("Distinct terms: %d\n", len(idx.Postings))
+	fmt.Printf("Avg doc length: %.1f words\n", idx.AvgDocLen)
+	fmt.Printf("Build time:     %s\n", elapsed.Round(time.Millisecond))
+	fmt.Printf("Index written:  %s\n", out)
+}
+
+func runSearch(args []string) {
+	fs := flag.NewFlagSet("search", flag.ExitOnError)
+	indexPath := fs.String("index", "", "path to an index built with 'govbot-rag index --out' (required)")
+	limit := fs.Int("limit", 20, "rows to return")
+	fs.Parse(args)
+
+	if *indexPath == "" {
+		fmt.Fprintln(os.Stderr, "error: --index is required")
+		os.Exit(2)
+	}
+	queryText := strings.Join(fs.Args(), " ")
+	if queryText == "" {
+		fmt.Fprintln(os.Stderr, "error: pass a query, e.g. govbot-rag search --index ./index \"rent control\"")
+		os.Exit(2)
+	}
+
+	idx, err := index.Load(*indexPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error loading index: %v\n", err)
+		os.Exit(1)
+	}
+
+	resp := search.Query(idx, queryText, *limit)
+
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(resp); err != nil {
+		fmt.Fprintf(os.Stderr, "error encoding response: %v\n", err)
+		os.Exit(1)
 	}
 }
 
