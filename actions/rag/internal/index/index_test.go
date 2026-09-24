@@ -79,3 +79,55 @@ func TestSaveLoad_RoundTrip(t *testing.T) {
 		t.Fatalf("loaded postings for %q = %+v", "permitting", loaded.Postings["permitting"])
 	}
 }
+
+func TestFingerprint_ChangesWithTheDocumentsNotWithWhereTheyCameFrom(t *testing.T) {
+	mk := func(mod func(*Doc)) string {
+		idx := New()
+		d := Doc{Kind: KindPassage, BillID: "HB1", Jurisdiction: "il", Session: "104th", Section: "Section 1", Title: "T", Body: "alpha beta", Path: "/a", Commit: "c1", Repository: "r"}
+		mod(&d)
+		idx.AddDoc(d, []string{"alpha"})
+		idx.AddDoc(Doc{Kind: KindPassage, BillID: "HB2", Body: "gamma"}, []string{"gamma"})
+		return idx.Fingerprint()
+	}
+	base := mk(func(*Doc) {})
+	if again := mk(func(*Doc) {}); again != base {
+		t.Error("the same documents must give the same fingerprint")
+	}
+	for name, mod := range map[string]func(*Doc){
+		"text":    func(d *Doc) { d.Body = "alpha beta!" },
+		"section": func(d *Doc) { d.Section = "Section 2" },
+		"title":   func(d *Doc) { d.Title = "U" },
+		"bill":    func(d *Doc) { d.BillID = "HB9" },
+		"kind":    func(d *Doc) { d.Kind = KindIdentity },
+	} {
+		if mk(mod) == base {
+			t.Errorf("changing the %s must change the fingerprint", name)
+		}
+	}
+	for name, mod := range map[string]func(*Doc){
+		"path":       func(d *Doc) { d.Path = "/elsewhere" },
+		"commit":     func(d *Doc) { d.Commit = "c2" },
+		"repository": func(d *Doc) { d.Repository = "other" },
+	} {
+		if mk(mod) != base {
+			t.Errorf("changing the %s must NOT change the fingerprint (same text, cloned elsewhere)", name)
+		}
+	}
+}
+
+func TestFingerprint_FieldBoundariesAndOrderMatter(t *testing.T) {
+	a, b := New(), New()
+	a.AddDoc(Doc{BillID: "ab", Section: "c"}, nil)
+	b.AddDoc(Doc{BillID: "a", Section: "bc"}, nil)
+	if a.Fingerprint() == b.Fingerprint() {
+		t.Error(`("ab","c") and ("a","bc") must not collide`)
+	}
+	x, y := New(), New()
+	x.AddDoc(Doc{BillID: "1"}, nil)
+	x.AddDoc(Doc{BillID: "2"}, nil)
+	y.AddDoc(Doc{BillID: "2"}, nil)
+	y.AddDoc(Doc{BillID: "1"}, nil)
+	if x.Fingerprint() == y.Fingerprint() {
+		t.Error("document order matters: vectors are keyed by position")
+	}
+}

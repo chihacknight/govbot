@@ -8,7 +8,10 @@
 package index
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/gob"
+	"encoding/hex"
 	"fmt"
 	"os"
 )
@@ -140,4 +143,35 @@ func Load(path string) (*Index, error) {
 		return nil, fmt.Errorf("decoding %s: %w", path, err)
 	}
 	return &idx, nil
+}
+
+// Fingerprint identifies this index's documents: their kind, identity, section,
+// title, and text, in order. A vector store built from the index records it,
+// because the vectors are keyed by document number. Rebuild the index with
+// different chunking or cleaning and the numbers shift or the text changes,
+// and every old vector would describe the wrong document.
+//
+// Path, Commit, and Repository are left out on purpose. They change when the
+// corpus is cloned somewhere else or updated, without changing any document's
+// text, and must not make good vectors look stale.
+func (idx *Index) Fingerprint() string {
+	h := sha256.New()
+	var n [8]byte
+	field := func(s string) { // length-prefixed, so ("ab","c") and ("a","bc") differ
+		binary.LittleEndian.PutUint64(n[:], uint64(len(s)))
+		h.Write(n[:])
+		h.Write([]byte(s))
+	}
+	binary.LittleEndian.PutUint64(n[:], uint64(len(idx.Docs)))
+	h.Write(n[:])
+	for _, d := range idx.Docs {
+		field(string(d.Kind))
+		field(d.Jurisdiction)
+		field(d.Session)
+		field(d.BillID)
+		field(d.Section)
+		field(d.Title)
+		field(d.Body)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
