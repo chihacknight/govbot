@@ -50,9 +50,17 @@ func (r BillRef) Key() string { return BillKey(r.Jurisdiction, r.Session, r.Bill
 // Query is one line of a gold file: a question and the bills a person
 // decided are correct answers to it.
 type Query struct {
-	ID       string    `json:"id"`
-	Category string    `json:"category"`
-	Text     string    `json:"text"`
+	ID       string `json:"id"`
+	Category string `json:"category"`
+	Text     string `json:"text"`
+
+	// Jurisdiction, if set, says the question is about that jurisdiction only:
+	// results from any other are set aside before scoring. It exists because
+	// some labels only cover one place. Gold A's answers are California bills,
+	// and a meaning-based search naturally returns on-topic federal bills too;
+	// scoring those as misses would measure the labels' reach, not the search.
+	Jurisdiction string `json:"jurisdiction,omitempty"`
+
 	Relevant []BillRef `json:"relevant"`
 }
 
@@ -146,6 +154,9 @@ func validateQuery(q Query) error {
 	for i, r := range q.Relevant {
 		if r.Jurisdiction == "" || r.Session == "" || r.BillID == "" {
 			return fmt.Errorf("query %q: relevant[%d] must set jurisdiction, session, and bill_id", q.ID, i)
+		}
+		if q.Jurisdiction != "" && r.Jurisdiction != q.Jurisdiction {
+			return fmt.Errorf("query %q is scoped to %q but relevant[%d] is from %q, which the scope would hide", q.ID, q.Jurisdiction, i, r.Jurisdiction)
 		}
 	}
 	return nil

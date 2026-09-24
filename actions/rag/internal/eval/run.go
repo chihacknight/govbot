@@ -21,10 +21,12 @@ import (
 // the method instead of a broken setup.
 type Searcher func(queryText string) ([]search.Result, error)
 
-// DefaultChunkDepth is how many chunks BM25Searcher asks search.Query for.
-// It has to be well above k: results are chunks, and one bill can fill
-// many top slots, so k chunks might collapse to only two or three bills.
-const DefaultChunkDepth = 500
+// DefaultChunkDepth is how many chunks a Searcher is asked for. It has to be
+// well above k: results are chunks, so one bill can fill many top slots. It also
+// has to leave room for scoping: a scoped query drops other jurisdictions'
+// results afterwards, and California is only about a quarter of the corpus, so
+// 5,000 chunks still leave over a thousand of them to fill ten bill slots.
+const DefaultChunkDepth = 5000
 
 // BM25Searcher adapts search.Query over idx to a Searcher.
 func BM25Searcher(idx *index.Index, chunkDepth int) Searcher {
@@ -117,6 +119,9 @@ func Run(gold []Query, searcher Searcher, k int) (Report, error) {
 		if err != nil {
 			return Report{}, fmt.Errorf("query %s (%q): %w", q.ID, q.Text, err)
 		}
+		if q.Jurisdiction != "" {
+			results = inJurisdiction(results, q.Jurisdiction)
+		}
 		ranked := CollapseToBills(results)
 		if len(ranked) > k {
 			ranked = ranked[:k]
@@ -173,6 +178,17 @@ func Run(gold []Query, searcher Searcher, k int) (Report, error) {
 
 	rep.round()
 	return rep, nil
+}
+
+// inJurisdiction keeps only the results from one jurisdiction, in order.
+func inJurisdiction(results []search.Result, jurisdiction string) []search.Result {
+	kept := make([]search.Result, 0, len(results))
+	for _, r := range results {
+		if r.Jurisdiction == jurisdiction {
+			kept = append(kept, r)
+		}
+	}
+	return kept
 }
 
 // CollapseToBills turns chunk-level results into a ranked list of distinct

@@ -1,0 +1,853 @@
+{
+  "k": 10,
+  "overall": {
+    "queries": 39,
+    "recall": 0.3312,
+    "mrr": 0.5343,
+    "ndcg": 0.3774,
+    "top_score_mean": 0.6897,
+    "top_score_min": 0.5162,
+    "top_score_max": 0.8342
+  },
+  "by_category": {
+    "paraphrase": {
+      "queries": 15,
+      "recall": 0.1463,
+      "mrr": 0.2346,
+      "ndcg": 0.1344,
+      "top_score_mean": 0.5958,
+      "top_score_min": 0.5162,
+      "top_score_max": 0.7297
+    },
+    "topic": {
+      "queries": 24,
+      "recall": 0.4468,
+      "mrr": 0.7216,
+      "ndcg": 0.5294,
+      "top_score_mean": 0.7484,
+      "top_score_min": 0.6256,
+      "top_score_max": 0.8342
+    }
+  },
+  "per_query": [
+    {
+      "id": "subject-Commoninterestdevelopments",
+      "category": "topic",
+      "text": "homeowners association rules for common interest developments",
+      "recall": 0.3333,
+      "reciprocal_rank": 1,
+      "ndcg": 0.6325,
+      "top_score": 0.718,
+      "retrieved": [
+        "ca/20252026/SB1238",
+        "ca/20252026/AB1184",
+        "ca/20252026/AB2035",
+        "ca/20252026/AB1903",
+        "ca/20252026/AB1684",
+        "ca/20252026/AB21",
+        "ca/20252026/SB681",
+        "ca/20252026/AB2439",
+        "ca/20252026/AB956",
+        "ca/20252026/SB1116"
+      ]
+    },
+    {
+      "id": "subject-Peaceofficers",
+      "category": "topic",
+      "text": "peace officer regulations",
+      "recall": 0.2,
+      "reciprocal_rank": 0.2,
+      "ndcg": 0.2279,
+      "top_score": 0.7881,
+      "retrieved": [
+        "ca/20252026/AB354",
+        "ca/20252026/AB134",
+        "ca/20252026/SB134",
+        "ca/20252026/AB1896",
+        "ca/20252026/AB992",
+        "ca/20252026/AB1364",
+        "ca/20252026/SB938",
+        "ca/20252026/AB31",
+        "ca/20252026/SB734",
+        "ca/20252026/AB132"
+      ]
+    },
+    {
+      "id": "subject-Workers'compensation",
+      "category": "topic",
+      "text": "workers compensation claims",
+      "recall": 0.5333,
+      "reciprocal_rank": 1,
+      "ndcg": 0.7878,
+      "top_score": 0.7477,
+      "retrieved": [
+        "ca/20252026/AB1576",
+        "ca/20252026/AB1329",
+        "ca/20252026/AB2098",
+        "ca/20252026/SB487",
+        "ca/20252026/AB1048",
+        "ca/20252026/AB1398",
+        "ca/20252026/SB291",
+        "ca/20252026/SB847",
+        "ca/20252026/SB230",
+        "ca/20252026/AB1498"
+      ]
+    },
+    {
+      "id": "subject-Alcoholicbeverages",
+      "category": "topic",
+      "text": "alcoholic beverage licenses",
+      "recall": 0.4286,
+      "reciprocal_rank": 0.3333,
+      "ndcg": 0.4729,
+      "top_score": 0.7582,
+      "retrieved": [
+        "ca/20252026/AB720",
+        "ca/20252026/AB2731",
+        "ca/20252026/AB2388",
+        "ca/20252026/AB828",
+        "ca/20252026/AB233",
+        "ca/20252026/AB2663",
+        "ca/20252026/AB744",
+        "ca/20252026/AB1246",
+        "ca/20252026/SB1273",
+        "ca/20252026/AB445"
+      ]
+    },
+    {
+      "id": "subject-CaliforniaStateUniversity",
+      "category": "topic",
+      "text": "California State University policies",
+      "recall": 0.0714,
+      "reciprocal_rank": 0.1429,
+      "ndcg": 0.0734,
+      "top_score": 0.7245,
+      "retrieved": [
+        "ca/20252026/AB2087",
+        "ca/20252026/AB1170",
+        "ca/20252026/SB98",
+        "ca/20252026/SB640",
+        "ca/20252026/AB602",
+        "ca/20252026/SB761",
+        "ca/20252026/AB9",
+        "ca/20252026/AB135",
+        "ca/20252026/AB2551",
+        "ca/20252026/AB1212"
+      ]
+    },
+    {
+      "id": "subject-artificialintelligence",
+      "category": "topic",
+      "text": "artificial intelligence regulation",
+      "recall": 0,
+      "reciprocal_rank": 0,
+      "ndcg": 0,
+      "top_score": 0.6845,
+      "retrieved": [
+        "ca/20252026/SB813",
+        "ca/20252026/SB53",
+        "ca/20252026/SB11",
+        "ca/20252026/AB1405",
+        "ca/20252026/SB833",
+        "ca/20252026/AB316",
+        "ca/20252026/SB1011",
+        "ca/20252026/SB69",
+        "ca/20252026/SB1159",
+        "ca/20252026/AB2653"
+      ]
+    },
+    {
+      "id": "subject-Mobilehomeparks",
+      "category": "topic",
+      "text": "mobilehome park rent caps",
+      "recall": 0.75,
+      "reciprocal_rank": 1,
+      "ndcg": 0.9216,
+      "top_score": 0.7985,
+      "retrieved": [
+        "ca/20252026/AB1543",
+        "ca/20252026/AB1128",
+        "ca/20252026/AB768",
+        "ca/20252026/AB456",
+        "ca/20252026/SB749",
+        "ca/20252026/AB1170",
+        "ca/20252026/AB813",
+        "ca/20252026/AB925",
+        "ca/20252026/SB1092",
+        "ca/20252026/AB391"
+      ]
+    },
+    {
+      "id": "subject-Studentfinancialaid",
+      "category": "topic",
+      "text": "Cal Grant student financial aid",
+      "recall": 0.5833,
+      "reciprocal_rank": 1,
+      "ndcg": 0.7968,
+      "top_score": 0.8087,
+      "retrieved": [
+        "ca/20252026/AB88",
+        "ca/20252026/SB67",
+        "ca/20252026/SB416",
+        "ca/20252026/AB2251",
+        "ca/20252026/AB791",
+        "ca/20252026/AB402",
+        "ca/20252026/SB835",
+        "ca/20252026/AB313",
+        "ca/20252026/SB123",
+        "ca/20252026/AB123"
+      ]
+    },
+    {
+      "id": "subject-CalWORKs",
+      "category": "topic",
+      "text": "CalWORKs cash assistance for families",
+      "recall": 0.3636,
+      "reciprocal_rank": 0.3333,
+      "ndcg": 0.3495,
+      "top_score": 0.7421,
+      "retrieved": [
+        "ca/20252026/AB1528",
+        "ca/20252026/SB792",
+        "ca/20252026/AB2510",
+        "ca/20252026/AB1074",
+        "ca/20252026/AB150",
+        "ca/20252026/AB2567",
+        "ca/20252026/SB150",
+        "ca/20252026/AB152",
+        "ca/20252026/AB1324",
+        "ca/20252026/AB111"
+      ]
+    },
+    {
+      "id": "subject-Cannabis",
+      "category": "topic",
+      "text": "cannabis testing and licensing",
+      "recall": 0.6364,
+      "reciprocal_rank": 1,
+      "ndcg": 0.7968,
+      "top_score": 0.8022,
+      "retrieved": [
+        "ca/20252026/AB1965",
+        "ca/20252026/AB1027",
+        "ca/20252026/AB8",
+        "ca/20252026/AB2249",
+        "ca/20252026/AB1826",
+        "ca/20252026/AB2250",
+        "ca/20252026/AB170",
+        "ca/20252026/AB2420",
+        "ca/20252026/SB170",
+        "ca/20252026/AB1332"
+      ]
+    },
+    {
+      "id": "subject-Coastalresources",
+      "category": "topic",
+      "text": "coastal development permits",
+      "recall": 0.4545,
+      "reciprocal_rank": 1,
+      "ndcg": 0.6372,
+      "top_score": 0.7649,
+      "retrieved": [
+        "ca/20252026/SB1229",
+        "ca/20252026/SB1318",
+        "ca/20252026/AB1023",
+        "ca/20252026/SB484",
+        "ca/20252026/AB623",
+        "ca/20252026/AB2791",
+        "ca/20252026/AB357",
+        "ca/20252026/SB963",
+        "ca/20252026/AB893",
+        "ca/20252026/AB2051"
+      ]
+    },
+    {
+      "id": "subject-Teachercredentialing",
+      "category": "topic",
+      "text": "teacher credential requirements",
+      "recall": 0.5455,
+      "reciprocal_rank": 1,
+      "ndcg": 0.6461,
+      "top_score": 0.7627,
+      "retrieved": [
+        "ca/20252026/AB811",
+        "ca/20252026/AB1216",
+        "ca/20252026/AB2206",
+        "ca/20252026/AB1119",
+        "ca/20252026/AB1123",
+        "ca/20252026/AB959",
+        "ca/20252026/AB1009",
+        "ca/20252026/AB1034",
+        "ca/20252026/AB2467",
+        "ca/20252026/AB291"
+      ]
+    },
+    {
+      "id": "subject-Pupilsafety",
+      "category": "topic",
+      "text": "school safety plans for pupils",
+      "recall": 0.5,
+      "reciprocal_rank": 1,
+      "ndcg": 0.6372,
+      "top_score": 0.7772,
+      "retrieved": [
+        "ca/20252026/SB1140",
+        "ca/20252026/SB848",
+        "ca/20252026/AB1721",
+        "ca/20252026/AB453",
+        "ca/20252026/SB98",
+        "ca/20252026/AB84",
+        "ca/20252026/AB962",
+        "ca/20252026/AB598",
+        "ca/20252026/SB414",
+        "ca/20252026/SB539"
+      ]
+    },
+    {
+      "id": "subject-Schoolfacilities",
+      "category": "topic",
+      "text": "school facilities construction",
+      "recall": 0.6,
+      "reciprocal_rank": 1,
+      "ndcg": 0.6835,
+      "top_score": 0.708,
+      "retrieved": [
+        "ca/20252026/SB539",
+        "ca/20252026/AB2316",
+        "ca/20252026/AB842",
+        "ca/20252026/AB1860",
+        "ca/20252026/SB1107",
+        "ca/20252026/AB948",
+        "ca/20252026/AB121",
+        "ca/20252026/AB1060",
+        "ca/20252026/AB2067",
+        "ca/20252026/AB84"
+      ]
+    },
+    {
+      "id": "subject-Healthfacilities",
+      "category": "topic",
+      "text": "health facilities licensing",
+      "recall": 0.1111,
+      "reciprocal_rank": 0.1429,
+      "ndcg": 0.0783,
+      "top_score": 0.6962,
+      "retrieved": [
+        "ca/20252026/AB627",
+        "ca/20252026/AB163",
+        "ca/20252026/SB582",
+        "ca/20252026/AB1422",
+        "ca/20252026/AB164",
+        "ca/20252026/SB163",
+        "ca/20252026/AB2709",
+        "ca/20252026/AB1199",
+        "ca/20252026/SB164",
+        "ca/20252026/AB2527"
+      ]
+    },
+    {
+      "id": "subject-Solidwaste",
+      "category": "topic",
+      "text": "solid waste and compostable products",
+      "recall": 0.5556,
+      "reciprocal_rank": 1,
+      "ndcg": 0.6858,
+      "top_score": 0.7556,
+      "retrieved": [
+        "ca/20252026/AB1812",
+        "ca/20252026/SB1031",
+        "ca/20252026/SB279",
+        "ca/20252026/AB2253",
+        "ca/20252026/SCR70",
+        "ca/20252026/AB70",
+        "ca/20252026/AB643",
+        "ca/20252026/AB2245",
+        "ca/20252026/AB337",
+        "ca/20252026/SB1433"
+      ]
+    },
+    {
+      "id": "subject-StateFireMarshal",
+      "category": "topic",
+      "text": "State Fire Marshal programs",
+      "recall": 0.5556,
+      "reciprocal_rank": 0.5,
+      "ndcg": 0.5025,
+      "top_score": 0.6992,
+      "retrieved": [
+        "ca/20252026/AB166",
+        "ca/20252026/AB1934",
+        "ca/20252026/SB166",
+        "ca/20252026/AB1143",
+        "ca/20252026/AB261",
+        "ca/20252026/AB1964",
+        "ca/20252026/AB841",
+        "ca/20252026/SB1299",
+        "ca/20252026/SB514",
+        "ca/20252026/SB345"
+      ]
+    },
+    {
+      "id": "subject-Contractors",
+      "category": "topic",
+      "text": "contractor discipline and licensing",
+      "recall": 0.625,
+      "reciprocal_rank": 1,
+      "ndcg": 0.6161,
+      "top_score": 0.7533,
+      "retrieved": [
+        "ca/20252026/AB2287",
+        "ca/20252026/AB559",
+        "ca/20252026/AB1170",
+        "ca/20252026/SB779",
+        "ca/20252026/SB1444",
+        "ca/20252026/AB1002",
+        "ca/20252026/SB342",
+        "ca/20252026/AB1341",
+        "ca/20252026/AB1327",
+        "ca/20252026/SB1165"
+      ]
+    },
+    {
+      "id": "subject-Housingdevelopment",
+      "category": "topic",
+      "text": "density bonus for housing developments",
+      "recall": 0.875,
+      "reciprocal_rank": 1,
+      "ndcg": 0.9202,
+      "top_score": 0.8061,
+      "retrieved": [
+        "ca/20252026/AB87",
+        "ca/20252026/AB2433",
+        "ca/20252026/SB1383",
+        "ca/20252026/AB939",
+        "ca/20252026/AB2480",
+        "ca/20252026/SB92",
+        "ca/20252026/AB2181",
+        "ca/20252026/AB1170",
+        "ca/20252026/AB945",
+        "ca/20252026/AB670"
+      ]
+    },
+    {
+      "id": "subject-Realpropertytax",
+      "category": "topic",
+      "text": "property tax welfare exemption",
+      "recall": 0.5556,
+      "reciprocal_rank": 0.3333,
+      "ndcg": 0.4676,
+      "top_score": 0.8263,
+      "retrieved": [
+        "ca/20252026/AB2089",
+        "ca/20252026/AB1668",
+        "ca/20252026/AB1294",
+        "ca/20252026/SB1415",
+        "ca/20252026/AB672",
+        "ca/20252026/SB336",
+        "ca/20252026/AB1516",
+        "ca/20252026/AB2399",
+        "ca/20252026/AB2022",
+        "ca/20252026/SB296"
+      ]
+    },
+    {
+      "id": "subject-Electricalcorporations",
+      "category": "topic",
+      "text": "electrical corporations wildfire mitigation plans",
+      "recall": 0.0833,
+      "reciprocal_rank": 1,
+      "ndcg": 0.2201,
+      "top_score": 0.8342,
+      "retrieved": [
+        "ca/20252026/AB1774",
+        "ca/20252026/AB388",
+        "ca/20252026/SB256",
+        "ca/20252026/AB275",
+        "ca/20252026/AB1531",
+        "ca/20252026/SB254",
+        "ca/20252026/AB2700",
+        "ca/20252026/SB742",
+        "ca/20252026/SB292",
+        "ca/20252026/SB1370"
+      ]
+    },
+    {
+      "id": "subject-Personalincometax",
+      "category": "topic",
+      "text": "personal income tax credits",
+      "recall": 0.25,
+      "reciprocal_rank": 1,
+      "ndcg": 0.4374,
+      "top_score": 0.715,
+      "retrieved": [
+        "ca/20252026/AB2479",
+        "ca/20252026/AB398",
+        "ca/20252026/AB1354",
+        "ca/20252026/AB386",
+        "ca/20252026/AB130",
+        "ca/20252026/SB1096",
+        "ca/20252026/AB397",
+        "ca/20252026/SB1277",
+        "ca/20252026/AB1690",
+        "ca/20252026/AB1402"
+      ]
+    },
+    {
+      "id": "subject-Pupilhealth",
+      "category": "topic",
+      "text": "student mental health and suicide prevention",
+      "recall": 0.1111,
+      "reciprocal_rank": 0.3333,
+      "ndcg": 0.1175,
+      "top_score": 0.6256,
+      "retrieved": [
+        "ca/20252026/AB1669",
+        "ca/20252026/SB862",
+        "ca/20252026/AB2003",
+        "ca/20252026/AB1985",
+        "ca/20252026/HR126",
+        "ca/20252026/AB135",
+        "ca/20252026/AB727",
+        "ca/20252026/ACR70",
+        "ca/20252026/ACR209",
+        "ca/20252026/AB227"
+      ]
+    },
+    {
+      "id": "subject-Tribalgaming",
+      "category": "topic",
+      "text": "tribal gaming compacts",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 0.9963,
+      "top_score": 0.6643,
+      "retrieved": [
+        "ca/20252026/AB1527",
+        "ca/20252026/AB1389",
+        "ca/20252026/SB1235",
+        "ca/20252026/AB1579",
+        "ca/20252026/AB2173",
+        "ca/20252026/SB542",
+        "ca/20252026/SB864",
+        "ca/20252026/AB2539",
+        "ca/20252026/SB49",
+        "ca/20252026/SB137"
+      ]
+    },
+    {
+      "id": "subject-Veterans",
+      "category": "paraphrase",
+      "text": "benefits for former military service members",
+      "recall": 0.3,
+      "reciprocal_rank": 0.3333,
+      "ndcg": 0.2528,
+      "top_score": 0.6498,
+      "retrieved": [
+        "ca/20252026/SB1",
+        "ca/20252026/SB1407",
+        "ca/20252026/SB519",
+        "ca/20252026/AB2022",
+        "ca/20252026/AB1170",
+        "ca/20252026/SB853",
+        "ca/20252026/AB1775",
+        "ca/20252026/AB264",
+        "ca/20252026/AB901",
+        "ca/20252026/AB2780"
+      ]
+    },
+    {
+      "id": "subject-Prisons",
+      "category": "paraphrase",
+      "text": "programs for incarcerated people",
+      "recall": 0.2,
+      "reciprocal_rank": 0.2,
+      "ndcg": 0.1488,
+      "top_score": 0.7297,
+      "retrieved": [
+        "ca/20252026/SB551",
+        "ca/20252026/AB1229",
+        "ca/20252026/AB2438",
+        "ca/20252026/AB1959",
+        "ca/20252026/AB2259",
+        "ca/20252026/AB101",
+        "ca/20252026/SB1433",
+        "ca/20252026/AB746",
+        "ca/20252026/AB134",
+        "ca/20252026/AB788"
+      ]
+    },
+    {
+      "id": "subject-Stateparks",
+      "category": "paraphrase",
+      "text": "campgrounds and hiking trails in protected natural areas",
+      "recall": 0.125,
+      "reciprocal_rank": 0.3333,
+      "ndcg": 0.1265,
+      "top_score": 0.5649,
+      "retrieved": [
+        "ca/20252026/AB2578",
+        "ca/20252026/SB1433",
+        "ca/20252026/SB563",
+        "ca/20252026/SB287",
+        "ca/20252026/SB949",
+        "ca/20252026/AB1139",
+        "ca/20252026/SB131",
+        "ca/20252026/AB946",
+        "ca/20252026/SB1268",
+        "ca/20252026/AB518"
+      ]
+    },
+    {
+      "id": "subject-Oilandgas",
+      "category": "paraphrase",
+      "text": "petroleum drilling regulation",
+      "recall": 0.625,
+      "reciprocal_rank": 1,
+      "ndcg": 0.5798,
+      "top_score": 0.5923,
+      "retrieved": [
+        "ca/20252026/AB2712",
+        "ca/20252026/AB527",
+        "ca/20252026/SB940",
+        "ca/20252026/AB1448",
+        "ca/20252026/AB2461",
+        "ca/20252026/AB1536",
+        "ca/20252026/SB237",
+        "ca/20252026/AB2606",
+        "ca/20252026/AB2716",
+        "ca/20252026/SB13"
+      ]
+    },
+    {
+      "id": "subject-CalFresh",
+      "category": "paraphrase",
+      "text": "grocery assistance for poor households",
+      "recall": 0,
+      "reciprocal_rank": 0,
+      "ndcg": 0,
+      "top_score": 0.5577,
+      "retrieved": [
+        "ca/20252026/AB1674",
+        "ca/20252026/SB118",
+        "ca/20252026/AB2213",
+        "ca/20252026/SB271",
+        "ca/20252026/AB152",
+        "ca/20252026/SB152",
+        "ca/20252026/AB118",
+        "ca/20252026/SB1325",
+        "ca/20252026/AB1204",
+        "ca/20252026/AB109"
+      ]
+    },
+    {
+      "id": "subject-Developmentalservices",
+      "category": "paraphrase",
+      "text": "support for people with intellectual disabilities and autism",
+      "recall": 0.1538,
+      "reciprocal_rank": 0.1667,
+      "ndcg": 0.1447,
+      "top_score": 0.6617,
+      "retrieved": [
+        "ca/20252026/SCR149",
+        "ca/20252026/SCR44",
+        "ca/20252026/HR24",
+        "ca/20252026/AB1925",
+        "ca/20252026/SB685",
+        "ca/20252026/AB2414",
+        "ca/20252026/SR89",
+        "ca/20252026/HR83",
+        "ca/20252026/AB163",
+        "ca/20252026/AB150"
+      ]
+    },
+    {
+      "id": "subject-Localgovernment",
+      "category": "paraphrase",
+      "text": "city and county governance changes",
+      "recall": 0.0667,
+      "reciprocal_rank": 0.25,
+      "ndcg": 0.0948,
+      "top_score": 0.5635,
+      "retrieved": [
+        "ca/20252026/SB677",
+        "ca/20252026/SB1072",
+        "ca/20252026/AB130",
+        "ca/20252026/SB1439",
+        "ca/20252026/SB489",
+        "ca/20252026/SB322",
+        "ca/20252026/AB76",
+        "ca/20252026/SB715",
+        "ca/20252026/AB417",
+        "ca/20252026/SB130"
+      ]
+    },
+    {
+      "id": "subject-Postsecondaryeducation",
+      "category": "paraphrase",
+      "text": "colleges and universities after high school",
+      "recall": 0.0667,
+      "reciprocal_rank": 0.1429,
+      "ndcg": 0.0734,
+      "top_score": 0.5162,
+      "retrieved": [
+        "ca/20252026/AB1217",
+        "ca/20252026/AB126",
+        "ca/20252026/AB885",
+        "ca/20252026/AB9",
+        "ca/20252026/SB126",
+        "ca/20252026/AB934",
+        "ca/20252026/AB7",
+        "ca/20252026/AB2660",
+        "ca/20252026/SB1321",
+        "ca/20252026/SB640"
+      ]
+    },
+    {
+      "id": "subject-UniversityofCalifornia",
+      "category": "paraphrase",
+      "text": "the UC system campuses",
+      "recall": 0.1,
+      "reciprocal_rank": 0.1429,
+      "ndcg": 0.0734,
+      "top_score": 0.5535,
+      "retrieved": [
+        "ca/20252026/SB619",
+        "ca/20252026/AB2540",
+        "ca/20252026/AB2572",
+        "ca/20252026/AB227",
+        "ca/20252026/SB879",
+        "ca/20252026/AB48",
+        "ca/20252026/AB9",
+        "ca/20252026/AB105",
+        "ca/20252026/AB1563",
+        "ca/20252026/SB961"
+      ]
+    },
+    {
+      "id": "subject-Emergencyservices",
+      "category": "paraphrase",
+      "text": "preparing for disasters like earthquakes and floods",
+      "recall": 0.1111,
+      "reciprocal_rank": 0.1,
+      "ndcg": 0.0679,
+      "top_score": 0.6174,
+      "retrieved": [
+        "ca/20252026/SB837",
+        "ca/20252026/SCR191",
+        "ca/20252026/AB150",
+        "ca/20252026/SCR97",
+        "ca/20252026/SB150",
+        "ca/20252026/AB1457",
+        "ca/20252026/SB815",
+        "ca/20252026/SB610",
+        "ca/20252026/AB1170",
+        "ca/20252026/AB1200"
+      ]
+    },
+    {
+      "id": "subject-Publichealth",
+      "category": "paraphrase",
+      "text": "protecting people from disease and unsafe substances",
+      "recall": 0,
+      "reciprocal_rank": 0,
+      "ndcg": 0,
+      "top_score": 0.5217,
+      "retrieved": [
+        "ca/20252026/SB895",
+        "ca/20252026/AB144",
+        "ca/20252026/AB1103",
+        "ca/20252026/AB2489",
+        "ca/20252026/SB497",
+        "ca/20252026/AB872",
+        "ca/20252026/SB144",
+        "ca/20252026/AB1352",
+        "ca/20252026/AB82",
+        "ca/20252026/SB682"
+      ]
+    },
+    {
+      "id": "subject-Insurance",
+      "category": "paraphrase",
+      "text": "coverage for homes and cars against loss",
+      "recall": 0.2308,
+      "reciprocal_rank": 0.5,
+      "ndcg": 0.2809,
+      "top_score": 0.572,
+      "retrieved": [
+        "ca/20252026/SB876",
+        "ca/20252026/AB1931",
+        "ca/20252026/SB877",
+        "ca/20252026/AB1339",
+        "ca/20252026/AB2038",
+        "ca/20252026/SB495",
+        "ca/20252026/AB1559",
+        "ca/20252026/SB878",
+        "ca/20252026/SB1301",
+        "ca/20252026/AB2724"
+      ]
+    },
+    {
+      "id": "subject-Civilactions",
+      "category": "paraphrase",
+      "text": "lawsuits and court procedures for disputes",
+      "recall": 0,
+      "reciprocal_rank": 0,
+      "ndcg": 0,
+      "top_score": 0.581,
+      "retrieved": [
+        "ca/20252026/AB131",
+        "ca/20252026/SB574",
+        "ca/20252026/SB131",
+        "ca/20252026/AB487",
+        "ca/20252026/SB577",
+        "ca/20252026/AB136",
+        "ca/20252026/AB1827",
+        "ca/20252026/AB1908",
+        "ca/20252026/AB2771",
+        "ca/20252026/AB859"
+      ]
+    },
+    {
+      "id": "subject-Corrections",
+      "category": "paraphrase",
+      "text": "county jails and detention",
+      "recall": 0.125,
+      "reciprocal_rank": 0.25,
+      "ndcg": 0.1089,
+      "top_score": 0.6674,
+      "retrieved": [
+        "ca/20252026/AB767",
+        "ca/20252026/SB1367",
+        "ca/20252026 Special Session 1/AB12",
+        "ca/20252026/AB2257",
+        "ca/20252026/SB337",
+        "ca/20252026/AB994",
+        "ca/20252026/SB1009",
+        "ca/20252026/AB271",
+        "ca/20252026/AB22",
+        "ca/20252026/AB1483"
+      ]
+    },
+    {
+      "id": "subject-Publicsocialservices",
+      "category": "paraphrase",
+      "text": "welfare help for poor families in emergencies",
+      "recall": 0.0909,
+      "reciprocal_rank": 0.1,
+      "ndcg": 0.0636,
+      "top_score": 0.5876,
+      "retrieved": [
+        "ca/20252026/AB2567",
+        "ca/20252026/AB689",
+        "ca/20252026/AB1602",
+        "ca/20252026/AB1284",
+        "ca/20252026/AB624",
+        "ca/20252026/AB119",
+        "ca/20252026/AB111",
+        "ca/20252026/SB119",
+        "ca/20252026/AB150",
+        "ca/20252026/AB2470"
+      ]
+    }
+  ]
+}

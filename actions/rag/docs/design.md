@@ -1,8 +1,8 @@
 # govbot-rag: hybrid search over legislative text
 
-Status: Phases 0–3 built and verified against the real corpus. Phase 4 (eval) is built,
-with a committed BM25 baseline; one of its gold sets awaits label review. Phases 5–7 designed,
-not yet built. This document describes the whole feature — what exists and what's next.
+Status: Phases 0–5 built and measured against the real corpus: BM25, an eval harness, and
+dense (meaning-based) search. One eval gold set (Gold B) awaits label review. Phases 6–7
+(fusing the two rankings, and scaling to all 56 jurisdictions) are designed, not yet built. This document describes the whole feature — what exists and what's next.
 
 ## 1. Problem
 
@@ -342,7 +342,7 @@ snippet — just not by line span.
 | 2 | Section-aware chunking — `--show-chunks` | Done |
 | 3 | Hand-written BM25, end to end — `index --out`, `search` | Done |
 | 4 | Eval harness — recall@k, MRR, nDCG against gold queries | Built; baseline committed; Gold B labeling pending |
-| 5 | Dense retrieval — embeddings (Ollama) + exact cosine vector store | Spike done; building |
+| 5 | Dense retrieval — embeddings (Ollama) + exact cosine vector store | Built and measured |
 | 6 | RRF fusion + tuning — three-way ablation (BM25/dense/hybrid) | Designed |
 | 7 | Scale to all 56 jurisdictions | Designed |
 
@@ -370,32 +370,33 @@ and `gold-collect` subcommands are built and tested. Four gold sets, deliberatel
   which bills are correct answers; the query wording is human-written, because the tags are
   space-stripped (`Planningandzoninglaw`) and can't serve as query text. 24 topic and 15
   paraphrase queries; "paraphrase" is checked by script (no query word in more than 10% of
-  the relevant bills' titles), because the first hand labels were wrong for 9 of 16.
+  the relevant bills' titles), because the first hand labels were wrong for 9 of 16. Each
+  query is **scoped to California** (`eval.Query.Jurisdiction`): the answers are California
+  bills, so other states' results are set aside before scoring. Without that, a
+  meaning-based search is penalized for finding on-topic federal bills the labels don't
+  list; see the results below.
 - **Gold B — hand-written questions (50 drafted).** Pooled from BM25 plus alternative
   wordings, shuffled so ranking can't anchor the labeler. **Labeling is incomplete and not
   part of the baseline**: three questions have been labeled, unreviewed. See
   `eval/gold-handwritten-review.md`; `gold-collect --skip-unlabeled` collects what exists.
 
-**BM25 baseline** (`__snapshots__/`, reproduced byte-for-byte by `render-snapshots.sh`;
-il+usa+wy+ca = 35,739 bills, 1,001,123 chunks at 110 words / 22 overlap, 369,062 terms,
-`k=10`):
+**BM25 baseline** (`__snapshots__/eval-bm25-*.json`, reproduced byte-for-byte by
+`render-snapshots.sh`; il+usa+wy+ca = 35,739 bills, 1,001,123 chunks at 110 words / 22
+overlap, 369,062 terms, `k=10`). The dense column is in Phase 5 below.
 
 | set | queries | recall@10 | MRR | nDCG@10 |
 |---|---|---|---|---|
 | identifier | 300 | 1.0000 | 1.0000 | 1.0000 |
-| title | 300 | 1.0000 | 0.9845 | 0.9882 |
-| Gold A topic | 24 | 0.3053 | 0.5216 | 0.3574 |
-| Gold A paraphrase | 15 | **0.0044** | 0.0095 | 0.0049 |
+| title | 300 | 1.0000 | 0.985 | 0.988 |
+| Gold A topic (scoped to CA) | 24 | 0.342 | 0.587 | 0.405 |
+| Gold A paraphrase (scoped to CA) | 15 | **0.044** | 0.071 | 0.038 |
 
-The last row is the number Phase 5 exists to move: BM25 matches exact words, so "benefits
-for former military service members" cannot find bills tagged `Veterans`. Read the Gold A
-rows with two caveats. First, recall@10 cannot reach 1.0: some subjects have more than 10
-bills, and a perfect ranker scores 0.888. With 15 and 24 queries, differences of a few hundredths
-are one or two hits, i.e. noise. Second, the tag labels are incomplete: a relevant
-bill without the tag counts as a miss, which lowers absolute numbers for every method
-alike (measured on the earlier 180-word build: against a California-only index, topic recall
-rose from 0.319 to 0.369 and paraphrase from 0.008 to 0.040, so cross-state crowding
-accounts for only about 0.05).
+Paraphrase is the row Phase 5 exists to move: BM25 matches exact words, so "benefits for
+former military service members" cannot find bills tagged `Veterans`. Read the Gold A rows
+with two caveats. First, recall@10 cannot reach 1.0: some subjects have more than 10 bills,
+and a perfect ranker scores 0.888. Second, the tag labels are incomplete: a relevant bill
+without the tag counts as a miss, which lowers absolute numbers for every method alike.
+With 15 and 24 queries, differences of a few hundredths are one or two hits, i.e. noise.
 Use Gold A to compare methods on the same labels, not as an absolute quality score.
 
 **Known weakness found while pooling candidates, not yet addressed:** BM25 here does no
@@ -428,6 +429,43 @@ vs "landlord raises rent" scores 0.742 against 0.044 for "chocolate chip cookies
 spike also exposed the token-limit problem described in §4.3. Expect dense-only to *lose*
 to BM25 on identifier/proper-noun queries and *win* on paraphrase; confirming both is the
 actual argument for hybrid, not an assumption to skip past.
+
+**Phase 5 results.** The whole corpus is embedded: 1,036,862 documents (1,001,123 chunks
+plus 35,739 identity documents), 1.60 GB of vectors, in 1 h 39 min at 174 documents/s. That
+is slower than the spike's 340/s, which used chunks that never overflowed: overflow handling
+(halving a refused batch around each overlong text) costs about 2.5x, and the run's first
+hours were California's Budget Act appropriations, which overflow at 19% (dollar amounts,
+dotted leaders, glued line numbers). Corpus-wide, 17,272 documents (1.67%) were cut to fit the
+model's 256-token limit and are recorded by document number, so their vectors describe only the
+start of their text. A search is 18 ms plus one query embedding. An exact local tokenizer,
+which would route known-overlong texts around the slow path, would restore ~340/s; not built.
+
+Dense against BM25 (`__snapshots__/eval-dense-*.json`, same corpus and gold sets, `k=10`):
+
+| set | BM25 recall / MRR / nDCG | dense recall / MRR / nDCG | per-query (dense better / worse / tied) |
+|---|---|---|---|
+| identifier (300) | 1.000 / 1.000 / 1.000 | 0.094 / 0.050 / 0.056 | 0 / 295 / 5 |
+| title (300) | 1.000 / 0.985 / 0.988 | 0.993 / 0.948 / 0.959 | 6 / 22 / 272 |
+| Gold A topic, CA (24) | 0.342 / 0.587 / 0.405 | **0.447 / 0.722 / 0.529** | 16 / 6 / 2 |
+| Gold A paraphrase, CA (15) | 0.044 / 0.071 / 0.038 | **0.146 / 0.235 / 0.134** | 10 / 2 / 3 |
+
+Both predictions held. Dense **loses badly on identifiers** (a vector does not encode
+`HB0002` as an exact string) and **wins on topic and paraphrase**, where the gap is
+largest in relative terms: about 3.3x the recall on paraphrase. That contrast is the
+argument for hybrid search. Even so, dense recall on paraphrase is only 0.146, and three of
+fifteen paraphrase queries found nothing under either method. Ranking quality and
+label completeness both limit that number, and the per-query counts (10 of 15 better)
+say more than the averages at this sample size.
+
+**The scope finding.** Unscoped, the paraphrase result looks far worse for dense: recall
+0.025 (BM25 0.004), because dense returned federal bills for 79 of 150 results, e.g. nine
+federal bills for "benefits for former military service members". Those bills are genuinely
+about veterans' benefits; the labels just list California bills only. Scoping the query to
+California moves dense from 0.025 to 0.146, versus BM25's 0.004 to 0.044. So a
+meaning-based search is penalized more than BM25 by a label set that covers one state, and
+the unscoped numbers (`eval-*-ca-subjects-unscoped.json`, from `eval --ignore-scope`)
+understate it. A real user asking about their own state would want scoping too; there is no
+`--jurisdiction` search filter yet.
 
 **Phase 6 — RRF + tuning.** Fuse BM25 and dense rankings (§4.7); sweep `k`, chunk size,
 and overlap against the Phase 4 eval harness. Deliverable is the three-way ablation

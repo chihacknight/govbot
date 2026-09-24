@@ -187,6 +187,9 @@ func TestSeedSubjectQueries_RelevantSetIsEveryTaggedBill(t *testing.T) {
 	if len(qs) != 1 || qs[0].Text != "air pollution rules" || qs[0].ID != "subject-Airpollution" {
 		t.Fatalf("unexpected query: %+v", qs)
 	}
+	if qs[0].Jurisdiction != "ca" {
+		t.Errorf("Jurisdiction = %q, want ca: every answer is a California bill", qs[0].Jurisdiction)
+	}
 	rel := qs[0].RelevantSet()
 	if len(rel) != 2 || !rel["ca/20252026/AB1"] || !rel["ca/20252026/AB2"] {
 		t.Errorf("relevant = %v, want exactly AB1 and AB2", rel)

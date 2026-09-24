@@ -199,14 +199,19 @@ func SeedSubjectQueries(bills []corpus.Bill, phrasings []SubjectPhrasing) ([]Que
 			return nil, fmt.Errorf("subject %q: no indexable bill carries this tag", p.Subject)
 		}
 		rel := make([]BillRef, 0, len(bs))
+		scope := bs[0].Jurisdiction
 		for _, b := range bs {
 			rel = append(rel, BillRef{Jurisdiction: b.Jurisdiction, Session: b.LegislativeSession, BillID: b.Identifier})
+			if b.Jurisdiction != scope {
+				scope = "" // answers span jurisdictions, so no single scope applies
+			}
 		}
 		queries = append(queries, Query{
-			ID:       "subject-" + p.Subject,
-			Category: p.Category,
-			Text:     p.Text,
-			Relevant: rel,
+			ID:           "subject-" + p.Subject,
+			Category:     p.Category,
+			Text:         p.Text,
+			Jurisdiction: scope,
+			Relevant:     rel,
 		})
 	}
 	return queries, nil

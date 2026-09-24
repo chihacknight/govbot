@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
-# Regenerates __snapshots__/: the BM25 eval baseline over the il+usa+wy+ca corpus.
+# Regenerates __snapshots__/: the eval over the il+usa+wy+ca corpus.
 #
 #   GOVBOT_DIR=~/govbot_data ./render-snapshots.sh
+#   GOVBOT_DIR=~/govbot_data VECTORS=~/vectors.bin ./render-snapshots.sh    # also dense
+#
+# BM25 snapshots need only the clone. Dense snapshots (eval-dense-*.json) need VECTORS, a
+# file made by `govbot-rag embed` from an index built exactly like this script builds its
+# own (same clone, same jurisdictions, same chunk defaults), and a running Ollama with the
+# model the vectors were made with. If the index differs, the run stops with a mismatch error.
 #
 # GOVBOT_DIR is the directory passed to `govbot clone --govbot-dir` (it contains repos/) and
 # must hold il, usa, wy, and ca. The gold sets in eval/ are inputs, not regenerated here:
@@ -36,5 +42,18 @@ mkdir -p __snapshots__
 for set in identifier title ca-subjects; do
   "$tmp/govbot-rag" eval --index "$tmp/index.gob" --gold "eval/gold-$set.jsonl" --k 10 --json \
     > "__snapshots__/eval-bm25-$set.json"
+  if [ -n "${VECTORS:-}" ]; then
+    "$tmp/govbot-rag" eval --index "$tmp/index.gob" --mode dense --vectors "$VECTORS" \
+      --gold "eval/gold-$set.jsonl" --k 10 --json > "__snapshots__/eval-dense-$set.json"
+  fi
 done
+
+# Gold A is scoped to California (see eval.Query.Jurisdiction). Also record it unscoped, since
+# a meaning-based search finds on-topic bills in other states that the labels do not credit.
+"$tmp/govbot-rag" eval --index "$tmp/index.gob" --gold eval/gold-ca-subjects.jsonl --k 10 --json --ignore-scope \
+  > __snapshots__/eval-bm25-ca-subjects-unscoped.json
+if [ -n "${VECTORS:-}" ]; then
+  "$tmp/govbot-rag" eval --index "$tmp/index.gob" --mode dense --vectors "$VECTORS" \
+    --gold eval/gold-ca-subjects.jsonl --k 10 --json --ignore-scope > __snapshots__/eval-dense-ca-subjects-unscoped.json
+fi
 echo "wrote __snapshots__/"

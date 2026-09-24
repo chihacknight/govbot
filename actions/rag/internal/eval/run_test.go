@@ -237,3 +237,23 @@ func TestRun_DenseScoreIsTheTopScore(t *testing.T) {
 		t.Errorf("top score = %v, want the dense cosine 0.83", got)
 	}
 }
+
+// Scoping drops other jurisdictions' results before scoring, so a search that
+// finds on-topic bills elsewhere is not penalized for labels that only cover one place.
+func TestRun_ScopedQueryIgnoresOtherJurisdictions(t *testing.T) {
+	results := []search.Result{
+		res("usa", "119", "HR 1", 9), res("usa", "119", "HR 2", 8), res("usa", "119", "HR 3", 7),
+		res("ca", "20252026", "AB1", 6),
+	}
+	answer := []BillRef{{Jurisdiction: "ca", Session: "20252026", BillID: "AB1"}}
+	s := plain(func(string) []search.Result { return results })
+
+	unscoped := mustRun(t, []Query{{ID: "q", Category: CategoryTopic, Text: "x", Relevant: answer}}, s, 2)
+	scoped := mustRun(t, []Query{{ID: "q", Category: CategoryTopic, Text: "x", Jurisdiction: "ca", Relevant: answer}}, s, 2)
+	if unscoped.Overall.Recall != 0 {
+		t.Errorf("unscoped recall = %v, want 0 (three federal bills fill the top 2)", unscoped.Overall.Recall)
+	}
+	if scoped.Overall.Recall != 1 || scoped.Overall.MRR != 1 {
+		t.Errorf("scoped = %+v, want the California bill found first", scoped.Overall)
+	}
+}

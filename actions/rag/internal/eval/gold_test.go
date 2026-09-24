@@ -49,6 +49,7 @@ func TestLoadGold_Rejects(t *testing.T) {
 		{"typo'd field", `{"id":"q","category":"topic","text":"x","relevent":` + rel + `}`, "unknown field"},
 		{"incomplete bill ref", `{"id":"q","category":"topic","text":"x","relevant":[{"jurisdiction":"il","bill_id":"HB1"}]}`, "must set jurisdiction, session, and bill_id"},
 		{"not json", `not json`, "invalid character"},
+		{"scope hides its own answer", `{"id":"q","category":"topic","text":"x","jurisdiction":"ca","relevant":[{"jurisdiction":"il","session":"104th","bill_id":"HB1"}]}`, "which the scope would hide"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

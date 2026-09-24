@@ -115,6 +115,8 @@ Usage:
     --k               cutoff for recall@k and nDCG@k, counted in distinct bills (default 10)
     --json            print the full report (per-query detail included) as JSON
     --mode, --vectors, --ollama-url   as for search: score dense search instead of BM25
+    --ignore-scope    a gold query may be scoped to one jurisdiction (results from others are set
+                      aside before scoring); this scores it against every jurisdiction instead
 
   gold-seed:
     --govbot-dir      directory containing repos/ (required)
@@ -324,6 +326,7 @@ func runEval(args []string) {
 	mode := fs.String("mode", "bm25", "bm25 or dense")
 	vectors := fs.String("vectors", "", "with --mode dense: the vector file for this index")
 	ollamaURL := fs.String("ollama-url", "http://localhost:11434", "with --mode dense: Ollama address")
+	ignoreScope := fs.Bool("ignore-scope", false, "score queries against results from every jurisdiction, ignoring per-query scopes")
 	var goldPaths stringSliceFlag
 	fs.Var(&goldPaths, "gold", "gold-set JSONL file (repeatable)")
 	fs.Parse(args)
@@ -341,6 +344,11 @@ func runEval(args []string) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error loading gold set: %v\n", err)
 		os.Exit(1)
+	}
+	if *ignoreScope {
+		for i := range gold {
+			gold[i].Jurisdiction = ""
+		}
 	}
 	idx, err := index.Load(*indexPath)
 	if err != nil {
