@@ -19,6 +19,7 @@ import (
 
 	"github.com/chihacknight/govbot/actions/rag/internal/chunk"
 	"github.com/chihacknight/govbot/actions/rag/internal/corpus"
+	"github.com/chihacknight/govbot/actions/rag/internal/eval"
 	"github.com/chihacknight/govbot/actions/rag/internal/index"
 	"github.com/chihacknight/govbot/actions/rag/internal/search"
 )
@@ -34,6 +35,10 @@ func main() {
 		runIndex(os.Args[2:])
 	case "search":
 		runSearch(os.Args[2:])
+	case "eval":
+		runEval(os.Args[2:])
+	case "gold-seed":
+		runGoldSeed(os.Args[2:])
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -50,6 +55,9 @@ Usage:
   govbot-rag index --govbot-dir <dir> --out <path> [--jurisdiction <locale>]...
   govbot-rag index --govbot-dir <dir> --dry-run [--show-versions] [--show-chunks]
   govbot-rag search --index <path> "<query>" [--limit N]
+  govbot-rag eval --index <path> --gold <file.jsonl>... [--k N] [--json]
+  govbot-rag gold-seed --govbot-dir <dir> [--jurisdiction <locale>]... \
+                        --out-identifier <file.jsonl> --out-title <file.jsonl> [--max N]
 
   index:
     --govbot-dir      directory passed to 'govbot clone --govbot-dir' (contains repos/)
@@ -63,7 +71,20 @@ Usage:
 
   search:
     --index           path to an index built with 'govbot-rag index --out'
-    --limit           rows to return (default 20)`)
+    --limit           rows to return (default 20)
+
+  eval:
+    --index           path to an index built with 'govbot-rag index --out'
+    --gold            gold-set JSONL file (repeatable; ids must be unique across files)
+    --k               cutoff for recall@k and nDCG@k, counted in distinct bills (default 10)
+    --json            print the full report (per-query detail included) as JSON
+
+  gold-seed:
+    --govbot-dir      directory containing repos/ (required)
+    --jurisdiction    restrict to these locale codes (repeatable; default: every cloned repo)
+    --out-identifier  write a self-labeling identifier gold set here (JSONL)
+    --out-title       write a self-labeling unique-title gold set here (JSONL)
+    --max             cap on queries per gold set, evenly sampled (default 300)`)
 }
 
 func runIndex(args []string) {
@@ -201,6 +222,123 @@ func runSearch(args []string) {
 		fmt.Fprintf(os.Stderr, "error encoding response: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// runEval scores BM25 search against one or more gold files and prints
+// recall@k, MRR, and nDCG@k overall and per query category.
+func runEval(args []string) {
+	fs := flag.NewFlagSet("eval", flag.ExitOnError)
+	indexPath := fs.String("index", "", "path to an index built with 'govbot-rag index --out' (required)")
+	k := fs.Int("k", 10, "cutoff for recall@k and nDCG@k, in distinct bills")
+	asJSON := fs.Bool("json", false, "print the full report as JSON")
+	var goldPaths stringSliceFlag
+	fs.Var(&goldPaths, "gold", "gold-set JSONL file (repeatable)")
+	fs.Parse(args)
+
+	if *indexPath == "" || len(goldPaths) == 0 {
+		fmt.Fprintln(os.Stderr, "error: --index and at least one --gold are required")
+		os.Exit(2)
+	}
+	if *k < 1 {
+		fmt.Fprintln(os.Stderr, "error: --k must be at least 1")
+		os.Exit(2)
+	}
+
+	gold, err := eval.LoadGold(goldPaths...)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error loading gold set: %v\n", err)
+		os.Exit(1)
+	}
+	idx, err := index.Load(*indexPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error loading index: %v\n", err)
+		os.Exit(1)
+	}
+
+	rep := eval.Run(gold, eval.BM25Searcher(idx, eval.DefaultChunkDepth), *k)
+
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rep); err != nil {
+			fmt.Fprintf(os.Stderr, "error encoding report: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	fmt.Printf("BM25 baseline, k=%d, %d queries (%d scored, offtopic excluded from overall)\n\n",
+		rep.K, len(rep.PerQuery), rep.Overall.Queries)
+	fmt.Printf("%-12s %7s %9s %7s %9s\n", "category", "queries", fmt.Sprintf("recall@%d", rep.K), "MRR", fmt.Sprintf("nDCG@%d", rep.K))
+	for _, cat := range rep.Categories() {
+		a := rep.ByCategory[cat]
+		if cat == eval.CategoryOffTopic {
+			continue
+		}
+		fmt.Printf("%-12s %7d %9.4f %7.4f %9.4f\n", cat, a.Queries, a.Recall, a.MRR, a.NDCG)
+	}
+	fmt.Printf("%-12s %7d %9.4f %7.4f %9.4f\n", "OVERALL", rep.Overall.Queries, rep.Overall.Recall, rep.Overall.MRR, rep.Overall.NDCG)
+
+	if off, ok := rep.ByCategory[eval.CategoryOffTopic]; ok {
+		fmt.Printf("\nOff-topic queries (%d): top BM25 score min %.2f / mean %.2f / max %.2f\n",
+			off.Queries, off.TopScoreMin, off.TopScoreMean, off.TopScoreMax)
+	}
+}
+
+// runGoldSeed writes two self-labeling gold sets — see eval.SeedIdentifierQueries
+// and eval.SeedTitleQueries for why these need no human labeling: a bill's own
+// id or unique title has exactly one correct answer, by construction.
+func runGoldSeed(args []string) {
+	fs := flag.NewFlagSet("gold-seed", flag.ExitOnError)
+	govbotDir := fs.String("govbot-dir", "", "directory containing repos/ (required)")
+	outIdentifier := fs.String("out-identifier", "", "write the identifier gold set here (required)")
+	outTitle := fs.String("out-title", "", "write the title gold set here (required)")
+	max := fs.Int("max", 300, "cap on queries per gold set, evenly sampled")
+	var jurisdictions stringSliceFlag
+	fs.Var(&jurisdictions, "jurisdiction", "restrict to this locale code (repeatable)")
+	fs.Parse(args)
+
+	if *govbotDir == "" || *outIdentifier == "" || *outTitle == "" {
+		fmt.Fprintln(os.Stderr, "error: --govbot-dir, --out-identifier, and --out-title are all required")
+		os.Exit(2)
+	}
+
+	bills, _, err := corpus.Walk(corpus.WalkOptions{GovbotDir: *govbotDir, Jurisdictions: jurisdictions})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	idQueries := eval.SeedIdentifierQueries(bills, *max)
+	if err := writeGoldFile(*outIdentifier, idQueries); err != nil {
+		fmt.Fprintf(os.Stderr, "error writing %s: %v\n", *outIdentifier, err)
+		os.Exit(1)
+	}
+	titleQueries := eval.SeedTitleQueries(bills, *max)
+	if err := writeGoldFile(*outTitle, titleQueries); err != nil {
+		fmt.Fprintf(os.Stderr, "error writing %s: %v\n", *outTitle, err)
+		os.Exit(1)
+	}
+
+	fmt.Printf("Bills walked:        %d\n", len(bills))
+	fmt.Printf("Identifier queries:  %d -> %s\n", len(idQueries), *outIdentifier)
+	fmt.Printf("Title queries:       %d -> %s\n", len(titleQueries), *outTitle)
+}
+
+// writeGoldFile writes queries as JSONL, the format eval.LoadGold reads.
+func writeGoldFile(path string, queries []eval.Query) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	enc := json.NewEncoder(f)
+	for _, q := range queries {
+		if err := enc.Encode(q); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // runShowChunks cleans and chunks every bill's authoritative version and

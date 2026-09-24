@@ -107,6 +107,117 @@ func TestQuery_IdentifierMatch_DoesNotCollapseZeroPadding(t *testing.T) {
 	}
 }
 
+// TestQuery_IdentifierEmbeddedInSentence is the exact deferred case from
+// Phase 3: a bill's own id, appearing inside an ordinary sentence, must
+// still resolve deterministically — not fall through to BM25 and risk a
+// coincidental body-text collision like Illinois's HB2 (see
+// TestQuery_IdentifierMatch_BeatsCoincidentalBodyTextCollision).
+func TestQuery_IdentifierEmbeddedInSentence(t *testing.T) {
+	idx := index.New()
+	addDoc(idx, index.Doc{
+		BillID: "HB2", Jurisdiction: "il",
+		Body: "Full Text of HB0002 Illinois General Assembly ILGA.GOV",
+	})
+	addDoc(idx, index.Doc{
+		BillID: "HB0002", Jurisdiction: "wy",
+		Body: "AN ACT relating to city, county, state and local powers",
+	})
+	idx.Finalize()
+
+	resp := Query(idx, "show me HB0002", 10)
+
+	if resp.Query.Mode != "identifier" {
+		t.Fatalf("Mode = %q, want %q", resp.Query.Mode, "identifier")
+	}
+	if len(resp.Results) != 1 || resp.Results[0].BillID != "HB0002" || resp.Results[0].Jurisdiction != "wy" {
+		t.Fatalf("expected exactly Wyoming's HB0002, got %+v", resp.Results)
+	}
+}
+
+// TestQuery_OrdinaryWordsWithANumberDoNotExtract checks the regex-shape
+// guard: an ordinary word longer than 4 letters, followed by a number,
+// must never be treated as a candidate identifier at all — "chapter" alone
+// is 7 letters, already over identifierPattern's cap.
+func TestQuery_OrdinaryWordsWithANumberDoNotExtract(t *testing.T) {
+	idx := index.New()
+	addDoc(idx, index.Doc{BillID: "SB100", Body: "chapter 13 bankruptcy exemptions for residents"})
+	idx.Finalize()
+
+	resp := Query(idx, "chapter 13 bankruptcy", 10)
+
+	if resp.Query.Mode != "bm25" {
+		t.Fatalf("Mode = %q, want %q (\"chapter\" is too long to look like a chamber prefix)", resp.Query.Mode, "bm25")
+	}
+	if len(resp.Results) != 1 || resp.Results[0].BillID != "SB100" {
+		t.Fatalf("expected the BM25 match on SB100, got %+v", resp.Results)
+	}
+}
+
+// TestQuery_IdentifierShapeWithoutAMatchFallsToBM25 checks the second
+// guard: a candidate that does look like an id (short letters + digits)
+// but doesn't match any bill actually in the index must not hijack the
+// query into an empty identifier response — it should still fall through
+// to ordinary BM25 search.
+func TestQuery_IdentifierShapeWithoutAMatchFallsToBM25(t *testing.T) {
+	idx := index.New()
+	addDoc(idx, index.Doc{BillID: "SB100", Body: "zoning rules for HB50 corridor overlay districts"})
+	idx.Finalize()
+
+	resp := Query(idx, "is HB50 related to zoning", 10)
+
+	if resp.Query.Mode != "bm25" {
+		t.Fatalf("Mode = %q, want %q (no bill is actually identified \"HB50\")", resp.Query.Mode, "bm25")
+	}
+	if len(resp.Results) != 1 || resp.Results[0].BillID != "SB100" {
+		t.Fatalf("expected the BM25 match on SB100, got %+v", resp.Results)
+	}
+}
+
+// TestQuery_IdentifierMatch_ExcludesTheBillsOwnIdentityDoc: once a bill is
+// found by id, matchByIdentifier must return its real content, not the
+// synthetic per-bill identity document build.go also indexes (see
+// index.KindIdentity) — that doc's Body is just the header text already
+// reported in every result's Title/Jurisdiction/Session fields, so mixing
+// it into "every chunk of the bill" would be noise, not an answer.
+func TestQuery_IdentifierMatch_ExcludesTheBillsOwnIdentityDoc(t *testing.T) {
+	idx := index.New()
+	addDoc(idx, index.Doc{BillID: "HB0002", Kind: index.KindIdentity, Body: "HB0002 · Fast Track Permits Act · WY 2026"})
+	addDoc(idx, index.Doc{BillID: "HB0002", Kind: index.KindPassage, Body: "an act relating to permits"})
+	idx.Finalize()
+
+	resp := Query(idx, "HB0002", 10)
+	if len(resp.Results) != 1 {
+		t.Fatalf("expected only the passage doc, got %d results: %+v", len(resp.Results), resp.Results)
+	}
+	if resp.Results[0].Kind != index.KindPassage {
+		t.Errorf("Kind = %q, want %q (the identity doc must be excluded)", resp.Results[0].Kind, index.KindPassage)
+	}
+}
+
+// TestQuery_ResultAlwaysCarriesTheSourceDocsKind checks both response
+// paths tag every result with the source Doc's Kind — a caller (a future
+// MCP server) needs this to tell a bill's own identity marker apart from
+// its actual text.
+func TestQuery_ResultAlwaysCarriesTheSourceDocsKind(t *testing.T) {
+	idx := index.New()
+	addDoc(idx, index.Doc{BillID: "HB1", Kind: index.KindIdentity, Body: "HB1 Title Act"})
+	addDoc(idx, index.Doc{BillID: "HB1", Kind: index.KindPassage, Body: "the act provides zoning relief"})
+	idx.Finalize()
+
+	// BM25 path: a topical query can surface either kind.
+	bm25Resp := Query(idx, "zoning", 10)
+	if len(bm25Resp.Results) != 1 || bm25Resp.Results[0].Kind != index.KindPassage {
+		t.Fatalf("BM25 path: expected the passage doc tagged %q, got %+v", index.KindPassage, bm25Resp.Results)
+	}
+
+	// Identifier path: already covered by the exclusion test above, but
+	// confirm the surviving result is explicitly tagged, not a zero value.
+	idResp := Query(idx, "HB1", 10)
+	if len(idResp.Results) != 1 || idResp.Results[0].Kind != index.KindPassage {
+		t.Fatalf("identifier path: expected the passage doc tagged %q, got %+v", index.KindPassage, idResp.Results)
+	}
+}
+
 func TestQuery_ResultsRankedDescending(t *testing.T) {
 	idx := index.New()
 	addDoc(idx, index.Doc{BillID: "LOW", WordCount: 10, Body: "rent is mentioned once here among other words"})

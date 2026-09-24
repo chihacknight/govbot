@@ -13,10 +13,33 @@ import (
 	"os"
 )
 
-// Doc is one indexed chunk: everything needed to both score it (WordCount,
-// for BM25's length normalization) and cite it once it's been retrieved.
+// Kind distinguishes what a Doc's Body actually contains, since one bill
+// contributes two different kinds of document to the index (see build.go):
+// its own identity (id, title, jurisdiction, session) and its text
+// passages. Both are scored by the same BM25 (internal/search/bm25.go) —
+// Kind exists so a caller can tell which one matched, not so scoring
+// treats them differently.
+type Kind string
+
+const (
+	// KindPassage is a chunk of a bill's actual text — what every Doc was,
+	// before identity docs existed.
+	KindPassage Kind = "passage"
+	// KindIdentity is the one synthetic per-bill document holding a bill's
+	// id, title, jurisdiction, and session — see chunk.Identity.Header.
+	// It exists so a query like "HB0002" or a bill's own title can score
+	// well on a short, focused document instead of only ever competing
+	// against much longer passage text.
+	KindIdentity Kind = "identity"
+)
+
+// Doc is one indexed document: everything needed to both score it
+// (WordCount, for BM25's length normalization) and cite it once it's been
+// retrieved. Most Docs are chunks of a bill's text (Kind == KindPassage);
+// each bill also contributes exactly one KindIdentity Doc (see build.go).
 type Doc struct {
 	ID           int
+	Kind         Kind
 	BillID       string
 	Jurisdiction string
 	Session      string
@@ -57,7 +80,7 @@ func New() *Index {
 // which the postings lists depend on.
 //
 // terms is passed in rather than tokenized here so callers can reuse one
-// tokenizer (internal/search.Tokenize) for both indexing and querying —
+// tokenizer (internal/tokenize.Tokenize) for both indexing and querying —
 // see that function's doc comment for why the two must never drift apart.
 func (idx *Index) AddDoc(doc Doc, terms []string) {
 	doc.ID = len(idx.Docs)

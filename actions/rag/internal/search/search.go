@@ -1,6 +1,8 @@
 package search
 
 import (
+	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -14,16 +16,17 @@ import (
 // from under a caller (a future MCP server, or a person's own script)
 // once it exists.
 type Result struct {
-	BillID       string `json:"bill_id"`
-	Jurisdiction string `json:"jurisdiction"`
-	Session      string `json:"session"`
-	Title        string `json:"title"`
-	Section      string `json:"section"`
-	Snippet      string `json:"snippet"`
-	Scores       Scores `json:"scores"`
-	Repository   string `json:"repository"`
-	Commit       string `json:"commit"`
-	Path         string `json:"path"`
+	BillID       string     `json:"bill_id"`
+	Jurisdiction string     `json:"jurisdiction"`
+	Session      string     `json:"session"`
+	Title        string     `json:"title"`
+	Section      string     `json:"section"`
+	Snippet      string     `json:"snippet"`
+	Scores       Scores     `json:"scores"`
+	Repository   string     `json:"repository"`
+	Commit       string     `json:"commit"`
+	Path         string     `json:"path"`
+	Kind         index.Kind `json:"kind"` // "identity" or "passage" — see index.Doc.Kind
 }
 
 // Scores holds every ranking signal a result carries. Dense and RRF are
@@ -63,9 +66,13 @@ type Truncation struct {
 const snippetMaxRunes = 240
 
 // Query either (a) returns every chunk of a bill whose identifier exactly
-// matches queryText, if one does, or (b) tokenizes queryText with the same
-// tokenizer the index was built with, scores every matching document with
-// BM25, and returns the top limit results in ranked order.
+// matches queryText, if one does, (b) returns every chunk of a bill whose
+// identifier is found as a substring of queryText (see
+// extractIdentifierCandidates — "show me HB0002" still resolves this way),
+// or (c) tokenizes queryText with the same tokenizer the index was built
+// with, scores every matching document with BM25 (including each bill's
+// own identity document — see internal/index/build.go), and returns the
+// top limit results in ranked order.
 //
 // Identifier lookup is a separate path, not folded into BM25 scoring — a
 // real design point found by testing this end to end, not assumed up
@@ -92,6 +99,30 @@ func Query(idx *index.Index, queryText string, limit int) Response {
 				Limit:         limit,
 			},
 			Caveats: []string{"Matched by bill identifier, not free-text relevance."},
+		}
+	}
+
+	// The whole query isn't an identifier — but a phrase around one might be
+	// ("show me HB0002"). Try every id-shaped substring found in the query,
+	// in the order they appear, before falling to BM25. This is what makes
+	// bill-id search work in a real sentence, not only a bare id typed
+	// alone — see extractIdentifierCandidates's doc comment.
+	for _, candidate := range extractIdentifierCandidates(queryText) {
+		results, total, ok := matchByIdentifier(idx, candidate, limit)
+		if !ok {
+			continue
+		}
+		return Response{
+			Query:   QueryEcho{Text: queryText, Mode: "identifier"},
+			Results: results,
+			Truncation: Truncation{
+				Returned:      len(results),
+				TotalMatching: total,
+				Limit:         limit,
+			},
+			Caveats: []string{
+				fmt.Sprintf("Matched %q as a bill identifier found in the query, not free-text relevance.", candidate),
+			},
 		}
 	}
 
@@ -132,6 +163,7 @@ func Query(idx *index.Index, queryText string, limit int) Response {
 			Repository:   doc.Repository,
 			Commit:       doc.Commit,
 			Path:         doc.Path,
+			Kind:         doc.Kind,
 		})
 	}
 
@@ -160,6 +192,12 @@ func Query(idx *index.Index, queryText string, limit int) Response {
 // Illinois's is genuinely "HB2" for a *different* bill — collapsing those
 // would conflate two unrelated bills from two different states, the exact
 // mistake this function exists to avoid.
+//
+// The matching bill's own KindIdentity doc is deliberately excluded here:
+// once a bill is identified by id, the caller wants that bill's actual
+// text, and the identity doc is just the header text repeated (its
+// Body equals what Title already reports on every other result) — mixing
+// it in among real chunks would be noise, not an answer.
 func matchByIdentifier(idx *index.Index, queryText string, limit int) (results []Result, total int, matched bool) {
 	normalized := normalizeIdentifier(queryText)
 	if normalized == "" {
@@ -168,6 +206,9 @@ func matchByIdentifier(idx *index.Index, queryText string, limit int) (results [
 
 	var docs []index.Doc
 	for _, doc := range idx.Docs {
+		if doc.Kind == index.KindIdentity {
+			continue
+		}
 		if normalizeIdentifier(doc.BillID) == normalized {
 			docs = append(docs, doc)
 		}
@@ -196,9 +237,33 @@ func matchByIdentifier(idx *index.Index, queryText string, limit int) (results [
 			Repository: doc.Repository,
 			Commit:     doc.Commit,
 			Path:       doc.Path,
+			Kind:       doc.Kind,
 		})
 	}
 	return results, total, true
+}
+
+// identifierPattern matches a bill-id shape anywhere in a string: 1-4
+// letters (a chamber prefix, e.g. "HB", "SB", "HR", "HJR"), an optional
+// space, then 1-6 digits (the bill number) — e.g. "HB0002", "SB575",
+// "HR 1". The letter count is capped at 4 specifically so an ordinary word
+// followed by a number can't match it: "chapter 13" doesn't qualify
+// because "chapter" alone is 7 letters, already over the cap; a real
+// statute citation like "16-13-101" has no letters at all. This is a
+// necessary condition, not sufficient — matchByIdentifier still requires
+// the candidate to exist in the index before it's ever treated as an id
+// lookup, so a coincidental match like "SEC 5" only fires if some bill is
+// actually identified "SEC5".
+var identifierPattern = regexp.MustCompile(`(?i)\b([A-Za-z]{1,4})\s?(\d{1,6})\b`)
+
+// extractIdentifierCandidates returns every id-shaped substring found
+// anywhere in queryText, in the order they appear — so "show me HB0002"
+// yields ["HB0002"], letting Query recognize a bill id embedded in an
+// ordinary sentence, not only a query that is nothing but the id. Found
+// during Phase 3 testing: without this, "show me HB0002" fell straight to
+// BM25 and returned Illinois's HB2 (see matchByIdentifier's doc comment).
+func extractIdentifierCandidates(queryText string) []string {
+	return identifierPattern.FindAllString(queryText, -1)
 }
 
 // normalizeIdentifier lowercases and removes all whitespace, so "HR 1" and

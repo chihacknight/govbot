@@ -1,0 +1,375 @@
+# govbot-rag: hybrid search over legislative text
+
+Status: Phases 0–3 built and verified against the real corpus. Phases 4–7 designed,
+not yet built. This document describes the whole feature — what exists and what's next.
+
+## 1. Problem
+
+govbot turns legislative data into git repos anyone can clone, and PR #122 ("Govbot MCP
+MVP") made that queryable from Claude Desktop — but only over metadata. Verified in
+`actions/govbot/src/selectors.rs::ocd_files_select_default`: the text govbot embeds and
+tags is built from **title, subjects, abstracts, session, organization, and action
+descriptions only**. It never opens a bill's actual body. `govbot query --text` is a
+whole-word AND filter over that same metadata, with no ranking.
+
+The bill bodies are on disk, though — every scraped PDF/HTML/XML has a sibling
+`*_extracted.txt` (Wyoming alone has 1,291 of them) — nothing reads them. The PR's own
+author measured the consequence: an embedding built from titles alone "barely separates
+on-topic from off-topic" — a rent bill scored 0.606 against an unrelated drinking-age
+bill's 0.596.
+
+`actions/rag/` closes that gap: a Go CLI that indexes what bills actually *say* and
+serves ranked, cited passages, addressing open issue #31 ("Extract full bill text from
+PDFs for RAG"). A future MCP server (issue #25, out of scope here) can shell out to it,
+preserving PR #122's principle — the server owns no index and no data model, so anything
+Claude says is reproducible from a terminal.
+
+## 2. Goals and non-goals
+
+**Goals**
+- Hybrid retrieval: exact-term (BM25) and meaning-based (dense embeddings) search, fused
+  by rank (Reciprocal Rank Fusion) — each covers the other's blind spot (identifiers and
+  proper nouns for BM25; paraphrase for dense).
+- Every result carries a citation checkable from a terminal: repository, commit, path.
+- $0, local, no API key — matches govbot's existing embedding stack and ethos.
+- Every stage individually verifiable, with real measured numbers, not estimates.
+
+**Non-goals**
+- Not a hosted, multi-tenant search service — this runs on one person's machine, over
+  the jurisdictions they've cloned.
+- Not a rewrite of govbot's existing tagging/coverage tooling — this is a new,
+  independent CLI, not a replacement for anything in `actions/govbot/`.
+- Not a Go MCP server (issue #25) — a separate, later effort this CLI is designed to
+  support.
+
+## 3. Architecture
+
+Two pipelines, running at different times, for different reasons — build time is a
+batch job (minutes are fine); query time runs per question (must be fast):
+
+```
+BUILD TIME  (govbot-rag index, run once per jurisdiction)
+
+  govbot_data/   WALK      CLEAN       CHUNK        EMBED       INDEX
+  (raw files) → pick the → strip PDF → cut into  → turn text → write to
+               authori-    line-nos,    labeled,     into a      disk:
+               tative      furniture,   overlapping  vector      postings
+               version     rejoin       windows      (Phase 5)   (BM25) +
+               per bill    paragraphs                            vectors (Phase 5)
+
+QUERY TIME  (govbot-rag search, run fresh per question)
+
+  "can my landlord   →  BM25  ─┐
+   raise my rent?"      dense ─┴→  RRF  →  top N  →  cited, ranked
+                       (Phase 5)  (Phase 6)           JSON result
+```
+
+Package layout (`actions/rag/`):
+
+```
+cmd/govbot-rag/        CLI: index | search | eval
+internal/corpus/       discover bills, resolve versions, clean text, resolve commits
+internal/chunk/        section-aware windowing
+internal/tokenize/     the one text→term boundary, shared by index and search
+internal/index/        hand-written inverted index (BM25 half); Bleve vector index (Phase 5)
+internal/search/       BM25 scoring, identifier lookup, RRF (Phase 6), citation assembly
+internal/embed/        embedding model interface (Phase 5)
+internal/eval/         recall/MRR/nDCG harness (Phase 4)
+```
+
+## 4. Design decisions
+
+### 4.1 Document unit: one authoritative version per bill
+
+A bill folder holds many files — Wyoming's `HB0002` has an Introduced and an Enrolled
+version plus 7 amendment files. Indexing all of them naively returns **failed
+amendments as if they were law**, and fills a result page with near-duplicates of one
+bill.
+
+`corpus.Bill.Authoritative()` picks one: `Enrolled` > `Engrossed` > `Introduced`,
+ranked from each version's own `Source: versions - <note>` header (not the filename,
+which differs unpredictably by jurisdiction — Wyoming embeds the note in the filename,
+Illinois uses a fixed `bill_content_` stem, Congress uses its own bill-slug scheme).
+Amendments are classified by the same note (`"House Amendment 001"` etc. — no separate
+schema field marks them) and excluded by default.
+
+### 4.2 Cleaning: required, not polish
+
+Raw extracted text carries real damage from PDF-to-text conversion. Wyoming's HB0002:
+
+```
+2026 STATE OF WYOMING 26LSO-0191        <- page header, repeats every page
+ 1 AN ACT relating to city, county,     <- PDF line number, resets each page
+ 2 requiring local government
+ 2 HB0002                               <- page footer
+```
+
+`corpus.Clean()` strips line-number prefixes (detected generically — a per-document
+fraction of lines matching the pattern, not a per-jurisdiction rule), strips repeated
+headers/footers (verbatim repetition, and digit-normalized *templates* for a footer
+whose page number varies but surrounding text doesn't), then rejoins the resulting
+hard-wrapped lines into flowing paragraphs. Three real bugs were found and fixed by
+testing against actual output rather than trusting the design: a multi-line Official
+Title swallowing the next header field; a page-transition blank line splitting one
+sentence into two; a bare footer digit gluing onto a sentence's end.
+
+**Known limitation, deliberately deferred**: Illinois's drafting-office footer
+(`"HB0002- 2 -LRB104 03384 SPS 13406 b"`, page number embedded mid-string) is present in
+~97% of sampled IL bills and evades both line- and sentence-level detection, because
+Illinois's HTML extraction produces almost no real line breaks — every repeat sits
+inside one continuous line, and the footer doesn't end at a sentence boundary either
+(verified: it glues directly onto the next word, sometimes mid-word). A real fix needs a
+different technique — anchor on the drafting-code's shape (`[A-Z]{2,6}\d{2,6}`, generic,
+not Illinois-specific) and remove a fixed-width window around each occurrence. Measured
+impact is index noise (rare tokens like `lrb104` nobody would type as a query), not the
+false-positive class of bug identifier lookup below addresses — deferred pending
+evidence from the Phase 4 eval harness that it actually matters.
+
+### 4.3 Chunking: section-aware windows
+
+Two reasons to chunk: the eventual embedding model truncates at 256 tokens, and one
+vector for a whole multi-topic bill lands at the average of its topics, matching none of
+them. `chunk.Split()` windows at ~180 words (a conservative words-to-tokens estimate for
+legal text, to be recalibrated once Phase 5's real tokenizer exists) with ~20% overlap,
+splitting at section boundaries so a chunk never mixes two sections — verified with
+overlap disabled across a section boundary and enabled within one.
+
+Section headings are detected **anywhere in a paragraph**, not just at its start —
+needed because Illinois/Congress extraction doesn't produce Wyoming's PDF-page-shaped
+paragraph breaks; a real Illinois bill's entire body can be one ~7-line blob with a
+heading sitting mid-line. Congress's own convention (`"SEC. 10101. REPEAL OF..."`, not
+the spelled-out word "Section") is matched separately, disambiguated from an inline
+cross-reference by requiring the following word be entirely uppercase — a real
+heading's title, not a normal sentence's capitalized first letter.
+
+Every chunk carries an identity header (`HB0002 · Fast Track Permits Act · WY 2026 ·
+§16-13-102`) so it makes sense retrieved alone, and a separate `Body` (no header) for
+scoring — otherwise every chunk from one bill would score artificially high on that
+bill's own title words.
+
+*Performance note*: the first working implementation of mid-paragraph heading detection
+rescanned a shrinking tail on every match, measured at 4m37s over the full corpus (~17x
+regression). Replaced with a single upfront pass per paragraph (find every heading
+position, then cut), measured at 24s.
+
+### 4.4 Lexical index: hand-written, not a search library
+
+`internal/index` is a `map[string][]Posting{DocID, TermFreq}` plus corpus-wide stats
+(`N`, `AvgDocLen`), persisted with `encoding/gob`. Deliberately not built on Bleve or any
+search library for this half: Bleve's own `Search()` computes its own relevance score
+internally, which would make "hand-written BM25" not actually true in the one place it's
+claimed. Verified there's a lower-level escape hatch (`Index.Advanced()` exposes raw
+term/document frequency for custom scoring), but wiring a custom tokenizer through that
+path is real complexity avoidable at this scale — 503,778 chunks and 339,070 terms fit
+comfortably in memory. Revisit if Phase 7's full-56-jurisdiction corpus doesn't.
+
+### 4.5 BM25, by hand
+
+```
+score(D,Q) = Σ IDF(q) · f(q,D)·(k1+1) / (f(q,D) + k1·(1 - b + b·|D|/avgdl))
+IDF(q)     = ln((N - df(q) + 0.5) / (df(q) + 0.5) + 1)      [smoothed: never negative]
+```
+
+`k1=1.2` (term-frequency saturation), `b=0.75` (length normalization) — the conventional
+defaults, exposed as parameters for later tuning. Unit-tested against a hand-computed
+3-document toy corpus with the formula written out independently in the test, not
+derived from the implementation — catches a wrong parenthesization or transposed
+constant that a golden-output-only test would miss.
+
+### 4.6 Identifier lookup and bill identity
+
+A real design point found by testing end to end, not assumed up front. Searching
+`"HB0002"` originally returned Illinois's `HB2` instead of Wyoming's real `HB0002`, for
+two compounding reasons:
+
+- Wyoming's own bill ID gets correctly **stripped from its own text** by cleaning (§4.2)
+  as repeated page furniture — a well-cleaned bill's ID often isn't in its own body text
+  at all, which is *correct*, since keeping it would inflate that bill's own term
+  frequency.
+- Illinois's HB2 coincidentally contains the literal string `"HB0002"` in its own
+  ILGA.GOV page title (that jurisdiction's own zero-padding convention, unrelated to
+  Wyoming's real bill).
+
+`search.matchByIdentifier` checks for an exact (case/whitespace-insensitive, never
+zero-padding-insensitive — `HB2` and `HB0002` are genuinely different bills from
+different states) match against `Doc.BillID` before BM25 runs, returning every chunk of
+that bill directly. This mirrors govbot's own existing CLI, where `--identifier` is
+already a separate field match from `--text` free-text search.
+
+**Amendment: an identity document per bill, and matching an id embedded in a sentence.**
+Two gaps remained after the above, found and measured, not assumed:
+
+1. **Bill identity wasn't searchable at all.** A bill's id, title, jurisdiction, and
+   session never appeared in the index — only chunk bodies did — so a query like
+   `"Fast Track Permits Act"` had to rely on the body happening to restate its own title.
+   Fix: `internal/index/build.go` now indexes one extra, short **identity document** per
+   bill (`Doc.Kind = KindIdentity`), built from the same `chunk.Identity.Header()` a
+   chunk's own display header uses — not the header folded into every chunk, which was
+   considered and rejected: repeating it per chunk would multiply a title term's document
+   frequency by that bill's chunk count (up to 1,796× for the corpus's largest bill),
+   distorting BM25's IDF for every other bill, and would let one bill's chunks fill every
+   result slot on a title match. A single short document lets BM25's own length
+   normalization do the work instead: a 7-word identity doc naturally outscores a
+   95-word passage that merely mentions the same term once.
+2. **The identifier path only fired on an exact whole-query match.** `"show me HB0002"`
+   normalized to `"showmehb0002"`, matched no bill, and fell through to BM25 — which
+   could then return the same Illinois/Wyoming collision as above. Fix:
+   `extractIdentifierCandidates` scans the query for an id-shaped substring (1-4 letters,
+   optional space, 1-6 digits — bounded specifically so an ordinary word like "chapter"
+   can't qualify), and only treats a candidate as an identifier if it actually matches a
+   bill in the index — otherwise the query falls through to BM25 as normal, so
+   `"chapter 13 bankruptcy"` is never hijacked.
+
+**Measured, on a real 3-way before/identity-only/both comparison** (300 self-labeling
+queries each — `eval/gold-identifier.jsonl`, `eval/gold-title.jsonl` — over the same
+il+usa+wy corpus, `k=10`, via `git stash` on the exact changed files since nothing had
+been committed yet):
+
+| | identifier recall@10 / MRR / nDCG@10 | title recall@10 / MRR / nDCG@10 |
+|---|---|---|
+| before | 0.6633 / 0.5617 / 0.5851 | 0.8867 / 0.7754 / 0.8030 |
+| identity doc only | 0.9800 / 0.9277 / 0.9399 | 0.9933 / 0.9798 / 0.9832 |
+| both changes | **1.0000 / 0.9817 / 0.9865** | 0.9933 / 0.9798 / 0.9832 |
+
+Title numbers don't move between the last two rows — expected, since a title is never
+id-shaped, so query-side extraction never touches it; all of that improvement comes from
+the identity doc alone. For identifiers, the identity doc alone gets most of the way
+there (BM25 ranking favors the short document); query extraction closes the rest and
+fixes MRR specifically (0.9277 → 0.9817) by making rank-1 deterministic instead of
+depending on ranking. Also measured: `AvgDocLen` moved from 94.8 to 90.1 words (the
+~30,674 new short documents pull the corpus average down), distinct terms rose from
+339,070 to 343,589, index size rose 2.6% (725.9 MB → 745.0 MB).
+
+A bug surfaced only by inspecting real output, not by a test: `matchByIdentifier`
+matches on `Doc.BillID`, which the new identity document also carries, so once a bill
+was found by id its own identity document came back mixed in among its real content
+chunks. Fixed by excluding `KindIdentity` docs from `matchByIdentifier`'s results —
+once a bill is identified, the caller gets its actual text, not the marker used to find
+it.
+
+**Known limitation, not built:** identifier mode returns a bill's chunks in document
+order, ignoring any other words in the query — `"what does HB2 say about schools"`
+returns all of HB2's chunks, not ranked by "schools". `matchByIdentifier` also remains
+an O(n) linear scan over every doc (measured ~20ms average on the full corpus).
+
+### 4.7 Reciprocal Rank Fusion (Phase 6, designed, not yet built)
+
+```
+RRF(d) = Σ 1/(k + rank_i(d))     across retrievers i, default k=60
+```
+
+Rank-only fusion, not score-summing: BM25 scores are unbounded and query-dependent while
+cosine similarity is bounded (~0.3–0.7 in practice); summing would let BM25 dominate
+regardless of relevance, and per-query min-max normalization is sensitive to a single
+outlier. `k` dampens how much the top rank dominates — tuned against the Phase 4 eval
+harness once dense retrieval exists to fuse against.
+
+### 4.8 Output contract
+
+```json
+{
+  "query":   { "text": "...", "mode": "bm25", "rrf_k": null },
+  "results": [{ "bill_id": "HB0002", "jurisdiction": "wy", "session": "2026",
+                "title": "Fast Track Permits Act.", "section": "§16-13-102",
+                "snippet": "...", "scores": { "bm25": 14.7, "dense": null, "rrf": null },
+                "repository": "wy-legislation", "commit": "607c848", "path": "...",
+                "kind": "passage" }],
+  "truncation": { "returned": 10, "total_matching": 214, "limit": 10 },
+  "caveats": [ "Amendments are excluded from the index..." ]
+}
+```
+
+`mode` is `"identifier"`, `"bm25"`, or (Phase 6) `"hybrid"`; `dense`/`rrf` stay `null`
+until Phases 5–6 fill them in, so the shape never changes under a caller once it exists.
+`kind` (`"passage"` or `"identity"`, §4.6) is additive — introduced after this contract
+was first written, without changing anything already in it.
+Every result carries repository + commit + path — a citation without a commit is a
+citation nobody can check, per PR #122's own stated rule. Line numbers were dropped from
+an earlier draft of this contract: `Clean()` (§4.2) deliberately rejoins hard-wrapped
+lines, so no exact correspondence to the original file's line numbers survives past it.
+A citation is still fully checkable — open the file at that commit, search for the
+snippet — just not by line span.
+
+## 5. Phases
+
+| Phase | What | Status |
+|---|---|---|
+| 0 | Environment: Go, duckdb, clone IL+USA (the PR's own verified jurisdictions) | Done |
+| 1 | Walk + clean, no ML — `index --dry-run` | Done |
+| 2 | Section-aware chunking — `--show-chunks` | Done |
+| 3 | Hand-written BM25, end to end — `index --out`, `search` | Done |
+| 4 | Eval harness — recall@k, MRR, nDCG against gold queries | In progress |
+| 5 | Dense retrieval — embeddings (hugot) + Bleve vector index | Designed |
+| 6 | RRF fusion + tuning — three-way ablation (BM25/dense/hybrid) | Designed |
+| 7 | Scale to all 56 jurisdictions | Designed |
+
+**Phase 0–3, measured on the real full IL+USA+WY corpus**: 30,674 bills, 503,778
+chunks, 339,070 distinct terms, 35s build time, 693MB index on disk. `search "rent"`
+returns 20/20 genuine landlord/tenant/housing results — reproducing the PR's own
+`"rent"`/`"Trenton"` false-positive as a passing regression test, since exact-term
+tokenization can't produce that substring match by construction.
+
+**Phase 3 amendment — bill identity searchable.** Added after the above was already
+measured: an identity document per bill plus query-side identifier extraction (§4.6),
+raising identifier recall@10 from 0.66 to 1.00 and title recall@10 from 0.89 to 0.99 on
+300-query self-labeling gold sets, now committed at `eval/gold-identifier.jsonl` and
+`eval/gold-title.jsonl`.
+
+**Phase 4 — eval harness.** `internal/eval` (metrics, gold-set loader, runner) and the
+`eval`/`gold-seed` CLI subcommands are built and tested — see §4.6 above for its first
+real use, measuring the identity-doc amendment. Two more gold sets remain, deliberately
+different from the seeded ones above (which are self-labeling and only measure
+identifier/title retrieval): (a) free and large — bills carry jurisdiction-assigned
+`subject` fields as human-applied topic labels; measured that IL and USA/Congress leave
+this empty (0/3000 sampled each), so this set needs a small additional California clone,
+verified to populate it (`AB1` carries `subject: ["BudgetActof2024"]`); (b) small and
+hand-written — ~50 questions phrased the way a person would actually ask, the only set
+that measures the paraphrase gap dense retrieval exists to close, labeled by the author
+against BM25-pooled candidates. Metrics: recall@k, MRR, nDCG@k, reported for BM25-only
+before dense retrieval exists, so there's a real baseline to compare against later.
+
+**Phase 5 — dense retrieval.** `all-MiniLM-L6-v2` via
+[hugot](https://github.com/knights-analytics/hugot) — same model family govbot's Rust
+CLI already uses, preserving the $0/local/no-API-key property. Pure-Go backend always
+available; optional ONNX Runtime backend for bulk indexing throughput, same API.
+[Bleve](https://github.com/blevesearch/bleve)'s HNSW index stores vectors — worth not
+hand-rolling here, unlike the lexical index (§4.4), since HNSW is a substantial algorithm
+in its own right. Expect dense-only to *lose* to BM25 on identifier/proper-noun queries
+and *win* on paraphrase — confirming both is the actual argument for hybrid, not an
+assumption to skip past.
+
+**Phase 6 — RRF + tuning.** Fuse BM25 and dense rankings (§4.7); sweep `k`, chunk size,
+and overlap against the Phase 4 eval harness. Deliverable is the three-way ablation
+table (BM25 / dense / hybrid), and hybrid must not score worse than either half alone —
+if it does, that's a fusion bug or a tokenizer mismatch between the two retrievers, not
+a result to report as-is.
+
+**Phase 7 — scale.** Full 56-jurisdiction clone (~23GB). Report measured bills/
+versions/chunks — not the estimate from GitHub's truncated tree API used early in
+planning, the real count from actually indexing it. Explicit edge-case jurisdictions:
+Wyoming (corrupt vote rows, already handled upstream by PR #122), Massachusetts (11,287
+bills, zero recorded roll-call votes), Alaska (vote totals with no individual member
+rows) — chosen because they're exactly the cases where "no results" must not be
+confused with "nothing happened."
+
+## 6. Verification
+
+Every number in this document is measured against the real corpus, not estimated —
+`go test ./...` (46 tests as of Phase 3, built from real bill text and real bugs found,
+not synthetic golden output) plus hand-run CLI verification:
+
+```bash
+govbot-rag index --govbot-dir ~/govbot_data --out ./index.gob
+govbot-rag search --index ./index.gob "can my landlord raise my rent mid-lease"
+govbot-rag search --index ./index.gob "rent"          # PR's own regression case
+govbot-rag search --index ./index.gob "HB0002"        # identifier lookup
+```
+
+## 7. Open questions
+
+- Issue #31 has a volunteer (`@frankies2727`, no PR since May) — worth a comment before
+  proposing this upstream, to avoid duplicated work.
+- #31 was filed before extraction landed in `actions/extract/`; confirm the remaining
+  ask is the retrieval/projection half this builds, not extraction itself.
+- Index artifacts are large and fully derived from source text — confirm they stay
+  gitignored, never committed, in any eventual PR.

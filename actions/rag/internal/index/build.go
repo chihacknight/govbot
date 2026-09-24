@@ -3,6 +3,7 @@ package index
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/chihacknight/govbot/actions/rag/internal/chunk"
 	"github.com/chihacknight/govbot/actions/rag/internal/corpus"
@@ -66,22 +67,52 @@ func Build(opts BuildOptions) (*Index, BuildStats, error) {
 			continue
 		}
 
-		chunks := chunk.Split(text, chunk.Identity{
+		identity := chunk.Identity{
 			BillID:       b.Identifier,
 			Title:        b.Title,
 			Jurisdiction: b.Jurisdiction,
 			Session:      b.LegislativeSession,
-		}, opts.ChunkOptions)
-
+		}
+		chunks := chunk.Split(text, identity, opts.ChunkOptions)
 		repository := filepath.Base(b.RepoRoot)
+
+		// One identity doc per bill, indexed separately from its passages
+		// (below). This is what makes a bill's own id/title/jurisdiction
+		// searchable at all: a passage's Body never contains them (a
+		// well-cleaned bill often strips its own id as repeated page
+		// furniture — see search.matchByIdentifier's doc comment), and
+		// folding the header into every passage instead was rejected —
+		// see the plan's "why not simply tokenize Chunk.Text" section —
+		// because repeating it per chunk would inflate that bill's own
+		// title terms' document frequency by its chunk count (up to 1,796
+		// for the corpus's largest bill), distorting BM25's IDF for
+		// everyone, and would let one bill's chunks fill every result slot
+		// on a title match. A single short identity doc avoids both: BM25
+		// naturally favors a short, focused document over a long passage
+		// that merely mentions the same terms once.
+		header := identity.Header("")
+		idx.AddDoc(Doc{
+			Kind:         KindIdentity,
+			BillID:       b.Identifier,
+			Jurisdiction: b.Jurisdiction,
+			Session:      b.LegislativeSession,
+			Title:        b.Title,
+			Repository:   repository,
+			Commit:       commit,
+			Path:         auth.TextPath,
+			Body:         header,
+			WordCount:    len(strings.Fields(header)),
+		}, tokenize.Tokenize(header))
+
 		for _, c := range chunks {
 			// Tokenize Body, not Text: Text carries the identity header
 			// (bill id, title, jurisdiction) prepended for embedding, and
-			// scoring that too would make every chunk from one bill score
-			// artificially high on that bill's own title words — see
+			// scoring that too would double-count the identity terms this
+			// bill's dedicated identity doc (above) already carries — see
 			// chunk.Chunk's doc comment.
 			terms := tokenize.Tokenize(c.Body)
 			idx.AddDoc(Doc{
+				Kind:         KindPassage,
 				BillID:       b.Identifier,
 				Jurisdiction: b.Jurisdiction,
 				Session:      b.LegislativeSession,

@@ -20,10 +20,13 @@ type Identity struct {
 	Session      string
 }
 
-// header renders "HB0002 · Fast Track Permits Act · WY 2026 · §16-13-101",
+// Header renders "HB0002 · Fast Track Permits Act · WY 2026 · §16-13-101",
 // omitting any part that's empty (a bill with no title, or a chunk taken
-// before the first section heading, still gets a usable header).
-func (id Identity) header(section string) string {
+// before the first section heading, still gets a usable header). Exported
+// so internal/index/build.go can build a bill's identity document from the
+// same text a chunk's own header uses — one definition of "what identifies
+// a bill", not two that could drift apart.
+func (id Identity) Header(section string) string {
 	parts := make([]string, 0, 4)
 	if id.BillID != "" {
 		parts = append(parts, id.BillID)
@@ -253,7 +256,7 @@ func Split(cleanedText string, id Identity, opts Options) []Chunk {
 
 	appendChunk := func(body string) {
 		chunks = append(chunks, Chunk{
-			Text:      id.header(currentSection) + "\n\n" + body,
+			Text:      id.Header(currentSection) + "\n\n" + body,
 			Body:      body,
 			Section:   currentSection,
 			Index:     len(chunks),

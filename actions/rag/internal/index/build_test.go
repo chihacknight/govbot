@@ -53,11 +53,28 @@ func TestBuild_EndToEnd(t *testing.T) {
 	if stats.ChunksIndexed == 0 {
 		t.Fatal("expected at least one chunk indexed")
 	}
-	if idx.N != stats.ChunksIndexed {
-		t.Errorf("idx.N = %d, want %d (one Doc per chunk)", idx.N, stats.ChunksIndexed)
+	// One identity doc per bill, plus one Doc per chunk.
+	if want := stats.ChunksIndexed + stats.BillsIndexed; idx.N != want {
+		t.Errorf("idx.N = %d, want %d (one identity doc per bill + one Doc per chunk)", idx.N, want)
 	}
 
-	doc := idx.Docs[0]
+	// Docs[0] is the bill's identity doc: AddDoc is called for it first,
+	// before any of the bill's chunks (see build.go).
+	identityDoc := idx.Docs[0]
+	if identityDoc.Kind != KindIdentity {
+		t.Errorf("Docs[0].Kind = %q, want %q", identityDoc.Kind, KindIdentity)
+	}
+	if identityDoc.Body != "HB0001 · Test Rent Bill · IL 104th" {
+		t.Errorf("identity doc Body = %q, want the identity header text", identityDoc.Body)
+	}
+	if len(idx.Postings["hb0001"]) == 0 {
+		t.Error(`expected "hb0001" in postings, from the identity doc — this is what makes bill-id search work`)
+	}
+
+	doc := idx.Docs[1]
+	if doc.Kind != KindPassage {
+		t.Errorf("Docs[1].Kind = %q, want %q", doc.Kind, KindPassage)
+	}
 	if doc.BillID != "HB0001" {
 		t.Errorf("BillID = %q, want HB0001", doc.BillID)
 	}

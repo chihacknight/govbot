@@ -32,14 +32,14 @@ func TestSectionLabel(t *testing.T) {
 
 func TestIdentity_Header(t *testing.T) {
 	id := Identity{BillID: "HB0002", Title: "Fast Track Permits Act.", Jurisdiction: "wy", Session: "2026"}
-	got := id.header("§16-13-101")
+	got := id.Header("§16-13-101")
 	want := "HB0002 · Fast Track Permits Act. · WY 2026 · §16-13-101"
 	if got != want {
 		t.Errorf("header = %q, want %q", got, want)
 	}
 
 	// A chunk taken before any section heading still gets a usable header.
-	gotNoSection := id.header("")
+	gotNoSection := id.Header("")
 	wantNoSection := "HB0002 · Fast Track Permits Act. · WY 2026"
 	if gotNoSection != wantNoSection {
 		t.Errorf("header(\"\") = %q, want %q", gotNoSection, wantNoSection)
