@@ -134,11 +134,11 @@ func TestQuery_IdentifierEmbeddedInSentence(t *testing.T) {
 	}
 }
 
-// TestQuery_OrdinaryWordsWithANumberDoNotExtract checks the regex-shape
-// guard: an ordinary word longer than 4 letters, followed by a number,
-// must never be treated as a candidate identifier at all — "chapter" alone
-// is 7 letters, already over identifierPattern's cap.
-func TestQuery_OrdinaryWordsWithANumberDoNotExtract(t *testing.T) {
+// TestQuery_OrdinaryWordsWithANumberAreNotHijacked: "chapter 13" has the
+// shape of an identifier, so it IS extracted as a candidate — the protection
+// is that no bill is actually identified "CHAPTER13", so the query must fall
+// through to BM25 rather than become an empty identifier response.
+func TestQuery_OrdinaryWordsWithANumberAreNotHijacked(t *testing.T) {
 	idx := index.New()
 	addDoc(idx, index.Doc{BillID: "SB100", Body: "chapter 13 bankruptcy exemptions for residents"})
 	idx.Finalize()
@@ -146,7 +146,7 @@ func TestQuery_OrdinaryWordsWithANumberDoNotExtract(t *testing.T) {
 	resp := Query(idx, "chapter 13 bankruptcy", 10)
 
 	if resp.Query.Mode != "bm25" {
-		t.Fatalf("Mode = %q, want %q (\"chapter\" is too long to look like a chamber prefix)", resp.Query.Mode, "bm25")
+		t.Fatalf("Mode = %q, want %q (no bill is identified \"CHAPTER13\")", resp.Query.Mode, "bm25")
 	}
 	if len(resp.Results) != 1 || resp.Results[0].BillID != "SB100" {
 		t.Fatalf("expected the BM25 match on SB100, got %+v", resp.Results)
@@ -293,5 +293,70 @@ func TestTruncateSnippet(t *testing.T) {
 	got := truncateSnippet(long, 10)
 	if r := []rune(got); len(r) != 11 || r[10] != '…' { // 10 runes + the ellipsis
 		t.Errorf("truncateSnippet(_, 10) = %q, want 10 runes + ellipsis", got)
+	}
+}
+
+// Federal resolution types are longer than any state prefix: an earlier
+// 4-letter cap missed both of these on the real corpus.
+func TestExtractIdentifierCandidates_LongFederalPrefixes(t *testing.T) {
+	for query, want := range map[string]string{
+		"show me HJRES 5":        "HJRES 5",
+		"what does SCONRES 7 do": "SCONRES 7",
+		"HCONRES12 and the rest": "HCONRES12",
+	} {
+		got := extractIdentifierCandidates(query)
+		if len(got) == 0 || got[0] != want {
+			t.Errorf("extractIdentifierCandidates(%q) = %v, want first %q", query, got, want)
+		}
+	}
+}
+
+func TestQuery_LongFederalIdentifierResolves(t *testing.T) {
+	idx := index.New()
+	addDoc(idx, index.Doc{BillID: "SCONRES 7", Jurisdiction: "usa", Kind: index.KindPassage, Body: "concurrent resolution text"})
+	addDoc(idx, index.Doc{BillID: "SCONRES 1", Jurisdiction: "usa", Kind: index.KindPassage, Body: "another resolution"})
+	idx.Finalize()
+
+	resp := Query(idx, "show me SCONRES 7", 10)
+	if resp.Query.Mode != "identifier" || len(resp.Results) != 1 || resp.Results[0].BillID != "SCONRES 7" {
+		t.Fatalf("mode=%q results=%+v, want exactly SCONRES 7 via identifier mode", resp.Query.Mode, resp.Results)
+	}
+}
+
+// The bug this exists for, measured on the real corpus: CA SB105 has 797
+// chunks and IL SB105 has 33, so in document order any limit under 797 hid
+// the Illinois bill entirely. Every matching bill must be visible in a small
+// window, and each must still read in its own document order.
+func TestQuery_IdentifierSharedByBillsInterleavesSoALimitShowsBoth(t *testing.T) {
+	idx := index.New()
+	for i := 0; i < 5; i++ {
+		addDoc(idx, index.Doc{BillID: "SB105", Jurisdiction: "ca", Session: "s", Kind: index.KindPassage, Section: string(rune('a' + i)), Body: "big"})
+	}
+	for i := 0; i < 2; i++ {
+		addDoc(idx, index.Doc{BillID: "SB105", Jurisdiction: "il", Session: "s", Kind: index.KindPassage, Section: string(rune('x' + i)), Body: "small"})
+	}
+	idx.Finalize()
+
+	small := Query(idx, "SB105", 4)
+	got := ""
+	for _, r := range small.Results {
+		got += r.Jurisdiction + ":" + r.Section + " "
+	}
+	if got != "ca:a il:x ca:b il:y " {
+		t.Errorf("limit 4 = %q, want both bills alternating: ca:a il:x ca:b il:y", got)
+	}
+	if small.Truncation.TotalMatching != 7 {
+		t.Errorf("TotalMatching = %d, want 7 (interleaving must not drop chunks)", small.Truncation.TotalMatching)
+	}
+
+	all := Query(idx, "SB105", 0)
+	var ca []string
+	for _, r := range all.Results {
+		if r.Jurisdiction == "ca" {
+			ca = append(ca, r.Section)
+		}
+	}
+	if len(all.Results) != 7 || len(ca) != 5 || ca[0] != "a" || ca[4] != "e" {
+		t.Errorf("full listing lost chunks or reordered a bill: %d results, ca sections %v", len(all.Results), ca)
 	}
 }

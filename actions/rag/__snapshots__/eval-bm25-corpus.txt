@@ -1,0 +1,12 @@
+repo commits:
+  il-legislation 37f4de697cdd
+  usa-legislation 02bbe774056f
+  wy-legislation 607c8489002d
+  ca-legislation 1050f31cde7c
+
+index:
+Bills indexed:  35739
+Bills skipped:  1089
+Chunks indexed: 706646
+Distinct terms: 369062
+Avg doc length: 89.5 words

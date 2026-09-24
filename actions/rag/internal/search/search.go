@@ -217,6 +217,7 @@ func matchByIdentifier(idx *index.Index, queryText string, limit int) (results [
 		return nil, 0, false
 	}
 
+	docs = interleaveByBill(docs)
 	total = len(docs)
 	if limit > 0 && len(docs) > limit {
 		docs = docs[:limit]
@@ -243,18 +244,22 @@ func matchByIdentifier(idx *index.Index, queryText string, limit int) (results [
 	return results, total, true
 }
 
-// identifierPattern matches a bill-id shape anywhere in a string: 1-4
-// letters (a chamber prefix, e.g. "HB", "SB", "HR", "HJR"), an optional
-// space, then 1-6 digits (the bill number) — e.g. "HB0002", "SB575",
-// "HR 1". The letter count is capped at 4 specifically so an ordinary word
-// followed by a number can't match it: "chapter 13" doesn't qualify
-// because "chapter" alone is 7 letters, already over the cap; a real
-// statute citation like "16-13-101" has no letters at all. This is a
-// necessary condition, not sufficient — matchByIdentifier still requires
-// the candidate to exist in the index before it's ever treated as an id
-// lookup, so a coincidental match like "SEC 5" only fires if some bill is
-// actually identified "SEC5".
-var identifierPattern = regexp.MustCompile(`(?i)\b([A-Za-z]{1,4})\s?(\d{1,6})\b`)
+// identifierPattern matches a bill-id shape anywhere in a string: 1-8
+// letters (a chamber/type prefix, e.g. "HB", "SB", "HR", "HJR", and the
+// federal "HJRES" and "SCONRES"), an optional space, then 1-6 digits (the
+// bill number) — e.g. "HB0002", "SB575", "HR 1", "HJRES 5".
+//
+// The letter cap was 4 at first, chosen to keep ordinary words like
+// "chapter" from looking like ids. Measured against real federal ids, that
+// was wrong: "HJRES" (5) and "SCONRES" (7) are real bill types and the cap
+// silently missed them. The cap now only bounds the work, and the real
+// protection is the existence check, not the shape: this pattern is a
+// necessary condition, and matchByIdentifier still requires the candidate to
+// equal some bill's identifier before it is ever treated as an id lookup, so
+// "chapter 13" produces a candidate that simply matches nothing and the query
+// falls through to BM25. The cost of a wrongly-shaped candidate is one wasted
+// lookup (a linear scan, see matchByIdentifier), never a wrong answer.
+var identifierPattern = regexp.MustCompile(`(?i)\b([A-Za-z]{1,8})\s?(\d{1,6})\b`)
 
 // extractIdentifierCandidates returns every id-shaped substring found
 // anywhere in queryText, in the order they appear — so "show me HB0002"
@@ -264,6 +269,41 @@ var identifierPattern = regexp.MustCompile(`(?i)\b([A-Za-z]{1,4})\s?(\d{1,6})\b`
 // BM25 and returned Illinois's HB2 (see matchByIdentifier's doc comment).
 func extractIdentifierCandidates(queryText string) []string {
 	return identifierPattern.FindAllString(queryText, -1)
+}
+
+// interleaveByBill reorders chunks so that when an identifier names several
+// bills, they alternate: bill A's first chunk, bill B's first chunk, A's
+// second, and so on. Each bill keeps its own document order. With a single
+// bill this is the identity.
+//
+// Without it, one very large bill hides the others behind any limit.
+// Measured on the real corpus: "SB105" is both a California bill with 797
+// chunks and an Illinois bill with 33; in document order the first Illinois
+// chunk is result number 797, so a default --limit 20 (and the eval's
+// 500-chunk window) showed only California and never revealed that a second
+// bill existed.
+func interleaveByBill(docs []index.Doc) []index.Doc {
+	var order []string
+	byBill := map[string][]index.Doc{}
+	for _, d := range docs {
+		key := d.Jurisdiction + "\x00" + d.Session + "\x00" + d.BillID
+		if _, seen := byBill[key]; !seen {
+			order = append(order, key)
+		}
+		byBill[key] = append(byBill[key], d)
+	}
+	if len(order) < 2 {
+		return docs
+	}
+	out := make([]index.Doc, 0, len(docs))
+	for round := 0; len(out) < len(docs); round++ {
+		for _, key := range order {
+			if round < len(byBill[key]) {
+				out = append(out, byBill[key][round])
+			}
+		}
+	}
+	return out
 }
 
 // normalizeIdentifier lowercases and removes all whitespace, so "HR 1" and

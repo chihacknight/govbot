@@ -1,6 +1,7 @@
 # govbot-rag: hybrid search over legislative text
 
-Status: Phases 0–3 built and verified against the real corpus. Phases 4–7 designed,
+Status: Phases 0–3 built and verified against the real corpus. Phase 4 (eval) is built,
+with a committed BM25 baseline; one of its gold sets awaits label review. Phases 5–7 designed,
 not yet built. This document describes the whole feature — what exists and what's next.
 
 ## 1. Problem
@@ -214,31 +215,53 @@ Two gaps remained after the above, found and measured, not assumed:
 2. **The identifier path only fired on an exact whole-query match.** `"show me HB0002"`
    normalized to `"showmehb0002"`, matched no bill, and fell through to BM25 — which
    could then return the same Illinois/Wyoming collision as above. Fix:
-   `extractIdentifierCandidates` scans the query for an id-shaped substring (1-4 letters,
-   optional space, 1-6 digits — bounded specifically so an ordinary word like "chapter"
-   can't qualify), and only treats a candidate as an identifier if it actually matches a
-   bill in the index — otherwise the query falls through to BM25 as normal, so
-   `"chapter 13 bankruptcy"` is never hijacked.
+   `extractIdentifierCandidates` scans the query for an id-shaped substring (1-8 letters,
+   optional space, 1-6 digits), and only treats a candidate as an identifier if it actually
+   matches a bill in the index — otherwise the query falls through to BM25 as normal, so
+   `"chapter 13 bankruptcy"` is never hijacked. The existence check is the protection, not
+   the shape: an earlier version capped the letters at 4 to keep ordinary words out, which
+   silently missed real federal types (`HJRES`, `SCONRES`) and was found only because the
+   eval failed on exactly those two queries.
 
 **Measured, on a real 3-way before/identity-only/both comparison** (300 self-labeling
-queries each — `eval/gold-identifier.jsonl`, `eval/gold-title.jsonl` — over the same
-il+usa+wy corpus, `k=10`, via `git stash` on the exact changed files since nothing had
-been committed yet):
+queries each over the il+usa+wy corpus, `k=10`; the builds were produced by stashing the
+changed files, since nothing had been committed yet):
 
 | | identifier recall@10 / MRR / nDCG@10 | title recall@10 / MRR / nDCG@10 |
 |---|---|---|
-| before | 0.6633 / 0.5617 / 0.5851 | 0.8867 / 0.7754 / 0.8030 |
-| identity doc only | 0.9800 / 0.9277 / 0.9399 | 0.9933 / 0.9798 / 0.9832 |
-| both changes | **1.0000 / 0.9817 / 0.9865** | 0.9933 / 0.9798 / 0.9832 |
+| before | 0.6617 / 0.5684 / 0.5898 | 0.8867 / 0.7754 / 0.8030 |
+| identity doc only | 0.9567 / 0.9428 / 0.9373 | 0.9933 / 0.9798 / 0.9832 |
+| both changes | **1.0000 / 1.0000 / 1.0000** | 0.9933 / 0.9798 / 0.9832 |
 
 Title numbers don't move between the last two rows — expected, since a title is never
 id-shaped, so query-side extraction never touches it; all of that improvement comes from
 the identity doc alone. For identifiers, the identity doc alone gets most of the way
-there (BM25 ranking favors the short document); query extraction closes the rest and
-fixes MRR specifically (0.9277 → 0.9817) by making rank-1 deterministic instead of
-depending on ranking. Also measured: `AvgDocLen` moved from 94.8 to 90.1 words (the
-~30,674 new short documents pull the corpus average down), distinct terms rose from
-339,070 to 343,589, index size rose 2.6% (725.9 MB → 745.0 MB).
+there (BM25 ranking favors the short document); query extraction closes the rest. Note
+the identifier row measures that a bill can be found by its own id, which is close to
+true by construction once extraction works — it is a regression test, not evidence of
+search quality. Also measured: `AvgDocLen` moved from 94.8 to 90.1 words (the ~30,674 new
+short documents pull the corpus average down), distinct terms rose from 339,070 to
+343,589, index size rose 2.6%.
+
+**Corrections to an earlier version of this section.** The first published numbers
+(identifier MRR 0.9817, recall 1.0000) came from a flawed gold set and a flawed
+extractor, and were wrong in both directions:
+
+1. *The seeder claimed a bill's id has exactly one correct answer.* False: identifiers
+   are not unique across jurisdictions (1,447 are shared, and matching ignores whitespace,
+   so `HR1019` and federal `HR 1019` are one id). `SeedIdentifierQueries` now labels every
+   bill bearing the id, and a test covers it. This had deflated MRR.
+2. *The extractor's 4-letter cap missed `HJRES` and `SCONRES`.* This had inflated the
+   "recall 1.0" claim only because the sample happened to omit them; a fresh sample
+   exposed it.
+3. *Identifier mode hid all but one bill when an id was shared.* California's `SB105` has
+   797 chunks and Illinois's 33, and in document order the first Illinois chunk was result
+   797, so any limit below that (a default `--limit 20`, or the eval's 500-chunk window)
+   never revealed the second bill. Chunks of bills sharing an id are now interleaved.
+   This was a product bug, not only an eval artifact.
+
+Each was found by a number that looked too clean or a query that failed, then traced to a
+specific bill, not by a passing test.
 
 A bug surfaced only by inspecting real output, not by a test: `matchByIdentifier`
 matches on `Doc.BillID`, which the new identity document also carries, so once a bill
@@ -298,7 +321,7 @@ snippet — just not by line span.
 | 1 | Walk + clean, no ML — `index --dry-run` | Done |
 | 2 | Section-aware chunking — `--show-chunks` | Done |
 | 3 | Hand-written BM25, end to end — `index --out`, `search` | Done |
-| 4 | Eval harness — recall@k, MRR, nDCG against gold queries | In progress |
+| 4 | Eval harness — recall@k, MRR, nDCG against gold queries | Built; baseline committed; Gold B labeling pending |
 | 5 | Dense retrieval — embeddings (hugot) + Bleve vector index | Designed |
 | 6 | RRF fusion + tuning — three-way ablation (BM25/dense/hybrid) | Designed |
 | 7 | Scale to all 56 jurisdictions | Designed |
@@ -312,21 +335,49 @@ tokenization can't produce that substring match by construction.
 **Phase 3 amendment — bill identity searchable.** Added after the above was already
 measured: an identity document per bill plus query-side identifier extraction (§4.6),
 raising identifier recall@10 from 0.66 to 1.00 and title recall@10 from 0.89 to 0.99 on
-300-query self-labeling gold sets, now committed at `eval/gold-identifier.jsonl` and
+300-query self-labeling gold sets (corrected numbers; see the corrections in §4.6), now committed at `eval/gold-identifier.jsonl` and
 `eval/gold-title.jsonl`.
 
-**Phase 4 — eval harness.** `internal/eval` (metrics, gold-set loader, runner) and the
-`eval`/`gold-seed` CLI subcommands are built and tested — see §4.6 above for its first
-real use, measuring the identity-doc amendment. Two more gold sets remain, deliberately
-different from the seeded ones above (which are self-labeling and only measure
-identifier/title retrieval): (a) free and large — bills carry jurisdiction-assigned
-`subject` fields as human-applied topic labels; measured that IL and USA/Congress leave
-this empty (0/3000 sampled each), so this set needs a small additional California clone,
-verified to populate it (`AB1` carries `subject: ["BudgetActof2024"]`); (b) small and
-hand-written — ~50 questions phrased the way a person would actually ask, the only set
-that measures the paraphrase gap dense retrieval exists to close, labeled by the author
-against BM25-pooled candidates. Metrics: recall@k, MRR, nDCG@k, reported for BM25-only
-before dense retrieval exists, so there's a real baseline to compare against later.
+**Phase 4 — eval harness.** `internal/eval` (metrics, gold-set loader, runner, seeding and
+candidate-pooling helpers) and the `eval`, `gold-seed`, `gold-subjects`, `gold-candidates`
+and `gold-collect` subcommands are built and tested. Four gold sets, deliberately different:
+
+- **Identifier and title (300 each, self-labeling).** The answer to "show me HB0002" is
+  the bill(s) bearing that id, so no human labeling is needed; titles are used only if
+  unique. A regression test for §4.6, not a measure of search quality.
+- **Gold A — California subjects (39 queries, 429 relevant bills).** California's `subject`
+  tags (94.4% of its bills carry one; IL and USA leave it empty, 0/3000 sampled each) decide
+  which bills are correct answers; the query wording is human-written, because the tags are
+  space-stripped (`Planningandzoninglaw`) and can't serve as query text. 24 topic and 15
+  paraphrase queries; "paraphrase" is checked by script (no query word in more than 10% of
+  the relevant bills' titles), because the first hand labels were wrong for 9 of 16.
+- **Gold B — hand-written questions (50 drafted).** Pooled from BM25 plus alternative
+  wordings, shuffled so ranking can't anchor the labeler. **Labeling is incomplete and not
+  part of the baseline**: three questions have been labeled, unreviewed. See
+  `eval/gold-handwritten-review.md`; `gold-collect --skip-unlabeled` collects what exists.
+
+**BM25 baseline** (`__snapshots__/`, reproduced byte-for-byte by `render-snapshots.sh`;
+il+usa+wy+ca = 35,739 bills, 706,646 chunks, 369,062 terms, `k=10`):
+
+| set | queries | recall@10 | MRR | nDCG@10 |
+|---|---|---|---|---|
+| identifier | 300 | 1.0000 | 1.0000 | 1.0000 |
+| title | 300 | 1.0000 | 0.9808 | 0.9854 |
+| Gold A topic | 24 | 0.3192 | 0.5056 | 0.3746 |
+| Gold A paraphrase | 15 | **0.0083** | 0.0222 | 0.0084 |
+
+The last row is the number Phase 5 exists to move: BM25 matches exact words, so "benefits
+for former military service members" cannot find bills tagged `Veterans`. Read the Gold A
+rows with two caveats. First, recall@10 cannot reach 1.0: some subjects have more than 10
+bills, and a perfect ranker scores 0.888. Second, the tag labels are incomplete: a relevant
+bill without the tag counts as a miss, which lowers absolute numbers for every method
+alike (measured: against a California-only index, topic recall rises from 0.319 to 0.369
+and paraphrase from 0.008 to 0.040, so cross-state crowding accounts for only about 0.05).
+Use Gold A to compare methods on the same labels, not as an absolute quality score.
+
+**Known weakness found while pooling candidates, not yet addressed:** BM25 here does no
+stop-word removal, so "what happens if I get hurt at work" matches "Let's Get to Work Act".
+To be measured with this harness, not guessed at.
 
 **Phase 5 — dense retrieval.** `all-MiniLM-L6-v2` via
 [hugot](https://github.com/knights-analytics/hugot) — same model family govbot's Rust
