@@ -45,22 +45,51 @@ func NewSearcher(idx *index.Index, store *vector.Store, emb embed.Embedder) (*Se
 	return &Searcher{idx: idx, store: store, emb: emb}, nil
 }
 
-// Query returns the limit documents nearest the question, best first, in the
-// same response shape as BM25 search, with Scores.Dense set to the cosine
-// similarity and Mode "dense". Results are documents (passages and identity
-// documents), not bills; collapse them to bills to compare with bill-level labels.
-func (s *Searcher) Query(ctx context.Context, text string, limit int) (search.Response, error) {
+// Rank returns the limit nearest documents, best first, without turning them
+// into results. queryCut reports whether the query was longer than the model's
+// input limit and was cut short. It is what Query is built on, and what a hybrid
+// search fuses with BM25.
+func (s *Searcher) Rank(ctx context.Context, text string, limit int) (hits []vector.Hit, queryCut bool, err error) {
 	if strings.TrimSpace(text) == "" {
-		return search.Response{}, fmt.Errorf("empty query")
+		return nil, false, fmt.Errorf("empty query")
 	}
 	if limit <= 0 {
 		limit = DefaultLimit
 	}
 	res, err := s.emb.Embed(ctx, []string{text})
 	if err != nil {
-		return search.Response{}, fmt.Errorf("embedding the query: %w", err)
+		return nil, false, fmt.Errorf("embedding the query: %w", err)
 	}
-	hits, err := s.store.TopK(res.Vectors[0], limit)
+	hits, err = s.store.TopK(res.Vectors[0], limit)
+	return hits, len(res.Truncated) > 0, err
+}
+
+// Caveats says what a caller should know about the answers: how much of the
+// index has vectors, how many documents were cut to fit the model, and whether
+// the query itself was cut.
+func (s *Searcher) Caveats(queryCut bool) []string {
+	var caveats []string
+	if s.store.Len() < len(s.idx.Docs) {
+		caveats = append(caveats, fmt.Sprintf("Only %d of %d indexed documents have vectors, so dense search cannot return the rest.", s.store.Len(), len(s.idx.Docs)))
+	}
+	if len(s.store.Truncated) > 0 {
+		caveats = append(caveats, fmt.Sprintf("%d documents were longer than the model's input limit; their vectors describe only the start of their text.", len(s.store.Truncated)))
+	}
+	if queryCut {
+		caveats = append(caveats, "The query was longer than the model's input limit and was cut short.")
+	}
+	return caveats
+}
+
+// Query returns the limit documents nearest the question, best first, in the
+// same response shape as BM25 search, with Scores.Dense set to the cosine
+// similarity and Mode "dense". Results are documents (passages and identity
+// documents), not bills; collapse them to bills to compare with bill-level labels.
+func (s *Searcher) Query(ctx context.Context, text string, limit int) (search.Response, error) {
+	if limit <= 0 {
+		limit = DefaultLimit
+	}
+	hits, queryCut, err := s.Rank(ctx, text, limit)
 	if err != nil {
 		return search.Response{}, err
 	}
@@ -84,24 +113,13 @@ func (s *Searcher) Query(ctx context.Context, text string, limit int) (search.Re
 		})
 	}
 
-	var caveats []string
-	if s.store.Len() < len(s.idx.Docs) {
-		caveats = append(caveats, fmt.Sprintf("Only %d of %d indexed documents have vectors, so dense search cannot return the rest.", s.store.Len(), len(s.idx.Docs)))
-	}
-	if len(s.store.Truncated) > 0 {
-		caveats = append(caveats, fmt.Sprintf("%d documents were longer than the model's input limit; their vectors describe only the start of their text.", len(s.store.Truncated)))
-	}
-	if len(res.Truncated) > 0 {
-		caveats = append(caveats, "The query was longer than the model's input limit and was cut short.")
-	}
-
 	return search.Response{
 		Query:   search.QueryEcho{Text: text, Mode: "dense"},
 		Results: results,
 		// Dense search ranks every vector but only keeps the top results, so there
 		// is no count of "matching" documents beyond what was returned.
 		Truncation: search.Truncation{Returned: len(results), TotalMatching: len(results), Limit: limit},
-		Caveats:    caveats,
+		Caveats:    s.Caveats(queryCut),
 	}, nil
 }
 

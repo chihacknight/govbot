@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/chihacknight/govbot/actions/rag/internal/dense"
+	"github.com/chihacknight/govbot/actions/rag/internal/hybrid"
 	"github.com/chihacknight/govbot/actions/rag/internal/index"
 	"github.com/chihacknight/govbot/actions/rag/internal/search"
 )
@@ -39,6 +40,15 @@ func BM25Searcher(idx *index.Index, chunkDepth int) Searcher {
 // documents to ask for; as with BM25, it should be well above k, because results
 // are documents and several of one bill's can fill the top slots.
 func DenseSearcher(s *dense.Searcher, depth int) Searcher {
+	return func(queryText string) ([]search.Result, error) {
+		resp, err := s.Query(context.Background(), queryText, depth)
+		return resp.Results, err
+	}
+}
+
+// HybridSearcher adapts a hybrid.Searcher to a Searcher. depth is how many
+// documents to ask for, as with the other searchers.
+func HybridSearcher(s *hybrid.Searcher, depth int) Searcher {
 	return func(queryText string) ([]search.Result, error) {
 		resp, err := s.Query(context.Background(), queryText, depth)
 		return resp.Results, err

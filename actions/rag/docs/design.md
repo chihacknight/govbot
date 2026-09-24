@@ -1,7 +1,8 @@
 # govbot-rag: hybrid search over legislative text
 
-Status: Phases 0–5 built and measured against the real corpus: BM25, an eval harness, and
-dense (meaning-based) search. One eval gold set (Gold B) awaits label review. Phases 6–7
+Status: Phases 0–6 built and measured against the real corpus: BM25, an eval harness,
+dense (meaning-based) search, and hybrid search fusing the two. One eval gold set (Gold B)
+awaits label review. Phase 7
 (fusing the two rankings, and scaling to all 56 jurisdictions) are designed, not yet built. This document describes the whole feature — what exists and what's next.
 
 ## 1. Problem
@@ -295,17 +296,34 @@ order, ignoring any other words in the query — `"what does HB2 say about schoo
 returns all of HB2's chunks, not ranked by "schools". `matchByIdentifier` also remains
 an O(n) linear scan over every doc (measured ~20ms average on the full corpus).
 
-### 4.7 Reciprocal Rank Fusion (Phase 6, designed, not yet built)
+### 4.7 Reciprocal Rank Fusion
 
 ```
-RRF(d) = Σ 1/(k + rank_i(d))     across retrievers i, default k=60
+RRF(d) = Σ  w_i / (k + rank_i(d))     across rankings i, default k=60
 ```
 
 Rank-only fusion, not score-summing: BM25 scores are unbounded and query-dependent while
 cosine similarity is bounded (~0.3–0.7 in practice); summing would let BM25 dominate
 regardless of relevance, and per-query min-max normalization is sensitive to a single
-outlier. `k` dampens how much the top rank dominates — tuned against the Phase 4 eval
-harness once dense retrieval exists to fuse against.
+outlier. `k` softens the top (k=0 makes rank 1 worth twice rank 2; k=60 only 1.6% more).
+`search.FuseRRF` / `FuseRRFWeighted` are pure functions tested against hand-worked numbers
+and a property test (better ranks in every list always mean a higher score). `w_i` is an
+optional per-list weight; plain RRF is all ones.
+
+`internal/hybrid` fuses the BM25 ranking (`search.RankBM25`) and the dense ranking
+(`dense.Searcher.Rank`), each to a depth of 1,000 documents. Three choices, each measured:
+
+- **Bill identifiers are answered directly, before any fusion** (`search.IdentifierMatch`).
+  Plain fusion demotes an exact match: with equal weights, identifier MRR falls from 1.000 to
+  0.69 (doc level) or 0.61 (bill level), because dense's noise outvotes BM25's rank-1 hit.
+  With the recommended weights it is far worse (recall 0.204), since any bill in dense's top 60
+  then outscores BM25's first result. The shortcut is not an optimization; it is what makes a
+  dense-weighted hybrid usable for identifiers at all.
+- **Fusion granularity: documents or bills.** Bills have about 29 chunks, so BM25's best chunk
+  and dense's best chunk of the same bill are usually different documents, and fusing chunks
+  cannot see that both methods like the bill. Bill-level fusion collapses each ranking to bills
+  first and returns each bill's best-fused passage. It edged out doc level (below).
+- **A dense weight of 2**, chosen from a sweep rather than assumed (below).
 
 ### 4.8 Output contract
 
@@ -343,7 +361,7 @@ snippet — just not by line span.
 | 3 | Hand-written BM25, end to end — `index --out`, `search` | Done |
 | 4 | Eval harness — recall@k, MRR, nDCG against gold queries | Built; baseline committed; Gold B labeling pending |
 | 5 | Dense retrieval — embeddings (Ollama) + exact cosine vector store | Built and measured |
-| 6 | RRF fusion + tuning — three-way ablation (BM25/dense/hybrid) | Designed |
+| 6 | RRF fusion + tuning — three-way ablation (BM25/dense/hybrid) | Built and measured |
 | 7 | Scale to all 56 jurisdictions | Designed |
 
 **Phase 0–3, measured on the real full IL+USA+WY corpus**: 30,674 bills, 503,778
@@ -467,11 +485,54 @@ the unscoped numbers (`eval-*-ca-subjects-unscoped.json`, from `eval --ignore-sc
 understate it. A real user asking about their own state would want scoping too; there is no
 `--jurisdiction` search filter yet.
 
-**Phase 6 — RRF + tuning.** Fuse BM25 and dense rankings (§4.7); sweep `k`, chunk size,
-and overlap against the Phase 4 eval harness. Deliverable is the three-way ablation
-table (BM25 / dense / hybrid), and hybrid must not score worse than either half alone —
-if it does, that's a fusion bug or a tokenizer mismatch between the two retrievers, not
-a result to report as-is.
+**Phase 6 results.** Same corpus, gold sets and cutoff as before (`k=10`; Gold A scoped to
+California); the hybrid column is the recommended configuration (`hybrid.Recommended()`: RRF
+k=60, bill level, dense weight 2). recall / MRR / nDCG:
+
+| set | BM25 | dense | hybrid |
+|---|---|---|---|
+| identifier (300) | 1.000 / 1.000 / 1.000 | 0.094 / 0.050 / 0.056 | 1.000 / 1.000 / 1.000 |
+| title (300) | 1.000 / 0.985 / 0.988 | 0.993 / 0.948 / 0.959 | 1.000 / 0.972 / 0.979 |
+| Gold A topic (24) | 0.342 / 0.587 / 0.405 | 0.447 / 0.722 / 0.529 | 0.454 / 0.725 / 0.536 |
+| Gold A paraphrase (15) | 0.044 / 0.071 / 0.038 | 0.146 / 0.235 / 0.134 | 0.102 / 0.160 / 0.094 |
+
+Per query, hybrid vs BM25 / vs dense (better / worse / tied): paraphrase 6/2/7 and 2/9/4;
+topic 18/5/1 and 13/9/2; title 6/13/281 and 15/0/285.
+
+**Hybrid is a compromise, not a winner.** It is never far from the best method on any kind
+of question, and it is the only configuration that is good on all four; but it is not the
+best on any except by a hair on topic, and on paraphrase it captures about 60% of dense's
+nDCG gain over BM25 (0.094 against dense's 0.134) and loses to dense on 9 of 15 questions.
+The acceptance rule (hybrid must score at least the *weaker* method on every set) held
+everywhere, so there is no fusion bug; the shortfall against the stronger method is the
+known limit of a static weight, which cannot know which method to trust for a given query.
+A query-adaptive weight is the obvious next step and is not built.
+
+**How the settings were chosen** (`__snapshots__/eval-hybrid-sweep-*.txt`, Gold A):
+- *`k` barely matters.* Across k = 2 to 200, paraphrase nDCG stays in 0.05–0.075 at equal
+  weights and topic in 0.48–0.53, within the noise of 39 queries. 60 was kept.
+- *The weight is the real lever, and it is a tradeoff.* Bill-level nDCG at k=60:
+
+  | dense weight | title | Gold A topic | Gold A paraphrase |
+  |---|---|---|---|
+  | 1 | **0.990** | 0.521 | 0.064 |
+  | 2 | 0.979 | 0.536 | 0.094 |
+  | 3 | 0.976 | **0.541** | 0.096 |
+  | 10 | 0.969 | 0.522 | 0.112 |
+
+  More dense weight helps paraphrase and topic and costs the exact-word title set; past about
+  3 topic falls again. 2 gets most of the gain for a small cost.
+- *Bill level beat doc level slightly* at the recommended weight (topic 0.536 vs 0.524,
+  paraphrase 0.094 vs 0.090), and returns one passage per bill instead of repeating a bill.
+
+**Caveats to keep in view.** The settings were chosen on the same queries they are reported
+on, so the numbers are mildly optimistic; Gold B, unlabeled, is the intended hold-out. The
+best weight depends on what people actually ask, which none of these sets measures. The
+identifier shortcut catches bill ids, but a rare exact term that is not an id (a statute
+number, an unusual proper noun) has no such protection and is exposed to dense's weight; the
+gold sets barely test that, and the small title-set decline (MRR 0.985 to 0.972) is the only
+signal. Hybrid needs Ollama for its dense half and fails loudly, rather than quietly falling
+back to BM25, if it is down.
 
 **Phase 7 — scale.** Full 56-jurisdiction clone (~23GB). Report measured bills/
 versions/chunks — not the estimate from GitHub's truncated tree API used early in

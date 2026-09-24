@@ -89,60 +89,11 @@ const snippetMaxRunes = 240
 // `--identifier` is a separate field match from `--text` free-text search,
 // not part of it.
 func Query(idx *index.Index, queryText string, limit int) Response {
-	if results, total, ok := matchByIdentifier(idx, queryText, limit); ok {
-		return Response{
-			Query:   QueryEcho{Text: queryText, Mode: "identifier"},
-			Results: results,
-			Truncation: Truncation{
-				Returned:      len(results),
-				TotalMatching: total,
-				Limit:         limit,
-			},
-			Caveats: []string{"Matched by bill identifier, not free-text relevance."},
-		}
+	if resp, ok := IdentifierMatch(idx, queryText, limit); ok {
+		return resp
 	}
 
-	// The whole query isn't an identifier — but a phrase around one might be
-	// ("show me HB0002"). Try every id-shaped substring found in the query,
-	// in the order they appear, before falling to BM25. This is what makes
-	// bill-id search work in a real sentence, not only a bare id typed
-	// alone — see extractIdentifierCandidates's doc comment.
-	for _, candidate := range extractIdentifierCandidates(queryText) {
-		results, total, ok := matchByIdentifier(idx, candidate, limit)
-		if !ok {
-			continue
-		}
-		return Response{
-			Query:   QueryEcho{Text: queryText, Mode: "identifier"},
-			Results: results,
-			Truncation: Truncation{
-				Returned:      len(results),
-				TotalMatching: total,
-				Limit:         limit,
-			},
-			Caveats: []string{
-				fmt.Sprintf("Matched %q as a bill identifier found in the query, not free-text relevance.", candidate),
-			},
-		}
-	}
-
-	terms := tokenize.Tokenize(queryText)
-	scores := Score(idx, terms, DefaultParams)
-
-	type scoredDoc struct {
-		docID int
-		score float64
-	}
-	ranked := make([]scoredDoc, 0, len(scores))
-	for id, s := range scores {
-		ranked = append(ranked, scoredDoc{id, s})
-	}
-	sort.Slice(ranked, func(i, j int) bool {
-		if ranked[i].score != ranked[j].score {
-			return ranked[i].score > ranked[j].score
-		}
-		return ranked[i].docID < ranked[j].docID // stable tiebreak: deterministic output for equal scores
-	})
+	ranked := RankBM25(idx, queryText)
 
 	total := len(ranked)
 	if limit > 0 && len(ranked) > limit {
@@ -151,7 +102,7 @@ func Query(idx *index.Index, queryText string, limit int) Response {
 
 	results := make([]Result, 0, len(ranked))
 	for _, r := range ranked {
-		doc := idx.Docs[r.docID]
+		doc := idx.Docs[r.DocID]
 		results = append(results, Result{
 			BillID:       doc.BillID,
 			Jurisdiction: doc.Jurisdiction,
@@ -159,7 +110,7 @@ func Query(idx *index.Index, queryText string, limit int) Response {
 			Title:        doc.Title,
 			Section:      doc.Section,
 			Snippet:      truncateSnippet(doc.Body, snippetMaxRunes),
-			Scores:       Scores{BM25: r.score},
+			Scores:       Scores{BM25: r.Score},
 			Repository:   doc.Repository,
 			Commit:       doc.Commit,
 			Path:         doc.Path,
@@ -179,6 +130,69 @@ func Query(idx *index.Index, queryText string, limit int) Response {
 			"Amendments are excluded from the index; only each bill's authoritative version is indexed.",
 		},
 	}
+}
+
+// IdentifierMatch answers a query that names a bill: either the whole query is a
+// bill identifier, or an identifier-shaped substring of it ("show me HB0002")
+// matches a bill in the index. It returns that bill's chunks with Mode
+// "identifier", and false when the query names no bill, in which case the caller
+// ranks by words or meaning instead. Query calls this first; a hybrid search does
+// too, so an exact identifier is never at the mercy of a fusion of rankings.
+func IdentifierMatch(idx *index.Index, queryText string, limit int) (Response, bool) {
+	if results, total, ok := matchByIdentifier(idx, queryText, limit); ok {
+		return Response{
+			Query:      QueryEcho{Text: queryText, Mode: "identifier"},
+			Results:    results,
+			Truncation: Truncation{Returned: len(results), TotalMatching: total, Limit: limit},
+			Caveats:    []string{"Matched by bill identifier, not free-text relevance."},
+		}, true
+	}
+
+	// The whole query isn't an identifier — but a phrase around one might be
+	// ("show me HB0002"). Try every id-shaped substring found in the query,
+	// in the order they appear. This is what makes bill-id search work in a
+	// real sentence, not only a bare id typed alone — see
+	// extractIdentifierCandidates's doc comment.
+	for _, candidate := range extractIdentifierCandidates(queryText) {
+		results, total, ok := matchByIdentifier(idx, candidate, limit)
+		if !ok {
+			continue
+		}
+		return Response{
+			Query:      QueryEcho{Text: queryText, Mode: "identifier"},
+			Results:    results,
+			Truncation: Truncation{Returned: len(results), TotalMatching: total, Limit: limit},
+			Caveats: []string{
+				fmt.Sprintf("Matched %q as a bill identifier found in the query, not free-text relevance.", candidate),
+			},
+		}, true
+	}
+	return Response{}, false
+}
+
+// DocScore is one document and its BM25 score.
+type DocScore struct {
+	DocID int
+	Score float64
+}
+
+// RankBM25 scores every document containing at least one query term and returns
+// them best first. Equal scores order by document number, so the ranking is the
+// same on every run. It does no identifier lookup; that is Query's job. It is
+// exported so a second ranker can be fused with this one (see FuseRRF).
+func RankBM25(idx *index.Index, queryText string) []DocScore {
+	scores := Score(idx, tokenize.Tokenize(queryText), DefaultParams)
+	ranked := make([]DocScore, 0, len(scores))
+	for id, s := range scores {
+		ranked = append(ranked, DocScore{id, s})
+	}
+	sort.Slice(ranked, func(i, j int) bool {
+		if ranked[i].Score != ranked[j].Score {
+			return ranked[i].Score > ranked[j].Score
+		}
+		return ranked[i].DocID < ranked[j].DocID // stable tiebreak: deterministic output for equal scores
+	})
+	return ranked
 }
 
 // matchByIdentifier returns every chunk of the bill whose identifier

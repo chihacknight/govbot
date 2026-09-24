@@ -1,0 +1,21 @@
+HYBRID (bill level, k=60, dense weight 1 unless swept), cutoff @10, 39 queries
+
+paraphrase
+  k=2    recall 0.066  MRR 0.095  nDCG 0.058
+  k=5    recall 0.066  MRR 0.093  nDCG 0.057
+  k=10   recall 0.066  MRR 0.087  nDCG 0.057
+  k=20   recall 0.080  MRR 0.083  nDCG 0.065
+  k=40   recall 0.076  MRR 0.075  nDCG 0.063
+  k=60   recall 0.076  MRR 0.073  nDCG 0.064
+  k=100  recall 0.076  MRR 0.073  nDCG 0.064
+  k=200  recall 0.068  MRR 0.073  nDCG 0.058
+
+topic
+  k=2    recall 0.433  MRR 0.780  nDCG 0.511
+  k=5    recall 0.440  MRR 0.748  nDCG 0.515
+  k=10   recall 0.447  MRR 0.751  nDCG 0.526
+  k=20   recall 0.449  MRR 0.748  nDCG 0.533
+  k=40   recall 0.446  MRR 0.751  nDCG 0.530
+  k=60   recall 0.433  MRR 0.751  nDCG 0.521
+  k=100  recall 0.421  MRR 0.750  nDCG 0.513
+  k=200  recall 0.424  MRR 0.750  nDCG 0.516

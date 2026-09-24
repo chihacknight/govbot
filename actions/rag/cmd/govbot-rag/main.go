@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/chihacknight/govbot/actions/rag/internal/dense"
 	"github.com/chihacknight/govbot/actions/rag/internal/embed"
 	"github.com/chihacknight/govbot/actions/rag/internal/eval"
+	"github.com/chihacknight/govbot/actions/rag/internal/hybrid"
 	"github.com/chihacknight/govbot/actions/rag/internal/index"
 	"github.com/chihacknight/govbot/actions/rag/internal/search"
 	"github.com/chihacknight/govbot/actions/rag/internal/vector"
@@ -69,8 +71,8 @@ Usage:
   govbot-rag index --govbot-dir <dir> --out <path> [--jurisdiction <locale>]...
   govbot-rag index --govbot-dir <dir> --dry-run [--show-versions] [--show-chunks]
   govbot-rag embed --index <path> --out <vectors> [--resume] [--limit N]
-  govbot-rag search --index <path> "<query>" [--limit N] [--mode bm25|dense --vectors <file>]
-  govbot-rag eval --index <path> --gold <file.jsonl>... [--k N] [--json] [--mode bm25|dense --vectors <file>]
+  govbot-rag search --index <path> "<query>" [--limit N] [--mode bm25|dense|hybrid --vectors <file>]
+  govbot-rag eval --index <path> --gold <file.jsonl>... [--k N] [--json] [--mode bm25|dense|hybrid --vectors <file>]
   govbot-rag gold-seed --govbot-dir <dir> [--jurisdiction <locale>]... \
                         --out-identifier <file.jsonl> --out-title <file.jsonl> [--max N]
   govbot-rag gold-subjects --govbot-dir <dir> --jurisdiction <locale> [--min N] [--max N] [--samples N]
@@ -105,16 +107,24 @@ Usage:
   search:
     --index           path to an index built with 'govbot-rag index --out'
     --limit           rows to return (default 20)
-    --mode            bm25 (default) matches exact words; dense matches meaning
-    --vectors         with --mode dense: the file made by 'embed' for this same index
-    --ollama-url      with --mode dense: Ollama address (default http://localhost:11434)
+    --mode            bm25 (default) matches exact words; dense matches meaning; hybrid fuses
+                      both by Reciprocal Rank Fusion (bill identifiers are still answered directly)
+    --vectors         with dense or hybrid: the file made by 'embed' for this same index
+    --ollama-url      with dense or hybrid: Ollama address (default http://localhost:11434)
+    --rrf-k           hybrid: the fusion smoothing constant (default 60)
+    --fuse            hybrid: bill (default: fuse bills, one passage each) or doc (fuse chunks)
+    --dense-weight    hybrid: how much dense's vote counts against BM25's (default 2; 1 = equal)
+    --no-identifier-shortcut   hybrid: send bill identifiers through the fusion like any query
 
   eval:
     --index           path to an index built with 'govbot-rag index --out'
     --gold            gold-set JSONL file (repeatable; ids must be unique across files)
     --k               cutoff for recall@k and nDCG@k, counted in distinct bills (default 10)
     --json            print the full report (per-query detail included) as JSON
-    --mode, --vectors, --ollama-url   as for search: score dense search instead of BM25
+    --mode, --vectors, --ollama-url, --rrf-k, --fuse, --no-identifier-shortcut   as for search
+    --sweep-k         hybrid only: comma-separated k values (e.g. 5,10,30,60,200); print a row per
+                      value instead of one report. Queries are embedded once and re-fused per value.
+    --sweep-weight    hybrid only: the same for --dense-weight (e.g. 1,1.5,2,3,5)
     --ignore-scope    a gold query may be scoped to one jurisdiction (results from others are set
                       aside before scoring); this scores it against every jurisdiction instead
 
@@ -267,9 +277,10 @@ func runSearch(args []string) {
 	fs := flag.NewFlagSet("search", flag.ExitOnError)
 	indexPath := fs.String("index", "", "path to an index built with 'govbot-rag index --out' (required)")
 	limit := fs.Int("limit", 20, "rows to return")
-	mode := fs.String("mode", "bm25", "bm25 or dense")
-	vectors := fs.String("vectors", "", "with --mode dense: the vector file for this index")
-	ollamaURL := fs.String("ollama-url", "http://localhost:11434", "with --mode dense: Ollama address")
+	mode := fs.String("mode", "bm25", "bm25, dense, or hybrid")
+	vectors := fs.String("vectors", "", "with --mode dense or hybrid: the vector file for this index")
+	ollamaURL := fs.String("ollama-url", "http://localhost:11434", "with --mode dense or hybrid: Ollama address")
+	hf := addHybridFlags(fs)
 	fs.Parse(args)
 
 	if *indexPath == "" {
@@ -303,8 +314,24 @@ func runSearch(args []string) {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			os.Exit(1)
 		}
+	case "hybrid":
+		opts, err := hf.options()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(2)
+		}
+		ds, err := openDense(idx, *vectors, *ollamaURL)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		resp, err = hybrid.New(idx, ds, opts).Query(context.Background(), queryText, *limit)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
 	default:
-		fmt.Fprintf(os.Stderr, "error: --mode must be bm25 or dense, got %q\n", *mode)
+		fmt.Fprintf(os.Stderr, "error: --mode must be bm25, dense, or hybrid, got %q\n", *mode)
 		os.Exit(2)
 	}
 
@@ -326,6 +353,9 @@ func runEval(args []string) {
 	mode := fs.String("mode", "bm25", "bm25 or dense")
 	vectors := fs.String("vectors", "", "with --mode dense: the vector file for this index")
 	ollamaURL := fs.String("ollama-url", "http://localhost:11434", "with --mode dense: Ollama address")
+	hfe := addHybridFlags(fs)
+	sweepK := fs.String("sweep-k", "", "hybrid only: comma-separated k values to compare")
+	sweepWeight := fs.String("sweep-weight", "", "hybrid only: comma-separated dense weights to compare")
 	ignoreScope := fs.Bool("ignore-scope", false, "score queries against results from every jurisdiction, ignoring per-query scopes")
 	var goldPaths stringSliceFlag
 	fs.Var(&goldPaths, "gold", "gold-set JSONL file (repeatable)")
@@ -367,8 +397,29 @@ func runEval(args []string) {
 			os.Exit(1)
 		}
 		searcher = eval.DenseSearcher(ds, eval.DefaultChunkDepth)
+	case "hybrid":
+		opts, err := hfe.options()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(2)
+		}
+		ds, err := openDense(idx, *vectors, *ollamaURL)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		base := hybrid.New(idx, ds, opts)
+		if *sweepK != "" || *sweepWeight != "" {
+			runSweep(gold, base, opts, *sweepK, *sweepWeight, *k)
+			return
+		}
+		searcher = eval.HybridSearcher(base, eval.DefaultChunkDepth)
 	default:
-		fmt.Fprintf(os.Stderr, "error: --mode must be bm25 or dense, got %q\n", *mode)
+		fmt.Fprintf(os.Stderr, "error: --mode must be bm25, dense, or hybrid, got %q\n", *mode)
+		os.Exit(2)
+	}
+	if *sweepK != "" || *sweepWeight != "" {
+		fmt.Fprintln(os.Stderr, "error: --sweep-k and --sweep-weight apply to --mode hybrid only")
 		os.Exit(2)
 	}
 	rep, err := eval.Run(gold, searcher, *k)
@@ -755,6 +806,103 @@ func writeGoldFile(path string, queries []eval.Query) error {
 		}
 	}
 	return nil
+}
+
+// runSweep scores hybrid search at several values of k, or of the dense weight,
+// over the same queries and prints one row per value for each query category.
+// Rankings are saved by the searcher, so each query is embedded once however many
+// values are tried.
+func runSweep(gold []eval.Query, base *hybrid.Searcher, opts hybrid.Options, kList, weightList string, cutoff int) {
+	if kList != "" && weightList != "" {
+		fmt.Fprintln(os.Stderr, "error: sweep k or the dense weight, not both at once")
+		os.Exit(2)
+	}
+	type point struct {
+		label string
+		opts  hybrid.Options
+	}
+	var points []point
+	parse := func(list string) []float64 {
+		var out []float64
+		for _, f := range strings.Split(list, ",") {
+			v, err := strconv.ParseFloat(strings.TrimSpace(f), 64)
+			if err != nil || v < 0 {
+				fmt.Fprintf(os.Stderr, "error: sweep values must be numbers of zero or more, got %q\n", f)
+				os.Exit(2)
+			}
+			out = append(out, v)
+		}
+		return out
+	}
+	if kList != "" {
+		for _, v := range parse(kList) {
+			o := opts
+			o.K = int(v)
+			points = append(points, point{fmt.Sprintf("k=%-4d", int(v)), o})
+		}
+	} else {
+		for _, v := range parse(weightList) {
+			o := opts
+			o.DenseWeight = v
+			points = append(points, point{fmt.Sprintf("w=%-4g", v), o})
+		}
+	}
+
+	reports := make([]eval.Report, len(points))
+	for i, p := range points {
+		rep, err := eval.Run(gold, eval.HybridSearcher(base.With(p.opts), eval.DefaultChunkDepth), cutoff)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error at %s: %v\n", strings.TrimSpace(p.label), err)
+			os.Exit(1)
+		}
+		reports[i] = rep
+	}
+
+	fmt.Printf("HYBRID (%s level, k=%d, dense weight %g unless swept), cutoff @%d, %d queries\n",
+		opts.Granularity, opts.K, opts.DenseWeight, cutoff, len(gold))
+	for _, cat := range reports[0].Categories() {
+		if cat == eval.CategoryOffTopic {
+			continue
+		}
+		fmt.Printf("\n%s\n", cat)
+		for i, p := range points {
+			a := reports[i].ByCategory[cat]
+			fmt.Printf("  %s recall %.3f  MRR %.3f  nDCG %.3f\n", p.label, a.Recall, a.MRR, a.NDCG)
+		}
+	}
+}
+
+// hybridFlags are the options that select and configure hybrid search, shared by
+// search and eval.
+type hybridFlags struct {
+	k          *int
+	fuse       *string
+	weight     *float64
+	noShortcut *bool
+}
+
+func addHybridFlags(fs *flag.FlagSet) hybridFlags {
+	rec := hybrid.Recommended() // the measured configuration; see its doc comment
+	return hybridFlags{
+		k:          fs.Int("rrf-k", rec.K, "hybrid: Reciprocal Rank Fusion constant"),
+		fuse:       fs.String("fuse", string(rec.Granularity), "hybrid: fuse doc (chunks) or bill"),
+		weight:     fs.Float64("dense-weight", rec.DenseWeight, "hybrid: how much the dense search's vote counts against BM25's (1 = equal)"),
+		noShortcut: fs.Bool("no-identifier-shortcut", false, "hybrid: do not answer bill identifiers directly"),
+	}
+}
+
+func (h hybridFlags) options() (hybrid.Options, error) {
+	g := hybrid.Granularity(*h.fuse)
+	if g != hybrid.DocLevel && g != hybrid.BillLevel {
+		return hybrid.Options{}, fmt.Errorf("--fuse must be doc or bill, got %q", *h.fuse)
+	}
+	if *h.k < 0 {
+		return hybrid.Options{}, fmt.Errorf("--rrf-k must not be negative")
+	}
+	if *h.weight < 0 {
+		return hybrid.Options{}, fmt.Errorf("--dense-weight must not be negative")
+	}
+	return hybrid.Options{K: *h.k, Granularity: g, DenseWeight: *h.weight, NoIdentifierShortcut: *h.noShortcut}, nil
 }
 
 // openDense loads a vector file and connects to Ollama with the model that made

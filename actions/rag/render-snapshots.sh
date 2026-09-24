@@ -45,6 +45,9 @@ for set in identifier title ca-subjects; do
   if [ -n "${VECTORS:-}" ]; then
     "$tmp/govbot-rag" eval --index "$tmp/index.gob" --mode dense --vectors "$VECTORS" \
       --gold "eval/gold-$set.jsonl" --k 10 --json > "__snapshots__/eval-dense-$set.json"
+    # Hybrid at its recommended settings (see hybrid.Recommended).
+    "$tmp/govbot-rag" eval --index "$tmp/index.gob" --mode hybrid --vectors "$VECTORS" \
+      --gold "eval/gold-$set.jsonl" --k 10 --json > "__snapshots__/eval-hybrid-$set.json"
   fi
 done
 
@@ -55,5 +58,19 @@ done
 if [ -n "${VECTORS:-}" ]; then
   "$tmp/govbot-rag" eval --index "$tmp/index.gob" --mode dense --vectors "$VECTORS" \
     --gold eval/gold-ca-subjects.jsonl --k 10 --json --ignore-scope > __snapshots__/eval-dense-ca-subjects-unscoped.json
+fi
+if [ -n "${VECTORS:-}" ]; then
+  # The sweeps behind the recommended settings, on the scoped Gold A set.
+  for fuse in doc bill; do
+    "$tmp/govbot-rag" eval --index "$tmp/index.gob" --mode hybrid --vectors "$VECTORS" --fuse "$fuse" \
+      --dense-weight 1 --sweep-k 2,5,10,20,40,60,100,200 --gold eval/gold-ca-subjects.jsonl --k 10 \
+      > "__snapshots__/eval-hybrid-sweep-k-$fuse-ca-subjects.txt"
+    "$tmp/govbot-rag" eval --index "$tmp/index.gob" --mode hybrid --vectors "$VECTORS" --fuse "$fuse" \
+      --sweep-weight 1,1.5,2,3,5,10 --gold eval/gold-ca-subjects.jsonl --k 10 \
+      > "__snapshots__/eval-hybrid-sweep-weight-$fuse-ca-subjects.txt"
+  done
+  # Hybrid without the identifier shortcut, to show what the shortcut is worth.
+  "$tmp/govbot-rag" eval --index "$tmp/index.gob" --mode hybrid --vectors "$VECTORS" --no-identifier-shortcut \
+    --gold eval/gold-identifier.jsonl --k 10 --json > __snapshots__/eval-hybrid-noshortcut-identifier.json
 fi
 echo "wrote __snapshots__/"
