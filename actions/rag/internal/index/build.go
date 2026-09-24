@@ -30,6 +30,11 @@ type BuildStats struct {
 // bill's authoritative version (corpus.LoadCleanedText, chunk.Split), and
 // returns a fully populated, finalized Index ready to search.
 func Build(opts BuildOptions) (*Index, BuildStats, error) {
+	if opts.ChunkOptions == (chunk.Options{}) {
+		// Unset means "the documented defaults", overlap included. Passing the
+		// zero value straight to chunk.Split would silently mean no overlap.
+		opts.ChunkOptions = chunk.DefaultOptions()
+	}
 	bills, _, err := corpus.Walk(corpus.WalkOptions{
 		GovbotDir:     opts.GovbotDir,
 		Jurisdictions: opts.Jurisdictions,

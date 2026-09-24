@@ -72,7 +72,7 @@ cmd/govbot-rag/        CLI: index | search | eval
 internal/corpus/       discover bills, resolve versions, clean text, resolve commits
 internal/chunk/        section-aware windowing
 internal/tokenize/     the one text→term boundary, shared by index and search
-internal/index/        hand-written inverted index (BM25 half); Bleve vector index (Phase 5)
+internal/index/        hand-written inverted index (BM25 half); exact vector store (Phase 5)
 internal/search/       BM25 scoring, identifier lookup, RRF (Phase 6), citation assembly
 internal/embed/        embedding model interface (Phase 5)
 internal/eval/         recall/MRR/nDCG harness (Phase 4)
@@ -128,12 +128,32 @@ evidence from the Phase 4 eval harness that it actually matters.
 
 ### 4.3 Chunking: section-aware windows
 
-Two reasons to chunk: the eventual embedding model truncates at 256 tokens, and one
-vector for a whole multi-topic bill lands at the average of its topics, matching none of
-them. `chunk.Split()` windows at ~180 words (a conservative words-to-tokens estimate for
-legal text, to be recalibrated once Phase 5's real tokenizer exists) with ~20% overlap,
-splitting at section boundaries so a chunk never mixes two sections — verified with
-overlap disabled across a section boundary and enabled within one.
+Two reasons to chunk: the embedding model truncates at 256 tokens, and one vector for a
+whole multi-topic bill lands at the average of its topics, matching none of them.
+`chunk.Split()` windows at **110 words with 22 words (20%) of overlap**, splitting at
+section boundaries so a chunk never mixes two sections — verified with overlap disabled
+across a section boundary and enabled within one.
+
+**The size was measured, not assumed, and the first guess was wrong.** The original
+target was 180 words, on an assumed ~1.3 tokens per word. Measured against the real model
+(all-MiniLM-L6-v2 via Ollama, 256-token input limit) on real chunks with their identity
+header: at 180 words, **21% of chunks exceeded the limit** (legal text runs well over 1.3
+tokens/word: numbers, citations, glued line numbers), at 140 words 2.6%, at 110 words 1.4%.
+Anything over the limit has its tail silently dropped from its vector. BM25 quality was
+measured at both sizes and did not change (Gold A topic recall 0.319 vs 0.317; identifier
+and title flat), so the smaller size costs nothing there; it costs 41% more chunks. The
+remaining ~1% are pathological (very long titles, glued digits), so embedding must still
+handle overflow explicitly and count it.
+
+**A bug that hid the overlap for the whole build.** `DefaultOverlapWords` existed, and this
+section claimed "~20% overlap", but the default was never applied: `index.Build` passed the
+zero-value `Options{}`, and `withDefaults` fills in a missing *target* while leaving an
+overlap of 0 as "none" (tests legitimately ask for none). So every index built before this
+fix, and every number in the first committed baseline, had **no overlap at all**. It was
+found by accident while adding a chunk-size flag. `chunk.DefaultOptions()` now states the
+defaults explicitly and `Build` uses it for unset options; a test covers both. Measured
+effect of the overlap alone (180 words, none vs 35): +5% chunks and no significant change
+in any BM25 metric on the current gold sets.
 
 Section headings are detected **anywhere in a paragraph**, not just at its start —
 needed because Illinois/Congress extraction doesn't produce Wyoming's PDF-page-shaped
@@ -161,8 +181,8 @@ search library for this half: Bleve's own `Search()` computes its own relevance 
 internally, which would make "hand-written BM25" not actually true in the one place it's
 claimed. Verified there's a lower-level escape hatch (`Index.Advanced()` exposes raw
 term/document frequency for custom scoring), but wiring a custom tokenizer through that
-path is real complexity avoidable at this scale — 503,778 chunks and 339,070 terms fit
-comfortably in memory. Revisit if Phase 7's full-56-jurisdiction corpus doesn't.
+path is real complexity avoidable at this scale — about a million chunks and 369,062 terms
+(il+usa+wy+ca) fit comfortably in memory. Revisit if Phase 7's full-56-jurisdiction corpus doesn't.
 
 ### 4.5 BM25, by hand
 
@@ -322,7 +342,7 @@ snippet — just not by line span.
 | 2 | Section-aware chunking — `--show-chunks` | Done |
 | 3 | Hand-written BM25, end to end — `index --out`, `search` | Done |
 | 4 | Eval harness — recall@k, MRR, nDCG against gold queries | Built; baseline committed; Gold B labeling pending |
-| 5 | Dense retrieval — embeddings (hugot) + Bleve vector index | Designed |
+| 5 | Dense retrieval — embeddings (Ollama) + exact cosine vector store | Spike done; building |
 | 6 | RRF fusion + tuning — three-way ablation (BM25/dense/hybrid) | Designed |
 | 7 | Scale to all 56 jurisdictions | Designed |
 
@@ -357,37 +377,57 @@ and `gold-collect` subcommands are built and tested. Four gold sets, deliberatel
   `eval/gold-handwritten-review.md`; `gold-collect --skip-unlabeled` collects what exists.
 
 **BM25 baseline** (`__snapshots__/`, reproduced byte-for-byte by `render-snapshots.sh`;
-il+usa+wy+ca = 35,739 bills, 706,646 chunks, 369,062 terms, `k=10`):
+il+usa+wy+ca = 35,739 bills, 1,001,123 chunks at 110 words / 22 overlap, 369,062 terms,
+`k=10`):
 
 | set | queries | recall@10 | MRR | nDCG@10 |
 |---|---|---|---|---|
 | identifier | 300 | 1.0000 | 1.0000 | 1.0000 |
-| title | 300 | 1.0000 | 0.9808 | 0.9854 |
-| Gold A topic | 24 | 0.3192 | 0.5056 | 0.3746 |
-| Gold A paraphrase | 15 | **0.0083** | 0.0222 | 0.0084 |
+| title | 300 | 1.0000 | 0.9845 | 0.9882 |
+| Gold A topic | 24 | 0.3053 | 0.5216 | 0.3574 |
+| Gold A paraphrase | 15 | **0.0044** | 0.0095 | 0.0049 |
 
 The last row is the number Phase 5 exists to move: BM25 matches exact words, so "benefits
 for former military service members" cannot find bills tagged `Veterans`. Read the Gold A
 rows with two caveats. First, recall@10 cannot reach 1.0: some subjects have more than 10
-bills, and a perfect ranker scores 0.888. Second, the tag labels are incomplete: a relevant
+bills, and a perfect ranker scores 0.888. With 15 and 24 queries, differences of a few hundredths
+are one or two hits, i.e. noise. Second, the tag labels are incomplete: a relevant
 bill without the tag counts as a miss, which lowers absolute numbers for every method
-alike (measured: against a California-only index, topic recall rises from 0.319 to 0.369
-and paraphrase from 0.008 to 0.040, so cross-state crowding accounts for only about 0.05).
+alike (measured on the earlier 180-word build: against a California-only index, topic recall
+rose from 0.319 to 0.369 and paraphrase from 0.008 to 0.040, so cross-state crowding
+accounts for only about 0.05).
 Use Gold A to compare methods on the same labels, not as an absolute quality score.
 
 **Known weakness found while pooling candidates, not yet addressed:** BM25 here does no
 stop-word removal, so "what happens if I get hurt at work" matches "Let's Get to Work Act".
 To be measured with this harness, not guessed at.
 
-**Phase 5 — dense retrieval.** `all-MiniLM-L6-v2` via
-[hugot](https://github.com/knights-analytics/hugot) — same model family govbot's Rust
-CLI already uses, preserving the $0/local/no-API-key property. Pure-Go backend always
-available; optional ONNX Runtime backend for bulk indexing throughput, same API.
-[Bleve](https://github.com/blevesearch/bleve)'s HNSW index stores vectors — worth not
-hand-rolling here, unlike the lexical index (§4.4), since HNSW is a substantial algorithm
-in its own right. Expect dense-only to *lose* to BM25 on identifier/proper-noun queries
-and *win* on paraphrase — confirming both is the actual argument for hybrid, not an
-assumption to skip past.
+**Phase 5 — dense retrieval.** Model: `all-MiniLM-L6-v2`-class (23M parameters, 384
+dimensions, 256-token input limit), the same family govbot's Rust CLI uses. Two choices in the
+first draft of this section were wrong and are corrected here, each after checking the
+tools' own documentation and measuring:
+
+- *Bleve is not an HNSW store.* Its vector search wraps FAISS (a C++ library that must be
+  compiled separately, build tag `vectors`) and offers flat and IVF indexes. Dropped. The
+  vector store is a hand-written exact cosine search over a flat float32 array: about
+  1M x 384 x 4 bytes = 1.5 GB, roughly 400M multiply-adds per query spread across cores. Exact
+  means no approximation error to confuse the eval. HNSW stays an option for Phase 7 scale.
+- *hugot's pure-Go backend is not the first choice.* Its README calls that backend suited to
+  "simpler workloads", recommends a C backend for speed, publishes no numbers, and says the
+  library is "only built/tested on amd64-linux"; its fast ONNX backend on Apple Silicon
+  needs a self-built Rust tokenizer library. The backend built first is **Ollama** over
+  local HTTP (installed on the development machine, GPU-backed), behind an `Embedder`
+  interface so hugot can be added as a second backend if it measures fast enough.
+
+**Measured before writing any of it** (Apple M4 Max, 1,000 real chunks, `all-minilm`):
+340 chunks/s at batch 64 (220 at batch 8), so embedding the full corpus takes on the order
+of an hour, not the many hours a first estimate suggested; vectors come back already
+L2-normalized; batch size does not change the vectors (minimum cosine 1.00000000 between
+batch 8 and batch 64, and between repeat runs), so results are reproducible; "rent increase"
+vs "landlord raises rent" scores 0.742 against 0.044 for "chocolate chip cookies". The
+spike also exposed the token-limit problem described in §4.3. Expect dense-only to *lose*
+to BM25 on identifier/proper-noun queries and *win* on paraphrase; confirming both is the
+actual argument for hybrid, not an assumption to skip past.
 
 **Phase 6 — RRF + tuning.** Fuse BM25 and dense rankings (§4.7); sweep `k`, chunk size,
 and overlap against the Phase 4 eval harness. Deliverable is the three-way ablation

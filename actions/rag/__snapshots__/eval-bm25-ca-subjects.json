@@ -2,31 +2,31 @@
   "k": 10,
   "overall": {
     "queries": 39,
-    "recall": 0.1997,
-    "mrr": 0.3197,
-    "ndcg": 0.2337,
-    "top_bm25_score_mean": 24.0259,
-    "top_bm25_score_min": 15.5071,
-    "top_bm25_score_max": 41.0535
+    "recall": 0.1896,
+    "mrr": 0.3246,
+    "ndcg": 0.2218,
+    "top_bm25_score_mean": 24.4294,
+    "top_bm25_score_min": 15.3828,
+    "top_bm25_score_max": 41.0982
   },
   "by_category": {
     "paraphrase": {
       "queries": 15,
-      "recall": 0.0083,
-      "mrr": 0.0222,
-      "ndcg": 0.0084,
-      "top_bm25_score_mean": 21.3316,
-      "top_bm25_score_min": 15.9606,
-      "top_bm25_score_max": 27.5244
+      "recall": 0.0044,
+      "mrr": 0.0095,
+      "ndcg": 0.0049,
+      "top_bm25_score_mean": 21.545,
+      "top_bm25_score_min": 16.5115,
+      "top_bm25_score_max": 26.4032
     },
     "topic": {
       "queries": 24,
-      "recall": 0.3192,
-      "mrr": 0.5056,
-      "ndcg": 0.3746,
-      "top_bm25_score_mean": 25.7098,
-      "top_bm25_score_min": 15.5071,
-      "top_bm25_score_max": 41.0535
+      "recall": 0.3053,
+      "mrr": 0.5216,
+      "ndcg": 0.3574,
+      "top_bm25_score_mean": 26.232,
+      "top_bm25_score_min": 15.3828,
+      "top_bm25_score_max": 41.0982
     }
   },
   "per_query": [
@@ -36,19 +36,19 @@
       "text": "homeowners association rules for common interest developments",
       "recall": 0.6,
       "reciprocal_rank": 1,
-      "ndcg": 0.9306,
-      "top_bm25_score": 30.1846,
+      "ndcg": 0.9364,
+      "top_bm25_score": 32.1915,
       "retrieved": [
+        "ca/20252026/AB2579",
+        "ca/20252026/SB1007",
+        "ca/20252026/AB739",
+        "ca/20252026/AB2050",
+        "ca/20252026/SB1267",
         "ca/20252026/AB1184",
         "ca/20252026/AB21",
-        "ca/20252026/SB1267",
+        "ca/20252026/AB1684",
         "ca/20252026/SB410",
-        "ca/20252026/AB2579",
-        "ca/20252026/SB1238",
-        "ca/20252026/AB739",
-        "ca/20252026/AB2439",
-        "ca/20252026/AB2050",
-        "ca/20252026/SB1007"
+        "ca/20252026/AB2439"
       ]
     },
     {
@@ -57,19 +57,19 @@
       "text": "peace officer regulations",
       "recall": 0.2,
       "reciprocal_rank": 1,
-      "ndcg": 0.4374,
-      "top_bm25_score": 18.5879,
+      "ndcg": 0.4441,
+      "top_bm25_score": 17.6945,
       "retrieved": [
         "ca/20252026/SB938",
         "ca/20252026/AB1537",
-        "ca/20252026/AB1022",
         "il/104th/HB4142",
-        "ca/20252026/SB264",
+        "ca/20252026/AB1022",
         "ca/20252026/AB1489",
+        "il/104th/SB2377",
+        "il/104th/SB3861",
+        "il/104th/SB147",
         "ca/20252026/AB1388",
-        "ca/20252026/AB354",
-        "wy/2026/SF0087",
-        "ca/20252026/AB2151"
+        "ca/20252026/AB354"
       ]
     },
     {
@@ -79,9 +79,8 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 22.3442,
+      "top_bm25_score": 22.1553,
       "retrieved": [
-        "ca/20252026/AB1781",
         "ca/20252026/AB101",
         "ca/20252026/AB109",
         "ca/20252026/AB1563",
@@ -90,49 +89,50 @@
         "ca/20252026/SB109",
         "ca/20252026/SB65",
         "ca/20252026/SB879",
-        "ca/20252026/AB129"
+        "ca/20252026/AB1781",
+        "ca/20252026/AB102"
       ]
     },
     {
       "id": "subject-Alcoholicbeverages",
       "category": "topic",
       "text": "alcoholic beverage licenses",
-      "recall": 0.4286,
-      "reciprocal_rank": 0.3333,
-      "ndcg": 0.5054,
-      "top_bm25_score": 28.565,
+      "recall": 0.3571,
+      "reciprocal_rank": 0.25,
+      "ndcg": 0.3979,
+      "top_bm25_score": 28.534,
       "retrieved": [
         "ca/20252026/AB2731",
         "ca/20252026/AB828",
+        "ca/20252026/AB2211",
         "ca/20252026/AB2388",
         "ca/20252026/AB1008",
-        "ca/20252026/AB445",
         "ca/20252026/SB395",
-        "ca/20252026/AB342",
-        "ca/20252026/AB2211",
+        "ca/20252026/AB1991",
         "ca/20252026/AB1287",
-        "ca/20252026/AB1991"
+        "ca/20252026/AB342",
+        "ca/20252026/AB744"
       ]
     },
     {
       "id": "subject-CaliforniaStateUniversity",
       "category": "topic",
       "text": "California State University policies",
-      "recall": 0.0714,
-      "reciprocal_rank": 0.2,
-      "ndcg": 0.0851,
-      "top_bm25_score": 20.0422,
+      "recall": 0,
+      "reciprocal_rank": 0,
+      "ndcg": 0,
+      "top_bm25_score": 20.5819,
       "retrieved": [
-        "ca/20252026/AB2212",
         "ca/20252026/SB550",
-        "ca/20252026/SB857",
-        "ca/20252026/AB54",
-        "ca/20252026/AB977",
+        "usa/119/HRES 442",
+        "ca/20252026/AB922",
+        "ca/20252026/AB2212",
+        "ca/20252026/AB451",
+        "ca/20252026/AB135",
         "ca/20252026/AB2392",
-        "ca/20252026/AB148",
-        "ca/20252026/SB148",
-        "ca/20252026/AB103",
-        "ca/20252026/SB103"
+        "ca/20252026/SB135",
+        "ca/20252026/SB857",
+        "ca/20252026/AB54"
       ]
     },
     {
@@ -142,102 +142,102 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 21.0206,
+      "top_bm25_score": 22.7728,
       "retrieved": [
+        "usa/119/HR 9323",
         "usa/119/HR 3775",
         "usa/119/HR 5388",
         "usa/119/HR 7226",
         "usa/119/S 1110",
-        "usa/119/HR 9578",
-        "usa/119/HR 9323",
+        "usa/119/HR 3838",
         "usa/119/S 4784",
-        "usa/119/HR 3210",
-        "il/104th/SB317",
-        "usa/119/S 4615"
+        "usa/119/S 3557",
+        "usa/119/S 4615",
+        "il/104th/HB4804"
       ]
     },
     {
       "id": "subject-Mobilehomeparks",
       "category": "topic",
       "text": "mobilehome park rent caps",
-      "recall": 0.5,
+      "recall": 0.3333,
       "reciprocal_rank": 1,
-      "ndcg": 0.6722,
-      "top_bm25_score": 34.6397,
+      "ndcg": 0.5104,
+      "top_bm25_score": 35.7038,
       "retrieved": [
         "ca/20252026/AB1128",
         "ca/20252026/AB1543",
-        "ca/20252026/SB749",
+        "ca/20252026/AB380",
         "ca/20252026/SB36",
+        "ca/20252026/SB749",
         "ca/20252026/SB368",
         "ca/20252026/SB493",
-        "ca/20252026/SB1093",
-        "ca/20252026/AB1170",
+        "ca/20252026/SB1365",
         "ca/20252026/AB768",
-        "ca/20252026/AB456"
+        "ca/20252026/AB1170"
       ]
     },
     {
       "id": "subject-Studentfinancialaid",
       "category": "topic",
       "text": "Cal Grant student financial aid",
-      "recall": 0.5,
+      "recall": 0.6667,
       "reciprocal_rank": 1,
-      "ndcg": 0.7273,
-      "top_bm25_score": 32.633,
+      "ndcg": 0.8365,
+      "top_bm25_score": 33.3331,
       "retrieved": [
-        "ca/20252026/SB416",
         "ca/20252026/AB313",
         "ca/20252026/AB2251",
         "ca/20252026/AB791",
         "ca/20252026/SB1006",
-        "ca/20252026/AB402",
         "ca/20252026/SB761",
-        "ca/20252026/AB101",
-        "ca/20252026/SB101",
-        "ca/20252026/AB1563"
+        "ca/20252026/SB961",
+        "ca/20252026/AB402",
+        "ca/20252026/AB88",
+        "ca/20252026/SB67",
+        "ca/20252026/SB416"
       ]
     },
     {
       "id": "subject-CalWORKs",
       "category": "topic",
       "text": "CalWORKs cash assistance for families",
-      "recall": 0.5455,
+      "recall": 0.2727,
       "reciprocal_rank": 1,
-      "ndcg": 0.7126,
-      "top_bm25_score": 24.1147,
+      "ndcg": 0.4537,
+      "top_bm25_score": 26.4714,
       "retrieved": [
         "ca/20252026/AB1746",
-        "ca/20252026/SB1030",
-        "ca/20252026/AB607",
-        "ca/20252026/AB2567",
         "ca/20252026/AB1655",
         "ca/20252026/AB1755",
-        "ca/20252026/AB1829",
-        "ca/20252026/AB150",
-        "ca/20252026/SB150",
-        "ca/20252026/SB290"
+        "ca/20252026/AB2567",
+        "ca/20252026/AB101",
+        "ca/20252026/AB102",
+        "ca/20252026/AB105",
+        "ca/20252026/AB109",
+        "ca/20252026/AB111",
+        "ca/20252026/AB1563"
       ]
     },
     {
       "id": "subject-Cannabis",
       "category": "topic",
       "text": "cannabis testing and licensing",
-      "recall": 0.5455,
+      "recall": 0.6364,
       "reciprocal_rank": 0.5,
-      "ndcg": 0.5578,
-      "top_bm25_score": 20.7903,
+      "ndcg": 0.6253,
+      "top_bm25_score": 21.6972,
       "retrieved": [
         "usa/119/HR 5068",
         "ca/20252026/AB1027",
         "ca/20252026/AB1965",
         "ca/20252026/AB8",
-        "ca/20252026/GRP1",
-        "ca/20252026/AB2250",
         "ca/20252026/AB170",
         "ca/20252026/AB2249",
         "ca/20252026/AB2420",
-        "ca/20252026/SB170"
+        "ca/20252026/SB170",
+        "ca/20252026/AB2250",
+        "ca/20252026/AB2506"
       ]
     },
     {
@@ -247,18 +247,18 @@
       "recall": 0.4545,
       "reciprocal_rank": 0.3333,
       "ndcg": 0.4378,
-      "top_bm25_score": 23.9384,
+      "top_bm25_score": 24.1349,
       "retrieved": [
         "ca/20252026/SB1433",
         "ca/20252026/SB856",
-        "ca/20252026/AB1740",
         "ca/20252026/SB1229",
+        "ca/20252026/AB1740",
         "ca/20252026/AB399",
         "ca/20252026/SB484",
         "ca/20252026/SB963",
         "ca/20252026/AB1023",
-        "ca/20252026/AB2791",
-        "ca/20252026/SB254"
+        "ca/20252026/SB254",
+        "ca/20252026/AB2791"
       ]
     },
     {
@@ -266,41 +266,41 @@
       "category": "topic",
       "text": "teacher credential requirements",
       "recall": 0.3636,
-      "reciprocal_rank": 0.5,
-      "ndcg": 0.3569,
-      "top_bm25_score": 20.9186,
+      "reciprocal_rank": 0.3333,
+      "ndcg": 0.3684,
+      "top_bm25_score": 20.3258,
       "retrieved": [
-        "ca/20252026/SB1443",
-        "ca/20252026/AB1009",
         "ca/20252026/SB1368",
-        "ca/20252026/AB1004",
-        "ca/20252026/AB1881",
-        "ca/20252026/AB1119",
+        "ca/20252026/SB1443",
+        "ca/20252026/AB811",
+        "ca/20252026/AB1009",
+        "ca/20252026/AB2206",
         "ca/20252026/AB959",
-        "usa/119/HR 1611",
-        "ca/20252026/AB1034",
-        "ca/20252026/AB126"
+        "usa/119/S 2323",
+        "ca/20252026/AB126",
+        "ca/20252026/SB126",
+        "ca/20252026/AB1004"
       ]
     },
     {
       "id": "subject-Pupilsafety",
       "category": "topic",
       "text": "school safety plans for pupils",
-      "recall": 0.2,
-      "reciprocal_rank": 0.3333,
-      "ndcg": 0.1763,
-      "top_bm25_score": 19.1605,
+      "recall": 0.3,
+      "reciprocal_rank": 1,
+      "ndcg": 0.35,
+      "top_bm25_score": 19.5576,
       "retrieved": [
-        "il/104th/HB4697",
-        "il/104th/SB2966",
         "ca/20252026/SB1140",
+        "ca/20252026/SB98",
+        "il/104th/SB2966",
+        "il/104th/HB4697",
         "ca/20252026/AB126",
         "ca/20252026/AB84",
         "ca/20252026/SB126",
         "ca/20252026/SB414",
-        "ca/20252026/SB98",
         "ca/20252026/SB848",
-        "ca/20252026/SB685"
+        "ca/20252026/AB1721"
       ]
     },
     {
@@ -308,41 +308,41 @@
       "category": "topic",
       "text": "school facilities construction",
       "recall": 0.1,
-      "reciprocal_rank": 0.1,
-      "ndcg": 0.0636,
-      "top_bm25_score": 16.6574,
+      "reciprocal_rank": 0.1429,
+      "ndcg": 0.0734,
+      "top_bm25_score": 18.2417,
       "retrieved": [
+        "ca/20252026/SB499",
+        "ca/20252026/AB1060",
         "wy/2026/HB0001",
         "wy/2026/SF0001",
-        "ca/20252026/SB121",
-        "wy/2026/SF0060",
-        "wy/2026/HB0105",
-        "ca/20252026/AB1060",
-        "ca/20252026/SB499",
-        "ca/20252026/SB126",
         "ca/20252026/AB121",
-        "ca/20252026/SB539"
+        "ca/20252026/SB121",
+        "ca/20252026/SB539",
+        "ca/20252026/SB126",
+        "ca/20252026/AB126",
+        "wy/2026/SF0060"
       ]
     },
     {
       "id": "subject-Healthfacilities",
       "category": "topic",
       "text": "health facilities licensing",
-      "recall": 0,
-      "reciprocal_rank": 0,
-      "ndcg": 0,
-      "top_bm25_score": 17.3252,
+      "recall": 0.1111,
+      "reciprocal_rank": 0.125,
+      "ndcg": 0.0741,
+      "top_bm25_score": 17.4732,
       "retrieved": [
         "ca/20252026/AB1422",
         "ca/20252026/SB582",
         "ca/20252026/AB163",
         "ca/20252026/AB627",
         "ca/20252026/SB163",
-        "wy/2026/HB0129",
-        "ca/20252026/AB1575",
         "ca/20252026/SB109",
-        "ca/20252026/AB109",
-        "il/104th/SB278"
+        "il/104th/HB5476",
+        "ca/20252026/SB526",
+        "usa/119/HR 2586",
+        "ca/20252026/AB119"
       ]
     },
     {
@@ -351,40 +351,40 @@
       "text": "solid waste and compostable products",
       "recall": 0.4444,
       "reciprocal_rank": 1,
-      "ndcg": 0.575,
-      "top_bm25_score": 39.2942,
+      "ndcg": 0.5688,
+      "top_bm25_score": 39.2753,
       "retrieved": [
         "ca/20252026/AB1812",
         "ca/20252026/SB1031",
         "ca/20252026/SB279",
-        "ca/20252026/AB1170",
-        "usa/119/HR 4109",
-        "il/104th/SB2852",
         "usa/119/S 351",
-        "ca/20252026/AB2253",
-        "ca/20252026/AB1176",
-        "ca/20252026/SB1350"
+        "ca/20252026/AB1170",
+        "il/104th/SB2852",
+        "usa/119/HR 1768",
+        "usa/119/HR 4109",
+        "ca/20252026/AB973",
+        "ca/20252026/AB2253"
       ]
     },
     {
       "id": "subject-StateFireMarshal",
       "category": "topic",
       "text": "State Fire Marshal programs",
-      "recall": 0.4444,
-      "reciprocal_rank": 1,
-      "ndcg": 0.5114,
-      "top_bm25_score": 24.0619,
+      "recall": 0.2222,
+      "reciprocal_rank": 0.5,
+      "ndcg": 0.2224,
+      "top_bm25_score": 23.9686,
       "retrieved": [
+        "ca/20252026/AB2517",
         "ca/20252026/AB261",
+        "il/104th/HB4601",
         "ca/20252026/SB804",
-        "ca/20252026/AB1934",
+        "ca/20252026/SB828",
+        "ca/20252026/SB1299",
         "il/104th/HB3652",
         "ca/20252026/AB1143",
-        "il/104th/HB4601",
-        "ca/20252026/SB345",
-        "ca/20252026/AB716",
-        "ca/20252026/SB1299",
-        "ca/20252026/AB300"
+        "il/104th/HB3859",
+        "ca/20252026/AB716"
       ]
     },
     {
@@ -394,18 +394,18 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 15.5071,
+      "top_bm25_score": 15.3828,
       "retrieved": [
-        "ca/20252026/SB517",
         "il/104th/SB2303",
         "il/104th/SB3393",
+        "ca/20252026/AB1327",
+        "ca/20252026/SB517",
+        "wy/2026/HB0129",
+        "usa/119/S 3026",
         "ca/20252026/AB1525",
         "il/104th/SB3666",
-        "ca/20252026/AB2775",
-        "il/104th/HB4762",
-        "usa/119/S 3026",
-        "il/104th/HB5764",
-        "il/104th/SB1950"
+        "usa/119/HR 5799",
+        "ca/20252026/AB260"
       ]
     },
     {
@@ -414,14 +414,14 @@
       "text": "density bonus for housing developments",
       "recall": 0.875,
       "reciprocal_rank": 1,
-      "ndcg": 0.8911,
-      "top_bm25_score": 36.4692,
+      "ndcg": 0.8735,
+      "top_bm25_score": 37.1051,
       "retrieved": [
         "ca/20252026/AB2433",
         "ca/20252026/AB939",
-        "ca/20252026/AB2480",
         "ca/20252026/AB1170",
         "ca/20252026/AB2181",
+        "ca/20252026/AB2480",
         "ca/20252026/AB87",
         "ca/20252026/SB1383",
         "ca/20252026/SB92",
@@ -436,18 +436,18 @@
       "recall": 0.5556,
       "reciprocal_rank": 0.3333,
       "ndcg": 0.4718,
-      "top_bm25_score": 24.1392,
+      "top_bm25_score": 24.4474,
       "retrieved": [
         "ca/20252026/AB1668",
         "ca/20252026/SB420",
+        "ca/20252026/AB2399",
         "ca/20252026/AB1294",
         "ca/20252026/SB1415",
         "ca/20252026/SB336",
-        "ca/20252026/AB2399",
         "ca/20252026/AB672",
         "ca/20252026/AB2089",
         "ca/20252026/AB1516",
-        "ca/20252026/AB1485"
+        "wy/2026/HB0045"
       ]
     },
     {
@@ -457,18 +457,18 @@
       "recall": 0.0833,
       "reciprocal_rank": 1,
       "ndcg": 0.2201,
-      "top_bm25_score": 41.0535,
+      "top_bm25_score": 41.0982,
       "retrieved": [
         "ca/20252026/AB1774",
         "ca/20252026/SB254",
-        "ca/20252026/SB256",
         "ca/20252026/SB292",
+        "ca/20252026/SB256",
         "ca/20252026/SB742",
         "ca/20252026/SB332",
-        "ca/20252026/SB330",
         "ca/20252026/SB618",
         "ca/20252026/AB275",
-        "ca/20252026/AB2700"
+        "ca/20252026/SB330",
+        "ca/20252026/SB1011"
       ]
     },
     {
@@ -478,7 +478,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 25.1919,
+      "top_bm25_score": 25.4161,
       "retrieved": [
         "ca/20252026/AB2427",
         "ca/20252026/AB389",
@@ -486,10 +486,10 @@
         "ca/20252026/AB1435",
         "ca/20252026/AB1606",
         "ca/20252026/SB1118",
+        "ca/20252026/AB1354",
         "ca/20252026 Special Session 1/AB3",
         "ca/20252026/AB1698",
-        "ca/20252026/AB386",
-        "ca/20252026/AB895"
+        "ca/20252026/AB386"
       ]
     },
     {
@@ -499,18 +499,18 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 30.2754,
+      "top_bm25_score": 29.7845,
       "retrieved": [
-        "usa/119/HR 7092",
         "usa/119/S 4061",
+        "usa/119/S 4843",
+        "usa/119/HR 7092",
         "usa/119/HRES 697",
         "usa/119/HR 8978",
-        "usa/119/SRES 385",
-        "ca/20252026/SR131",
-        "usa/119/S 4843",
-        "ca/20252026/AB1985",
-        "usa/119/HRES 671",
-        "il/104th/SB2120"
+        "usa/119/HRES 680",
+        "usa/119/S 2645",
+        "usa/119/HR 5306",
+        "usa/119/HR 6226",
+        "ca/20252026/SR131"
       ]
     },
     {
@@ -518,18 +518,18 @@
       "category": "topic",
       "text": "tribal gaming compacts",
       "recall": 0.75,
-      "reciprocal_rank": 0.5,
-      "ndcg": 0.657,
-      "top_bm25_score": 30.12,
+      "reciprocal_rank": 1,
+      "ndcg": 0.7139,
+      "top_bm25_score": 32.2224,
       "retrieved": [
-        "ca/20252026/AB2539",
         "ca/20252026/AB1579",
-        "ca/20252026/AB1389",
+        "ca/20252026/AB2539",
+        "ca/20252026/SB137",
         "ca/20252026/AB1527",
         "ca/20252026/SB864",
-        "ca/20252026/SB137",
         "ca/20252026/AB2173",
         "ca/20252026/SB49",
+        "ca/20252026/AB1389",
         "ca/20252026/AB137",
         "ca/20252026/AB221"
       ]
@@ -541,18 +541,18 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 21.6625,
+      "top_bm25_score": 22.7199,
       "retrieved": [
         "usa/119/HR 9127",
+        "usa/119/S 1245",
         "usa/119/SRES 408",
         "usa/119/S 4675",
-        "usa/119/SRES 766",
-        "usa/119/S 1245",
+        "usa/119/HR 2576",
+        "usa/119/S 3592",
         "usa/119/HRES 1357",
+        "usa/119/SRES 766",
         "usa/119/S 4784",
-        "ca/20252026/AB1638",
-        "usa/119/HR 2624",
-        "usa/119/HR 6033"
+        "usa/119/S 1068"
       ]
     },
     {
@@ -562,18 +562,18 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 17.3139,
+      "top_bm25_score": 18.9831,
       "retrieved": [
+        "usa/119/HR 4465",
         "ca/20252026/SB551",
         "usa/119/HRES 660",
+        "usa/119/SRES 189",
+        "usa/119/SRES 700",
+        "ca/20252026/AB923",
         "il/104th/HB5737",
         "il/104th/HB624",
         "il/104th/SB4162",
-        "usa/119/HR 3614",
-        "usa/119/HRES 1222",
-        "ca/20252026/AB1645",
-        "il/104th/HB5287",
-        "il/104th/SB3354"
+        "ca/20252026/AB1701"
       ]
     },
     {
@@ -583,18 +583,18 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 25.9552,
+      "top_bm25_score": 24.816,
       "retrieved": [
-        "usa/119/S 3526",
-        "usa/119/HR 4877",
         "il/104th/HB4695",
-        "il/104th/SB3153",
+        "il/104th/SB1793",
+        "usa/119/HR 4877",
+        "usa/119/S 3526",
         "usa/119/S 2708",
         "usa/119/HR 5134",
-        "il/104th/SB1793",
-        "ca/20252026/AB1083",
-        "ca/20252026/AB158",
-        "ca/20252026/AB131"
+        "il/104th/SB3153",
+        "usa/119/HR 6777",
+        "il/104th/SB1941",
+        "ca/20252026/AB1083"
       ]
     },
     {
@@ -604,39 +604,39 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 19.9944,
+      "top_bm25_score": 18.8655,
       "retrieved": [
         "usa/119/S 4765",
         "il/104th/SB2108",
-        "usa/119/HR 7568",
         "usa/119/HR 5085",
         "ca/20252026/SB1433",
         "ca/20252026/SB767",
-        "usa/119/S 3879",
-        "usa/119/HR 3699",
+        "usa/119/S 1945",
+        "ca/20252026/SB260",
+        "usa/119/S 4544",
         "usa/119/HR 7523",
-        "usa/119/HR 4714"
+        "usa/119/S 3879"
       ]
     },
     {
       "id": "subject-CalFresh",
       "category": "paraphrase",
       "text": "grocery assistance for poor households",
-      "recall": 0.125,
-      "reciprocal_rank": 0.3333,
-      "ndcg": 0.1265,
-      "top_bm25_score": 15.9606,
+      "recall": 0,
+      "reciprocal_rank": 0,
+      "ndcg": 0,
+      "top_bm25_score": 16.5115,
       "retrieved": [
         "il/104th/HB4721",
         "il/104th/SB3426",
-        "ca/20252026/SB1077",
-        "ca/20252026/AB1674",
+        "il/104th/HB2531",
+        "usa/119/HR 2479",
+        "usa/119/HR 8254",
         "usa/119/S 4388",
-        "usa/119/HR 484",
-        "usa/119/HR 6644",
-        "usa/119/S 1260",
-        "usa/119/S 2651",
-        "usa/119/HR 9378"
+        "ca/20252026/SB967",
+        "ca/20252026/AB1674",
+        "ca/20252026/SB442",
+        "usa/119/HR 6644"
       ]
     },
     {
@@ -646,39 +646,39 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 27.5244,
+      "top_bm25_score": 26.3793,
       "retrieved": [
-        "ca/20252026/HR24",
-        "ca/20252026/HR83",
-        "ca/20252026/ACR55",
-        "ca/20252026/SR89",
         "ca/20252026/ACR50",
         "ca/20252026/SCR41",
-        "ca/20252026/SCR126",
         "ca/20252026/ACR147",
-        "ca/20252026/AB1575",
-        "ca/20252026/AB150"
+        "ca/20252026/SCR126",
+        "ca/20252026/HR83",
+        "ca/20252026/AB150",
+        "ca/20252026/AB1528",
+        "ca/20252026/SB1110",
+        "ca/20252026/SB1433",
+        "ca/20252026/SB150"
       ]
     },
     {
       "id": "subject-Localgovernment",
       "category": "paraphrase",
       "text": "city and county governance changes",
-      "recall": 0,
-      "reciprocal_rank": 0,
-      "ndcg": 0,
-      "top_bm25_score": 18.6863,
+      "recall": 0.0667,
+      "reciprocal_rank": 0.1429,
+      "ndcg": 0.0734,
+      "top_bm25_score": 18.3814,
       "retrieved": [
         "ca/20252026/SB786",
+        "ca/20252026/AB507",
         "ca/20252026/AB130",
+        "ca/20252026/SB130",
         "ca/20252026/AB2057",
         "ca/20252026/AB2252",
-        "ca/20252026/SB130",
+        "ca/20252026/SB515",
+        "wy/2026/HB0160",
         "ca/20252026/AB735",
-        "ca/20252026/SB415",
-        "ca/20252026/SB105",
-        "ca/20252026/AB105",
-        "ca/20252026/SB802"
+        "ca/20252026/SB415"
       ]
     },
     {
@@ -688,18 +688,18 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 24.9578,
+      "top_bm25_score": 25.5824,
       "retrieved": [
         "il/104th/HB2981",
         "il/104th/HB3052",
         "il/104th/HB5423",
         "il/104th/SB3028",
-        "usa/119/S 3466",
         "usa/119/SRES 601",
         "usa/119/S 3433",
-        "usa/119/S 2819",
+        "usa/119/HRES 97",
+        "usa/119/SRES 49",
         "usa/119/HRES 1033",
-        "usa/119/HRES 97"
+        "usa/119/S 3466"
       ]
     },
     {
@@ -709,18 +709,18 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 25.0499,
+      "top_bm25_score": 26.4032,
       "retrieved": [
         "ca/20252026/SB619",
-        "ca/20252026/AB109",
-        "ca/20252026/AB111",
-        "ca/20252026/AB1563",
-        "ca/20252026/SB109",
-        "ca/20252026/SB111",
-        "ca/20252026/SB879",
+        "ca/20252026/AB227",
+        "ca/20252026/SB65",
         "ca/20252026/AB101",
         "ca/20252026/AB102",
-        "ca/20252026/AB104"
+        "ca/20252026/AB104",
+        "ca/20252026/AB105",
+        "ca/20252026/SB101",
+        "ca/20252026/SB102",
+        "ca/20252026/SB104"
       ]
     },
     {
@@ -730,18 +730,18 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 23.2934,
+      "top_bm25_score": 25.5624,
       "retrieved": [
-        "ca/20252026/SB404",
-        "ca/20252026/SB811",
         "ca/20252026/SCR191",
-        "usa/119/HR 6337",
-        "usa/119/S 2296",
         "ca/20252026/AB1726",
         "ca/20252026/AB232",
         "ca/20252026/SCR97",
-        "ca/20252026/AB1309",
-        "usa/119/HR 6938"
+        "usa/119/S 5020",
+        "usa/119/HR 4791",
+        "ca/20252026/AB2216",
+        "ca/20252026/SB404",
+        "ca/20252026/SB811",
+        "ca/20252026/AB2474"
       ]
     },
     {
@@ -751,7 +751,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 21.9633,
+      "top_bm25_score": 22.1363,
       "retrieved": [
         "usa/119/HR 7980",
         "usa/119/S 4724",
@@ -761,8 +761,8 @@
         "usa/119/HR 4754",
         "usa/119/HR 9171",
         "usa/119/S 2431",
-        "usa/119/HR 6938",
-        "usa/119/HR 4435"
+        "usa/119/HR 3639",
+        "usa/119/HR 6938"
       ]
     },
     {
@@ -772,18 +772,18 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 19.299,
+      "top_bm25_score": 18.2186,
       "retrieved": [
         "usa/119/HR 6512",
         "usa/119/HR 2571",
+        "il/104th/HB5376",
         "usa/119/HR 2569",
-        "il/104th/SB2873",
-        "ca/20252026/SB1026",
-        "il/104th/HB3287",
-        "il/104th/HB3568",
-        "il/104th/HB3780",
+        "ca/20252026/SB525",
+        "il/104th/SB4006",
+        "il/104th/SB3147",
         "ca/20252026/AB2165",
-        "il/104th/HB3906"
+        "il/104th/SB2873",
+        "il/104th/HB3287"
       ]
     },
     {
@@ -793,18 +793,18 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 18.2869,
+      "top_bm25_score": 17.367,
       "retrieved": [
-        "ca/20252026/AB882",
-        "wy/2026/HB0103",
-        "il/104th/HB3631",
         "usa/119/HR 8731",
-        "ca/20252026/AB1340",
+        "wy/2026/HB0103",
+        "ca/20252026/AB882",
+        "usa/119/HR 8903",
         "ca/20252026/AB510",
-        "usa/119/HR 6644",
-        "wy/2026/HB0159",
         "usa/119/HRES 1299",
-        "usa/119/HRES 1197"
+        "ca/20252026/SB1280",
+        "il/104th/HB3631",
+        "ca/20252026/AB1340",
+        "ca/20252026/SB449"
       ]
     },
     {
@@ -814,18 +814,18 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 20.26,
+      "top_bm25_score": 21.8018,
       "retrieved": [
         "il/104th/HB1178",
         "il/104th/HB3492",
-        "il/104th/SB275",
         "il/104th/SB1784",
-        "ca/20252026/AB1994",
+        "il/104th/SB275",
+        "usa/119/HRES 660",
+        "usa/119/S 2248",
+        "usa/119/HR 2718",
         "ca/20252026/AB2275",
         "ca/20252026/AB994",
-        "ca/20252026/AB1269",
-        "ca/20252026/AB248",
-        "usa/119/HRES 660"
+        "ca/20252026/AB248"
       ]
     },
     {
@@ -835,18 +835,18 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_bm25_score": 19.7669,
+      "top_bm25_score": 19.4472,
       "retrieved": [
         "ca/20252026/SB452",
         "ca/20252026/ACA20",
+        "ca/20252026/SR139",
         "usa/119/HR 7188",
-        "ca/20252026/SCR97",
+        "il/104th/SB3854",
+        "usa/119/HR 8663",
+        "wy/2026/HB0001",
+        "usa/119/SRES 517",
         "ca/20252026/SB792",
-        "ca/20252026/SCR191",
-        "ca/20252026/SB837",
-        "usa/119/HR 5286",
-        "ca/20252026/AB2428",
-        "usa/119/S 3185"
+        "wy/2026/SF0001"
       ]
     }
   ]

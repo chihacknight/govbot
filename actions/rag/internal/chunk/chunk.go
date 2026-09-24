@@ -81,15 +81,35 @@ type Options struct {
 }
 
 const (
-	// DefaultTargetWords targets roughly 220-230 real tokens at a
-	// conservative ~1.3 tokens/word for legal text, leaving headroom under
-	// all-MiniLM-L6-v2's 256-token limit rather than sitting right at it.
-	DefaultTargetWords = 180
-	// DefaultOverlapWords is ~20% of DefaultTargetWords, so a sentence
-	// split across a chunk boundary still appears whole in a neighboring
-	// chunk.
-	DefaultOverlapWords = 35
+	// DefaultTargetWords is sized to the embedding model, not guessed. The
+	// first value was 180, on an assumed ~1.3 tokens per word. Measured with
+	// all-MiniLM-L6-v2 (Ollama "all-minilm", 256-token input limit) on 400 real
+	// chunks from il+usa+wy+ca, header included: at 180 words, 21% of chunks
+	// exceeded the limit (legal text runs well above 1.3 tokens/word: numbers,
+	// citations, glued line numbers), at 140 words 2.6%, at 110 words 1.4%.
+	// Anything over the limit would have its tail silently dropped from the
+	// vector. BM25 quality was measured across 180/110 and did not change, so
+	// the smaller size costs nothing there; it costs ~41% more chunks.
+	DefaultTargetWords = 110
+	// DefaultOverlapWords is 20% of DefaultTargetWords, so a sentence split
+	// across a chunk boundary still appears whole in a neighboring chunk.
+	// Note it only takes effect through DefaultOptions; see that function.
+	DefaultOverlapWords = 22
 )
+
+// DefaultOptions returns the documented chunking defaults: DefaultTargetWords
+// with DefaultOverlapWords of overlap.
+//
+// This exists because the zero value Options{} does NOT mean "the defaults":
+// withDefaults fills in a missing target but leaves an overlap of 0 as "no
+// overlap", since tests and callers legitimately ask for none. That mismatch
+// went unnoticed for a long time: index.Build passed Options{}, so every index
+// was built with no overlap at all while the design doc and the comment on
+// DefaultOverlapWords described ~20%. Callers that want the defaults should
+// say so with this function.
+func DefaultOptions() Options {
+	return Options{TargetWords: DefaultTargetWords, OverlapWords: DefaultOverlapWords}
+}
 
 func (o Options) withDefaults() Options {
 	if o.TargetWords <= 0 {

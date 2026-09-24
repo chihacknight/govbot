@@ -286,3 +286,16 @@ func min(a, b int) int {
 	}
 	return b
 }
+
+// Regression: the zero value must not be mistaken for the defaults. For a long
+// time index.Build passed Options{}, which meant NO overlap, while the docs
+// promised ~20%. DefaultOptions is how a caller asks for the documented ones.
+func TestDefaultOptions_HaveOverlapAndZeroValueDoesNot(t *testing.T) {
+	d := DefaultOptions()
+	if d.TargetWords != DefaultTargetWords || d.OverlapWords != DefaultOverlapWords || d.OverlapWords == 0 {
+		t.Errorf("DefaultOptions() = %+v, want target %d and overlap %d", d, DefaultTargetWords, DefaultOverlapWords)
+	}
+	if got := (Options{}).withDefaults().OverlapWords; got != 0 {
+		t.Errorf("zero Options overlap = %d, want 0 (explicit 'no overlap' must stay expressible)", got)
+	}
+}

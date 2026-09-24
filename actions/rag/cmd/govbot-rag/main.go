@@ -78,6 +78,8 @@ Usage:
                       exclusive with --out)
     --show-versions   with --dry-run, also list every bill's versions and which was chosen
     --show-chunks     with --dry-run, also clean + chunk every bill and print chunk stats
+    --target-words    chunk size in words (default 110); overlap scales with it unless
+    --overlap-words   is given. Smaller chunks fit an embedding model's token limit.
 
   search:
     --index           path to an index built with 'govbot-rag index --out'
@@ -124,6 +126,8 @@ func runIndex(args []string) {
 	showVersions := fs.Bool("show-versions", false, "print every bill's versions")
 	showChunks := fs.Bool("show-chunks", false, "clean + chunk every bill and print chunk stats")
 	sampleBill := fs.String("sample-bill", "", "with --show-chunks, print every chunk for this bill identifier")
+	targetWords := fs.Int("target-words", 0, "chunk size in words (0 = default)")
+	overlapWords := fs.Int("overlap-words", -1, "words shared between neighboring chunks (-1 = default)")
 	var jurisdictions stringSliceFlag
 	fs.Var(&jurisdictions, "jurisdiction", "restrict to this locale code (repeatable)")
 	fs.Parse(args)
@@ -141,8 +145,18 @@ func runIndex(args []string) {
 		os.Exit(2)
 	}
 
+	chunkOpts := chunk.DefaultOptions()
+	if *targetWords > 0 {
+		chunkOpts.TargetWords = *targetWords
+		// The default overlap is about 20% of the default target; keep that ratio.
+		chunkOpts.OverlapWords = *targetWords * chunk.DefaultOverlapWords / chunk.DefaultTargetWords
+	}
+	if *overlapWords >= 0 {
+		chunkOpts.OverlapWords = *overlapWords
+	}
+
 	if !*dryRun {
-		runBuild(*govbotDir, jurisdictions, *out)
+		runBuild(*govbotDir, jurisdictions, *out, chunkOpts)
 		return
 	}
 
@@ -195,11 +209,12 @@ func runIndex(args []string) {
 
 // runBuild walks, cleans, chunks, and indexes the corpus, then persists a
 // real, searchable index to disk — the non-dry-run path of `index`.
-func runBuild(govbotDir string, jurisdictions []string, out string) {
+func runBuild(govbotDir string, jurisdictions []string, out string, chunkOpts chunk.Options) {
 	start := time.Now()
 	idx, stats, err := index.Build(index.BuildOptions{
 		GovbotDir:     govbotDir,
 		Jurisdictions: jurisdictions,
+		ChunkOptions:  chunkOpts,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)

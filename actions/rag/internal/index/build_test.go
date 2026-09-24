@@ -1,8 +1,10 @@
 package index
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/chihacknight/govbot/actions/rag/internal/chunk"
@@ -119,5 +121,45 @@ func TestBuild_ChunkOptionsPassThrough(t *testing.T) {
 	}
 	if idx.N < 2 {
 		t.Fatalf("expected ChunkOptions to be honored and produce multiple small chunks, got N=%d", idx.N)
+	}
+}
+
+// Unset ChunkOptions must mean the documented defaults, overlap included. A
+// bill long enough for several chunks must show neighbors sharing text.
+func TestBuild_UnsetChunkOptionsUseDefaultOverlap(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repos", "il-legislation")
+	os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
+	os.WriteFile(filepath.Join(repo, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644)
+	bill := filepath.Join(repo, "country:us", "state:il", "sessions", "104th", "bills", "HB1")
+	os.MkdirAll(filepath.Join(bill, "files"), 0o755)
+	os.WriteFile(filepath.Join(bill, "metadata.json"), []byte(`{"identifier":"HB1","title":"T","legislative_session":"104th","jurisdiction":{"id":"ocd-jurisdiction/country:us/state:il/government"}}`), 0o644)
+
+	// Twelve 25-word paragraphs: six per default 180-word window, so several chunks.
+	para := strings.TrimSpace(strings.Repeat("alpha beta gamma delta epsilon ", 5))
+	var paras []string
+	for i := 0; i < 12; i++ {
+		paras = append(paras, fmt.Sprintf("p%d %s", i, para))
+	}
+	os.WriteFile(filepath.Join(bill, "files", "b_extracted.txt"),
+		[]byte("Title: \nSource: versions - Introduced\nMedia Type: text/html\n====\n\n"+strings.Join(paras, "\n\n")), 0o644)
+
+	idx, _, err := Build(BuildOptions{GovbotDir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var passages []Doc
+	for _, d := range idx.Docs {
+		if d.Kind == KindPassage {
+			passages = append(passages, d)
+		}
+	}
+	if len(passages) < 2 {
+		t.Fatalf("got %d passages, want several", len(passages))
+	}
+	// With overlap, the last paragraph of one chunk opens the next.
+	lastParaOfFirst := passages[0].Body[strings.LastIndex(passages[0].Body, "\n\n")+2:]
+	if !strings.HasPrefix(passages[1].Body, lastParaOfFirst[:3]) {
+		t.Errorf("second chunk does not open with the first chunk's last paragraph; overlap is not applied")
 	}
 }
