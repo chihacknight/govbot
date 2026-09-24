@@ -1,0 +1,42 @@
+# Gold A: California subject tags. Format: subject<TAB>category<TAB>query text.
+# The tag decides which bills are correct answers; the wording is a person's.
+# "paraphrase" = no query word appears in more than 10% of the relevant bills' titles (checked by script, exact tokens, no stemming).
+Commoninterestdevelopments	topic	homeowners association rules for common interest developments
+Peaceofficers	topic	peace officer regulations
+Workers'compensation	topic	workers compensation claims
+Alcoholicbeverages	topic	alcoholic beverage licenses
+CaliforniaStateUniversity	topic	California State University policies
+artificialintelligence	topic	artificial intelligence regulation
+Mobilehomeparks	topic	mobilehome park rent caps
+Studentfinancialaid	topic	Cal Grant student financial aid
+CalWORKs	topic	CalWORKs cash assistance for families
+Cannabis	topic	cannabis testing and licensing
+Coastalresources	topic	coastal development permits
+Teachercredentialing	topic	teacher credential requirements
+Pupilsafety	topic	school safety plans for pupils
+Schoolfacilities	topic	school facilities construction
+Healthfacilities	topic	health facilities licensing
+Solidwaste	topic	solid waste and compostable products
+StateFireMarshal	topic	State Fire Marshal programs
+Contractors	topic	contractor discipline and licensing
+Housingdevelopment	topic	density bonus for housing developments
+Realpropertytax	topic	property tax welfare exemption
+Electricalcorporations	topic	electrical corporations wildfire mitigation plans
+Personalincometax	topic	personal income tax credits
+Pupilhealth	topic	student mental health and suicide prevention
+Tribalgaming	topic	tribal gaming compacts
+Veterans	paraphrase	benefits for former military service members
+Prisons	paraphrase	programs for incarcerated people
+Stateparks	paraphrase	campgrounds and hiking trails in protected natural areas
+Oilandgas	paraphrase	petroleum drilling regulation
+CalFresh	paraphrase	grocery assistance for poor households
+Developmentalservices	paraphrase	support for people with intellectual disabilities and autism
+Localgovernment	paraphrase	city and county governance changes
+Postsecondaryeducation	paraphrase	colleges and universities after high school
+UniversityofCalifornia	paraphrase	the UC system campuses
+Emergencyservices	paraphrase	preparing for disasters like earthquakes and floods
+Publichealth	paraphrase	protecting people from disease and unsafe substances
+Insurance	paraphrase	coverage for homes and cars against loss
+Civilactions	paraphrase	lawsuits and court procedures for disputes
+Corrections	paraphrase	county jails and detention
+Publicsocialservices	paraphrase	welfare help for poor families in emergencies

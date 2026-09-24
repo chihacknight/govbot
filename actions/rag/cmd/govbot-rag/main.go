@@ -39,6 +39,12 @@ func main() {
 		runEval(os.Args[2:])
 	case "gold-seed":
 		runGoldSeed(os.Args[2:])
+	case "gold-subjects":
+		runGoldSubjects(os.Args[2:])
+	case "gold-candidates":
+		runGoldCandidates(os.Args[2:])
+	case "gold-collect":
+		runGoldCollect(os.Args[2:])
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -58,6 +64,10 @@ Usage:
   govbot-rag eval --index <path> --gold <file.jsonl>... [--k N] [--json]
   govbot-rag gold-seed --govbot-dir <dir> [--jurisdiction <locale>]... \
                         --out-identifier <file.jsonl> --out-title <file.jsonl> [--max N]
+  govbot-rag gold-subjects --govbot-dir <dir> --jurisdiction <locale> [--min N] [--max N] [--samples N]
+  govbot-rag gold-subjects --govbot-dir <dir> --jurisdiction <locale> --queries <file.tsv> --out <file.jsonl>
+  govbot-rag gold-candidates --index <path> --questions <file.tsv> --out <review.md>
+  govbot-rag gold-collect --index <path> --review <review.md> --out <file.jsonl>
 
   index:
     --govbot-dir      directory passed to 'govbot clone --govbot-dir' (contains repos/)
@@ -84,7 +94,26 @@ Usage:
     --jurisdiction    restrict to these locale codes (repeatable; default: every cloned repo)
     --out-identifier  write a self-labeling identifier gold set here (JSONL)
     --out-title       write a self-labeling unique-title gold set here (JSONL)
-    --max             cap on queries per gold set, evenly sampled (default 300)`)
+    --max             cap on queries per gold set, evenly sampled (default 300)
+
+  gold-subjects:
+    list mode (no --queries): print subjects with between --min and --max bills (default
+    5 and 15), each with sample bill titles, to help write a query phrasing per subject.
+    build mode (--queries + --out): read tab-separated lines "subject<TAB>category<TAB>text"
+    ('#' lines and blanks ignored) and write a gold set whose relevant bills are every
+    indexable bill carrying that subject tag.
+
+  gold-candidates:
+    read questions (TSV: id<TAB>category<TAB>text[<TAB>alt wording|alt wording]) and write a
+    markdown review file: for each question, the bills found by its text and its alternative
+    wordings, in shuffled order, each with a [ ] checkbox for a person to mark. Identifier
+    questions come pre-marked. --per-query/--per-pool/--max bound the candidates per question.
+
+  gold-collect:
+    read an edited review file back into a gold set. Reports every problem at once (nothing
+    marked, a '+' line naming a bill not in the index) and writes nothing until there are none.
+    --skip-unlabeled sets aside questions with nothing marked (naming each) so a partly
+    labeled file can be collected; without it, an unlabeled question is an error.`)
 }
 
 func runIndex(args []string) {
@@ -323,6 +352,223 @@ func runGoldSeed(args []string) {
 	fmt.Printf("Bills walked:        %d\n", len(bills))
 	fmt.Printf("Identifier queries:  %d -> %s\n", len(idQueries), *outIdentifier)
 	fmt.Printf("Title queries:       %d -> %s\n", len(titleQueries), *outTitle)
+}
+
+// runGoldSubjects supports building a gold set from jurisdiction-assigned
+// subject tags. Tags can't be used as query text (California's are
+// space-stripped, e.g. "Planningandzoninglaw"), so a person writes the
+// wording; the tag only decides which bills are correct answers.
+func runGoldSubjects(args []string) {
+	fs := flag.NewFlagSet("gold-subjects", flag.ExitOnError)
+	govbotDir := fs.String("govbot-dir", "", "directory containing repos/ (required)")
+	minBills := fs.Int("min", 5, "list mode: fewest bills a subject may have")
+	maxBills := fs.Int("max", 15, "list mode: most bills a subject may have")
+	samples := fs.Int("samples", 3, "list mode: sample bill titles shown per subject")
+	queriesPath := fs.String("queries", "", "build mode: TSV of subject<TAB>category<TAB>text")
+	out := fs.String("out", "", "build mode: write the gold set here")
+	var jurisdictions stringSliceFlag
+	fs.Var(&jurisdictions, "jurisdiction", "locale code to read (repeatable; required)")
+	fs.Parse(args)
+
+	if *govbotDir == "" || len(jurisdictions) == 0 {
+		fmt.Fprintln(os.Stderr, "error: --govbot-dir and at least one --jurisdiction are required")
+		os.Exit(2)
+	}
+	if (*queriesPath == "") != (*out == "") {
+		fmt.Fprintln(os.Stderr, "error: --queries and --out go together (build mode)")
+		os.Exit(2)
+	}
+
+	bills, _, err := corpus.Walk(corpus.WalkOptions{GovbotDir: *govbotDir, Jurisdictions: jurisdictions})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if *queriesPath == "" {
+		stats := eval.ListSubjects(bills, *minBills, *maxBills)
+		fmt.Printf("%d subjects with %d-%d bills\n\n", len(stats), *minBills, *maxBills)
+		for _, s := range stats {
+			fmt.Printf("%3d  %s\n", len(s.Bills), s.Subject)
+			for i, b := range s.Bills {
+				if i >= *samples {
+					break
+				}
+				fmt.Printf("       %s: %s\n", b.Identifier, b.Title)
+			}
+		}
+		return
+	}
+
+	phrasings, err := readSubjectPhrasings(*queriesPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error reading %s: %v\n", *queriesPath, err)
+		os.Exit(1)
+	}
+	queries, err := eval.SeedSubjectQueries(bills, phrasings)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	if err := writeGoldFile(*out, queries); err != nil {
+		fmt.Fprintf(os.Stderr, "error writing %s: %v\n", *out, err)
+		os.Exit(1)
+	}
+	total := 0
+	for _, q := range queries {
+		total += len(q.Relevant)
+	}
+	fmt.Printf("Wrote %d queries (%d relevant bills in total) -> %s\n", len(queries), total, *out)
+}
+
+// readSubjectPhrasings parses "subject<TAB>category<TAB>text" lines,
+// skipping blank lines and '#' comments.
+func readSubjectPhrasings(path string) ([]eval.SubjectPhrasing, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []eval.SubjectPhrasing
+	for i, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		cols := strings.SplitN(line, "\t", 3)
+		if len(cols) != 3 {
+			return nil, fmt.Errorf("line %d: want subject<TAB>category<TAB>text, got %q", i+1, line)
+		}
+		out = append(out, eval.SubjectPhrasing{
+			Subject:  strings.TrimSpace(cols[0]),
+			Category: strings.TrimSpace(cols[1]),
+			Text:     strings.TrimSpace(cols[2]),
+		})
+	}
+	return out, nil
+}
+
+// runGoldCandidates pools candidate bills for each hand-written question and
+// writes the review file a person marks up. See eval.PoolCandidates for how
+// candidates are chosen and why they are shuffled.
+func runGoldCandidates(args []string) {
+	fs := flag.NewFlagSet("gold-candidates", flag.ExitOnError)
+	indexPath := fs.String("index", "", "path to an index (required)")
+	questionsPath := fs.String("questions", "", "questions TSV (required)")
+	out := fs.String("out", "", "write the review file here (required)")
+	perQuery := fs.Int("per-query", 8, "bills to take from the question's own text")
+	perPool := fs.Int("per-pool", 4, "new bills to take from each alternative wording")
+	maxTotal := fs.Int("max", 15, "most candidates shown per question")
+	fs.Parse(args)
+
+	if *indexPath == "" || *questionsPath == "" || *out == "" {
+		fmt.Fprintln(os.Stderr, "error: --index, --questions, and --out are required")
+		os.Exit(2)
+	}
+	questions, err := eval.LoadQuestions(*questionsPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	idx, err := index.Load(*indexPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error loading index: %v\n", err)
+		os.Exit(1)
+	}
+
+	searcher := eval.BM25Searcher(idx, eval.DefaultChunkDepth)
+	var pooled []eval.Pooled
+	for _, q := range questions {
+		p := eval.Pooled{Question: q, Candidates: eval.PoolCandidates(searcher, q, *perQuery, *perPool, *maxTotal)}
+		if q.Category == eval.CategoryIdentifier {
+			// Pre-mark only when the search really resolved it as an identifier
+			// lookup; otherwise the "answer" is just whatever BM25 returned.
+			if search.Query(idx, q.Text, eval.DefaultChunkDepth).Query.Mode == "identifier" {
+				p.AutoLabeled = true
+			} else {
+				fmt.Fprintf(os.Stderr, "warning: %s (%q) did not resolve as an identifier; not pre-marked\n", q.ID, q.Text)
+			}
+		}
+		pooled = append(pooled, p)
+	}
+	if err := os.WriteFile(*out, []byte(eval.RenderReview(pooled)), 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "error writing %s: %v\n", *out, err)
+		os.Exit(1)
+	}
+	total := 0
+	for _, p := range pooled {
+		total += len(p.Candidates)
+	}
+	fmt.Printf("Wrote %d questions, %d candidates to judge -> %s\n", len(pooled), total, *out)
+}
+
+// runGoldCollect turns an edited review file into a gold set. Every bill a
+// person marked or added is checked against the index, and every problem is
+// reported together before anything is written.
+func runGoldCollect(args []string) {
+	fs := flag.NewFlagSet("gold-collect", flag.ExitOnError)
+	indexPath := fs.String("index", "", "path to an index, to check bills exist (required)")
+	reviewPath := fs.String("review", "", "the edited review file (required)")
+	out := fs.String("out", "", "write the gold set here (required)")
+	skipUnlabeled := fs.Bool("skip-unlabeled", false, "set aside questions with nothing marked (listed) instead of refusing")
+	fs.Parse(args)
+
+	if *indexPath == "" || *reviewPath == "" || *out == "" {
+		fmt.Fprintln(os.Stderr, "error: --index, --review, and --out are required")
+		os.Exit(2)
+	}
+	raw, err := os.ReadFile(*reviewPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	idx, err := index.Load(*indexPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error loading index: %v\n", err)
+		os.Exit(1)
+	}
+	known := make(map[string]bool)
+	for _, d := range idx.Docs {
+		known[eval.BillKey(d.Jurisdiction, d.Session, d.BillID)] = true
+	}
+
+	queries, problems := eval.ParseReview(string(raw), func(b eval.BillRef) bool { return known[b.Key()] })
+	if len(problems) > 0 {
+		fmt.Fprintf(os.Stderr, "%d problem(s) in %s; nothing written:\n", len(problems), *reviewPath)
+		for _, p := range problems {
+			fmt.Fprintf(os.Stderr, "  - %s\n", p)
+		}
+		os.Exit(1)
+	}
+	if unlabeled := eval.Unlabeled(queries); len(unlabeled) > 0 {
+		if !*skipUnlabeled {
+			fmt.Fprintf(os.Stderr, "%d question(s) have nothing marked; nothing written:\n", len(unlabeled))
+			for _, id := range unlabeled {
+				fmt.Fprintf(os.Stderr, "  - %s: mark a bill, add one with '+', or change the category to offtopic\n", id)
+			}
+			fmt.Fprintln(os.Stderr, "(pass --skip-unlabeled to set these aside and collect the rest)")
+			os.Exit(1)
+		}
+		fmt.Printf("Setting aside %d unlabeled question(s): %s\n", len(unlabeled), strings.Join(unlabeled, " "))
+		queries = eval.WithoutUnlabeled(queries)
+	}
+	if err := writeGoldFile(*out, queries); err != nil {
+		fmt.Fprintf(os.Stderr, "error writing %s: %v\n", *out, err)
+		os.Exit(1)
+	}
+	if _, err := eval.LoadGold(*out); err != nil { // the file must satisfy the same rules eval enforces
+		fmt.Fprintf(os.Stderr, "error: wrote %s but it fails validation: %v\n", *out, err)
+		os.Exit(1)
+	}
+	counts := map[string]int{}
+	relevant := 0
+	for _, q := range queries {
+		counts[q.Category]++
+		relevant += len(q.Relevant)
+	}
+	fmt.Printf("Wrote %d queries (%d relevant bills) -> %s\n", len(queries), relevant, *out)
+	for _, c := range []string{eval.CategoryTopic, eval.CategoryParaphrase, eval.CategoryIdentifier, eval.CategoryOffTopic} {
+		fmt.Printf("  %-11s %d\n", c, counts[c])
+	}
 }
 
 // writeGoldFile writes queries as JSONL, the format eval.LoadGold reads.

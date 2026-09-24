@@ -118,3 +118,107 @@ func TestEvenSample_CapsAndSpreadsAcrossTheWholeSlice(t *testing.T) {
 		}
 	}
 }
+
+func withSubjects(b corpus.Bill, subjects ...string) corpus.Bill {
+	b.Subjects = subjects
+	return b
+}
+
+func TestGroupBySubject_ExcludesBillsWithNoIndexableText(t *testing.T) {
+	bills := []corpus.Bill{
+		withSubjects(billWithText("ca", "20252026", "AB1", "t"), "Airpollution"),
+		withSubjects(billWithNoText("ca", "20252026", "AB2", "t"), "Airpollution"), // can never be retrieved
+	}
+	got := GroupBySubject(bills)["Airpollution"]
+	if len(got) != 1 || got[0].Identifier != "AB1" {
+		t.Fatalf("got %v, want only AB1 (AB2 has no authoritative text)", got)
+	}
+}
+
+func TestGroupBySubject_DuplicateTagCountsOnceAndBlankIgnored(t *testing.T) {
+	bills := []corpus.Bill{
+		withSubjects(billWithText("ca", "20252026", "AB1", "t"), "Vehicles", "Vehicles", ""),
+	}
+	groups := GroupBySubject(bills)
+	if len(groups["Vehicles"]) != 1 {
+		t.Errorf("Vehicles has %d bills, want 1", len(groups["Vehicles"]))
+	}
+	if _, ok := groups[""]; ok {
+		t.Error("blank subject must not form a group")
+	}
+}
+
+func TestListSubjects_RangeAndOrder(t *testing.T) {
+	var bills []corpus.Bill
+	add := func(id string, subjects ...string) {
+		bills = append(bills, withSubjects(billWithText("ca", "20252026", id, "t"), subjects...))
+	}
+	add("A", "Big", "Mid")
+	add("B", "Big", "Mid")
+	add("C", "Big", "Solo")
+	add("D", "Big")
+
+	got := ListSubjects(bills, 2, 3)
+	if len(got) != 1 || got[0].Subject != "Mid" {
+		t.Fatalf("got %+v, want only Mid (Big has 4 > max, Solo has 1 < min)", got)
+	}
+
+	all := ListSubjects(bills, 1, 10)
+	want := []string{"Big", "Mid", "Solo"} // by count desc: 4, 2, 1
+	for i, s := range all {
+		if s.Subject != want[i] {
+			t.Errorf("position %d = %q, want %q", i, s.Subject, want[i])
+		}
+	}
+}
+
+func TestSeedSubjectQueries_RelevantSetIsEveryTaggedBill(t *testing.T) {
+	bills := []corpus.Bill{
+		withSubjects(billWithText("ca", "20252026", "AB1", "t"), "Airpollution"),
+		withSubjects(billWithText("ca", "20252026", "AB2", "t"), "Airpollution", "Energy"),
+		withSubjects(billWithText("ca", "20252026", "AB3", "t"), "Energy"),
+	}
+	qs, err := SeedSubjectQueries(bills, []SubjectPhrasing{
+		{Subject: "Airpollution", Category: CategoryTopic, Text: "air pollution rules"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(qs) != 1 || qs[0].Text != "air pollution rules" || qs[0].ID != "subject-Airpollution" {
+		t.Fatalf("unexpected query: %+v", qs)
+	}
+	rel := qs[0].RelevantSet()
+	if len(rel) != 2 || !rel["ca/20252026/AB1"] || !rel["ca/20252026/AB2"] {
+		t.Errorf("relevant = %v, want exactly AB1 and AB2", rel)
+	}
+}
+
+func TestSeedSubjectQueries_UnknownSubjectIsAnError(t *testing.T) {
+	bills := []corpus.Bill{withSubjects(billWithText("ca", "20252026", "AB1", "t"), "Energy")}
+	_, err := SeedSubjectQueries(bills, []SubjectPhrasing{{Subject: "Enrgy", Category: CategoryTopic, Text: "x"}})
+	if err == nil {
+		t.Fatal("expected an error for a subject no bill carries (a typo must not silently drop a query)")
+	}
+}
+
+// The regression this exists for: an id shared by two jurisdictions is ONE
+// query whose answer is BOTH bills, not two queries each naming one.
+func TestSeedIdentifierQueries_SharedIdentifierListsEveryBill(t *testing.T) {
+	bills := []corpus.Bill{
+		billWithText("il", "104th", "HR1019", "State resolution"),
+		billWithText("usa", "119", "HR 1019", "Federal bill"), // same id once whitespace is ignored
+		billWithText("wy", "2026", "HB0002", "Other"),
+		billWithNoText("ca", "20252026", "HR1019", "no text"), // can't be retrieved: not an answer
+	}
+	qs := SeedIdentifierQueries(bills, 10)
+	if len(qs) != 2 {
+		t.Fatalf("got %d queries, want 2 (HR1019 and HR 1019 are one identifier)", len(qs))
+	}
+	rel := qs[0].RelevantSet()
+	if len(rel) != 2 || !rel["il/104th/HR1019"] || !rel["usa/119/HR 1019"] {
+		t.Errorf("relevant = %v, want both the Illinois and the federal bill", rel)
+	}
+	if len(qs[1].Relevant) != 1 {
+		t.Errorf("HB0002 relevant = %v, want just itself", qs[1].Relevant)
+	}
+}
