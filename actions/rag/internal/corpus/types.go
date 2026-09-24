@@ -59,6 +59,10 @@ type Bill struct {
 	LegislativeSession string
 	Jurisdiction       string // locale code: "il", "usa", "wy", ...
 
+	// Subjects are the jurisdiction's own topic tags from metadata.json;
+	// empty for jurisdictions whose scraper doesn't populate them (IL, USA).
+	Subjects []string
+
 	// MetadataPath is the absolute path to this bill's metadata.json,
 	// which doubles as the bill's directory anchor for building citation
 	// paths relative to the repo root.

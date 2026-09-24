@@ -132,6 +132,7 @@ func loadBill(repoRoot, metadataPath string) (Bill, error) {
 			Title:              m.Title,
 			LegislativeSession: m.LegislativeSession,
 			Jurisdiction:       localeFromJurisdictionID(m.Jurisdiction.ID),
+			Subjects:           m.Subject,
 			MetadataPath:       metadataPath,
 			RepoRoot:           repoRoot,
 		}, nil
@@ -164,6 +165,7 @@ func loadBill(repoRoot, metadataPath string) (Bill, error) {
 		Title:              m.Title,
 		LegislativeSession: m.LegislativeSession,
 		Jurisdiction:       localeFromJurisdictionID(m.Jurisdiction.ID),
+		Subjects:           m.Subject,
 		MetadataPath:       metadataPath,
 		RepoRoot:           repoRoot,
 		Versions:           versions,

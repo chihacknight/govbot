@@ -15,7 +15,11 @@ type billMetadata struct {
 	Identifier         string `json:"identifier"`
 	Title              string `json:"title"`
 	LegislativeSession string `json:"legislative_session"`
-	Jurisdiction       struct {
+	// Subject is the jurisdiction's own topic tags. Only some scrapers fill
+	// it: verified California does, Illinois and USA leave it empty. The
+	// eval harness uses it as a free answer key (see internal/eval).
+	Subject      []string `json:"subject"`
+	Jurisdiction struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
 	} `json:"jurisdiction"`

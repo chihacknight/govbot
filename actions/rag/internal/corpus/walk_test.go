@@ -31,6 +31,7 @@ func buildFixture(t *testing.T) string {
 	// Engrossed should win as authoritative (rank 1 < Introduced's rank 3).
 	write(filepath.Join(billBase, "HB3262", "metadata.json"), `{
 		"identifier": "HB3262", "title": "Test Bill", "legislative_session": "104th",
+			"subject": ["Planningandzoninglaw", "Airpollution"],
 		"jurisdiction": {"id": "ocd-jurisdiction/country:us/state:il/government", "name": "Illinois"}
 	}`)
 	write(filepath.Join(billBase, "HB3262", "files", "bill_content_Introduced_extracted.txt"),
@@ -53,6 +54,7 @@ func buildFixture(t *testing.T) string {
 	// Bill HB0001: metadata.json but no files/ directory at all (never scraped).
 	write(filepath.Join(billBase, "HB0001", "metadata.json"), `{
 		"identifier": "HB0001", "title": "No Text Yet", "legislative_session": "104th",
+			"subject": ["Budgetact"],
 		"jurisdiction": {"id": "ocd-jurisdiction/country:us/state:il/government", "name": "Illinois"}
 	}`)
 
@@ -111,6 +113,34 @@ func TestWalk_JurisdictionFilter(t *testing.T) {
 	}
 	if len(bills) != 0 {
 		t.Fatalf("filtering to a jurisdiction with no cloned repo should return 0 bills, got %d", len(bills))
+	}
+}
+
+// Subjects must survive both loadBill return paths: a bill with a files/
+// directory (HB3262), one without (HB0001), and stay empty when the
+// metadata has none (HB9999, as with IL and USA in the real corpus).
+func TestWalk_CarriesSubjects(t *testing.T) {
+	root := buildFixture(t)
+	bills, _, err := Walk(WalkOptions{GovbotDir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"HB3262": {"Planningandzoninglaw", "Airpollution"},
+		"HB0001": {"Budgetact"},
+		"HB9999": nil,
+	}
+	for _, b := range bills {
+		w := want[b.Identifier]
+		if len(b.Subjects) != len(w) {
+			t.Errorf("%s: Subjects = %v, want %v", b.Identifier, b.Subjects, w)
+			continue
+		}
+		for i := range w {
+			if b.Subjects[i] != w[i] {
+				t.Errorf("%s: Subjects[%d] = %q, want %q", b.Identifier, i, b.Subjects[i], w[i])
+			}
+		}
 	}
 }
 
