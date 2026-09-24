@@ -1,14 +1,31 @@
 package eval
 
 import (
+	"errors"
 	"fmt"
 	"math/rand"
+	"strings"
 	"testing"
 
 	"github.com/chihacknight/govbot/actions/rag/internal/index"
 	"github.com/chihacknight/govbot/actions/rag/internal/search"
 	"github.com/chihacknight/govbot/actions/rag/internal/tokenize"
 )
+
+// plain adapts a searcher that cannot fail, so tests that don't care about
+// errors stay short.
+func plain(f func(string) []search.Result) Searcher {
+	return func(q string) ([]search.Result, error) { return f(q), nil }
+}
+
+func mustRun(t *testing.T, gold []Query, s Searcher, k int) Report {
+	t.Helper()
+	rep, err := Run(gold, s, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep
+}
 
 func res(jurisdiction, session, billID string, bm25 float64) search.Result {
 	return search.Result{
@@ -47,7 +64,7 @@ func TestRun_ManyChunksOfOneBillDoNotCrowdOutOthers(t *testing.T) {
 	chunks = append(chunks, res("il", "104th", "B", 1))
 
 	gold := []Query{{ID: "q", Category: CategoryTopic, Text: "x", Relevant: []BillRef{ref("B")}}}
-	rep := Run(gold, func(string) []search.Result { return chunks }, 2)
+	rep := mustRun(t, gold, plain(func(string) []search.Result { return chunks }), 2)
 
 	if rep.Overall.Recall != 1 {
 		t.Errorf("recall = %v, want 1", rep.Overall.Recall)
@@ -69,7 +86,7 @@ func TestRun_OracleScoresPerfect(t *testing.T) {
 			byText[q.Text] = append(byText[q.Text], res(r.Jurisdiction, r.Session, r.BillID, 1))
 		}
 	}
-	rep := Run(gold, func(text string) []search.Result { return byText[text] }, 10)
+	rep := mustRun(t, gold, plain(func(text string) []search.Result { return byText[text] }), 10)
 
 	if rep.Overall.Recall != 1 || rep.Overall.MRR != 1 || rep.Overall.NDCG != 1 {
 		t.Errorf("oracle overall = %+v, want recall/MRR/nDCG all 1", rep.Overall)
@@ -99,7 +116,7 @@ func TestRun_RandomRankerScoresNearZero(t *testing.T) {
 		}
 		return out
 	}
-	rep := Run(gold, random, 10)
+	rep := mustRun(t, gold, plain(random), 10)
 
 	// Expected recall@10 is about 10/400 = 0.025; 0.15 leaves wide margin.
 	if rep.Overall.Recall > 0.15 || rep.Overall.NDCG > 0.15 {
@@ -118,7 +135,7 @@ func TestRun_OffTopicExcludedFromOverallButScoresRecorded(t *testing.T) {
 		}
 		return []search.Result{res("il", "104th", "Z", 3.5)}
 	}
-	rep := Run(gold, searcher, 10)
+	rep := mustRun(t, gold, plain(searcher), 10)
 
 	if rep.Overall.Queries != 1 || rep.Overall.Recall != 1 {
 		t.Errorf("overall = %+v, want 1 query with recall 1 (offtopic excluded)", rep.Overall)
@@ -140,7 +157,7 @@ func TestRun_PerCategoryBreakdown(t *testing.T) {
 		}
 		return []search.Result{res("il", "104th", "X", 5)} // miss
 	}
-	rep := Run(gold, searcher, 10)
+	rep := mustRun(t, gold, plain(searcher), 10)
 
 	if got := rep.ByCategory[CategoryTopic].Recall; got != 1 {
 		t.Errorf("topic recall = %v, want 1", got)
@@ -173,7 +190,7 @@ func TestBM25Searcher_ThroughRealIndex(t *testing.T) {
 		{ID: "q1", Category: CategoryTopic, Text: "landlord", Relevant: []BillRef{ref("A")}},
 		{ID: "q2", Category: CategoryTopic, Text: "pizza", Relevant: []BillRef{ref("B")}},
 	}
-	rep := Run(gold, BM25Searcher(idx, DefaultChunkDepth), 10)
+	rep := mustRun(t, gold, BM25Searcher(idx, DefaultChunkDepth), 10)
 
 	if rep.Overall.MRR != 1 || rep.Overall.Recall != 1 {
 		t.Errorf("overall = %+v, want MRR and recall 1", rep.Overall)
@@ -183,5 +200,40 @@ func TestBM25Searcher_ThroughRealIndex(t *testing.T) {
 	}
 	if rep.PerQuery[0].TopScore <= 0 {
 		t.Errorf("q1 top score = %v, want > 0", rep.PerQuery[0].TopScore)
+	}
+}
+
+// A failing ranker must stop the run, naming the query, not score as "no results".
+func TestRun_SearcherErrorStopsTheRunLoudly(t *testing.T) {
+	gold := []Query{
+		{ID: "q1", Category: CategoryTopic, Text: "fine", Relevant: []BillRef{ref("A")}},
+		{ID: "q2", Category: CategoryTopic, Text: "breaks", Relevant: []BillRef{ref("B")}},
+	}
+	s := func(text string) ([]search.Result, error) {
+		if text == "breaks" {
+			return nil, errors.New("embedding server is down")
+		}
+		return []search.Result{res("il", "104th", "A", 1)}, nil
+	}
+	rep, err := Run(gold, s, 10)
+	if err == nil || !strings.Contains(err.Error(), "q2") || !strings.Contains(err.Error(), "embedding server is down") {
+		t.Fatalf("err = %v, want it to name q2 and the cause", err)
+	}
+	if len(rep.PerQuery) != 0 {
+		t.Error("a failed run must not return a partial report that could be mistaken for a result")
+	}
+}
+
+func TestRun_DenseScoreIsTheTopScore(t *testing.T) {
+	d := 0.83
+	gold := []Query{{ID: "q", Category: CategoryOffTopic, Text: "x"}}
+	s := plain(func(string) []search.Result {
+		r := res("il", "104th", "A", 0)
+		r.Scores.Dense = &d
+		return []search.Result{r}
+	})
+	rep := mustRun(t, gold, s, 10)
+	if got := rep.ByCategory[CategoryOffTopic].TopScoreMean; got != 0.83 {
+		t.Errorf("top score = %v, want the dense cosine 0.83", got)
 	}
 }

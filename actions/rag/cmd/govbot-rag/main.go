@@ -27,6 +27,7 @@ import (
 	"github.com/chihacknight/govbot/actions/rag/internal/eval"
 	"github.com/chihacknight/govbot/actions/rag/internal/index"
 	"github.com/chihacknight/govbot/actions/rag/internal/search"
+	"github.com/chihacknight/govbot/actions/rag/internal/vector"
 )
 
 func main() {
@@ -68,8 +69,8 @@ Usage:
   govbot-rag index --govbot-dir <dir> --out <path> [--jurisdiction <locale>]...
   govbot-rag index --govbot-dir <dir> --dry-run [--show-versions] [--show-chunks]
   govbot-rag embed --index <path> --out <vectors> [--resume] [--limit N]
-  govbot-rag search --index <path> "<query>" [--limit N]
-  govbot-rag eval --index <path> --gold <file.jsonl>... [--k N] [--json]
+  govbot-rag search --index <path> "<query>" [--limit N] [--mode bm25|dense --vectors <file>]
+  govbot-rag eval --index <path> --gold <file.jsonl>... [--k N] [--json] [--mode bm25|dense --vectors <file>]
   govbot-rag gold-seed --govbot-dir <dir> [--jurisdiction <locale>]... \
                         --out-identifier <file.jsonl> --out-title <file.jsonl> [--max N]
   govbot-rag gold-subjects --govbot-dir <dir> --jurisdiction <locale> [--min N] [--max N] [--samples N]
@@ -104,12 +105,16 @@ Usage:
   search:
     --index           path to an index built with 'govbot-rag index --out'
     --limit           rows to return (default 20)
+    --mode            bm25 (default) matches exact words; dense matches meaning
+    --vectors         with --mode dense: the file made by 'embed' for this same index
+    --ollama-url      with --mode dense: Ollama address (default http://localhost:11434)
 
   eval:
     --index           path to an index built with 'govbot-rag index --out'
     --gold            gold-set JSONL file (repeatable; ids must be unique across files)
     --k               cutoff for recall@k and nDCG@k, counted in distinct bills (default 10)
     --json            print the full report (per-query detail included) as JSON
+    --mode, --vectors, --ollama-url   as for search: score dense search instead of BM25
 
   gold-seed:
     --govbot-dir      directory containing repos/ (required)
@@ -260,6 +265,9 @@ func runSearch(args []string) {
 	fs := flag.NewFlagSet("search", flag.ExitOnError)
 	indexPath := fs.String("index", "", "path to an index built with 'govbot-rag index --out' (required)")
 	limit := fs.Int("limit", 20, "rows to return")
+	mode := fs.String("mode", "bm25", "bm25 or dense")
+	vectors := fs.String("vectors", "", "with --mode dense: the vector file for this index")
+	ollamaURL := fs.String("ollama-url", "http://localhost:11434", "with --mode dense: Ollama address")
 	fs.Parse(args)
 
 	if *indexPath == "" {
@@ -278,7 +286,25 @@ func runSearch(args []string) {
 		os.Exit(1)
 	}
 
-	resp := search.Query(idx, queryText, *limit)
+	var resp search.Response
+	switch *mode {
+	case "bm25":
+		resp = search.Query(idx, queryText, *limit)
+	case "dense":
+		ds, err := openDense(idx, *vectors, *ollamaURL)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		resp, err = ds.Query(context.Background(), queryText, *limit)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+	default:
+		fmt.Fprintf(os.Stderr, "error: --mode must be bm25 or dense, got %q\n", *mode)
+		os.Exit(2)
+	}
 
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
@@ -295,6 +321,9 @@ func runEval(args []string) {
 	indexPath := fs.String("index", "", "path to an index built with 'govbot-rag index --out' (required)")
 	k := fs.Int("k", 10, "cutoff for recall@k and nDCG@k, in distinct bills")
 	asJSON := fs.Bool("json", false, "print the full report as JSON")
+	mode := fs.String("mode", "bm25", "bm25 or dense")
+	vectors := fs.String("vectors", "", "with --mode dense: the vector file for this index")
+	ollamaURL := fs.String("ollama-url", "http://localhost:11434", "with --mode dense: Ollama address")
 	var goldPaths stringSliceFlag
 	fs.Var(&goldPaths, "gold", "gold-set JSONL file (repeatable)")
 	fs.Parse(args)
@@ -319,7 +348,26 @@ func runEval(args []string) {
 		os.Exit(1)
 	}
 
-	rep := eval.Run(gold, eval.BM25Searcher(idx, eval.DefaultChunkDepth), *k)
+	var searcher eval.Searcher
+	switch *mode {
+	case "bm25":
+		searcher = eval.BM25Searcher(idx, eval.DefaultChunkDepth)
+	case "dense":
+		ds, err := openDense(idx, *vectors, *ollamaURL)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		searcher = eval.DenseSearcher(ds, eval.DefaultChunkDepth)
+	default:
+		fmt.Fprintf(os.Stderr, "error: --mode must be bm25 or dense, got %q\n", *mode)
+		os.Exit(2)
+	}
+	rep, err := eval.Run(gold, searcher, *k)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
 
 	if *asJSON {
 		enc := json.NewEncoder(os.Stdout)
@@ -331,8 +379,8 @@ func runEval(args []string) {
 		return
 	}
 
-	fmt.Printf("BM25 baseline, k=%d, %d queries (%d scored, offtopic excluded from overall)\n\n",
-		rep.K, len(rep.PerQuery), rep.Overall.Queries)
+	fmt.Printf("%s, k=%d, %d queries (%d scored, offtopic excluded from overall)\n\n",
+		strings.ToUpper(*mode), rep.K, len(rep.PerQuery), rep.Overall.Queries)
 	fmt.Printf("%-12s %7s %9s %7s %9s\n", "category", "queries", fmt.Sprintf("recall@%d", rep.K), "MRR", fmt.Sprintf("nDCG@%d", rep.K))
 	for _, cat := range rep.Categories() {
 		a := rep.ByCategory[cat]
@@ -344,7 +392,7 @@ func runEval(args []string) {
 	fmt.Printf("%-12s %7d %9.4f %7.4f %9.4f\n", "OVERALL", rep.Overall.Queries, rep.Overall.Recall, rep.Overall.MRR, rep.Overall.NDCG)
 
 	if off, ok := rep.ByCategory[eval.CategoryOffTopic]; ok {
-		fmt.Printf("\nOff-topic queries (%d): top BM25 score min %.2f / mean %.2f / max %.2f\n",
+		fmt.Printf("\nOff-topic queries (%d): top score min %.2f / mean %.2f / max %.2f\n",
 			off.Queries, off.TopScoreMin, off.TopScoreMean, off.TopScoreMax)
 	}
 }
@@ -587,7 +635,12 @@ func runGoldCandidates(args []string) {
 	searcher := eval.BM25Searcher(idx, eval.DefaultChunkDepth)
 	var pooled []eval.Pooled
 	for _, q := range questions {
-		p := eval.Pooled{Question: q, Candidates: eval.PoolCandidates(searcher, q, *perQuery, *perPool, *maxTotal)}
+		cands, err := eval.PoolCandidates(searcher, q, *perQuery, *perPool, *maxTotal)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		p := eval.Pooled{Question: q, Candidates: cands}
 		if q.Category == eval.CategoryIdentifier {
 			// Pre-mark only when the search really resolved it as an identifier
 			// lookup; otherwise the "answer" is just whatever BM25 returned.
@@ -694,6 +747,24 @@ func writeGoldFile(path string, queries []eval.Query) error {
 		}
 	}
 	return nil
+}
+
+// openDense loads a vector file and connects to Ollama with the model that made
+// the vectors, then checks the vectors belong to idx. Using the store's own model
+// name means a query can never be embedded with a different model than the corpus.
+func openDense(idx *index.Index, vectorsPath, ollamaURL string) (*dense.Searcher, error) {
+	if vectorsPath == "" {
+		return nil, fmt.Errorf("--mode dense needs --vectors <file made by 'embed'>")
+	}
+	store, err := vector.Load(vectorsPath)
+	if err != nil {
+		return nil, fmt.Errorf("loading vectors: %w", err)
+	}
+	emb, err := embed.NewOllama(context.Background(), embed.OllamaOptions{BaseURL: ollamaURL, Model: store.Model})
+	if err != nil {
+		return nil, err
+	}
+	return dense.NewSearcher(idx, store, emb)
 }
 
 // runShowChunks cleans and chunks every bill's authoritative version and

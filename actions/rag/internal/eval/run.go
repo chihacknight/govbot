@@ -1,17 +1,25 @@
 package eval
 
 import (
+	"context"
+	"fmt"
 	"math"
 	"sort"
 
+	"github.com/chihacknight/govbot/actions/rag/internal/dense"
 	"github.com/chihacknight/govbot/actions/rag/internal/index"
 	"github.com/chihacknight/govbot/actions/rag/internal/search"
 )
 
 // Searcher returns chunk-level results for a query, best first. It is a
-// function type so Run can score any ranker — BM25 today, dense and hybrid
-// in Phases 5-6, or a fake in tests — without knowing how it works.
-type Searcher func(queryText string) []search.Result
+// function type so Run can score any ranker — BM25, dense, hybrid, or a fake in
+// tests — without knowing how it works.
+//
+// It can fail, and that must stay visible. A dense searcher depends on a running
+// embedding server; if that quietly returned "no results" when the server died
+// mid-run, the eval would report a recall of zero, which reads as a finding about
+// the method instead of a broken setup.
+type Searcher func(queryText string) ([]search.Result, error)
 
 // DefaultChunkDepth is how many chunks BM25Searcher asks search.Query for.
 // It has to be well above k: results are chunks, and one bill can fill
@@ -20,8 +28,18 @@ const DefaultChunkDepth = 500
 
 // BM25Searcher adapts search.Query over idx to a Searcher.
 func BM25Searcher(idx *index.Index, chunkDepth int) Searcher {
-	return func(queryText string) []search.Result {
-		return search.Query(idx, queryText, chunkDepth).Results
+	return func(queryText string) ([]search.Result, error) {
+		return search.Query(idx, queryText, chunkDepth).Results, nil
+	}
+}
+
+// DenseSearcher adapts a dense.Searcher to a Searcher. depth is how many
+// documents to ask for; as with BM25, it should be well above k, because results
+// are documents and several of one bill's can fill the top slots.
+func DenseSearcher(s *dense.Searcher, depth int) Searcher {
+	return func(queryText string) ([]search.Result, error) {
+		resp, err := s.Query(context.Background(), queryText, depth)
+		return resp.Results, err
 	}
 }
 
@@ -33,11 +51,12 @@ type QueryResult struct {
 	Recall   float64 `json:"recall"`
 	RR       float64 `json:"reciprocal_rank"`
 	NDCG     float64 `json:"ndcg"`
-	// TopScore is the BM25 score of the best chunk returned (0 if none, and
-	// always 0 for identifier lookups, which compute no score). For offtopic
-	// queries this is the number a future "nothing relevant" cutoff is
-	// chosen from.
-	TopScore float64 `json:"top_bm25_score"`
+	// TopScore is the score of the best chunk returned by whichever ranker ran:
+	// the BM25 score, or for a dense ranker the cosine similarity (0 if nothing
+	// came back, and always 0 for identifier lookups, which compute no score). For
+	// offtopic queries this is the number a "nothing relevant" cutoff is chosen
+	// from. Scores from different rankers are not comparable with each other.
+	TopScore float64 `json:"top_score"`
 	// Retrieved is the top-k bill keys, so a snapshot diff shows *what*
 	// changed, not only that a number moved.
 	Retrieved []string `json:"retrieved"`
@@ -50,9 +69,9 @@ type Aggregate struct {
 	Recall       float64 `json:"recall"`
 	MRR          float64 `json:"mrr"`
 	NDCG         float64 `json:"ndcg"`
-	TopScoreMean float64 `json:"top_bm25_score_mean"`
-	TopScoreMin  float64 `json:"top_bm25_score_min"`
-	TopScoreMax  float64 `json:"top_bm25_score_max"`
+	TopScoreMean float64 `json:"top_score_mean"`
+	TopScoreMin  float64 `json:"top_score_min"`
+	TopScoreMax  float64 `json:"top_score_max"`
 }
 
 // Report is the full result of one eval run. Overall excludes offtopic
@@ -70,7 +89,7 @@ type Report struct {
 // of distinct bills (each bill at the position of its best chunk), keep the
 // top k, then compute recall@k, reciprocal rank, and nDCG@k against the
 // query's relevant set. Metrics are averaged overall and per category.
-func Run(gold []Query, searcher Searcher, k int) Report {
+func Run(gold []Query, searcher Searcher, k int) (Report, error) {
 	rep := Report{K: k, ByCategory: map[string]Aggregate{}}
 
 	type acc struct {
@@ -94,7 +113,10 @@ func Run(gold []Query, searcher Searcher, k int) Report {
 	}
 
 	for _, q := range gold {
-		results := searcher(q.Text)
+		results, err := searcher(q.Text)
+		if err != nil {
+			return Report{}, fmt.Errorf("query %s (%q): %w", q.ID, q.Text, err)
+		}
 		ranked := CollapseToBills(results)
 		if len(ranked) > k {
 			ranked = ranked[:k]
@@ -108,6 +130,9 @@ func Run(gold []Query, searcher Searcher, k int) Report {
 		}
 		if len(results) > 0 {
 			qr.TopScore = results[0].Scores.BM25
+			if d := results[0].Scores.Dense; d != nil {
+				qr.TopScore = *d // a dense ranker has no BM25 score; its cosine is the number that matters
+			}
 		}
 		if q.Category != CategoryOffTopic {
 			rel := q.RelevantSet()
@@ -147,7 +172,7 @@ func Run(gold []Query, searcher Searcher, k int) Report {
 	}
 
 	rep.round()
-	return rep
+	return rep, nil
 }
 
 // CollapseToBills turns chunk-level results into a ranked list of distinct

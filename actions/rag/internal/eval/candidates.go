@@ -88,15 +88,19 @@ func LoadQuestions(path string) ([]Question, error) {
 //
 // Candidates are ordered by a stable hash, not by score, so the search's own
 // ranking doesn't anchor the person's judgment.
-func PoolCandidates(search Searcher, q Question, perQuery, perPool, maxTotal int) []Candidate {
+func PoolCandidates(search Searcher, q Question, perQuery, perPool, maxTotal int) ([]Candidate, error) {
 	var cands []Candidate
 	seen := map[string]bool{}
 
-	take := func(text string, limit int) {
+	take := func(text string, limit int) error {
+		results, err := search(text)
+		if err != nil {
+			return fmt.Errorf("searching %q: %w", text, err)
+		}
 		added := 0
-		for _, r := range search(text) {
+		for _, r := range results {
 			if added >= limit {
-				return
+				return nil
 			}
 			key := BillKey(r.Jurisdiction, r.Session, r.BillID)
 			if seen[key] {
@@ -110,11 +114,16 @@ func PoolCandidates(search Searcher, q Question, perQuery, perPool, maxTotal int
 				Snippet: oneLine(r.Snippet),
 			})
 		}
+		return nil
 	}
 
-	take(q.Text, perQuery)
+	if err := take(q.Text, perQuery); err != nil {
+		return nil, err
+	}
 	for _, p := range q.PoolQueries {
-		take(p, perPool)
+		if err := take(p, perPool); err != nil {
+			return nil, err
+		}
 	}
 	if len(cands) > maxTotal {
 		cands = cands[:maxTotal]
@@ -123,7 +132,7 @@ func PoolCandidates(search Searcher, q Question, perQuery, perPool, maxTotal int
 	sort.SliceStable(cands, func(i, j int) bool {
 		return stableHash(q.ID, cands[i].Ref.Key()) < stableHash(q.ID, cands[j].Ref.Key())
 	})
-	return cands
+	return cands, nil
 }
 
 func stableHash(id, key string) uint32 {

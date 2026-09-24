@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,7 @@ import (
 )
 
 func fakeSearch(byQuery map[string][]search.Result) Searcher {
-	return func(q string) []search.Result { return byQuery[q] }
+	return func(q string) ([]search.Result, error) { return byQuery[q], nil }
 }
 
 func r(j, s, id, title string) search.Result {
@@ -55,7 +56,7 @@ func TestPoolCandidates_UnionsDedupesAndCaps(t *testing.T) {
 	})
 	q := Question{ID: "q", Category: CategoryTopic, Text: "main", PoolQueries: []string{"alt"}}
 
-	got := PoolCandidates(s, q, 2, 1, 10)
+	got, _ := PoolCandidates(s, q, 2, 1, 10)
 	keys := map[string]bool{}
 	for _, c := range got {
 		keys[c.Ref.BillID] = true
@@ -66,7 +67,7 @@ func TestPoolCandidates_UnionsDedupesAndCaps(t *testing.T) {
 		t.Fatalf("got %v, want exactly A, B, D", keys)
 	}
 
-	if capped := PoolCandidates(s, q, 3, 3, 2); len(capped) != 2 {
+	if capped, _ := PoolCandidates(s, q, 3, 3, 2); len(capped) != 2 {
 		t.Errorf("maxTotal not enforced: got %d", len(capped))
 	}
 }
@@ -77,8 +78,8 @@ func TestPoolCandidates_OrderIsStableAndNotScoreOrder(t *testing.T) {
 		many = append(many, r("il", "1", id, id))
 	}
 	q := Question{ID: "q", Text: "main"}
-	one := PoolCandidates(fakeSearch(map[string][]search.Result{"main": many}), q, 8, 0, 8)
-	two := PoolCandidates(fakeSearch(map[string][]search.Result{"main": many}), q, 8, 0, 8)
+	one, _ := PoolCandidates(fakeSearch(map[string][]search.Result{"main": many}), q, 8, 0, 8)
+	two, _ := PoolCandidates(fakeSearch(map[string][]search.Result{"main": many}), q, 8, 0, 8)
 	same, inRankOrder := true, true
 	for i := range one {
 		if one[i].Ref != two[i].Ref {
@@ -168,5 +169,13 @@ func TestUnlabeled_OnlyNonOfftopicQuestionsWithNoMarks(t *testing.T) {
 	kept := WithoutUnlabeled(qs)
 	if len(kept) != 2 || kept[0].ID != "q2" || kept[1].ID != "q3" {
 		t.Errorf("WithoutUnlabeled kept %+v, want q2 then q3 in order", kept)
+	}
+}
+
+func TestPoolCandidates_SearchErrorIsReturned(t *testing.T) {
+	failing := func(string) ([]search.Result, error) { return nil, errors.New("server down") }
+	_, err := PoolCandidates(failing, Question{ID: "q", Text: "x"}, 5, 5, 10)
+	if err == nil || !strings.Contains(err.Error(), "server down") {
+		t.Fatalf("err = %v, want the searcher's error", err)
 	}
 }
