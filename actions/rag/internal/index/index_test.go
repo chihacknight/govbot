@@ -3,6 +3,8 @@ package index
 import (
 	"path/filepath"
 	"testing"
+
+	"github.com/chihacknight/govbot/actions/rag/internal/chunk"
 )
 
 func TestAddDoc_AssignsIDByPosition(t *testing.T) {
@@ -129,5 +131,26 @@ func TestFingerprint_FieldBoundariesAndOrderMatter(t *testing.T) {
 	y.AddDoc(Doc{BillID: "1"}, nil)
 	if x.Fingerprint() == y.Fingerprint() {
 		t.Error("document order matters: vectors are keyed by position")
+	}
+}
+
+// EmbedText must be exactly what chunk.Split calls a chunk's Text, since that
+// is what the embedding stage was designed around, and an identity document
+// must embed as just its header.
+func TestEmbedText_MatchesChunkTextAndIdentityHeader(t *testing.T) {
+	id := chunk.Identity{BillID: "HB0002", Title: "Fast Track Permits Act.", Jurisdiction: "wy", Session: "2026"}
+	chunks := chunk.Split("Section 1. W.S. 16-13-101 is created to read.\n\n16-13-101. Applicability. This chapter applies to all.", id, chunk.DefaultOptions())
+	if len(chunks) == 0 {
+		t.Fatal("no chunks")
+	}
+	for _, c := range chunks {
+		d := Doc{Kind: KindPassage, BillID: id.BillID, Title: id.Title, Jurisdiction: id.Jurisdiction, Session: id.Session, Section: c.Section, Body: c.Body}
+		if got := d.EmbedText(); got != c.Text {
+			t.Errorf("EmbedText = %q, want chunk.Text %q", got, c.Text)
+		}
+	}
+	ident := Doc{Kind: KindIdentity, Body: id.Header("")}
+	if ident.EmbedText() != "HB0002 · Fast Track Permits Act. · WY 2026" {
+		t.Errorf("identity EmbedText = %q", ident.EmbedText())
 	}
 }

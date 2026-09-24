@@ -9,16 +9,21 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/chihacknight/govbot/actions/rag/internal/chunk"
 	"github.com/chihacknight/govbot/actions/rag/internal/corpus"
+	"github.com/chihacknight/govbot/actions/rag/internal/dense"
+	"github.com/chihacknight/govbot/actions/rag/internal/embed"
 	"github.com/chihacknight/govbot/actions/rag/internal/eval"
 	"github.com/chihacknight/govbot/actions/rag/internal/index"
 	"github.com/chihacknight/govbot/actions/rag/internal/search"
@@ -39,6 +44,8 @@ func main() {
 		runEval(os.Args[2:])
 	case "gold-seed":
 		runGoldSeed(os.Args[2:])
+	case "embed":
+		runEmbed(os.Args[2:])
 	case "gold-subjects":
 		runGoldSubjects(os.Args[2:])
 	case "gold-candidates":
@@ -60,6 +67,7 @@ func usage() {
 Usage:
   govbot-rag index --govbot-dir <dir> --out <path> [--jurisdiction <locale>]...
   govbot-rag index --govbot-dir <dir> --dry-run [--show-versions] [--show-chunks]
+  govbot-rag embed --index <path> --out <vectors> [--resume] [--limit N]
   govbot-rag search --index <path> "<query>" [--limit N]
   govbot-rag eval --index <path> --gold <file.jsonl>... [--k N] [--json]
   govbot-rag gold-seed --govbot-dir <dir> [--jurisdiction <locale>]... \
@@ -80,6 +88,18 @@ Usage:
     --show-chunks     with --dry-run, also clean + chunk every bill and print chunk stats
     --target-words    chunk size in words (default 110); overlap scales with it unless
     --overlap-words   is given. Smaller chunks fit an embedding model's token limit.
+
+  embed:
+    computes a vector for every document in an index, using a model served by a local
+    Ollama (run 'ollama pull all-minilm' once). It takes about an hour for the whole
+    corpus, saves as it goes, and can be stopped with Ctrl-C and continued with --resume.
+    --index           the index built with 'index --out' (required)
+    --out             the vector file to write (required); refuses to overwrite one
+    --resume          continue an existing --out; it must come from the same index and model
+    --limit           stop after N new documents (for a trial run; the result is incomplete)
+    --model           Ollama model (default all-minilm)
+    --ollama-url      Ollama address (default http://localhost:11434)
+    --batch           texts per request (default 64)
 
   search:
     --index           path to an index built with 'govbot-rag index --out'
@@ -460,6 +480,80 @@ func readSubjectPhrasings(path string) ([]eval.SubjectPhrasing, error) {
 		})
 	}
 	return out, nil
+}
+
+// runEmbed builds the vector file for an index. The work is in dense.Build; this
+// loads the index, connects to Ollama, reports progress, and turns Ctrl-C into a
+// clean stop, since a run takes about an hour.
+func runEmbed(args []string) {
+	fs := flag.NewFlagSet("embed", flag.ExitOnError)
+	indexPath := fs.String("index", "", "the index to embed (required)")
+	out := fs.String("out", "", "the vector file to write (required)")
+	resume := fs.Bool("resume", false, "continue an existing --out")
+	limit := fs.Int("limit", 0, "stop after this many new documents (0 = all)")
+	model := fs.String("model", "all-minilm", "Ollama model")
+	url := fs.String("ollama-url", "http://localhost:11434", "Ollama address")
+	batch := fs.Int("batch", 64, "texts per request")
+	fs.Parse(args)
+
+	if *indexPath == "" || *out == "" {
+		fmt.Fprintln(os.Stderr, "error: --index and --out are required")
+		os.Exit(2)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	fmt.Fprintf(os.Stderr, "loading %s ...\n", *indexPath)
+	idx, err := index.Load(*indexPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error loading index: %v\n", err)
+		os.Exit(1)
+	}
+	emb, err := embed.NewOllama(ctx, embed.OllamaOptions{BaseURL: *url, Model: *model, BatchSize: *batch})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Fprintf(os.Stderr, "%d documents, model %s (%d numbers per vector)\n", len(idx.Docs), emb.Model(), emb.Dim())
+
+	lastPrint := time.Time{}
+	report, err := dense.Build(ctx, idx, emb, dense.BuildOptions{
+		OutPath: *out,
+		Resume:  *resume,
+		Limit:   *limit,
+		Progress: func(p dense.Progress) {
+			if time.Since(lastPrint) < 10*time.Second && p.Done < p.Total {
+				return
+			}
+			lastPrint = time.Now()
+			eta := "?"
+			if p.Rate > 0 {
+				eta = (time.Duration(float64(p.Total-p.Done)/p.Rate) * time.Second).Round(time.Minute).String()
+			}
+			fmt.Fprintf(os.Stderr, "%9d / %d (%4.1f%%)  %4.0f docs/s  about %s left  cut to fit: %d\n",
+				p.Done, p.Total, 100*float64(p.Done)/float64(p.Total), p.Rate, eta, p.Truncated)
+		},
+	})
+
+	fmt.Printf("Documents:        %d\n", report.Total)
+	fmt.Printf("Already had:      %d\n", report.AlreadyDone)
+	fmt.Printf("Embedded now:     %d\n", report.Embedded)
+	fmt.Printf("Cut to fit model: %d (%.2f%% of the store; their vectors describe only the start of the text)\n",
+		report.Truncated, pct(report.Truncated, report.AlreadyDone+report.Embedded))
+	fmt.Printf("Time:             %s\n", report.Elapsed.Round(time.Second))
+	if err != nil {
+		if ctx.Err() != nil {
+			fmt.Fprintf(os.Stderr, "\nstopped. Everything saved so far is safe; continue with the same command plus --resume.\n")
+			os.Exit(130)
+		}
+		fmt.Fprintf(os.Stderr, "\nerror: %v\n", err)
+		os.Exit(1)
+	}
+	if report.AlreadyDone+report.Embedded < report.Total {
+		fmt.Printf("Incomplete:       %d documents still have no vector (--limit was used)\n", report.Total-report.AlreadyDone-report.Embedded)
+	}
+	fmt.Printf("Vectors written:  %s\n", *out)
 }
 
 // runGoldCandidates pools candidate bills for each hand-written question and

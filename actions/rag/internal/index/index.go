@@ -14,6 +14,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+
+	"github.com/chihacknight/govbot/actions/rag/internal/chunk"
 )
 
 // Kind distinguishes what a Doc's Body actually contains, since one bill
@@ -53,6 +55,23 @@ type Doc struct {
 	Path         string // absolute path to the *_extracted.txt this chunk's text came from
 	Body         string // the chunk's own text, for snippets and citation verification
 	WordCount    int
+}
+
+// EmbedText is the text a document is turned into a vector from.
+//
+// A passage is its identity header (bill id, title, jurisdiction, session,
+// section) followed by its body, so a chunk found on its own still says what
+// bill it came from; this is the same text as chunk.Chunk.Text. An identity
+// document is just its header, which is already its whole Body.
+//
+// It lives here, next to Doc, so the code that builds vectors and any code that
+// later re-derives them can never disagree about what was embedded.
+func (d Doc) EmbedText() string {
+	if d.Kind == KindIdentity {
+		return d.Body
+	}
+	id := chunk.Identity{BillID: d.BillID, Title: d.Title, Jurisdiction: d.Jurisdiction, Session: d.Session}
+	return id.Header(d.Section) + "\n\n" + d.Body
 }
 
 // Posting is one (document, term-frequency) pair in a term's postings
