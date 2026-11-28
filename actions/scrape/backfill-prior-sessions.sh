@@ -5,7 +5,8 @@
 # One-time (idempotent) backfill of INACTIVE / prior legislative sessions from
 # the archived data org into the maintained one.
 #
-#   FROM:  govbot-archive/<state>-legislation   (renamed from chn-openstates-files;
+#   FROM:  govbot-history/<state>-legislation   (chn-openstates-files, renamed to
+#                                                 govbot-archive, moved here 2026-11-28;
 #                                                 frozen, format workflows disabled,
 #                                                 but still holds older sessions)
 #   TO:    govbot-data/<state>-legislation      (the org `govbot clone` now reads;
@@ -40,7 +41,7 @@
 
 set -uo pipefail
 
-ARCHIVE_ORG="govbot-archive"
+ARCHIVE_ORG="govbot-history"
 DATA_ORG="govbot-data"
 DRY_RUN="${DRY_RUN:-0}"
 
