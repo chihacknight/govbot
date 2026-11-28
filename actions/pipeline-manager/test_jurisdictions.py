@@ -212,6 +212,93 @@ class Tool(unittest.TestCase):
             log = (out / "country:us/state:il/sessions/104th/bills/HB1/action_logs.jsonl").read_text()
             self.assertEqual(log, '{"id": "a1", "first_seen": "2025-01-09"}\n', "copied unchanged")
 
+    def _seed_fixture(self, base, bills=("HB1", "HB2", "HB3")):
+        """A history data repo with one session of `bills` (plus another session) and an
+        empty pair data repo, both bare under base, served as GITHUB."""
+        import subprocess
+        def git(*a, cwd=None):
+            return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout
+        work = base / "work-src"
+        for sid in ("194th", "193rd"):
+            for b in bills:
+                bill = work / f"country:us/state:ma/sessions/{sid}/bills/{b}"
+                (bill / "files").mkdir(parents=True)
+                (bill / "metadata.json").write_text(f'{{"identifier": "{b}"}}')
+                (bill / "action_logs.jsonl").write_text(f'{{"id": "{b}-a1", "first_seen": "2025-01-09"}}\n')
+                (bill / "files" / f"{b}.pdf").write_bytes(b"%PDF-1.7 " + b.encode() * 40)
+        (work / "country:us/state:ma/sessions/194th/session.json").write_text("{}")
+        git("init", "-q", "-b", "main", cwd=work); git("add", "-A", cwd=work)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "history", cwd=work)
+        src_bare = base / "govbot-history/ma-legislation-data.git"; src_bare.parent.mkdir(parents=True)
+        git("clone", "-q", "--bare", str(work), str(src_bare))
+        dst_bare = base / "govbot-data/ma-194th.git"; dst_bare.parent.mkdir(parents=True)
+        git("init", "-q", "--bare", "-b", "main", str(dst_bare))
+        init = base / "work-dst"; init.mkdir()
+        (init / "README.md").write_text("pair")
+        git("init", "-q", "-b", "main", cwd=init); git("add", "-A", cwd=init)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "Initial files from jurisdictions.yml", cwd=init)
+        git("push", "-q", str(dst_bare), "main", cwd=init)
+        for bare in (src_bare, dst_bare):
+            git("config", "uploadpack.allowFilter", "true", cwd=bare)
+        pair = {"data_full": "govbot-data/ma-194th", "seed_from": "govbot-history/ma-legislation-data",
+                "state": "ma", "session": "194th", "key": "ma-194th"}
+        rel = "country:us/state:ma/sessions/194th"
+        tree = lambda bare, ref: git("rev-parse", f"{ref}:{rel}", cwd=bare).strip()
+        log = lambda: git("log", "--format=%s", "main", cwd=dst_bare).splitlines()
+        return pair, git, src_bare, dst_bare, tree, log
+
+    def test_big_seed_goes_in_parts_and_a_failed_part_is_finished_by_running_again(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            pair, git, src_bare, dst_bare, tree, log = self._seed_fixture(base)
+            saved = tool.GITHUB, tool.SEED_PUSH_BYTES, tool.run
+            tool.GITHUB, tool.SEED_PUSH_BYTES = "file://" + str(base), 1  # every bill its own part
+            pushes = []
+            def failing_run(cmd, cwd=None, input=None):
+                if "push" in cmd:
+                    pushes.append(cmd)
+                    if len(pushes) == 2:  # the second part's push fails once
+                        raise subprocess.CalledProcessError(1, cmd, stderr="HTTP 400")
+                return saved[2](cmd, cwd=cwd, input=input)
+            tool.run = failing_run
+            try:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    tool.seed_data_repo(pair, set(), now="2026-11-28")
+                self.assertEqual(log()[0], "Seed part 1/3: country:us/state:ma/sessions/194th "
+                                           "(1 bills, HB1 to HB1) from govbot-history/ma-legislation-data@"
+                                 + git("rev-parse", "main", cwd=src_bare)[:8])
+                # running again finishes it: parts 2 and 3, then the last commit with SEED.md
+                self.assertTrue(tool.seed_data_repo(pair, set(), now="2026-11-28"))
+                self.assertFalse(tool.seed_data_repo(pair, set(), now="2026-11-28"), "never seeds twice")
+            finally:
+                tool.GITHUB, tool.SEED_PUSH_BYTES, tool.run = saved
+            subjects = log()
+            self.assertEqual([x.split(":")[0] for x in subjects[1:4]],
+                             ["Seed part 3/3", "Seed part 2/3", "Seed part 1/3"])
+            self.assertTrue(subjects[0].startswith("Seed country:us/state:ma/sessions/194th from "))
+            self.assertEqual(len(subjects), 5, subjects)
+            self.assertEqual(tree(src_bare, "main"), tree(dst_bare, "main"), "identical to history")
+
+    def test_seed_never_finishes_into_a_folder_something_else_wrote(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            pair, git, src_bare, dst_bare, tree, log = self._seed_fixture(base)
+            work = base / "scraped"
+            git("clone", "-q", str(dst_bare), str(work))
+            (work / "country:us/state:ma/sessions/194th/bills/HB9").mkdir(parents=True)
+            (work / "country:us/state:ma/sessions/194th/bills/HB9/metadata.json").write_text("{}")
+            git("add", "-A", cwd=work)
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "Automated OpenStates data update", cwd=work)
+            git("push", "-q", "origin", "main", cwd=work)
+            saved = tool.GITHUB
+            tool.GITHUB = "file://" + str(base)
+            try:
+                self.assertFalse(tool.seed_data_repo(pair, set(), now="2026-11-28"))
+            finally:
+                tool.GITHUB = saved
+            self.assertEqual(log()[0], "Automated OpenStates data update")
+
     def test_seed_flag_is_read_from_the_file(self):
         pairs, _ = tool.load_pairs(NEW)
         seeded = sorted(p["key"] for p in pairs if p["seed_from"])
