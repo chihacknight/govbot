@@ -273,7 +273,9 @@ def seed_data_repo(pair, old, now=None):
         run(["git", "-c", "user.name=github-actions[bot]",
              "-c", "user.email=github-actions[bot]@users.noreply.github.com",
              "commit", "-q", "-m", f"Seed {rel} from {source}@{sha[:8]}"], cwd=dst)
-        run(["git", "-c", "http.postBuffer=524288000", "push", "-q", "origin", "HEAD:main"], cwd=dst)
+        # A 2 GB buffer: NC 2025's seed (with its 6,191 bill PDFs) is bigger than 500 MB, and
+        # GitHub answered the larger push HTTP 400.
+        run(["git", "-c", "http.postBuffer=2147483648", "push", "-q", "origin", "HEAD:main"], cwd=dst)
         print(f"  ✅ seeded {target}: {bills} bills from {source}@{sha[:8]}")
         return True
 
