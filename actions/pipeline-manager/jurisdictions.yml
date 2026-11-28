@@ -62,7 +62,6 @@ states:
     - working
     sessions:
     - id: '2027'
-      schedule: manual
     old_repos:
       status: history
       scraper: govbot-history/ar-legislation-scraper
@@ -238,7 +237,6 @@ states:
     - working
     sessions:
     - id: '2027'
-      schedule: manual
     old_repos:
       status: history
       scraper: govbot-history/in-legislation-scraper
@@ -387,7 +385,6 @@ states:
     - working
     sessions:
     - id: '2027'
-      schedule: manual
     old_repos:
       status: history
       scraper: govbot-history/mt-legislation-scraper
@@ -402,10 +399,8 @@ states:
     - working
     sessions:
     - id: '2025'
-      schedule: manual
       seed: true
     - id: 2025E1
-      schedule: manual
     old_repos:
       status: history
       scraper: govbot-history/nc-legislation-scraper
@@ -483,7 +478,6 @@ states:
     - working
     sessions:
     - id: '84'
-      schedule: manual
     old_repos:
       status: history
       scraper: govbot-history/nv-legislation-scraper
@@ -521,7 +515,6 @@ states:
     - working
     sessions:
     - id: '2027'
-      schedule: manual
     old_repos:
       status: history
       scraper: govbot-history/ok-legislation-scraper
@@ -612,7 +605,6 @@ states:
     - working
     sessions:
     - id: '115'
-      schedule: manual
     old_repos:
       status: history
       scraper: govbot-history/tn-legislation-scraper
@@ -666,7 +658,6 @@ states:
     - working
     sessions:
     - id: '2027'
-      schedule: manual
     old_repos:
       status: history
       scraper: govbot-history/va-legislation-scraper
