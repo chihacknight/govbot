@@ -191,8 +191,9 @@ class Tool(unittest.TestCase):
                 git("config", "uploadpack.allowFilter", "true", cwd=bare)
             pair = {"data_full": "govbot-data/il-104th", "seed_from": "govbot-history/il-legislation-data",
                     "state": "il", "session": "104th", "key": "il-104th"}
-            saved = tool.GITHUB
+            saved, saved_batch = tool.GITHUB, tool.SEED_BATCH
             tool.GITHUB = "file://" + str(base)
+            tool.SEED_BATCH = 1  # the folder's two files then take two fetches: batching is exercised
             try:
                 self.assertTrue(tool.seed_data_repo(pair, {"govbot-history/il-legislation-data"}, now="2026-11-28"))
                 self.assertFalse(tool.seed_data_repo(pair, set(), now="2026-11-28"), "never seeds twice")
@@ -200,7 +201,7 @@ class Tool(unittest.TestCase):
                     tool.seed_data_repo({**pair, "data_full": "govbot-history/il-legislation-data"},
                                         {"govbot-history/il-legislation-data"})
             finally:
-                tool.GITHUB = saved
+                tool.GITHUB, tool.SEED_BATCH = saved, saved_batch
             out = base / "check"
             git("clone", "-q", str(base / "govbot-data/il-104th.git"), str(out))
             self.assertTrue((out / "country:us/state:il/sessions/104th/bills/HB1/action_logs.jsonl").is_file())
@@ -208,6 +209,8 @@ class Tool(unittest.TestCase):
             seed_md = (out / "SEED.md").read_text()
             self.assertIn("govbot-history/il-legislation-data", seed_md)
             self.assertIn("1 bills", seed_md)
+            log = (out / "country:us/state:il/sessions/104th/bills/HB1/action_logs.jsonl").read_text()
+            self.assertEqual(log, '{"id": "a1", "first_seen": "2025-01-09"}\n', "copied unchanged")
 
     def test_seed_flag_is_read_from_the_file(self):
         pairs, _ = tool.load_pairs(NEW)
