@@ -620,6 +620,8 @@ states:
     sessions:
     - id: 90R
       schedule: manual
+      # First run on GitHub's runner failed with ConnectionResetError (2026-11-28): try the proxy.
+      runner: proxy
     old_repos:
       status: history
       scraper: govbot-history/tx-legislation-scraper
