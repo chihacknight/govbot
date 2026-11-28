@@ -163,9 +163,10 @@ def render_pair(pair, out_dir):
     return out
 
 
-def run(cmd, cwd=None):
+def run(cmd, cwd=None, input=None):
     """Run a command (a list, never a shell string); raise on failure."""
-    return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True).stdout
+    return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True,
+                          input=input).stdout
 
 
 def check_target(full, old):
@@ -219,6 +220,9 @@ def push_files(full, folder, message):
         print(f"  ✅ pushed {full}")
 
 
+SEED_BATCH = 5000  # blobs per fetch request when seeding
+
+
 def seed_data_repo(pair, old, now=None):
     """Copy the session's folder from the state's old data repo into the pair's data repo.
 
@@ -233,6 +237,17 @@ def seed_data_repo(pair, old, now=None):
         src, dst = Path(tmp) / "src", Path(tmp) / "dst"
         run(["git", "clone", "--quiet", "--depth", "1", "--filter=blob:none", "--no-checkout",
              f"{GITHUB}/{source}.git", str(src)])
+        # Fetch the folder's files in batches before the checkout: left to itself, git
+        # fetches a blob-filtered clone's files one request each (12,800 IL bills took 7 h
+        # and were half done), and GitHub refuses one request for all 64,000 (HTTP 400).
+        # No auto gc either: it repacked between those fetches.
+        run(["git", "config", "gc.auto", "0"], cwd=src)
+        blobs = run(["git", "ls-tree", "-r", "--object-only", "HEAD", "--", rel], cwd=src).split()
+        for i in range(0, len(blobs), SEED_BATCH):
+            run(["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "--quiet", "origin",
+                 "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no",
+                 "--filter=blob:none", "--stdin"], cwd=src,
+                input="\n".join(blobs[i:i + SEED_BATCH]) + "\n")
         run(["git", "sparse-checkout", "set", "--no-cone", f"/{rel}/"], cwd=src)
         run(["git", "checkout", "--quiet"], cwd=src)
         sha = run(["git", "rev-parse", "HEAD"], cwd=src).strip()
