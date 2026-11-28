@@ -221,6 +221,10 @@ def push_files(full, folder, message):
 
 
 SEED_BATCH = 5000  # blobs per fetch request when seeding
+# Most bytes of bill files per seed push. GitHub refuses a push over 2 GB; MA 194th's folder is
+# 28.4 GB (11,137 bill PDFs), so a big seed goes in parts, each well under that.
+SEED_PUSH_BYTES = 1_000_000_000
+SEED_PART = "Seed part "  # subject prefix of a part commit; the last commit is "Seed <rel> from"
 
 
 def seed_data_repo(pair, old, now=None):
@@ -229,6 +233,11 @@ def seed_data_repo(pair, old, now=None):
     Writes only to the pair's data repo (refused if it is an old repo), only while that
     session folder isn't there yet, and adds SEED.md with the source repo and commit. The
     old repo is only read (a sparse, blob-filtered clone of that one folder).
+
+    A folder over SEED_PUSH_BYTES is pushed in parts (whole bill folders, one commit and
+    push each), then a last commit with the rest and SEED.md. If a part's push fails, run
+    `seed` again: a repo whose newest commit is a seed part is finished, never a repo that
+    has anything else in that folder.
     """
     target, source = pair["data_full"], pair["seed_from"]
     check_target(target, old)
@@ -254,10 +263,26 @@ def seed_data_repo(pair, old, now=None):
         if not (src / rel).is_dir():
             raise SystemExit(f"❌ {source} has no {rel} to seed from")
         run(["git", "clone", "--quiet", "--depth", "1", f"{GITHUB}/{target}.git", str(dst)])
-        if (dst / rel).exists():
+        last = run(["git", "log", "-1", "--format=%s"], cwd=dst).strip()
+        resume = last.startswith(SEED_PART) and not (dst / "SEED.md").exists()
+        if (dst / rel).exists() and not resume:
             print(f"  ℹ️  {target} already has {rel}: not seeding again")
             return False
-        shutil.copytree(src / rel, dst / rel)
+        if resume:
+            print(f"  ↻ {target}: finishing a seed stopped after \"{last}\"")
+            shutil.rmtree(dst / rel)  # relinked from the source below; unchanged files stay unchanged
+        # Hard links, not copies: same folder, and MA's 28 GB would otherwise be on disk twice.
+        shutil.copytree(src / rel, dst / rel, copy_function=os.link)
+        parts, part, size = [], [], 0
+        for bill in sorted(p for p in (dst / rel / "bills").glob("*") if p.is_dir()):
+            part.append(bill)
+            size += sum(f.stat().st_size for f in bill.rglob("*") if f.is_file())
+            if size >= SEED_PUSH_BYTES:
+                parts.append(part); part, size = [], 0
+        # With parts, every bill folder goes in a part commit; the last commit adds the rest
+        # (session-level files) and SEED.md. A seed under SEED_PUSH_BYTES stays one commit.
+        if parts and part:
+            parts.append(part)
         bills = sum(1 for _ in (dst / rel / "bills").glob("*/metadata.json"))
         files = sum(1 for f in (dst / rel).rglob("*") if f.is_file())
         when = now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
@@ -269,15 +294,29 @@ def seed_data_repo(pair, old, now=None):
             f"their action and vote logs (with their `first_seen` dates) carry on here. Everything\n"
             f"after that commit comes from this pair's own scraper. The full earlier git history\n"
             f"stays in `{source}`.\n")
+        for i, folders in enumerate(parts, 1):
+            names = [str(f.relative_to(dst)) for f in folders]
+            run(["git", "add", "-A", "--pathspec-from-file=-"], cwd=dst, input="\n".join(names) + "\n")
+            if not run(["git", "diff", "--cached", "--name-only"], cwd=dst).strip():
+                continue  # pushed before a resume
+            commit_and_push(dst, f"{SEED_PART}{i}/{len(parts)}: {rel} ({len(folders)} bills, "
+                                 f"{names[0].rsplit('/', 1)[-1]} to {names[-1].rsplit('/', 1)[-1]}) "
+                                 f"from {source}@{sha[:8]}")
+            print(f"  … pushed part {i}/{len(parts)}")
         run(["git", "add", "-A"], cwd=dst)
-        run(["git", "-c", "user.name=github-actions[bot]",
-             "-c", "user.email=github-actions[bot]@users.noreply.github.com",
-             "commit", "-q", "-m", f"Seed {rel} from {source}@{sha[:8]}"], cwd=dst)
-        # A 2 GB buffer: NC 2025's seed (with its 6,191 bill PDFs) is bigger than 500 MB, and
-        # GitHub answered the larger push HTTP 400.
-        run(["git", "-c", "http.postBuffer=2147483648", "push", "-q", "origin", "HEAD:main"], cwd=dst)
-        print(f"  ✅ seeded {target}: {bills} bills from {source}@{sha[:8]}")
+        commit_and_push(dst, f"Seed {rel} from {source}@{sha[:8]}")
+        print(f"  ✅ seeded {target}: {bills} bills from {source}@{sha[:8]}"
+              + (f" in {len(parts) + 1} pushes" if parts else ""))
         return True
+
+
+def commit_and_push(repo, message):
+    run(["git", "-c", "user.name=github-actions[bot]",
+         "-c", "user.email=github-actions[bot]@users.noreply.github.com",
+         "commit", "-q", "-m", message], cwd=repo)
+    # A 2 GB buffer: NC 2025's seed (with its 6,191 bill PDFs) is bigger than 500 MB, and
+    # GitHub answered the larger push HTTP 400.
+    run(["git", "-c", "http.postBuffer=2147483648", "push", "-q", "origin", "HEAD:main"], cwd=repo)
 
 
 WANTED = re.compile(
