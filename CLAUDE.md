@@ -31,8 +31,9 @@ found when you report back:
    downloads every bill"); work happens once at build time, not on every visit; animations stop when
    unseen and animate only `transform`/`opacity`; nothing large loads before it's needed.
 3. **What regressions could it introduce?** Check the other pages and links that touch the same
-   data or helper (deep links, RSS, search, the shared shell), both themes, phone + desktop, and
-   reduced motion. Prove it: run the offline tests and click through in a browser.
+   data or helper (deep links, RSS, search, the shared shell), both themes, phone + desktop,
+   reduced motion, and accessibility: keyboard alone, names a screen reader can read, 4.5:1 text
+   contrast (`ACCESSIBILITY.md`). Prove it: run the offline tests and click through in a browser.
 4. **Is there dead code, duplicate logic or an unused component?** Delete leftovers from retired
    features (functions, CSS, markup, comments) instead of hiding them; keep one copy of shared
    helpers (`docs/src/dashboard/assets/govbot-utils.js`, the shell templates) instead of page copies.
@@ -285,6 +286,13 @@ same bytes). `downloads/` is **gitignored** (the repo's root `.gitignore` alread
 a build artifact like the legislator photos, published by mdbook. Offline-tested in
 `scripts/test_build_site_slices.py`.
 
+**"Skip to content" on every page.** `govbot-shell.js` puts a `.gb-skip` link first in `<body>`
+(styled in `govbot.css`, shown only while it has keyboard focus) on every page that has the shared header,
+including Govbot Public Hearings, which loads this script by full address. Its target is the page's `<main>`,
+else the first block after the header and drawer (`tabindex=-1`, `.gb-skip-target`); it moves focus without
+changing the address, since pages read their own `#hash` links. A page with its own skip link (Know Your
+Ballot's `.kyb-skip`) keeps it. `ACCESSIBILITY.md` (GitHub's Accessibility tab) says what the site does,
+its known limits and how to report a barrier (chn.govbot@gmail.com or the "Accessibility barrier" issue form).
 **Clear (×) in every search box.** Desktop browsers draw their own ×, iPhones don't, so `govbot-shell.js`
 adds one Govbot × (`.gb-clear`, styled in `govbot.css`, which hides the native one) to every
 `input[type=search]` on every page — header, drawer, the dashboards' boxes, search.html and mdbook's doc

@@ -33,6 +33,7 @@ Govbot is an open-source project of Chi Hack Night that turns every U.S. legisla
   - [Ask from Claude Desktop](#ask-from-claude-desktop)
   - [Read it from an AI assistant (no install)](#read-it-from-an-ai-assistant-no-install)
 - [License](#license)
+- [Accessibility](#accessibility)
 - [Contribute](#contribute)
 
 ## Example Projects
@@ -158,6 +159,10 @@ use the CLI + DuckDB above.
 ## License
 
 The code in this repository is [MIT](LICENSE) licensed. The bill data Govbot publishes for download is [CC BY 4.0](LICENSE-DATA): credit "Govbot (Chi Hack Night)".
+
+## Accessibility
+
+[ACCESSIBILITY.md](ACCESSIBILITY.md) says what the Govbot site does for accessibility, what it doesn't yet, and how to report a barrier: email chn.govbot@gmail.com or use the "Accessibility barrier" issue form.
 
 ## Contribute
 

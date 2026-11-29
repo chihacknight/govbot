@@ -10,6 +10,35 @@
   var root = document.documentElement;
   var STORE = "govbot-theme"; // "dark" | "light" | absent (follow OS)
 
+  /* ---- skip link ---------------------------------------------------- */
+  // "Skip to content" as the page's first stop for keyboard and screen-reader
+  // users, past the header and its menus. Its target is the page's <main>, else
+  // the first block after the header and drawer. Moves focus without touching
+  // the address (pages read their own #hash links). A page that already has
+  // one (Know Your Ballot's) keeps its own.
+  (function () {
+    var header = document.querySelector(".gb-header");
+    if (!header || document.querySelector(".gb-skip, .kyb-skip")) return;
+    var target = document.querySelector("main");
+    if (!target) {
+      target = header.nextElementSibling;
+      while (target && (/^(SCRIPT|STYLE|LINK|TEMPLATE)$/.test(target.tagName) || target.hasAttribute("data-gb-drawer"))) target = target.nextElementSibling;
+    }
+    if (!target) return;
+    if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+    target.classList.add("gb-skip-target");
+    var skip = document.createElement("a");
+    skip.className = "gb-skip";
+    skip.href = target.id ? "#" + target.id : "#";
+    skip.textContent = "Skip to content";
+    skip.addEventListener("click", function (e) {
+      e.preventDefault();
+      target.focus({ preventScroll: true });
+      target.scrollIntoView();
+    });
+    document.body.insertBefore(skip, document.body.firstChild);
+  })();
+
   /* ---- theme -------------------------------------------------------- */
   function save(v) {
     try { v ? localStorage.setItem(STORE, v) : localStorage.removeItem(STORE); } catch (e) {}
