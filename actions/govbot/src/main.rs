@@ -65,6 +65,7 @@ enum Command {
     /// Use "govbot clone all" to clone all repos, or "govbot clone <repo>" for specific repos
     Clone {
         /// Repository names to clone/pull (e.g., usa, il, ca, or "all" for all repos). If not specified, updates existing repos.
+        /// Add `:current` for only the current session (il:current) or `:archive` for only earlier sessions (il:archive).
         #[arg(num_args = 0..)]
         repos: Vec<String>,
 
@@ -87,6 +88,11 @@ enum Command {
         /// List available repos instead of cloning/pulling
         #[arg(long)]
         list: bool,
+
+        /// With --list: print JSON describing each locale's repos (current/archive part,
+        /// cloned, size) in the repos directory, so other programs (Govbot Desktop) can read it
+        #[arg(long)]
+        json: bool,
     },
 
     /// Query cloned legislation and get back a bounded, cited JSON answer.
@@ -197,6 +203,7 @@ enum Command {
     /// Deletes local repository directories for specified locales
     Delete {
         /// Locale names to delete (e.g., usa, il, ca, or "all" for all locales). Use "all" to delete all repositories.
+        /// Add `:current` or `:archive` to delete only that part (il:archive).
         #[arg(num_args = 0..)]
         locales: Vec<String>,
 
@@ -475,9 +482,45 @@ async fn run_clone_command(cmd: Command) -> anyhow::Result<()> {
         parallel,
         verbose,
         list,
+        json,
     } = cmd else {
         unreachable!()
     };
+
+    if list && json {
+        let repos_dir = get_govbot_dir(govbot_dir)?;
+        let locales: Vec<serde_json::Value> = govbot::locale::WorkingLocale::all()
+            .into_iter()
+            .map(|locale| {
+                let code = locale.as_lowercase();
+                let repos: Vec<serde_json::Value> = git::repo_targets(code)
+                    .into_iter()
+                    .map(|t| {
+                        let dir = repos_dir.join(&t.folder);
+                        let cloned = dir.join(".git").exists();
+                        serde_json::json!({
+                            "repo": t.path,
+                            "folder": t.folder,
+                            "part": git::part_of(&t.path),
+                            "cloned": cloned,
+                            "size_bytes": if cloned { git::get_directory_size(&dir).unwrap_or(0) } else { 0 },
+                        })
+                    })
+                    .collect();
+                serde_json::json!({
+                    "code": code,
+                    "cloned": repos.iter().any(|r| r["cloned"] == true),
+                    "size_bytes": repos.iter().filter_map(|r| r["size_bytes"].as_u64()).sum::<u64>(),
+                    "repos": repos,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::json!({ "repos_dir": repos_dir, "locales": locales })
+        );
+        return Ok(());
+    }
 
     // If --list flag is set, show the list
     if list {
@@ -545,8 +588,8 @@ async fn run_clone_command(cmd: Command) -> anyhow::Result<()> {
                     repos_to_clone.push(loc.as_lowercase().to_string());
                 }
             } else {
-                // Validate locale
-                let _ = govbot::locale::WorkingLocale::from(repo.as_str());
+                // Validate locale (a part suffix like `il:current` is allowed)
+                let _ = govbot::locale::WorkingLocale::from(git::split_part(&repo).0);
                 repos_to_clone.push(repo);
             }
         }
@@ -629,8 +672,8 @@ async fn run_delete_command(cmd: Command) -> anyhow::Result<()> {
                 locales_to_delete.push(loc.as_lowercase().to_string());
             }
         } else {
-            // Validate locale
-            let _ = govbot::locale::WorkingLocale::from(locale.as_str());
+            // Validate locale (a part suffix like `il:archive` is allowed)
+            let _ = govbot::locale::WorkingLocale::from(git::split_part(&locale).0);
             locales_to_delete.push(locale);
         }
     }

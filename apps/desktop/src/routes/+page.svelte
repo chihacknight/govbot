@@ -1,0 +1,854 @@
+<script lang="ts">
+  import "../../../../docs/src/dashboard/assets/govbot.css";
+  import mascot from "../../assets/govbot-clear.png";
+  import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
+  import { onMount } from "svelte";
+
+  // One Claude client's state; mirrors ClientState in src-tauri/src/connect.rs.
+  type ClientState =
+    | { state: "not_installed" }
+    | { state: "not_connected" }
+    | { state: "connected" }
+    | { state: "connected_via_extension" }
+    | { state: "needs_restart" }
+    | { state: "failing"; issue: string }
+    | { state: "other_setup"; command: string }
+    | { state: "error"; message: string };
+  type Client = ClientState & { warnings: string[] };
+  type ClientKey = "claude_code" | "claude_desktop";
+  type Action =
+    | { label: string; kind: "primary" | "ghost"; command: string; done: string }
+    | { label: string; kind: "primary" | "ghost"; href: string }
+    | { label: string; kind: "ghost"; refresh: true };
+  type View = { pill: string; tone: "on" | "off" | "warn" | ""; note: string; actions: Action[] };
+  type Status = {
+    cli_installed: boolean;
+    mcp_installed: boolean;
+    bin_dir: string;
+    workspace: string;
+    claude_code: Client;
+    claude_desktop: Client;
+  };
+  type Part = {
+    part: "current" | "archive";
+    label: string;
+    repos: string[];
+    cloned: boolean;
+    size_bytes: number;
+    updated: number | null;
+  };
+  type Jurisdiction = { code: string; name: string; kind: string; parts: Part[] };
+
+  // One flag per jurisdiction, from the site's own flags (federal uses us.png).
+  const flags = import.meta.glob("../../../../docs/src/dashboard/flags/*.png", {
+    eager: true,
+    query: "?url",
+    import: "default",
+  }) as Record<string, string>;
+  const flagFor = (code: string) =>
+    flags[`../../../../docs/src/dashboard/flags/${code === "usa" ? "us" : code}.png`];
+
+  let status = $state<Status | null>(null);
+  let setupError = $state("");
+  let busy = $state<string | null>(null); // which action is running
+  let message = $state<{ kind: "ok" | "error"; text: string } | null>(null);
+
+  let items = $state<Jurisdiction[] | null>(null);
+  let libraryError = $state("");
+  let filter = $state("");
+  let working = $state<Record<string, string>>({}); // "il:current" -> last progress line
+  // An archive download waits for a second click; its approximate size is looked up
+  // from GitHub meanwhile (null while loading, 0 when unknown).
+  let confirming = $state<Record<string, number | null>>({});
+
+  async function refreshStatus() {
+    status = await invoke<Status>("status");
+  }
+
+  async function refreshLibrary() {
+    libraryError = "";
+    try {
+      items = await invoke<Jurisdiction[]>("library");
+    } catch (e) {
+      libraryError = String(e);
+    }
+  }
+
+  async function act(name: string, command: string, done: string) {
+    busy = name;
+    message = null;
+    try {
+      await invoke<string>(command);
+      message = { kind: "ok", text: done };
+    } catch (e) {
+      message = { kind: "error", text: String(e) };
+    } finally {
+      busy = null;
+      await refreshStatus();
+    }
+  }
+
+  const key = (j: Jurisdiction, p: Part) => `${j.code}:${p.part}`;
+
+  const CLIENTS: { key: ClientKey; title: string; blurb: string; get: string }[] = [
+    { key: "claude_code", title: "Claude Code", blurb: "The coding assistant in your terminal and editor.", get: "https://claude.com/claude-code" },
+    { key: "claude_desktop", title: "Claude Desktop", blurb: "The Claude app for Mac and Windows.", get: "https://claude.ai/download" },
+  ];
+
+  /** Every state a client can be in, and what the card shows for it. The switch is
+   *  exhaustive: a new state in connect.rs fails `npm run check` until it's handled here. */
+  function view(c: (typeof CLIENTS)[number], s: Client): View {
+    const connect = (label: string, kind: "primary" | "ghost" = "primary"): Action => ({
+      label,
+      kind,
+      command: `connect_${c.key}`,
+      done:
+        c.key === "claude_code"
+          ? "Connected. Start a new Claude Code session and ask about a bill."
+          : "Connected. Quit and reopen Claude Desktop to load Govbot.",
+    });
+    const disconnect: Action = {
+      label: "Disconnect",
+      kind: "ghost",
+      command: `disconnect_${c.key}`,
+      done: `Govbot was removed from ${c.title}.`,
+    };
+    switch (s.state) {
+      case "not_installed":
+        return { pill: "Not installed", tone: "off", note: "", actions: [{ label: `Get ${c.title} ↗`, kind: "ghost", href: c.get }] };
+      case "not_connected":
+        return { pill: "Not connected", tone: "", note: "", actions: [connect(`Connect to ${c.title}`)] };
+      case "connected":
+        return { pill: "Connected", tone: "on", note: "", actions: [disconnect] };
+      case "connected_via_extension":
+        return {
+          pill: "Connected",
+          tone: "on",
+          note: "Through the Govbot extension in Claude Desktop's settings. Manage it there.",
+          actions: [],
+        };
+      case "needs_restart":
+        return { pill: "Restart Claude", tone: "warn", note: "Quit and reopen Claude Desktop to load Govbot.", actions: [disconnect] };
+      case "failing":
+        return { pill: "Not working", tone: "warn", note: s.issue, actions: [connect("Repair"), disconnect] };
+      case "other_setup":
+        return {
+          pill: "Set up elsewhere",
+          tone: "warn",
+          note: `Govbot is already set up here by something else (${s.command}).`,
+          actions: [connect("Use this app's Govbot", "ghost")],
+        };
+      case "error":
+        return { pill: "Can't tell", tone: "warn", note: s.message, actions: [{ label: "Check again", kind: "ghost", refresh: true }] };
+      default: {
+        const unknown: never = s;
+        invoke("log_unhandled", { client: c.key, detail: unknown }).catch(() => {});
+        return { pill: "Unknown", tone: "warn", note: "Govbot found something it doesn't recognize; it was logged.", actions: [] };
+      }
+    }
+  }
+
+  async function run(c: (typeof CLIENTS)[number], a: Action) {
+    if ("command" in a) await act(c.key, a.command, a.done);
+    else if ("refresh" in a) await refreshStatus();
+  }
+
+  async function data(j: Jurisdiction, p: Part, command: "download" | "remove") {
+    const k = key(j, p);
+    delete confirming[k];
+    working[k] = command === "download" ? "Starting…" : "Deleting…";
+    try {
+      await invoke<string>(command, { code: j.code, part: p.part });
+    } catch (e) {
+      libraryError = `${j.name} (${p.part === "current" ? "current session" : "archive"}): ${String(e).split("\n").slice(-3).join(" ")}`;
+    } finally {
+      delete working[k];
+      await refreshLibrary();
+    }
+  }
+
+  // GitHub reports a repository's packed size in KB; the files on disk come to about that much
+  // or more. One request per archive the person asks about, so the unauthenticated limit is fine.
+  async function askArchive(j: Jurisdiction, p: Part) {
+    const k = key(j, p);
+    confirming[k] = null;
+    let kb = 0;
+    for (const repo of p.repos) {
+      try {
+        const r = await fetch(`https://api.github.com/repos/${repo}`);
+        if (r.ok) kb += (await r.json()).size ?? 0;
+      } catch {
+        // Offline or rate-limited: ask without a size.
+      }
+    }
+    if (k in confirming) confirming[k] = kb * 1024;
+  }
+
+  function size(bytes: number) {
+    if (bytes < 1e6) return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+    if (bytes < 1e9) return `${Math.round(bytes / 1e6)} MB`;
+    return `${(bytes / 1e9).toFixed(1)} GB`;
+  }
+
+  function when(secs: number | null) {
+    if (!secs) return "";
+    const days = Math.floor((Date.now() / 1000 - secs) / 86400);
+    if (days <= 0) return "today";
+    if (days === 1) return "yesterday";
+    return `${days} days ago`;
+  }
+
+  const shown = $derived(
+    (items ?? []).filter((j) =>
+      `${j.name} ${j.code}`.toLowerCase().includes(filter.trim().toLowerCase()),
+    ),
+  );
+  const downloaded = $derived((items ?? []).filter((j) => j.parts.some((p) => p.cloned)));
+  const totalSize = $derived(
+    (items ?? []).flatMap((j) => j.parts).reduce((n, p) => n + p.size_bytes, 0),
+  );
+
+  // Light by default; the person can pick dark, or follow the system setting. govbot.css
+  // reads data-theme="light" | "dark", and follows the OS when the attribute is absent.
+  type Theme = "light" | "dark" | "system";
+  const THEME_KEY = "govbot-theme";
+  let theme = $state<Theme>("light");
+  // The header is the page colour at the top and turns to glass once content scrolls under it.
+  let scrolled = $state(false);
+  function applyTheme(t: Theme) {
+    theme = t;
+    localStorage.setItem(THEME_KEY, t);
+    if (t === "system") document.documentElement.removeAttribute("data-theme");
+    else document.documentElement.setAttribute("data-theme", t);
+  }
+
+  onMount(() => {
+    const onScroll = () => (scrolled = window.scrollY > 4);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    const saved = localStorage.getItem(THEME_KEY);
+    applyTheme(saved === "dark" || saved === "system" ? saved : "light");
+    const unlisten = listen<{ code: string; line: string }>("govbot-progress", (e) => {
+      const line = e.payload.line.trim();
+      if (line && e.payload.code in working) working[e.payload.code] = line;
+    });
+    (async () => {
+      try {
+        await invoke("setup");
+      } catch (e) {
+        setupError = String(e);
+      }
+      await refreshStatus();
+      refreshLibrary();
+    })();
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      unlisten.then((f) => f());
+    };
+  });
+</script>
+
+<div class="app">
+  <header class="top" class:scrolled>
+    <div class="brand">
+      <img src={mascot} alt="" width="36" height="36" />
+      <span>Govbot</span>
+    </div>
+    <div class="glass">
+      <label class="theme">
+        <span class="sr">Theme</span>
+        <select
+          value={theme}
+          onchange={(e) => applyTheme((e.currentTarget as HTMLSelectElement).value as Theme)}
+          aria-label="Theme"
+        >
+          <option value="light">Light theme</option>
+          <option value="dark">Dark theme</option>
+          <option value="system">Match system</option>
+        </select>
+      </label>
+    </div>
+  </header>
+
+  <main>
+    {#if setupError}
+      <p class="note error" role="alert">Setup didn't finish: {setupError}</p>
+    {/if}
+
+    <div class="hero">
+      <div>
+        <h1>Government data on your computer</h1>
+        <p class="lede">
+          Download legislation from any state, then ask Claude about bills, votes and legislators.
+          Every answer comes from data on this computer, with a link to the source.
+        </p>
+      </div>
+      <img class="mascot" src={mascot} alt="The Govbot robot waving, in a baseball cap" />
+    </div>
+
+    <section id="data">
+      <div class="section-head">
+        <div>
+          <h2>Data</h2>
+          <p>
+            {#if items}
+              {downloaded.length} of {items.length} jurisdictions on this computer{#if downloaded.length}{` · ${size(totalSize)}`}{/if}
+            {:else}
+              Reading what's on this computer…
+            {/if}
+          </p>
+        </div>
+        <input
+          type="search"
+          placeholder="Find a state or territory"
+          bind:value={filter}
+          aria-label="Find a jurisdiction"
+        />
+      </div>
+
+      {#if libraryError}
+        <p class="note error" role="alert">{libraryError}</p>
+      {/if}
+
+      {#if items}
+        <ul class="grid">
+          {#each shown as j (j.code)}
+            {@const main = j.parts.find((p) => p.part === "current") ?? j.parts[0]}
+            {@const others = j.parts.filter((p) => p !== main)}
+            <li class="tile" class:have={j.parts.some((p) => p.cloned)}>
+              <div class="tile-row">
+                {#if flagFor(j.code)}
+                  <img class="flag" src={flagFor(j.code)} alt="" />
+                {/if}
+                <div class="tile-body">
+                  <div class="tile-name">{j.name}</div>
+                  <div class="tile-meta">{@render partStatus(j, main, true)}</div>
+                </div>
+                <div class="tile-actions">{@render partActions(j, main, true)}</div>
+              </div>
+              {#if others.length}
+                <details class="other" open={others.some((p) => p.cloned || key(j, p) in working || key(j, p) in confirming)}>
+                  <summary>Other versions</summary>
+                  {#each others as p (p.part)}
+                    <div class="tile-row">
+                      <div class="tile-body">
+                        <div class="tile-meta">{@render partStatus(j, p, false)}</div>
+                      </div>
+                      <div class="tile-actions">{@render partActions(j, p, false)}</div>
+                    </div>
+                  {/each}
+                </details>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        {#if !shown.length}
+          <p class="small">No jurisdiction matches “{filter}”.</p>
+        {/if}
+      {/if}
+
+      {#if status}
+        <p class="small where">Saved in {status.workspace}</p>
+      {/if}
+    </section>
+
+    <section id="claude">
+      <div class="section-head">
+        <div>
+          <h2>Connect Claude</h2>
+          <p>Connect once, then ask Claude about the data above.</p>
+        </div>
+      </div>
+
+      <div class="cards">
+        {#each CLIENTS as c (c.key)}
+          {@const s = status?.[c.key]}
+          {@const v = s ? view(c, s) : null}
+          <article class="card">
+            <div class="card-head">
+              <h3>{c.title}</h3>
+              <span class="pill {v?.tone ?? ''}">{v ? v.pill : "Checking…"}</span>
+            </div>
+            <p>{c.blurb}</p>
+            {#if v?.note}
+              <p class="small">{v.note}</p>
+            {/if}
+            {#each s?.warnings ?? [] as w}
+              <p class="small warn">{w}</p>
+            {/each}
+            {#if v?.actions.length}
+              <div class="card-actions">
+                {#each v.actions as a (a.label)}
+                  {#if "href" in a}
+                    <a class="{a.kind} button" href={a.href} target="_blank" rel="noopener">{a.label}</a>
+                  {:else}
+                    <button class={a.kind} disabled={busy !== null} onclick={() => run(c, a)}>
+                      {busy === c.key && "command" in a ? "Working…" : a.label}
+                    </button>
+                  {/if}
+                {/each}
+              </div>
+            {/if}
+          </article>
+        {/each}
+      </div>
+
+      {#if message}
+        <p class="note {message.kind}" role="status">{message.text}</p>
+      {/if}
+
+      <div class="try">
+        <h3>Then try asking</h3>
+        <ul>
+          <li>“What housing bills moved in Illinois this month?”</li>
+          <li>“Who sponsored the most bills in Wyoming this session?”</li>
+          <li>“How did my state senator vote on the budget?”</li>
+        </ul>
+        <p class="small">Claude can also download a state's data itself when you ask.</p>
+      </div>
+    </section>
+
+    <section id="contribute">
+      <div class="section-head">
+        <div>
+          <h2>Contribute your computer <span class="pill soon">Coming soon</span></h2>
+          <p>
+            Some legislatures block the cloud servers Govbot runs on. Soon you'll be able to let
+            Govbot use your home internet connection, while you're not using your computer, to
+            keep those states up to date for everyone. It will be off unless you turn it on, and
+            it will show you everything it did.
+          </p>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+{#snippet partStatus(j: Jurisdiction, p: Part, isMain: boolean)}
+  {@const k = key(j, p)}
+  {@const what = p.part === "archive" ? "Earlier sessions" : p.label === "All sessions, kept up to date" ? "All sessions" : `${p.label} session`}
+  {#if working[k]}
+    <span class="progress">{working[k]}</span>
+  {:else if k in confirming}
+    {what}: {confirming[k] === null
+      ? "checking the size…"
+      : confirming[k]
+        ? `about ${size(confirming[k] ?? 0)}.`
+        : "size unknown, may be several GB."}
+  {:else if p.cloned}
+    {what} · {size(p.size_bytes)} · {when(p.updated)}
+  {:else if isMain}
+    {what}
+  {:else}
+    {what}{p.part === "archive" ? ", for history and research" : ""}
+  {/if}
+{/snippet}
+
+{#snippet partActions(j: Jurisdiction, p: Part, isMain: boolean)}
+  {@const k = key(j, p)}
+  {#if working[k]}
+    <span class="spin" aria-label="Working"></span>
+  {:else if k in confirming}
+    <button class="primary sm" onclick={() => data(j, p, "download")}>Download</button>
+    <button class="ghost sm" onclick={() => delete confirming[k]}>Cancel</button>
+  {:else if p.cloned}
+    <button class={isMain ? "ghost sm" : "link"} onclick={() => data(j, p, "download")}>Update</button>
+    <button class={isMain ? "ghost sm danger" : "link"} onclick={() => data(j, p, "remove")}>Delete</button>
+  {:else if isMain && p.part === "current"}
+    <button class="primary sm" onclick={() => data(j, p, "download")}>Download</button>
+  {:else}
+    <button class={isMain ? "primary sm" : "link"} onclick={() => askArchive(j, p)}>Download</button>
+  {/if}
+{/snippet}
+
+<style>
+  /* App surface tokens, built on govbot.css's palette. A theme is a set of these (plus the
+     --gb-* colours): the page is one flat colour, panes lift off it with a soft shadow, and
+     anything that floats over content (the header's menu) is frosted glass. */
+  :global(:root) {
+    --app-pane: var(--gb-surface);
+    --app-pane-border: var(--gb-border);
+    --app-lift: 0 1px 2px rgba(11, 17, 26, 0.06), 0 6px 20px rgba(11, 17, 26, 0.07);
+    --app-lift-hover: 0 2px 4px rgba(11, 17, 26, 0.08), 0 12px 32px rgba(11, 17, 26, 0.1);
+    --app-glass: color-mix(in srgb, var(--gb-surface) 60%, transparent);
+    --app-glass-border: color-mix(in srgb, var(--gb-text) 10%, transparent);
+    --app-glass-blur: blur(24px) saturate(1.6);
+  }
+  :global(:root[data-theme="dark"]) {
+    --app-pane: var(--gb-elevated);
+    --app-lift: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --app-lift-hover: 0 2px 4px rgba(0, 0, 0, 0.45), 0 14px 36px rgba(0, 0, 0, 0.45);
+  }
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not([data-theme])) {
+      --app-pane: var(--gb-elevated);
+      --app-lift: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+      --app-lift-hover: 0 2px 4px rgba(0, 0, 0, 0.45), 0 14px 36px rgba(0, 0, 0, 0.45);
+    }
+  }
+  :global(body) {
+    margin: 0;
+    background: var(--gb-bg);
+    color: var(--gb-text);
+    font-family: var(--gb-font-sans);
+  }
+  .app {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 28px;
+    background: var(--gb-bg);
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    transition: background-color 0.2s;
+  }
+  .top.scrolled {
+    background: color-mix(in srgb, var(--gb-bg) 86%, transparent);
+    backdrop-filter: var(--app-glass-blur);
+    -webkit-backdrop-filter: var(--app-glass-blur);
+  }
+  .hero {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+  }
+  .mascot {
+    width: 150px;
+    height: 150px;
+    flex: none;
+    margin-bottom: 24px;
+  }
+  @media (max-width: 720px) {
+    .mascot {
+      display: none;
+    }
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 22px;
+    font-weight: 700;
+  }
+  .glass {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border-radius: var(--gb-radius-pill);
+    background: var(--app-glass);
+    border: 1px solid var(--app-glass-border);
+    box-shadow: var(--app-lift);
+    backdrop-filter: var(--app-glass-blur);
+    -webkit-backdrop-filter: var(--app-glass-blur);
+  }
+  .theme select {
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    padding: 6px 10px;
+    border-radius: var(--gb-radius-pill);
+    border: none;
+    background: color-mix(in srgb, var(--gb-text) 6%, transparent);
+    color: var(--gb-text);
+    cursor: pointer;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  section {
+    padding: 28px 0;
+  }
+  .section-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+  }
+  .section-head h2 {
+    font-family: var(--gb-font-display);
+    font-size: 28px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .section-head p {
+    margin: 6px 0 0;
+    max-width: 640px;
+    line-height: 1.5;
+  }
+  h3 {
+    font-size: 19px;
+    margin: 0;
+  }
+  .pill.soon {
+    font-family: var(--gb-font-sans);
+    border-color: var(--gb-amber);
+  }
+  main {
+    padding: 32px 28px 48px;
+    max-width: 980px;
+    width: 100%;
+    box-sizing: border-box;
+    margin: 0 auto;
+  }
+  h1 {
+    font-family: var(--gb-font-display);
+    font-size: 34px;
+    margin: 0 0 8px;
+  }
+  h2 {
+    font-size: 19px;
+    margin: 0;
+  }
+  .lede {
+    margin: 0 0 24px;
+    font-size: 16px;
+    line-height: 1.5;
+  }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 16px;
+  }
+  .card {
+    border: 1px solid var(--app-pane-border);
+    background: var(--app-pane);
+    box-shadow: var(--app-lift);
+    border-radius: var(--gb-radius-lg);
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .card p {
+    margin: 0;
+  }
+  .card-actions {
+    margin-top: auto;
+    padding-top: 6px;
+  }
+  .card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .pill {
+    font-size: 13px;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: var(--gb-radius-pill);
+    border: 1.5px solid var(--gb-border-strong);
+  }
+  .pill.on {
+    border-color: var(--gb-primary);
+    background: var(--gb-glow-primary);
+  }
+  .pill.warn {
+    border-color: var(--gb-amber);
+  }
+  .card-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .card-actions > * {
+    flex: 1;
+  }
+  p.warn {
+    padding: 8px 10px;
+    border-radius: var(--gb-radius);
+    border: 1px solid var(--gb-amber);
+  }
+  .pill.off {
+    border-style: dashed;
+  }
+  button.primary,
+  button.ghost,
+  a.button {
+    font: inherit;
+    font-weight: 600;
+    border-radius: var(--gb-radius-pill);
+    padding: 10px 18px;
+    cursor: pointer;
+    text-align: center;
+    text-decoration: none;
+  }
+  button.primary {
+    background: var(--gb-primary);
+    color: var(--gb-on-primary);
+    border: 2px solid var(--gb-primary);
+  }
+  button.ghost,
+  a.button {
+    background: transparent;
+    color: var(--gb-text);
+    border: 2px solid var(--gb-text);
+  }
+  button.sm {
+    padding: 6px 12px;
+    font-size: 14px;
+  }
+  button.danger:hover {
+    border-color: var(--gb-red);
+    color: var(--gb-red);
+  }
+  button:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+  .note {
+    margin: 18px 0 0;
+    padding: 12px 14px;
+    border-radius: var(--gb-radius);
+    border: 1px solid var(--gb-border-strong);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .note.ok {
+    border-color: var(--gb-primary);
+    background: var(--gb-glow-primary);
+  }
+  .note.error {
+    border-color: var(--gb-red);
+  }
+  .try {
+    margin-top: 24px;
+  }
+  .try ul {
+    margin: 12px 0;
+    padding-left: 20px;
+    line-height: 1.8;
+  }
+  .small {
+    font-size: 14px;
+  }
+  .section-head input {
+    font: inherit;
+    padding: 10px 14px;
+    border-radius: var(--gb-radius-pill);
+    border: 1.5px solid var(--gb-border-strong);
+    background: var(--app-pane);
+    color: var(--gb-text);
+    min-width: 260px;
+  }
+  .grid {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    gap: 10px;
+    align-items: start;
+  }
+  .tile {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    border: 1px solid var(--app-pane-border);
+    border-radius: var(--gb-radius);
+    background: var(--app-pane);
+    box-shadow: var(--app-lift);
+    transition: transform 0.2s;
+  }
+  .tile:hover {
+    box-shadow: var(--app-lift-hover);
+    transform: translateY(-1px);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tile,
+    .tile:hover {
+      transition: none;
+      transform: none;
+    }
+  }
+  .tile.have {
+    border-color: var(--gb-primary);
+  }
+  .flag {
+    width: 36px;
+    height: 24px;
+    object-fit: cover;
+    border-radius: 3px;
+    border: 1px solid var(--gb-border);
+    flex: none;
+  }
+  .tile-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .tile-body {
+    flex: 1;
+    min-width: 0;
+  }
+  .tile-meta {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .other summary {
+    font-size: 13px;
+    cursor: pointer;
+    color: var(--gb-link);
+    width: fit-content;
+  }
+  .other[open] summary {
+    margin-bottom: 6px;
+  }
+  .other .tile-row {
+    padding-left: 48px;
+  }
+  button.link {
+    background: none;
+    border: none;
+    padding: 0 4px;
+    font: inherit;
+    font-size: 13px;
+    color: var(--gb-link);
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .tile-name {
+    font-weight: 600;
+  }
+  .tile-actions {
+    display: flex;
+    gap: 6px;
+    flex: none;
+  }
+  .spin {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 2px solid var(--gb-border-strong);
+    border-top-color: var(--gb-primary);
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spin {
+      animation: none;
+    }
+  }
+  .where {
+    margin-top: 24px;
+  }
+</style>
