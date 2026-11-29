@@ -16,6 +16,13 @@ name: Govbot Desktop
 #   APPLE_SIGNING_IDENTITY      e.g. "Developer ID Application: Name (TEAMID)"
 #   APPLE_ID, APPLE_PASSWORD (app-specific), APPLE_TEAM_ID   for notarization
 # Windows builds are unsigned for now (SmartScreen: More info → Run anyway).
+#
+# Updates: the app checks releases/latest/download/latest.json (tauri.conf.json →
+# plugins.updater) and only installs files signed with the updater key, whose public half
+# is in tauri.conf.json. The private half is the TAURI_SIGNING_PRIVATE_KEY secret (and
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD, empty for our key). Without it (pull requests from
+# forks) the build skips the update files; a tag build fails instead, because a release
+# without them would strand everyone on the old version.
 
 on:
   workflow_dispatch:
@@ -82,6 +89,10 @@ jobs:
             | (cat; sleep 3) | "$mcp" > mcp.out
           grep -q '"name":"query"' mcp.out
 
+      - name: Test the latest.json writer
+        if: runner.os == 'Linux'
+        run: python3 apps/desktop/scripts/test_latest_json.py
+
       - name: Install app dependencies
         working-directory: apps/desktop
         run: npm ci
@@ -95,9 +106,17 @@ jobs:
         working-directory: apps/desktop/src-tauri
         run: cargo test
 
+      - name: The tag matches the app's version
+        if: startsWith(github.ref, 'refs/tags/desktop-v')
+        run: |
+          v=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          [ "desktop-v$v" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME but tauri.conf.json says $v"; exit 1; }
+
       - name: Build the app
         working-directory: apps/desktop
         env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -108,17 +127,27 @@ jobs:
           # An unset secret arrives as an empty string; Tauri would try to sign with it.
           [ -n "$APPLE_CERTIFICATE" ] || unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY
           [ -n "$APPLE_ID" ] || unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
-          npm run tauri build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          extra=()
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            if [[ "$GITHUB_REF" == refs/tags/desktop-v* ]]; then echo "TAURI_SIGNING_PRIVATE_KEY is not set"; exit 1; fi
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            extra=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
+          fi
+          npm run tauri build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} "${extra[@]}"
 
       - name: Name the installers
         run: |
           b=apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle
           mkdir dist
+          n=Govbot-${{ matrix.name }}
+          # put <file> <name>: the installer, plus its update signature when there is one.
+          put() { cp "$1" "dist/$2"; [ -f "$1.sig" ] && cp "$1.sig" "dist/$2.sig" || true; }
           case "${{ matrix.name }}" in
-            mac-*)      cp "$b"/dmg/*.dmg "dist/Govbot-${{ matrix.name }}.dmg" ;;
-            windows-*)  cp "$b"/nsis/*-setup.exe "dist/Govbot-${{ matrix.name }}-setup.exe" ;;
-            linux-*)    cp "$b"/appimage/*.AppImage "dist/Govbot-${{ matrix.name }}.AppImage"
-                        cp "$b"/deb/*.deb "dist/Govbot-${{ matrix.name }}.deb" ;;
+            mac-*)      cp "$b"/dmg/*.dmg "dist/$n.dmg"
+                        [ -f "$b"/macos/Govbot.app.tar.gz ] && put "$b"/macos/Govbot.app.tar.gz "$n.app.tar.gz" ;;
+            windows-*)  put "$(ls "$b"/nsis/*-setup.exe)" "$n-setup.exe" ;;
+            linux-*)    put "$(ls "$b"/appimage/*.AppImage)" "$n.AppImage"
+                        put "$(ls "$b"/deb/*.deb)" "$n.deb" ;;
           esac
           ls -lh dist
 
@@ -138,6 +167,14 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: apps/desktop
+
+      - name: Write latest.json (what installed apps check for updates)
+        run: python3 src/apps/desktop/scripts/latest-json.py "${GITHUB_REF_NAME#desktop-v}" dist > dist/latest.json && cat dist/latest.json
+
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

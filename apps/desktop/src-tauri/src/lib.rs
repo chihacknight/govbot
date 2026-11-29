@@ -302,6 +302,12 @@ fn log_unhandled(client: String, detail: Value) {
     connect::log(&client, "unhandled_in_ui", detail);
 }
 
+/// The updater's steps (found, downloaded, installed, failed), in the same log.
+#[tauri::command]
+fn log_app_event(event: String, detail: Value) {
+    connect::log("app", &event, detail);
+}
+
 fn server_env() -> [(String, String); 2] {
     [
         ("GOVBOT_WORKSPACE".into(), workspace().display().to_string()),
@@ -619,6 +625,8 @@ async fn remove(app: AppHandle, code: String, part: String) -> Result<String, St
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
             setup,
             status,
@@ -627,6 +635,7 @@ pub fn run() {
             connect_claude_desktop,
             disconnect_claude_desktop,
             log_unhandled,
+            log_app_event,
             library,
             download,
             remove,

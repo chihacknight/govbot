@@ -104,6 +104,43 @@ lift off it with a soft shadow, and frosted glass for anything floating over con
 header menu, and the header itself once you scroll). Those surfaces are the `--app-*` tokens at
 the top of the page's styles, so a future theme only overrides tokens.
 
+## Updates
+
+The app keeps itself up to date with Tauri's updater (`src/updates.svelte.ts`,
+`plugins.updater` in `src-tauri/tauri.conf.json`):
+
+1. On launch and every 6 hours it fetches
+   `https://github.com/chihacknight/govbot/releases/latest/download/latest.json`.
+   The header's "Check for updates · v0.1.0" button checks on demand.
+2. When that names a newer version, the app downloads it in the background. The updater only
+   accepts a file signed by the updater key: its public half is in `tauri.conf.json`, so a
+   tampered or foreign download is refused ("The signature verification failed").
+3. A banner says "Govbot 0.2.0 is ready" with **Restart to update**. Restarting installs it
+   (Windows runs the installer without questions) and opens the new version, whose first
+   launch copies its own `govbot` CLI and MCP server into `~/.govbot/bin`, so Claude gets
+   them too. Data and Claude connections are untouched.
+4. Anything that fails leaves the current version running and is logged to
+   `~/.govbot/logs/desktop.log` (`update_found`, `update_ready`, `update_installed`,
+   `update_*_failed`). A failed download or install shows a link to the download page; an
+   offline check stays silent.
+
+What each install type updates: Mac `.app`, Windows NSIS install and Linux AppImage update
+in place. A Linux `.deb` installed system-wide may not be writable by the app; then the
+banner links to the download page.
+
+**Releasing a version:** bump `version` in `src-tauri/tauri.conf.json` (and `package.json`),
+merge, then push the tag `desktop-v<that version>`. The workflow refuses a tag that doesn't
+match. It builds every platform, signs the update files (`*.app.tar.gz`, `-setup.exe`,
+`.AppImage`, `.deb`, each with a `.sig`), writes `latest.json` (`scripts/latest-json.py`)
+and publishes them all as the repo's latest release. Installed apps see it within 6 hours,
+or at their next launch.
+
+**The signing key:** the private half is the `TAURI_SIGNING_PRIVATE_KEY` repo secret (with
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, empty), and a copy should live in the team's password
+manager. Lose it and installed apps can never update again (people would have to reinstall
+by hand); leak it and someone could ship an update. To rotate, ship one last release signed
+with the old key whose `tauri.conf.json` carries the new public key.
+
 ## Release
 
 `.github/workflows/desktop-release.yml` builds every PR that touches the app (and on

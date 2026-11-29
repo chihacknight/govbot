@@ -38,7 +38,19 @@
       "binaries/govbot-mcp"
     ],
     "category": "Utility",
-    "shortDescription": "Government data on your computer, connected to Claude."
+    "shortDescription": "Government data on your computer, connected to Claude.",
+    "createUpdaterArtifacts": true
   },
-  "mainBinaryName": "govbot-desktop"
+  "mainBinaryName": "govbot-desktop",
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDkyOTA0MDY2MTFCREMwRTMKUldUandMMFJaa0NRa3VjR3laUkxaK3pYRmE2TUpudzVYczVXM3FkNGVycHhLa0ZBb0dLcU5waHEK",
+      "endpoints": [
+        "https://github.com/chihacknight/govbot/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
 }

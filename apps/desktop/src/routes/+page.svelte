@@ -4,6 +4,8 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
+  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
 
   // One Claude client's state; mirrors ClientState in src-tauri/src/connect.rs.
   type ClientState =
@@ -232,6 +234,7 @@
       const line = e.payload.line.trim();
       if (line && e.payload.code in working) working[e.payload.code] = line;
     });
+    const stopUpdates = startUpdates();
     (async () => {
       try {
         await invoke("setup");
@@ -243,6 +246,7 @@
     })();
     return () => {
       window.removeEventListener("scroll", onScroll);
+      stopUpdates();
       unlisten.then((f) => f());
     };
   });
@@ -255,6 +259,9 @@
       <span>Govbot</span>
     </div>
     <div class="glass">
+      <button class="version" onclick={() => checkForUpdates(false)} disabled={updates.s.state === "checking" || updates.s.state === "downloading"} title="Check for updates">
+        {#if updates.s.state === "checking"}Checking…{:else if updates.s.state === "up_to_date"}Up to date{#if updates.current} · v{updates.current}{/if}{:else}Check for updates{#if updates.current} · v{updates.current}{/if}{/if}
+      </button>
       <label class="theme">
         <span class="sr">Theme</span>
         <select
@@ -271,6 +278,21 @@
   </header>
 
   <main>
+    {#if updates.s.state === "downloading"}
+      <p class="update" role="status">Downloading Govbot {updates.s.version}{#if updates.s.percent !== null} · {updates.s.percent}%{/if}…</p>
+    {:else if updates.s.state === "ready" || updates.s.state === "installing"}
+      <div class="update" role="status">
+        <span><b>Govbot {updates.s.version} is ready.</b> Restart to start using it. Your data and Claude connections stay as they are.</span>
+        <button class="primary" onclick={restartToUpdate} disabled={updates.s.state === "installing"}>
+          {updates.s.state === "installing" ? "Restarting…" : "Restart to update"}
+        </button>
+      </div>
+    {:else if updates.s.state === "failed"}
+      <div class="update warn" role="alert">
+        <span>{updates.s.message}{#if updates.s.version} Govbot {updates.s.version} is available from the download page.{/if}</span>
+        {#if updates.s.version}<button class="ghost" onclick={() => openUrl(DOWNLOAD_PAGE)}>Open download page ↗</button>{/if}
+      </div>
+    {/if}
     {#if setupError}
       <p class="note error" role="alert">Setup didn't finish: {setupError}</p>
     {/if}
@@ -539,6 +561,36 @@
     gap: 10px;
     font-size: 22px;
     font-weight: 700;
+  }
+  .version {
+    font: inherit;
+    font-size: 13px;
+    border: 0;
+    background: none;
+    color: var(--gb-text);
+    padding: 6px 10px;
+    border-radius: var(--gb-radius-pill);
+    cursor: pointer;
+  }
+  .version:hover:not(:disabled) {
+    background: var(--gb-hover);
+  }
+  .update {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin: 0 0 8px;
+    padding: 14px 18px;
+    border-radius: var(--gb-radius-lg);
+    border: 1.5px solid var(--gb-primary);
+    background: color-mix(in srgb, var(--gb-primary) 10%, var(--app-pane));
+    line-height: 1.5;
+  }
+  .update.warn {
+    border-color: var(--gb-amber);
+    background: color-mix(in srgb, var(--gb-amber) 10%, var(--app-pane));
   }
   .glass {
     display: flex;
