@@ -1,13 +1,12 @@
 name: Govbot Desktop
 
-# Builds the Govbot Desktop app (apps/desktop) for Mac (Apple Silicon and Intel), Windows
-# and Linux: the govbot CLI and the Bun-compiled MCP server as bundled programs, then the
+# Builds the Govbot Desktop app (apps/desktop) for Mac (Apple Silicon and Intel) and
+# Linux (Windows is left out of the first release): the govbot CLI and the Bun-compiled MCP server as bundled programs, then the
 # Tauri installers. Every build checks the MCP server answers and runs the app's tests.
 #
 # A `desktop-v*` tag publishes the installers as the repo's latest release under fixed
 # names, so the website links to releases/latest/download/<name>:
-#   Govbot-mac-arm64.dmg  Govbot-mac-x64.dmg  Govbot-windows-x64-setup.exe
-#   Govbot-linux-x64.AppImage  Govbot-linux-x64.deb
+#   Govbot-mac-arm64.dmg  Govbot-mac-x64.dmg  Govbot-linux-x64.AppImage  Govbot-linux-x64.deb
 #
 # Mac signing: when the Apple secrets below are set, Tauri signs and notarizes the app with
 # them. Without them the build is unsigned (people open it with right-click → Open).
@@ -15,7 +14,6 @@ name: Govbot Desktop
 #   APPLE_CERTIFICATE_PASSWORD  its password
 #   APPLE_SIGNING_IDENTITY      e.g. "Developer ID Application: Name (TEAMID)"
 #   APPLE_ID, APPLE_PASSWORD (app-specific), APPLE_TEAM_ID   for notarization
-# Windows builds are unsigned for now (SmartScreen: More info → Run anyway).
 #
 # Updates: the app checks releases/latest/download/latest.json (tauri.conf.json →
 # plugins.updater) and only installs files signed with the updater key, whose public half
@@ -46,15 +44,14 @@ jobs:
         include:
           - { os: macos-latest, target: aarch64-apple-darwin, bundles: "app,dmg", name: mac-arm64 }
           - { os: macos-latest, target: x86_64-apple-darwin, bundles: "app,dmg", name: mac-x64 }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, bundles: nsis, name: windows-x64 }
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, bundles: "appimage,deb", name: linux-x64 }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
     steps:
-      # Only what the app builds from. Some test snapshots elsewhere in the repo (and the
-      # CLI's mocks) have ":" in their file names, which Windows can't check out.
+      # Only what the app builds from. (Some test snapshots elsewhere in the repo, and the
+      # CLI's mocks, have ":" in their file names, which a future Windows build can't check out.)
       - uses: actions/checkout@v4
         with:
           sparse-checkout-cone-mode: false
@@ -94,7 +91,6 @@ jobs:
         working-directory: apps/desktop
         run: |
           mcp=src-tauri/binaries/govbot-mcp-${{ matrix.target }}
-          [ "$RUNNER_OS" = Windows ] && mcp="$mcp.exe"
           printf '%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
             '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
@@ -158,7 +154,6 @@ jobs:
           case "${{ matrix.name }}" in
             mac-*)      cp "$b"/dmg/*.dmg "dist/$n.dmg"
                         [ -f "$b"/macos/Govbot.app.tar.gz ] && put "$b"/macos/Govbot.app.tar.gz "$n.app.tar.gz" ;;
-            windows-*)  put "$(ls "$b"/nsis/*-setup.exe)" "$n-setup.exe" ;;
             linux-*)    put "$(ls "$b"/appimage/*.AppImage)" "$n.AppImage"
                         put "$(ls "$b"/deb/*.deb)" "$n.deb" ;;
           esac
@@ -194,5 +189,5 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --latest \
             --title "Govbot Desktop ${GITHUB_REF_NAME#desktop-}" \
-            --notes "Govbot Desktop for Mac, Windows and Linux. Download page: https://chihacknight.github.io/govbot/dashboard/desktop.html" \
+            --notes "Govbot Desktop for Mac and Linux. Download page: https://chihacknight.github.io/govbot/dashboard/desktop.html" \
             dist/*

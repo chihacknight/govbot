@@ -116,7 +116,7 @@ The app keeps itself up to date with Tauri's updater (`src/updates.svelte.ts`,
    accepts a file signed by the updater key: its public half is in `tauri.conf.json`, so a
    tampered or foreign download is refused ("The signature verification failed").
 3. A banner says "Govbot 0.2.0 is ready" with **Restart to update**. Restarting installs it
-   (Windows runs the installer without questions) and opens the new version, whose first
+   and opens the new version, whose first
    launch copies its own `govbot` CLI and MCP server into `~/.govbot/bin`, so Claude gets
    them too. Data and Claude connections are untouched.
 4. Anything that fails leaves the current version running and is logged to
@@ -124,7 +124,7 @@ The app keeps itself up to date with Tauri's updater (`src/updates.svelte.ts`,
    `update_*_failed`). A failed download or install shows a link to the download page; an
    offline check stays silent.
 
-What each install type updates: Mac `.app`, Windows NSIS install and Linux AppImage update
+What each install type updates: Mac `.app` and Linux AppImage update
 in place. A Linux `.deb` installed system-wide may not be writable by the app; then the
 banner links to the download page.
 
@@ -144,13 +144,14 @@ with the old key whose `tauri.conf.json` carries the new public key.
 ## Release
 
 `.github/workflows/desktop-release.yml` builds every PR that touches the app (and on
-`workflow_dispatch`) for Mac Apple Silicon and Intel (`.dmg`), Windows (`-setup.exe`) and
-Linux (`.AppImage`, `.deb`). A `desktop-v*` tag publishes them as the repo's latest release
+`workflow_dispatch`) for Mac Apple Silicon and Intel (`.dmg`) and Linux (`.AppImage`,
+`.deb`). Windows is left out of the first release: the code handles it (paths, `.exe`
+names, no console windows), but it has never been built or run. A `desktop-v*` tag publishes them as the repo's latest release
 under fixed names (`Govbot-mac-arm64.dmg`, `Govbot-mac-x64.dmg`,
-`Govbot-windows-x64-setup.exe`, `Govbot-linux-x64.AppImage`, `Govbot-linux-x64.deb`), which
+`Govbot-linux-x64.AppImage`, `Govbot-linux-x64.deb`), which
 the website's download page (`docs/src/dashboard/desktop.html`) links through
 `releases/latest/download/<name>`. Mac builds are signed and notarized when the Apple secrets
-listed in the workflow are set; Windows builds are unsigned for now.
+listed in the workflow are set.
 
-Next: Windows signing, auto-update, and the volunteer "Helper" screen (see the plan in the
+Next: a Windows build (add it back to the workflow matrix, NSIS, with signing), and the volunteer "Helper" screen (see the plan in the
 PR description).

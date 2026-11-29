@@ -127,7 +127,7 @@ See [`actions/format/docs/DATA_STRUCTURES.md`](actions/format/docs/DATA_STRUCTUR
 
 ### Govbot Desktop
 
-**Govbot Desktop** is a free app for Mac, Windows and Linux. Pick a state and download its
+**Govbot Desktop** is a free app for Mac and Linux (Windows is coming). Pick a state and download its
 current session, then connect Claude Code or Claude Desktop with one click and ask about
 bills, votes and legislators, answered from data on your own computer with a citation for
 every claim. Nothing else to install. Download page:
