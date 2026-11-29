@@ -68,6 +68,15 @@
           "data_json": "https://raw.githubusercontent.com/govbot-history/ar-legislation-data/HEAD/data.json"
         },
         {
+          "repo": "govbot-data/ar-2026f",
+          "status": "session",
+          "sessions": [
+            "2026F"
+          ],
+          "browse": "https://github.com/govbot-data/ar-2026f",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/ar-2026f/HEAD/data.json"
+        },
+        {
           "repo": "govbot-data/ar-2027",
           "status": "session",
           "sessions": [
@@ -89,6 +98,15 @@
           "sessions": "every session without its own repo below",
           "browse": "https://github.com/govbot-history/az-legislation-data",
           "data_json": "https://raw.githubusercontent.com/govbot-history/az-legislation-data/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/az-57th-1st-regular",
+          "status": "session",
+          "sessions": [
+            "57th-1st-regular"
+          ],
+          "browse": "https://github.com/govbot-data/az-57th-1st-regular",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/az-57th-1st-regular/HEAD/data.json"
         },
         {
           "repo": "govbot-data/az-58th-1st-regular",
@@ -300,6 +318,15 @@
           "data_json": "https://raw.githubusercontent.com/govbot-history/in-legislation-data/HEAD/data.json"
         },
         {
+          "repo": "govbot-data/in-2025",
+          "status": "session",
+          "sessions": [
+            "2025"
+          ],
+          "browse": "https://github.com/govbot-data/in-2025",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/in-2025/HEAD/data.json"
+        },
+        {
           "repo": "govbot-data/in-2027",
           "status": "session",
           "sessions": [
@@ -467,9 +494,18 @@
         {
           "repo": "govbot-history/ms-legislation-data",
           "status": "history",
-          "sessions": "all",
+          "sessions": "every session without its own repo below",
           "browse": "https://github.com/govbot-history/ms-legislation-data",
           "data_json": "https://raw.githubusercontent.com/govbot-history/ms-legislation-data/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/ms-2025",
+          "status": "session",
+          "sessions": [
+            "2025"
+          ],
+          "browse": "https://github.com/govbot-data/ms-2025",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/ms-2025/HEAD/data.json"
         }
       ]
     },
@@ -680,9 +716,18 @@
         {
           "repo": "govbot-history/or-legislation-data",
           "status": "history",
-          "sessions": "all",
+          "sessions": "every session without its own repo below",
           "browse": "https://github.com/govbot-history/or-legislation-data",
           "data_json": "https://raw.githubusercontent.com/govbot-history/or-legislation-data/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/or-2025r1",
+          "status": "session",
+          "sessions": [
+            "2025R1"
+          ],
+          "browse": "https://github.com/govbot-data/or-2025r1",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/or-2025r1/HEAD/data.json"
         }
       ]
     },
@@ -769,6 +814,15 @@
           "data_json": "https://raw.githubusercontent.com/govbot-history/tn-legislation-data/HEAD/data.json"
         },
         {
+          "repo": "govbot-data/tn-114s2",
+          "status": "session",
+          "sessions": [
+            "114S2"
+          ],
+          "browse": "https://github.com/govbot-data/tn-114s2",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/tn-114s2/HEAD/data.json"
+        },
+        {
           "repo": "govbot-data/tn-115",
           "status": "session",
           "sessions": [
@@ -841,6 +895,24 @@
           "sessions": "every session without its own repo below",
           "browse": "https://github.com/govbot-history/va-legislation-data",
           "data_json": "https://raw.githubusercontent.com/govbot-history/va-legislation-data/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/va-2025",
+          "status": "session",
+          "sessions": [
+            "2025"
+          ],
+          "browse": "https://github.com/govbot-data/va-2025",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/va-2025/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/va-2026",
+          "status": "session",
+          "sessions": [
+            "2026"
+          ],
+          "browse": "https://github.com/govbot-data/va-2026",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/va-2026/HEAD/data.json"
         },
         {
           "repo": "govbot-data/va-2027",
