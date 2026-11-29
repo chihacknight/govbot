@@ -61,8 +61,12 @@ def create_safe_filename(
     return filename
 
 
-def download_congress_gov_content(url: str) -> str:
-    """Download content from congress.gov with specialized anti-blocking techniques."""
+def download_congress_gov_content(url: str) -> bytes:
+    """Download content from congress.gov with specialized anti-blocking techniques.
+
+    Returns the body exactly as sent (bytes), so the saved original is the
+    server's own file, not a re-encoded copy.
+    """
     try:
         # Fetch working proxies for aggressive mode
         fetch_working_proxies()
@@ -77,7 +81,7 @@ def download_congress_gov_content(url: str) -> str:
                 text_url, max_retries=5, delay=2.0, use_aggressive_mode=True
             )
             if response:
-                return response.text
+                return response.content
 
             print(f"   ⚠️ /text endpoint failed, trying original URL: {url}")
 
@@ -86,7 +90,7 @@ def download_congress_gov_content(url: str) -> str:
             url, max_retries=5, delay=2.0, use_aggressive_mode=True
         )
         if response:
-            return response.text
+            return response.content
 
         # If that fails, try a different approach with session warming
         print(f"   🔄 Trying session warming approach for {url}")
@@ -116,7 +120,7 @@ def download_congress_gov_content(url: str) -> str:
                 target_url, headers=warmup_headers, timeout=45, verify=False
             )
             if response.status_code == 200:
-                return response.text
+                return response.content
 
             # If /text failed, try original URL
             if target_url != url:
@@ -125,7 +129,7 @@ def download_congress_gov_content(url: str) -> str:
                     url, headers=warmup_headers, timeout=45, verify=False
                 )
                 if response.status_code == 200:
-                    return response.text
+                    return response.content
         except:
             pass
 
@@ -149,14 +153,14 @@ def download_congress_gov_content(url: str) -> str:
             target_url, headers=curl_headers, timeout=45, verify=False
         )
         if response.status_code == 200:
-            return response.text
+            return response.content
 
         # If /text failed, try original URL
         if target_url != url:
             print(f"   🔄 Curl fallback: trying original URL: {url}")
             response = session.get(url, headers=curl_headers, timeout=45, verify=False)
             if response.status_code == 200:
-                return response.text
+                return response.content
 
         return None
 
@@ -315,10 +319,12 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
 
                     if "xml" in media_type.lower():
                         content = download_bill_text(url)
+                        is_binary_content = True
                     elif "html" in media_type.lower():
                         content = download_html_content(
                             url, download_with_retry, download_congress_gov_content
                         )
+                        is_binary_content = True
                     elif "pdf" in media_type.lower():
                         pdf_result = extract_pdf(url, download_with_retry)
                         if pdf_result:
@@ -432,9 +438,9 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                         saw_placeholder_html = True
                         continue
 
-                    # Save original content -- genuine bytes for PDFs (needed to
-                    # hand off the real document later, e.g. to a vision-capable
-                    # model for redline-heavy bills), plain text for XML/HTML.
+                    # Save the original exactly as the server sent it -- bytes
+                    # for PDF, XML and HTML alike. (XML/HTML used to be saved
+                    # from response.text, re-encoded; that mangled DE/WA/WV.)
                     print(f"   💾 Saving {file_extension.upper()} to: {content_file}")
                     try:
                         if is_binary_content:
