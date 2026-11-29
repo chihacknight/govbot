@@ -53,7 +53,20 @@ jobs:
       run:
         shell: bash
     steps:
+      # Only what the app builds from. Some test snapshots elsewhere in the repo (and the
+      # CLI's mocks) have ":" in their file names, which Windows can't check out.
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /catalog.json
+            /apps/desktop/
+            /actions/mcp/
+            /actions/govbot/
+            !/actions/govbot/mocks/
+            /docs/src/dashboard/assets/govbot.css
+            /docs/src/dashboard/flags/
+            /.github/workflows/desktop-release.yml
 
       - uses: dtolnay/rust-toolchain@stable
         with:
