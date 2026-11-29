@@ -289,7 +289,7 @@
     <section id="data">
       <div class="section-head">
         <div>
-          <h2>Data</h2>
+          <h2><span class="step" aria-hidden="true">1</span>Data</h2>
           <p>
             {#if items}
               {downloaded.length} of {items.length} jurisdictions on this computer{#if downloaded.length}{` · ${size(totalSize)}`}{/if}
@@ -355,7 +355,7 @@
     <section id="claude">
       <div class="section-head">
         <div>
-          <h2>Connect Claude</h2>
+          <h2><span class="step" aria-hidden="true">2</span>Connect Claude</h2>
           <p>Connect once, then ask Claude about the data above.</p>
         </div>
       </div>
@@ -411,7 +411,7 @@
     <section id="contribute">
       <div class="section-head">
         <div>
-          <h2>Contribute your computer <span class="pill soon">Coming soon</span></h2>
+          <h2><span class="step" aria-hidden="true">3</span>Contribute your computer <span class="pill soon">Coming soon</span></h2>
           <p>
             Some legislatures block the cloud servers Govbot runs on. Soon you'll be able to let
             Govbot use your home internet connection, while you're not using your computer, to
@@ -470,18 +470,22 @@
     --app-pane-border: var(--gb-border);
     --app-lift: 0 1px 2px rgba(11, 17, 26, 0.06), 0 6px 20px rgba(11, 17, 26, 0.07);
     --app-lift-hover: 0 2px 4px rgba(11, 17, 26, 0.08), 0 12px 32px rgba(11, 17, 26, 0.1);
+    /* Tiles and cards sit inside a section's pane on this slightly sunken surface. */
+    --app-inset: var(--gb-bg);
     --app-glass: color-mix(in srgb, var(--gb-surface) 60%, transparent);
     --app-glass-border: color-mix(in srgb, var(--gb-text) 10%, transparent);
     --app-glass-blur: blur(24px) saturate(1.6);
   }
   :global(:root[data-theme="dark"]) {
     --app-pane: var(--gb-elevated);
+    --app-inset: var(--gb-surface);
     --app-lift: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
     --app-lift-hover: 0 2px 4px rgba(0, 0, 0, 0.45), 0 14px 36px rgba(0, 0, 0, 0.45);
   }
   @media (prefers-color-scheme: dark) {
     :global(:root:not([data-theme])) {
       --app-pane: var(--gb-elevated);
+      --app-inset: var(--gb-surface);
       --app-lift: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
       --app-lift-hover: 0 2px 4px rgba(0, 0, 0, 0.45), 0 14px 36px rgba(0, 0, 0, 0.45);
     }
@@ -566,8 +570,25 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
+  /* Each of the three sections is its own pane, numbered, so they read as steps 1, 2, 3. */
   section {
-    padding: 28px 0;
+    margin: 20px 0;
+    padding: 26px 28px 28px;
+    border: 1px solid var(--app-pane-border);
+    border-radius: 20px;
+    background: var(--app-pane);
+    box-shadow: var(--app-lift);
+  }
+  .step {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: var(--gb-primary);
+    color: var(--gb-on-primary);
+    font: 700 16px var(--gb-font-sans);
   }
   .section-head {
     display: flex;
@@ -625,8 +646,7 @@
   }
   .card {
     border: 1px solid var(--app-pane-border);
-    background: var(--app-pane);
-    box-shadow: var(--app-lift);
+    background: var(--app-inset);
     border-radius: var(--gb-radius-lg);
     padding: 20px;
     display: flex;
@@ -761,13 +781,11 @@
     padding: 12px 14px;
     border: 1px solid var(--app-pane-border);
     border-radius: var(--gb-radius);
-    background: var(--app-pane);
-    box-shadow: var(--app-lift);
-    transition: transform 0.2s;
+    background: var(--app-inset);
+    transition: border-color 0.2s;
   }
   .tile:hover {
-    box-shadow: var(--app-lift-hover);
-    transform: translateY(-1px);
+    border-color: var(--gb-border-strong);
   }
   @media (prefers-reduced-motion: reduce) {
     .tile,
