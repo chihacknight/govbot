@@ -1,5 +1,5 @@
 {
-  "as_of": "2026-11-22",
+  "as_of": "2026-11-29",
   "states": {
     "ak": {
       "count": 0,
@@ -10,8 +10,8 @@
       "days_with_data": 0
     },
     "ar": {
-      "count": 0,
-      "days_with_data": 0
+      "count": 294,
+      "days_with_data": 2
     },
     "az": {
       "count": 0,
@@ -30,7 +30,7 @@
       "days_with_data": 0
     },
     "dc": {
-      "count": 70,
+      "count": 93,
       "days_with_data": 7
     },
     "de": {
@@ -66,8 +66,8 @@
       "days_with_data": 0
     },
     "in": {
-      "count": 0,
-      "days_with_data": 0
+      "count": 1490,
+      "days_with_data": 2
     },
     "ks": {
       "count": 0,
@@ -94,8 +94,8 @@
       "days_with_data": 0
     },
     "mi": {
-      "count": 47,
-      "days_with_data": 5
+      "count": 117,
+      "days_with_data": 6
     },
     "mn": {
       "count": 0,
@@ -106,20 +106,20 @@
       "days_with_data": 0
     },
     "mp": {
-      "count": 19,
-      "days_with_data": 3
+      "count": 27,
+      "days_with_data": 4
     },
     "ms": {
-      "count": 0,
-      "days_with_data": 0
+      "count": 3811,
+      "days_with_data": 1
     },
     "mt": {
-      "count": 0,
-      "days_with_data": 0
+      "count": 2294,
+      "days_with_data": 2
     },
     "nc": {
-      "count": 0,
-      "days_with_data": 0
+      "count": 9,
+      "days_with_data": 1
     },
     "nd": {
       "count": 0,
@@ -134,7 +134,7 @@
       "days_with_data": 0
     },
     "nj": {
-      "count": 286,
+      "count": 465,
       "days_with_data": 7
     },
     "nm": {
@@ -142,28 +142,28 @@
       "days_with_data": 0
     },
     "nv": {
-      "count": 0,
-      "days_with_data": 0
+      "count": 674,
+      "days_with_data": 1
     },
     "ny": {
       "count": 0,
       "days_with_data": 0
     },
     "oh": {
-      "count": 40,
+      "count": 111,
       "days_with_data": 7
     },
     "ok": {
-      "count": 0,
-      "days_with_data": 0
+      "count": 10,
+      "days_with_data": 1
     },
     "or": {
-      "count": 0,
-      "days_with_data": 0
+      "count": 3466,
+      "days_with_data": 1
     },
     "pa": {
-      "count": 397,
-      "days_with_data": 4
+      "count": 421,
+      "days_with_data": 5
     },
     "pr": {
       "count": 0,
@@ -182,15 +182,15 @@
       "days_with_data": 0
     },
     "tn": {
-      "count": 0,
-      "days_with_data": 0
+      "count": 78,
+      "days_with_data": 2
     },
     "tx": {
       "count": 0,
       "days_with_data": 0
     },
     "usa": {
-      "count": 155,
+      "count": 574,
       "days_with_data": 7
     },
     "ut": {
@@ -198,8 +198,8 @@
       "days_with_data": 0
     },
     "va": {
-      "count": 0,
-      "days_with_data": 0
+      "count": 7631,
+      "days_with_data": 2
     },
     "vi": {
       "count": 0,
