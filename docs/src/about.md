@@ -129,9 +129,9 @@ Formatted legislation data for all 56 jurisdictions lives at [github.com/govbot-
 
 Federal and state jurisdictions share one path pattern (`state:usa` for federal). See [DATA_STRUCTURES.md](https://github.com/chihacknight/govbot/blob/main/actions/format/docs/DATA_STRUCTURES.md) for the full schema reference.
 
-## Ask from Claude Desktop
+## Govbot Desktop
 
-Install the [Govbot for Claude](dashboard/claude.html) extension to ask about bills, sponsors and votes from Claude Desktop, answered from data on your own computer, with citations.
+[Govbot Desktop](dashboard/desktop.html) is a free app for Mac, Windows and Linux with nothing else to install. Pick a state and download its current session, then connect Claude Code or Claude Desktop with one click and ask about bills, votes and legislators. Answers come from data on your own computer, with a citation for every claim. Contributing your computer to scrapers is coming soon. Source: [`apps/desktop`](https://github.com/chihacknight/govbot/tree/main/apps/desktop).
 
 ## Read it from an AI assistant (no install)
 

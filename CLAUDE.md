@@ -89,6 +89,8 @@ found when you report back:
 ## Monorepo Structure
 
 ```
+apps/
+  desktop/      # Govbot Desktop: Tauri app that installs the CLI + MCP server and connects them to Claude
 actions/
   extract/      # Data extraction utilities
   fleet-monitor/     # Observability for the scraper and data-repo fleets
@@ -101,6 +103,30 @@ actions/
 schemas/        # Shared JSON schemas for data validation
 scripts/        # Repository-level utility scripts
 ```
+
+## Govbot Desktop (`apps/desktop/`)
+
+A Tauri 2 app (Rust backend in `src-tauri/src/lib.rs`, Svelte/TS UI reusing
+`docs/src/dashboard/assets/govbot.css`) that is the easy way to connect govbot to Claude Code and
+Claude Desktop. It ships two programs as Tauri sidecars, built by `apps/desktop/scripts/build-sidecars.sh`:
+the `govbot` CLI and `govbot-mcp` (`actions/mcp` compiled by `bun build --compile`, so no Node is
+needed). Every launch copies both to `~/.govbot/bin/` and makes `~/govbot-workspace`. Connect runs
+`claude mcp add govbot --scope user …` (the name must come before `-e`, which is variadic) or edits
+Claude Desktop's config (dated backup first; other entries kept; invalid JSON never overwritten).
+The app is one screen with three sections (Data on top, Connect Claude, a coming-soon
+"Contribute your computer"). Data reads `catalog.json` plus `govbot clone --list --json` (added for the app: each
+locale's repos with `part`, cloned, size_bytes) and gives every jurisdiction one Download for its
+latest data, the **current session** (session pair or live repo), with the **archive**
+(govbot-history) behind an "Other versions" link; each is downloaded separately via `govbot clone <code>:current` / `<code>:archive` (`git::split_part` / `part_of`; the
+same suffix works for `delete`). An archive download asks first, with its size from GitHub's repo API. The app opens in the light
+theme; a header menu picks Light theme / Dark theme / Match system. The Connect cards are a state
+machine (`apps/desktop/src-tauri/src/connect.rs`: not_installed, not_connected, connected,
+connected_via_extension, needs_restart, failing, other_setup, error, plus warnings), rendered by an
+exhaustive `view()` and logged to `~/.govbot/logs/desktop.log`; the table is in its README.
+Styling is flat page colour +
+lifted panes + glass for floating UI, all through `--app-*` tokens (themes override tokens). Release: `.github/workflows/desktop-release.yml` (Apple Silicon `.dmg`;
+signs only when the Apple secrets exist). `apps/**` is on deploy-docs' fast path. See
+`apps/desktop/README.md`.
 
 ## Key Conventions
 
@@ -115,6 +141,8 @@ scripts/        # Repository-level utility scripts
 govbot init          # Create govbot.yml config
 govbot clone all     # Download all state legislation datasets
 govbot clone wy il   # Download specific states
+govbot clone il:current   # Only the current session's repo (small, kept up to date)
+govbot clone il:archive   # Only the govbot-history archive of earlier sessions (large)
 govbot logs          # Stream legislative activity as JSON Lines
 govbot logs | govbot tag  # Process and tag data
 govbot load          # Load bill metadata into DuckDB
@@ -338,13 +366,15 @@ tooltip / "pending jurisdictions" note, elections' old Illinois county finder, b
 flag, and the old tab-bar / brandbar / theme-pill CSS on every page) was deleted — don't look for it.
 
 **Civic redesign (in progress).** The dashboard is being revamped into a dark-mode-first
-"civic institution" per a design brief (now in Tamara's private notes). **Brand colour = a lively green ("Spring"),
-not gold** (chosen on the "Govbot Green" Design canvas): `govbot.css` defines `--gb-primary` (dark
-`#3DDC84` / light `#0B7D45`), `--gb-primary-hi` (`#7CEBB0` / `#075C33`), `--gb-on-primary` (text on a
-primary fill: `#04140B` dark / white light) and `--gb-glow-primary`, and **`--gb-gold`, `--gb-gold-hi` and
-`--gb-glow-gold` are now aliases of them** — so wherever this document says "gold" for a brand accent
-(buttons, overlines, pulses, the mini-date band, map bases, stat numerals…) it renders green. Role map:
-brand + Hearings = green; Legislation = blue; **Illinois Elections = amber** (`--gb-amber` /
+"civic institution" per a design brief (now in Tamara's private notes). **Brand colour = the Chicago flag's sky
+blue, with its red stars as the accent** (Nov 2026; before that a green, before that gold): `govbot.css`
+defines `--gb-primary` (dark `#6CC4EE` / light `#0A5F91`), `--gb-primary-hi` (`#B3DDF2`, the flag's
+own blue / `#07476E`), `--gb-on-primary` (text on a primary fill: `#04121C` dark / white light),
+`--gb-red` (`#FF4F5E` / `#CE0F2D`), a cool-white light page (`#F4F8FB`) and `--gb-glow-primary`, and **`--gb-gold`, `--gb-gold-hi` and
+`--gb-glow-gold` are now aliases of them** — so wherever this document says "gold" or "green" for a brand accent
+(buttons, overlines, pulses, the mini-date band, map bases, stat numerals…) it renders Chicago blue (the Liberty hero, Capitol art, favicon and legislation heat-map
+ramp were hue-remapped from green to blue too). Role map:
+brand + Hearings = Chicago blue; Legislation = blue; **Illinois Elections = amber** (`--gb-amber` /
 `--gb-amber-hi`: its menu accent, homepage slide and Chicago-map selection outline); the per-race
 **locator mini-maps keep the classic look — a GOLD outline/base with the GREEN highlighted district** —
 via their own `--rm-gold` (the pre-rebrand gold, `#D6A84F` dark / `#A9791F` light, set on `.race-map`),
@@ -904,21 +934,14 @@ a state picker once there's a second state. Data/RSS files keep their names (`el
 three backend pipelines), and
 `docs/src/dashboard/search.html` (**Search** — the site-wide search page).
 
-**Govbot for Claude (`dashboard/claude.html`).** The download page for the Claude Desktop extension
-(`actions/mcp`): a static dashboard page (no data files) with one big download button pointing at the stable
-nightly bundle `https://github.com/chihacknight/govbot/releases/download/nightly/govbot.mcpb` (never
-`releases/latest`, which is the unrelated `synthetic-test` release), a "Built <date> · <size>" line read
-fail-soft from GitHub's release API (the release download itself sends no CORS headers),
-four install steps, copyable "Things to ask" prompts and an updates/help FAQ. Its screenshots in
-`dashboard/assets/claude/` are **real Claude Desktop captures** (from the MCP improvement loop's
-`desktop-capture.sh`, cropped to Claude's window, no chat history), committed so a fresh clone renders; retake
-them when Desktop's UI changes. The homepage links it from the `#claude` band (with the Claude mark, `assets/claude/claude-mark.svg` —
-the Simple Icons CC0 path in Claude's #D97757 — right after "By the numbers", above the "Built together" band),
-the Projects menu and the footer (the same mark beside "Govbot for Claude", `.gb-claude-mark`); the 2026 timeline point lists it as shipped. **The bundle is standalone:**
-`release-nightly.yml` packs a universal Mac `govbot` binary into it (`server/bin/govbot`,
-`scripts/build-bundle.sh <out> <binary>`), and `resolveBinary` (`actions/mcp/src/govbot.ts`) picks it before a
-home install, after `GOVBOT_BIN`, so nobody needs the separate CLI install. Mac only (`platforms: ["darwin"]`)
-until Windows has a build (#19).
+**Govbot Desktop (`dashboard/desktop.html`).** The download page for the `apps/desktop` app (Data / Connect
+Claude / Contribute your computer): one big button that picks the visitor's OS in a few lines of JS (default Mac
+Apple Silicon), plain links to the other builds, all pointing at `https://github.com/chihacknight/govbot/releases/latest/download/<asset>`
+(`Govbot-mac-arm64.dmg`, `Govbot-mac-x64.dmg`, `Govbot-windows-x64-setup.exe`, `Govbot-linux-x64.AppImage`/`.deb`,
+published by the `desktop-v*` release), with first-open tips per OS. It reuses the real Claude screenshots in
+`dashboard/assets/claude/` (retake when Claude's UI changes) and the mascot `assets/desktop/govbot-app.png`. `dashboard/claude.html`
+is only a redirect (hash kept) to it, so old links work. The homepage links it from the `#desktop` band (above
+"Built together"), the Projects menu and the footer. The retired `.mcpb` extension (`actions/mcp` bundle) is no longer promoted on the site.
 
 **Global search is cross-site.** The shared header/drawer `.gb-search` boxes (wired in
 `govbot-shell.js`) route to `search.html#q=<query>` (not `legislation.html` any more). `search.html`
