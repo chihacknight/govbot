@@ -155,9 +155,18 @@
         {
           "repo": "govbot-history/ct-legislation-data",
           "status": "history",
-          "sessions": "all",
+          "sessions": "every session without its own repo below",
           "browse": "https://github.com/govbot-history/ct-legislation-data",
           "data_json": "https://raw.githubusercontent.com/govbot-history/ct-legislation-data/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/ct-2025",
+          "status": "session",
+          "sessions": [
+            "2025"
+          ],
+          "browse": "https://github.com/govbot-data/ct-2025",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/ct-2025/HEAD/data.json"
         }
       ]
     },
