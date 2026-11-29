@@ -61,6 +61,9 @@ states:
     scraper_labels:
     - working
     sessions:
+    - id: 2026F
+      schedule: manual
+      # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
     - id: '2027'
     old_repos:
       status: history
@@ -73,6 +76,9 @@ states:
     labels:
     - working
     sessions:
+    - id: 57th-1st-regular
+      schedule: manual
+      # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
     - id: 58th-1st-regular
       schedule: manual
     old_repos:
@@ -236,6 +242,9 @@ states:
     labels:
     - working
     sessions:
+    - id: '2025'
+      schedule: manual
+      # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
     - id: '2027'
     old_repos:
       status: history
@@ -370,7 +379,10 @@ states:
     scrape_cron: 0 5 * * *
     labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2025'
+      schedule: manual
+      # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
     old_repos:
       status: history
       scraper: govbot-history/ms-legislation-scraper
@@ -528,7 +540,10 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: 2025R1
+      schedule: manual
+      # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
     old_repos:
       status: history
       scraper: govbot-history/or-legislation-scraper
@@ -604,6 +619,9 @@ states:
     scraper_labels:
     - working
     sessions:
+    - id: 114S2
+      schedule: manual
+      # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
     - id: '115'
     old_repos:
       status: history
@@ -659,6 +677,12 @@ states:
     labels:
     - working
     sessions:
+    - id: '2025'
+      schedule: manual
+      # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
+    - id: '2026'
+      schedule: manual
+      # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
     - id: '2027'
     old_repos:
       status: history
