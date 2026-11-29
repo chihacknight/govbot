@@ -245,6 +245,10 @@ input::placeholder, textarea::placeholder { color: var(--gb-placeholder) !import
   .gb-nav { gap: 20px; }
 }
 .gb-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* "Skip to content" (govbot-shell.js): hidden until it has keyboard focus, then above everything at the top left. */
+.gb-skip { position: absolute; left: 8px; top: -80px; z-index: 1000; padding: 10px 16px; border-radius: 10px; background: var(--gb-text); color: var(--gb-bg); font-weight: 800; text-decoration: none; }
+.gb-skip:focus { top: 8px; outline: 3px solid var(--gb-link); outline-offset: 2px; }
+.gb-skip-target:focus { outline: none; }
 
 /* mobile nav drawer */
 .gb-drawer { display: none; }
