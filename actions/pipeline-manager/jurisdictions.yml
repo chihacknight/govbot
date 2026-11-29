@@ -112,7 +112,11 @@ states:
     scrapers: bills votes
     labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2025'
+      schedule: manual
+      # Finished; no data repo holds it. Seeded by hand from the raw-history restore (no votes:
+      # the votes scraper never ran), then one manual `bills votes` scrape adds OpenStates' votes.
     old_repos:
       status: history
       scraper: govbot-history/ct-legislation-scraper
