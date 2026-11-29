@@ -939,7 +939,7 @@ Claude / Contribute your computer): one big button that picks the visitor's OS i
 Apple Silicon), plain links to the other builds, all pointing at `https://github.com/chihacknight/govbot/releases/latest/download/<asset>`
 (`Govbot-mac-arm64.dmg`, `Govbot-mac-x64.dmg`, `Govbot-windows-x64-setup.exe`, `Govbot-linux-x64.AppImage`/`.deb`,
 published by the `desktop-v*` release), with first-open tips per OS. It reuses the real Claude screenshots in
-`dashboard/assets/claude/` (retake when Claude's UI changes) and the mascot `assets/desktop/govbot-app.png`. `dashboard/claude.html`
+`dashboard/assets/claude/` (retake when Claude's UI changes). `dashboard/claude.html`
 is only a redirect (hash kept) to it, so old links work. The homepage links it from the `#desktop` band (above
 "Built together"), the Projects menu and the footer. The retired `.mcpb` extension (`actions/mcp` bundle) is no longer promoted on the site.
 

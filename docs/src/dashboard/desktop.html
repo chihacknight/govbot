@@ -15,9 +15,6 @@
   .wrap { max-width: var(--gb-page-max); margin: 0 auto; padding: 28px var(--gb-gutter) 64px; }
   .cl-hero { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 36px; align-items: center; padding: 26px 0 34px; }
   .cl-app { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
-  .cl-tile { width: 84px; height: 84px; border-radius: 22px; flex: 0 0 auto; display: grid; place-items: center;
-    background: var(--gb-surface); border: 1px solid var(--gb-border-strong); box-shadow: 0 10px 30px var(--gb-glow-primary); }
-  .cl-tile img { width: 68px; height: 68px; object-fit: contain; }
   .cl-app-name { font-family: var(--gb-font-display); font-size: 40px; line-height: 1.05; margin: 0; font-weight: 600; }
   .cl-app-by { font-size: 14px; margin-top: 4px; }
   .cl-tag { font-size: 19px; line-height: 1.5; margin: 0 0 22px; max-width: 34em; }
@@ -70,7 +67,7 @@
   @media (max-width: 820px) {
     .cl-hero { grid-template-columns: 1fr; gap: 24px; padding-top: 8px; }
     .cl-app-name { font-size: 32px; }
-    .cl-tile { width: 68px; height: 68px; } .cl-tile img { width: 54px; height: 54px; }
+   
     .cl-dl { width: 100%; justify-content: center; }
     .cl-step { grid-template-columns: 1fr; }
     .cl-step::before { margin-bottom: 8px; }
@@ -244,7 +241,6 @@
   <section class="cl-hero" aria-labelledby="cl-title">
     <div>
       <div class="cl-app">
-        <div class="cl-tile"><img src="assets/desktop/govbot-app.png" alt="" width="68" height="68"></div>
         <div>
           <h1 class="cl-app-name" id="cl-title">Govbot Desktop</h1>
           <div class="cl-app-by">For Mac, Windows and Linux · by Chi Hack Night</div>
