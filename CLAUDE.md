@@ -125,8 +125,10 @@ connected_via_extension, needs_restart, failing, other_setup, error, plus warnin
 exhaustive `view()` and logged to `~/.govbot/logs/desktop.log`; the table is in its README.
 Styling is flat page colour +
 lifted panes + glass for floating UI, all through `--app-*` tokens (themes override tokens). Release: `.github/workflows/desktop-release.yml` (Apple Silicon `.dmg`;
-signs only when the Apple secrets exist). `apps/**` is on deploy-docs' fast path. See
-`apps/desktop/README.md`.
+signs only when the Apple secrets exist). `apps/**` is on deploy-docs' fast path. **Self-update:** Tauri's updater checks `latest.json` on the
+latest GitHub release at launch and every 6 h, downloads signed updates in the background and offers
+"Restart to update" (`src/updates.svelte.ts`; release steps and signing-key rules in the README's Updates
+section). See `apps/desktop/README.md`.
 
 ## Key Conventions
 
