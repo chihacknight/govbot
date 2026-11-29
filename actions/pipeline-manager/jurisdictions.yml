@@ -680,11 +680,9 @@ states:
     - id: '2025'
       schedule: manual
       # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
-      scrapers: bills
     - id: '2026'
       schedule: manual
       # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
-      scrapers: bills
     - id: '2027'
     old_repos:
       status: history
