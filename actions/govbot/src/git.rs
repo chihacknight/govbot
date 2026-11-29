@@ -17,10 +17,10 @@ use std::path::{Path, PathBuf};
 //
 // To use a custom URL template, set the environment variable:
 //   export GOVBOT_REPO_URL_TEMPLATE="https://gitlab.com/myorg/{locale}-data.git"
-// govbot-data is the maintained data org. The former org (chn-openstates-files,
-// since renamed to govbot-archive) has been archived and its format workflows
-// disabled, so it no longer receives fresh scraped data -- clone must not point
-// there. Override with GOVBOT_REPO_URL_TEMPLATE for a custom host/org.
+// govbot-data is the maintained data org. The former org's repos
+// (chn-openstates-files, renamed to govbot-archive, now in govbot-history) are
+// archived with their format workflows disabled, so they no longer receive fresh
+// scraped data -- clone must not point there. Override with GOVBOT_REPO_URL_TEMPLATE for a custom host/org.
 const DEFAULT_REPO_URL_TEMPLATE: &str =
     "https://github.com/govbot-data/{locale}-legislation.git";
 
