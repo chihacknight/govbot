@@ -3,7 +3,7 @@ use ort::session::Session;
 use ort::value::Value;
 use std::collections::HashMap;
 use std::path::Path;
-use tokenizers::Tokenizer;
+use tokenizers::{Tokenizer, TruncationParams};
 
 use ndarray::Array1;
 use regex::Regex;
@@ -130,7 +130,16 @@ pub fn load_tags_config<P: AsRef<Path>>(path: P) -> anyhow::Result<Vec<TagDefini
     Ok(tags)
 }
 
-/// Lightweight embedding service powered by ONNX Runtime
+/// Token limit all-MiniLM-L6-v2 was trained with; longer inputs are truncated.
+pub const MAX_TOKENS: usize = 256;
+/// Default number of texts run through the model per call.
+pub const DEFAULT_BATCH_SIZE: usize = 32;
+
+/// Lightweight embedding service powered by ONNX Runtime.
+///
+/// Vectors are truncated to [`MAX_TOKENS`] tokens, mean-pooled over the attention
+/// mask (padding excluded) and L2-normalised, so a dot product equals cosine
+/// similarity and a batch gives the same vectors as one-at-a-time calls.
 pub struct EmbeddingService {
     session: Session,
     tokenizer: Tokenizer,
@@ -138,59 +147,107 @@ pub struct EmbeddingService {
 
 impl EmbeddingService {
     pub fn new<P: AsRef<Path>>(model_path: P, tokenizer_path: P) -> anyhow::Result<Self> {
-        let tokenizer = Tokenizer::from_file(tokenizer_path.as_ref())
+        let mut tokenizer = Tokenizer::from_file(tokenizer_path.as_ref())
             .map_err(|e| anyhow::anyhow!("Failed to load tokenizer: {}", e))?;
+        // We pad by hand per batch, so turn off any padding baked into tokenizer.json.
+        tokenizer.with_padding(None);
+        tokenizer
+            .with_truncation(Some(TruncationParams {
+                max_length: MAX_TOKENS,
+                ..Default::default()
+            }))
+            .map_err(|e| anyhow::anyhow!("Failed to set truncation: {}", e))?;
 
         let session = Session::builder()?.commit_from_file(model_path)?;
 
         Ok(Self { session, tokenizer })
     }
 
-    /// Embed text using the configured model with mean pooling over last hidden state
+    /// Embed one text (a batch of one); see [`EmbeddingService::embed_batch`].
     pub fn embed(&mut self, text: &str) -> anyhow::Result<Array1<f32>> {
-        // Tokenize
-        let encoding = self
-            .tokenizer
-            .encode(text, true)
-            .map_err(|e| anyhow::anyhow!("Tokenizer encode failed: {}", e))?;
+        let mut out = self.embed_batch(&[text])?;
+        Ok(Array1::from(out.remove(0)))
+    }
 
-        let ids = encoding.get_ids();
-        let mask = encoding.get_attention_mask();
-        let type_ids = encoding.get_type_ids();
-
-        let input_ids: Vec<i64> = ids.iter().map(|&x| x as i64).collect();
-        let attention_mask_vec: Vec<i64> = mask.iter().map(|&x| x as i64).collect();
-        let token_type_vec: Vec<i64> = type_ids.iter().map(|&x| x as i64).collect();
-
-        let outputs = self.session.run(inputs![
-            "input_ids" => Value::from_array((vec![1_i64, ids.len() as i64], input_ids))?,
-            "attention_mask" => Value::from_array((vec![1_i64, mask.len() as i64], attention_mask_vec))?,
-            "token_type_ids" => Value::from_array((vec![1_i64, type_ids.len() as i64], token_type_vec))?,
-        ])?;
-
-        // Use last_hidden_state and mean-pool
-        let hidden = outputs["last_hidden_state"].try_extract_array::<f32>()?;
-
-        // hidden shape: [batch, seq_len, hidden_dim]
-        let shape = hidden.shape();
-        if shape.len() != 3 {
-            return Err(anyhow::anyhow!("Unexpected embedding shape {:?}", shape));
+    /// Embed many texts, [`DEFAULT_BATCH_SIZE`] per model call, padding within a batch.
+    /// Returns one L2-normalised vector per input, in input order.
+    pub fn embed_batch(&mut self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
+        let mut out = Vec::with_capacity(texts.len());
+        for chunk in texts.chunks(DEFAULT_BATCH_SIZE) {
+            self.embed_chunk(chunk, &mut out)?;
         }
-        let seq_len = shape[1];
-        let hidden_dim = shape[2];
+        Ok(out)
+    }
 
-        let mut pooled = vec![0f32; hidden_dim];
-        for i in 0..seq_len {
-            for h in 0..hidden_dim {
-                pooled[h] += hidden[[0, i, h]];
+    fn embed_chunk(&mut self, texts: &[&str], out: &mut Vec<Vec<f32>>) -> anyhow::Result<()> {
+        let encodings = self
+            .tokenizer
+            .encode_batch(texts.to_vec(), true)
+            .map_err(|e| anyhow::anyhow!("Tokenizer encode failed: {}", e))?;
+        let batch = encodings.len();
+        let max_len = encodings
+            .iter()
+            .map(|e| e.get_ids().len())
+            .max()
+            .unwrap_or(0);
+        if batch == 0 || max_len == 0 {
+            return Ok(());
+        }
+
+        // Right-pad with zeros (id 0 = [PAD], mask 0, type 0).
+        let mut input_ids = vec![0_i64; batch * max_len];
+        let mut attention = vec![0_i64; batch * max_len];
+        let mut token_types = vec![0_i64; batch * max_len];
+        for (r, enc) in encodings.iter().enumerate() {
+            let base = r * max_len;
+            for (c, ((&id, &m), &t)) in enc
+                .get_ids()
+                .iter()
+                .zip(enc.get_attention_mask())
+                .zip(enc.get_type_ids())
+                .enumerate()
+            {
+                input_ids[base + c] = id as i64;
+                attention[base + c] = m as i64;
+                token_types[base + c] = t as i64;
             }
         }
-        for h in 0..hidden_dim {
-            pooled[h] /= seq_len as f32;
-        }
-        let pooled = Array1::from(pooled);
+        let shape = vec![batch as i64, max_len as i64];
+        let mask_for_pool = attention.clone();
 
-        Ok(pooled)
+        let outputs = self.session.run(inputs![
+            "input_ids" => Value::from_array((shape.clone(), input_ids))?,
+            "attention_mask" => Value::from_array((shape.clone(), attention))?,
+            "token_type_ids" => Value::from_array((shape, token_types))?,
+        ])?;
+
+        // last_hidden_state: [batch, seq_len, hidden_dim]
+        let hidden = outputs["last_hidden_state"].try_extract_array::<f32>()?;
+        let hs = hidden.shape();
+        if hs.len() != 3 || hs[0] != batch || hs[1] != max_len {
+            return Err(anyhow::anyhow!("Unexpected embedding shape {:?}", hs));
+        }
+        let hidden_dim = hs[2];
+
+        for r in 0..batch {
+            let mut pooled = vec![0f32; hidden_dim];
+            for i in 0..max_len {
+                if mask_for_pool[r * max_len + i] == 0 {
+                    continue;
+                }
+                for (h, p) in pooled.iter_mut().enumerate() {
+                    *p += hidden[[r, i, h]];
+                }
+            }
+            let norm = pooled.iter().map(|v| v * v).sum::<f32>().sqrt();
+            // Masked sum then L2-normalise (the mean's divisor cancels in the norm).
+            let scale = if norm > 1e-12 { 1.0 / norm } else { 0.0 };
+            for p in pooled.iter_mut() {
+                *p *= scale;
+            }
+            out.push(pooled);
+        }
+        Ok(())
     }
 
     pub fn cosine_similarity(&self, a: &Array1<f32>, b: &Array1<f32>) -> f32 {
@@ -503,4 +560,84 @@ pub fn match_tags_keywords(
     });
 
     results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// Load the model from `$GOVBOT_DIR` (or `./govbot_data`), the same place
+    /// `govbot tag` looks. Returns None (test skips) when the files are absent.
+    fn service() -> Option<EmbeddingService> {
+        let dir = std::env::var("GOVBOT_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("govbot_data"));
+        let (m, t) = (dir.join("model.onnx"), dir.join("tokenizer.json"));
+        if !m.exists() || !t.exists() {
+            eprintln!("skipping: no model files in {}", dir.display());
+            return None;
+        }
+        Some(EmbeddingService::new(m, t).expect("load model"))
+    }
+
+    const A: &str = "A bill to fund public school construction.";
+    const B: &str = "An act relating to the regulation of firearms sales in the state, including background checks and waiting periods for all purchases.";
+
+    #[test]
+    fn output_is_unit_norm() {
+        let Some(mut svc) = service() else { return };
+        for v in svc.embed_batch(&[A, B]).unwrap() {
+            let n = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+            assert!((n - 1.0).abs() < 1e-4, "norm {n}");
+        }
+    }
+
+    #[test]
+    fn batch_equals_single() {
+        let Some(mut svc) = service() else { return };
+        let batch = svc.embed_batch(&[A, B]).unwrap();
+        for (i, t) in [A, B].iter().enumerate() {
+            let single = svc.embed(t).unwrap();
+            for (x, y) in batch[i].iter().zip(single.iter()) {
+                assert!((x - y).abs() < 1e-5, "{x} vs {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn long_input_is_truncated() {
+        let Some(mut svc) = service() else { return };
+        let long = "education funding ".repeat(2000);
+        let cut = "education funding ".repeat(200);
+        let v = svc.embed(&long).unwrap();
+        assert_eq!(v.len(), 384);
+        // Past 256 tokens nothing more is read, so a much longer text of the same
+        // repeated phrase embeds the same as one already over the limit.
+        let w = svc.embed(&cut).unwrap();
+        assert!(svc.cosine_similarity(&v, &w) > 0.9999);
+        // Batches larger than the batch size also work and keep order.
+        let many: Vec<&str> = (0..DEFAULT_BATCH_SIZE + 3)
+            .map(|i| if i % 2 == 0 { A } else { B })
+            .collect();
+        let out = svc.embed_batch(&many).unwrap();
+        assert_eq!(out.len(), many.len());
+    }
+
+    /// Throughput print: `cargo test bench_throughput -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_throughput() {
+        let Some(mut svc) = service() else { return };
+        let texts: Vec<&str> = (0..128).map(|i| if i % 2 == 0 { A } else { B }).collect();
+        let t = std::time::Instant::now();
+        for x in &texts {
+            svc.embed(x).unwrap();
+        }
+        let single = texts.len() as f64 / t.elapsed().as_secs_f64();
+        let t = std::time::Instant::now();
+        svc.embed_batch(&texts).unwrap();
+        let batch = texts.len() as f64 / t.elapsed().as_secs_f64();
+        println!("single: {single:.0} texts/s, batch(32): {batch:.0} texts/s");
+    }
 }
