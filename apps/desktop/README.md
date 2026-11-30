@@ -132,13 +132,14 @@ What each install type updates: Mac `.app` and Linux AppImage update
 in place. A Linux `.deb` installed system-wide may not be writable by the app; then the
 banner links to the download page.
 
-**Releasing a version:** bump `version` in `src-tauri/tauri.conf.json` (and `package.json`) in
-a PR and merge it. That's all: on main the workflow sees there's no `desktop-v<version>` release
-yet, builds every platform, signs the update files (`*.app.tar.gz`, `.AppImage`, `.deb`, each
-with a `.sig`), writes `latest.json` (`scripts/latest-json.py`), tags the merge commit
-`desktop-v<version>` and publishes it all as the repo's latest release. A merge that keeps the
-version only builds (republishing the same version would never reach installed apps). Installed
-apps see a new release within 6 hours, or at their next launch.
+**Releasing a version:** nothing to do. Every merge to main that changes the app (anything
+under `apps/desktop/` except Markdown and `screenshots/`) builds every platform, signs the
+update files (`*.app.tar.gz`, `.AppImage`, `.deb`, each with a `.sig`), writes `latest.json`
+(`scripts/latest-json.py`), tags the merge commit `desktop-v<version>` and publishes it all as
+the repo's latest release, with the merged PRs as release notes. The version is MAJOR.MINOR from
+`src-tauri/tauri.conf.json` plus the next patch number after the newest release (0.1.1, 0.1.2 …),
+stamped into the build; raise MAJOR.MINOR there for a bigger release. Installed apps see a new
+release within 6 hours, or at their next launch.
 
 **The signing key:** the private half is the `TAURI_SIGNING_PRIVATE_KEY` repo secret (with
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, empty), and a copy should live in the team's password
@@ -149,10 +150,10 @@ with the old key whose `tauri.conf.json` carries the new public key.
 ## Release
 
 `.github/workflows/desktop-release.yml` builds every PR that touches the app (and on
-`workflow_dispatch`) for Mac Apple Silicon and Intel (`.dmg`) and Linux (`.AppImage`,
+`workflow_dispatch`) for Apple Silicon Macs (`.dmg`) and Linux (`.AppImage`,
 `.deb`). Windows is left out of the first release: the code handles it (paths, `.exe`
-names, no console windows), but it has never been built or run. A merge to main that changes the version publishes them as the repo's latest release
-under fixed names (`Govbot-mac-arm64.dmg`, `Govbot-mac-x64.dmg`,
+names, no console windows), but it has never been built or run. Every merge to main that changes the app publishes them as the repo's latest release
+under fixed names (`Govbot-mac-arm64.dmg`,
 `Govbot-linux-x64.AppImage`, `Govbot-linux-x64.deb`), which
 the website's download page (`docs/src/dashboard/desktop.html`) links through
 `releases/latest/download/<name>`. Mac builds are signed and notarized when the Apple secrets

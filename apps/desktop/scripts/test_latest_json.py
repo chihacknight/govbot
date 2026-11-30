@@ -10,14 +10,14 @@ spec.loader.exec_module(mod)
 
 with tempfile.TemporaryDirectory() as d:
     dist = Path(d)
-    for name in ["Govbot-mac-arm64.app.tar.gz", "Govbot-linux-x64.AppImage", "Govbot-linux-x64.deb"]:
+    for name in ["Govbot-mac-arm64.app.tar.gz", "Govbot-linux-x64.AppImage"]:
         (dist / name).write_text("x")
         (dist / f"{name}.sig").write_text("SIG-" + name + "\n")
-    (dist / "Govbot-mac-x64.app.tar.gz").write_text("x")  # no .sig: left out
+    (dist / "Govbot-linux-x64.deb").write_text("x")  # no .sig: left out
     (dist / "Govbot-mac-arm64.dmg").write_text("x")  # installers aren't update files
     out = mod.latest_json("0.2.0", dist, datetime(2026, 12, 1, tzinfo=timezone.utc))
     assert out["version"] == "0.2.0" and out["pub_date"] == "2026-12-01T00:00:00Z"
-    assert set(out["platforms"]) == {"darwin-aarch64", "linux-x86_64", "linux-x86_64-deb"}, out["platforms"]
+    assert set(out["platforms"]) == {"darwin-aarch64", "linux-x86_64"}, out["platforms"]
     assert out["platforms"]["darwin-aarch64"] == {
         "signature": "SIG-Govbot-mac-arm64.app.tar.gz",
         "url": "https://github.com/chihacknight/govbot/releases/download/desktop-v0.2.0/Govbot-mac-arm64.app.tar.gz",

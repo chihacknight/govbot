@@ -124,7 +124,10 @@ machine (`apps/desktop/src-tauri/src/connect.rs`: not_installed, not_connected, 
 connected_via_extension, needs_restart, failing, other_setup, error, plus warnings), rendered by an
 exhaustive `view()` and logged to `~/.govbot/logs/desktop.log`; the table is in its README.
 Styling is flat page colour +
-lifted panes + glass for floating UI, all through `--app-*` tokens (themes override tokens). Release: `.github/workflows/desktop-release.yml` (Apple Silicon `.dmg`;
+lifted panes + glass for floating UI, all through `--app-*` tokens (themes override tokens). **Mac window:** no title bar
+(`titleBarStyle: "Overlay"`, `hiddenTitle`, `trafficLightPosition` 20,37 in `tauri.conf.json`): the close/minimise/zoom buttons sit
+on the header, which is the drag region (`data-tauri-drag-region`, needs `core:window:allow-start-dragging`) and leaves
+them 100px (`.top.mac`, dropped in full screen); Linux keeps its normal title bar. Screenshots draw the buttons at that spot. Release: `.github/workflows/desktop-release.yml` (Apple Silicon `.dmg`;
 signs only when the Apple secrets exist). `apps/**` is on deploy-docs' fast path. **Self-update:** Tauri's updater checks `latest.json` on the
 latest GitHub release at launch and every 6 h, downloads signed updates in the background and offers
 "Restart to update" (`src/updates.svelte.ts`; release steps and signing-key rules in the README's Updates
@@ -939,8 +942,8 @@ three backend pipelines), and
 **Govbot Desktop (`dashboard/desktop.html`).** The download page for the `apps/desktop` app (Data / Connect
 Claude / Contribute your computer): one big button that picks the visitor's OS in a few lines of JS (default Mac
 Apple Silicon), plain links to the other builds, all pointing at `https://github.com/chihacknight/govbot/releases/latest/download/<asset>`
-(`Govbot-mac-arm64.dmg`, `Govbot-mac-x64.dmg`, `Govbot-linux-x64.AppImage`/`.deb`; no Windows build yet, so Windows visitors get the Mac button and a note,
-published by the automatic `desktop-v<version>` release that a merge bumping the app's version creates), with first-open tips per OS. It reuses the real Claude screenshots in
+(`Govbot-mac-arm64.dmg`, `Govbot-linux-x64.AppImage`/`.deb`; Apple Silicon Macs only, since CI can't test an Intel build; no Windows build yet, so Windows visitors get the Mac button and a note,
+published by the automatic `desktop-v<version>` release every merge that changes the app creates, the patch number counting up from `tauri.conf.json`'s MAJOR.MINOR), with first-open tips per OS. It reuses the real Claude screenshots in
 `dashboard/assets/claude/` (retake when Claude's UI changes). `dashboard/claude.html`
 is only a redirect (hash kept) to it, so old links work. The homepage links it from the `#desktop` band (above
 "Built together"), the Projects menu and the footer. The retired `.mcpb` extension (`actions/mcp` bundle) is no longer promoted on the site. Its hero shows the app in a Mac window (`assets/desktop/app-mac-light.webp` / `-dark.webp`, swapped by the site theme like the rest of the page); the cited Claude answer sits under "Connect Claude".
@@ -1093,7 +1096,13 @@ name fields keep their positions so resolution is unchanged, party/area degrade 
 unknown). **Congress is included** (Open States `data/us` → the `usa` key, data.json's federal code)
 with federal seat labels from `_federal_area` — "U.S. House · NY-7", "U.S. House · ND at-large" (from
 "ND-AL"), "U.S. Senate · Indiana" — so federal sponsors show party + seat too. Offline-tested in
-`scripts/test_build_people_roster.py`. The frontend matcher (`matchLegislator`)
+`scripts/test_build_people_roster.py`. The same script's `--by-district docs/src/roster` also writes a
+**per-seat roster** — `roster/<state>.json` and `us.json`, current roles only, `{schema, state, generated_at,
+people:[{ocd_person, name, given, family, other_names, party, chamber, district, start, bioguide?}]}`
+(Congress adds `state`, and `district` is the House number / "at-large" / null for a senator) — a
+`.gitignore`d build artifact published at `…/govbot/roster/<state>.json`, restored on the fast path by the
+built-data cache, and downloaded by `govbot roster --state <code>` (ETag-cached, `actions/govbot/src/roster.rs`).
+The frontend matcher (`matchLegislator`)
 resolves a sponsor to that roster entry robustly: it strips a trailing generational **suffix**
 ("Marcus C. Evans, Jr.", "Joseph P. Addabbo Jr.", "Emil Jones, III") so the surname isn't read as the
 suffix, and falls back to a **two-word surname** key ("Ochoa Bogh", "Avila Farias") when the last word
@@ -1487,6 +1496,8 @@ just review          # Review snapshot changes (insta)
 just govbot logs     # Run CLI in dev mode (uses mocks/govbot_data)
 just mocks wy il     # Update mock data for testing
 ```
+
+`govbot index bills|people|all [--commit-manifest]` (`src/index/`) prints which bills were added/changed/removed since each index was built, from a per-repo `<govbot_data>/index/<repo>/<kind>/manifest.json` of sha256 input hashes; the index builders themselves land in follow-up PRs.
 
 ## When in Doubt
 

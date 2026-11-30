@@ -1,0 +1,39 @@
+---
+source: tests/index_snaps.rs
+expression: first
+---
+{
+  "repos": [
+    {
+      "added": [
+        "gu/38th/B1-38",
+        "gu/38th/B10-38",
+        "gu/38th/B100-38",
+        "gu/38th/B11-38",
+        "gu/38th/B12-38"
+      ],
+      "changed": [],
+      "kind": "bills",
+      "removed": [],
+      "repo": "gu-legislation"
+    },
+    {
+      "added": [
+        "wy/2025/HB0001",
+        "wy/2025/HB0002",
+        "wy/2025/HB0003",
+        "wy/2025/HB0004",
+        "wy/2025/HB0005",
+        "wy/2026/HB0002",
+        "wy/2026/HB0003",
+        "wy/2026/HB0004",
+        "wy/2026/HB0005",
+        "wy/2026/HB0006"
+      ],
+      "changed": [],
+      "kind": "bills",
+      "removed": [],
+      "repo": "wy-legislation"
+    }
+  ]
+}

@@ -3,21 +3,20 @@
   import mascot from "../../assets/govbot-clear.png";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount } from "svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
 
-  // Prompts to paste into Claude once it's connected. The first starts from the person:
-  // where they live and what they care about. (A later PR turns its answer into a
-  // personal feed of local, state and federal activity on those issues.)
+  // Prompts to paste into Claude once it's connected. "Start here" and "Audit my
+  // politicians" are two names for one experience: Claude asks where you live and what
+  // you care about, then builds your dashboard (a feed of activity on those issues and an
+  // activity scorecard for everyone who represents you). The scorecard measures how active
+  // someone is, not whether they're right.
   const PROMPTS = [
     {
-      label: "Start here",
-      text: "Use Govbot: ask me where I live and which issues I care about, then show me what my city, state and Congress are doing on them, newest first, with a link to each source.",
-    },
-    {
-      label: "Audit my politicians",
-      text: "Use Govbot: audit my politicians. Ask where I live and which issues I care about, and use those issues as the rubric. Find everyone who represents me (city, state and Congress) and score each one against it: what they sponsored and how they voted on those issues, with a link to each source.",
+      label: "Start here · Audit my politicians",
+      text: "Use Govbot: build my dashboard. Ask where I live and which issues I care about. Then show me what my state and Congress are doing on those issues, and an activity scorecard for everyone who represents me: what they sponsored, how they voted and which votes they missed. Link every claim to its source.",
     },
     { label: "", text: "Use Govbot: what housing bills moved in Illinois this month?" },
     { label: "", text: "Use Govbot: how did my state senator vote on the budget?" },
@@ -246,6 +245,11 @@
   let theme = $state<Theme>("light");
   // The header is the page colour at the top and turns to glass once content scrolls under it.
   let scrolled = $state(false);
+  // On a Mac the window has no title bar: the close/minimise/zoom buttons sit on our header
+  // (tauri.conf.json titleBarStyle "Overlay"), so the header leaves room for them, except in
+  // full screen, where macOS hides them.
+  const isMac = navigator.userAgent.includes("Mac");
+  let fullscreen = $state(false);
   function applyTheme(t: Theme) {
     theme = t;
     localStorage.setItem(THEME_KEY, t);
@@ -256,6 +260,10 @@
   onMount(() => {
     const onScroll = () => (scrolled = window.scrollY > 4);
     window.addEventListener("scroll", onScroll, { passive: true });
+    const win = getCurrentWindow();
+    const unResize = isMac
+      ? win.onResized(async () => (fullscreen = await win.isFullscreen()))
+      : Promise.resolve(() => {});
     const saved = localStorage.getItem(THEME_KEY);
     applyTheme(saved === "dark" || saved === "system" ? saved : "light");
     const unlisten = listen<{ code: string; line: string }>("govbot-progress", (e) => {
@@ -276,15 +284,16 @@
       window.removeEventListener("scroll", onScroll);
       stopUpdates();
       unlisten.then((f) => f());
+      unResize.then((f) => f());
     };
   });
 </script>
 
 <div class="app">
-  <header class="top" class:scrolled>
-    <div class="brand">
-      <img src={mascot} alt="" width="36" height="36" />
-      <span>Govbot</span>
+  <header class="top" class:scrolled class:mac={isMac && !fullscreen} data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region>
+      <img src={mascot} alt="" width="36" height="36" draggable="false" data-tauri-drag-region />
+      <span data-tauri-drag-region>Govbot</span>
     </div>
     <div class="glass">
       <button class="version" onclick={() => checkForUpdates(false)} disabled={updates.s.state === "checking" || updates.s.state === "downloading"} title="Check for updates">
@@ -568,6 +577,12 @@
     top: 0;
     z-index: 2;
     transition: background-color 0.2s;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  /* Room for the Mac window buttons, which sit on the header (see isMac). */
+  .top.mac {
+    padding-left: 100px;
   }
   .top.scrolled {
     background: color-mix(in srgb, var(--gb-bg) 86%, transparent);

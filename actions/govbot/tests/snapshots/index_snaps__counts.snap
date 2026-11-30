@@ -1,0 +1,22 @@
+---
+source: tests/index_snaps.rs
+expression: "index(tmp.path(), &[])"
+---
+{
+  "repos": [
+    {
+      "added": 5,
+      "changed": 0,
+      "kind": "bills",
+      "removed": 0,
+      "repo": "gu-legislation"
+    },
+    {
+      "added": 10,
+      "changed": 0,
+      "kind": "bills",
+      "removed": 0,
+      "repo": "wy-legislation"
+    }
+  ]
+}
