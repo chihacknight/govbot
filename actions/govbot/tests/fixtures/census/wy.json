@@ -1,0 +1,112 @@
+{
+  "result": {
+    "input": {
+      "address": {
+        "address": "200 W 24th St, Cheyenne, WY 82001"
+      },
+      "vintage": {
+        "isDefault": false,
+        "id": "425",
+        "vintageName": "ACS2025_Current",
+        "vintageDescription": "ACS2025 Vintage - Current Benchmark"
+      },
+      "benchmark": {
+        "isDefault": true,
+        "benchmarkDescription": "Public Address Ranges - Current Benchmark",
+        "id": "4",
+        "benchmarkName": "Public_AR_Current"
+      }
+    },
+    "addressMatches": [
+      {
+        "tigerLine": {
+          "side": "R",
+          "tigerLineId": "160149258"
+        },
+        "geographies": {
+          "Counties": [
+            {
+              "GEOID": "56021",
+              "STATE": "56",
+              "BASENAME": "Laramie",
+              "NAME": "Laramie County",
+              "CENTLAT": "+41.3071287",
+              "CENTLON": "-104.6894180"
+            }
+          ],
+          "2024 State Legislative Districts - Upper": [
+            {
+              "GEOID": "56008",
+              "STATE": "56",
+              "BASENAME": "8",
+              "NAME": "State Senate District 8",
+              "CENTLAT": "+41.1109394",
+              "CENTLON": "-104.8406429",
+              "LSY": "2024"
+            }
+          ],
+          "2024 State Legislative Districts - Lower": [
+            {
+              "GEOID": "56011",
+              "STATE": "56",
+              "BASENAME": "11",
+              "NAME": "State House District 11",
+              "CENTLAT": "+41.1346522",
+              "CENTLON": "-104.8153916",
+              "LSY": "2024"
+            }
+          ],
+          "119th Congressional Districts": [
+            {
+              "GEOID": "5600",
+              "STATE": "56",
+              "BASENAME": "Congressional District (at Large)",
+              "NAME": "Congressional District (at Large)",
+              "CENTLAT": "+42.9960999",
+              "CENTLON": "-107.5514568"
+            }
+          ],
+          "States": [
+            {
+              "GEOID": "56",
+              "STATE": "56",
+              "BASENAME": "Wyoming",
+              "NAME": "Wyoming",
+              "CENTLAT": "+42.9960999",
+              "CENTLON": "-107.5514568"
+            }
+          ],
+          "Census Tracts": [
+            {
+              "GEOID": "56021001000",
+              "STATE": "56",
+              "BASENAME": "10",
+              "NAME": "Census Tract 10",
+              "CENTLAT": "+41.1412398",
+              "CENTLON": "-104.8304889"
+            }
+          ]
+        },
+        "coordinates": {
+          "x": -104.820004035339,
+          "y": 41.139850611856
+        },
+        "addressComponents": {
+          "zip": "82001",
+          "streetName": "24TH",
+          "preType": "",
+          "city": "CHEYENNE",
+          "preDirection": "W",
+          "suffixDirection": "",
+          "fromAddress": "200",
+          "state": "WY",
+          "suffixType": "ST",
+          "toAddress": "298",
+          "suffixQualifier": "",
+          "preQualifier": ""
+        },
+        "matchedAddress": "200 W 24TH ST, CHEYENNE, WY, 82001"
+      }
+    ]
+  }
+}

@@ -1486,6 +1486,8 @@ search/entity/SPARQL fetchers in `test_scrape_elections.py`.
 
 ## govbot Development
 
+`govbot locate` (`actions/govbot/src/locate.rs`) turns a stdin address into `home:` district ids in govbot.yml via the Census geocoder and keeps nothing else; layer names are matched by suffix and the response fixtures live in `actions/govbot/tests/fixtures/census/`.
+
 ```bash
 cd actions/govbot
 just setup           # Install Rust toolchain and dependencies

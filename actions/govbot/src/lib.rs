@@ -10,6 +10,7 @@ pub mod filter;
 pub mod git;
 pub mod index;
 pub mod locale_generated;
+pub mod locate;
 pub mod logs_jsonl;
 pub mod pipeline;
 pub mod processor;

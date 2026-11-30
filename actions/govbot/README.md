@@ -47,6 +47,7 @@ govbot build               # generate RSS feeds
 govbot load                # load bill metadata into DuckDB
 govbot index bills         # show which bills changed since the index was built (builders land in follow-up PRs)
 govbot roster --state wy   # download who holds each seat (wy + federal) into govbot_data/roster/
+govbot locate              # address (on stdin) to your district numbers
 govbot delete all          # remove all downloaded data
 govbot update              # update govbot to latest version
 govbot --help              # see all commands and options
@@ -64,6 +65,30 @@ costs one small request when nothing changed. Change the source with `--url-base
 Offline: build the files with `python3 scripts/build_people_roster.py --people-dir <openstates/people checkout>
 --output /tmp/people.json --by-district /tmp/roster`, then `govbot roster --from-file /tmp/roster/wy.json`
 for each file you want. Rust code reads a roster with `govbot::roster::load_roster(govbot_data, "wy")`.
+
+### Find your districts: `govbot locate`
+
+```bash
+echo "345 Kellogg Blvd W, Saint Paul, MN 55102" | govbot locate
+govbot locate --manual mn sldu:65 sldl:65b cd:4    # no lookup at all
+```
+
+Your address goes to the U.S. Census Bureau's free geocoder from your computer; govbot keeps only your district numbers.
+
+The address is read from stdin (never an argument, so it stays out of your shell history and process list), sent once over HTTPS, and never written, logged or printed. Of the Census's answer govbot keeps only a `home:` block in `govbot.yml` (comments and other keys are left alone) and prints the same JSON:
+
+```yaml
+home:
+  state: mn
+  divisions:
+  - {ocd: ocd-division/country:us/state:mn/sldl:65b, kind: sldl, vintage: ACS2025_Current, layer: 2024 State Legislative Districts - Lower}
+  resolved_at: 2026-11-29T12:00:00Z
+```
+
+- `--vintage auto` (default) uses the Census's `ACS2025_Current` vintage (119th Congress) until 2027-01-03, then `Current_Current`. Pass a vintage name to override.
+- `--dry-run` prints without writing `govbot.yml`.
+- Exit code 3 means the Census found no match (check the street and ZIP, or use `--manual`); 4 means the Census service could not be reached.
+- Nebraska has only an upper chamber and DC only wards (recorded as `sldu`); at-large seats are `cd:at-large`; named districts (Massachusetts, New Hampshire, Vermont) are kept as lowercase slugs such as `14th_suffolk`.
 
 ## Contribute
 

@@ -1,0 +1,112 @@
+{
+  "result": {
+    "input": {
+      "address": {
+        "address": "345 Kellogg Blvd W, Saint Paul, MN 55102"
+      },
+      "vintage": {
+        "isDefault": false,
+        "id": "425",
+        "vintageName": "ACS2025_Current",
+        "vintageDescription": "ACS2025 Vintage - Current Benchmark"
+      },
+      "benchmark": {
+        "isDefault": true,
+        "benchmarkDescription": "Public Address Ranges - Current Benchmark",
+        "id": "4",
+        "benchmarkName": "Public_AR_Current"
+      }
+    },
+    "addressMatches": [
+      {
+        "tigerLine": {
+          "side": "R",
+          "tigerLineId": "638320725"
+        },
+        "geographies": {
+          "Counties": [
+            {
+              "GEOID": "27123",
+              "STATE": "27",
+              "BASENAME": "Ramsey",
+              "NAME": "Ramsey County",
+              "CENTLAT": "+45.0170609",
+              "CENTLON": "-093.0995550"
+            }
+          ],
+          "2024 State Legislative Districts - Upper": [
+            {
+              "GEOID": "27065",
+              "STATE": "27",
+              "BASENAME": "65",
+              "NAME": "State Senate District 65",
+              "CENTLAT": "+44.9427054",
+              "CENTLON": "-093.1003085",
+              "LSY": "2024"
+            }
+          ],
+          "2024 State Legislative Districts - Lower": [
+            {
+              "GEOID": "2765B",
+              "STATE": "27",
+              "BASENAME": "65B",
+              "NAME": "State House District 65B",
+              "CENTLAT": "+44.9319595",
+              "CENTLON": "-093.0860397",
+              "LSY": "2024"
+            }
+          ],
+          "119th Congressional Districts": [
+            {
+              "GEOID": "2704",
+              "STATE": "27",
+              "BASENAME": "4",
+              "NAME": "Congressional District 4",
+              "CENTLAT": "+45.0036126",
+              "CENTLON": "-092.9902394"
+            }
+          ],
+          "States": [
+            {
+              "GEOID": "27",
+              "STATE": "27",
+              "BASENAME": "Minnesota",
+              "NAME": "Minnesota",
+              "CENTLAT": "+46.3167397",
+              "CENTLON": "-094.1982323"
+            }
+          ],
+          "Census Tracts": [
+            {
+              "GEOID": "27123034201",
+              "STATE": "27",
+              "BASENAME": "342.01",
+              "NAME": "Census Tract 342.01",
+              "CENTLAT": "+44.9469047",
+              "CENTLON": "-093.0905466"
+            }
+          ]
+        },
+        "coordinates": {
+          "x": -93.102100276719,
+          "y": 44.944313175148
+        },
+        "addressComponents": {
+          "zip": "55102",
+          "streetName": "KELLOGG",
+          "preType": "",
+          "city": "SAINT PAUL",
+          "preDirection": "W",
+          "suffixDirection": "",
+          "fromAddress": "177",
+          "state": "MN",
+          "suffixType": "BLVD",
+          "toAddress": "399",
+          "suffixQualifier": "",
+          "preQualifier": ""
+        },
+        "matchedAddress": "345 W KELLOGG BLVD, SAINT PAUL, MN, 55102"
+      }
+    ]
+  }
+}
