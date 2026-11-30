@@ -109,6 +109,10 @@ enum Command {
         /// Record the current state as built, so the next run reports no changes
         #[arg(long)]
         commit_manifest: bool,
+
+        /// List bill ids instead of counts
+        #[arg(long)]
+        ids: bool,
     },
 
     /// Query cloned legislation and get back a bounded, cited JSON answer.
@@ -2624,11 +2628,12 @@ async fn main() -> anyhow::Result<()> {
             kind,
             govbot_dir,
             commit_manifest,
+            ids,
         }) => {
             let repos_dir = get_govbot_dir(govbot_dir)?;
             let index_root = repos_dir.parent().unwrap_or(&repos_dir).join("index");
             let kinds = govbot::index::kinds_for(&kind);
-            let out = govbot::index::run(&repos_dir, &index_root, &kinds, commit_manifest)?;
+            let out = govbot::index::run(&repos_dir, &index_root, &kinds, commit_manifest, ids)?;
             println!("{out}");
             Ok(())
         }

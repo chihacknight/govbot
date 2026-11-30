@@ -29,6 +29,7 @@ pub fn run(
     index_root: &Path,
     kinds: &[IndexKind],
     commit_manifest: bool,
+    ids: bool,
 ) -> Result<Value> {
     let mut rows = Vec::new();
     for repo in store::repo_folders_present(repos_dir) {
@@ -44,9 +45,9 @@ pub fn run(
             rows.push(json!({
                 "repo": repo,
                 "kind": kind.dir_name(),
-                "added": diff.added,
-                "changed": diff.changed,
-                "removed": diff.removed,
+                "added": if ids { json!(diff.added) } else { json!(diff.added.len()) },
+                "changed": if ids { json!(diff.changed) } else { json!(diff.changed.len()) },
+                "removed": if ids { json!(diff.removed) } else { json!(diff.removed.len()) },
             }));
         }
     }

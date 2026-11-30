@@ -41,13 +41,14 @@ fn index_bills_reports_diff_then_nothing_after_commit() {
         tmp.path(),
     );
 
-    let first = index(tmp.path(), &["--commit-manifest"]);
-    insta::assert_json_snapshot!(first);
+    insta::assert_json_snapshot!("counts", index(tmp.path(), &[]));
+    let first = index(tmp.path(), &["--commit-manifest", "--ids"]);
+    insta::assert_json_snapshot!("ids", first);
 
     let second = index(tmp.path(), &[]);
     for row in second["repos"].as_array().unwrap() {
         for key in ["added", "changed", "removed"] {
-            assert!(row[key].as_array().unwrap().is_empty(), "{row}");
+            assert_eq!(row[key], 0, "{row}");
         }
     }
     assert!(tmp
