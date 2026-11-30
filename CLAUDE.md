@@ -1486,6 +1486,8 @@ just govbot logs     # Run CLI in dev mode (uses mocks/govbot_data)
 just mocks wy il     # Update mock data for testing
 ```
 
+`govbot index bills|people|all [--commit-manifest]` (`src/index/`) prints which bills were added/changed/removed since each index was built, from a per-repo `<govbot_data>/index/<repo>/<kind>/manifest.json` of sha256 input hashes; the index builders themselves land in follow-up PRs.
+
 ## When in Doubt
 
 1. Check existing snapshots for expected behavior
