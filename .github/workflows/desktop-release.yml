@@ -50,20 +50,9 @@ jobs:
       run:
         shell: bash
     steps:
-      # Only what the app builds from. (Some test snapshots elsewhere in the repo, and the
-      # CLI's mocks, have ":" in their file names, which a future Windows build can't check out.)
+      # A future Windows build will need a checkout without the test snapshots whose file
+      # names contain ":"; a sparse checkout breaks Cargo's file listing, so use another way.
       - uses: actions/checkout@v4
-        with:
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /catalog.json
-            /apps/desktop/
-            /actions/mcp/
-            /actions/govbot/
-            !/actions/govbot/mocks/
-            /docs/src/dashboard/assets/govbot.css
-            /docs/src/dashboard/flags/
-            /.github/workflows/desktop-release.yml
 
       - uses: dtolnay/rust-toolchain@stable
         with:
