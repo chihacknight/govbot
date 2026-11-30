@@ -128,12 +128,13 @@ What each install type updates: Mac `.app` and Linux AppImage update
 in place. A Linux `.deb` installed system-wide may not be writable by the app; then the
 banner links to the download page.
 
-**Releasing a version:** bump `version` in `src-tauri/tauri.conf.json` (and `package.json`),
-merge, then push the tag `desktop-v<that version>`. The workflow refuses a tag that doesn't
-match. It builds every platform, signs the update files (`*.app.tar.gz`, `-setup.exe`,
-`.AppImage`, `.deb`, each with a `.sig`), writes `latest.json` (`scripts/latest-json.py`)
-and publishes them all as the repo's latest release. Installed apps see it within 6 hours,
-or at their next launch.
+**Releasing a version:** bump `version` in `src-tauri/tauri.conf.json` (and `package.json`) in
+a PR and merge it. That's all: on main the workflow sees there's no `desktop-v<version>` release
+yet, builds every platform, signs the update files (`*.app.tar.gz`, `.AppImage`, `.deb`, each
+with a `.sig`), writes `latest.json` (`scripts/latest-json.py`), tags the merge commit
+`desktop-v<version>` and publishes it all as the repo's latest release. A merge that keeps the
+version only builds (republishing the same version would never reach installed apps). Installed
+apps see a new release within 6 hours, or at their next launch.
 
 **The signing key:** the private half is the `TAURI_SIGNING_PRIVATE_KEY` repo secret (with
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, empty), and a copy should live in the team's password
@@ -146,7 +147,7 @@ with the old key whose `tauri.conf.json` carries the new public key.
 `.github/workflows/desktop-release.yml` builds every PR that touches the app (and on
 `workflow_dispatch`) for Mac Apple Silicon and Intel (`.dmg`) and Linux (`.AppImage`,
 `.deb`). Windows is left out of the first release: the code handles it (paths, `.exe`
-names, no console windows), but it has never been built or run. A `desktop-v*` tag publishes them as the repo's latest release
+names, no console windows), but it has never been built or run. A merge to main that changes the version publishes them as the repo's latest release
 under fixed names (`Govbot-mac-arm64.dmg`, `Govbot-mac-x64.dmg`,
 `Govbot-linux-x64.AppImage`, `Govbot-linux-x64.deb`), which
 the website's download page (`docs/src/dashboard/desktop.html`) links through

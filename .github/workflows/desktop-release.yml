@@ -4,8 +4,11 @@ name: Govbot Desktop
 # Linux (Windows is left out of the first release): the govbot CLI and the Bun-compiled MCP server as bundled programs, then the
 # Tauri installers. Every build checks the MCP server answers and runs the app's tests.
 #
-# A `desktop-v*` tag publishes the installers as the repo's latest release under fixed
-# names, so the website links to releases/latest/download/<name>:
+# Releasing is automatic: a merge to main that changes `version` in
+# apps/desktop/src-tauri/tauri.conf.json (so no `desktop-v<version>` release exists yet)
+# builds, tags and publishes that version as the repo's latest release. Merges that keep
+# the version only build. The installers get fixed names, so the website links to
+# releases/latest/download/<name>:
 #   Govbot-mac-arm64.dmg  Govbot-mac-x64.dmg  Govbot-linux-x64.AppImage  Govbot-linux-x64.deb
 #
 # Mac signing: when the Apple secrets below are set, Tauri signs and notarizes the app with
@@ -19,13 +22,17 @@ name: Govbot Desktop
 # plugins.updater) and only installs files signed with the updater key, whose public half
 # is in tauri.conf.json. The private half is the TAURI_SIGNING_PRIVATE_KEY secret (and
 # TAURI_SIGNING_PRIVATE_KEY_PASSWORD, empty for our key). Without it (pull requests from
-# forks) the build skips the update files; a tag build fails instead, because a release
-# without them would strand everyone on the old version.
+# forks) the build skips the update files; a release build fails instead, because a
+# release without them would strand everyone on the old version.
 
 on:
   workflow_dispatch:
   push:
-    tags: ["desktop-v*"]
+    branches: [main]
+    # A release needs a version bump, which is always under apps/desktop.
+    paths:
+      - ".github/workflows/desktop-release.yml"
+      - "apps/desktop/**"
   pull_request:
     paths:
       - ".github/workflows/desktop-release.yml"
@@ -37,7 +44,33 @@ permissions:
   contents: read
 
 jobs:
+  # Is this a new version to release? Only on main, and only when no release has its tag.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: apps/desktop/src-tauri/tauri.conf.json
+          sparse-checkout-cone-mode: false
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          release=false
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ] \
+             && ! gh release view "desktop-v$v" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            release=true
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Govbot Desktop $v · release: $release"
+
   build:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -104,15 +137,10 @@ jobs:
         working-directory: apps/desktop/src-tauri
         run: cargo test
 
-      - name: The tag matches the app's version
-        if: startsWith(github.ref, 'refs/tags/desktop-v')
-        run: |
-          v=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
-          [ "desktop-v$v" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME but tauri.conf.json says $v"; exit 1; }
-
       - name: Build the app
         working-directory: apps/desktop
         env:
+          RELEASE: ${{ needs.version.outputs.release }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -127,7 +155,7 @@ jobs:
           [ -n "$APPLE_ID" ] || unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
           extra=()
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            if [[ "$GITHUB_REF" == refs/tags/desktop-v* ]]; then echo "TAURI_SIGNING_PRIVATE_KEY is not set"; exit 1; fi
+            if [ "$RELEASE" = true ]; then echo "TAURI_SIGNING_PRIVATE_KEY is not set"; exit 1; fi
             unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
             extra=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
           fi
@@ -154,8 +182,8 @@ jobs:
           path: dist/*
 
   release:
-    if: startsWith(github.ref, 'refs/tags/desktop-v')
-    needs: build
+    if: needs.version.outputs.release == 'true'
+    needs: [version, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -170,13 +198,16 @@ jobs:
           sparse-checkout: apps/desktop
 
       - name: Write latest.json (what installed apps check for updates)
-        run: python3 src/apps/desktop/scripts/latest-json.py "${GITHUB_REF_NAME#desktop-v}" dist > dist/latest.json && cat dist/latest.json
+        run: python3 src/apps/desktop/scripts/latest-json.py "$VERSION" dist > dist/latest.json && cat dist/latest.json
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
 
-      - name: Publish the release
+      - name: Tag and publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --latest \
-            --title "Govbot Desktop ${GITHUB_REF_NAME#desktop-}" \
+          gh release create "desktop-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Govbot Desktop $VERSION" \
             --notes "Govbot Desktop for Mac and Linux. Download page: https://chihacknight.github.io/govbot/dashboard/desktop.html" \
             dist/*
