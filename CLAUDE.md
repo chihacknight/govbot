@@ -939,7 +939,7 @@ three backend pipelines), and
 **Govbot Desktop (`dashboard/desktop.html`).** The download page for the `apps/desktop` app (Data / Connect
 Claude / Contribute your computer): one big button that picks the visitor's OS in a few lines of JS (default Mac
 Apple Silicon), plain links to the other builds, all pointing at `https://github.com/chihacknight/govbot/releases/latest/download/<asset>`
-(`Govbot-mac-arm64.dmg`, `Govbot-mac-x64.dmg`, `Govbot-linux-x64.AppImage`/`.deb`; no Windows build yet, so Windows visitors get the Mac button and a note,
+(`Govbot-mac-arm64.dmg`, `Govbot-linux-x64.AppImage`/`.deb`; Apple Silicon Macs only, since CI can't test an Intel build; no Windows build yet, so Windows visitors get the Mac button and a note,
 published by the automatic `desktop-v<version>` release that a merge bumping the app's version creates), with first-open tips per OS. It reuses the real Claude screenshots in
 `dashboard/assets/claude/` (retake when Claude's UI changes). `dashboard/claude.html`
 is only a redirect (hash kept) to it, so old links work. The homepage links it from the `#desktop` band (above
