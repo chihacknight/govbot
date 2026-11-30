@@ -149,10 +149,10 @@ with the old key whose `tauri.conf.json` carries the new public key.
 ## Release
 
 `.github/workflows/desktop-release.yml` builds every PR that touches the app (and on
-`workflow_dispatch`) for Mac Apple Silicon and Intel (`.dmg`) and Linux (`.AppImage`,
+`workflow_dispatch`) for Apple Silicon Macs (`.dmg`) and Linux (`.AppImage`,
 `.deb`). Windows is left out of the first release: the code handles it (paths, `.exe`
 names, no console windows), but it has never been built or run. A merge to main that changes the version publishes them as the repo's latest release
-under fixed names (`Govbot-mac-arm64.dmg`, `Govbot-mac-x64.dmg`,
+under fixed names (`Govbot-mac-arm64.dmg`,
 `Govbot-linux-x64.AppImage`, `Govbot-linux-x64.deb`), which
 the website's download page (`docs/src/dashboard/desktop.html`) links through
 `releases/latest/download/<name>`. Mac builds are signed and notarized when the Apple secrets

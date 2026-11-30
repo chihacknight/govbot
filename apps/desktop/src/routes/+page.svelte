@@ -7,17 +7,15 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
 
-  // Prompts to paste into Claude once it's connected. The first starts from the person:
-  // where they live and what they care about. (A later PR turns its answer into a
-  // personal feed of local, state and federal activity on those issues.)
+  // Prompts to paste into Claude once it's connected. "Start here" and "Audit my
+  // politicians" are two names for one experience: Claude asks where you live and what
+  // you care about, then builds your dashboard (a feed of activity on those issues and an
+  // activity scorecard for everyone who represents you). The scorecard measures how active
+  // someone is, not whether they're right.
   const PROMPTS = [
     {
-      label: "Start here",
-      text: "Use Govbot: ask me where I live and which issues I care about, then show me what my city, state and Congress are doing on them, newest first, with a link to each source.",
-    },
-    {
-      label: "Audit my politicians",
-      text: "Use Govbot: audit my politicians. Ask where I live and which issues I care about, and use those issues as the rubric. Find everyone who represents me (city, state and Congress) and score each one against it: what they sponsored and how they voted on those issues, with a link to each source.",
+      label: "Start here · Audit my politicians",
+      text: "Use Govbot: build my dashboard. Ask where I live and which issues I care about. Then show me what my state and Congress are doing on those issues, and an activity scorecard for everyone who represents me: what they sponsored, how they voted and which votes they missed. Link every claim to its source.",
     },
     { label: "", text: "Use Govbot: what housing bills moved in Illinois this month?" },
     { label: "", text: "Use Govbot: how did my state senator vote on the budget?" },

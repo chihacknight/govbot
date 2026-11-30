@@ -12,6 +12,7 @@ Usage: govbot [COMMAND]
 
 Commands:
   clone   Clone or pull data pipeline repositories (default: updates existing repos) Clones if repository doesn't exist, pulls if it does Use "govbot clone all" to clone all repos, or "govbot clone <repo>" for specific repos
+  index   Compute which bills changed since each index was last built (index builders come later). Prints `{repos:[{repo, kind, added, changed, removed}]}` for every cloned repo
   query   Query cloned legislation and get back a bounded, cited JSON answer
   logs    Process and display pipeline log files
   delete  Delete data pipeline repositories Deletes local repository directories for specified locales
