@@ -807,6 +807,7 @@ mod tests {
         let text = std::fs::read_to_string(&cfg).unwrap();
         let (z, m, a) = (text.find("zeta").unwrap(), text.find("mcpServers").unwrap(), text.find("alpha").unwrap());
         assert!(z < m && m < a, "key order changed: {text}");
+        edit_desktop_config(false).unwrap(); // leave govbot disconnected for the checks below
 
         // Only the newest five backups are kept.
         let dir = cfg.parent().unwrap();
