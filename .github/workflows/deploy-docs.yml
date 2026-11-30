@@ -133,6 +133,7 @@ jobs:
             docs/src/dashboard/legislator_images.json
             docs/src/dashboard/assets/legislators
             docs/src/dashboard/people.json
+            docs/src/roster
             docs/src/dashboard/maps.json
             docs/src/dashboard/elections.json
             docs/src/dashboard/elections.xml
@@ -198,11 +199,12 @@ jobs:
             python3 scripts/build_people_roster.py \
               --people-dir ${{ runner.temp }}/openstates-people \
               --output docs/src/dashboard/people.json \
+              --by-district docs/src/roster \
               || echo "::warning::roster build failed; keeping committed people.json"
           else
             echo "::warning::could not clone openstates/people; keeping committed people.json"
           fi
-          ls -lh docs/src/dashboard/people.json || true
+          ls -lh docs/src/dashboard/people.json docs/src/roster || true
 
       # The ~90MB all-MiniLM-L6-v2 ONNX model is downloaded once and reused
       # across runs. Stable key => downloaded on the first run, restored after.
@@ -686,6 +688,7 @@ jobs:
             docs/src/dashboard/legislator_images.json
             docs/src/dashboard/assets/legislators
             docs/src/dashboard/people.json
+            docs/src/roster
             docs/src/dashboard/maps.json
             docs/src/dashboard/elections.json
             docs/src/dashboard/elections.xml

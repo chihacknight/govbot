@@ -46,10 +46,24 @@ govbot logs | govbot tag   # process and tag data
 govbot build               # generate RSS feeds
 govbot load                # load bill metadata into DuckDB
 govbot index bills         # show which bills changed since the index was built (builders land in follow-up PRs)
+govbot roster --state wy   # download who holds each seat (wy + federal) into govbot_data/roster/
 govbot delete all          # remove all downloaded data
 govbot update              # update govbot to latest version
 govbot --help              # see all commands and options
 ```
+
+### The legislator roster
+
+`govbot roster --state mn` saves the current legislators of Minnesota, plus Congress (`us`), to
+`govbot_data/roster/<state>.json`. Each person has an Open States id, name, party, chamber and the
+seat they hold (`district` exactly as Open States writes it; Congress members also carry `state`
+and a `bioguide` id). The files are built from the public-domain Open States people data and published at
+`https://chihacknight.github.io/govbot/roster/<state>.json`; govbot sends the saved ETag, so re-running
+costs one small request when nothing changed. Change the source with `--url-base`.
+
+Offline: build the files with `python3 scripts/build_people_roster.py --people-dir <openstates/people checkout>
+--output /tmp/people.json --by-district /tmp/roster`, then `govbot roster --from-file /tmp/roster/wy.json`
+for each file you want. Rust code reads a roster with `govbot::roster::load_roster(govbot_data, "wy")`.
 
 ## Contribute
 

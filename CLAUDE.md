@@ -1096,7 +1096,13 @@ name fields keep their positions so resolution is unchanged, party/area degrade 
 unknown). **Congress is included** (Open States `data/us` → the `usa` key, data.json's federal code)
 with federal seat labels from `_federal_area` — "U.S. House · NY-7", "U.S. House · ND at-large" (from
 "ND-AL"), "U.S. Senate · Indiana" — so federal sponsors show party + seat too. Offline-tested in
-`scripts/test_build_people_roster.py`. The frontend matcher (`matchLegislator`)
+`scripts/test_build_people_roster.py`. The same script's `--by-district docs/src/roster` also writes a
+**per-seat roster** — `roster/<state>.json` and `us.json`, current roles only, `{schema, state, generated_at,
+people:[{ocd_person, name, given, family, other_names, party, chamber, district, start, bioguide?}]}`
+(Congress adds `state`, and `district` is the House number / "at-large" / null for a senator) — a
+`.gitignore`d build artifact published at `…/govbot/roster/<state>.json`, restored on the fast path by the
+built-data cache, and downloaded by `govbot roster --state <code>` (ETag-cached, `actions/govbot/src/roster.rs`).
+The frontend matcher (`matchLegislator`)
 resolves a sponsor to that roster entry robustly: it strips a trailing generational **suffix**
 ("Marcus C. Evans, Jr.", "Joseph P. Addabbo Jr.", "Emil Jones, III") so the surname isn't read as the
 suffix, and falls back to a **two-word surname** key ("Ochoa Bogh", "Avila Farias") when the last word
