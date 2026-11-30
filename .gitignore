@@ -149,3 +149,6 @@ docs/src/dashboard/summaries/
 
 # Tamara's working notes live in a private repo (moved 2026-11-27); keep any local copy out of git.
 tamara-notes/
+
+# Per-district legislator roster for `govbot roster` (build artifact, published by Pages).
+docs/src/roster/

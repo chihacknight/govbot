@@ -290,6 +290,85 @@ enum Command {
         #[arg(long)]
         overwrite: bool,
     },
+
+    /// Download the per-district legislator roster (who holds which seat) into <govbot-dir>/roster/
+    Roster {
+        /// Jurisdiction codes to fetch (e.g. mn wy). The federal roster (us) is always fetched too.
+        #[arg(long = "state", num_args = 1..)]
+        states: Vec<String>,
+
+        /// Govbot directory (default: $CWD/govbot_data, or GOVBOT_DIR env var)
+        #[arg(long = "govbot-dir")]
+        govbot_dir: Option<String>,
+
+        /// Install a roster file built offline (scripts/build_people_roster.py --by-district) instead of downloading
+        #[arg(long = "from-file")]
+        from_file: Option<PathBuf>,
+
+        /// Where the rosters are published
+        #[arg(long = "url-base", default_value = govbot::roster::DEFAULT_URL_BASE)]
+        url_base: String,
+    },
+}
+
+/// `govbot roster`: fetch (with ETag caching) or install a roster, print one line each.
+fn run_roster_command(cmd: Command) -> anyhow::Result<()> {
+    let Command::Roster { states, govbot_dir, from_file, url_base } = cmd else {
+        unreachable!()
+    };
+    use govbot::roster;
+    let data_dir = get_govbot_dir(govbot_dir)?
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("govbot_data"));
+
+    if let Some(file) = from_file {
+        let r = roster::install_from_file(&data_dir, &file)?;
+        println!("installed {}", roster::summary(&r));
+        return Ok(());
+    }
+    if states.is_empty() {
+        anyhow::bail!("give at least one jurisdiction, e.g. `govbot roster --state mn`, or --from-file <roster.json>");
+    }
+    let mut codes: Vec<String> = states.iter().map(|s| s.to_lowercase()).collect();
+    if !codes.iter().any(|c| c == "us") {
+        codes.push("us".to_string());
+    }
+    codes.dedup();
+    for code in &codes {
+        roster::check_code(code)?;
+    }
+    // reqwest::blocking must not run on the async runtime's thread (see download_file).
+    let dir = data_dir.clone();
+    let results = std::thread::spawn(move || {
+        codes
+            .into_iter()
+            .map(|c| {
+                let r = roster::fetch_roster(&dir, &c, &url_base);
+                (c, r)
+            })
+            .collect::<Vec<_>>()
+    })
+    .join()
+    .map_err(|_| anyhow::anyhow!("roster download thread panicked"))?;
+    let mut failed = false;
+    for (code, result) in results {
+        match result {
+            Ok(status) => {
+                let r = roster::load_roster(&data_dir, &code)?;
+                let word = if status == roster::Fetched::Updated { "updated" } else { "up to date" };
+                println!("{} ({})", roster::summary(&r), word);
+            }
+            Err(e) => {
+                failed = true;
+                eprintln!("{}: {:#}", code, e);
+            }
+        }
+    }
+    if failed {
+        anyhow::bail!("some rosters could not be fetched");
+    }
+    Ok(())
 }
 
 
@@ -2613,6 +2692,7 @@ async fn main() -> anyhow::Result<()> {
         Some(cmd @ Command::Load { .. }) => {
             run_load_command(cmd).await
         }
+        Some(cmd @ Command::Roster { .. }) => run_roster_command(cmd),
         Some(Command::Update) => {
             run_update_command().await
         }
