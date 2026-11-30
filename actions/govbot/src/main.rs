@@ -95,6 +95,26 @@ enum Command {
         json: bool,
     },
 
+    /// Compute which bills changed since each index was last built (index builders come later).
+    /// Prints `{repos:[{repo, kind, added, changed, removed}]}` for every cloned repo.
+    Index {
+        /// Which index: bills | people | all
+        #[arg(value_parser = ["bills", "people", "all"], default_value = "all")]
+        kind: String,
+
+        /// Directory containing repos/ (default: $CWD/govbot_data, or GOVBOT_DIR env var)
+        #[arg(long = "govbot-dir")]
+        govbot_dir: Option<String>,
+
+        /// Record the current state as built, so the next run reports no changes
+        #[arg(long)]
+        commit_manifest: bool,
+
+        /// List bill ids instead of counts
+        #[arg(long)]
+        ids: bool,
+    },
+
     /// Query cloned legislation and get back a bounded, cited JSON answer.
     ///
     /// Unlike `logs`, which streams every matching record, `query` caps its output
@@ -2603,6 +2623,19 @@ async fn main() -> anyhow::Result<()> {
         }
         Some(cmd @ Command::Delete { .. }) => {
             run_delete_command(cmd).await
+        }
+        Some(Command::Index {
+            kind,
+            govbot_dir,
+            commit_manifest,
+            ids,
+        }) => {
+            let repos_dir = get_govbot_dir(govbot_dir)?;
+            let index_root = repos_dir.parent().unwrap_or(&repos_dir).join("index");
+            let kinds = govbot::index::kinds_for(&kind);
+            let out = govbot::index::run(&repos_dir, &index_root, &kinds, commit_manifest, ids)?;
+            println!("{out}");
+            Ok(())
         }
         Some(cmd @ Command::Query { .. }) => {
             run_query_command(cmd).await
