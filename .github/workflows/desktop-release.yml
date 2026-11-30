@@ -1,6 +1,6 @@
 name: Govbot Desktop
 
-# Builds the Govbot Desktop app (apps/desktop) for Mac (Apple Silicon and Intel) and
+# Builds the Govbot Desktop app (apps/desktop) for Apple Silicon Macs and
 # Linux (Windows is left out of the first release): the govbot CLI and the Bun-compiled MCP server as bundled programs, then the
 # Tauri installers. Every build checks the MCP server answers and runs the app's tests.
 #
@@ -9,7 +9,8 @@ name: Govbot Desktop
 # builds, tags and publishes that version as the repo's latest release. Merges that keep
 # the version only build. The installers get fixed names, so the website links to
 # releases/latest/download/<name>:
-#   Govbot-mac-arm64.dmg  Govbot-mac-x64.dmg  Govbot-linux-x64.AppImage  Govbot-linux-x64.deb
+#   Govbot-mac-arm64.dmg  Govbot-linux-x64.AppImage  Govbot-linux-x64.deb
+# Only platforms GitHub's runners can build *and* test are released (no Intel Mac, no Windows yet).
 #
 # Mac signing: when the Apple secrets below are set, Tauri signs and notarizes the app with
 # them. Without them the app is only ad-hoc signed (tauri.conf.json → bundle.macOS), so the
@@ -77,7 +78,6 @@ jobs:
       matrix:
         include:
           - { os: macos-latest, target: aarch64-apple-darwin, bundles: "app,dmg", name: mac-arm64 }
-          - { os: macos-latest, target: x86_64-apple-darwin, bundles: "app,dmg", name: mac-x64 }
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, bundles: "appimage,deb", name: linux-x64 }
     runs-on: ${{ matrix.os }}
     defaults:
@@ -109,8 +109,6 @@ jobs:
         run: sh scripts/build-sidecars.sh ${{ matrix.target }}
 
       - name: Check the compiled MCP server answers
-        # The Intel Mac build can't run on the Apple Silicon runner without Rosetta.
-        if: matrix.name != 'mac-x64'
         working-directory: apps/desktop
         run: |
           mcp=src-tauri/binaries/govbot-mcp-${{ matrix.target }}
@@ -134,7 +132,6 @@ jobs:
         run: npm run check
 
       - name: Backend tests
-        if: matrix.name != 'mac-x64'
         working-directory: apps/desktop/src-tauri
         run: cargo test
 
