@@ -67,6 +67,10 @@ tags:
       - Resolution honoring local high school sports teams
 ```
 
+## Embedding vectors
+
+`EmbeddingService` truncates each text to 256 tokens (the model's trained length), mean-pools over the attention mask, L2-normalises the result and embeds in padded batches of 32 (`embed_batch`). Tag scores are unchanged for texts under 256 tokens (cosine similarity already divides by the norms); only longer texts, which used to be embedded in full, now score on their first 256 tokens. Measured on one machine (debug build): about 274 texts/s one at a time, 355 texts/s batched.
+
 ## Getting the Model Files
 
 To use embedding mode, you need:
