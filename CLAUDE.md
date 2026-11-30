@@ -124,7 +124,10 @@ machine (`apps/desktop/src-tauri/src/connect.rs`: not_installed, not_connected, 
 connected_via_extension, needs_restart, failing, other_setup, error, plus warnings), rendered by an
 exhaustive `view()` and logged to `~/.govbot/logs/desktop.log`; the table is in its README.
 Styling is flat page colour +
-lifted panes + glass for floating UI, all through `--app-*` tokens (themes override tokens). Release: `.github/workflows/desktop-release.yml` (Apple Silicon `.dmg`;
+lifted panes + glass for floating UI, all through `--app-*` tokens (themes override tokens). **Mac window:** no title bar
+(`titleBarStyle: "Overlay"`, `hiddenTitle`, `trafficLightPosition` 20,37 in `tauri.conf.json`): the close/minimise/zoom buttons sit
+on the header, which is the drag region (`data-tauri-drag-region`, needs `core:window:allow-start-dragging`) and leaves
+them 100px (`.top.mac`, dropped in full screen); Linux keeps its normal title bar. Screenshots draw the buttons at that spot. Release: `.github/workflows/desktop-release.yml` (Apple Silicon `.dmg`;
 signs only when the Apple secrets exist). `apps/**` is on deploy-docs' fast path. **Self-update:** Tauri's updater checks `latest.json` on the
 latest GitHub release at launch and every 6 h, downloads signed updates in the background and offers
 "Restart to update" (`src/updates.svelte.ts`; release steps and signing-key rules in the README's Updates
