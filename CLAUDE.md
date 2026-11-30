@@ -943,7 +943,7 @@ three backend pipelines), and
 Claude / Contribute your computer): one big button that picks the visitor's OS in a few lines of JS (default Mac
 Apple Silicon), plain links to the other builds, all pointing at `https://github.com/chihacknight/govbot/releases/latest/download/<asset>`
 (`Govbot-mac-arm64.dmg`, `Govbot-linux-x64.AppImage`/`.deb`; Apple Silicon Macs only, since CI can't test an Intel build; no Windows build yet, so Windows visitors get the Mac button and a note,
-published by the automatic `desktop-v<version>` release that a merge bumping the app's version creates), with first-open tips per OS. It reuses the real Claude screenshots in
+published by the automatic `desktop-v<version>` release every merge that changes the app creates, the patch number counting up from `tauri.conf.json`'s MAJOR.MINOR), with first-open tips per OS. It reuses the real Claude screenshots in
 `dashboard/assets/claude/` (retake when Claude's UI changes). `dashboard/claude.html`
 is only a redirect (hash kept) to it, so old links work. The homepage links it from the `#desktop` band (above
 "Built together"), the Projects menu and the footer. The retired `.mcpb` extension (`actions/mcp` bundle) is no longer promoted on the site. Its hero shows the app in a Mac window (`assets/desktop/app-mac-light.webp` / `-dark.webp`, swapped by the site theme like the rest of the page); the cited Claude answer sits under "Connect Claude".
