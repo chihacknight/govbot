@@ -116,10 +116,19 @@ pub fn repo_targets(spec: &str) -> Vec<RepoTarget> {
     let targets = all_repo_targets(locale);
     match part {
         None => targets,
-        Some(part) => targets
-            .into_iter()
-            .filter(|t| part_of(&t.path) == part)
-            .collect(),
+        Some(part) => {
+            let mut kept: Vec<RepoTarget> = targets
+                .into_iter()
+                .filter(|t| part_of(&t.path) == part)
+                .collect();
+            // The first repo of the part is the one that must exist (`optional` was set
+            // for the whole locale, where only the archive was required): a network error
+            // on it is an error, not "not available yet".
+            if let Some(first) = kept.first_mut() {
+                first.optional = false;
+            }
+            kept
+        }
     }
 }
 
@@ -1100,6 +1109,9 @@ mod part_tests {
         assert!(archive.iter().all(|p| p.starts_with("govbot-history/")) && !archive.is_empty());
         assert!(current.iter().all(|p| !p.starts_with("govbot-history/")) && !current.is_empty());
         assert_eq!(current.len() + archive.len(), all.len());
+        // The repo a part is cloned from is required: a failure there is an error.
+        assert!(!repo_targets("il:current")[0].optional);
+        assert!(!repo_targets("il:archive")[0].optional);
 
         // A live one-repo locale is all current.
         assert!(repo_targets("dc:archive").is_empty());

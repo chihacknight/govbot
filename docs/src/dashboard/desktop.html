@@ -308,7 +308,7 @@
     <details open><summary>Will it open on my computer?</summary>
       <p>Early builds may be unsigned, so your computer may warn you the first time.</p>
       <ul>
-        <li><b>Mac:</b> right-click the app and choose <b>Open</b>.</li>
+        <li><b>Mac:</b> open Govbot once and click <b>Done</b> on the warning. Then go to <b>System Settings → Privacy &amp; Security</b>, click <b>Open Anyway</b> next to Govbot, and confirm.</li>
         <li><b>Linux (.AppImage):</b> run <code>chmod +x Govbot-linux-x64.AppImage</code>, then run the file.</li>
       </ul></details>
     <details><summary>Already use Claude Code? Prefer the terminal?</summary>
@@ -376,7 +376,7 @@
     var p = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "") + " " + (navigator.userAgent || "");
     var os = /win/i.test(p) ? "win" : /android|iphone|ipad/i.test(p) ? "mac" : /linux|x11|cros/i.test(p) ? "linux" : "mac";
     var d = {
-      mac: { f: "Govbot-mac-arm64.dmg", t: "Download for Mac", s: "Apple Silicon · .dmg", tip: "On a Mac, right-click the app and choose Open." },
+      mac: { f: "Govbot-mac-arm64.dmg", t: "Download for Mac", s: "Apple Silicon · .dmg", tip: "The first time, macOS may block it: open System Settings → Privacy & Security and click Open Anyway." },
       // No Windows build yet: Windows visitors keep the Mac button and get told so.
       win: { f: "Govbot-mac-arm64.dmg", t: "Download for Mac", s: "Apple Silicon · .dmg", tip: "Govbot Desktop is for Mac and Linux for now; Windows is coming." },
       linux: { f: "Govbot-linux-x64.AppImage", t: "Download for Linux", s: "64-bit · .AppImage", tip: "On Linux, run chmod +x on the AppImage, then run it." }

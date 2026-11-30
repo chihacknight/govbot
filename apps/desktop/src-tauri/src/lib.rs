@@ -101,11 +101,13 @@ fn login_path() -> &'static std::ffi::OsStr {
     PATH.get_or_init(|| {
         let from_shell = if cfg!(unix) {
             let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-            Command::new(shell)
-                .args(["-lc", "printf %s \"$PATH\""])
-                .stdin(Stdio::null())
-                .output()
+            // A profile that waits for input or hangs must not freeze the app: give up after
+            // 5 seconds and use the app's own PATH.
+            let mut c = Command::new(shell);
+            c.args(["-lc", "printf %s \"$PATH\""]).stdin(Stdio::null());
+            connect::output_within(c, std::time::Duration::from_secs(5))
                 .ok()
+                .flatten()
                 .filter(|o| o.status.success())
                 .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                 .filter(|p| !p.is_empty())
@@ -192,17 +194,52 @@ fn files_differ(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Copy a bundled program into ~/.govbot/bin, replacing an older copy atomically.
+/// The CLI the app runs for its own Data commands: the copy inside the app, so they work
+/// even when ~/.govbot/bin holds someone's own (maybe older) install. Tests, which have no
+/// app bundle, fall back to ~/.govbot/bin.
+fn app_cli() -> PathBuf {
+    bundled(&exe("govbot")).unwrap_or_else(|_| installed_cli())
+}
+
+/// Identifies a file's contents (not a security check: it only tells our copy from another).
+fn fingerprint(p: &Path) -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    let bytes = std::fs::read(p).ok()?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    Some(format!("{:016x}", h.finish()))
+}
+
+/// What this app last put in ~/.govbot/bin, by program name.
+fn install_record() -> PathBuf {
+    bin_dir().join(".govbot-desktop-installed.json")
+}
+
+/// Copy a bundled program into ~/.govbot/bin, replacing an older copy atomically. A copy
+/// this app didn't put there (install-nightly.sh, a developer build) is left alone and
+/// logged, so the app never downgrades someone's own install.
 fn install_one(name: &str) -> Result<bool, String> {
-    let name = &exe(name);
-    let src = bundled(name)?;
+    let name = exe(name);
+    install_file(&bundled(&name)?, &name)
+}
+
+fn install_file(src: &Path, name: &str) -> Result<bool, String> {
+    let name = &name.to_string();
     let dest = bin_dir().join(name);
-    if !files_differ(&src, &dest) {
+    if !files_differ(src, &dest) {
+        return Ok(false);
+    }
+    let record: Map<String, Value> = std::fs::read_to_string(install_record())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    if dest.exists() && record.get(name).and_then(Value::as_str) != fingerprint(&dest).as_deref() {
+        connect::log("app", "kept_existing", json!(dest.display().to_string()));
         return Ok(false);
     }
     std::fs::create_dir_all(bin_dir()).map_err(|e| e.to_string())?;
     let tmp = bin_dir().join(format!(".{name}.installing"));
-    std::fs::copy(&src, &tmp).map_err(|e| format!("copying {name}: {e}"))?;
+    std::fs::copy(src, &tmp).map_err(|e| format!("copying {name}: {e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -218,6 +255,11 @@ fn install_one(name: &str) -> Result<bool, String> {
             return Ok(false);
         }
         return Err(format!("installing {name}: {e}"));
+    }
+    let mut record = record;
+    if let Some(fp) = fingerprint(&dest) {
+        record.insert(name.clone(), Value::String(fp));
+        let _ = std::fs::write(install_record(), Value::Object(record).to_string());
     }
     Ok(true)
 }
@@ -276,14 +318,21 @@ struct Status {
 
 #[tauri::command]
 async fn status() -> Status {
-    Status {
+    blocking(|| Status {
         cli_installed: is_executable(&installed_cli()),
         mcp_installed: is_executable(&installed_mcp()),
         bin_dir: bin_dir().display().to_string(),
         workspace: workspace().display().to_string(),
         claude_code: connect::claude_code(),
         claude_desktop: connect::claude_desktop(),
-    }
+    })
+    .await
+}
+
+/// Run slow work (other programs, clones, Claude's 30 s health check) on a blocking
+/// thread, so it can't hold up the async workers the updater and the window's calls use.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    tauri::async_runtime::spawn_blocking(f).await.expect("background task panicked")
 }
 
 /// Log the result of a connect / disconnect, and pass it through.
@@ -333,13 +382,18 @@ fn run_checked(mut c: Command, what: &str) -> Result<String, String> {
 /// setup is repaired and someone else's "govbot" entry is replaced.
 #[tauri::command]
 async fn connect_claude_code() -> Result<String, String> {
-    logged("claude_code", "connect", connect_claude_code_inner())
+    logged("claude_code", "connect", blocking(connect_claude_code_inner).await)
 }
 
 fn connect_claude_code_inner() -> Result<String, String> {
     setup()?;
     let claude = find_claude().ok_or("Claude Code isn't installed on this computer.")?;
-    // Re-adding an existing name fails, so replace any earlier registration.
+    // Re-adding an existing name fails, so replace any earlier registration, keeping a
+    // copy to put back if the add fails.
+    let previous = connect::claude_code_config()
+        .ok()
+        .map(|c| c["mcpServers"][SERVER_NAME].clone())
+        .filter(Value::is_object);
     let _ = command(&claude)
         .args(["mcp", "remove", "--scope", "user", SERVER_NAME])
         .output();
@@ -351,12 +405,21 @@ fn connect_claude_code_inner() -> Result<String, String> {
         c.arg("-e").arg(format!("{k}={v}"));
     }
     c.arg("--").arg(installed_mcp());
-    run_checked(c, "claude mcp add")
+    let result = run_checked(c, "claude mcp add");
+    if let (Err(_), Some(prev)) = (&result, previous) {
+        let restored = command(&claude)
+            .args(["mcp", "add-json", SERVER_NAME, &prev.to_string(), "--scope", "user"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        connect::log("claude_code", "restored_previous", json!(restored));
+    }
+    result
 }
 
 #[tauri::command]
 async fn disconnect_claude_code() -> Result<String, String> {
-    logged("claude_code", "disconnect", disconnect_claude_code_inner())
+    logged("claude_code", "disconnect", blocking(disconnect_claude_code_inner).await)
 }
 
 fn disconnect_claude_code_inner() -> Result<String, String> {
@@ -378,6 +441,7 @@ fn edit_desktop_config(add: bool) -> Result<String, String> {
             .unwrap_or(0);
         let backup = path.with_file_name(format!("claude_desktop_config.govbot-backup-{stamp}.json"));
         std::fs::copy(&path, &backup).map_err(|e| format!("backing up the config: {e}"))?;
+        prune_backups(&path, 5);
     }
     let servers = config
         .entry("mcpServers")
@@ -400,11 +464,34 @@ fn edit_desktop_config(add: bool) -> Result<String, String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
+    // Keys keep their order (serde_json's preserve_order), so only govbot's entry changes.
     let text = serde_json::to_string_pretty(&Value::Object(config)).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.govbot-tmp");
+    // Write through a symlink (dotfile managers) instead of replacing it with a file.
+    let target = path.canonicalize().unwrap_or_else(|_| path.clone());
+    let tmp = target.with_extension("json.govbot-tmp");
     std::fs::write(&tmp, text + "\n").map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
     Ok(path.display().to_string())
+}
+
+/// Keep only the newest `keep` backups this app made of a config.
+fn prune_backups(config: &Path, keep: usize) {
+    let (Some(dir), Some(stem)) = (config.parent(), config.file_stem()) else { return };
+    let prefix = format!("{}.govbot-backup-", stem.to_string_lossy());
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut backups: Vec<(u64, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let stamp = name.strip_prefix(&prefix)?.strip_suffix(".json")?.parse().ok()?;
+            Some((stamp, e.path()))
+        })
+        .collect();
+    backups.sort();
+    let extra = backups.len().saturating_sub(keep);
+    for (_, p) in backups.into_iter().take(extra) {
+        let _ = std::fs::remove_file(p);
+    }
 }
 
 #[tauri::command]
@@ -486,8 +573,12 @@ fn part_label(part: &str, catalog_repos: &[&Value]) -> String {
 /// what's on this computer.
 #[tauri::command]
 async fn library() -> Result<Vec<Jurisdiction>, String> {
+    blocking(library_inner).await
+}
+
+fn library_inner() -> Result<Vec<Jurisdiction>, String> {
     let catalog: Value = serde_json::from_str(CATALOG).map_err(|e| e.to_string())?;
-    let mut c = command(installed_cli());
+    let mut c = command(app_cli());
     c.args(["clone", "--list", "--json", "--govbot-dir"]).arg(data_dir());
     let listed: Value = serde_json::from_str(&run_checked(c, "govbot clone --list")?)
         .map_err(|e| format!("reading govbot's list: {e}"))?;
@@ -552,7 +643,7 @@ struct Progress {
 /// Run a govbot data command for one part of a jurisdiction (`spec`, e.g. `il:current`),
 /// streaming its output lines to the window as `govbot-progress` events tagged `code`.
 fn run_with_progress(app: &AppHandle, args: &[&str], spec: &str, code: &str) -> Result<String, String> {
-    let mut c = command(installed_cli());
+    let mut c = command(app_cli());
     c.args(args)
         .arg(spec)
         .arg("--govbot-dir")
@@ -612,13 +703,13 @@ fn spec(code: &str, part: &str) -> Result<String, String> {
 #[tauri::command]
 async fn download(app: AppHandle, code: String, part: String) -> Result<String, String> {
     let spec = spec(&code, &part)?;
-    run_with_progress(&app, &["clone"], &spec, &spec)
+    blocking(move || run_with_progress(&app, &["clone"], &spec, &spec)).await
 }
 
 #[tauri::command]
 async fn remove(app: AppHandle, code: String, part: String) -> Result<String, String> {
     let spec = spec(&code, &part)?;
-    run_with_progress(&app, &["delete"], &spec, &spec)
+    blocking(move || run_with_progress(&app, &["delete"], &spec, &spec)).await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -697,6 +788,37 @@ mod tests {
         let removed: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
         assert!(removed["mcpServers"].get("govbot").is_none());
         assert_eq!(removed["mcpServers"]["other"]["command"], "x");
+
+        // ~/.govbot/bin: our own older copy is replaced; someone else's install is kept.
+        let v1 = home.join("v1");
+        let v2 = home.join("v2");
+        std::fs::write(&v1, "one").unwrap();
+        std::fs::write(&v2, "two").unwrap();
+        assert!(install_file(&v1, "tool").unwrap(), "fresh install");
+        assert!(install_file(&v2, "tool").unwrap(), "our older copy is updated");
+        assert_eq!(std::fs::read_to_string(bin_dir().join("tool")).unwrap(), "two");
+        std::fs::write(bin_dir().join("tool"), "nightly").unwrap();
+        assert!(!install_file(&v1, "tool").unwrap(), "someone else's copy is kept");
+        assert_eq!(std::fs::read_to_string(bin_dir().join("tool")).unwrap(), "nightly");
+
+        // The person's key order survives an edit; only our entry changes.
+        std::fs::write(&cfg, r#"{"zeta":1,"mcpServers":{"other":{"command":"x"}},"alpha":2}"#).unwrap();
+        edit_desktop_config(true).unwrap();
+        let text = std::fs::read_to_string(&cfg).unwrap();
+        let (z, m, a) = (text.find("zeta").unwrap(), text.find("mcpServers").unwrap(), text.find("alpha").unwrap());
+        assert!(z < m && m < a, "key order changed: {text}");
+
+        // Only the newest five backups are kept.
+        let dir = cfg.parent().unwrap();
+        for stamp in 1..=8 {
+            std::fs::write(dir.join(format!("claude_desktop_config.govbot-backup-{stamp}.json")), "{}").unwrap();
+        }
+        prune_backups(&cfg, 5);
+        let left: Vec<String> = std::fs::read_dir(dir).unwrap().flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.contains("govbot-backup-")).collect();
+        assert_eq!(left.len(), 5, "{left:?}");
+        assert!(!left.iter().any(|n| n.ends_with("-1.json")), "{left:?}");
 
         // The Connect state machine, for Claude Desktop (only where the app is installed).
         if connect::desktop_installed() {

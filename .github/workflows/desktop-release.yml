@@ -12,7 +12,8 @@ name: Govbot Desktop
 #   Govbot-mac-arm64.dmg  Govbot-mac-x64.dmg  Govbot-linux-x64.AppImage  Govbot-linux-x64.deb
 #
 # Mac signing: when the Apple secrets below are set, Tauri signs and notarizes the app with
-# them. Without them the build is unsigned (people open it with right-click → Open).
+# them. Without them the app is only ad-hoc signed (tauri.conf.json → bundle.macOS), so the
+# first open needs System Settings → Privacy & Security → Open Anyway.
 #   APPLE_CERTIFICATE           base64 of the Developer ID Application .p12
 #   APPLE_CERTIFICATE_PASSWORD  its password
 #   APPLE_SIGNING_IDENTITY      e.g. "Developer ID Application: Name (TEAMID)"

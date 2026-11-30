@@ -107,7 +107,7 @@ fn record(client: &str, found: &Client) {
 // Claude Code
 // ---------------------------------------------------------------------------
 
-fn claude_code_config() -> Result<Value, String> {
+pub fn claude_code_config() -> Result<Value, String> {
     let path = home().join(".claude.json");
     match std::fs::read_to_string(&path) {
         Ok(text) => serde_json::from_str(&text)
@@ -130,7 +130,7 @@ fn is_ours(entry: &Value) -> bool {
 }
 
 /// Run a command with a deadline; `None` on timeout (the process is killed).
-fn output_within(mut c: std::process::Command, limit: Duration) -> std::io::Result<Option<std::process::Output>> {
+pub fn output_within(mut c: std::process::Command, limit: Duration) -> std::io::Result<Option<std::process::Output>> {
     use std::process::Stdio;
     let mut child = c.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let start = Instant::now();

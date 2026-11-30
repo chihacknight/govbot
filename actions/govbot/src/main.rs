@@ -581,11 +581,16 @@ async fn run_clone_command(cmd: Command) -> anyhow::Result<()> {
                 continue;
             }
             
-            if repo == "all" {
-                // Add all working locales
+            let (name, part) = git::split_part(&repo);
+            if name == "all" {
+                // Add all working locales, keeping a part suffix (`all:current`)
                 let all_locales = govbot::locale::WorkingLocale::all();
                 for loc in all_locales {
-                    repos_to_clone.push(loc.as_lowercase().to_string());
+                    let code = loc.as_lowercase().to_string();
+                    repos_to_clone.push(match part {
+                        Some(p) => format!("{code}:{p}"),
+                        None => code,
+                    });
                 }
             } else {
                 // Validate locale (a part suffix like `il:current` is allowed)

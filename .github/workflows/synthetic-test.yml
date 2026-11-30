@@ -157,7 +157,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ -f /tmp/govbot-synthetic-test.gif ]; then
-            gh release create synthetic-test --title "Synthetic Test Recording" --notes "Latest end-to-end test recording. Updated automatically." 2>/dev/null || true
+            gh release create synthetic-test --latest=false --title "Synthetic Test Recording" --notes "Latest end-to-end test recording. Updated automatically." 2>/dev/null || true
             gh release upload synthetic-test /tmp/govbot-synthetic-test.gif --clobber || true
           fi
 

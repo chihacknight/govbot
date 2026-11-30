@@ -21,18 +21,22 @@ The app is a small Tauri window around two programs it ships with:
 | `govbot` | `actions/govbot` (Rust CLI) | Lists, downloads, updates and deletes data (`clone --list --json`, `clone`, `delete`) |
 | `govbot-mcp` | `actions/mcp`, compiled by Bun into one file | The MCP server Claude runs; needs no Node |
 
-On every launch the app copies both into `~/.govbot/bin/` (`govbot.exe` and
-`govbot-mcp.exe` on Windows; a copy Claude has open there is replaced on the next launch) (where `install-nightly.sh` puts
+On every launch the app copies both into `~/.govbot/bin/` (where `install-nightly.sh` puts
 the CLI and where the MCP server already looks for it) and makes `~/govbot-workspace`, the
-MCP server's default workspace. Then:
+MCP server's default workspace. It only replaces copies it put there itself (recorded in
+`~/.govbot/bin/.govbot-desktop-installed.json`): someone's own install, say a newer nightly CLI,
+is kept and logged as `kept_existing`, and the app runs its bundled CLI for its own Data
+commands either way. Then:
 
 - **Claude Code:** `claude mcp add govbot --scope user -e GOVBOT_WORKSPACE=… -e GOVBOT_BIN=… -- ~/.govbot/bin/govbot-mcp`.
-  Status is `claude mcp get govbot`; Disconnect is `claude mcp remove --scope user govbot`.
+  Status is `claude mcp get govbot`; Disconnect is `claude mcp remove --scope user govbot`. If replacing an existing entry fails, the old one is put back
+  (`claude mcp add-json`).
 - **Claude Desktop:** adds `mcpServers.govbot` to its `claude_desktop_config.json`
   (Mac: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`, Linux, where
   only community builds exist: `~/.config/Claude/`), after saving a dated
   `claude_desktop_config.govbot-backup-*.json` next to it. Other servers and settings are kept;
-  a config that isn't valid JSON is never overwritten. Restart Claude Desktop afterwards.
+  a config that isn't valid JSON is never overwritten. Its keys keep their order, a symlinked config is written
+  through the link, and only the newest five backups are kept. Restart Claude Desktop afterwards.
 - **Data:** jurisdictions and their repos come from the repo's `catalog.json` (`history` repos are
   the archive; `session` and `live` repos are the current session). What's downloaded, and its
   size, comes from `govbot clone --list --json --govbot-dir ~/govbot-workspace/govbot_data`.

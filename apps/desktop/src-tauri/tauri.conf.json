@@ -39,7 +39,10 @@
     ],
     "category": "Utility",
     "shortDescription": "Government data on your computer, connected to Claude.",
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": true,
+    "macOS": {
+      "signingIdentity": "-"
+    }
   },
   "mainBinaryName": "govbot-desktop",
   "plugins": {
