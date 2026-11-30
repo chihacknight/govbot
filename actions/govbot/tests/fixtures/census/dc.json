@@ -1,0 +1,101 @@
+{
+  "result": {
+    "input": {
+      "address": {
+        "address": "1350 Pennsylvania Ave NW, Washington, DC 20004"
+      },
+      "vintage": {
+        "isDefault": false,
+        "id": "425",
+        "vintageName": "ACS2025_Current",
+        "vintageDescription": "ACS2025 Vintage - Current Benchmark"
+      },
+      "benchmark": {
+        "isDefault": true,
+        "benchmarkDescription": "Public Address Ranges - Current Benchmark",
+        "id": "4",
+        "benchmarkName": "Public_AR_Current"
+      }
+    },
+    "addressMatches": [
+      {
+        "tigerLine": {
+          "side": "L",
+          "tigerLineId": "76225908"
+        },
+        "geographies": {
+          "Counties": [
+            {
+              "GEOID": "11001",
+              "STATE": "11",
+              "BASENAME": "District of Columbia",
+              "NAME": "District of Columbia",
+              "CENTLAT": "+38.9047586",
+              "CENTLON": "-077.0162860"
+            }
+          ],
+          "2024 State Legislative Districts - Upper": [
+            {
+              "GEOID": "11002",
+              "STATE": "11",
+              "BASENAME": "2",
+              "NAME": "Ward 2",
+              "CENTLAT": "+38.9000370",
+              "CENTLON": "-077.0463477",
+              "LSY": "2024"
+            }
+          ],
+          "119th Congressional Districts": [
+            {
+              "GEOID": "1198",
+              "STATE": "11",
+              "BASENAME": "Delegate District (at Large)",
+              "NAME": "Delegate District (at Large)",
+              "CENTLAT": "+38.9047586",
+              "CENTLON": "-077.0162860"
+            }
+          ],
+          "States": [
+            {
+              "GEOID": "11",
+              "STATE": "11",
+              "BASENAME": "District of Columbia",
+              "NAME": "District of Columbia",
+              "CENTLAT": "+38.9047586",
+              "CENTLON": "-077.0162860"
+            }
+          ],
+          "Census Tracts": [
+            {
+              "GEOID": "11001980000",
+              "STATE": "11",
+              "BASENAME": "9800",
+              "NAME": "Census Tract 9800",
+              "CENTLAT": "+38.8801546",
+              "CENTLON": "-077.0352173"
+            }
+          ]
+        },
+        "coordinates": {
+          "x": -77.030207502244,
+          "y": 38.895448697639
+        },
+        "addressComponents": {
+          "zip": "20004",
+          "streetName": "PENNSYLVANIA",
+          "preType": "",
+          "city": "WASHINGTON",
+          "preDirection": "",
+          "suffixDirection": "NW",
+          "fromAddress": "1300",
+          "state": "DC",
+          "suffixType": "AVE",
+          "toAddress": "1398",
+          "suffixQualifier": "",
+          "preQualifier": ""
+        },
+        "matchedAddress": "1350 PENNSYLVANIA AVE NW, WASHINGTON, DC, 20004"
+      }
+    ]
+  }
+}

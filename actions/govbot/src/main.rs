@@ -290,6 +290,36 @@ enum Command {
         #[arg(long)]
         overwrite: bool,
     },
+
+    /// Turn a street address into legislative district ids, keeping only the ids.
+    ///
+    /// The address is read from stdin (never an argument), sent once over HTTPS to the
+    /// U.S. Census Bureau's free geocoder, and never saved: only district numbers go
+    /// into the `home:` block of govbot.yml. Exit 3 = no match, exit 4 = geocoder
+    /// unreachable; `--manual` skips the lookup.
+    ///
+    /// Example: echo "345 Kellogg Blvd W, Saint Paul, MN 55102" | govbot locate
+    Locate {
+        /// Census vintage: auto (119th Congress until 2027-01-03, then current) or a name such as ACS2025_Current
+        #[arg(long, default_value = "auto")]
+        vintage: String,
+
+        /// Skip the lookup: STATE then districts, e.g. --manual mn sldu:65 sldl:65b cd:4
+        #[arg(long, num_args = 1.., value_name = "STATE [sldu:N] [sldl:N] [cd:N]")]
+        manual: Vec<String>,
+
+        /// Read a saved geocoder response instead of calling the network (for tests)
+        #[arg(long, value_name = "FILE")]
+        fixture: Option<String>,
+
+        /// Print the result without writing govbot.yml
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Test hook: a localhost URL to use instead of the Census geocoder
+        #[arg(long, hide = true)]
+        base_url: Option<String>,
+    },
 }
 
 
@@ -2618,6 +2648,15 @@ async fn main() -> anyhow::Result<()> {
         }
         Some(cmd @ Command::Tag { .. }) => {
             run_tag_command(cmd).await
+        }
+        Some(Command::Locate { vintage, manual, fixture, dry_run, base_url }) => {
+            let opts = govbot::locate::Options { vintage, manual, fixture, dry_run, base_url };
+            // The lookup is blocking network I/O; keep it off the async runtime's threads.
+            let code = tokio::task::spawn_blocking(move || govbot::locate::run(&opts)).await?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
         }
         Some(cmd @ Command::Build { .. }) => {
             run_build_command(cmd).await

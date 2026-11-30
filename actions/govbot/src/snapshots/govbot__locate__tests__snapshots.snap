@@ -1,0 +1,162 @@
+---
+source: src/locate.rs
+expression: all
+---
+{
+  "dc": {
+    "state": "dc",
+    "divisions": [
+      {
+        "ocd": "ocd-division/country:us/state:dc/sldu:2",
+        "kind": "sldu",
+        "vintage": "ACS2025_Current",
+        "layer": "2024 State Legislative Districts - Upper"
+      },
+      {
+        "ocd": "ocd-division/country:us/state:dc/cd:at-large",
+        "kind": "cd",
+        "vintage": "ACS2025_Current",
+        "layer": "119th Congressional Districts"
+      }
+    ],
+    "resolved_at": "2026-11-29T12:00:00Z"
+  },
+  "ma": {
+    "state": "ma",
+    "divisions": [
+      {
+        "ocd": "ocd-division/country:us/state:ma/sldu:norfolk_and_suffolk",
+        "kind": "sldu",
+        "vintage": "ACS2025_Current",
+        "layer": "2024 State Legislative Districts - Upper"
+      },
+      {
+        "ocd": "ocd-division/country:us/state:ma/sldl:14th_suffolk",
+        "kind": "sldl",
+        "vintage": "ACS2025_Current",
+        "layer": "2024 State Legislative Districts - Lower"
+      },
+      {
+        "ocd": "ocd-division/country:us/state:ma/cd:7",
+        "kind": "cd",
+        "vintage": "ACS2025_Current",
+        "layer": "119th Congressional Districts"
+      }
+    ],
+    "resolved_at": "2026-11-29T12:00:00Z"
+  },
+  "mn_acs2025": {
+    "state": "mn",
+    "divisions": [
+      {
+        "ocd": "ocd-division/country:us/state:mn/sldu:65",
+        "kind": "sldu",
+        "vintage": "ACS2025_Current",
+        "layer": "2024 State Legislative Districts - Upper"
+      },
+      {
+        "ocd": "ocd-division/country:us/state:mn/sldl:65b",
+        "kind": "sldl",
+        "vintage": "ACS2025_Current",
+        "layer": "2024 State Legislative Districts - Lower"
+      },
+      {
+        "ocd": "ocd-division/country:us/state:mn/cd:4",
+        "kind": "cd",
+        "vintage": "ACS2025_Current",
+        "layer": "119th Congressional Districts"
+      }
+    ],
+    "resolved_at": "2026-11-29T12:00:00Z"
+  },
+  "mn_current": {
+    "state": "mn",
+    "divisions": [
+      {
+        "ocd": "ocd-division/country:us/state:mn/sldu:65",
+        "kind": "sldu",
+        "vintage": "Current_Current",
+        "layer": "2026 State Legislative Districts - Upper"
+      },
+      {
+        "ocd": "ocd-division/country:us/state:mn/sldl:65b",
+        "kind": "sldl",
+        "vintage": "Current_Current",
+        "layer": "2026 State Legislative Districts - Lower"
+      },
+      {
+        "ocd": "ocd-division/country:us/state:mn/cd:4",
+        "kind": "cd",
+        "vintage": "Current_Current",
+        "layer": "120th Congressional Districts"
+      }
+    ],
+    "resolved_at": "2026-11-29T12:00:00Z"
+  },
+  "ne": {
+    "state": "ne",
+    "divisions": [
+      {
+        "ocd": "ocd-division/country:us/state:ne/sldu:28",
+        "kind": "sldu",
+        "vintage": "ACS2025_Current",
+        "layer": "2024 State Legislative Districts - Upper"
+      },
+      {
+        "ocd": "ocd-division/country:us/state:ne/cd:1",
+        "kind": "cd",
+        "vintage": "ACS2025_Current",
+        "layer": "119th Congressional Districts"
+      }
+    ],
+    "resolved_at": "2026-11-29T12:00:00Z"
+  },
+  "vt": {
+    "state": "vt",
+    "divisions": [
+      {
+        "ocd": "ocd-division/country:us/state:vt/sldu:washington",
+        "kind": "sldu",
+        "vintage": "ACS2025_Current",
+        "layer": "2024 State Legislative Districts - Upper"
+      },
+      {
+        "ocd": "ocd-division/country:us/state:vt/sldl:washington-4",
+        "kind": "sldl",
+        "vintage": "ACS2025_Current",
+        "layer": "2024 State Legislative Districts - Lower"
+      },
+      {
+        "ocd": "ocd-division/country:us/state:vt/cd:at-large",
+        "kind": "cd",
+        "vintage": "ACS2025_Current",
+        "layer": "119th Congressional Districts"
+      }
+    ],
+    "resolved_at": "2026-11-29T12:00:00Z"
+  },
+  "wy": {
+    "state": "wy",
+    "divisions": [
+      {
+        "ocd": "ocd-division/country:us/state:wy/sldu:8",
+        "kind": "sldu",
+        "vintage": "ACS2025_Current",
+        "layer": "2024 State Legislative Districts - Upper"
+      },
+      {
+        "ocd": "ocd-division/country:us/state:wy/sldl:11",
+        "kind": "sldl",
+        "vintage": "ACS2025_Current",
+        "layer": "2024 State Legislative Districts - Lower"
+      },
+      {
+        "ocd": "ocd-division/country:us/state:wy/cd:at-large",
+        "kind": "cd",
+        "vintage": "ACS2025_Current",
+        "layer": "119th Congressional Districts"
+      }
+    ],
+    "resolved_at": "2026-11-29T12:00:00Z"
+  }
+}

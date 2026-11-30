@@ -1,0 +1,101 @@
+{
+  "result": {
+    "input": {
+      "address": {
+        "address": "1445 K St, Lincoln, NE 68508"
+      },
+      "vintage": {
+        "isDefault": false,
+        "id": "425",
+        "vintageName": "ACS2025_Current",
+        "vintageDescription": "ACS2025 Vintage - Current Benchmark"
+      },
+      "benchmark": {
+        "isDefault": true,
+        "benchmarkDescription": "Public Address Ranges - Current Benchmark",
+        "id": "4",
+        "benchmarkName": "Public_AR_Current"
+      }
+    },
+    "addressMatches": [
+      {
+        "tigerLine": {
+          "side": "R",
+          "tigerLineId": "28253319"
+        },
+        "geographies": {
+          "Counties": [
+            {
+              "GEOID": "31109",
+              "STATE": "31",
+              "BASENAME": "Lancaster",
+              "NAME": "Lancaster County",
+              "CENTLAT": "+40.7839108",
+              "CENTLON": "-096.6877572"
+            }
+          ],
+          "2024 State Legislative Districts - Upper": [
+            {
+              "GEOID": "31028",
+              "STATE": "31",
+              "BASENAME": "28",
+              "NAME": "State Senate District 28",
+              "CENTLAT": "+40.8030357",
+              "CENTLON": "-096.6660060",
+              "LSY": "2024"
+            }
+          ],
+          "119th Congressional Districts": [
+            {
+              "GEOID": "3101",
+              "STATE": "31",
+              "BASENAME": "1",
+              "NAME": "Congressional District 1",
+              "CENTLAT": "+41.3763391",
+              "CENTLON": "-096.9806670"
+            }
+          ],
+          "States": [
+            {
+              "GEOID": "31",
+              "STATE": "31",
+              "BASENAME": "Nebraska",
+              "NAME": "Nebraska",
+              "CENTLAT": "+41.5381095",
+              "CENTLON": "-099.7949779"
+            }
+          ],
+          "Census Tracts": [
+            {
+              "GEOID": "31109002001",
+              "STATE": "31",
+              "BASENAME": "20.01",
+              "NAME": "Census Tract 20.01",
+              "CENTLAT": "+40.8041880",
+              "CENTLON": "-096.6997014"
+            }
+          ]
+        },
+        "coordinates": {
+          "x": -96.699355619671,
+          "y": 40.809128939601
+        },
+        "addressComponents": {
+          "zip": "68508",
+          "streetName": "K",
+          "preType": "",
+          "city": "LINCOLN",
+          "preDirection": "",
+          "suffixDirection": "",
+          "fromAddress": "1401",
+          "state": "NE",
+          "suffixType": "ST",
+          "toAddress": "1599",
+          "suffixQualifier": "",
+          "preQualifier": ""
+        },
+        "matchedAddress": "1445 K ST, LINCOLN, NE, 68508"
+      }
+    ]
+  }
+}

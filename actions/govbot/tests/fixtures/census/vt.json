@@ -1,0 +1,112 @@
+{
+  "result": {
+    "input": {
+      "address": {
+        "address": "115 State St, Montpelier, VT 05633"
+      },
+      "vintage": {
+        "isDefault": false,
+        "id": "425",
+        "vintageName": "ACS2025_Current",
+        "vintageDescription": "ACS2025 Vintage - Current Benchmark"
+      },
+      "benchmark": {
+        "isDefault": true,
+        "benchmarkDescription": "Public Address Ranges - Current Benchmark",
+        "id": "4",
+        "benchmarkName": "Public_AR_Current"
+      }
+    },
+    "addressMatches": [
+      {
+        "tigerLine": {
+          "side": "R",
+          "tigerLineId": "648478220"
+        },
+        "geographies": {
+          "Counties": [
+            {
+              "GEOID": "50023",
+              "STATE": "50",
+              "BASENAME": "Washington",
+              "NAME": "Washington County",
+              "CENTLAT": "+44.2735134",
+              "CENTLON": "-072.6150676"
+            }
+          ],
+          "2024 State Legislative Districts - Upper": [
+            {
+              "GEOID": "50WAS",
+              "STATE": "50",
+              "BASENAME": "Washington",
+              "NAME": "Washington Senatorial District",
+              "CENTLAT": "+44.2721062",
+              "CENTLON": "-072.6179129",
+              "LSY": "2024"
+            }
+          ],
+          "2024 State Legislative Districts - Lower": [
+            {
+              "GEOID": "50WA4",
+              "STATE": "50",
+              "BASENAME": "Washington-4",
+              "NAME": "Washington-4 State House District",
+              "CENTLAT": "+44.2659363",
+              "CENTLON": "-072.5717225",
+              "LSY": "2024"
+            }
+          ],
+          "119th Congressional Districts": [
+            {
+              "GEOID": "5000",
+              "STATE": "50",
+              "BASENAME": "Congressional District (at Large)",
+              "NAME": "Congressional District (at Large)",
+              "CENTLAT": "+44.0693363",
+              "CENTLON": "-072.6660619"
+            }
+          ],
+          "States": [
+            {
+              "GEOID": "50",
+              "STATE": "50",
+              "BASENAME": "Vermont",
+              "NAME": "Vermont",
+              "CENTLAT": "+44.0693363",
+              "CENTLON": "-072.6660619"
+            }
+          ],
+          "Census Tracts": [
+            {
+              "GEOID": "50023954600",
+              "STATE": "50",
+              "BASENAME": "9546",
+              "NAME": "Census Tract 9546",
+              "CENTLAT": "+44.2749629",
+              "CENTLON": "-072.5868342"
+            }
+          ]
+        },
+        "coordinates": {
+          "x": -72.580283682082,
+          "y": 44.261260106574
+        },
+        "addressComponents": {
+          "zip": "05602",
+          "streetName": "STATE",
+          "preType": "",
+          "city": "MONTPELIER",
+          "preDirection": "",
+          "suffixDirection": "",
+          "fromAddress": "115",
+          "state": "VT",
+          "suffixType": "ST",
+          "toAddress": "131",
+          "suffixQualifier": "",
+          "preQualifier": ""
+        },
+        "matchedAddress": "115 STATE ST, MONTPELIER, VT, 05602"
+      }
+    ]
+  }
+}
