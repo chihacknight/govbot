@@ -28,6 +28,16 @@
   .cl-meta { margin-top: 14px; font-size: 14.5px; line-height: 1.7; }
   .cl-meta a, .cl-open a { color: var(--gb-link); }
   .cl-open { margin-top: 6px; font-size: 14px; line-height: 1.6; max-width: 40em; }
+  /* The app in a Mac window, in the visitor's theme (dark is the site default). */
+  .cl-mac { margin: 0; }
+  .cl-mac img { display: block; width: 100%; height: auto; border-radius: 14px; box-shadow: var(--gb-shadow); }
+  .cl-mac-light { display: none !important; }
+  :root[data-theme="light"] .cl-mac-light { display: block !important; }
+  :root[data-theme="light"] .cl-mac-dark { display: none !important; }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme]) .cl-mac-light { display: block !important; }
+    :root:not([data-theme]) .cl-mac-dark { display: none !important; }
+  }
   .cl-shot { margin: 0; border-radius: 14px; overflow: hidden; border: 1px solid var(--gb-border-strong); background: var(--gb-surface);
     box-shadow: var(--gb-shadow); }
   .cl-shot img { display: block; width: 100%; height: auto; }
@@ -90,7 +100,7 @@
 <body>
 <header class="gb-header">
   <a class="gb-brand" href="../" aria-label="Govbot home">
-    <img class="gb-brand-mark" src="assets/govbot-mark.webp" width="46" height="46" alt="" aria-hidden="true">
+    <img class="gb-brand-mark" src="assets/govbot-logo.webp" width="46" height="46" alt="" aria-hidden="true">
     <span class="gb-brand-name">Govbot</span>
   </a>
   <nav class="gb-nav" aria-label="Primary">
@@ -262,9 +272,9 @@
       </div>
       <p class="cl-open"><b>Opening it the first time.</b> Early builds may be unsigned. <span id="cl-tip"></span></p>
     </div>
-    <figure class="cl-shot">
-      <img src="assets/claude/cited-answer.webp" srcset="assets/claude/cited-answer-700.webp 700w, assets/claude/cited-answer.webp 1400w" sizes="(min-width: 960px) 900px, 92vw" width="1400" height="1179" decoding="async" alt="Claude answering “Find one Illinois bill about rent or tenants”. It used Govbot, names HB5528, and lists the repository, commit, file path and a link to the official ILGA bill status page.">
-      <figcaption>Every answer says where it came from, down to the file and the official page.</figcaption>
+    <figure class="cl-mac">
+      <img class="cl-mac-light" src="assets/desktop/app-mac-light.webp" width="1488" height="1090" decoding="async" alt="Govbot Desktop on a Mac: the Data section with Illinois and Wyoming downloaded and Download buttons for California and D.C.">
+      <img class="cl-mac-dark" src="assets/desktop/app-mac-dark.webp" width="1488" height="1090" decoding="async" alt="Govbot Desktop on a Mac in the dark theme: the Data section with Illinois and Wyoming downloaded and Download buttons for California and D.C.">
     </figure>
   </section>
 
@@ -285,6 +295,10 @@
     <li class="cl-step"><div>
       <h3>Connect Claude</h3>
       <p>One click connects govbot to Claude Code and to Claude Desktop. Then ask Claude about bills, votes and legislators. Answers come from the data on your own computer, with a citation for every claim. Restart Claude Desktop after you connect it.</p>
+    <figure class="cl-shot">
+      <img src="assets/claude/cited-answer.webp" srcset="assets/claude/cited-answer-700.webp 700w, assets/claude/cited-answer.webp 1400w" sizes="(min-width: 800px) 760px, 92vw" loading="lazy" width="1400" height="1179" decoding="async" alt="Claude answering “Find one Illinois bill about rent or tenants”. It used Govbot, names HB5528, and lists the repository, commit, file path and a link to the official ILGA bill status page.">
+      <figcaption>Every answer says where it came from, down to the file and the official page.</figcaption>
+    </figure>
     </div></li>
     <li class="cl-step"><div>
       <h3>Contribute your computer <span class="cl-soon">Coming soon</span></h3>
@@ -328,7 +342,7 @@
   <div class="gb-footer-grid">
     <div>
       <div class="gb-footer-brand">
-        <img src="assets/govbot-mark.webp" width="26" height="26" alt="" aria-hidden="true">
+        <img src="assets/govbot-logo.webp" width="26" height="26" alt="" aria-hidden="true">
         <span class="gb-brand-name">Govbot</span>
       </div>
       <p class="gb-footer-blurb">Government is always moving. Govbot helps you see it — and it's all open for you to use.</p>

@@ -943,7 +943,7 @@ Apple Silicon), plain links to the other builds, all pointing at `https://github
 published by the automatic `desktop-v<version>` release that a merge bumping the app's version creates), with first-open tips per OS. It reuses the real Claude screenshots in
 `dashboard/assets/claude/` (retake when Claude's UI changes). `dashboard/claude.html`
 is only a redirect (hash kept) to it, so old links work. The homepage links it from the `#desktop` band (above
-"Built together"), the Projects menu and the footer. The retired `.mcpb` extension (`actions/mcp` bundle) is no longer promoted on the site.
+"Built together"), the Projects menu and the footer. The retired `.mcpb` extension (`actions/mcp` bundle) is no longer promoted on the site. Its hero shows the app in a Mac window (`assets/desktop/app-mac-light.webp` / `-dark.webp`, swapped by the site theme like the rest of the page); the cited Claude answer sits under "Connect Claude".
 
 **Global search is cross-site.** The shared header/drawer `.gb-search` boxes (wired in
 `govbot-shell.js`) route to `search.html#q=<query>` (not `legislation.html` any more). `search.html`
@@ -975,9 +975,10 @@ fetches don't lose the place) scrolls to and briefly flashes (`.race-flash`) tha
 
 **Every page now wears the same shell as the Homepage** — the old
 per-page tab bar + brandbar (logo + 3-button light/auto/dark theme pill) have been **retired**.
-All six pages (the five flagships plus the utility `search.html`) share, byte-for-byte, the global-nav header (`.gb-header`: the `assets/govbot-mark.webp`
-robot logo linking to the Homepage — enlarged to 46px with a 28px "Govbot" wordmark that is **true gold
-(`#E5B94E`, via `--gb-brand-word`) in dark mode** and the normal text colour in light mode, the Projects / Data mega-menus + How Govbot Works /
+All six pages (the five flagships plus the utility `search.html`) share, byte-for-byte, the global-nav header (`.gb-header`: the `assets/govbot-logo.webp`
+mascot logo (the baseball-cap robot from Govbot Desktop, one transparent drawing for both themes; the
+old `govbot-mark.webp` stays only as the social-bots feed avatar) linking to the Homepage — enlarged to 46px with a 28px "Govbot" wordmark that is **Chicago sky blue
+(`--gb-primary-hi`, via `--gb-brand-word`) in dark mode** and the normal text colour in light mode, the Projects / Data mega-menus + How Govbot Works /
 **GitHub Repo** plain links (the "GitHub Repo ↗" link → the repo, in a new tab; formerly labelled
 "About"), the global `.gb-search`, and a single `[data-gb-theme-toggle]` icon button), the
 mobile `.gb-drawer` (hamburger → search + the **same nav as desktop**: collapsible "Projects" / "Data"
@@ -985,7 +986,7 @@ mobile `.gb-drawer` (hamburger → search + the **same nav as desktop**: collaps
 then How Govbot Works / GitHub Repo ↗; no separate "Home" link, the logo goes home; a tap on any link,
 including the spans inside a group item, closes the drawer), the civic `.gb-footer` — **the header, mobile drawer and footer are each one template for the whole site**: `docs/theme/header.html` (header + drawer) and `docs/theme/footer.html` are the single sources, written into `docs/theme/index.hbs` (homepage + doc pages) and every `docs/src/dashboard/*.html` page by `python3 docs/theme/sync_shell.py` (`--check` reports drift); edit the templates, never a page copy. Placeholders: `{ROOT}` site-root folder, `{HOME}` the homepage (`index.html` on mdbook pages, whose `path_to_root` is empty at the top level), `{DASH}` the dashboard folder. The current page's nav/drawer link gets `aria-current` at runtime in `govbot-shell.js` (a same-site path match), not in the markup; search forms carry `action="{DASH}search.html"` so they work from any page. **Header nav:** **Projects ▾** (only things built on Govbot: Legislation, Hearings & Public Comment, **Know Your Ballot ↗** (one item, "Every race, candidate, judge & question on your ballot, by address", with its elections as small pills under it, `.mega-states`, in two groups: **Upcoming** (Chicago · Feb 23, Jacksonville · Mar 9, Denver · Apr 6, Oak Park · Apr 6, Wisconsin spring · Apr 6) and **Past · Nov 2026 midterms** (Illinois, Michigan, Minnesota, Wisconsin), each label with a coloured underline — green upcoming, blue past (`.mega-states-h.is-up` / `.is-past`, `.gb-when` in the footer); the footer's Explore column lists them the same way, `.gb-footer-sub`; add a new guide in all three places) + "All projects" → the homepage carousel) · Data ▾ (the Follow ▾ menu and the homepage's "Follow along" RSS slide were removed; RSS feeds stay linked from each dashboard) · How Govbot Works · GitHub Repo ↗ (the About page is linked from the footer as "Legacy Site/Documentation"); between 861–1180px the search box collapses to a search icon (`.gb-search-btn`) so the nav never wraps. Its headings are `div.gb-footer-h[role=heading]`, not `<h4>`, because mdbook turns every `<h4>` into a self-link; all footer copy is full-contrast `--gb-text` with green headings (a 30%-black
 mix of the page colour in dark mode, the plain `--gb-surface` in light mode so it isn't a grey slab; the
-`assets/govbot-mark.webp` robot logo + brand blurb + a `.gb-social` row of gold-outline social chips —
+`assets/govbot-logo.webp` mascot logo + brand blurb + a `.gb-social` row of gold-outline social chips —
 Bluesky / Threads / X / Instagram, styled in `govbot.css` off the `--gb-gold` tokens so they adapt
 per theme — plus Explore / Transparency / Community columns), and the floating `.gb-to-top` liquid-glass "Back to Top" pill —
 all wired by the shared `assets/govbot-shell.js` (so every page also loads that script). The active
