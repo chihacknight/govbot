@@ -7,6 +7,31 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
 
+  // Prompts to paste into Claude once it's connected. The first starts from the person:
+  // where they live and what they care about. (A later PR turns its answer into a
+  // personal feed of local, state and federal activity on those issues.)
+  const PROMPTS = [
+    {
+      label: "Start here",
+      text: "Use Govbot: ask me where I live and which issues I care about, then show me what my city, state and Congress are doing on them, newest first, with a link to each source.",
+    },
+    { label: "", text: "Use Govbot: what housing bills moved in Illinois this month?" },
+    { label: "", text: "Use Govbot: who are my state legislators, and what have they sponsored this session?" },
+    { label: "", text: "Use Govbot: how did my state senator vote on the budget?" },
+  ];
+  let copied = $state("");
+  async function copyPrompt(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = text;
+      setTimeout(() => {
+        if (copied === text) copied = "";
+      }, 1800);
+    } catch (e) {
+      invoke("log_app_event", { event: "copy_failed", detail: String(e) }).catch(() => {});
+    }
+  }
+
   // One Claude client's state; mirrors ClientState in src-tauri/src/connect.rs.
   type ClientState =
     | { state: "not_installed" }
@@ -420,11 +445,18 @@
       {/if}
 
       <div class="try">
-        <h3>Then try asking</h3>
-        <ul>
-          <li>“What housing bills moved in Illinois this month?”</li>
-          <li>“Who sponsored the most bills in Wyoming this session?”</li>
-          <li>“How did my state senator vote on the budget?”</li>
+        <h3>Then paste a prompt into Claude</h3>
+        <p class="small">Starting with “Use Govbot” makes Claude look in your data instead of searching the web.</p>
+        <ul class="prompts">
+          {#each PROMPTS as p, i (p.text)}
+            <li class:lead={i === 0}>
+              {#if p.label}<span class="prompt-label">{p.label}</span>{/if}
+              <code>{p.text}</code>
+              <button class="ghost copy" onclick={() => copyPrompt(p.text)} aria-label={`Copy: ${p.text}`}>
+                {copied === p.text ? "Copied" : "Copy"}
+              </button>
+            </li>
+          {/each}
         </ul>
         <p class="small">Claude can also download a state's data itself when you ask.</p>
       </div>
@@ -800,10 +832,40 @@
   .try {
     margin-top: 24px;
   }
-  .try ul {
+  .prompts {
+    list-style: none;
+    padding: 0;
     margin: 12px 0;
-    padding-left: 20px;
-    line-height: 1.8;
+    display: grid;
+    gap: 10px;
+  }
+  .prompts li {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 4px 14px;
+    padding: 12px 12px 12px 16px;
+    border: 1px solid var(--app-pane-border);
+    border-radius: var(--gb-radius);
+    background: var(--app-inset);
+  }
+  .prompts li.lead {
+    border: 1.5px solid var(--gb-primary);
+  }
+  .prompt-label {
+    grid-column: 1 / -1;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--gb-primary-hi);
+  }
+  .prompts code {
+    font: 14px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--gb-text);
+    white-space: normal;
+  }
+  .copy {
+    padding: 6px 14px;
+    font-size: 13px;
   }
   .small {
     font-size: 14px;
