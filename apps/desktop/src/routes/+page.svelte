@@ -260,7 +260,7 @@
     </div>
     <div class="glass">
       <button class="version" onclick={() => checkForUpdates(false)} disabled={updates.s.state === "checking" || updates.s.state === "downloading"} title="Check for updates">
-        {#if updates.s.state === "checking"}Checking…{:else if updates.s.state === "up_to_date"}Up to date{#if updates.current} · v{updates.current}{/if}{:else}Check for updates{#if updates.current} · v{updates.current}{/if}{/if}
+        {#if updates.s.state === "checking"}Checking…{:else if updates.s.state === "up_to_date"}Up to date{#if updates.current}{` · v${updates.current}`}{/if}{:else}Check for updates{#if updates.current}{` · v${updates.current}`}{/if}{/if}
       </button>
       <label class="theme">
         <span class="sr">Theme</span>
