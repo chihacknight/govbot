@@ -1,0 +1,162 @@
+# Govbot Desktop
+
+The easy way to connect govbot to Claude. The app is one screen with three sections:
+
+1. **Data** (top): one Download button per state, for its latest data (the current session).
+   Earlier sessions (the archive, often several GB) sit behind an **Other versions** link,
+   and the app shows the archive's size and asks before downloading it.
+2. **Connect Claude**: one click to connect govbot to Claude Code or Claude Desktop, then ask
+   Claude about bills, votes and legislators.
+3. **Contribute your computer** (coming soon): lend your home connection to scrapers that
+   cloud servers can't reach.
+ Answers come from data on your computer, with a citation for every claim.
+There is nothing else to install: no Node, no Rust, no terminal.
+
+## How it works
+
+The app is a small Tauri window around two programs it ships with:
+
+| Program | From | Job |
+|---|---|---|
+| `govbot` | `actions/govbot` (Rust CLI) | Lists, downloads, updates and deletes data (`clone --list --json`, `clone`, `delete`) |
+| `govbot-mcp` | `actions/mcp`, compiled by Bun into one file | The MCP server Claude runs; needs no Node |
+
+On every launch the app copies both into `~/.govbot/bin/` (where `install-nightly.sh` puts
+the CLI and where the MCP server already looks for it) and makes `~/govbot-workspace`, the
+MCP server's default workspace. It only replaces copies it put there itself (recorded in
+`~/.govbot/bin/.govbot-desktop-installed.json`): someone's own install, say a newer nightly CLI,
+is kept and logged as `kept_existing`, and the app runs its bundled CLI for its own Data
+commands either way. Then:
+
+- **Claude Code:** `claude mcp add govbot --scope user -e GOVBOT_WORKSPACE=… -e GOVBOT_BIN=… -- ~/.govbot/bin/govbot-mcp`.
+  Status is `claude mcp get govbot`; Disconnect is `claude mcp remove --scope user govbot`. If replacing an existing entry fails, the old one is put back
+  (`claude mcp add-json`).
+- **Claude Desktop:** adds `mcpServers.govbot` to its `claude_desktop_config.json`
+  (Mac: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`, Linux, where
+  only community builds exist: `~/.config/Claude/`), after saving a dated
+  `claude_desktop_config.govbot-backup-*.json` next to it. Other servers and settings are kept;
+  a config that isn't valid JSON is never overwritten. Its keys keep their order, a symlinked config is written
+  through the link, and only the newest five backups are kept. Restart Claude Desktop afterwards.
+- **Data:** jurisdictions and their repos come from the repo's `catalog.json` (`history` repos are
+  the archive; `session` and `live` repos are the current session). What's downloaded, and its
+  size, comes from `govbot clone --list --json --govbot-dir ~/govbot-workspace/govbot_data`.
+  Downloads run `govbot clone <code>:current` or `<code>:archive`; Delete runs the same with
+  `govbot delete`.
+
+Outside programs are always run with an argument list, never a shell string. The app finds
+`claude` through the login shell's `PATH` on Mac and Linux, because apps opened from the Dock
+or a menu don't get it; on Windows it also looks for `claude.exe`/`claude.cmd` in
+`%USERPROFILE%\.local\bin` and `%APPDATA%\npm`. Windows runs them without flashing a console.
+
+## Connect states
+
+Each Claude client is always in exactly one state (`ClientState` in
+`src-tauri/src/connect.rs`; the window's `view()` in `src/routes/+page.svelte` has a case for
+every one, and `npm run check` fails if a new state isn't handled). Every state change, warning,
+error and connect/disconnect is appended to `~/.govbot/logs/desktop.log` as one JSON line, so a
+situation the app doesn't handle yet is still on record.
+
+| State | How it's detected | Card shows | Actions |
+|---|---|---|---|
+| `not_installed` | Code: no `claude` on the login PATH. Desktop: no `Claude.app` (Mac), no `%LOCALAPPDATA%\AnthropicClaude` or settings folder (Windows), no settings folder (Linux) | Not installed | Get Claude ↗ |
+| `not_connected` | No `govbot` server in Claude Code's user config (`~/.claude.json`) / Claude Desktop's `mcpServers` | Not connected | Connect |
+| `connected` | Our entry (command = `~/.govbot/bin/govbot-mcp`), program present; Code: `claude mcp get` says `✔ Connected` | Connected | Disconnect |
+| `connected_via_extension` | Desktop only: the govbot `.mcpb` extension is installed and turned on | Connected (manage it in Claude's settings) | none |
+| `needs_restart` | Desktop only: we wrote the entry after the running Claude Desktop started | Restart Claude | Disconnect |
+| `failing` | Our entry, but the program is missing, or `claude mcp get` says `✘ Failed to connect` (its `Issue:` is shown) | Not working | Repair, Disconnect |
+| `other_setup` | A `govbot` entry this app didn't write (a manual or development setup) | Set up elsewhere | Use this app's Govbot (replaces it) |
+| `error` | The state can't be read: a config that isn't JSON, `claude` failing to run | Can't tell | Check again |
+
+Warnings (shown on the card and logged, but not states of their own):
+
+- Claude Code: govbot also set up in a project's local scope (that copy wins there).
+- Claude Code: the health check timed out, or printed a status we don't recognize.
+- Claude Desktop: govbot both as an extension and in the config (its tools appear twice).
+- Claude Desktop: the govbot extension is installed but turned off.
+
+Known gaps, not detected: Claude Code project-scope `.mcp.json` files (they live in each
+project), and whether Claude Desktop really loaded the server (`needs_restart` is inferred, and only on
+Mac; on Windows and Linux a fresh connect shows `connected` and the message says to reopen Claude).
+
+## Develop
+
+Needs Rust, Bun and Node (on Linux also WebKitGTK: `libwebkit2gtk-4.1-dev`; on Windows run
+the sidecar script from Git Bash).
+
+```sh
+cd apps/desktop
+npm install
+sh scripts/build-sidecars.sh      # builds src-tauri/binaries/govbot-<triple>, govbot-mcp-<triple>
+npm run tauri dev                 # live-reloading window
+npm run check                     # svelte-check
+(cd src-tauri && cargo test)      # backend tests, in a throwaway HOME
+npm run tauri build               # Govbot.app + .dmg in src-tauri/target/release/bundle/
+```
+
+To try it without touching your real Claude settings, start it with another home folder:
+`HOME=/tmp/govbot-try src-tauri/target/release/bundle/macos/Govbot.app/Contents/MacOS/govbot-desktop`.
+
+The mascot is a plain crop of the middle robot in `assets/govbot-mascot.jpeg`:
+`assets/govbot.png` (on its paper, the app icon: `npx tauri icon assets/govbot.png` makes
+`src-tauri/icons/`) and `assets/govbot-clear.png` (paper made transparent by
+`scripts/mascot-transparent.py`, used in the window so it sits on the page colour).
+
+The UI reuses the site's design system (`docs/src/dashboard/assets/govbot.css`) and flags;
+it opens in the light theme, and the header's Theme menu switches to the dark theme or Match
+system (saved in `localStorage["govbot-theme"]`). The look is one flat page colour, panes that
+lift off it with a soft shadow, and frosted glass for anything floating over content (the
+header menu, and the header itself once you scroll). Those surfaces are the `--app-*` tokens at
+the top of the page's styles, so a future theme only overrides tokens.
+
+## Updates
+
+The app keeps itself up to date with Tauri's updater (`src/updates.svelte.ts`,
+`plugins.updater` in `src-tauri/tauri.conf.json`):
+
+1. On launch and every 6 hours it fetches
+   `https://github.com/chihacknight/govbot/releases/latest/download/latest.json`.
+   The header's "Check for updates · v0.1.0" button checks on demand.
+2. When that names a newer version, the app downloads it in the background. The updater only
+   accepts a file signed by the updater key: its public half is in `tauri.conf.json`, so a
+   tampered or foreign download is refused ("The signature verification failed").
+3. A banner says "Govbot 0.2.0 is ready" with **Restart to update**. Restarting installs it
+   and opens the new version, whose first
+   launch copies its own `govbot` CLI and MCP server into `~/.govbot/bin`, so Claude gets
+   them too. Data and Claude connections are untouched.
+4. Anything that fails leaves the current version running and is logged to
+   `~/.govbot/logs/desktop.log` (`update_found`, `update_ready`, `update_installed`,
+   `update_*_failed`). A failed download or install shows a link to the download page; an
+   offline check stays silent.
+
+What each install type updates: Mac `.app` and Linux AppImage update
+in place. A Linux `.deb` installed system-wide may not be writable by the app; then the
+banner links to the download page.
+
+**Releasing a version:** bump `version` in `src-tauri/tauri.conf.json` (and `package.json`) in
+a PR and merge it. That's all: on main the workflow sees there's no `desktop-v<version>` release
+yet, builds every platform, signs the update files (`*.app.tar.gz`, `.AppImage`, `.deb`, each
+with a `.sig`), writes `latest.json` (`scripts/latest-json.py`), tags the merge commit
+`desktop-v<version>` and publishes it all as the repo's latest release. A merge that keeps the
+version only builds (republishing the same version would never reach installed apps). Installed
+apps see a new release within 6 hours, or at their next launch.
+
+**The signing key:** the private half is the `TAURI_SIGNING_PRIVATE_KEY` repo secret (with
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, empty), and a copy should live in the team's password
+manager. Lose it and installed apps can never update again (people would have to reinstall
+by hand); leak it and someone could ship an update. To rotate, ship one last release signed
+with the old key whose `tauri.conf.json` carries the new public key.
+
+## Release
+
+`.github/workflows/desktop-release.yml` builds every PR that touches the app (and on
+`workflow_dispatch`) for Mac Apple Silicon and Intel (`.dmg`) and Linux (`.AppImage`,
+`.deb`). Windows is left out of the first release: the code handles it (paths, `.exe`
+names, no console windows), but it has never been built or run. A merge to main that changes the version publishes them as the repo's latest release
+under fixed names (`Govbot-mac-arm64.dmg`, `Govbot-mac-x64.dmg`,
+`Govbot-linux-x64.AppImage`, `Govbot-linux-x64.deb`), which
+the website's download page (`docs/src/dashboard/desktop.html`) links through
+`releases/latest/download/<name>`. Mac builds are signed and notarized when the Apple secrets
+listed in the workflow are set.
+
+Next: a Windows build (add it back to the workflow matrix, NSIS, with signing), and the volunteer "Helper" screen (see the plan in the
+PR description).

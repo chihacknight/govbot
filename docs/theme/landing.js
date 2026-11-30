@@ -662,7 +662,7 @@
     var ymlD1 = document.getElementById("gl-crew-d1");
     var ymlD2 = document.getElementById("gl-crew-d2");
     var PEOPLE = [
-      ["sartaj", "#3DDC84"], ["tamara-builds", "#F472B6"], ["frankies2727", "#60A5FA"], ["GrossNate", "#FBBF24"],
+      ["sartaj", "#6CC4EE"], ["tamara-builds", "#F472B6"], ["frankies2727", "#60A5FA"], ["GrossNate", "#FBBF24"],
       ["kouglas", "#A78BFA"], ["eddiechacha", "#FB923C"], ["adaup1", "#22D3EE"], ["bbgits", "#F87171"],
       ["nate-j5", "#A3E635"], ["18indypeyton18", "#E879F9"], ["syobonaction", "#FACC15"], ["EmilySutter", "#38BDF8"],
       ["fionatagious", "#FDA4AF"], ["jleverenz", "#2DD4BF"], ["rrchow97", "#C084FC"], ["Japapino", "#FDBA74"],
@@ -1088,9 +1088,9 @@
         var a = fade * flick;
         if (a <= 0.01) continue;
         var s = e.size * sc * (1 - k * 0.45), x = ox + e.x * sc, y = oy + e.y * sc;
-        ctx.fillStyle = "rgba(61,220,132," + (a * 0.22).toFixed(3) + ")";   // soft glow
+        ctx.fillStyle = "rgba(108,196,238," + (a * 0.22).toFixed(3) + ")";   // soft glow
         ctx.fillRect(x - s * 1.4, y - s * 1.4, s * 2.8, s * 2.8);
-        ctx.fillStyle = e.hi ? "rgba(190,255,220," + a.toFixed(3) + ")" : "rgba(124,235,176," + (a * 0.9).toFixed(3) + ")";
+        ctx.fillStyle = e.hi ? "rgba(220,240,252," + a.toFixed(3) + ")" : "rgba(179,221,242," + (a * 0.9).toFixed(3) + ")";
         ctx.fillRect(x - s / 2, y - s / 2, s, s);
       }
       ctx.globalCompositeOperation = "source-over";
@@ -1164,7 +1164,7 @@
       pal.surface2 = v("--gb-surface-2", "#10151F");
       pal.border = v("--gb-border", "#273042");
       pal.blue = v("--gb-blue", "#2F6BFF");
-      pal.gold = v("--gb-gold", "#3DDC84");
+      pal.gold = v("--gb-gold", "#6CC4EE");
       pal.amber = v("--gb-amber", "#E0A83C");
       pal.green = v("--gb-green", "#3FB37F");
       pal.red = v("--gb-red", "#E5484D");

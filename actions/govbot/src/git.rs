@@ -111,7 +111,51 @@ pub struct RepoTarget {
 /// one-repo-per-state repo (moved to govbot-history for most states) and each session
 /// pair. Setting GOVBOT_REPO_URL_TEMPLATE keeps the old one-repo-per-locale behaviour
 /// for a custom host.
-pub fn repo_targets(locale: &str) -> Vec<RepoTarget> {
+pub fn repo_targets(spec: &str) -> Vec<RepoTarget> {
+    let (locale, part) = split_part(spec);
+    let targets = all_repo_targets(locale);
+    match part {
+        None => targets,
+        Some(part) => {
+            let mut kept: Vec<RepoTarget> = targets
+                .into_iter()
+                .filter(|t| part_of(&t.path) == part)
+                .collect();
+            // The first repo of the part is the one that must exist (`optional` was set
+            // for the whole locale, where only the archive was required): a network error
+            // on it is an error, not "not available yet".
+            if let Some(first) = kept.first_mut() {
+                first.optional = false;
+            }
+            kept
+        }
+    }
+}
+
+/// Which part of a locale's data a repository holds: `archive` for the read-only
+/// govbot-history record of earlier sessions, `current` for everything still updated
+/// (a live one-repo locale like dc, or a session pair like govbot-data/il-104th).
+pub fn part_of(repo_path: &str) -> &'static str {
+    if repo_path.starts_with("govbot-history/") {
+        "archive"
+    } else {
+        "current"
+    }
+}
+
+/// Split `il:archive` / `il:current` into the locale and the part (plain `il` is both).
+/// Lets `govbot clone` and `govbot delete` work on one part, e.g. only the current
+/// session, without downloading the archive. An unknown part is left in the locale, so
+/// validation rejects it.
+pub fn split_part(spec: &str) -> (&str, Option<&'static str>) {
+    match spec.split_once(':') {
+        Some((locale, "archive")) => (locale, Some("archive")),
+        Some((locale, "current")) => (locale, Some("current")),
+        _ => (spec, None),
+    }
+}
+
+fn all_repo_targets(locale: &str) -> Vec<RepoTarget> {
     let listed = crate::locale_generated::data_repos(locale);
     if std::env::var("GOVBOT_REPO_URL_TEMPLATE").is_ok() || listed.is_empty() {
         return vec![RepoTarget {
@@ -877,6 +921,22 @@ pub fn get_available_locales(repos_dir: &Path) -> Result<Vec<String>> {
 
 /// Recursively remove a directory and all its contents
 /// This is more robust than remove_dir_all on macOS
+/// Clear read-only bits so a stubborn file or folder can be deleted (git marks pack files
+/// read-only). Unix opens the mode up; Windows clears the read-only attribute.
+fn make_writable(path: &Path) {
+    let Ok(m) = std::fs::metadata(path) else { return };
+    let mut perms = m.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        perms.set_mode(0o777);
+    }
+    #[cfg(not(unix))]
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    let _ = std::fs::set_permissions(path, perms);
+}
+
 fn remove_dir_all_robust(path: &Path) -> std::io::Result<()> {
     if !path.exists() {
         return Ok(());
@@ -884,12 +944,7 @@ fn remove_dir_all_robust(path: &Path) -> std::io::Result<()> {
 
     if path.is_file() {
         // Make file writable before removing
-        let _ = std::fs::metadata(path).and_then(|m| {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = m.permissions();
-            perms.set_mode(0o777);
-            std::fs::set_permissions(path, perms)
-        });
+        make_writable(path);
         return std::fs::remove_file(path);
     }
 
@@ -901,12 +956,7 @@ fn remove_dir_all_robust(path: &Path) -> std::io::Result<()> {
         let entry_path = entry.path();
 
         // Make writable before trying to remove
-        let _ = std::fs::metadata(&entry_path).and_then(|m| {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = m.permissions();
-            perms.set_mode(0o777);
-            std::fs::set_permissions(&entry_path, perms)
-        });
+        make_writable(&entry_path);
 
         if entry_path.is_dir() {
             // Recursively remove subdirectory
@@ -933,24 +983,14 @@ fn remove_dir_all_robust(path: &Path) -> std::io::Result<()> {
             }
             if !removed {
                 // Last resort: try to make it writable again and remove
-                let _ = std::fs::metadata(&entry_path).and_then(|m| {
-                    use std::os::unix::fs::PermissionsExt;
-                    let mut perms = m.permissions();
-                    perms.set_mode(0o777);
-                    std::fs::set_permissions(&entry_path, perms)
-                });
+                make_writable(&entry_path);
                 let _ = std::fs::remove_file(&entry_path);
             }
         }
     }
 
     // Make directory writable before removing
-    let _ = std::fs::metadata(path).and_then(|m| {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = m.permissions();
-        perms.set_mode(0o777);
-        std::fs::set_permissions(path, perms)
-    });
+    make_writable(path);
 
     // Now try to remove the directory itself
     // Retry multiple times for macOS
@@ -1048,5 +1088,33 @@ fn delete_folder(repo_name: &str, repos_dir: &Path) -> Result<()> {
         }
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod part_tests {
+    use super::*;
+
+    #[test]
+    fn a_part_suffix_picks_current_or_archive_repos() {
+        assert_eq!(split_part("il:archive"), ("il", Some("archive")));
+        assert_eq!(split_part("il:current"), ("il", Some("current")));
+        assert_eq!(split_part("il"), ("il", None));
+        assert_eq!(split_part("il:bogus"), ("il:bogus", None));
+
+        // Illinois: an archive repo plus the 104th session pair.
+        let all: Vec<String> = repo_targets("il").into_iter().map(|t| t.path).collect();
+        let current: Vec<String> = repo_targets("il:current").into_iter().map(|t| t.path).collect();
+        let archive: Vec<String> = repo_targets("il:archive").into_iter().map(|t| t.path).collect();
+        assert!(archive.iter().all(|p| p.starts_with("govbot-history/")) && !archive.is_empty());
+        assert!(current.iter().all(|p| !p.starts_with("govbot-history/")) && !current.is_empty());
+        assert_eq!(current.len() + archive.len(), all.len());
+        // The repo a part is cloned from is required: a failure there is an error.
+        assert!(!repo_targets("il:current")[0].optional);
+        assert!(!repo_targets("il:archive")[0].optional);
+
+        // A live one-repo locale is all current.
+        assert!(repo_targets("dc:archive").is_empty());
+        assert_eq!(repo_targets("dc:current").len(), repo_targets("dc").len());
     }
 }

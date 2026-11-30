@@ -94,6 +94,7 @@ jobs:
           #   *.md                    Markdown docs anywhere (CLAUDE.md, README.md, …)
           #   llms.txt, catalog.json  root AI/catalog guides (not read by any pipeline)
           #   tamara-notes/**         design notes
+          #   apps/**                 Govbot Desktop (its own release workflow; the site never reads it)
           #   .github/** except this workflow (other workflows, templates)
           # The ~40-min refresh is skipped and mdbook rebuilds with the last full build's
           # data. Anything else (actions/**, scripts/**, schemas/**, this workflow, …) is a
@@ -103,6 +104,7 @@ jobs:
             | grep -vE '\.md$' \
             | grep -vE '^(llms\.txt|catalog\.json)$' \
             | grep -vE '^tamara-notes/' \
+            | grep -vE '^apps/' \
             | grep -vE '^\.github/' \
             || true)"
           if printf '%s\n' "$CHANGED" | grep -qx '.github/workflows/deploy-docs.yml'; then

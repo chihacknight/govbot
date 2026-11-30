@@ -30,7 +30,7 @@ Govbot is an open-source project of Chi Hack Night that turns every U.S. legisla
 - [Quick Start](#quick-start)
 - [Legislation Data Catalogs](#data-catalogs)
   - [Data Structure](#data-structure)
-  - [Ask from Claude Desktop](#ask-from-claude-desktop)
+  - [Govbot Desktop](#govbot-desktop)
   - [Read it from an AI assistant (no install)](#read-it-from-an-ai-assistant-no-install)
 - [License](#license)
 - [Accessibility](#accessibility)
@@ -125,12 +125,14 @@ Federal and state jurisdictions share one path pattern (`state:usa` for federal)
 
 See [`actions/format/docs/DATA_STRUCTURES.md`](actions/format/docs/DATA_STRUCTURES.md) for the full schema reference (bill metadata, logs, events, error tracking).
 
-### Ask from Claude Desktop
+### Govbot Desktop
 
-Install the **Govbot for Claude** extension to ask about bills, sponsors and votes from
-Claude Desktop, answered from data cloned to your own computer, with citations. Download
-page and setup steps: <https://chihacknight.github.io/govbot/dashboard/claude.html>
-(source: [`actions/mcp`](actions/mcp)).
+**Govbot Desktop** is a free app for Mac and Linux (Windows is coming). Pick a state and download its
+current session, then connect Claude Code or Claude Desktop with one click and ask about
+bills, votes and legislators, answered from data on your own computer with a citation for
+every claim. Nothing else to install. Download page:
+<https://chihacknight.github.io/govbot/dashboard/desktop.html>
+(source: [`apps/desktop`](apps/desktop)).
 
 ### Read it from an AI assistant (no install)
 

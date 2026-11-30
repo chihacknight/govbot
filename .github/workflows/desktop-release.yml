@@ -1,0 +1,214 @@
+name: Govbot Desktop
+
+# Builds the Govbot Desktop app (apps/desktop) for Mac (Apple Silicon and Intel) and
+# Linux (Windows is left out of the first release): the govbot CLI and the Bun-compiled MCP server as bundled programs, then the
+# Tauri installers. Every build checks the MCP server answers and runs the app's tests.
+#
+# Releasing is automatic: a merge to main that changes `version` in
+# apps/desktop/src-tauri/tauri.conf.json (so no `desktop-v<version>` release exists yet)
+# builds, tags and publishes that version as the repo's latest release. Merges that keep
+# the version only build. The installers get fixed names, so the website links to
+# releases/latest/download/<name>:
+#   Govbot-mac-arm64.dmg  Govbot-mac-x64.dmg  Govbot-linux-x64.AppImage  Govbot-linux-x64.deb
+#
+# Mac signing: when the Apple secrets below are set, Tauri signs and notarizes the app with
+# them. Without them the app is only ad-hoc signed (tauri.conf.json → bundle.macOS), so the
+# first open needs System Settings → Privacy & Security → Open Anyway.
+#   APPLE_CERTIFICATE           base64 of the Developer ID Application .p12
+#   APPLE_CERTIFICATE_PASSWORD  its password
+#   APPLE_SIGNING_IDENTITY      e.g. "Developer ID Application: Name (TEAMID)"
+#   APPLE_ID, APPLE_PASSWORD (app-specific), APPLE_TEAM_ID   for notarization
+#
+# Updates: the app checks releases/latest/download/latest.json (tauri.conf.json →
+# plugins.updater) and only installs files signed with the updater key, whose public half
+# is in tauri.conf.json. The private half is the TAURI_SIGNING_PRIVATE_KEY secret (and
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD, empty for our key). Without it (pull requests from
+# forks) the build skips the update files; a release build fails instead, because a
+# release without them would strand everyone on the old version.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    # A release needs a version bump, which is always under apps/desktop.
+    paths:
+      - ".github/workflows/desktop-release.yml"
+      - "apps/desktop/**"
+  pull_request:
+    paths:
+      - ".github/workflows/desktop-release.yml"
+      - "apps/desktop/**"
+      - "actions/mcp/**"
+      - "actions/govbot/**"
+
+permissions:
+  contents: read
+
+jobs:
+  # Is this a new version to release? Only on main, and only when no release has its tag.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: apps/desktop/src-tauri/tauri.conf.json
+          sparse-checkout-cone-mode: false
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          release=false
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ] \
+             && ! gh release view "desktop-v$v" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            release=true
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Govbot Desktop $v · release: $release"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin, bundles: "app,dmg", name: mac-arm64 }
+          - { os: macos-latest, target: x86_64-apple-darwin, bundles: "app,dmg", name: mac-x64 }
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, bundles: "appimage,deb", name: linux-x64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # A future Windows build will need a checkout without the test snapshots whose file
+      # names contain ":"; a sparse checkout breaks Cargo's file listing, so use another way.
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Linux build libraries (WebKitGTK for the window)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - name: Build bundled programs (govbot CLI + govbot-mcp)
+        working-directory: apps/desktop
+        run: sh scripts/build-sidecars.sh ${{ matrix.target }}
+
+      - name: Check the compiled MCP server answers
+        # The Intel Mac build can't run on the Apple Silicon runner without Rosetta.
+        if: matrix.name != 'mac-x64'
+        working-directory: apps/desktop
+        run: |
+          mcp=src-tauri/binaries/govbot-mcp-${{ matrix.target }}
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | (cat; sleep 3) | "$mcp" > mcp.out
+          grep -q '"name":"query"' mcp.out
+
+      - name: Test the latest.json writer
+        if: runner.os == 'Linux'
+        run: python3 apps/desktop/scripts/test_latest_json.py
+
+      - name: Install app dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      - name: Check the UI
+        working-directory: apps/desktop
+        run: npm run check
+
+      - name: Backend tests
+        if: matrix.name != 'mac-x64'
+        working-directory: apps/desktop/src-tauri
+        run: cargo test
+
+      - name: Build the app
+        working-directory: apps/desktop
+        env:
+          RELEASE: ${{ needs.version.outputs.release }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # An unset secret arrives as an empty string; Tauri would try to sign with it.
+          [ -n "$APPLE_CERTIFICATE" ] || unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY
+          [ -n "$APPLE_ID" ] || unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          extra=()
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            if [ "$RELEASE" = true ]; then echo "TAURI_SIGNING_PRIVATE_KEY is not set"; exit 1; fi
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            extra=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
+          fi
+          npm run tauri build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} "${extra[@]}"
+
+      - name: Name the installers
+        run: |
+          b=apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle
+          mkdir dist
+          n=Govbot-${{ matrix.name }}
+          # put <file> <name>: the installer, plus its update signature when there is one.
+          put() { cp "$1" "dist/$2"; [ -f "$1.sig" ] && cp "$1.sig" "dist/$2.sig" || true; }
+          case "${{ matrix.name }}" in
+            mac-*)      cp "$b"/dmg/*.dmg "dist/$n.dmg"
+                        [ -f "$b"/macos/Govbot.app.tar.gz ] && put "$b"/macos/Govbot.app.tar.gz "$n.app.tar.gz" ;;
+            linux-*)    put "$(ls "$b"/appimage/*.AppImage)" "$n.AppImage"
+                        put "$(ls "$b"/deb/*.deb)" "$n.deb" ;;
+          esac
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Govbot-${{ matrix.name }}
+          path: dist/*
+
+  release:
+    if: needs.version.outputs.release == 'true'
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: apps/desktop
+
+      - name: Write latest.json (what installed apps check for updates)
+        run: python3 src/apps/desktop/scripts/latest-json.py "$VERSION" dist > dist/latest.json && cat dist/latest.json
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+
+      - name: Tag and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          gh release create "desktop-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Govbot Desktop $VERSION" \
+            --notes "Govbot Desktop for Mac and Linux. Download page: https://chihacknight.github.io/govbot/dashboard/desktop.html" \
+            dist/*
