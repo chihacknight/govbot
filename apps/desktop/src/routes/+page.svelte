@@ -15,8 +15,11 @@
       label: "Start here",
       text: "Use Govbot: ask me where I live and which issues I care about, then show me what my city, state and Congress are doing on them, newest first, with a link to each source.",
     },
+    {
+      label: "Audit my politicians",
+      text: "Use Govbot: audit my politicians. Ask where I live and which issues I care about, and use those issues as the rubric. Find everyone who represents me (city, state and Congress) and score each one against it: what they sponsored and how they voted on those issues, with a link to each source.",
+    },
     { label: "", text: "Use Govbot: what housing bills moved in Illinois this month?" },
-    { label: "", text: "Use Govbot: who are my state legislators, and what have they sponsored this session?" },
     { label: "", text: "Use Govbot: how did my state senator vote on the budget?" },
   ];
   let copied = $state("");
