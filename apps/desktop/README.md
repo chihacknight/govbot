@@ -2,11 +2,11 @@
 
 The easy way to connect govbot to Claude. The app is one screen with three sections:
 
-1. **Data** (top): one Download button per state, for its latest data (the current session).
+1. **Connect Claude** (top): one click to connect govbot to Claude Code or Claude Desktop, then ask
+   Claude about bills, votes and legislators.
+2. **Data**: one Download button per state, for its latest data (the current session).
    Earlier sessions (the archive, often several GB) sit behind an **Other versions** link,
    and the app shows the archive's size and asks before downloading it.
-2. **Connect Claude**: one click to connect govbot to Claude Code or Claude Desktop, then ask
-   Claude about bills, votes and legislators.
 3. **Contribute your computer** (coming soon): lend your home connection to scrapers that
    cloud servers can't reach.
  Answers come from data on your computer, with a citation for every claim.

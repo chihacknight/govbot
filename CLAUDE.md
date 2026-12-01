@@ -113,7 +113,7 @@ the `govbot` CLI and `govbot-mcp` (`actions/mcp` compiled by `bun build --compil
 needed). Every launch copies both to `~/.govbot/bin/` and makes `~/govbot-workspace`. Connect runs
 `claude mcp add govbot --scope user …` (the name must come before `-e`, which is variadic) or edits
 Claude Desktop's config (dated backup first; other entries kept; invalid JSON never overwritten).
-The app is one screen with three sections (Data on top, Connect Claude, a coming-soon
+The app is one screen with three sections (Connect Claude on top, Data, a coming-soon
 "Contribute your computer"). Data reads `catalog.json` plus `govbot clone --list --json` (added for the app: each
 locale's repos with `part`, cloned, size_bytes) and gives every jurisdiction one Download for its
 latest data, the **current session** (session pair or live repo), with the **archive**
