@@ -655,7 +655,7 @@
   .ee-st:hover { filter: brightness(1.16); }
   .ee-st:focus-visible { outline: none; filter: brightness(1.3); }
   .ee-st.is-sel { animation: ee-pulse 1.4s ease-in-out infinite; }
-  @keyframes ee-pulse { 0%, 100% { stroke-width: 2.4px; filter: drop-shadow(0 0 2px rgba(179,221,242,.55)); } 50% { stroke-width: 4px; filter: drop-shadow(0 0 10px rgba(179,221,242,.98)); } }
+  @keyframes ee-pulse { 0%, 100% { stroke-width: 2.4px; filter: drop-shadow(0 0 2px rgba(255,255,255,.55)); } 50% { stroke-width: 4px; filter: drop-shadow(0 0 10px rgba(255,255,255,.95)); } }
   @media (prefers-reduced-motion: reduce) { .ee-st.is-sel { animation: none; } }
   /* The pulse repaints the map every frame; stop it while a state's bills or a bill
      card covers the map, so scrolling them stays smooth. */
@@ -673,8 +673,8 @@
   .ee-chip .nm { font-size: 12px; }
   .ee-legend { display: flex; align-items: center; gap: 18px; border-top: 1px solid var(--gb-border); padding-top: 10px; flex-wrap: wrap; }
   .ee-legend-scale, .ee-legend-nt { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--gb-text-2); }
-  .ee-sw { width: 22px; height: 14px; border-radius: 4px; display: inline-block; }
-  .ee-sw-hatch { border: 1px solid #3A455C; background: repeating-linear-gradient(45deg, #161C28 0, #161C28 3px, #1F3A50 3px, #1F3A50 5px); }
+  .ee-sw { width: 22px; height: 14px; border-radius: 4px; display: inline-block; box-shadow: inset 0 0 0 1px var(--gb-border-strong); }   /* the outline keeps the lightest swatch visible on a light page */
+  .ee-sw-hatch { border: 1px solid #3A455C; background: repeating-linear-gradient(45deg, #161C28 0, #161C28 3px, #5A6680 3px, #5A6680 5px); }
   .ee-detail { width: 330px; flex: none; background: var(--gb-surface); border: 1px solid var(--gb-border); border-radius: 16px; padding: 20px; display: flex; flex-direction: column; }
   .ee-d-over { font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--gb-text-2); }
   .ee-d-titlerow { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-top: 4px; }
@@ -952,7 +952,7 @@
             <div class="ee-terr-chips" id="ee-terr-chips"></div>
           </div>
           <div class="ee-legend">
-            <div class="ee-legend-scale"><span>Quieter</span><span class="ee-sw" style="background:#202638"></span><span class="ee-sw" style="background:#1C3E58"></span><span class="ee-sw" style="background:#2A7FB0"></span><span class="ee-sw" style="background:#7FD0F5"></span><span>Busier</span></div>
+            <div class="ee-legend-scale"><span>Quieter</span><span class="ee-sw" style="background:#3A4253"></span><span class="ee-sw" style="background:#2A74A8"></span><span class="ee-sw" style="background:#64BFEE"></span><span class="ee-sw" style="background:#D2EEFC"></span><span>Busier</span></div>
             <div class="ee-legend-nt"><span class="ee-sw ee-sw-hatch"></span><span>Not yet tracked</span></div>
           </div>
         </div>
@@ -2224,9 +2224,12 @@ bills = pd.read_csv("https://chihacknight.github.io/govbot/dashboard/downloads/b
     return d.toISOString().slice(0, 10);
   }
   /* ---------- Explore-by-place: US heat map + list entry ---------- */
-  const EE_FILL = { "-1": "url(#ee-hatch)", "0": "#202638", "1": "#1C3E58", "2": "#2A7FB0", "3": "#7FD0F5" };
+  // The heat scale, on the map's fixed dark viewport (#0A0E16). Each step is at least 1.7:1 from the next and
+  // the quietest 1.9:1 from the background (the old first two steps were 1.3:1, so quiet states vanished);
+  // states are edged in the background colour, so neighbours of the same step still read apart.
+  const EE_FILL = { "-1": "url(#ee-hatch)", "0": "#3A4253", "1": "#2A74A8", "2": "#64BFEE", "3": "#D2EEFC" };
   const EE_LBL = { "-1": "Not yet tracked", "0": "No current bills", "1": "Some activity", "2": "Active", "3": "Busy" };
-  const EE_DOT = { "-1": "#8A93A6", "0": "#8A93A6", "1": "#2A7FB0", "2": "#6CC4EE", "3": "#B3DDF2" };
+  const EE_DOT = { "-1": "#8A93A6", "0": "#8A93A6", "1": "#2A74A8", "2": "#64BFEE", "3": "#B3DDF2" };
   // Jurisdictions the 50-state map can't hold: the territories, and cities (Chicago City Council, from the
   // City Clerk's eLMS API via scripts/build_chicago_matters.py). The third field is the list card's kind.
   const EE_TERR = [["gu", "Guam"], ["pr", "Puerto Rico"], ["vi", "U.S. Virgin Islands"], ["mp", "N. Mariana Islands"],
@@ -2289,12 +2292,15 @@ bills = pd.read_csv("https://chihacknight.github.io/govbot/dashboard/downloads/b
       "aria-label": "Heat map of U.S. states by number of bills Govbot tracks; the list view has a full breakdown." });
     const defs = mkSvg("defs", {});
     const pat = mkSvg("pattern", { id: "ee-hatch", width: 8, height: 8, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" });
-    pat.append(mkSvg("rect", { width: 8, height: 8, fill: "#161C28" }), mkSvg("line", { x1: 2, y1: 0, x2: 2, y2: 8, stroke: "#1F3A50", "stroke-width": 2.6 }));
+    pat.append(mkSvg("rect", { width: 8, height: 8, fill: "#161C28" }), mkSvg("line", { x1: 2, y1: 0, x2: 2, y2: 8, stroke: "#5A6680", "stroke-width": 2.6 }));
     defs.append(pat); svg.append(defs);
-    eeGeo.states.forEach((g) => {
+    // The selected state is drawn last, over a dark halo, so its white outline shows on light and dark states alike.
+    const order = eeGeo.states.filter((g) => g.id.toLowerCase() !== eeSel).concat(eeGeo.states.filter((g) => g.id.toLowerCase() === eeSel));
+    order.forEach((g) => {
       const code = g.id.toLowerCase(), lv = eeLevel[code], on = code === eeSel;
-      const p = mkSvg("path", { d: g.d, fill: EE_FILL[lv], stroke: on ? "#B3DDF2" : "#2F7FAF",
-        "stroke-width": on ? 2.6 : 1.4, class: "ee-st" + (on ? " is-sel" : "") });
+      if (on) svg.append(mkSvg("path", { d: g.d, fill: "none", stroke: "#0A0E16", "stroke-width": 7, "pointer-events": "none" }));
+      const p = mkSvg("path", { d: g.d, fill: EE_FILL[lv], stroke: on ? "#FFFFFF" : "#0A0E16",
+        "stroke-width": on ? 2.6 : 1.2, class: "ee-st" + (on ? " is-sel" : "") });
       p.setAttribute("aria-label", g.name + (lv === -1 ? ", not yet tracked (coming soon)" : ", " + (eeCounts[code] || 0) + " bills") + (on ? " (selected)" : ""));
       // Untracked (hatched) states are clickable too — their detail card says "Coming soon".
       p.setAttribute("role", "button"); p.setAttribute("tabindex", "0");
@@ -2311,9 +2317,10 @@ bills = pd.read_csv("https://chihacknight.github.io/govbot/dashboard/downloads/b
     const btn = mkel("button", "ee-chip"); btn.type = "button";
     if (federal) { btn.style.background = "#14264A"; btn.style.color = "#9DBBFF"; btn.style.border = "1px solid #2F6BFF"; }
     else {
-      const bg = { "0": "#202638", "1": "#1C3E58", "2": "#2A7FB0", "3": "#7FD0F5" }[String(lv < 0 ? 0 : lv)];
-      const fg = { "0": "#F1F3F7", "1": "#F1E6C9", "2": "#0D111A", "3": "#0D111A" }[String(lv < 0 ? 0 : lv)];
-      const bd = { "0": "#2E3852", "1": "#28506E", "2": "#2E8FC4", "3": "#B3DDF2" }[String(lv < 0 ? 0 : lv)];
+      // The map's own scale; text is white on the darker two steps and near-black on the lighter two (each ≥ 5:1).
+      const bg = EE_FILL[String(lv < 0 ? 0 : lv)];
+      const fg = { "0": "#FFFFFF", "1": "#FFFFFF", "2": "#0B1119", "3": "#0B1119" }[String(lv < 0 ? 0 : lv)];
+      const bd = { "0": "#56607A", "1": "#4A8FC0", "2": "#8FD2F4", "3": "#FFFFFF" }[String(lv < 0 ? 0 : lv)];
       btn.style.background = bg; btn.style.color = fg; btn.style.border = "1px solid " + bd;
     }
     if (on) btn.style.boxShadow = "0 0 0 3px #B3DDF2";
