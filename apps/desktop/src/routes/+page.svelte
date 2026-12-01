@@ -296,9 +296,15 @@
       <span data-tauri-drag-region>Govbot</span>
     </div>
     <div class="glass">
-      <button class="version" onclick={() => checkForUpdates(false)} disabled={updates.s.state === "checking" || updates.s.state === "downloading"} title="Check for updates">
-        {#if updates.s.state === "checking"}Checking…{:else if updates.s.state === "up_to_date"}Up to date{#if updates.current}{` · v${updates.current}`}{/if}{:else}Check for updates{#if updates.current}{` · v${updates.current}`}{/if}{/if}
-      </button>
+      {#if updates.s.state === "ready" || updates.s.state === "installing"}
+        <button class="version ready" onclick={restartToUpdate} disabled={updates.s.state === "installing"} title={`Install Govbot ${updates.s.version} and restart. Your data and Claude connections stay as they are.`}>
+          {updates.s.state === "installing" ? "Restarting…" : "Restart to update"}
+        </button>
+      {:else}
+        <button class="version" onclick={() => checkForUpdates(false)} disabled={updates.s.state === "checking" || updates.s.state === "downloading"} title="Check for updates">
+          {#if updates.s.state === "checking"}Checking…{:else if updates.s.state === "downloading"}Downloading update{#if updates.s.percent !== null}{` · ${updates.s.percent}%`}{/if}…{:else if updates.s.state === "up_to_date"}Up to date{#if updates.current}{` · v${updates.current}`}{/if}{:else}Check for updates{#if updates.current}{` · v${updates.current}`}{/if}{/if}
+        </button>
+      {/if}
       <label class="theme">
         <span class="sr">Theme</span>
         <select
@@ -312,19 +318,11 @@
         </select>
       </label>
     </div>
+    <span class="sr" role="status">{updates.s.state === "ready" ? `Govbot ${updates.s.version} is ready. Restart to update.` : ""}</span>
   </header>
 
   <main>
-    {#if updates.s.state === "downloading"}
-      <p class="update" role="status">Downloading Govbot {updates.s.version}{#if updates.s.percent !== null} · {updates.s.percent}%{/if}…</p>
-    {:else if updates.s.state === "ready" || updates.s.state === "installing"}
-      <div class="update" role="status">
-        <span><b>Govbot {updates.s.version} is ready.</b> Restart to start using it. Your data and Claude connections stay as they are.</span>
-        <button class="primary" onclick={restartToUpdate} disabled={updates.s.state === "installing"}>
-          {updates.s.state === "installing" ? "Restarting…" : "Restart to update"}
-        </button>
-      </div>
-    {:else if updates.s.state === "failed"}
+    {#if updates.s.state === "failed"}
       <div class="update warn" role="alert">
         <span>{updates.s.message}{#if updates.s.version} Govbot {updates.s.version} is available from the download page.{/if}</span>
         {#if updates.s.version}<button class="ghost" onclick={() => openUrl(DOWNLOAD_PAGE)}>Open download page ↗</button>{/if}
@@ -624,6 +622,14 @@
   }
   .version:hover:not(:disabled) {
     background: var(--gb-hover);
+  }
+  .version.ready {
+    background: var(--gb-primary);
+    color: var(--gb-on-primary);
+    font-weight: 600;
+  }
+  .version.ready:hover:not(:disabled) {
+    background: var(--gb-primary-hi);
   }
   .update {
     display: flex;

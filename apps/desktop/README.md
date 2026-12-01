@@ -119,7 +119,7 @@ The app keeps itself up to date with Tauri's updater (`src/updates.svelte.ts`,
 2. When that names a newer version, the app downloads it in the background. The updater only
    accepts a file signed by the updater key: its public half is in `tauri.conf.json`, so a
    tampered or foreign download is refused ("The signature verification failed").
-3. A banner says "Govbot 0.2.0 is ready" with **Restart to update**. Restarting installs it
+3. The "Check for updates" button in the header turns into **Restart to update**. Restarting installs it
    and opens the new version, whose first
    launch copies its own `govbot` CLI and MCP server into `~/.govbot/bin`, so Claude gets
    them too. Data and Claude connections are untouched.
