@@ -591,7 +591,7 @@ are retired as each page is migrated. `legislation.html` opens with an **"Explor
 `assets/us-states.json` (50 states + DC, Alaska/Hawaii insets; committed, fetched fail-soft), each
 state **shaded by its real bill count** from `countBillsByState()` bucketed into gold tiers by
 quantile, gold outlines, the selected state **pulsing** (`.ee-st.is-sel` / `@keyframes ee-pulse`),
-and a **diagonal-hatch** `<pattern>` for jurisdictions not in the current dataset — those
+(the scale, Dec 2026: `EE_FILL` #3A4253 → #2A74A8 → #64BFEE → #D2EEFC on the fixed dark viewport, each step ≥ 1.7:1 from the next and the quietest 1.9:1 from the background; states edged in the background colour; the selected state drawn last with a white outline over a dark halo; the territory/city chips reuse `EE_FILL` with text ≥ 5:1) and a **diagonal-hatch** `<pattern>` for jurisdictions not in the current dataset — those
 untracked states (e.g. Texas) are **clickable too**: their detail card shows just the state name
 (`eeNameFor` falls back to the map's own name, since `stateNames` only holds tracked states), the
 "Not yet tracked" pill and a **"Coming soon..."** block (`#ee-d-soon`), hiding the count, recent
