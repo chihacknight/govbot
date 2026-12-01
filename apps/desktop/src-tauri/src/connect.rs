@@ -17,7 +17,7 @@
 //! - Whether Claude Desktop actually loaded the server is only inferred (restart check).
 
 use crate::{
-    claude_desktop_config, command, find_claude, home, installed_mcp, is_executable,
+    claude_desktop_config, command, folder, find_claude, home, installed_mcp, is_executable,
     read_desktop_config, SERVER_NAME,
 };
 use serde::Serialize;
@@ -42,6 +42,10 @@ pub enum ClientState {
     ConnectedViaExtension,
     /// Claude Desktop: set up after Claude was opened, so it won't load until a restart.
     NeedsRestart,
+    /// Set up by this app and working, but it reads a different folder than the one the
+    /// app is pointed at (the person changed folders since). `folder` is where Claude
+    /// is looking, with `~` for home.
+    OtherFolder { folder: String },
     /// Set up by this app but not working: the program is missing, or Claude Code's
     /// health check failed.
     Failing { issue: String },
@@ -129,6 +133,25 @@ fn is_ours(entry: &Value) -> bool {
     entry["command"].as_str() == Some(installed_mcp().to_string_lossy().as_ref())
 }
 
+/// The folder one of our entries reads: its `GOVBOT_WORKSPACE`, else the MCP server's
+/// own default (`~/govbot-workspace`), which is what an entry without one gets.
+fn entry_folder(entry: &Value, default: &Path) -> PathBuf {
+    match entry["env"]["GOVBOT_WORKSPACE"].as_str() {
+        Some(p) if !p.is_empty() => PathBuf::from(p),
+        _ => default.to_path_buf(),
+    }
+}
+
+/// `Some(where Claude is looking)` when one of our entries reads a folder other than `chosen`.
+fn other_folder(entry: &Value, chosen: &Path) -> Option<String> {
+    other_folder_in(entry, chosen, &folder::default_workspace())
+}
+
+fn other_folder_in(entry: &Value, chosen: &Path, default: &Path) -> Option<String> {
+    let theirs = entry_folder(entry, default);
+    (!folder::same_folder(&theirs, chosen)).then(|| folder::shown(&theirs))
+}
+
 /// Run a command with a deadline; `None` on timeout (the process is killed).
 pub fn output_within(mut c: std::process::Command, limit: Duration) -> std::io::Result<Option<std::process::Output>> {
     use std::process::Stdio;
@@ -193,6 +216,8 @@ fn detect_claude_code() -> Client {
         ClientState::OtherSetup { command: entry_command(entry) }
     } else if !is_executable(&installed_mcp()) {
         ClientState::Failing { issue: format!("{} is missing", installed_mcp().display()) }
+    } else if let Some(folder) = other_folder(entry, &folder::workspace()) {
+        ClientState::OtherFolder { folder }
     } else {
         // Claude Code starts the server to check it, so give it a moment.
         let mut c = command(&claude);
@@ -332,6 +357,8 @@ fn detect_claude_desktop() -> Client {
                 ClientState::OtherSetup { command: entry_command(&entry) }
             } else if !is_executable(&installed_mcp()) {
                 ClientState::Failing { issue: format!("{} is missing", installed_mcp().display()) }
+            } else if let Some(folder) = other_folder(&entry, &folder::workspace()) {
+                ClientState::OtherFolder { folder }
             } else {
                 let wrote = desktop_marker().metadata().and_then(|m| m.modified()).ok();
                 match (wrote, desktop_started()) {
@@ -357,6 +384,29 @@ mod tests {
         );
         assert!(parse_health("  Status: ⏳ Pending\n").unwrap_err().starts_with("unknown status"));
         assert!(parse_health("nothing").unwrap_err().starts_with("unknown status"));
+    }
+
+    #[test]
+    fn which_folder_claude_reads() {
+        // Explicit folders, not the environment: the other test changes HOME.
+        let base = std::env::temp_dir();
+        let (chosen, default) = (base.join("chosen"), base.join("default"));
+        let in_ = |entry: &Value, c: &Path| other_folder_in(entry, c, &default);
+        let with = |env: Value| json!({ "command": "x", "env": env });
+        // Same folder, however it's spelled.
+        let respelled = base.join("chosen").join("");
+        assert_eq!(in_(&with(json!({ "GOVBOT_WORKSPACE": respelled })), &chosen), None);
+        // Another folder: reported.
+        assert!(in_(&with(json!({ "GOVBOT_WORKSPACE": base.join("else") })), &chosen).is_some());
+        // No env, or an empty one, means the MCP server's default folder.
+        for entry in [json!({ "command": "x" }), with(json!({})), with(json!({ "GOVBOT_WORKSPACE": "" }))] {
+            assert_eq!(in_(&entry, &default), None, "{entry}");
+            assert!(in_(&entry, &chosen).is_some(), "{entry}");
+        }
+        // The state serializes the way the window's `view()` expects.
+        let v = serde_json::to_value(Client::new(ClientState::OtherFolder { folder: "~/x".into() })).unwrap();
+        assert_eq!(v["state"], "other_folder");
+        assert_eq!(v["folder"], "~/x");
     }
 
     #[test]

@@ -10,8 +10,9 @@
 //!
 //! First run copies both to `~/.govbot/bin/`. That is where install-nightly.sh puts the
 //! CLI and where the MCP server already looks for it (actions/mcp/src/govbot.ts), so a
-//! person who installed govbot the old way keeps one copy. Data lives in
-//! `~/govbot-workspace`, the MCP server's default workspace.
+//! person who installed govbot the old way keeps one copy. Data lives in the folder the
+//! person chose (see `folder.rs`), `~/govbot-workspace` until they do: the MCP server's
+//! default workspace.
 //!
 //! Every outside program is run with arguments, never through a shell string, so a
 //! path with spaces or quotes can't change the command.
@@ -25,6 +26,7 @@ use std::sync::OnceLock;
 use tauri::{AppHandle, Emitter};
 
 mod connect;
+mod folder;
 
 /// The jurisdiction directory shipped in the repo root. Names and repos come from here;
 /// whether a jurisdiction is downloaded comes from the CLI.
@@ -50,8 +52,9 @@ fn bin_dir() -> PathBuf {
     home().join(".govbot").join("bin")
 }
 
+/// The folder the app is pointed at. Read on every call, so a change applies at once.
 fn workspace() -> PathBuf {
-    home().join("govbot-workspace")
+    folder::workspace()
 }
 
 /// What `--govbot-dir` gets. The CLI appends `/repos`, exactly as for the MCP server.
@@ -311,9 +314,53 @@ struct Status {
     cli_installed: bool,
     mcp_installed: bool,
     bin_dir: String,
-    workspace: String,
     claude_code: connect::Client,
     claude_desktop: connect::Client,
+}
+
+/// The folder the app is pointed at, for the window's folder bar.
+#[derive(Serialize)]
+struct Folder {
+    /// The full path, what Show in folder opens.
+    path: String,
+    /// The same with `~` for home, what the bar displays.
+    shown: String,
+    is_default: bool,
+    /// Why the saved folder isn't being used, when it isn't.
+    warning: Option<String>,
+}
+
+fn folder_info() -> Folder {
+    let (path, warning) = folder::current();
+    Folder {
+        shown: folder::shown(&path),
+        is_default: folder::same_folder(&path, &folder::default_workspace()),
+        path: path.display().to_string(),
+        warning: warning.map(|w| format!("{w}. Using the default folder instead.")),
+    }
+}
+
+#[tauri::command]
+fn workspace_info() -> Folder {
+    folder_info()
+}
+
+/// Point the app at a folder (`None`: back to the default). Nothing in the old folder is
+/// moved or copied. Claude's connection is only reported on afterwards, not rewritten.
+#[tauri::command]
+async fn set_workspace(path: Option<String>) -> Result<Folder, String> {
+    blocking(move || {
+        let chosen = match path {
+            Some(raw) => Some(folder::prepare(&raw)?),
+            None => None,
+        };
+        folder::save(chosen.as_deref())?;
+        let now = workspace();
+        std::fs::create_dir_all(data_dir()).map_err(|e| e.to_string())?;
+        connect::log("app", "workspace_changed", json!({ "path": now.display().to_string() }));
+        Ok(folder_info())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -322,7 +369,6 @@ async fn status() -> Status {
         cli_installed: is_executable(&installed_cli()),
         mcp_installed: is_executable(&installed_mcp()),
         bin_dir: bin_dir().display().to_string(),
-        workspace: workspace().display().to_string(),
         claude_code: connect::claude_code(),
         claude_desktop: connect::claude_desktop(),
     })
@@ -716,11 +762,14 @@ async fn remove(app: AppHandle, code: String, part: String) -> Result<String, St
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
             setup,
             status,
+            workspace_info,
+            set_workspace,
             connect_claude_code,
             disconnect_claude_code,
             connect_claude_desktop,
@@ -821,7 +870,10 @@ mod tests {
         assert_eq!(left.len(), 5, "{left:?}");
         assert!(!left.iter().any(|n| n.ends_with("-1.json")), "{left:?}");
 
-        // The Connect state machine, for Claude Desktop (only where the app is installed).
+        // The Connect state machine, for Claude Desktop (on a Mac, pretend the app is installed).
+        if cfg!(target_os = "macos") {
+            std::fs::create_dir_all(home.join("Applications/Claude.app")).unwrap();
+        }
         if connect::desktop_installed() {
             use connect::ClientState as S;
             let ext = cfg.parent().unwrap().join("Claude Extensions/local.mcpb.chi-hack-night.govbot");
@@ -845,6 +897,41 @@ mod tests {
             // Our entry, but the program isn't installed in this fake home.
             edit_desktop_config(true).unwrap();
             assert!(matches!(connect::claude_desktop().state, S::Failing { .. }));
+            // With the program there, the entry is fine while the app and the entry agree on a
+            // folder; once the person picks another one, the card says Claude reads the old one.
+            std::fs::create_dir_all(bin_dir()).unwrap();
+            std::fs::write(installed_mcp(), "#!/bin/sh\n").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(installed_mcp(), std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            if is_executable(&installed_mcp()) {
+                let before = connect::claude_desktop().state;
+                assert!(matches!(before, S::Connected | S::NeedsRestart), "{before:?}");
+                let picked = folder::prepare(&home.join("elsewhere").display().to_string()).unwrap();
+                folder::save(Some(&picked)).unwrap();
+                assert_eq!(workspace(), picked, "the choice is what the app uses now");
+                assert_eq!(data_dir(), picked.join("govbot_data"));
+                assert_eq!(
+                    connect::claude_desktop().state,
+                    S::OtherFolder { folder: folder::shown(&folder::default_workspace()) }
+                );
+                // "Use this folder" rewrites the entry, and the card agrees again.
+                edit_desktop_config(true).unwrap();
+                let rewritten: Value = serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap()).unwrap();
+                assert_eq!(rewritten["mcpServers"]["govbot"]["env"]["GOVBOT_WORKSPACE"], picked.display().to_string());
+                assert!(matches!(connect::claude_desktop().state, S::Connected | S::NeedsRestart));
+                // A broken settings file falls back to the default instead of failing.
+                std::fs::write(home.join(".govbot/desktop-settings.json"), "{ not json").unwrap();
+                assert_eq!(workspace(), folder::default_workspace());
+                assert!(folder_info().warning.is_some());
+                folder::save(None).unwrap();
+                assert!(folder_info().is_default && folder_info().warning.is_none());
+                let log = std::fs::read_to_string(home.join(".govbot/logs/desktop.log")).unwrap();
+                assert!(log.contains("other_folder") && log.contains("workspace_setting_ignored"));
+            }
+            let _ = std::fs::remove_file(installed_mcp()); // the checks below want it missing
             // Someone else's "govbot", with the extension on too: replaceable, and a warning.
             set_ext(true);
             std::fs::write(&cfg, r#"{"mcpServers":{"govbot":{"command":"node","args":["/x/index.js"]}}}"#).unwrap();

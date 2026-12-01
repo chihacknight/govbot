@@ -110,7 +110,7 @@ A Tauri 2 app (Rust backend in `src-tauri/src/lib.rs`, Svelte/TS UI reusing
 `docs/src/dashboard/assets/govbot.css`) that is the easy way to connect govbot to Claude Code and
 Claude Desktop. It ships two programs as Tauri sidecars, built by `apps/desktop/scripts/build-sidecars.sh`:
 the `govbot` CLI and `govbot-mcp` (`actions/mcp` compiled by `bun build --compile`, so no Node is
-needed). Every launch copies both to `~/.govbot/bin/` and makes `~/govbot-workspace`. Connect runs
+needed). Every launch copies both to `~/.govbot/bin/` and makes the data folder. The app is built around that one folder: a bar under the header shows it (Change… opens the native picker, Show in Finder), it's saved in `~/.govbot/desktop-settings.json` (`src-tauri/src/folder.rs`; invalid or missing settings fall back to `~/govbot-workspace`, nothing is moved on change), Data shows what's in it, and Connect gives it to Claude as `GOVBOT_WORKSPACE`; a client connected to another folder shows `other_folder` with a "Use this folder" action. Connect runs
 `claude mcp add govbot --scope user …` (the name must come before `-e`, which is variadic) or edits
 Claude Desktop's config (dated backup first; other entries kept; invalid JSON never overwritten).
 The app is one screen with three sections (Connect Claude on top, Data, a coming-soon
