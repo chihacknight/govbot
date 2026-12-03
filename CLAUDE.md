@@ -237,7 +237,7 @@ the first. Tests: `cd actions/format && python3 test_log_jsonl.py && python3 tes
 The GitHub Pages dashboard's topic taxonomy lives in `scripts/govbot-dashboard.yml`
 (the canonical `tags:` config the deploy workflow runs `govbot tag` against). Its topic
 names must stay in sync with the keyword fallback in `scripts/dashboard_tags.json`. See
-`docs/src/dashboard-guide.md` for the data flow; tagging in CI is incremental via
+`docs/src/about/index.md` (How it works) for the data flow (the old dashboard guide was removed); tagging in CI is incremental via
 `scripts/filter_new_bills.py` + `scripts/tag_dashboard_repo.sh`.
 
 **No page downloads every bill (performance).** `data.json` holds all ~180k bills (~75 MB raw / ~10 MB
@@ -867,6 +867,19 @@ All six pages (including `search.html`) share a single **browser-tab favicon**: 
 (flared drum head with a gold center band, a turned handle, and a sound block) on the dark rounded
 civic tile, crisp at 16px — replacing the earlier robot-face and per-page torch/pinwheel icons.
 
+**Site structure (Dec 2026) — this supersedes the older landing/nav/about.md/desktop.html notes below where they differ.**
+Top-level nav: **Download · Made With Govbot ▾ · Data ▾ · About · GitHub Repo ↗** (templates `docs/theme/header.html` /
+`footer.html`, synced by `sync_shell.py`; the Data menu's "Clone the datasets" → `download/#cli`, "Read it from an AI" →
+`download/#ai`). Pages are mdbook markdown whose body is one `<div class="gb-landing" data-up="../">` block (same rules
+as `readme.md`: each `<section>` one unindented block, no blank lines, `gl-mono` not `<code>`), so they inherit the shell,
+the `.gl-*` CSS and `landing.js`; `data-up` is the relative path back to the site root (landing.js prefixes it onto
+`dashboard/…` fetches and avatars; every behaviour no-ops when its element is absent):
+- **Home** (`docs/src/readme.md`): hero, "By the numbers", four teaser cards (`.gl-tease`: Download, Made With Govbot, Data, About), a three-card project strip and the firehose finale. Keeps the site/org/dataset JSON-LD.
+- **Download** (`docs/src/download/index.md`): Govbot Desktop on top (ported from the retired `dashboard/desktop.html`; styles are `.gl-dl .cl-*` in `mdbook-civic.css`, the OS picker and "Things to ask" copy chips live in `landing.js`), then `#cli` (install, basic commands, DuckDB), `#build` (Build your own) and `#ai` (the llms.txt prompt).
+- **Made With Govbot** (`docs/src/made-with/index.md`): the projects carousel (live Legislation / Hearings / Elections cards, the Social media trackers feed, "Your project") plus a plain grid of every project (`.gl-pgrid`).
+- **About** (`docs/src/about/index.md`): `#how` (six-stage pipeline + trust cards from `architecture.html`, which stays as the out-of-nav deep dive), `#why`, `#history` (2022–2026 timeline; 2025 links the deck `2025_deck.md`), `#contribute` (the contributor-cursor band + contribute cards) and `#faq`. `scripts/build_sitemap.py` builds the FAQPage JSON-LD from this page's `.gl-faq` (`FAQ_PAGE`).
+- `dashboard/desktop.html` and `claude.html` are hash-keeping redirects to `../download/`. The old `about.md`, `dashboard-guide.md`, `state-status-reference.md` and `2025-Decentralize/` are deleted; `[output.html.redirect]` in `docs/book.toml` keeps their addresses working. History = 2022, 2023, 2024 pages + the 2025 deck.
+
 **The site root is the civic landing (the main homepage), not a dashboard page.** The whole site —
 the mdbook text docs *and* the dashboards — now wears one civic shell. The root
 `https://chihacknight.github.io/govbot/` is rendered by **mdbook** from `docs/src/readme.md`, the
@@ -897,8 +910,7 @@ they move between slides (doc pages keep chapter navigation). The landing uses `
 mdbook wraps every `<h1>`–`<h3>` (raw HTML too) in an `a.header` anchor, which the landing CSS
 neutralises. mdbook's `.content a:link` colour out-ranks plain class rules, so the landing pins its
 button/card/timeline link colours with `!important`. The full project reference (install, commands,
-DuckDB, data catalogs, contributing, history, FAQ) is `docs/src/about.md`, kept in sync with
-`README.md` (linked as "All commands & SQL" / "Govbot docs ↗"). mdbook wears the civic skin via a custom theme in **`docs/theme/`**:
+DuckDB, data catalogs, contributing, history, FAQ) is now split across the Download and About pages (see "Site structure" above); `README.md` is kept in step with them. mdbook wears the civic skin via a custom theme in **`docs/theme/`**:
 `index.hbs` injects the shared `.gb-header`/`.gb-drawer`/`.gb-footer` (all nav/asset hrefs prefixed
 `{{ path_to_root }}`, pointing into `dashboard/…`; brand → `{{ path_to_root }}` = the landing) and
 loads `dashboard/assets/govbot.css` + `govbot-shell.js`; `head.hbs` is the pre-paint
@@ -912,7 +924,7 @@ HTML in `readme.md` keeps **each `<section>` as one unindented block with no int
 CommonMark ends an HTML block at a blank line and would render the next indented lines as a code
 block. The **old dashboard homepage `docs/src/dashboard/index.html` is retired to a tiny redirect to
 `../`** (the root landing, preserving any hash), so there's one homepage; the five dashboard pages'
-brand/home link now points to `../` and their "Govbot docs ↗" footer/hero links to `../about.html`.
+brand/home link now points to `../` and their "Govbot docs ↗" footer/hero links to `../about/`.
 Because this touched `docs/theme/**` + `docs/book.toml` (neither `dashboard/**` nor `*.md`), the
 migration merge ran one full ~40-min build; later landing/doc tweaks (only `*.md` or `dashboard/**`)
 stay on the fast path. The shell/search/nav details below still describe the dashboards.
@@ -939,7 +951,7 @@ a state picker once there's a second state. Data/RSS files keep their names (`el
 three backend pipelines), and
 `docs/src/dashboard/search.html` (**Search** — the site-wide search page).
 
-**Govbot Desktop (`dashboard/desktop.html`).** The download page for the `apps/desktop` app (Data / Connect
+**Govbot Desktop (now the top of `download/index.md`; `dashboard/desktop.html` only redirects).** The download page for the `apps/desktop` app (Data / Connect
 Claude / Contribute your computer): one big button that picks the visitor's OS in a few lines of JS (default Mac
 Apple Silicon), plain links to the other builds, all pointing at `https://github.com/chihacknight/govbot/releases/latest/download/<asset>`
 (`Govbot-mac-arm64.dmg`, `Govbot-linux-x64.AppImage`/`.deb`; Apple Silicon Macs only, since CI can't test an Intel build; no Windows build yet, so Windows visitors get the Mac button and a note,
@@ -999,7 +1011,7 @@ below that shared header: legislation's search hero, elections' waving Illinois 
 plain-English pipeline, and hearings' hand-drawn zine hero card (see the hearings paragraph). The per-hero "govbot docs · GitHub repo" links were dropped from
 hearings and elections (the footer already carries them). **External-link convention:** any link that
 leaves the dashboard (`github.com`, `chihacknight.org`, official-source sites, and the mdBook docs at
-`../index.html`/`../dashboard-guide.md` — anything outside `github.io/govbot/dashboard/`) opens in a
+`../index.html` — anything outside `github.io/govbot/dashboard/`) opens in a
 new tab (`target="_blank" rel="noopener"`) and carries a trailing `↗`; links that stay within
 `/dashboard/` (the sibling pages, in-page anchors, RSS `.xml` feeds, deep links) stay same-tab with no
 arrow. **Every generated RSS feed** (both

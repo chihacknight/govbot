@@ -340,7 +340,7 @@ input::placeholder, textarea::placeholder { color: var(--gb-placeholder) !import
 /* Light mode: the 30%-black mix reads as a heavy grey slab — use the plain surface. */
 :root[data-theme="light"] .gb-footer { background: var(--gb-surface); }
 @media (prefers-color-scheme: light) { :root:not([data-theme]) .gb-footer { background: var(--gb-surface); } }
-.gb-footer .gb-footer-grid { display: grid; grid-template-columns: 1.6fr 1fr 1fr 1fr; gap: 32px; padding: 52px var(--gb-gutter) 20px; max-width: var(--gb-page-max); margin: 0 auto; }
+.gb-footer .gb-footer-grid { display: grid; grid-template-columns: 1.5fr 1fr 1.3fr 1fr 1fr; gap: 32px; padding: 52px var(--gb-gutter) 20px; max-width: var(--gb-page-max); margin: 0 auto; }
 /* Footer copy is full-contrast (not dimmed); section headings carry the brand green. The markup is
    one shared template: docs/theme/footer.html → python3 docs/theme/sync_footer.py. */
 .gb-footer { font-family: var(--gb-font-sans); line-height: 1.5; }

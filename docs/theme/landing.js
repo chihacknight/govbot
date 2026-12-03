@@ -16,7 +16,9 @@
     while (hl.firstChild) hl.parentNode.insertBefore(hl.firstChild, hl);
     hl.parentNode.removeChild(hl);
   }
-  var BASE = "dashboard/";
+  // Pages one folder below the site root (download/, made-with/, about/) set data-up="../" on .gb-landing.
+  var UP = root.getAttribute("data-up") || "";
+  var BASE = UP + "dashboard/";
   var HEARINGS = "https://govbot-public-hearings.vercel.app/";  // Govbot Public Hearings, its own site
   var MS_DAY = 86400000;
   var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -259,7 +261,7 @@
     if (el) fillCountdown(el, ymd);
   }
   root.querySelectorAll("[data-countdown]").forEach(function (el) { fillCountdown(el, el.getAttribute("data-countdown")); });
-  getJSON("elections.json").then(function (e) {
+  if (document.getElementById("election-date")) getJSON("elections.json").then(function (e) {
     var today = new Date().toISOString().slice(0, 10);
     var byDate = {};
     ((e && e.races) || []).forEach(function (r) {
@@ -407,7 +409,7 @@
     var BOTS_DATA = "https://frankies2727.github.io/CHN-SocialMedia-Govbot-Main/data.json";
     var BSKY_API = "https://public.api.bsky.app/xrpc/app.bsky.feed.";
     var PER_PLATFORM = 5;                       // 4 platforms × 5 = the newest 20 posts
-    var AVATAR = "dashboard/assets/govbot-mark.webp";
+    var AVATAR = UP + "dashboard/assets/govbot-mark.webp";
     // Topic key → [display name, dot colour]; names match the slide's "Topics tracked" chips.
     var TOPICS = {
       ai_data_centers: ["AI, Data Centers & Crypto", "#818CF8"], criminal_justice: ["Criminal Justice", "#94A3B8"],
@@ -750,7 +752,7 @@
       c.who = i;
       c.el.style.setProperty("--cc", p[1]);
       c.el.style.color = p[1];
-      c.label.innerHTML = '<img src="dashboard/assets/contributors/' + p[0] + '.png" alt="" width="18" height="18"><b>@' + p[0] + "</b>";
+      c.label.innerHTML = '<img src="' + UP + 'dashboard/assets/contributors/' + p[0] + '.png" alt="" width="18" height="18"><b>@' + p[0] + "</b>";
     }
     function build() {
       layer.innerHTML = "";
@@ -1146,6 +1148,41 @@
       }
     });
   }
+
+  // ---- Download page: pick the visitor's Govbot Desktop build, and copy-on-click prompts ----
+  // Default: Mac, Apple Silicon. Fail-soft: any error keeps the default link and copy in the markup.
+  (function () {
+    var dl = document.getElementById("cl-dl");
+    var dlT = document.getElementById("cl-dl-t");
+    var dlS = document.getElementById("cl-dl-s");
+    var tip = document.getElementById("cl-tip");
+    if (dl && dlT && dlS && tip) {
+      try {
+        var base = "https://github.com/chihacknight/govbot/releases/latest/download/";
+        var p = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "") + " " + (navigator.userAgent || "");
+        var os = /win/i.test(p) ? "win" : /android|iphone|ipad/i.test(p) ? "mac" : /linux|x11|cros/i.test(p) ? "linux" : "mac";
+        var d = {
+          mac: { f: "Govbot-mac-arm64.dmg", t: "Download for Mac", s: "Apple Silicon · .dmg", tip: "The first time, macOS may block it: open System Settings → Privacy & Security and click Open Anyway." },
+          // No Windows build yet: Windows visitors keep the Mac button and get told so.
+          win: { f: "Govbot-mac-arm64.dmg", t: "Download for Mac", s: "Apple Silicon · .dmg", tip: "Govbot Desktop is for Mac and Linux for now; Windows is coming." },
+          linux: { f: "Govbot-linux-x64.AppImage", t: "Download for Linux", s: "64-bit · .AppImage", tip: "On Linux, run chmod +x on the AppImage, then run it." }
+        }[os];
+        dl.href = base + d.f;
+        dlT.firstChild.nodeValue = d.t;
+        dlS.textContent = d.s;
+        tip.textContent = d.tip + (os === "win" ? "" : " More under Help.");
+      } catch (e) { /* keep the Mac default */ }
+    }
+    root.querySelectorAll(".cl-chip").forEach(function (chip) {
+      var em = chip.querySelector("em");
+      chip.addEventListener("click", function () {
+        if (!(navigator.clipboard && window.isSecureContext)) return;
+        navigator.clipboard.writeText(chip.firstChild.textContent.trim()).then(function () {
+          em.textContent = "Copied"; setTimeout(function () { em.textContent = "Copy"; }, 1800);
+        }, function () {});
+      });
+    });
+  })();
 
   // ---- "From the firehose to the point." canvas animation ----
   (function () {

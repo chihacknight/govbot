@@ -25,10 +25,10 @@ def run():
         (root / "llms.txt").write_text("# govbot\n", encoding="utf-8")
         (root / "catalog.json").write_text("{}", encoding="utf-8")
         write(book, "index.html")
-        write(book, "about.html")
+        write(book, "about/index.html")
         write(book, "dashboard/legislation.html")
         write(book, "dashboard/hearings.html")
-        write(book, "2025-Decentralize/index.html")
+        write(book, "2025_deck.html")
         write(book, "print.html")
         write(book, "toc.html")
         write(book, "404.html")
@@ -40,8 +40,8 @@ def run():
         locs = [line.split("<loc>")[1].split("</loc>")[0] for line in xml.splitlines() if "<loc>" in line]
         want = [
             "https://chihacknight.github.io/govbot/",
-            "https://chihacknight.github.io/govbot/2025-Decentralize/",
-            "https://chihacknight.github.io/govbot/about.html",
+            "https://chihacknight.github.io/govbot/2025_deck.html",
+            "https://chihacknight.github.io/govbot/about/",
             "https://chihacknight.github.io/govbot/dashboard/hearings.html",
             "https://chihacknight.github.io/govbot/dashboard/legislation.html",
         ]
@@ -59,8 +59,9 @@ def run():
         (root / "catalog.json").write_text("{}", encoding="utf-8")
         faq = ('<div class="gl-faq">\n<details open><summary>What is Govbot?</summary><p>An <b>open</b> toolkit &amp; dataset.</p></details>\n'
                '<details><summary>Is it free?</summary><p>Yes, see <a href="x">the license ↗</a>. Use <span class="gl-mono">govbot</span>.</p></details>\n</div>')
-        write(book, "index.html", f'<html><head><title>Home - govbot</title><meta name="description" content="A &amp; B"></head><body>{faq}</body></html>')
-        write(book, "about.html", '<html><head><title>About - govbot</title><meta name="description" content="About it"></head></html>')
+        write(book, "index.html", '<html><head><title>Home - govbot</title><meta name="description" content="A &amp; B"></head><body>' + faq + '</body></html>')
+        write(book, "about/index.html", f'<html><head><title>About - govbot</title><meta name="description" content="About it"></head><body>{faq}</body></html>')
+        write(book, "download/index.html", '<html><head><title>Download - govbot</title></head></html>')
         write(book, "dashboard/hearings.html", '<html><head><title>Govbot — Hearings &amp; Comment</title><meta property="og:title" content="Have your say"><link rel="canonical" href="https://example.test/own"></head></html>')
         write(book, "dashboard/illinois-elections.html", '<html><head><title>x</title><link rel="canonical" href="https://other.test/il"><meta http-equiv="refresh" content="0"></head></html>')
         write(book, "dashboard/illinois-elections-v1.html", '<html><head><title>old</title><meta name="robots" content="noindex"></head></html>')
@@ -69,11 +70,14 @@ def run():
         assert f"<title>{m.LANDING_TITLE}</title>" in home and "Home - govbot" not in home
         assert '<link rel="canonical" href="https://chihacknight.github.io/govbot/">' in home
         assert '<meta property="og:description" content="A &amp; B">' in home
-        ld = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', home, re.S).group(1))
+        assert "ld+json" not in home, "only the About page carries FAQ markup"
+        about = (book / "about/index.html").read_text(encoding="utf-8")
+        assert '<link rel="canonical" href="https://chihacknight.github.io/govbot/about/">' in about
+        ld = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', about, re.S).group(1))
         got = [(q["name"], q["acceptedAnswer"]["text"]) for q in ld["mainEntity"]]
         assert got == [("What is Govbot?", "An open toolkit & dataset."), ("Is it free?", "Yes, see the license ↗. Use govbot.")], got
-        about = (book / "about.html").read_text(encoding="utf-8")
-        assert 'href="https://chihacknight.github.io/govbot/about.html"' in about and "ld+json" not in about
+        dl = (book / "download/index.html").read_text(encoding="utf-8")
+        assert 'href="https://chihacknight.github.io/govbot/download/"' in dl and "ld+json" not in dl
         hear = (book / "dashboard/hearings.html").read_text(encoding="utf-8")
         assert hear.count("canonical") == 1 and hear.count("og:title") == 1 and "example.test/own" in hear
         for name in ("illinois-elections.html", "illinois-elections-v1.html"):

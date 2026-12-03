@@ -1,30 +1,12 @@
 [Home](./readme.md)
 
-# About
-
-- [About Govbot](./about.md)
-
-# Dashboard
-
-- [Legislation Dashboard](./dashboard-guide.md)
-
-# Operations
-
-- [State Status Reference](./state-status-reference.md)
-
-# Current Effort
-
-- [2025 - Decentralize](./2025-Decentralize/readme.md)
-  - [2025 Deck – Democratic Infrastructure](./2025_deck.md)
-  - [Bill Blockchain - Decentralize Government Updates](./2025-Decentralize/bill-blockchain.md)
-  - [Bill Bot Designer ](./2025-Decentralize/bill-bot-designer.md)
-
-<!-- - [2025 - Decentralize](./2025-Decentralize/readme.md)
-    - [Bill Blockchain - Decentralize Government Updates](./2025-Decentralize/bill-blockchain.md)
-    - [Bill Bot Designer ](./2025-Decentralize/bill-bot-designer.md) -->
+- [Download](./download/index.md)
+- [Made With Govbot](./made-with/index.md)
+- [About](./about/index.md)
 
 # History
 
+- [2025 - Democratic Infrastructure (deck)](./2025_deck.md)
 - [2024 - Windy Civi](./2024-Windy-Civi/readme.md)
 - [2023 - Civi Social](./2023-Civi-Social/readme.md)
 - [2022 - Socratic Center](./2022-Socratic-Center/readme.md)

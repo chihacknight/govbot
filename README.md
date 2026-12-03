@@ -131,7 +131,7 @@ See [`actions/format/docs/DATA_STRUCTURES.md`](actions/format/docs/DATA_STRUCTUR
 current session, then connect Claude Code or Claude Desktop with one click and ask about
 bills, votes and legislators, answered from data on your own computer with a citation for
 every claim. Nothing else to install. Download page:
-<https://chihacknight.github.io/govbot/dashboard/desktop.html>
+<https://chihacknight.github.io/govbot/download/>
 (source: [`apps/desktop`](apps/desktop)).
 
 ### Read it from an AI assistant (no install)

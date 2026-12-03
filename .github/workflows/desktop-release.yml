@@ -218,6 +218,6 @@ jobs:
         run: |
           gh release create "desktop-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "Govbot Desktop $VERSION" \
-            --notes "Govbot Desktop for Mac and Linux. Download page: https://chihacknight.github.io/govbot/dashboard/desktop.html" \
+            --notes "Govbot Desktop for Mac and Linux. Download page: https://chihacknight.github.io/govbot/download/" \
             --generate-notes \
             dist/*

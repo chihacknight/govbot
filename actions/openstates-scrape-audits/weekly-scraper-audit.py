@@ -30,7 +30,7 @@ Two checks:
 
 Also writes output/weekly_bill_counts.json -- for all 56 states (not just
 flagged ones), the sum of new_bills_seen over the last 7 recorded days.
-Built 2026-10-03 to feed docs/src/state-status-reference.md's "Weekly Bill
+Built 2026-10-03 to feed the (since retired) state status reference's "Weekly Bill
 Count" column from real data on this script's own cadence, instead of a
 separate manual lookup that would immediately go stale the way the rest of
 that table did. This script already fetches the exact histogram needed for
@@ -210,7 +210,7 @@ def main():
         info = session_info.get(code)
         in_session = bool(info and info["status"] == "in")
 
-        # For every state, not just flagged ones -- feeds state-status-reference.md's
+        # For every state, not just flagged ones -- feeds the retired state status reference's
         # "Weekly Bill Count" column. A state with no histogram at all (never scraped,
         # or the .windycivi file doesn't exist yet) gets count 0 / days_with_data 0,
         # which is distinguishable from a real zero-bill week by days_with_data.

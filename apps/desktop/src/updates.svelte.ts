@@ -23,7 +23,7 @@ export type UpdateState =
   | { state: "installing"; version: string }
   | { state: "failed"; version: string | null; message: string };
 
-export const DOWNLOAD_PAGE = "https://chihacknight.github.io/govbot/dashboard/desktop.html";
+export const DOWNLOAD_PAGE = "https://chihacknight.github.io/govbot/download/";
 const EVERY = 6 * 60 * 60 * 1000;
 
 export const updates = $state<{ current: string; s: UpdateState }>({
