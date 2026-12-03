@@ -401,7 +401,7 @@ now show a green underline (they used to brighten from grey). The one deliberate
 homepage carousel's peeking neighbour slides, faded so the active slide reads as active. Shared design system lives in
 `docs/src/dashboard/assets/govbot.css` (dark-first tokens + components; legacy token names like
 `--page`/`--series-N` are aliased to the civic palette so unmigrated inline page CSS reskins
-automatically) and `docs/src/dashboard/assets/govbot-shell.js` (theme toggle with dark default,
+automatically) and `docs/src/dashboard/assets/govbot-shell.js` (theme menu, light by default — see "Theme" under Site structure,
 mobile nav drawer, back-to-top, global search, and the global-nav mega-menu dropdowns).
 The shared CSS also provides designed **state** components — `.gb-state` (empty / no-results /
 `.gb-state--error`, with an icon, message and a recovery action) and `.gb-loading` + `.gb-spinner`
@@ -878,6 +878,7 @@ the `.gl-*` CSS and `landing.js`; `data-up` is the relative path back to the sit
 - **Download** (`docs/src/download/index.md`): Govbot Desktop on top (ported from the retired `dashboard/desktop.html`; styles are `.gl-dl .cl-*` in `mdbook-civic.css`, the OS picker and "Things to ask" copy chips live in `landing.js`), then `#cli` (install, basic commands, DuckDB), `#build` (Build your own) and `#ai` (the llms.txt prompt).
 - **Made With Govbot** (`docs/src/made-with/index.md`): the projects carousel (live Legislation / Hearings / Elections cards, the Social media trackers feed, "Your project") plus a plain grid of every project (`.gl-pgrid`).
 - **About** (`docs/src/about/index.md`): `#how` (six-stage pipeline + trust cards from `architecture.html`, which stays as the out-of-nav deep dive), `#why`, `#history` (2022–2026 timeline; 2025 links the deck `2025_deck.md`), `#contribute` (the contributor-cursor band + contribute cards) and `#faq`. `scripts/build_sitemap.py` builds the FAQPage JSON-LD from this page's `.gl-faq` (`FAQ_PAGE`).
+- **Theme (Dec 2026): light by default.** The header's theme button opens a small menu (`.gb-theme` / `.gb-theme-menu`, `menuitemradio`s): Light, Dark, Match system. `localStorage['govbot-theme']` holds `dark` or `system` (nothing = light; an old saved `light` also reads as light). Every page's pre-paint `<head>` snippet (`docs/theme/head.hbs` and the inline copies in `legislation.html`, `architecture.html`, `search.html`, `illinois-elections-v1.html`) always sets `data-theme` to `light` or `dark`; `govbot-shell.js` re-applies it and follows the device while Match system is picked. The base CSS tokens are still the dark palette with `[data-theme="light"]` overrides, so a page without the snippet falls back to the OS. A bare `[data-gb-theme-toggle]` with no menu around it (an older header copy on a sister site) still flips light/dark.
 - `dashboard/desktop.html` and `claude.html` are hash-keeping redirects to `../download/`. The old `about.md`, `dashboard-guide.md`, `state-status-reference.md` and `2025-Decentralize/` are deleted; `[output.html.redirect]` in `docs/book.toml` keeps their addresses working. History = 2022, 2023, 2024 pages + the 2025 deck.
 
 **The site root is the civic landing (the main homepage), not a dashboard page.** The whole site —

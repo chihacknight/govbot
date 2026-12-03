@@ -1,8 +1,9 @@
 /* ==========================================================================
    Govbot design system — shared tokens + components
    Dark-mode-first civic identity. Loaded by every dashboard page.
-   Light theme is an override under [data-theme="light"] and, when the user
-   has made no explicit choice, the OS light preference. Legacy token names
+   Light is the default: every page's pre-paint snippet sets data-theme
+   (light unless the visitor picked Dark, or Match system on a dark device).
+   The base tokens below are the dark palette; [data-theme="light"] overrides them. Legacy token names
    (--page, --series-N, …) are aliased to the civic palette so the existing
    chart/table CSS reskins with no per-page color edits.
    ========================================================================== */
@@ -235,6 +236,25 @@ input::placeholder, textarea::placeholder { color: var(--gb-placeholder) !import
 }
 .gb-icon-btn:hover { border-color: var(--gb-border-strong); }
 .gb-menu-btn { display: none; }
+/* Theme menu: Light (default) / Dark / Match system, under the header's theme button. */
+.gb-theme { position: relative; display: inline-flex; }
+.gb-theme .gb-icon-btn { color: var(--gb-primary-hi); }
+.gb-theme [data-theme-icon][hidden] { display: none !important; }
+.gb-theme-menu {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 70; min-width: 170px;
+  display: flex; flex-direction: column; padding: 6px;
+  background: var(--gb-elevated); border: 1px solid var(--gb-border); border-radius: 12px; box-shadow: var(--gb-shadow);
+}
+.gb-theme-menu[hidden] { display: none; }
+.gb-theme-menu button {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  font: inherit; font-size: 14px; color: var(--gb-text); background: none; border: 0;
+  border-radius: 8px; padding: 9px 10px; cursor: pointer;
+}
+.gb-theme-menu button::before { content: ""; width: 14px; flex: none; text-align: center; }
+.gb-theme-menu button[aria-checked="true"] { font-weight: 600; }
+.gb-theme-menu button[aria-checked="true"]::before { content: "\2713"; color: var(--gb-primary); }
+.gb-theme-menu button:hover, .gb-theme-menu button:focus-visible { background: var(--gb-hover); outline: none; }
 /* The top bar has no search box, just an icon that opens the search page (phones use the drawer,
    which has its own search box, so the icon is hidden there). */
 .gb-search-btn { color: var(--gb-text-2); }
