@@ -4,8 +4,9 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { onMount } from "svelte";
-  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { onMount, tick } from "svelte";
+  import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+  import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
 
   // Prompts to paste into Claude once it's connected. "Start here" and "Audit my
@@ -41,6 +42,7 @@
     | { state: "connected" }
     | { state: "connected_via_extension" }
     | { state: "needs_restart" }
+    | { state: "other_folder"; folder: string }
     | { state: "failing"; issue: string }
     | { state: "other_setup"; command: string }
     | { state: "error"; message: string };
@@ -55,10 +57,11 @@
     cli_installed: boolean;
     mcp_installed: boolean;
     bin_dir: string;
-    workspace: string;
     claude_code: Client;
     claude_desktop: Client;
   };
+  // The folder everything is pointed at; mirrors Folder in src-tauri/src/lib.rs.
+  type Folder = { path: string; shown: string; is_default: boolean; warning: string | null };
   type Part = {
     part: "current" | "archive";
     label: string;
@@ -91,14 +94,81 @@
   // from GitHub meanwhile (null while loading, 0 when unknown).
   let confirming = $state<Record<string, number | null>>({});
 
-  async function refreshStatus() {
-    status = await invoke<Status>("status");
+  let folder = $state<Folder | null>(null);
+  let folderMessage = $state<{ kind: "ok" | "error"; text: string } | null>(null);
+  let changingFolder = $state(false);
+  let changeButton = $state<HTMLButtonElement | null>(null);
+  const downloading = $derived(Object.keys(working).length > 0);
+  const revealLabel = navigator.userAgent.includes("Mac") ? "Show in Finder" : "Show in folder";
+
+  /** Point the whole app at another folder (null: the default). The old folder's data stays
+   *  where it is. What Claude reads and what's downloaded are re-read from the new one. */
+  async function useFolder(path: string | null) {
+    changingFolder = true;
+    folderMessage = null;
+    try {
+      folder = await invoke<Folder>("set_workspace", { path });
+      folderMessage = {
+        kind: "ok",
+        text: `Now using ${folder.shown}. Data in the old folder was left where it is, not moved or copied.`,
+      };
+      items = null;
+      status = null;
+      confirming = {};
+      await Promise.all([refreshLibrary(true), refreshStatus()]);
+    } catch (e) {
+      folderMessage = { kind: "error", text: String(e) };
+    } finally {
+      changingFolder = false;
+    }
+    // "Use the default folder" disappears once it worked: keep keyboard focus on the page.
+    if (path === null) {
+      await tick();
+      changeButton?.focus();
+    }
   }
 
-  async function refreshLibrary() {
+  async function changeFolder() {
+    try {
+      const picked = await pickFolder({
+        directory: true,
+        multiple: false,
+        defaultPath: folder?.path,
+        title: "Choose Govbot's folder",
+      });
+      if (typeof picked === "string") await useFolder(picked);
+    } catch (e) {
+      folderMessage = { kind: "error", text: String(e) };
+    }
+  }
+
+  async function showFolder() {
+    if (!folder) return;
+    try {
+      await revealItemInDir(folder.path);
+    } catch (e) {
+      folderMessage = { kind: "error", text: `Couldn't open the folder: ${String(e)}` };
+    }
+  }
+
+  // Only the newest status call may set `status`: a slow earlier one (it can take a while)
+  // must not land after a folder switch and show the old folder's result.
+  let statusCall = 0;
+  async function refreshStatus() {
+    const mine = ++statusCall;
+    const s = await invoke<Status>("status");
+    if (mine === statusCall) status = s;
+  }
+
+  // Codes that had data when the list last loaded for a folder (see `shown`).
+  let firstHad = $state(new Set<string>());
+
+  async function refreshLibrary(reorder = false) {
     libraryError = "";
     try {
-      items = await invoke<Jurisdiction[]>("library");
+      const list = await invoke<Jurisdiction[]>("library");
+      if (reorder) firstHad = new Set(list.filter((j) => j.parts.some((p) => p.cloned)).map((j) => j.code));
+      items = list;
     } catch (e) {
       libraryError = String(e);
     }
@@ -157,11 +227,27 @@
         return {
           pill: "Connected",
           tone: "on",
-          note: "Through the Govbot extension in Claude Desktop's settings. Manage it there.",
+          note: "Through the Govbot extension in Claude Desktop's settings. Manage it there, including its folder: the extension has its own folder setting, which this app can't change.",
           actions: [],
         };
       case "needs_restart":
         return { pill: "Restart Claude", tone: "warn", note: "Quit and reopen Claude Desktop to load Govbot.", actions: [disconnect] };
+      case "other_folder":
+        return {
+          pill: "Other folder",
+          tone: "warn",
+          note: `Claude is reading ${s.folder}, not the folder above.`,
+          actions: [
+            {
+              ...connect("Use this folder"),
+              done:
+                c.key === "claude_code"
+                  ? "Claude Code now reads this folder. Start a new Claude Code session."
+                  : "Claude Desktop now reads this folder. Quit and reopen Claude Desktop to load it.",
+            },
+            disconnect,
+          ],
+        };
       case "failing":
         return { pill: "Not working", tone: "warn", note: s.issue, actions: [connect("Repair"), disconnect] };
       case "other_setup":
@@ -231,10 +317,14 @@
     return `${days} days ago`;
   }
 
+  // What was already in the folder when the list loaded comes first (the rest is in the
+  // catalog's order). Fixed at load, so a row doesn't jump while you use it.
   const shown = $derived(
-    (items ?? []).filter((j) =>
-      `${j.name} ${j.code}`.toLowerCase().includes(filter.trim().toLowerCase()),
-    ),
+    (items ?? [])
+      .filter((j) => `${j.name} ${j.code}`.toLowerCase().includes(filter.trim().toLowerCase()))
+      .map((j, i) => ({ j, i, have: firstHad.has(j.code) }))
+      .sort((a, b) => Number(b.have) - Number(a.have) || a.i - b.i)
+      .map((x) => x.j),
   );
   const downloaded = $derived((items ?? []).filter((j) => j.parts.some((p) => p.cloned)));
   const totalSize = $derived(
@@ -284,8 +374,13 @@
       } catch (e) {
         setupError = String(e);
       }
+      try {
+        folder = await invoke<Folder>("workspace_info");
+      } catch (e) {
+        setupError = String(e);
+      }
       await refreshStatus();
-      refreshLibrary();
+      refreshLibrary(true);
     })();
     return () => {
       window.removeEventListener("scroll", onScroll);
@@ -349,6 +444,31 @@
       </div>
       <img class="mascot" src={mascot} alt="The Govbot robot waving, in a baseball cap" />
     </div>
+
+    <section class="folder" aria-labelledby="folder-h">
+      <div class="folder-main">
+        <h2 id="folder-h">Govbot's folder</h2>
+        <p class="folder-path" title={folder?.path}>{folder ? folder.shown : "Reading…"}</p>
+        <p class="small">Downloads go here, and Claude reads from here.{folder?.is_default ? "" : " This isn't the default folder."}</p>
+      </div>
+      <div class="folder-actions">
+        <button class="primary" bind:this={changeButton} onclick={changeFolder} disabled={!folder || changingFolder || downloading || busy !== null} title={downloading ? "Wait for the downloads to finish" : undefined}>
+          {changingFolder ? "Switching…" : "Change…"}
+        </button>
+        <button class="ghost" onclick={showFolder} disabled={!folder}>{revealLabel}</button>
+        {#if folder && !folder.is_default}
+          <button class="link" onclick={() => useFolder(null)} disabled={changingFolder || downloading || busy !== null}>Use the default folder</button>
+        {/if}
+      </div>
+      {#if folder?.warning}
+        <p class="note error" role="alert">{folder.warning}</p>
+      {/if}
+      {#if folderMessage?.kind === "error"}
+        <p class="note error" role="alert">{folderMessage.text}</p>
+      {/if}
+      <!-- Always mounted so screen readers announce the text when it changes. -->
+      <p class={folderMessage?.kind === "ok" ? "note ok" : "sr"} role="status">{folderMessage?.kind === "ok" ? folderMessage.text : ""}</p>
+    </section>
 
     <section id="claude">
       <div class="section-head">
@@ -419,9 +539,13 @@
           <h2><span class="step" aria-hidden="true">2</span>Data</h2>
           <p>
             {#if items}
-              {downloaded.length} of {items.length} jurisdictions on this computer{#if downloaded.length}{` · ${size(totalSize)}`}{/if}
+              {#if downloaded.length}
+                {downloaded.length} {downloaded.length === 1 ? "jurisdiction" : "jurisdictions"} downloaded · {size(totalSize)}
+              {:else}
+                Nothing downloaded in this folder yet. Download a state below.
+              {/if}
             {:else}
-              Reading what's on this computer…
+              Reading what's in the folder…
             {/if}
           </p>
         </div>
@@ -474,9 +598,6 @@
         {/if}
       {/if}
 
-      {#if status}
-        <p class="small where">Saved in {status.workspace}</p>
-      {/if}
     </section>
 
     <section id="contribute">
@@ -1015,7 +1136,42 @@
       animation: none;
     }
   }
-  .where {
-    margin-top: 24px;
+  /* The folder bar: one line of path and buttons above the numbered steps. */
+  section.folder {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 20px;
+    padding: 18px 24px;
+  }
+  .folder-main {
+    min-width: 0;
+    flex: 1 1 320px;
+  }
+  .folder-main h2 {
+    font-family: var(--gb-font-display);
+    font-size: 18px;
+    margin: 0;
+  }
+  .folder-path {
+    margin: 4px 0 2px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 16px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .folder-main .small {
+    margin: 0;
+  }
+  .folder-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  section.folder .note {
+    flex-basis: 100%;
+    margin: 0;
   }
 </style>

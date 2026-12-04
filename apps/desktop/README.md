@@ -1,10 +1,12 @@
 # Govbot Desktop
 
-The easy way to connect govbot to Claude. The app is one screen with three sections:
+The easy way to connect govbot to Claude. The app is one screen built around a folder you choose (the bar under the header: **Change…**,
+**Show in Finder**), then three sections:
 
 1. **Connect Claude** (top): one click to connect govbot to Claude Code or Claude Desktop, then ask
    Claude about bills, votes and legislators.
-2. **Data**: one Download button per state, for its latest data (the current session).
+2. **Data**: what Govbot has in the chosen folder (jurisdictions already downloaded come first, with
+   size and last update, under a summary line), then one Download button per state for its latest data (the current session).
    Earlier sessions (the archive, often several GB) sit behind an **Other versions** link,
    and the app shows the archive's size and asks before downloading it.
 3. **Contribute your computer** (coming soon): lend your home connection to scrapers that
@@ -22,8 +24,8 @@ The app is a small Tauri window around two programs it ships with:
 | `govbot-mcp` | `actions/mcp`, compiled by Bun into one file | The MCP server Claude runs; needs no Node |
 
 On every launch the app copies both into `~/.govbot/bin/` (where `install-nightly.sh` puts
-the CLI and where the MCP server already looks for it) and makes `~/govbot-workspace`, the
-MCP server's default workspace. It only replaces copies it put there itself (recorded in
+the CLI and where the MCP server already looks for it) and makes the data folder: `~/govbot-workspace`, the
+MCP server's default workspace, until you choose another (below). It only replaces copies it put there itself (recorded in
 `~/.govbot/bin/.govbot-desktop-installed.json`): someone's own install, say a newer nightly CLI,
 is kept and logged as `kept_existing`, and the app runs its bundled CLI for its own Data
 commands either way. Then:
@@ -61,8 +63,9 @@ situation the app doesn't handle yet is still on record.
 | `not_installed` | Code: no `claude` on the login PATH. Desktop: no `Claude.app` (Mac), no `%LOCALAPPDATA%\AnthropicClaude` or settings folder (Windows), no settings folder (Linux) | Not installed | Get Claude ↗ |
 | `not_connected` | No `govbot` server in Claude Code's user config (`~/.claude.json`) / Claude Desktop's `mcpServers` | Not connected | Connect |
 | `connected` | Our entry (command = `~/.govbot/bin/govbot-mcp`), program present; Code: `claude mcp get` says `✔ Connected` | Connected | Disconnect |
-| `connected_via_extension` | Desktop only: the govbot `.mcpb` extension is installed and turned on | Connected (manage it in Claude's settings) | none |
+| `connected_via_extension` | Desktop only: the govbot `.mcpb` extension is installed and turned on | Connected (manage it in Claude's settings; it has its own folder setting the app can't change) | none |
 | `needs_restart` | Desktop only: we wrote the entry after the running Claude Desktop started | Restart Claude | Disconnect |
+| `other_folder` | Our entry, program present, but its `GOVBOT_WORKSPACE` (none means `~/govbot-workspace`) isn't the chosen folder | Other folder ("Claude is reading ~/old, not the folder above") | Use this folder (rewrites our entry, same safety rules as Connect), Disconnect |
 | `failing` | Our entry, but the program is missing, or `claude mcp get` says `✘ Failed to connect` (its `Issue:` is shown) | Not working | Repair, Disconnect |
 | `other_setup` | A `govbot` entry this app didn't write (a manual or development setup) | Set up elsewhere | Use this app's Govbot (replaces it) |
 | `error` | The state can't be read: a config that isn't JSON, `claude` failing to run | Can't tell | Check again |
@@ -161,3 +164,22 @@ listed in the workflow are set.
 
 Next: a Windows build (add it back to the workflow matrix, NSIS, with signing), and the volunteer "Helper" screen (see the plan in the
 PR description).
+
+## The folder
+
+The whole app points at one folder (the workspace). Data is downloaded to `<folder>/govbot_data`,
+and Connect passes the same folder to Claude as `GOVBOT_WORKSPACE`. **Change…** opens the system
+folder picker (`tauri-plugin-dialog`, permission `dialog:allow-open` only); **Show in Finder** uses the
+opener plugin. The choice is saved in `~/.govbot/desktop-settings.json` as `{ "workspace": "/abs/path" }`
+(`src-tauri/src/folder.rs`). The app only writes to the chosen folder and `~/.govbot`.
+
+- A picked folder must be an absolute path, a folder (made if missing), writable, not a drive root
+  and not inside `~/.govbot`. Its real path is saved.
+- A missing, unreadable or invalid settings file, or a saved folder that is gone (an unplugged drive),
+  never stops the app: it uses `~/govbot-workspace`, says why in the folder bar, and logs
+  `workspace_setting_ignored` once.
+- Changing folders moves and copies nothing. The Data section re-reads the new folder (`govbot clone
+  --list --json` against it), so a folder that already holds govbot data shows it at once. The
+  log gets `workspace_changed` with the path only.
+- Claude follows the folder only when you say so: Connect writes the chosen folder, and a Claude client
+  this app connected to another folder shows `other_folder` (below).
