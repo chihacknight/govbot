@@ -1,0 +1,208 @@
+//! `govbot query bill`: one bill in full, with its roll calls, for the Desktop Explorer's bill
+//! panel.
+//!
+//! It reads one bill folder, so it costs the same on any state. The bill is found by folder
+//! name (the identifier with its spaces removed, as the data repos name folders); only if
+//! that finds nothing are the sessions scanned for a bill whose identifier matches.
+
+use std::path::Path;
+
+use anyhow::Result;
+use serde_json::{json, Map, Value};
+
+use super::scan::{self, BillRecord, ControlFlow, VoteEventRecord};
+use super::Jurisdiction;
+
+/// The bill `identifier` in `jurisdiction` (optionally in `session`), as one JSON object.
+///
+/// Not found is an error naming what was searched; the same number in several sessions is
+/// an error listing them, so the caller can add `--session` instead of getting the wrong bill.
+pub fn run(
+    repos_dir: &Path,
+    jurisdiction: &Jurisdiction,
+    session: Option<&str>,
+    identifier: &str,
+) -> Result<Value> {
+    let folder: String = identifier.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut found = scan::find_bill_folder(repos_dir, jurisdiction, session, &folder);
+    if found.is_empty() {
+        found = scan_for_identifier(repos_dir, jurisdiction, session, &folder)?;
+    }
+
+    let bill = match found.len() {
+        0 => anyhow::bail!(
+            "No bill {identifier:?} in {}{}. Check the identifier, or run `govbot clone {}` if it is newer than your copy.",
+            jurisdiction.locale,
+            session.map(|s| format!(" session {s}")).unwrap_or_default(),
+            jurisdiction.locale
+        ),
+        1 => found.remove(0),
+        _ => {
+            let sessions: Vec<&str> = found.iter().map(|bill| bill.session_id.as_str()).collect();
+            anyhow::bail!(
+                "{identifier:?} is in more than one {} session ({}). Add `--session` to pick one.",
+                jurisdiction.locale,
+                sessions.join(", ")
+            )
+        }
+    };
+
+    let mut query = json!({
+        "type": "bill",
+        "jurisdiction": jurisdiction.ocd_jurisdiction_id(),
+        "identifier": identifier,
+    });
+    if let Some(session) = session {
+        query["session"] = json!(session);
+    }
+    let mut events = scan::vote_events(&bill, repos_dir);
+    events.sort_by(|a, b| a.start_date.cmp(&b.start_date));
+    let votes: Vec<Value> = events.iter().map(vote_json).collect();
+    Ok(json!({
+        "query": query,
+        "bill": bill_json(&bill),
+        "votes": votes,
+    }))
+}
+
+/// The slow path, for a folder named differently from its identifier: compare identifiers
+/// with spaces removed and case ignored.
+fn scan_for_identifier(
+    repos_dir: &Path,
+    jurisdiction: &Jurisdiction,
+    session: Option<&str>,
+    folder: &str,
+) -> Result<Vec<BillRecord>> {
+    let wanted = folder.to_lowercase();
+    let mut found = Vec::new();
+    scan::for_each_bill(repos_dir, jurisdiction, session, |bill| {
+        let identifier: String = bill
+            .identifier
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        if identifier.to_lowercase() == wanted {
+            found.push(bill);
+        }
+        Ok(ControlFlow::Continue)
+    })?;
+    Ok(found)
+}
+
+/// The bill's own fields, plus where it is on disk. Fields are copied from `metadata.json`
+/// as published (only those present), so nothing here is inferred.
+fn bill_json(bill: &BillRecord) -> Value {
+    let mut out = Map::new();
+    out.insert("state".into(), json!(bill.jurisdiction.locale));
+    out.insert("session".into(), json!(bill.session_id));
+    out.insert("id".into(), json!(bill.identifier));
+    out.insert("bill".into(), json!(bill.bill_id));
+    out.insert("title".into(), json!(bill.title()));
+    if let Some(name) = bill.jurisdiction_name() {
+        out.insert("jurisdiction_name".into(), json!(name));
+    }
+    let chamber = scan::pseudo_json_field(bill.metadata.get("from_organization"), "classification");
+    if !chamber.is_empty() {
+        out.insert("chamber".into(), json!(chamber));
+    }
+    for key in [
+        "classification",
+        "subject",
+        "abstracts",
+        "other_titles",
+        "other_identifiers",
+        "versions",
+        "documents",
+        "sources",
+        "related_bills",
+    ] {
+        if let Some(value) = bill.metadata.get(key).filter(|v| !is_empty(v)) {
+            out.insert(key.into(), value.clone());
+        }
+    }
+    let sponsorships = bill.sponsorships();
+    if !sponsorships.is_empty() {
+        out.insert("sponsorships".into(), json!(sponsorships));
+    }
+    // Oldest first, whatever order the source used (Wyoming lists newest first). The sort
+    // is stable, so actions on the same day keep the source's order.
+    let mut actions: Vec<Value> = bill
+        .metadata
+        .get("actions")
+        .and_then(Value::as_array)
+        .map(|actions| actions.iter().map(action_json).collect())
+        .unwrap_or_default();
+    actions.sort_by(|a, b| {
+        let day = |action: &Value| {
+            action
+                .get("date")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        day(a).cmp(&day(b))
+    });
+    if !actions.is_empty() {
+        out.insert("actions".into(), json!(actions));
+    }
+    out.insert("citation".into(), json!(bill.citation));
+    out.insert(
+        "folder".into(),
+        json!(bill.citation.path.trim_end_matches("/metadata.json")),
+    );
+    Value::Object(out)
+}
+
+/// An action without the scraper's bookkeeping (`_processing`, related-entity blobs), with
+/// its chamber read out of the pseudo-JSON `organization_id`.
+fn action_json(action: &Value) -> Value {
+    let mut out = Map::new();
+    for key in ["date", "description", "classification"] {
+        if let Some(value) = action.get(key).filter(|v| !is_empty(v)) {
+            out.insert(key.into(), value.clone());
+        }
+    }
+    let chamber = scan::pseudo_json_field(action.get("organization_id"), "classification");
+    if !chamber.is_empty() {
+        out.insert("chamber".into(), json!(chamber));
+    }
+    Value::Object(out)
+}
+
+fn vote_json(event: &VoteEventRecord) -> Value {
+    let mut out = Map::new();
+    out.insert("start_date".into(), json!(event.start_date));
+    out.insert("motion_text".into(), json!(event.motion_text));
+    out.insert("result".into(), json!(event.result));
+    if !event.chamber.is_empty() {
+        out.insert("chamber".into(), json!(event.chamber));
+    }
+    out.insert("counts".into(), json!(event.counts));
+    let votes: Vec<Value> = event
+        .votes
+        .iter()
+        .map(|row| {
+            let mut vote = json!({ "voter_name": row.voter_name, "option": row.option });
+            if !row.note.is_empty() {
+                vote["note"] = json!(row.note);
+            }
+            vote
+        })
+        .collect();
+    out.insert("votes".into(), json!(votes));
+    if event.repaired_rows > 0 {
+        out.insert("split_rows_repaired".into(), json!(event.repaired_rows));
+    }
+    out.insert("citation".into(), json!(event.citation));
+    Value::Object(out)
+}
+
+fn is_empty(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::String(s) => s.is_empty(),
+        Value::Array(items) => items.is_empty(),
+        Value::Object(map) => map.is_empty(),
+        _ => false,
+    }
+}
