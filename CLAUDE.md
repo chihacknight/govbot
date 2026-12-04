@@ -968,7 +968,7 @@ below that shared header: legislation's search hero, elections' waving Illinois 
 plain-English pipeline, and hearings' hand-drawn zine hero card (see the hearings paragraph). The per-hero "govbot docs · GitHub repo" links were dropped from
 hearings and elections (the footer already carries them). **External-link convention:** any link that
 leaves the dashboard (`github.com`, `chihacknight.org`, official-source sites, and the mdBook docs at
-`../index.html` — anything outside `github.io/govbot/dashboard/`) opens in a
+`../index.html` — anything outside `getgovbot.org/dashboard/`) opens in a
 new tab (`target="_blank" rel="noopener"`) and carries a trailing `↗`; links that stay within
 `/dashboard/` (the sibling pages, in-page anchors, RSS `.xml` feeds, deep links) stay same-tab with no
 arrow. **Every generated RSS feed** (both
@@ -995,7 +995,7 @@ on the twice-daily **schedule**, on **manual dispatch**, and on any **push to ma
 the data pipeline reads** — `actions/**`, `scripts/**`, `schemas/**`, **this workflow file**, seeds, … A
 push to main touching **only site files** — anything under **`docs/**`** (the landing, docs pages, the
 civic theme `docs/theme/**`, `book.toml`, images, the dashboards, and any future sub-site at
-`docs/src/<name>/` → `github.io/govbot/<name>/`), Markdown docs anywhere (`*.md`), the root `llms.txt` /
+`docs/src/<name>/` → `getgovbot.org/<name>/`), Markdown docs anywhere (`*.md`), the root `llms.txt` /
 `catalog.json`, or `.github/**` other than `deploy-docs.yml` — and **every pull
 request**, take a **fast path**: a `Determine build scope` step (`git diff` of the pushed range — it strips
 those paths, and full-refreshes only if anything else remains; PRs always skip) sets `refresh=false`, and the
