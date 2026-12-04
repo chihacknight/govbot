@@ -25,14 +25,26 @@
 </div>
 </section>
 
-<section id="start" class="gl-sec">
+<section id="possibilities" class="gl-sec">
 <div class="gl-wrap">
-<div class="gl-sec-intro"><h2 class="gl-h2">Start here</h2></div>
-<div class="gl-tease">
-<a class="gl-tease-card" href="download/"><span class="gl-ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></span><span class="gl-tease-t">Download</span><span class="gl-tease-d">The desktop app, the command line, and how to build your own.</span><span class="gl-tease-go">Get Govbot →</span></a>
-<a class="gl-tease-card" href="made-with/"><span class="gl-ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7M14 17.5h7"/></svg></span><span class="gl-tease-t">Made With Govbot</span><span class="gl-tease-d">Legislation, hearings, ballot guides and social media trackers.</span><span class="gl-tease-go">See the projects →</span></a>
-<a class="gl-tease-card" href="download/#data"><span class="gl-ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z"/><path d="M4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></span><span class="gl-tease-t">Data</span><span class="gl-tease-d">Every bill as a spreadsheet or JSON, plus a git repo per state.</span><span class="gl-tease-go">Download the data →</span></a>
-<a class="gl-tease-card" href="about/"><span class="gl-ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></span><span class="gl-tease-t">About</span><span class="gl-tease-d">How it works, its history, how to help, and the FAQ.</span><span class="gl-tease-go">Learn more →</span></a>
+<div class="gl-sec-intro"><h2 class="gl-h2">Possibilities with Govbot</h2></div>
+<div class="gl-pgrid gl-poss">
+<div class="gl-pcard">
+<h3 class="gl-h3">Audit your government</h3>
+<p class="gl-p">Ask Claude to audit your politicians. With Govbot Desktop connected, it can build a dashboard of your elected officials' voting records and compare them with your own values.</p>
+<div class="gl-prompt"><span class="gl-code-t">Use Govbot: audit my politicians. I live in Chicago and care about public transit and housing. Build me a dashboard of how my state legislators voted on those issues.</span><button type="button" class="gl-copy" aria-label="Copy audit prompt">Copy</button></div>
+<div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="download/">Get Govbot Desktop</a></div>
+</div>
+<div class="gl-pcard">
+<h3 class="gl-h3">Track the issues you care about</h3>
+<p class="gl-p">For activists and organizers: follow bills by topic and get an update every time one moves. Our social media trackers do this for 13 topics, posting each new bill on Bluesky, Threads, Instagram and X.</p>
+<div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="made-with/">See the trackers</a><a class="gl-btn gl-btn-ghost" href="https://bsky.app/profile/govboteducation.bsky.social" target="_blank" rel="noopener">Follow on Bluesky ↗</a></div>
+</div>
+<div class="gl-pcard">
+<h3 class="gl-h3">Build government websites</h3>
+<p class="gl-p">Govbot's open data runs sites like <a href="dashboard/legislation.html">Explore Legislation</a>, <a href="https://govbot-public-hearings.vercel.app/" target="_blank" rel="noopener">Govbot Public Hearings ↗</a> and <a href="https://govbot-know-your-ballot.vercel.app/" target="_blank" rel="noopener">Know Your Ballot ↗</a>. Build the next one.</p>
+<div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="made-with/">See what's been made</a><a class="gl-btn gl-btn-ghost" href="download/#build">Build your own</a></div>
+</div>
 </div>
 </div>
 </section>

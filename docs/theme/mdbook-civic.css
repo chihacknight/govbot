@@ -637,6 +637,9 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 .gl-pcard { display: flex; flex-direction: column; gap: 12px; padding: 22px; border-radius: 18px; background: var(--gb-bg); border: 1px solid var(--gb-border-strong); }
 .gl-pcard .gl-h3 { font-size: 24px; }
 .gl-pcard .gl-p { color: var(--gb-text); }
+.gl-poss { align-items: stretch; }
+.gl-poss .gl-pcard .gl-btns { margin-top: auto; }
+.gb-landing .gl-pcard .gl-p a { color: var(--gb-link) !important; font-weight: 600; }
 .gl-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .gl-pill-h { font-size: 14px; font-weight: 700; color: var(--gb-text); width: 100%; }
 .gb-landing .gl-pills a { display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border-radius: 999px; font-size: 14px;
