@@ -13,7 +13,8 @@
   /* ---- skip link ---------------------------------------------------- */
   // "Skip to content" as the page's first stop for keyboard and screen-reader
   // users, past the header and its menus. Its target is the page's <main>, else
-  // the first block after the header and drawer. Moves focus without touching
+  // the first block after the header and drawer. The link lives inside the
+  // header (a landmark) rather than loose on <body>. Moves focus without touching
   // the address (pages read their own #hash links). A page that already has
   // one (Know Your Ballot's) keeps its own.
   (function () {
@@ -36,7 +37,8 @@
       target.focus({ preventScroll: true });
       target.scrollIntoView();
     });
-    document.body.insertBefore(skip, document.body.firstChild);
+    // Inside the banner landmark, so no content sits outside a landmark.
+    header.insertBefore(skip, header.firstChild);
   })();
 
   /* ---- theme -------------------------------------------------------- */

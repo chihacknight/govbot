@@ -19,7 +19,7 @@ THEME = ROOT / "docs/theme"
 # tag to the first closing tag at the same indentation, so nested elements don't end them early.
 BLOCKS = [
     ("header.html", '<header class="gb-header">', "</header>"),
-    ("header.html", '<div class="gb-drawer" data-gb-drawer>', "</div>"),
+    ("header.html", '<div class="gb-drawer"', "</div>"),
     ("footer.html", '<footer class="gb-footer">', "</footer>"),
 ]
 

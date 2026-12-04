@@ -619,7 +619,7 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 .gl-card-t { font-size: 16px; font-weight: 700; color: var(--gb-text); }
 .gl-quote { font-family: var(--gb-font-display); font-size: 24px; line-height: 1.3; margin: 14px 0 18px; color: var(--gb-text); }
 .gl-long { max-width: 46em; margin-bottom: 14px; color: var(--gb-text); }
-.gb-landing .gl-faq p a, .gb-landing .gl-card .gl-p a, .gb-landing .gl-long a, .gb-landing .gw-trust-card a, .gb-landing .gl-cmds a, .gb-landing .gl-timeline span a { color: var(--gb-link); }
+.gb-landing .gl-faq p a, .gb-landing .gl-card .gl-p a, .gb-landing .gl-long a, .gb-landing .gw-trust-card a, .gb-landing .gl-cmds a, .gb-landing .gl-timeline span a { color: var(--gb-link); text-decoration: underline; text-underline-offset: 2px; }
 
 /* project cards: Made With's full grid and Home's "Possibilities" */
 .gl-pgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
@@ -672,8 +672,9 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 .gl-dl .cl-dl small { display: block; font-weight: 500; font-size: 12.5px; line-height: 1.3; margin-top: 2px; opacity: .95; }
 .gl-dl .cl-meta { margin-top: 14px; font-size: 14.5px; line-height: 1.7; }
 .gl-dl .cl-open { margin-top: 6px; font-size: 14px; line-height: 1.6; max-width: 40em; }
-.gb-landing .gl-dl .cl-meta a, .gb-landing .gl-dl .cl-open a, .gb-landing .gl-dl .cl-need a, .gb-landing .gl-dl .cl-step a, .gb-landing /* the app in a Mac window, in the visitor's theme */
-.gl-dl .cl-mac { margin: 0; }
+.gb-landing .gl-dl .cl-meta a, .gb-landing .gl-dl .cl-open a, .gb-landing .gl-dl .cl-need a, .gb-landing .gl-dl .cl-step a { color: var(--gb-link); text-decoration: underline; text-underline-offset: 2px; }
+/* the app in a Mac window, in the visitor's theme */
+.gb-landing .gl-dl .cl-mac { margin: 0; }
 .gl-dl .cl-mac img { display: block; width: 100%; height: auto; border-radius: 14px; box-shadow: var(--gb-shadow); }
 .gl-dl .cl-mac-light { display: none !important; }
 :root[data-theme="light"] .gl-dl .cl-mac-light { display: block !important; }
