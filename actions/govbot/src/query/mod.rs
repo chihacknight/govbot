@@ -13,6 +13,7 @@
 //! The vocabulary is Open Civic Data, because the data already speaks it: every
 //! `metadata.json` carries `jurisdiction: {id, name, classification, division_id}`.
 
+pub mod bill;
 pub mod names;
 pub mod ocd;
 pub mod scan;
@@ -27,7 +28,7 @@ pub use names::{Confidence, MatchMethod, NameIndex, NameMatch};
 pub use ocd::{District, Jurisdiction};
 use scan::{BillRecord, ControlFlow, VoteEventRecord};
 
-/// The four things a caller can ask for.
+/// The things a caller can ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueryKind {
     /// Bills, optionally narrowed by person, tag score, subject, or text.
@@ -40,16 +41,19 @@ pub enum QueryKind {
     Coverage,
     /// Every bill as a compact row, cached per repo (see `crate::index::catalog`).
     Catalog,
+    /// One bill in full, with its roll calls (see [`bill`]).
+    Bill,
 }
 
 impl QueryKind {
     pub fn parse(input: &str) -> Option<Self> {
         match input.trim().to_lowercase().as_str() {
-            "bills" | "bill" => Some(QueryKind::Bills),
+            "bills" => Some(QueryKind::Bills),
             "votes" | "vote" | "vote_events" => Some(QueryKind::Votes),
             "people" | "person" => Some(QueryKind::People),
             "coverage" => Some(QueryKind::Coverage),
             "catalog" => Some(QueryKind::Catalog),
+            "bill" => Some(QueryKind::Bill),
             _ => None,
         }
     }
@@ -61,6 +65,7 @@ impl QueryKind {
             QueryKind::People => "people",
             QueryKind::Coverage => "coverage",
             QueryKind::Catalog => "catalog",
+            QueryKind::Bill => "bill",
         }
     }
 }
@@ -124,8 +129,11 @@ pub struct Truncation {
 
 /// Run a query.
 pub fn run(request: &QueryRequest) -> Result<QueryResponse> {
-    if request.kind == QueryKind::Catalog {
-        anyhow::bail!("Catalog queries have their own shape: use `crate::index::catalog::run`.");
+    if matches!(request.kind, QueryKind::Catalog | QueryKind::Bill) {
+        anyhow::bail!(
+            "{} queries have their own shape: use `crate::index::catalog::run` or `query::bill::run`.",
+            request.kind.as_str()
+        );
     }
     // People and coverage have no topic filter. Running anyway would echo the
     // `tag` back in `query` while ignoring it, which reads as "filtered by topic".
@@ -191,7 +199,11 @@ pub fn run(request: &QueryRequest) -> Result<QueryResponse> {
             (results, total, caveats)
         }
         QueryKind::People => query_people(request)?,
-        QueryKind::Coverage | QueryKind::Catalog => (Vec::new(), 0, Vec::new()),
+        QueryKind::Coverage => (Vec::new(), 0, Vec::new()),
+        // `run` bails for these before this point; they have their own entry points.
+        QueryKind::Catalog | QueryKind::Bill => {
+            unreachable!("`query catalog` and `query bill` bail before the shared query path")
+        }
     };
     caveats.extend(extra_caveats);
 
@@ -2074,6 +2086,8 @@ mod tests {
     #[test]
     fn parses_query_kinds() {
         assert_eq!(QueryKind::parse("bills"), Some(QueryKind::Bills));
+        // One bill in full, not the bills search.
+        assert_eq!(QueryKind::parse("bill"), Some(QueryKind::Bill));
         assert_eq!(QueryKind::parse("VOTES"), Some(QueryKind::Votes));
         assert_eq!(QueryKind::parse("people"), Some(QueryKind::People));
         assert_eq!(QueryKind::parse("coverage"), Some(QueryKind::Coverage));
