@@ -57,6 +57,8 @@ On Windows, in PowerShell:
 irm https://raw.githubusercontent.com/chihacknight/govbot/main/actions/govbot/scripts/install-nightly.ps1 | iex
 ```
 
+It installs `govbot.exe` with four DLLs next to it (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`, `msvcp140_1.dll`). They are Microsoft's Visual C++ redistributable files, shipped with govbot so nothing has to be installed first.
+
 ### 2. Set up your project
 
 ```bash

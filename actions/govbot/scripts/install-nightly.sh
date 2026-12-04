@@ -61,8 +61,12 @@ detect_platform() {
       "Linux-x86_64"|"Linux-amd64")
         ASSET="govbot-linux-x86_64"
         ;;
-      "MINGW64_NT-10.0-64"|"MSYS_NT-10.0-64")
-        ASSET="govbot-windows-x86_64.exe"
+      MINGW64_NT-*|MSYS_NT-*)
+        # Windows gets a zip (govbot.exe and the Visual C++ runtime DLLs it needs), which
+        # install-nightly.ps1 installs.
+        echo "On Windows, install govbot from PowerShell:" >&2
+        echo "  irm https://raw.githubusercontent.com/${REPO}/main/actions/govbot/scripts/install-nightly.ps1 | iex" >&2
+        exit 1
         ;;
       *)
         echo "Unsupported platform: ${os}-${arch}" >&2
@@ -130,21 +134,12 @@ download_binary() {
     fi
   fi
 
-  if [[ "${ASSET}" == *.exe ]]; then
-    if [[ -f "${INSTALL_PATH}.exe" ]]; then
-      log "Overwriting existing binary at ${INSTALL_PATH}.exe"
-    fi
-    mv -f "${temp_file}" "${INSTALL_PATH}.exe"
-    chmod +x "${INSTALL_PATH}.exe"
-    INSTALLED_PATH="${INSTALL_PATH}.exe"
-  else
-    if [[ -f "${INSTALL_PATH}" ]]; then
-      log "Overwriting existing binary at ${INSTALL_PATH}"
-    fi
-    mv -f "${temp_file}" "${INSTALL_PATH}"
-    chmod +x "${INSTALL_PATH}"
-    INSTALLED_PATH="${INSTALL_PATH}"
+  if [[ -f "${INSTALL_PATH}" ]]; then
+    log "Overwriting existing binary at ${INSTALL_PATH}"
   fi
+  mv -f "${temp_file}" "${INSTALL_PATH}"
+  chmod +x "${INSTALL_PATH}"
+  INSTALLED_PATH="${INSTALL_PATH}"
 }
 
 ensure_path_entry() {

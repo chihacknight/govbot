@@ -40,8 +40,9 @@ jobs:
           - os: windows-latest
             arch: x86_64
             target: x86_64-pc-windows-msvc
-            artifact_name: govbot-windows-x86_64.exe
-            exe: .exe
+            artifact_name: govbot-windows-x86_64.zip
+            # govbot.exe and the Visual C++ runtime DLLs it needs, zipped below.
+            upload: actions/govbot/govbot-windows-x86_64.zip
 
     steps:
       - name: Checkout repository
@@ -88,11 +89,23 @@ jobs:
         shell: bash
         run: target/${{ matrix.target }}/release/govbot.exe --version
 
+      # Ships govbot.exe with the Visual C++ runtime DLLs dumpbin says it needs (Microsoft's
+      # redistributable files, app-local), so it runs on a Windows without them.
+      - name: Zip govbot.exe with its runtime DLLs (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          rm -rf zip && mkdir zip
+          cp actions/govbot/target/${{ matrix.target }}/release/govbot.exe zip/
+          sh scripts/windows-vc-runtime.sh zip zip/govbot.exe
+          (cd zip && pwsh -NoProfile -Command "Compress-Archive -Path * -DestinationPath ../actions/govbot/govbot-windows-x86_64.zip -Force")
+          unzip -l actions/govbot/govbot-windows-x86_64.zip || true
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
-          path: actions/govbot/target/${{ matrix.target }}/release/govbot${{ matrix.exe }}
+          path: ${{ matrix.upload || format('actions/govbot/target/{0}/release/govbot', matrix.target) }}
           retention-days: 1
 
   # The Claude Desktop bundle, published next to the CLI so its URL is stable:
@@ -227,7 +240,7 @@ jobs:
               done
             fi
           done
-          if [ ! -f release_files/govbot-windows-x86_64.exe ]; then
+          if [ ! -f release_files/govbot-windows-x86_64.zip ]; then
             echo "::warning::No Windows CLI this run; install-nightly.ps1 and govbot update fail on Windows until the next good build."
           fi
           if [ ! -f release_files/govbot.mcpb ]; then

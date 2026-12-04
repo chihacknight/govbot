@@ -2784,7 +2784,7 @@ async fn run_update_command() -> anyhow::Result<()> {
     eprintln!("🔄 Updating govbot to the latest nightly version...");
     eprintln!("Downloading {url}");
     let bytes = reqwest::get(&url).await?.error_for_status()?.bytes().await?;
-    self_update::replace_exe(&exe, &bytes, self_update::starts)?;
+    self_update::update_from_zip(&exe, &bytes, self_update::starts)?;
     eprintln!("\n✅ Updated {}", exe.display());
     Ok(())
 }

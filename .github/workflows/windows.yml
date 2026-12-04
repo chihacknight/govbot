@@ -100,6 +100,46 @@ jobs:
       - name: Build the installer (unsigned, not uploaded)
         working-directory: apps/desktop
         run: npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: The app needs no Visual C++ runtime DLL beyond the ones shipped
+        run: sh scripts/windows-vc-runtime.sh - apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/govbot-desktop.exe
+      # Proof the shipped DLLs are enough: Windows Server Core has no Visual C++ runtime.
+      # With the install folder as NSIS lays it out, govbot.exe runs and the app loads; with
+      # the programs alone, both fail with STATUS_DLL_NOT_FOUND (0xC0000135 = -1073741515).
+      - name: The installed programs start on a Windows without the Visual C++ runtime
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $app = Join-Path $env:LOCALAPPDATA 'Govbot'
+          Get-ChildItem $app | Format-Table Name, Length
+          $with = Join-Path $env:RUNNER_TEMP 'with-dlls'
+          $without = Join-Path $env:RUNNER_TEMP 'without-dlls'
+          Copy-Item $app $with -Recurse
+          New-Item -ItemType Directory $without | Out-Null
+          Copy-Item "$app\*.exe" $without
+
+          $tag = if ([Environment]::OSVersion.Version.Build -ge 26100) { 'ltsc2025' } else { 'ltsc2022' }
+          $image = "mcr.microsoft.com/windows/servercore:$tag"
+          docker pull -q $image
+          $probe = @'
+          $ErrorActionPreference = 'Continue'
+          $runtime = Test-Path "$env:SystemRoot\System32\vcruntime140.dll"
+          & C:\app\govbot.exe --version | Out-Null
+          $cli = $LASTEXITCODE
+          $p = Start-Process C:\app\govbot-desktop.exe -PassThru
+          $desktop = if ($p.WaitForExit(15000)) { $p.ExitCode } else { $p.Kill(); 'running' }
+          "runtime=$runtime cli=$cli desktop=$desktop"
+          '@
+          $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probe))
+          $notFound = '-1073741515'
+          $r = docker run --rm -v "${with}:C:\app" $image powershell -NoProfile -EncodedCommand $encoded | Select-Object -Last 1
+          Write-Host "with the DLLs: $r"
+          if ($r -notmatch 'runtime=False ') { throw "this image has the Visual C++ runtime, so it proves nothing: $r" }
+          if ($r -notmatch ' cli=0 ') { throw "govbot.exe didn't run with the shipped DLLs: $r" }
+          if ($r -match "desktop=$notFound") { throw "the app couldn't load with the shipped DLLs: $r" }
+          $r = docker run --rm -v "${without}:C:\app" $image powershell -NoProfile -EncodedCommand $encoded | Select-Object -Last 1
+          Write-Host "without them: $r"
+          if ($r -notmatch " cli=$notFound " -or $r -notmatch "desktop=$notFound") { throw "expected both to fail to load without the DLLs: $r" }
 
   install:
     name: Install and update govbot
@@ -114,16 +154,28 @@ jobs:
       - name: Build govbot
         working-directory: actions/govbot
         run: cargo build --bin govbot
-      # The install script and `govbot update` download this build instead of the nightly one.
-      - name: Serve the build locally
-        shell: pwsh
+      # The install script and `govbot update` download this zip instead of the nightly one:
+      # the build and the Visual C++ runtime DLLs, as release-nightly.yml makes it. Also a
+      # zip whose govbot.exe can't start (where.exe exits non-zero on --version), and a
+      # download that isn't a zip.
+      - name: Serve the zips locally
         run: |
-          Start-Process python -ArgumentList '-m','http.server','8765','--bind','127.0.0.1' -WorkingDirectory actions/govbot/target/debug -WindowStyle Hidden
-          Start-Sleep 3
-      - name: install-nightly.ps1 replaces a govbot.exe that is running
+          serve="$RUNNER_TEMP/serve"
+          mkdir -p "$serve/good" "$serve/broken"
+          cp actions/govbot/target/debug/govbot.exe "$serve/good/"
+          sh scripts/windows-vc-runtime.sh "$serve/good" "$serve/good/govbot.exe"
+          cp "$SYSTEMROOT/System32/where.exe" "$serve/broken/govbot.exe"
+          for z in good broken; do
+            (cd "$serve/$z" && pwsh -NoProfile -Command "Compress-Archive -Path * -DestinationPath ../$z.zip")
+          done
+          echo "<html>Not Found</html>" > "$serve/notzip.zip"
+          ls -l "$serve"
+          pwsh -NoProfile -Command "Start-Process python -ArgumentList '-m','http.server','8765','--bind','127.0.0.1' -WorkingDirectory '$serve' -WindowStyle Hidden"
+          sleep 3
+      - name: install-nightly.ps1 replaces a govbot.exe that is running, DLLs included
         shell: pwsh
         env:
-          GOVBOT_NIGHTLY_URL: http://127.0.0.1:8765/govbot.exe
+          GOVBOT_NIGHTLY_URL: http://127.0.0.1:8765/good.zip
         run: |
           # Stand-in for a running old govbot: a long-running program at the install path.
           $bin = Join-Path $HOME '.govbot\bin'
@@ -134,28 +186,33 @@ jobs:
           if ($old.HasExited) { throw "the stand-in exited early, so this proved nothing" }
           $v = & "$bin\govbot.exe" --version
           if ($v -notmatch '^govbot ') { throw "unexpected: $v" }
+          foreach ($dll in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll') {
+            if (-not (Test-Path "$bin\$dll")) { throw "$dll wasn't installed next to govbot.exe" }
+          }
+          if (Test-Path "$bin\.govbot-update") { throw "the staging folder was left behind" }
           $path = [Environment]::GetEnvironmentVariable('Path', 'User')
           if (-not (($path -split ';') -contains $bin)) { throw "$bin is not on the user PATH: $path" }
-          # Running it again leaves PATH alone.
+          # Running it again (DLLs now loaded by nothing, govbot.exe in place) leaves PATH alone.
           ./actions/govbot/scripts/install-nightly.ps1
           $again = [Environment]::GetEnvironmentVariable('Path', 'User')
           if ($again -ne $path) { throw "PATH changed on the second install: $again" }
           Get-ChildItem $bin | Format-Table Name, Length
-      - name: govbot update replaces itself while it runs
+      - name: govbot update replaces itself and its DLLs while it runs
         shell: pwsh
         env:
-          GOVBOT_NIGHTLY_URL: http://127.0.0.1:8765/govbot.exe
+          GOVBOT_NIGHTLY_URL: http://127.0.0.1:8765/good.zip
         run: |
           $bin = Join-Path $HOME '.govbot\bin'
           & "$bin\govbot.exe" update
           if ($LASTEXITCODE -ne 0) { throw "govbot update failed ($LASTEXITCODE)" }
           $v = & "$bin\govbot.exe" --version
           if ($v -notmatch '^govbot ') { throw "unexpected: $v" }
+          if (-not (Get-ChildItem $bin -Filter 'vcruntime140.dll.*.old')) { throw "the loaded DLL wasn't moved aside and replaced" }
           Get-ChildItem $bin | Format-Table Name, Length
       - name: govbot update replaces the copy that runs, wherever it is
         shell: pwsh
         env:
-          GOVBOT_NIGHTLY_URL: http://127.0.0.1:8765/govbot.exe
+          GOVBOT_NIGHTLY_URL: http://127.0.0.1:8765/good.zip
         run: |
           $bin = Join-Path $HOME '.govbot\bin'
           $before = Get-ChildItem $bin | Sort-Object Name | ForEach-Object Name
@@ -165,29 +222,25 @@ jobs:
           & "$other\govbot.exe" update
           if ($LASTEXITCODE -ne 0) { throw "govbot update failed ($LASTEXITCODE)" }
           if (-not (Get-ChildItem $other -Filter 'govbot.exe.*.old')) { throw "the running copy in $other wasn't replaced" }
+          if (-not (Test-Path "$other\msvcp140.dll")) { throw "the DLLs didn't come along to $other" }
           $after = Get-ChildItem $bin | Sort-Object Name | ForEach-Object Name
           if (Compare-Object $before $after) { throw "the copy in $bin changed: $before -> $after" }
-      - name: A download that doesn't start replaces nothing
+      - name: A download that doesn't start, or isn't a zip, replaces nothing
         shell: pwsh
         run: |
-          # A program that exits non-zero on --version stands in for a govbot.exe that can't run.
-          $serve = Join-Path $env:RUNNER_TEMP 'broken'
-          New-Item -ItemType Directory -Force $serve | Out-Null
-          Copy-Item "$env:SystemRoot\System32\where.exe" "$serve\govbot.exe"
-          Start-Process python -ArgumentList '-m','http.server','8766','--bind','127.0.0.1' -WorkingDirectory $serve -WindowStyle Hidden
-          Start-Sleep 3
-          $env:GOVBOT_NIGHTLY_URL = 'http://127.0.0.1:8766/govbot.exe'
           $bin = Join-Path $HOME '.govbot\bin'
           $good = (Get-FileHash "$bin\govbot.exe").Hash
+          foreach ($zip in 'broken.zip', 'notzip.zip') {
+            $env:GOVBOT_NIGHTLY_URL = "http://127.0.0.1:8765/$zip"
+            try { ./actions/govbot/scripts/install-nightly.ps1; $ok = $true } catch { $ok = $false; Write-Host "installer refused $zip as expected: $_" }
+            if ($ok) { throw "the install of $zip said it worked" }
+            if ((Get-FileHash "$bin\govbot.exe").Hash -ne $good) { throw "the installer replaced the working govbot with $zip" }
 
-          try { ./actions/govbot/scripts/install-nightly.ps1; $ok = $true } catch { $ok = $false; Write-Host "installer refused as expected: $_" }
-          if ($ok) { throw "the install said it worked" }
-          if ((Get-FileHash "$bin\govbot.exe").Hash -ne $good) { throw "the installer replaced the working govbot" }
-
-          & "$bin\govbot.exe" update
-          if ($LASTEXITCODE -eq 0) { throw "govbot update said it worked" }
-          if ((Get-FileHash "$bin\govbot.exe").Hash -ne $good) { throw "govbot update replaced the working govbot" }
-          if (Test-Path "$bin\govbot.new.exe") { throw "the staged copy was left behind" }
+            & "$bin\govbot.exe" update
+            if ($LASTEXITCODE -eq 0) { throw "govbot update said $zip worked" }
+            if ((Get-FileHash "$bin\govbot.exe").Hash -ne $good) { throw "govbot update replaced the working govbot with $zip" }
+            if (Test-Path "$bin\.govbot-update") { throw "the staging folder was left behind" }
+          }
           & "$bin\govbot.exe" --version
           # The last native exit code would otherwise fail this step.
           exit $LASTEXITCODE
