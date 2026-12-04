@@ -12,14 +12,13 @@ on:
       - ".github/workflows/deploy-docs.yml"
   schedule:
     # Refresh twice daily: 08:00 UTC (after the 6am UTC bill scrapes) and 20:00
-    # UTC (afternoon). The bill data.json is rebuilt on each run.
+    # UTC (afternoon). The bill data.json is rebuilt when a data repo changed (see "Check whether
+    # the bill data changed" below), otherwise the last build's is reused.
     - cron: "0 8,20 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 # Real deploys share one "pages" queue. PR build-checks never deploy, so they get their
 # own per-PR group — otherwise a PR's check queued into "pages" replaces (cancels) a
@@ -38,6 +37,15 @@ jobs:
     # every image.
     steps:
       - uses: actions/checkout@v4
+
+      # Offline checks for the site's scripts, on pull requests only (a failing test must not hold up
+      # the scheduled data refresh). Seconds. catalog.json is generated from jurisdictions.yml.
+      - name: Test the site scripts and check catalog.json
+        if: github.event_name == 'pull_request'
+        run: |
+          pip install -q -r scripts/requirements.txt
+          python3 -m pytest -q -p no:cacheprovider scripts
+          python3 scripts/build_catalog.py --check
 
       # ---------------------------------------------------------------------
       # Fast path for frontend-only changes.
@@ -66,15 +74,6 @@ jobs:
       # a push to main falls back to a full refresh so we never publish stale/
       # sample data; a PR just builds with whatever is present (no deploy).
       # ---------------------------------------------------------------------
-      # Offline checks for the site's scripts, on pull requests only (a failing test must not hold up
-      # the scheduled data refresh). Seconds. catalog.json is generated from jurisdictions.yml.
-      - name: Test the site scripts and check catalog.json
-        if: github.event_name == 'pull_request'
-        run: |
-          pip install -q -r scripts/requirements.txt
-          python3 -m pytest -q -p no:cacheprovider scripts
-          python3 scripts/build_catalog.py --check
-
       - name: Determine build scope
         id: scope
         run: |
@@ -128,11 +127,11 @@ jobs:
             echo "site-only change -> skip data pipeline (reuse cached build data)"; echo "refresh=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # On the fast path, restore the last full build's data.json + gitignored
-      # artifacts (sponsor-photo manifest + images) and the
-      # other pipeline-built files (roster, maps, elections data and RSS feeds),
-      # so the deploy carries the same real data the scheduled build produced — the
-      # committed copies of those are old samples.
+      # Restore the last full build's data.json, the gitignored artifacts and the other
+      # pipeline-built files (roster, maps, elections data and RSS feeds) on EVERY run, plus
+      # .build-state (the fingerprint of the bill data, see the "Check whether" step). A site-only
+      # deploy publishes them as they are; a full run starts from them, so a step that falls back
+      # keeps the last build's copy rather than the committed sample.
       - name: Restore last full build's data
         id: builtdata
         uses: actions/cache/restore@v4
@@ -196,7 +195,8 @@ jobs:
         run: |
           set -uo pipefail
           pip install -q -r scripts/requirements.txt
-          mkdir -p .build-state
+          # A stale pending file must never be mistaken for this run's fingerprint.
+          rm -f .build-state/pending-fingerprint
           SZ="$(wc -c < docs/src/dashboard/data.json 2>/dev/null || echo 0)"
           if python3 scripts/data_fingerprint.py --write .build-state/pending-fingerprint \
              && [ "${{ github.event_name }}" != "workflow_dispatch" ] \
@@ -204,9 +204,14 @@ jobs:
              && cmp -s .build-state/pending-fingerprint .build-state/data-fingerprint; then
             echo "bill data unchanged (data.json=$SZ bytes, same repo heads, scripts and day) -> skipping clone, tag and build"
             echo "bills=false" >> "$GITHUB_OUTPUT"
+            echo "Bill data: reused the last build (no data repo, pipeline file or day changed)." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           else
             echo "bill data changed, or unknowable -> full clone, tag and build"
             echo "bills=true" >> "$GITHUB_OUTPUT"
+            # Forget the old fingerprint now: it is written again only if every data step below succeeds,
+            # so a failed or partial build is retried by the next run instead of being reused.
+            rm -f .build-state/data-fingerprint
+            echo "Bill data: rebuilt from the data repos." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
           fi
 
       # Install the govbot CLI so we can run the embedding tagger (`govbot tag`).
@@ -286,6 +291,7 @@ jobs:
           df -h / | tail -1
 
       - name: Build dashboard data from legislation repos
+        id: build
         if: steps.fp.outputs.bills == 'true'
         env:
           GOVBOT_DATA: ${{ runner.temp }}/govbot-data
@@ -295,15 +301,18 @@ jobs:
           FILTER_SCRIPT: ${{ github.workspace }}/scripts/filter_new_bills.py
         run: |
           set -uo pipefail
+          # ok stays 1 only if nothing below fell back to a warning; the fingerprint is recorded only then.
+          ok=1
           mkdir -p ${{ runner.temp }}/govbot-data ${{ runner.temp }}/govbot-model ${{ runner.temp }}/govbot-cache
 
           # Clone/pull the full supported dataset (depth-50 shallow; every data repo in
           # jurisdictions.yml) into ${{ runner.temp }}/govbot-data/repos in govbot format.
           govbot clone all --govbot-dir ${{ runner.temp }}/govbot-data --parallel 8 \
-            || echo "::warning::govbot clone reported errors; proceeding with whatever cloned"
+            || { echo "::warning::govbot clone reported errors; proceeding with whatever cloned"; ok=0; }
 
           if [ -z "$(ls -A ${{ runner.temp }}/govbot-data/repos 2>/dev/null)" ]; then
-            echo "::warning::no legislation data cloned; keeping committed sample data"
+            echo "::warning::no legislation data cloned; keeping the last build's data"
+            ok=0
           else
             cloned="$(find ${{ runner.temp }}/govbot-data/repos -mindepth 1 -maxdepth 1 -type d | wc -l)"
             echo "cloned $cloned repos"
@@ -322,7 +331,7 @@ jobs:
             mkdir -p ${{ runner.temp }}/govbot-warmup
             cp "$DASHBOARD_CONFIG" ${{ runner.temp }}/govbot-warmup/govbot.yml
             ( cd ${{ runner.temp }}/govbot-warmup && : | govbot tag --govbot-dir "$MODEL_DIR" ) \
-              || echo "::warning::embedding model warm-up failed; tagging may use keyword fallback"
+              || { echo "::warning::embedding model warm-up failed; tagging may use keyword fallback"; ok=0; }
 
             # Tag each repo incrementally, 4 at a time. Repos are independent.
             # Every data repo folder: <st>-legislation (old repo) and <st>-<session> (pairs)
@@ -336,13 +345,15 @@ jobs:
               --source-label "github.com/govbot-data + github.com/govbot-history" \
               --output docs/src/dashboard/data.json \
               || {
-                echo "::warning::dashboard data build failed; keeping committed sample data"
+                echo "::warning::dashboard data build failed; keeping the last build's data"
+                ok=0
                 echo "::group::repo layout sample (for debugging)"
                 find ${{ runner.temp }}/govbot-data/repos -mindepth 1 -maxdepth 5 -not -path '*/.git*' | sort | head -300 || true
                 echo "::endgroup::"
               }
           fi
           ls -lh docs/src/dashboard/data.json
+          echo "ok=$ok" >> "$GITHUB_OUTPUT"
 
       # Chicago City Council: Govbot's first city. Every matter of the current council term
       # (~26,000) from the City Clerk's keyless eLMS API, added to data.json as jurisdiction
@@ -350,12 +361,17 @@ jobs:
       # "aux" for the catalog's Auxiliary tab (scripts/build_chicago_matters.py; ~45 s, ~53
       # requests). Fail-soft: an API outage leaves data.json without Chicago.
       - name: Add Chicago City Council legislation
+        id: chi
         if: steps.fp.outputs.bills == 'true'
         run: |
-          python3 scripts/build_chicago_matters.py \
-            --data docs/src/dashboard/data.json \
-            --tags-config scripts/dashboard_tags.json \
-            || echo "::warning::Chicago City Council matters unavailable; continuing without them"
+          if python3 scripts/build_chicago_matters.py \
+               --data docs/src/dashboard/data.json \
+               --tags-config scripts/dashboard_tags.json; then
+            echo "ok=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Chicago City Council matters unavailable; continuing without them"
+            echo "ok=0" >> "$GITHUB_OUTPUT"
+          fi
 
       # Vendor sponsor headshots for the bills the homepage shows. Public CC0
       # legislator photos (Open States ``image:`` URLs) are downloaded ONLY for
@@ -388,9 +404,10 @@ jobs:
 
 
       # Remember what this data.json was built from, so the next run can skip the build if nothing
-      # moved. Not when the build fell back to the committed sample (too small to be real data).
+      # moved. Only when every data step above succeeded without a fallback (all clones fine, tags
+      # and data.json built, Chicago fetched): otherwise the next run must try again.
       - name: Record the bill data fingerprint
-        if: steps.fp.outputs.bills == 'true'
+        if: steps.fp.outputs.bills == 'true' && steps.build.outputs.ok == '1' && steps.chi.outputs.ok == '1'
         run: |
           SZ="$(wc -c < docs/src/dashboard/data.json 2>/dev/null || echo 0)"
           if [ "$SZ" -ge 100000 ]; then cp .build-state/pending-fingerprint .build-state/data-fingerprint
@@ -710,6 +727,9 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

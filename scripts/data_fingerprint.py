@@ -16,7 +16,6 @@ and the workflow then does the full build.
 
 Usage:
     python3 scripts/data_fingerprint.py                       # print the fingerprint
-    python3 scripts/data_fingerprint.py --compare FILE        # exit 0 if FILE holds the same one, 1 if not
     python3 scripts/data_fingerprint.py --write FILE          # record it
 """
 import argparse
@@ -35,6 +34,8 @@ INPUT_FILES = [
     "scripts/build_dashboard_data.py", "scripts/build_chicago_matters.py", "scripts/tag_dashboard_repo.sh",
     "scripts/filter_new_bills.py", "scripts/govbot-dashboard.yml", "scripts/dashboard_tags.json",
     "scripts/data_repos.py", "actions/pipeline-manager/jurisdictions.yml",
+    # the workflow holds the clone/tag/build commands and flags; the photo script shapes what ships next to data.json
+    ".github/workflows/deploy-docs.yml", "scripts/fetch_sponsor_photos.py", "scripts/data_fingerprint.py",
 ]
 
 
@@ -80,7 +81,6 @@ def compute(root=ROOT, repos=None, head=remote_head, today=None, workers=16):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--compare", metavar="FILE")
     ap.add_argument("--write", metavar="FILE")
     args = ap.parse_args()
     fp, missing = compute()
@@ -91,9 +91,6 @@ def main():
     if args.write:
         Path(args.write).parent.mkdir(parents=True, exist_ok=True)
         Path(args.write).write_text(fp + "\n")
-    if args.compare:
-        p = Path(args.compare)
-        return 0 if p.is_file() and p.read_text().strip() == fp else 1
     return 0
 
 
