@@ -271,6 +271,25 @@ fn install_file(src: &Path, name: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+/// The Visual C++ runtime DLLs the Windows installer puts next to the app (Microsoft's
+/// redistributable files, app-local: tauri.windows.conf.json, scripts/windows-vc-runtime.sh).
+/// The programs copied to ~/.govbot/bin need them beside them there too.
+const VC_RUNTIME: [&str; 4] = ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll"];
+
+/// Copy the runtime DLLs next to the app into ~/.govbot/bin, like the programs. A build
+/// without them (development) skips them.
+fn install_vc_runtime() -> Result<Vec<String>, String> {
+    let mut installed = Vec::new();
+    for name in VC_RUNTIME {
+        if let Ok(src) = bundled(name) {
+            if install_file(&src, name)? {
+                installed.push(name.to_string());
+            }
+        }
+    }
+    Ok(installed)
+}
+
 #[derive(Serialize)]
 struct Setup {
     installed: Vec<String>,
@@ -283,6 +302,10 @@ struct Setup {
 #[tauri::command]
 fn setup() -> Result<Setup, String> {
     let mut installed = Vec::new();
+    // First, so the programs can start as soon as they land in ~/.govbot/bin.
+    if cfg!(windows) {
+        installed.extend(install_vc_runtime()?);
+    }
     for name in ["govbot", "govbot-mcp"] {
         if install_one(name)? {
             installed.push(name.to_string());

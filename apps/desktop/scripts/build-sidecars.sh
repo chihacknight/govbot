@@ -37,4 +37,14 @@ echo "==> govbot-mcp ($BUN_TARGET)"
 bun build --compile --minify --target="$BUN_TARGET" \
   "$ROOT/actions/mcp/src/index.ts" --outfile "$OUT/govbot-mcp-$TRIPLE$EXE"
 
+# On Windows the installer ships the Visual C++ runtime DLLs the programs need next to them
+# (tauri.windows.conf.json), so a Windows without them can run the app.
+case "$TRIPLE" in
+  *windows*)
+    echo "==> Visual C++ runtime DLLs"
+    sh "$ROOT/scripts/windows-vc-runtime.sh" "$HERE/src-tauri/vcrt" \
+      "$OUT/govbot-$TRIPLE$EXE" "$OUT/govbot-mcp-$TRIPLE$EXE"
+    ;;
+esac
+
 ls -lh "$OUT"
