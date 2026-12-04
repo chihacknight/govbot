@@ -1,0 +1,334 @@
+<script lang="ts">
+  // The people list: who holds each seat in a downloaded state (from the roster on disk),
+  // with party, seat and the bills each person sponsors in the downloaded data. A bill
+  // opens in the bill panel (`onopen`). The roster is downloaded with the state's data; if
+  // that didn't happen (offline at the time) the list says so and offers to try again.
+  import { invoke } from "@tauri-apps/api/core";
+  import { untrack } from "svelte";
+  import { chamberLabel, formatDay, thousands } from "./explorer.ts";
+  import type { BillRef, Catalog, Row } from "./explorer.ts";
+  import {
+    filterPeople,
+    parties,
+    partyShort,
+    seatLabel,
+    sponsoredBills,
+    NO_PEOPLE_FILTERS,
+    type Person,
+    type PeopleFilters,
+  } from "./people.ts";
+  import { loadRoster, downloadRoster, type Loaded, type RosterState } from "./rosterStore.ts";
+
+  type Place = { code: string; name: string; stamp: string };
+  type Props = { places: Place[]; onopen: (b: BillRef) => void };
+  let { places, onopen }: Props = $props();
+
+  // Roster files are named by two-letter codes; other jurisdictions have none.
+  const eligible = $derived(places.filter((p) => p.code.length === 2));
+  let code = $state("");
+  let rosterState = $state.raw<RosterState | null>(null);
+  let bills = $state.raw<Map<string, Row[]>>(new Map());
+  let loading = $state(false);
+  let busy = $state(false);
+  let error = $state("");
+  let filters = $state<PeopleFilters>({ ...NO_PEOPLE_FILTERS });
+  let open = $state<string | null>(null);
+  let shownBills = $state(15);
+  let call = 0;
+  const catalogs = new Map<string, Row[]>();
+
+  $effect(() => {
+    if (!eligible.some((p) => p.code === code)) code = eligible[0]?.code ?? "";
+  });
+  $effect(() => {
+    const place = eligible.find((p) => p.code === code);
+    const key = place ? `${place.code}|${place.stamp}` : "";
+    untrack(() => load(place, key));
+  });
+
+  async function load(place: Place | undefined, key: string) {
+    const mine = ++call;
+    error = "";
+    open = null;
+    filters = { ...NO_PEOPLE_FILTERS };
+    if (!place) {
+      rosterState = null;
+      return;
+    }
+    loading = true;
+    try {
+      const state = await loadRoster(place.code);
+      if (mine !== call) return;
+      rosterState = state;
+      bills = new Map();
+      if (state.kind === "ok") await loadBills(place, key, state.loaded, mine);
+    } finally {
+      if (mine === call) loading = false;
+    }
+  }
+
+  async function loadBills(place: Place, key: string, roster: Loaded, mine: number) {
+    try {
+      let rows = catalogs.get(key);
+      if (!rows) {
+        const all = JSON.parse(await invoke<string>("explorer_catalog", { codes: [place.code] })) as Catalog;
+        rows = all.bills;
+        catalogs.set(key, rows);
+      }
+      if (mine === call) bills = sponsoredBills(rows, roster.index);
+    } catch (e) {
+      // The list still works without bill counts.
+      if (mine === call) error = `Bills couldn't be read: ${String(e)}`;
+    }
+  }
+
+  async function retry() {
+    busy = true;
+    error = "";
+    try {
+      rosterState = await downloadRoster(code);
+      const place = eligible.find((p) => p.code === code);
+      if (place && rosterState.kind === "ok") await loadBills(place, `${place.code}|${place.stamp}`, rosterState.loaded, call);
+    } catch (e) {
+      error = String(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  const people = $derived(rosterState?.kind === "ok" ? rosterState.loaded.roster.people : []);
+  const shown = $derived(filterPeople(people, filters));
+  const partyNames = $derived(parties(people));
+  const chambers = $derived([...new Set(people.map((p) => p.chamber))].sort());
+  const countFor = (p: Person) => bills.get(p.ocd_person)?.length ?? 0;
+  const place = $derived(eligible.find((p) => p.code === code));
+  const toggle = (p: Person) => {
+    open = open === p.ocd_person ? null : p.ocd_person;
+    shownBills = 15;
+  };
+  const openBill = (r: Row) => onopen({ state: r.state, session: r.session, bill: r.bill, id: r.id });
+</script>
+
+<div class="people">
+  {#if !eligible.length}
+    <p class="note">Nothing downloaded in this folder yet.</p>
+  {:else}
+    <div class="bar">
+      <label>
+        <span class="lbl">Jurisdiction</span>
+        <select bind:value={code}>
+          {#each eligible as p (p.code)}<option value={p.code}>{p.name}</option>{/each}
+        </select>
+      </label>
+      {#if rosterState?.kind === "ok"}
+        <label class="grow">
+          <span class="lbl">Search</span>
+          <input type="search" bind:value={filters.q} placeholder="Name or district" />
+        </label>
+        <label>
+          <span class="lbl">Party</span>
+          <select bind:value={filters.party}>
+            <option value="">All parties</option>
+            {#each partyNames as n (n)}<option value={n}>{n}</option>{/each}
+          </select>
+        </label>
+        <label>
+          <span class="lbl">Chamber</span>
+          <select bind:value={filters.chamber}>
+            <option value="">Both chambers</option>
+            {#each chambers as c (c)}<option value={c}>{chamberLabel(c)}</option>{/each}
+          </select>
+        </label>
+      {/if}
+    </div>
+
+    {#if loading}
+      <p class="note" role="status">Reading {place?.name ?? ""}'s roster…</p>
+    {:else if rosterState?.kind === "missing"}
+      <div class="note">
+        <p role="status">The roster for {place?.name} hasn't been downloaded. It lists who holds each seat; downloading it needs the internet once.</p>
+        <button class="primary sm" onclick={retry} disabled={busy}>{busy ? "Downloading…" : "Download the roster"}</button>
+      </div>
+    {:else if rosterState?.kind === "error"}
+      <div class="note">
+        <p role="alert" class="error">{rosterState.message}</p>
+        <button class="ghost sm" onclick={retry} disabled={busy}>{busy ? "Downloading…" : "Try again"}</button>
+      </div>
+    {:else if rosterState?.kind === "ok"}
+      <p class="count" role="status">
+        {thousands(shown.length)}{shown.length === people.length ? "" : ` of ${thousands(people.length)}`}
+        {people.length === 1 ? "person" : "people"}
+      </p>
+      <table>
+        <caption class="sr">Legislators of {place?.name}</caption>
+        <thead>
+          <tr><th scope="col">Name</th><th scope="col">Party</th><th scope="col">Seat</th><th scope="col" class="num">Bills</th></tr>
+        </thead>
+        <tbody>
+          {#each shown as p (p.ocd_person)}
+            {@const mine = bills.get(p.ocd_person) ?? []}
+            <tr>
+              <td>
+                <button
+                  class="name"
+                  aria-expanded={open === p.ocd_person}
+                  aria-controls={`bills-${p.ocd_person}`}
+                  disabled={!mine.length}
+                  onclick={() => toggle(p)}>{p.name}</button
+                >
+              </td>
+              <td>{p.party || "—"} {#if partyShort(p.party)}<span class="party" aria-hidden="true">{partyShort(p.party)}</span>{/if}</td>
+              <td>{seatLabel(p)}</td>
+              <td class="num">{thousands(countFor(p))}</td>
+            </tr>
+            {#if open === p.ocd_person}
+              <tr class="bills" id={`bills-${p.ocd_person}`}>
+                <td colspan="4">
+                  <ul>
+                    {#each mine.slice(0, shownBills) as r (`${r.session}/${r.bill}`)}
+                      <li>
+                        <button class="bill-id" aria-label={`Open ${r.id}, ${r.session}`} onclick={() => openBill(r)}>{r.id}</button>
+                        <span class="title">{r.title}</span>
+                        <span class="sub">{r.session}{r.latest_action ? ` · ${formatDay(r.latest_action)}` : ""}</span>
+                      </li>
+                    {/each}
+                  </ul>
+                  {#if mine.length > shownBills}
+                    <button class="link" onclick={() => (shownBills += 25)}>Show {thousands(Math.min(25, mine.length - shownBills))} more</button>
+                  {/if}
+                </td>
+              </tr>
+            {/if}
+          {/each}
+        </tbody>
+      </table>
+      {#if error}<p class="note error" role="alert">{error}</p>{/if}
+      <p class="small">
+        Seat holders from the Open States roster (as of {rosterState.loaded.roster.generated_at.slice(0, 10)}). Bills are matched to people by sponsor name; a name
+        shared by two legislators, or a former legislator, is left unmatched, so counts can be low.
+      </p>
+    {/if}
+  {/if}
+</div>
+
+<style>
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: end;
+  }
+  .grow {
+    flex: 1;
+    min-width: 200px;
+  }
+  .lbl {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  /* Same controls as the table's filters (Explorer.svelte). */
+  select,
+  input[type="search"] {
+    font: inherit;
+    font-size: 15px;
+    color: var(--gb-text);
+    background: var(--app-inset);
+    border: 1px solid var(--gb-border-strong);
+    border-radius: var(--gb-radius);
+    padding: 8px 10px;
+    min-height: 40px;
+    box-sizing: border-box;
+  }
+  input[type="search"] {
+    width: 100%;
+  }
+  .count,
+  .small {
+    margin: 12px 0 6px;
+  }
+  .small {
+    font-size: 12.5px;
+    opacity: 0.8;
+  }
+  .error {
+    color: var(--gb-red);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  th,
+  td {
+    text-align: left;
+    padding: 8px 10px;
+    border-top: 1px solid var(--gb-border);
+    vertical-align: top;
+  }
+  th {
+    font-size: 12.5px;
+  }
+  .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .name,
+  .bill-id {
+    font: inherit;
+    font-weight: 600;
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--gb-link, var(--gb-primary));
+    text-decoration: underline;
+    cursor: pointer;
+    text-align: left;
+  }
+  .name:disabled {
+    color: inherit;
+    text-decoration: none;
+    cursor: default;
+  }
+  .party {
+    display: inline-block;
+    margin-left: 3px;
+    padding: 0 5px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 16px;
+    border-radius: var(--gb-radius-pill);
+    border: 1px solid var(--gb-border-strong);
+  }
+  .bills ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .bills li {
+    display: flex;
+    gap: 12px;
+    padding: 4px 0;
+  }
+  .bills .bill-id {
+    flex: none;
+    min-width: 70px;
+  }
+  .sub {
+    margin-left: auto;
+    font-size: 12.5px;
+    opacity: 0.75;
+    white-space: nowrap;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  :where(button, input, select):focus-visible {
+    outline: 2px solid var(--gb-primary);
+    outline-offset: 2px;
+  }
+</style>

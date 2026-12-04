@@ -6,6 +6,8 @@
   import { invoke } from "@tauri-apps/api/core";
   import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
   import { onMount, tick } from "svelte";
+  import { loadRoster, type Loaded as RosterLoaded } from "./rosterStore.ts";
+  import { matchSponsor, partyShort, seatLabel } from "./people.ts";
   import { chamberLabel, formatDay } from "./explorer.ts";
   import type { BillRef } from "./explorer.ts";
   import {
@@ -31,6 +33,8 @@
   let error = $state("");
   let loading = $state(true);
   let showAllActions = $state(false);
+  // The state's roster, when it was downloaded: sponsors it can place get a party chip.
+  let roster = $state<RosterLoaded | null>(null);
   let panel: HTMLElement;
   let closeButton: HTMLButtonElement;
   const ACTIONS_SHOWN = 8;
@@ -53,6 +57,7 @@
 
   onMount(() => {
     load();
+    if (bill.state.length === 2) loadRoster(bill.state).then((r) => (roster = r.kind === "ok" ? r.loaded : null));
     tick().then(() => closeButton?.focus());
   });
 
@@ -66,6 +71,7 @@
   const votes = $derived(votesNewestFirst(detail?.votes));
   const cite = $derived(citationLine(b?.citation));
 
+  const placed = (name: string) => (roster ? matchSponsor(roster.index, name) : null);
   const open = (e: Event, url: string) => {
     e.preventDefault();
     openUrl(url).catch(() => {});
@@ -154,12 +160,19 @@
       <section aria-labelledby="h-sponsors">
         <h3 id="h-sponsors">Sponsors</h3>
         {#if sponsors.primary.length || sponsors.other.length}
-          {#if sponsors.primary.length}
-            <p><span class="k">Primary</span> {sponsors.primary.join(", ")}</p>
-          {/if}
-          {#if sponsors.other.length}
-            <p><span class="k">Co-sponsors</span> {sponsors.other.join(", ")}</p>
-          {/if}
+          {#each [["Primary", sponsors.primary], ["Co-sponsors", sponsors.other]] as [label, names] (label)}
+            {#if names.length}
+              <p>
+                <span class="k">{label}</span>
+                {#each names as n, i (`${i}-${n}`)}{@const m = placed(n)}{#if i > 0}{", "}{/if}{n}{#if m && partyShort(m.party)}<span
+                      class="party"
+                      role="img"
+                      title={`${m.party}, ${seatLabel(m)}`}
+                      aria-label={`${m.party}, ${seatLabel(m)}`}>{partyShort(m.party)}</span
+                    >{/if}{/each}
+              </p>
+            {/if}
+          {/each}
         {:else}
           <p class="muted">No sponsors are listed.</p>
         {/if}
@@ -380,6 +393,17 @@
     font-weight: 600;
     text-transform: capitalize;
     margin-right: 4px;
+  }
+  .party {
+    display: inline-block;
+    margin-left: 3px;
+    padding: 0 5px;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 16px;
+    border-radius: var(--gb-radius-pill);
+    border: 1px solid var(--gb-border-strong);
+    vertical-align: 1px;
   }
   .latest {
     margin-top: 8px;
