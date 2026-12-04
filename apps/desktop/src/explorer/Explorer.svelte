@@ -192,9 +192,12 @@
 
   {#if !places.length}
     <section class="pane empty">
-      <h2>Nothing downloaded in this folder yet</h2>
-      <p>Download a state's legislation, then come back to search its bills.</p>
-      <button class="primary" onclick={goToData}>Go to Data</button>
+      <h2>Download a state to explore its bills</h2>
+      <p>
+        The Explorer searches the states you download: every bill, its sponsors, votes and status,
+        read from this computer. Nothing is downloaded in this folder yet.
+      </p>
+      <button class="primary" onclick={goToData}>Download a state</button>
     </section>
   {:else}
     <section class="pane controls" aria-label="Find bills">
@@ -325,6 +328,11 @@
         <section class="pane table-pane" aria-label="Bills">
           <div class="scroll">
             <table>
+              <caption class="sr">
+                {place?.name ?? ""} bills, sorted by {ALL_COLUMNS.find((c) => c.key === sortBy.key)?.label ?? ""},
+                {sortBy.key === "latest_action" ? (sortBy.dir === -1 ? "newest first" : "oldest first") : sortBy.dir === 1 ? "A to Z" : "Z to A"}.
+                Showing {thousands(Math.min(shown, ordered.length))} of {thousands(ordered.length)}.
+              </caption>
               <thead>
                 <tr>
                   {#each columns as col (col.label)}
