@@ -234,11 +234,11 @@
     font: inherit;
     font-size: 15px;
     color: var(--gb-text);
-    background: var(--app-inset);
+    background-color: var(--app-inset);
     border: 1px solid var(--gb-border-strong);
     border-radius: var(--gb-radius);
-    padding: 8px 10px;
-    min-height: 40px;
+    padding: 0 10px;
+    height: 42px;
     box-sizing: border-box;
   }
   input[type="search"] {
