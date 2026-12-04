@@ -99,8 +99,9 @@
     await tick();
     document.getElementById("data")?.scrollIntoView();
     // The map's button is gone: focus goes to the filter that now names the jurisdiction.
-    if (j) document.querySelector<HTMLInputElement>("#data input[type=search]")?.focus();
+    if (j) filterBox?.focus();
   }
+  let filterBox = $state<HTMLInputElement | null>(null);
   let libraryError = $state("");
   let filter = $state("");
   // A bill from a link (or its download offer) is on screen: the page behind it can't be reached.
@@ -399,8 +400,9 @@
   const shown = $derived(
     (items ?? [])
       .filter((j) => `${j.name} ${j.code}`.toLowerCase().includes(filter.trim().toLowerCase()))
-      .map((j, i) => ({ j, i, have: firstHad.has(j.code) }))
-      .sort((a, b) => Number(b.have) - Number(a.have) || a.i - b.i)
+      // A name typed (or set from the map) in full comes first: "Kansas" also finds Arkansas.
+      .map((j, i) => ({ j, i, have: firstHad.has(j.code), exact: j.name.toLowerCase() === filter.trim().toLowerCase() }))
+      .sort((a, b) => Number(b.exact) - Number(a.exact) || Number(b.have) - Number(a.have) || a.i - b.i)
       .map((x) => x.j),
   );
   const downloaded = $derived((items ?? []).filter((j) => j.parts.some((p) => p.cloned)));
@@ -656,6 +658,7 @@
           type="search"
           placeholder="Find a state or territory"
           bind:value={filter}
+          bind:this={filterBox}
           aria-label="Find a jurisdiction"
         />
       </div>
@@ -978,6 +981,32 @@
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* The Explorer's pill toggles (Map / Bills / People, and the map's Map / List). */
+  :global(.tabs) {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--gb-radius-pill);
+    background: var(--app-inset);
+    border: 1px solid var(--gb-border);
+  }
+  :global(.tabs button) {
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--gb-text-muted);
+    background: none;
+    border: none;
+    border-radius: var(--gb-radius-pill);
+    padding: 6px 16px;
+    cursor: pointer;
+  }
+  :global(.tabs button[aria-pressed="true"]) {
+    color: var(--gb-text);
+    background: var(--app-pane);
+    box-shadow: var(--app-lift);
   }
   /* Each of the three sections is its own pane, numbered, so they read as steps 1, 2, 3. */
   section {

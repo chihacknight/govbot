@@ -15,7 +15,7 @@
   import { untrack } from "svelte";
   import { thousands } from "./explorer.ts";
   import type { Place } from "./explorer.ts";
-  import { FILL, LEVEL_LABEL, levels, listOrder, offMap, stateLabel, type Jurisdiction, type Level } from "./map.ts";
+  import { FILL, HATCH, legendSteps, levels, listOrder, offMap, stateLabel, type Jurisdiction, type Level } from "./map.ts";
 
   type Geo = { viewBox: string; states: { id: string; name: string; d: string }[] };
   type Props = {
@@ -86,6 +86,9 @@
   const mapCodes = $derived(new Set((geo?.states ?? []).map((s) => s.id.toLowerCase())));
   const chips = $derived(offMap(all, mapCodes));
   const level = $derived(levels([...mapCodes, ...all.map((j) => j.code)], counts));
+  const steps = $derived(legendSteps(counts));
+  // The map's hatch for the chips' and legend's swatches.
+  const hatch = `repeating-linear-gradient(45deg, ${HATCH.back} 0 3px, ${HATCH.line} 3px 5px)`;
   const named = $derived(new Map(all.map((j) => [j.code, j.name])));
   const nameOf = (code: string) => named.get(code) ?? geo?.states.find((s) => s.id.toLowerCase() === code)?.name ?? code.toUpperCase();
   const lv = (code: string): Level => (unreadable.has(code) ? 0 : (level.get(code) ?? -1));
@@ -143,8 +146,8 @@
     <svg viewBox={geo.viewBox} role="group" aria-label="Map of the states. Each state is a button; the list view has the same information.">
       <defs>
         <pattern id="map-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <rect width="8" height="8" fill="#161C28" />
-          <line x1="2" y1="0" x2="2" y2="8" stroke="#5A6680" stroke-width="2.6" />
+          <rect width="8" height="8" fill={HATCH.back} />
+          <line x1="2" y1="0" x2="2" y2="8" stroke={HATCH.line} stroke-width="2.6" />
         </pattern>
       </defs>
       {#each geo.states as s (s.id)}
@@ -175,22 +178,22 @@
   <p class="hint" aria-hidden="true">{hoverLine}</p>
   {#if chips.length}
     <div class="chips">
-      <span class="over">Congress and territories</span>
+      <span class="over">Congress, DC and territories</span>
       {#each chips as j (j.code)}
         {@const l = lv(j.code)}
         {@const name = j.code === "usa" ? "Congress" : j.name}
         <button class="chip" class:here={l !== -1} aria-label={label(j.code, name)} onclick={() => choose(j.code)}>
-          <span class="sw" class:hatch={l === -1} style:background={l === -1 ? undefined : FILL[l]} aria-hidden="true"></span>
+          <span class="sw" style:background={l === -1 ? hatch : FILL[l]} aria-hidden="true"></span>
           {name}{#if counts.has(j.code)}<span class="n">{thousands(counts.get(j.code) ?? 0)}</span>{/if}
         </button>
       {/each}
     </div>
   {/if}
+  <!-- Hidden from screen readers: each state's name already says its count. -->
   <div class="legend" aria-hidden="true">
-    <span>Fewer bills</span>
-    {#each [0, 1, 2, 3] as const as l (l)}<span class="sw" style:background={FILL[l]} title={LEVEL_LABEL[l]}></span>{/each}
-    <span>More</span>
-    <span class="sw hatch"></span><span>Not downloaded</span>
+    <span>Bills</span>
+    {#each steps as s (s.level)}<span class="step"><span class="sw" style:background={FILL[s.level]}></span>{s.text}</span>{/each}
+    <span class="step"><span class="sw" style:background={hatch}></span>Not downloaded</span>
   </div>
   {:else}
   <div class="scroll">
@@ -225,30 +228,6 @@
     gap: 16px;
     flex-wrap: wrap;
     margin-bottom: 14px;
-  }
-  .tabs {
-    display: flex;
-    gap: 2px;
-    padding: 3px;
-    border-radius: var(--gb-radius-pill);
-    background: var(--app-inset);
-    border: 1px solid var(--gb-border);
-  }
-  .tabs button {
-    font: inherit;
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--gb-text-muted);
-    background: none;
-    border: none;
-    border-radius: var(--gb-radius-pill);
-    padding: 6px 16px;
-    cursor: pointer;
-  }
-  .tabs button[aria-pressed="true"] {
-    color: var(--gb-text);
-    background: var(--app-pane);
-    box-shadow: var(--app-lift);
   }
   .total {
     margin: 0;
@@ -353,9 +332,6 @@
     font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
-  .hatch {
-    background: repeating-linear-gradient(45deg, #161c28 0, #161c28 3px, #5a6680 3px, #5a6680 5px);
-  }
   .legend {
     display: flex;
     align-items: center;
@@ -374,8 +350,14 @@
     display: inline-block;
     box-shadow: inset 0 0 0 1px var(--gb-border-strong);
   }
-  .sw.hatch {
-    margin-left: 14px;
+  .step {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  .step + .step {
+    margin-left: 6px;
   }
   .scroll {
     overflow-x: auto;

@@ -521,30 +521,6 @@
     gap: 16px;
     flex-wrap: wrap;
   }
-  .tabs {
-    display: flex;
-    gap: 2px;
-    padding: 3px;
-    border-radius: var(--gb-radius-pill);
-    background: var(--app-inset);
-    border: 1px solid var(--gb-border);
-  }
-  .tabs button {
-    font: inherit;
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--gb-text-muted);
-    background: none;
-    border: none;
-    border-radius: var(--gb-radius-pill);
-    padding: 6px 16px;
-    cursor: pointer;
-  }
-  .tabs button[aria-pressed="true"] {
-    color: var(--gb-text);
-    background: var(--app-pane);
-    box-shadow: var(--app-lift);
-  }
   .pane {
     background: var(--app-pane);
     border: 1px solid var(--app-pane-border);

@@ -20,22 +20,14 @@ export const FILL: Record<Level, string> = {
   2: "#64BFEE",
   3: "#D2EEFC",
 };
-export const LEVEL_LABEL: Record<Level, string> = {
-  [-1]: "Not downloaded",
-  0: "No bills yet",
-  1: "Quieter",
-  2: "Active",
-  3: "Busiest",
-};
+/** The hatch's two colours, for the map's SVG pattern and the legend's CSS swatch alike. */
+export const HATCH = { back: "#161C28", line: "#5A6680" };
 
 /** Each code's level. Downloaded codes are the keys of `counts`; the thresholds are the
  *  67th and 90th percentiles of the non-zero counts, as on the site, taken by nearest rank
  *  so two or three states still get different shades (one state is simply "busiest"). */
 export function levels(codes: string[], counts: Map<string, number>): Map<string, Level> {
-  const nz = [...counts.values()].filter((n) => n > 0).sort((a, b) => a - b);
-  const q = (p: number) => (nz.length ? nz[Math.max(0, Math.ceil(nz.length * p) - 1)] : 0);
-  const t2 = q(0.67);
-  const t3 = q(0.9);
+  const { t2, t3 } = thresholds(counts);
   const out = new Map<string, Level>();
   for (const c of codes) {
     const n = counts.get(c);
@@ -44,10 +36,33 @@ export function levels(codes: string[], counts: Map<string, number>): Map<string
   return out;
 }
 
-/** What the 50-state map can't show: Congress first, then the rest by name. */
+function thresholds(counts: Map<string, number>) {
+  const nz = [...counts.values()].filter((n) => n > 0).sort((a, b) => a - b);
+  const q = (p: number) => (nz.length ? nz[Math.max(0, Math.ceil(nz.length * p) - 1)] : 0);
+  return { nz, t2: q(0.67), t3: q(0.9) };
+}
+
+/** The legend: each shade in use and the fewest bills that get it ("1+", "11,287+"). A
+ *  shade no count can reach (with one to three states some can't) is left out. */
+export function legendSteps(counts: Map<string, number>): { level: Level; text: string }[] {
+  const { nz, t2, t3 } = thresholds(counts);
+  const n = (v: number) => `${v.toLocaleString("en-US")}+`;
+  const out: { level: Level; text: string }[] = [{ level: 0, text: "No bills" }];
+  if (!nz.length) return out;
+  if (nz[0] < t2) out.push({ level: 1, text: n(1) });
+  if (t2 < t3) out.push({ level: 2, text: n(t2) });
+  out.push({ level: 3, text: n(t3) });
+  return out;
+}
+
+/** On the map, but a few pixels wide at the window's smallest size: also given a chip. */
+const TINY = new Set(["dc"]);
+
+/** The chips beside the map: what it can't show (Congress, territories) and what's too
+ *  small to click on it (DC). Congress first, then the rest by name. */
 export function offMap(all: Jurisdiction[], mapCodes: Set<string>): Jurisdiction[] {
   return all
-    .filter((j) => !mapCodes.has(j.code))
+    .filter((j) => !mapCodes.has(j.code) || TINY.has(j.code))
     .sort((a, b) => Number(b.code === "usa") - Number(a.code === "usa") || a.name.localeCompare(b.name));
 }
 
