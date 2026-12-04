@@ -63,6 +63,19 @@ govbot update              # update govbot to latest version
 govbot --help              # see all commands and options
 ```
 
+### AI summaries: `govbot summarize`
+
+`govbot summarize --jurisdiction il --bill "HB 1" --backend fake` writes a short summary of a
+bill to `summaries.json` in your workspace (`<workspace>/country:us/state:il/sessions/<session>/summaries/`).
+It reads the extracted bill text (`bill_content_*_extracted.txt`), or the official abstract when
+there is no text, never the title alone, and says nothing for a bill with neither. Pick bills
+with `--bill` (repeatable), `--tag NAME` (the bills a tag matched), `--limit N` or `--all`; a
+whole state is never the default. A bill is run again only when its text, the prompt or the
+model changed (`--force` overrides, `--dry-run` shows what would run). Progress is one JSON
+line per bill on stderr, totals on stdout. `govbot query bill` and `query bills` return the
+summary labelled "AI summary", and Desktop shows it the same way. **Only `--backend fake` exists
+so far**: it repeats the bill's first sentence, to exercise everything else without a model.
+
 ### The legislator roster
 
 `govbot roster --state mn` saves the current legislators of Minnesota, plus Congress (`us`), to

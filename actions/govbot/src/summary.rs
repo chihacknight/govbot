@@ -123,17 +123,72 @@ pub fn load(tags_dir: &Path, jurisdiction: &Jurisdiction, session_id: &str) -> R
     Ok(Some(file))
 }
 
-/// Writes the file through a temporary sibling and a rename, so a reader (the Desktop panel)
-/// never sees half a file and a crash leaves the old one.
-pub fn save(tags_dir: &Path, jurisdiction: &Jurisdiction, session_id: &str, file: &SummaryFile) -> Result<()> {
+/// How long a writer waits for another writer's lock before giving up, and how old a lock
+/// must be before it is taken as left behind by a crash.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+const LOCK_STALE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Holds `summaries.json.lock` (created exclusively) until dropped.
+struct Lock(PathBuf);
+
+impl Lock {
+    fn take(path: PathBuf) -> Result<Lock> {
+        let started = std::time::Instant::now();
+        loop {
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(_) => return Ok(Lock(path)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let stale = std::fs::metadata(&path)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age > LOCK_STALE);
+                    if stale {
+                        let _ = std::fs::remove_file(&path);
+                    } else if started.elapsed() > LOCK_WAIT {
+                        anyhow::bail!("Another govbot is writing {} (waited {}s). Try again.", path.display(), LOCK_WAIT.as_secs());
+                    } else {
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                    }
+                }
+                Err(error) => return Err(error).with_context(|| format!("Could not create {}", path.display())),
+            }
+        }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Adds `changes` (bill folder name -> entry) to the session's file. Safe with another writer
+/// (a CLI run and the Desktop button at once): it takes a short lock, reads the file as it is
+/// now, puts `changes` over it, and writes a uniquely named temporary file that it renames into
+/// place, so neither writer's entries are lost and a reader never sees half a file. A long
+/// `summarize` run holds its results in memory and calls this every few bills, never holding
+/// the lock while a model works.
+pub fn merge_save(
+    tags_dir: &Path,
+    jurisdiction: &Jurisdiction,
+    session_id: &str,
+    changes: &BTreeMap<String, SummaryEntry>,
+) -> Result<()> {
     let path = file_path(tags_dir, jurisdiction, session_id);
     let dir = path.parent().context("summaries path has no folder")?;
     std::fs::create_dir_all(dir).with_context(|| format!("Could not create {}", dir.display()))?;
-    let out = SummaryFile { format: SUMMARY_FORMAT, summaries: file.summaries.clone() };
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&out)?)
-        .with_context(|| format!("Could not write {}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).with_context(|| format!("Could not replace {}", path.display()))?;
+    let _lock = Lock::take(dir.join("summaries.json.lock"))?;
+    let mut file = load(tags_dir, jurisdiction, session_id)?.unwrap_or_default();
+    file.format = SUMMARY_FORMAT;
+    file.summaries.extend(changes.iter().map(|(k, v)| (k.clone(), v.clone())));
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let tmp = dir.join(format!("summaries.json.{}.{nonce}.tmp", std::process::id()));
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&file)?).with_context(|| format!("Could not write {}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).with_context(|| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("Could not replace {}", path.display())
+    })?;
     Ok(())
 }
 
@@ -170,6 +225,38 @@ mod tests {
         assert!(view["disclaimer"].as_str().unwrap().contains("can be wrong"));
         let abstract_view = entry(Some("x"), SOURCE_ABSTRACT).view().unwrap();
         assert_eq!(abstract_view["based_on"], "the official abstract");
+    }
+
+    #[test]
+    fn two_writers_at_once_lose_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let jurisdiction = Jurisdiction::new("wy");
+        let writers: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|who| {
+                let path = dir.path().to_path_buf();
+                let jurisdiction = jurisdiction.clone();
+                std::thread::spawn(move || {
+                    for n in 0..15 {
+                        let mut changes = BTreeMap::new();
+                        changes.insert(format!("{who}{n}"), entry(Some("x"), SOURCE_TEXT));
+                        merge_save(&path, &jurisdiction, "2025", &changes).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().unwrap();
+        }
+        let file = load(dir.path(), &jurisdiction, "2025").unwrap().unwrap();
+        assert_eq!(file.summaries.len(), 30, "every entry from both writers is there");
+        let leftovers: Vec<_> = std::fs::read_dir(file_path(dir.path(), &jurisdiction, "2025").parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n != "summaries.json")
+            .collect();
+        assert!(leftovers.is_empty(), "no temp or lock files left: {leftovers:?}");
     }
 
     #[test]
