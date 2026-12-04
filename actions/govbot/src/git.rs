@@ -1081,37 +1081,25 @@ fn delete_folder(repo_name: &str, repos_dir: &Path) -> Result<()> {
     }
 
     // Use robust removal that handles macOS edge cases
-    if let Err(e) = remove_dir_all_robust(&target_dir) {
-        // If robust removal fails, try using shell command as fallback
-        // This is often more reliable on macOS for stubborn directories
-        let output = std::process::Command::new("rm")
-            .arg("-rf")
-            .arg(&target_dir)
-            .output();
-
-        match output {
-            Ok(result) if result.status.success() => {
-                // Successfully removed via shell command
-                Ok(())
-            }
-            Ok(result) => {
-                // Shell command failed, return original error with shell error info
-                let shell_err = String::from_utf8_lossy(&result.stderr);
-                Err(Error::Config(format!(
-                    "Failed to delete repository {}: {} (shell fallback also failed: {})",
-                    repo_name, e, shell_err
-                )))
-            }
-            Err(shell_err) => {
-                // Couldn't execute shell command, return original error
-                Err(Error::Config(format!(
-                    "Failed to delete repository {}: {} (shell fallback unavailable: {})",
-                    repo_name, e, shell_err
-                )))
-            }
-        }
-    } else {
-        Ok(())
+    let Err(e) = remove_dir_all_robust(&target_dir) else { return Ok(()) };
+    // Windows has no `rm`, and nothing to gain from a shell there: give the error as is.
+    if cfg!(windows) {
+        return Err(Error::Config(format!("Failed to delete repository {}: {}", repo_name, e)));
+    }
+    // If robust removal fails, try using shell command as fallback
+    // This is often more reliable on macOS for stubborn directories
+    match std::process::Command::new("rm").arg("-rf").arg(&target_dir).output() {
+        Ok(result) if result.status.success() => Ok(()),
+        Ok(result) => Err(Error::Config(format!(
+            "Failed to delete repository {}: {} (shell fallback also failed: {})",
+            repo_name,
+            e,
+            String::from_utf8_lossy(&result.stderr)
+        ))),
+        Err(shell_err) => Err(Error::Config(format!(
+            "Failed to delete repository {}: {} (shell fallback unavailable: {})",
+            repo_name, e, shell_err
+        ))),
     }
 }
 
