@@ -327,9 +327,17 @@ enum Command {
         threads: Option<usize>,
     },
 
-    /// Update govbot to the latest nightly version
-    /// Downloads and installs the latest nightly build from GitHub releases
-    Update,
+    /// Update govbot to the latest release (or the latest nightly)
+    /// Says what it found first ("Already on 0.2.19" or "Updating 0.2.17 to 0.2.19") and never
+    /// installs an older version over a newer one.
+    Update {
+        /// Use the rolling nightly build instead of the latest release
+        #[arg(long)]
+        nightly: bool,
+        /// Only say what an update would do; install nothing
+        #[arg(long)]
+        check: bool,
+    },
 
     /// Build RSS feed and HTML index from govbot.yml configuration
     /// Generates a combined RSS feed and HTML index from logs filtered by tags in govbot.yml
@@ -2908,14 +2916,72 @@ async fn run_build_command(cmd: Command) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Which build `govbot update` would install: the tag to download and its version, after
+/// comparing with the running one. None means there is nothing to install.
+async fn plan_update(nightly: bool, check: bool) -> anyhow::Result<Option<String>> {
+    use govbot::update_check::{self as uc, Decision};
+    // CI points the update at a local build: install it without asking the network.
+    #[cfg(windows)]
+    {
+        if govbot::self_update::url_override().is_some() {
+            return Ok(Some("nightly".to_string()));
+        }
+    }
+    // The version word to compare; the long form (with commit and date) is only for messages.
+    let running = env!("GOVBOT_VERSION");
+    let (tag, latest) = if nightly {
+        ("nightly".to_string(), uc::latest_nightly_version().await)
+    } else {
+        // A failed check is an error, not "no release": a bad minute at GitHub must not
+        // turn into a nightly install.
+        let latest = uc::latest_release_tag().await.map_err(|why| {
+            anyhow::anyhow!("Could not check for the latest release ({why}). Try again in a moment, or use --nightly.")
+        })?;
+        let release = match latest {
+            uc::LatestRelease::Tag(tag) => uc::release_version(&tag).map(|v| (tag, v)),
+            uc::LatestRelease::None => None,
+        };
+        match release {
+            Some((tag, version)) => (tag, Some(version)),
+            None => {
+                eprintln!("There is no release with the command-line tool yet, so this uses the nightly build (same as --nightly).");
+                ("nightly".to_string(), uc::latest_nightly_version().await)
+            }
+        }
+    };
+    let Some(latest) = latest else {
+        eprintln!("Could not find out the latest version (offline?). Installing the {tag} build anyway.");
+        return Ok((!check).then_some(tag));
+    };
+    let running_word = running.split_whitespace().next().unwrap_or(running);
+    match uc::decide(running, &latest) {
+        Decision::Current => {
+            eprintln!("Already on {running_word} (the latest {}).", if nightly { "nightly" } else { "release" });
+            Ok(None)
+        }
+        Decision::Ahead => {
+            eprintln!("This govbot ({running_word}) is newer than the latest {} ({latest}); nothing to do.", if nightly { "nightly" } else { "release" });
+            Ok(None)
+        }
+        Decision::Update => {
+            eprintln!("Updating {running_word} to {latest}.");
+            Ok((!check).then_some(tag))
+        }
+        Decision::Unknown => {
+            eprintln!("This govbot says {running_word}, which can't be compared with {latest}; installing {latest}.");
+            Ok((!check).then_some(tag))
+        }
+    }
+}
+
 /// `govbot update` on Windows: no `sh` there, and a running govbot.exe can only be renamed,
-/// so govbot fetches the nightly build itself (see `self_update`).
+/// so govbot fetches the build itself (see `self_update`).
 #[cfg(windows)]
-async fn run_update_command() -> anyhow::Result<()> {
+async fn run_update_command(nightly: bool, check: bool) -> anyhow::Result<()> {
     use govbot::self_update;
-    let url = self_update::nightly_url();
+    let Some(tag) = plan_update(nightly, check).await? else { return Ok(()) };
+    let url = self_update::zip_url(&tag);
     let exe = self_update::running_exe()?;
-    eprintln!("🔄 Updating govbot to the latest nightly version...");
     eprintln!("Downloading {url}");
     let bytes = reqwest::get(&url).await?.error_for_status()?.bytes().await?;
     self_update::update_from_zip(&exe, &bytes, self_update::starts)?;
@@ -2924,32 +2990,34 @@ async fn run_update_command() -> anyhow::Result<()> {
 }
 
 #[cfg(not(windows))]
-async fn run_update_command() -> anyhow::Result<()> {
+async fn run_update_command(nightly: bool, check: bool) -> anyhow::Result<()> {
+    let Some(tag) = plan_update(nightly, check).await? else { return Ok(()) };
     let install_script_url = "https://raw.githubusercontent.com/chihacknight/govbot/main/actions/govbot/scripts/install-nightly.sh";
-    
-    eprintln!("🔄 Updating govbot to latest nightly version...");
+
     eprintln!("Downloading and running install script from: {}", install_script_url);
-    
+
     // Execute the install script by piping curl directly to sh
     // This avoids issues with shebang lines being interpreted as commands
     let mut cmd = ProcessCommand::new("sh");
     cmd.arg("-c");
     cmd.arg(&format!("curl -fsSL {} | sh", install_script_url));
-    
+    // The script installs the nightly unless told which release to fetch.
+    cmd.env("GOVBOT_TAG", &tag);
+
     // Inherit stdin/stdout/stderr so the install script can interact with the user
     cmd.stdin(std::process::Stdio::inherit());
     cmd.stdout(std::process::Stdio::inherit());
     cmd.stderr(std::process::Stdio::inherit());
-    
+
     let status = cmd.status()?;
-    
+
     if status.success() {
         eprintln!("\n✅ Update completed successfully!");
         eprintln!("You may need to restart your terminal or run 'source ~/.zshrc' (or your shell profile) to use the updated version.");
     } else {
         return Err(anyhow::anyhow!("Update failed with exit code: {}", status.code().unwrap_or(-1)));
     }
-    
+
     Ok(())
 }
 
@@ -2987,8 +3055,8 @@ async fn main() -> anyhow::Result<()> {
             run_load_command(cmd).await
         }
         Some(cmd @ Command::Roster { .. }) => run_roster_command(cmd),
-        Some(Command::Update) => {
-            run_update_command().await
+        Some(Command::Update { nightly, check }) => {
+            run_update_command(nightly, check).await
         }
         Some(cmd @ Command::Summarize { .. }) => run_summarize_command(cmd),
         Some(cmd @ Command::Tag { .. }) => {

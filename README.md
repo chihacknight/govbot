@@ -91,7 +91,9 @@ govbot logs | govbot tag   # process and tag data
 govbot build               # generate RSS feeds
 govbot load                # load bill metadata into DuckDB
 govbot delete all          # remove all downloaded data
-govbot update              # update govbot to latest version
+govbot update              # update govbot to the latest release (says what it found; never downgrades)
+govbot update --nightly    # the rolling nightly build instead
+govbot update --check      # only say what an update would do
 govbot --help              # see all commands and options
 ```
 
