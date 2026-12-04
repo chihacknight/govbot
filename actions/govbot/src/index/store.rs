@@ -118,7 +118,7 @@ pub fn repo_folders_present(repos_dir: &Path) -> Vec<String> {
     };
     let mut folders: Vec<String> = entries
         .filter_map(|e| e.ok())
-        .filter(|e| e.path().join("country:us").is_dir())
+        .filter(|e| e.path().join(crate::layout::country_us()).is_dir())
         .filter_map(|e| e.file_name().into_string().ok())
         .collect();
     folders.sort();
@@ -133,10 +133,9 @@ pub fn repo_folders_present(repos_dir: &Path) -> Vec<String> {
 pub fn current_inputs(repo_dir: &Path, repos_dir: &Path) -> Result<BTreeMap<String, String>> {
     let shadowed = crate::git::shadowed_session_dirs(repos_dir);
     let mut out = BTreeMap::new();
-    for state in sorted_dirs(&repo_dir.join("country:us")) {
+    for state in sorted_dirs(&repo_dir.join(crate::layout::country_us())) {
         let state_name = file_name(&state);
-        let state_name = state_name
-            .strip_prefix("state:")
+        let state_name = crate::layout::value(&state_name, "state")
             .unwrap_or(&state_name)
             .to_string();
         for session in sorted_dirs(&state.join("sessions")) {
@@ -209,14 +208,20 @@ fn hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    /// `wy-legislation/country:us/state:wy/sessions/2025/bills`, under repos/.
+    fn wy_2025_bills() -> PathBuf {
+        Path::new("wy-legislation")
+            .join(crate::layout::state_dir("wy"))
+            .join("sessions/2025/bills")
+    }
+
     /// Copy `HB0001..HB0003` of wy 2025 into `<tmp>/repos/wy-legislation`.
     fn mini_repos() -> tempfile::TempDir {
         let tmp = tempfile::tempdir().unwrap();
         let src = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("mocks/govbot_data/repos/wy-legislation/country:us/state:wy/sessions/2025/bills");
-        let dst = tmp
-            .path()
-            .join("repos/wy-legislation/country:us/state:wy/sessions/2025/bills");
+            .join("mocks/govbot_data/repos")
+            .join(wy_2025_bills());
+        let dst = tmp.path().join("repos").join(wy_2025_bills());
         for id in ["HB0001", "HB0002", "HB0003"] {
             std::fs::create_dir_all(dst.join(id)).unwrap();
             for entry in std::fs::read_dir(src.join(id)).unwrap().flatten() {
@@ -234,9 +239,7 @@ mod tests {
     }
 
     fn bill_dir(tmp: &tempfile::TempDir, id: &str) -> PathBuf {
-        tmp.path()
-            .join("repos/wy-legislation/country:us/state:wy/sessions/2025/bills")
-            .join(id)
+        tmp.path().join("repos").join(wy_2025_bills()).join(id)
     }
 
     #[test]

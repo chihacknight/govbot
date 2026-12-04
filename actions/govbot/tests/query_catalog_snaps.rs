@@ -156,7 +156,7 @@ fn row<'a>(out: &'a Value, session: &str, bill: &str) -> &'a Value {
 }
 
 fn write_tag_file(tags_dir: &Path, topic: &str, contents: Value) {
-    let dir = tags_dir.join("country:us/state:wy/sessions/2025/tags");
+    let dir = tags_dir.join(govbot::layout::state_dir("wy")).join("sessions/2025/tags");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(format!("{topic}.tag.json")), contents.to_string()).unwrap();
 }
@@ -178,7 +178,7 @@ fn cache_is_reused_until_head_or_tags_change() {
     assert_eq!(first["bills"], second["bills"]);
 
     // A new commit (what `govbot clone`/`update` bring) rebuilds, and the rows show it.
-    let metadata = repo_dir.join("country:us/state:wy/sessions/2025/bills/HB0001/metadata.json");
+    let metadata = repo_dir.join(govbot::layout::state_dir("wy")).join("sessions/2025/bills/HB0001/metadata.json");
     let mut bill: Value =
         serde_json::from_str(&std::fs::read_to_string(&metadata).unwrap()).unwrap();
     bill["title"] = json!("A retitled bill");
@@ -272,7 +272,7 @@ fn a_future_action_is_not_the_latest_and_expires_the_cache_on_its_day() {
     let cache = data.join("index/wy-legislation/bills/catalog.json");
 
     // An effective date far ahead: not the latest action, and the cache says when it lapses.
-    let metadata = repo_dir.join("country:us/state:wy/sessions/2025/bills/HB0001/metadata.json");
+    let metadata = repo_dir.join(govbot::layout::state_dir("wy")).join("sessions/2025/bills/HB0001/metadata.json");
     let mut bill: Value =
         serde_json::from_str(&std::fs::read_to_string(&metadata).unwrap()).unwrap();
     let before = ok(data, tags.path(), &["--jurisdiction", "wy"]);
@@ -306,7 +306,7 @@ fn the_latest_action_on_a_busy_day_matches_query_bills() {
     let (tmp, repo_dir) = git_workspace();
     let tags = tempfile::tempdir().unwrap();
     let data = tmp.path();
-    let metadata = repo_dir.join("country:us/state:wy/sessions/2025/bills/HB0001/metadata.json");
+    let metadata = repo_dir.join(govbot::layout::state_dir("wy")).join("sessions/2025/bills/HB0001/metadata.json");
     let mut bill: Value =
         serde_json::from_str(&std::fs::read_to_string(&metadata).unwrap()).unwrap();
     // Oldest first, as most states list them; two share a timestamp.

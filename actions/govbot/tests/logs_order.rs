@@ -12,7 +12,8 @@ fn run(extra: &[&str]) -> Vec<(String, String)> {
     for session in ["104th", "99th", "2025", "100th"] {
         for bill in ["HB10", "HB2", "HB1", "HB100"] {
             let logs = repo
-                .join("country:us/state:xx/sessions")
+                .join(govbot::layout::state_dir("xx"))
+                .join("sessions")
                 .join(session)
                 .join("bills")
                 .join(bill)

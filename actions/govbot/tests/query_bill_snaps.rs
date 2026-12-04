@@ -67,7 +67,9 @@ fn one_bill_with_its_votes() {
     copy_dir(&mocks(), tmp.path());
     let bill_dir = tmp
         .path()
-        .join("repos/wy-legislation/country:us/state:wy/sessions/2025/bills/HB0001");
+        .join("repos/wy-legislation")
+        .join(govbot::layout::state_dir("wy"))
+        .join("sessions/2025/bills/HB0001");
     // Newest first in the file; the output lists them oldest first.
     let lines = vote_line("v2", "2025-02-20", "Third Reading", "pass")
         + &vote_line("v1", "2025-02-05", "Committee", "pass");
@@ -180,7 +182,9 @@ fn an_identifier_that_is_a_path_never_leaves_the_bills_folder() {
     copy_dir(&mocks(), tmp.path());
     let sessions = tmp
         .path()
-        .join("repos/wy-legislation/country:us/state:wy/sessions/2025");
+        .join("repos/wy-legislation")
+        .join(govbot::layout::state_dir("wy"))
+        .join("sessions/2025");
     std::fs::copy(
         sessions.join("bills/HB0001/metadata.json"),
         sessions.join("metadata.json"),

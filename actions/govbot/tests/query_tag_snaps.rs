@@ -79,7 +79,8 @@ fn workspace_with_tag_file(tag_file: Value) -> tempfile::TempDir {
 
 fn tag_file_path(workspace: &Path) -> PathBuf {
     workspace
-        .join("country:us/state:wy/sessions/2025/tags")
+        .join(govbot::layout::state_dir("wy"))
+        .join("sessions/2025/tags")
         .join(format!("{TOPIC}.tag.json"))
 }
 
@@ -330,7 +331,8 @@ fn tag_files_written(workspace: &Path) -> Value {
     for session in ["2025", "2026"] {
         for topic in [TOPIC, "renter protections"] {
             let path = workspace
-                .join(format!("country:us/state:wy/sessions/{session}/tags"))
+                .join(govbot::layout::state_dir("wy"))
+                .join(format!("sessions/{session}/tags"))
                 .join(format!("{topic}.tag.json"));
             let Ok(raw) = std::fs::read_to_string(&path) else {
                 continue;
@@ -452,7 +454,7 @@ fn wy_with_votes() -> tempfile::TempDir {
         &manifest_dir().join("mocks/govbot_data/repos/wy-legislation"),
         &repo,
     );
-    let sessions = repo.join("country:us/state:wy/sessions");
+    let sessions = repo.join(govbot::layout::state_dir("wy")).join("sessions");
     for (session, bill, stamp, voters) in [
         ("2025", "HB0001", "20250210T120000Z", vec!["Smith"]),
         ("2025", "HB0001", "20250301T120000Z", vec!["Smith"]),

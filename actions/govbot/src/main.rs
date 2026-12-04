@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use govbot::git;
+use govbot::{git, layout};
 use govbot::{TagMatcher, hash_text, TagFile, TagFileMetadata, BillTagResult};
 use govbot::selectors::ocd_files_select_default;
 use govbot::publish::{load_config, get_repos_from_config, filter_by_tags, deduplicate_entries, sort_by_timestamp};
@@ -1254,14 +1254,14 @@ fn emit_log_entry(
     // Join tags if requested
     if join_tags {
         // Extract country, state, session_id from the path
-        if let Some((country, state, session_id)) = extract_path_info(source_path_str) {
+        if let Some((country, state, session_id)) = layout::path_info(source_path_str) {
             // Use bill_id extracted earlier
             if let Some(ref bill_id) = bill_id_opt {
                 // Look for tags in cwd/country:us/state:{state}/sessions/{session_id}/tags/
                 let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
                 let tags_dir = cwd
-                    .join(&format!("country:{}", country))
-                    .join(&format!("state:{}", state))
+                    .join(layout::folder("country", &country))
+                    .join(layout::folder("state", &state))
                     .join("sessions")
                     .join(&session_id)
                     .join("tags");
@@ -1817,27 +1817,6 @@ async fn run_query_command(cmd: Command) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Extract country, state, and session_id from a log path
-/// Path format: .../country:us/state:il/sessions/104th/bills/...
-fn extract_path_info(path: &str) -> Option<(String, String, String)> {
-    // Find country: pattern
-    let country_start = path.find("country:")?;
-    let country_end = path[country_start + 8..].find('/').unwrap_or(path.len() - country_start - 8);
-    let country = path[country_start + 8..country_start + 8 + country_end].to_string();
-    
-    // Find state: pattern
-    let state_start = path.find("/state:")?;
-    let state_end = path[state_start + 7..].find('/').unwrap_or(path.len() - state_start - 7);
-    let state = path[state_start + 7..state_start + 7 + state_end].to_string();
-    
-    // Find sessions/ pattern
-    let sessions_start = path.find("/sessions/")?;
-    let session_end = path[sessions_start + 10..].find('/').unwrap_or(path.len() - sessions_start - 10);
-    let session_id = path[sessions_start + 10..sessions_start + 10 + session_end].to_string();
-    
-    Some((country, state, session_id))
-}
-
 /// Download a file from a URL to a local path
 fn download_file(url: &str, path: &std::path::Path) -> anyhow::Result<()> {
     eprintln!("Downloading {}...", url);
@@ -2108,7 +2087,7 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
                     .get("sources")
                     .and_then(|sources| sources.get("log"))
                     .and_then(|path| path.as_str())
-                    .and_then(|log_path| extract_path_info(log_path))
+                    .and_then(|log_path| layout::path_info(log_path))
                     .or_else(|| {
                         // Fallback: use default values if we can't determine
                         Some(("us".to_string(), "unknown".to_string(), "unknown".to_string()))
@@ -2124,8 +2103,8 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
                     
                     // Determine tags directory
                     let tags_dir = base_output_dir
-                        .join(&format!("country:{}", country))
-                        .join(&format!("state:{}", state))
+                        .join(layout::folder("country", &country))
+                        .join(layout::folder("state", &state))
                         .join("sessions")
                         .join(&session_id)
                         .join("tags");
