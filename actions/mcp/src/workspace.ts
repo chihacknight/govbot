@@ -66,6 +66,9 @@ export function exists(): boolean {
   return existsSync(configPath());
 }
 
+/** The tags folder's name on disk: Windows can't hold `:`, so govbot spells it `country_us`. */
+const TAGS_FOLDER = process.platform === "win32" ? "country_us" : "country:us";
+
 const README = `# My govbot workspace
 
 This folder was created by the govbot extension for Claude Desktop. **It belongs to
@@ -80,7 +83,7 @@ any of it.
   actually meant; if it doesn't, edit it.
 - **govbot_data/** — legislation cloned from public git repositories, one per
   jurisdiction. Not committed, because it is large and it is already public.
-- **country:us/** — topic scores, one file per topic per session, written by the
+- **${TAGS_FOLDER}/** — topic scores, one file per topic per session, written by the
   local tagging model.
 
 ## Running it yourself
