@@ -189,6 +189,10 @@ fn plan(workdir: &Path, tree: &Tree) -> Result<Plan> {
 /// In `.git`: the files of HEAD that aren't on disk on Windows, one `path<TAB>why` per line.
 const SKIPPED: &str = "govbot-skipped";
 
+fn skipped_in(repo: &Repository) -> Vec<String> {
+    repo.path().parent().map(skipped).unwrap_or_default()
+}
+
 /// The files of a clone's HEAD that govbot left off the disk (names Windows can't hold, or
 /// two names that are one file there), as paths in the repo. Empty off Windows.
 pub fn skipped(repo_dir: &Path) -> Vec<String> {
@@ -216,13 +220,13 @@ fn record_skipped(repo: &Repository, skipped: &[(String, String)]) -> Result<()>
     let (attachments, other): (Vec<_>, Vec<_>) = skipped.iter().partition(|(p, _)| p.contains("/files/"));
     if let Some((example, _)) = attachments.first() {
         eprintln!(
-            "⚠️  {} bill attachment(s) in {folder} have names Windows can't hold, so they aren't on disk (e.g. {example}). Nothing in govbot reads them, and the bills' links to the source documents still work. The list is in .git/{SKIPPED}.",
+            "⚠️  {} bill attachment(s) in {folder:?} have names Windows can't hold, so they aren't on disk (e.g. {example:?}). Nothing in govbot reads them, and the bills' links to the source documents still work. The list is in .git/{SKIPPED}.",
             attachments.len()
         );
     }
     if let Some((example, why)) = other.first() {
         eprintln!(
-            "⚠️  {} file(s) in {folder} aren't on disk on Windows, e.g. {example} ({why}). The list is in .git/{SKIPPED}.",
+            "⚠️  {} file(s) in {folder:?} aren't on disk on Windows, e.g. {example:?} ({why}). The list is in .git/{SKIPPED}.",
             other.len()
         );
     }
@@ -268,7 +272,9 @@ pub fn write_head(repo: &Repository) -> Result<()> {
         Some(old) => {
             let diff = repo.diff_tree_to_tree(Some(&old), Some(&new), None)?;
             let mut removals = Vec::new();
-            let mut writes = HashSet::new();
+            // Files left out last time that this tree can hold (the other half of a clash
+            // went away or changed) are written even if the diff doesn't touch them.
+            let mut writes: HashSet<String> = skipped_in(repo).into_iter().filter(|p| files.contains_key(p)).collect();
             for delta in diff.deltas() {
                 let (before, after) = (delta.old_file(), delta.new_file());
                 let path = |f: &git2::DiffFile| f.path_bytes().map(|b| String::from_utf8_lossy(b).into_owned());
@@ -555,8 +561,16 @@ mod tests {
         assert_eq!(read(&tmp, "HCONRES14/a.json").as_deref(), Some("upper"));
         assert_eq!(skipped(&tmp.path().join("repo")), ["HConRes14/a.json"]);
 
-        // A pull that drops the one left out must not remove the kept file (same disk path
-        // on Windows).
+        // The kept half goes upstream: the other one, unchanged, is written now.
+        commit_tree(&repo, raw_tree(&repo, &[("40000", b"HConRes14", mixed)]));
+        write_head(&repo).unwrap();
+        assert_eq!(read(&tmp, "HConRes14/a.json").as_deref(), Some("mixed"));
+        assert!(skipped(&tmp.path().join("repo")).is_empty());
+
+        // Back to both, then a pull that drops the one left out must not remove the kept
+        // file (same disk path on Windows).
+        commit_tree(&repo, raw_tree(&repo, &[("40000", b"HCONRES14", upper), ("40000", b"HConRes14", mixed)]));
+        write_head(&repo).unwrap();
         commit_tree(&repo, raw_tree(&repo, &[("40000", b"HCONRES14", upper)]));
         write_head(&repo).unwrap();
         assert_eq!(read(&tmp, "HCONRES14/a.json").as_deref(), Some("upper"));
