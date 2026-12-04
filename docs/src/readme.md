@@ -32,7 +32,7 @@
 <div class="gl-pcard">
 <h3 class="gl-h3">Audit your government</h3>
 <p class="gl-p">Ask Claude to audit your politicians. With Govbot Desktop connected, it can build a dashboard of your elected officials' voting records and compare them with your own values.</p>
-<div class="gl-prompt"><span class="gl-code-t">Use Govbot: audit my politicians. I live in Chicago and care about public transit and housing. Build me a dashboard of how my state legislators voted on those issues.</span><button type="button" class="gl-copy" aria-label="Copy audit prompt">Copy</button></div>
+<div class="gl-prompt"><span class="gl-code-t">Audit my politicians. I care about public transit and housing.</span><button type="button" class="gl-copy" aria-label="Copy audit prompt">Copy</button></div>
 <div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="download/">Get Govbot Desktop</a></div>
 </div>
 <div class="gl-pcard">
