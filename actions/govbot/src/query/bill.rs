@@ -83,38 +83,46 @@ fn is_plain_name(name: &str) -> bool {
         && !name.chars().any(|c| c.is_control() || ":*?\"<>|/\\".contains(c))
 }
 
-/// Keys that hold a link: `url`, `uri`, `link`, `href`, `src`, and anything ending in
-/// `_url`, `_uri`, `_link` or `_href` (case ignored).
+/// Keys that hold a link: `src`, or any key ending in `url`, `uri`, `href` or `link`, case
+/// ignored, so `url`, `pdf_url`, `pdfUrl`, `downloadURL` and `href` all count. (`links`, a
+/// list of link records, does not: its entries are checked one by one.)
 fn is_link_key(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
-    matches!(key.as_str(), "url" | "uri" | "link" | "href" | "src")
-        || ["_url", "_uri", "_link", "_href"].iter().any(|end| key.ends_with(end))
+    key == "src" || ["url", "uri", "href", "link"].iter().any(|end| key.ends_with(end))
 }
 
-/// Copy of `value` where every link (a string under a link key, see `is_link_key`) that is
-/// not http(s) is gone, like `source_url` is filtered. The kept link is trimmed first. A
-/// data repo is untrusted: a `javascript:` or `file:` link must never reach a webview.
+/// Keys that only describe a link. A record left with nothing but these after its link was
+/// dropped has nothing to show, so it goes too.
+const LINK_METADATA: [&str; 3] = ["note", "media_type", "mime_type"];
+
+/// Copy of `value` where every link is http(s) or gone, like `source_url` is filtered. A link
+/// is whatever sits under a link key (see `is_link_key`): it is kept, trimmed, only when it
+/// is a string that passes `scan::is_web_url`; a list, object, number or any other string is
+/// a dropped link. A data repo is untrusted: a `javascript:` or `file:` link, or a list that
+/// a page would turn into one, must never reach a webview.
 ///
-/// A record whose links were all dropped is dropped too (`None`), rather than left as `{}`
-/// or a note with nothing to open; so is a list that ends up empty because of that.
+/// Only the bad key is dropped. A record is dropped whole only when it lost a link and is
+/// left with nothing but link metadata (`LINK_METADATA`); a list left empty by that goes too.
 fn web_links_only(value: &Value) -> Option<Value> {
     match value {
         Value::Object(map) => {
             let mut out = Map::new();
             let (mut dropped, mut kept) = (false, false);
             for (key, v) in map {
-                if let (true, Some(text)) = (is_link_key(key), v.as_str()) {
-                    if scan::is_web_url(text) {
-                        out.insert(key.clone(), json!(text.trim()));
-                        kept = true;
-                    } else {
-                        dropped = true;
+                if is_link_key(key) {
+                    match v.as_str().filter(|text| scan::is_web_url(text)) {
+                        Some(text) => {
+                            out.insert(key.clone(), json!(text.trim()));
+                            kept = true;
+                        }
+                        None => dropped = true,
                     }
                 } else if let Some(clean) = web_links_only(v) {
                     out.insert(key.clone(), clean);
                 }
             }
-            if dropped && !kept {
+            let only_metadata_left = out.keys().all(|key| LINK_METADATA.contains(&key.as_str()));
+            if dropped && !kept && only_metadata_left {
                 None
             } else {
                 Some(Value::Object(out))
@@ -324,5 +332,43 @@ mod tests {
         );
         // A list that is nothing but bad links goes away entirely.
         assert_eq!(web_links_only(&json!([{ "url": "javascript:x" }])), None);
+    }
+
+    #[test]
+    fn a_link_key_holding_a_list_or_object_is_a_dropped_link() {
+        // A page that does `a.href = link.url` turns a one-item array into the string itself.
+        assert_eq!(web_links_only(&json!({ "url": ["javascript:x"] })), None);
+        assert_eq!(web_links_only(&json!({ "href": { "x": "file:///etc/passwd" } })), None);
+        assert_eq!(
+            web_links_only(&json!({ "identifier": "HB2", "url": ["https://x.gov/ok"], "n": 1 })),
+            Some(json!({ "identifier": "HB2", "n": 1 }))
+        );
+    }
+
+    #[test]
+    fn only_the_bad_link_is_dropped_not_the_record() {
+        // Other fields survive; a relative or empty link is a bad link too.
+        assert_eq!(
+            web_links_only(&json!({ "identifier": "HB2", "url": "/relative", "note": "n" })),
+            Some(json!({ "identifier": "HB2", "note": "n" }))
+        );
+        assert_eq!(
+            web_links_only(&json!({ "extras": { "pdf_url": "", "sponsor": "Smith" } })),
+            Some(json!({ "extras": { "sponsor": "Smith" } }))
+        );
+        // Nothing but link metadata left: the record goes.
+        assert_eq!(web_links_only(&json!({ "url": "", "note": "n", "media_type": "x" })), None);
+        // No link at all is not "dropped": an empty-ish record stays as it is.
+        assert_eq!(web_links_only(&json!({ "note": "n" })), Some(json!({ "note": "n" })));
+    }
+
+    #[test]
+    fn camel_case_and_other_suffix_link_keys_are_filtered() {
+        for key in ["pdfUrl", "sourceUrl", "downloadURL", "pdf_url", "docUri", "fileHref", "hyperlink", "SRC", "src"] {
+            let bad = json!({ "id": 1, key: "javascript:x" });
+            assert_eq!(web_links_only(&bad), Some(json!({ "id": 1 })), "{key}");
+            let good = json!({ "id": 1, key: "https://x.gov/a" });
+            assert_eq!(web_links_only(&good), Some(good.clone()), "{key}");
+        }
     }
 }

@@ -1,0 +1,128 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "govbot query bill",
+  "description": "Output of `govbot query bill --jurisdiction il --identifier \"HB 304\" [--session S]`: one bill in full with its roll calls, for the Desktop Explorer's bill panel. Built by actions/govbot/src/query/bill.rs from one bill folder. Bill fields are copied from the bill's metadata.json (ocdfiles.bill.metadata.schema.json), only those present, so optional keys come and go with the data. Treat every string as untrusted text (render it as text, never as markup). The only links are http(s): a link under any link key (url, uri, href, link, src, or a key ending in one of those) that is not an http(s) string is removed, along with a record left with nothing but link metadata. `bill.citation.source_url` is the same value as `url` in a `govbot query catalog` row. `bill` carries no capped `latest_action`: take that from the catalog row, not from the last item of `actions`, which may be future-dated or undated.",
+  "type": "object",
+  "required": ["query", "bill", "votes"],
+  "properties": {
+    "query": {
+      "type": "object",
+      "required": ["type", "jurisdiction", "identifier"],
+      "properties": {
+        "type": { "const": "bill" },
+        "jurisdiction": { "type": "string", "description": "OCD jurisdiction id" },
+        "identifier": { "type": "string", "description": "The identifier as the caller gave it" },
+        "session": { "type": "string", "description": "Present only when --session was given" }
+      }
+    },
+    "bill": {
+      "type": "object",
+      "required": ["state", "session", "id", "bill", "title", "citation", "folder"],
+      "properties": {
+        "state": { "type": "string", "description": "Locale code, e.g. il" },
+        "session": { "type": "string" },
+        "id": { "type": "string", "description": "The bill's own identifier, e.g. HB 304" },
+        "bill": { "type": "string", "description": "The bill id as the data repo names it, e.g. HB0304" },
+        "title": { "type": "string" },
+        "jurisdiction_name": { "type": "string" },
+        "chamber": { "type": "string", "description": "lower or upper, from from_organization" },
+        "classification": { "type": "array", "items": { "type": "string" } },
+        "subject": { "type": "array", "items": { "type": "string" } },
+        "abstracts": { "type": "array", "items": { "type": "object" } },
+        "other_titles": { "type": "array", "items": { "type": "object" } },
+        "other_identifiers": { "type": "array", "items": { "type": "object" } },
+        "versions": { "type": "array", "items": { "$ref": "#/definitions/linkedRecord" } },
+        "documents": { "type": "array", "items": { "$ref": "#/definitions/linkedRecord" } },
+        "sources": { "type": "array", "items": { "type": "object" }, "description": "Pages the data came from; `url` is http(s) or the key is absent" },
+        "related_bills": { "type": "array", "items": { "type": "object" } },
+        "sponsorships": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "classification", "entity_type", "primary"],
+            "properties": {
+              "name": { "type": "string" },
+              "classification": { "type": "string" },
+              "entity_type": { "type": "string", "description": "person or organization" },
+              "primary": { "type": "boolean" }
+            }
+          }
+        },
+        "actions": {
+          "type": "array",
+          "description": "Oldest first (stable by date, ties keep the source's order). Dates are as published and may be missing or in the future.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "date": { "type": "string" },
+              "description": { "type": "string" },
+              "classification": { "type": "array", "items": { "type": "string" } },
+              "chamber": { "type": "string" }
+            }
+          }
+        },
+        "citation": { "$ref": "#/definitions/citation" },
+        "folder": { "type": "string", "description": "The bill's folder inside its repo, relative, e.g. country:us/state:wy/sessions/2025/bills/HB0001" }
+      }
+    },
+    "votes": {
+      "type": "array",
+      "description": "Roll calls on this bill, oldest first. Empty when the repo has none (some states publish no roll calls, or totals only).",
+      "items": {
+        "type": "object",
+        "required": ["start_date", "motion_text", "result", "counts", "votes", "citation"],
+        "properties": {
+          "start_date": { "type": "string" },
+          "motion_text": { "type": "string" },
+          "result": { "type": "string" },
+          "chamber": { "type": "string" },
+          "counts": { "type": "object", "additionalProperties": { "type": "integer" }, "description": "Option to total, e.g. yes, no" },
+          "votes": {
+            "type": "array",
+            "description": "One row per member; empty when only totals are published",
+            "items": {
+              "type": "object",
+              "required": ["voter_name", "option"],
+              "properties": {
+                "voter_name": { "type": "string" },
+                "option": { "type": "string" },
+                "note": { "type": "string" }
+              }
+            }
+          },
+          "split_rows_repaired": { "type": "integer", "description": "Present only when split member rows were rejoined" },
+          "citation": { "$ref": "#/definitions/citation", "description": "Points at the jsonl line the roll call came from" }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "citation": {
+      "type": "object",
+      "required": ["repo", "path"],
+      "properties": {
+        "repo": { "type": "string" },
+        "commit": { "type": "string", "description": "Full HEAD commit, when the repo has one" },
+        "path": { "type": "string" },
+        "source_url": { "type": "string", "description": "Official http(s) page for the record, when its sources list one" }
+      }
+    },
+    "linkedRecord": {
+      "type": "object",
+      "description": "A version or document: free fields plus `links`, each with an http(s) `url`",
+      "properties": {
+        "note": { "type": "string" },
+        "links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "url": { "type": "string", "pattern": "^\\s*[Hh][Tt][Tt][Pp][Ss]?://" },
+              "media_type": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
