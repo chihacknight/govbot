@@ -251,6 +251,10 @@
   // On a Mac the window has no title bar: the close/minimise/zoom buttons sit on our header
   // (tauri.conf.json titleBarStyle "Overlay"), so the header leaves room for them, except in
   // full screen, where macOS hides them.
+  // aria-disabled, not disabled: a disabled button drops keyboard focus, and this one keeps
+  // it while its label changes from checking to "Restart to update".
+  const versionBusy = $derived(["installing", "checking", "downloading"].includes(updates.s.state));
+  const isReady = $derived(updates.s.state === "ready" || updates.s.state === "installing");
   const isMac = navigator.userAgent.includes("Mac");
   let fullscreen = $state(false);
   function applyTheme(t: Theme) {
@@ -299,8 +303,14 @@
       <span data-tauri-drag-region>Govbot</span>
     </div>
     <div class="glass">
-      <button class="version" onclick={() => checkForUpdates(false)} disabled={updates.s.state === "checking" || updates.s.state === "downloading"} title="Check for updates">
-        {#if updates.s.state === "checking"}Checking…{:else if updates.s.state === "up_to_date"}Up to date{#if updates.current}{` · v${updates.current}`}{/if}{:else}Check for updates{#if updates.current}{` · v${updates.current}`}{/if}{/if}
+      <button
+        class="version"
+        class:ready={isReady}
+        onclick={() => { if (!versionBusy) (isReady ? restartToUpdate() : checkForUpdates(false)); }}
+        aria-disabled={versionBusy}
+        title={updates.s.state === "ready" ? `Install Govbot ${updates.s.version} and restart` : isReady ? "Restarting" : "Check for updates"}
+      >
+        {#if updates.s.state === "installing"}Restarting…{:else if updates.s.state === "ready"}Restart to update{:else if updates.s.state === "checking"}Checking…{:else if updates.s.state === "downloading"}Downloading update{#if updates.s.percent !== null}{` · ${updates.s.percent}%`}{/if}…{:else if updates.s.state === "up_to_date"}Up to date{#if updates.current}{` · v${updates.current}`}{/if}{:else}Check for updates{#if updates.current}{` · v${updates.current}`}{/if}{/if}
       </button>
       <label class="theme">
         <span class="sr">Theme</span>
@@ -315,19 +325,11 @@
         </select>
       </label>
     </div>
+    <span class="sr" role="status">{updates.s.state === "ready" ? `Govbot ${updates.s.version} is ready. Restart to update. Your data and Claude connections stay as they are.` : ""}</span>
   </header>
 
   <main>
-    {#if updates.s.state === "downloading"}
-      <p class="update" role="status">Downloading Govbot {updates.s.version}{#if updates.s.percent !== null} · {updates.s.percent}%{/if}…</p>
-    {:else if updates.s.state === "ready" || updates.s.state === "installing"}
-      <div class="update" role="status">
-        <span><b>Govbot {updates.s.version} is ready.</b> Restart to start using it. Your data and Claude connections stay as they are.</span>
-        <button class="primary" onclick={restartToUpdate} disabled={updates.s.state === "installing"}>
-          {updates.s.state === "installing" ? "Restarting…" : "Restart to update"}
-        </button>
-      </div>
-    {:else if updates.s.state === "failed"}
+    {#if updates.s.state === "failed"}
       <div class="update warn" role="alert">
         <span>{updates.s.message}{#if updates.s.version} Govbot {updates.s.version} is available from the download page.{/if}</span>
         {#if updates.s.version}<button class="ghost" onclick={() => openUrl(DOWNLOAD_PAGE)}>Open download page ↗</button>{/if}
@@ -348,10 +350,73 @@
       <img class="mascot" src={mascot} alt="The Govbot robot waving, in a baseball cap" />
     </div>
 
+    <section id="claude">
+      <div class="section-head">
+        <div>
+          <h2><span class="step" aria-hidden="true">1</span>Connect Claude</h2>
+          <p>Connect once, then ask Claude about the data you download below.</p>
+        </div>
+      </div>
+
+      <div class="cards">
+        {#each CLIENTS as c (c.key)}
+          {@const s = status?.[c.key]}
+          {@const v = s ? view(c, s) : null}
+          <article class="card">
+            <div class="card-head">
+              <h3>{c.title}</h3>
+              <span class="pill {v?.tone ?? ''}">{v ? v.pill : "Checking…"}</span>
+            </div>
+            <p>{c.blurb}</p>
+            {#if v?.note}
+              <p class="small">{v.note}</p>
+            {/if}
+            {#each s?.warnings ?? [] as w}
+              <p class="small warn">{w}</p>
+            {/each}
+            {#if v?.actions.length}
+              <div class="card-actions">
+                {#each v.actions as a (a.label)}
+                  {#if "href" in a}
+                    <a class="{a.kind} button" href={a.href} target="_blank" rel="noopener">{a.label}</a>
+                  {:else}
+                    <button class={a.kind} disabled={busy !== null} onclick={() => run(c, a)}>
+                      {busy === c.key && "command" in a ? "Working…" : a.label}
+                    </button>
+                  {/if}
+                {/each}
+              </div>
+            {/if}
+          </article>
+        {/each}
+      </div>
+
+      {#if message}
+        <p class="note {message.kind}" role="status">{message.text}</p>
+      {/if}
+
+      <div class="try">
+        <h3>Then paste a prompt into Claude</h3>
+        <p class="small">Starting with “Use Govbot” makes Claude look in your data instead of searching the web.</p>
+        <ul class="prompts">
+          {#each PROMPTS as p, i (p.text)}
+            <li class:lead={i === 0}>
+              {#if p.label}<span class="prompt-label">{p.label}</span>{/if}
+              <code>{p.text}</code>
+              <button class="ghost copy" onclick={() => copyPrompt(p.text)} aria-label={`Copy: ${p.text}`}>
+                {copied === p.text ? "Copied" : "Copy"}
+              </button>
+            </li>
+          {/each}
+        </ul>
+        <p class="small">Claude can also download a state's data itself when you ask.</p>
+      </div>
+    </section>
+
     <section id="data">
       <div class="section-head">
         <div>
-          <h2><span class="step" aria-hidden="true">1</span>Data</h2>
+          <h2><span class="step" aria-hidden="true">2</span>Data</h2>
           <p>
             {#if items}
               {downloaded.length} of {items.length} jurisdictions on this computer{#if downloaded.length}{` · ${size(totalSize)}`}{/if}
@@ -412,69 +477,6 @@
       {#if status}
         <p class="small where">Saved in {status.workspace}</p>
       {/if}
-    </section>
-
-    <section id="claude">
-      <div class="section-head">
-        <div>
-          <h2><span class="step" aria-hidden="true">2</span>Connect Claude</h2>
-          <p>Connect once, then ask Claude about the data above.</p>
-        </div>
-      </div>
-
-      <div class="cards">
-        {#each CLIENTS as c (c.key)}
-          {@const s = status?.[c.key]}
-          {@const v = s ? view(c, s) : null}
-          <article class="card">
-            <div class="card-head">
-              <h3>{c.title}</h3>
-              <span class="pill {v?.tone ?? ''}">{v ? v.pill : "Checking…"}</span>
-            </div>
-            <p>{c.blurb}</p>
-            {#if v?.note}
-              <p class="small">{v.note}</p>
-            {/if}
-            {#each s?.warnings ?? [] as w}
-              <p class="small warn">{w}</p>
-            {/each}
-            {#if v?.actions.length}
-              <div class="card-actions">
-                {#each v.actions as a (a.label)}
-                  {#if "href" in a}
-                    <a class="{a.kind} button" href={a.href} target="_blank" rel="noopener">{a.label}</a>
-                  {:else}
-                    <button class={a.kind} disabled={busy !== null} onclick={() => run(c, a)}>
-                      {busy === c.key && "command" in a ? "Working…" : a.label}
-                    </button>
-                  {/if}
-                {/each}
-              </div>
-            {/if}
-          </article>
-        {/each}
-      </div>
-
-      {#if message}
-        <p class="note {message.kind}" role="status">{message.text}</p>
-      {/if}
-
-      <div class="try">
-        <h3>Then paste a prompt into Claude</h3>
-        <p class="small">Starting with “Use Govbot” makes Claude look in your data instead of searching the web.</p>
-        <ul class="prompts">
-          {#each PROMPTS as p, i (p.text)}
-            <li class:lead={i === 0}>
-              {#if p.label}<span class="prompt-label">{p.label}</span>{/if}
-              <code>{p.text}</code>
-              <button class="ghost copy" onclick={() => copyPrompt(p.text)} aria-label={`Copy: ${p.text}`}>
-                {copied === p.text ? "Copied" : "Copy"}
-              </button>
-            </li>
-          {/each}
-        </ul>
-        <p class="small">Claude can also download a state's data itself when you ask.</p>
-      </div>
     </section>
 
     <section id="contribute">
@@ -625,8 +627,20 @@
     border-radius: var(--gb-radius-pill);
     cursor: pointer;
   }
-  .version:hover:not(:disabled) {
+  .version[aria-disabled="true"] {
+    opacity: 0.6;
+    cursor: default;
+  }
+  .version:hover:not([aria-disabled="true"]) {
     background: var(--gb-hover);
+  }
+  .version.ready {
+    background: var(--gb-primary);
+    color: var(--gb-on-primary);
+    font-weight: 600;
+  }
+  .version.ready:hover:not([aria-disabled="true"]) {
+    background: var(--gb-primary-hi);
   }
   .update {
     display: flex;

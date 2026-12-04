@@ -2,11 +2,11 @@
 
 The easy way to connect govbot to Claude. The app is one screen with three sections:
 
-1. **Data** (top): one Download button per state, for its latest data (the current session).
+1. **Connect Claude** (top): one click to connect govbot to Claude Code or Claude Desktop, then ask
+   Claude about bills, votes and legislators.
+2. **Data**: one Download button per state, for its latest data (the current session).
    Earlier sessions (the archive, often several GB) sit behind an **Other versions** link,
    and the app shows the archive's size and asks before downloading it.
-2. **Connect Claude**: one click to connect govbot to Claude Code or Claude Desktop, then ask
-   Claude about bills, votes and legislators.
 3. **Contribute your computer** (coming soon): lend your home connection to scrapers that
    cloud servers can't reach.
  Answers come from data on your computer, with a citation for every claim.
@@ -119,7 +119,7 @@ The app keeps itself up to date with Tauri's updater (`src/updates.svelte.ts`,
 2. When that names a newer version, the app downloads it in the background. The updater only
    accepts a file signed by the updater key: its public half is in `tauri.conf.json`, so a
    tampered or foreign download is refused ("The signature verification failed").
-3. A banner says "Govbot 0.2.0 is ready" with **Restart to update**. Restarting installs it
+3. The "Check for updates" button in the header turns into **Restart to update**. Restarting installs it
    and opens the new version, whose first
    launch copies its own `govbot` CLI and MCP server into `~/.govbot/bin`, so Claude gets
    them too. Data and Claude connections are untouched.
