@@ -27,6 +27,7 @@ use tauri::{AppHandle, Emitter};
 
 mod connect;
 mod folder;
+mod query_bill;
 
 /// The jurisdiction directory shipped in the repo root. Names and repos come from here;
 /// whether a jurisdiction is downloaded comes from the CLI.
@@ -809,6 +810,7 @@ pub fn run() {
             download,
             remove,
             explorer_catalog,
+            query_bill::query_bill,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Govbot Desktop");
