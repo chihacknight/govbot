@@ -49,18 +49,6 @@
 </div>
 </section>
 
-<section id="projects" class="gl-sec gl-band">
-<div class="gl-wrap">
-<div class="gl-sec-head"><div><h2 class="gl-h2">A few things built on it</h2></div></div>
-<div class="gl-tease gl-tease-3">
-<a class="gl-tease-card" href="dashboard/legislation.html"><span class="gl-tease-t">Legislation</span><span class="gl-tease-d">Bills from 56 jurisdictions, by place, topic, sponsor and status.</span><span class="gl-tease-go">Explore legislation →</span></a>
-<a class="gl-tease-card" href="https://govbot-public-hearings.vercel.app/" target="_blank" rel="noopener"><span class="gl-tease-t">Hearings</span><span class="gl-tease-d">Upcoming hearings, and the comment or witness-slip form for each one.</span><span class="gl-tease-go">See hearings ↗</span></a>
-<a class="gl-tease-card" href="https://govbot-know-your-ballot.vercel.app/" target="_blank" rel="noopener"><span class="gl-tease-t">Know Your Ballot</span><span class="gl-tease-d">Every race, judge and question on your ballot, by address.</span><span class="gl-tease-go">Find your ballot ↗</span></a>
-</div>
-<div class="gl-btns gl-more"><a class="gl-btn gl-btn-ghost" href="made-with/">See everything made with Govbot →</a></div>
-</div>
-</section>
-
 <section id="stream" class="gl-sec gl-finale">
 <div class="gl-wrap">
 <div class="gl-finale-head"><h2 class="gl-h2 gl-h2-lg">From the firehose to the point.</h2><p class="gl-finale-sub">Govbot is an open-source infrastructure and data system that turns U.S. government legislative activity into structured, version-controlled, AI-processable data that anyone can build on.</p></div>

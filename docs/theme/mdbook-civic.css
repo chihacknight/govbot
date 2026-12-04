@@ -621,18 +621,7 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 .gl-long { max-width: 46em; margin-bottom: 14px; color: var(--gb-text); }
 .gb-landing .gl-faq p a, .gb-landing .gl-card .gl-p a, .gb-landing .gl-long a, .gb-landing .gw-trust-card a, .gb-landing .gl-cmds a, .gb-landing .gl-timeline span a { color: var(--gb-link); }
 
-/* home: four teaser cards, and a three-card project strip */
-.gl-tease { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
-.gl-tease-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.gb-landing a.gl-tease-card { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 22px; border-radius: 18px;
-  background: var(--gb-surface); border: 1px solid var(--gb-border-strong); color: var(--gb-text) !important; text-decoration: none; }
-.gb-landing a.gl-tease-card:hover { border-color: var(--gb-primary); background: color-mix(in srgb, var(--gb-primary) 8%, var(--gb-surface)); }
-.gb-landing a.gl-tease-card:focus-visible { outline: 3px solid var(--gb-link); outline-offset: 3px; }
-.gl-tease-t { font-family: var(--gb-font-display); font-size: 24px; font-weight: 600; line-height: 1.15; }
-.gl-tease-d { font-size: 15.5px; line-height: 1.5; flex: 1; }
-.gl-tease-go { font-size: 15px; font-weight: 600; color: var(--gb-link); }
-
-/* made with: the full project grid */
+/* project cards: Made With's full grid and Home's "Possibilities" */
 .gl-pgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .gl-pcard { display: flex; flex-direction: column; gap: 12px; padding: 22px; border-radius: 18px; background: var(--gb-bg); border: 1px solid var(--gb-border-strong); }
 .gl-pcard .gl-h3 { font-size: 24px; }
@@ -721,7 +710,7 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 
 @media (max-width: 860px) {
   .gl-pagehead { padding-top: 36px; }
-  .gl-tease, .gl-tease-3, .gl-pgrid { grid-template-columns: minmax(0, 1fr); }
+  .gl-pgrid { grid-template-columns: minmax(0, 1fr); }
   .gl-cmds li { grid-template-columns: minmax(0, 1fr); }
   .gw-pipeline { flex-direction: column; overflow-x: visible; }
   .gw-stage { flex: 1 1 auto; }
