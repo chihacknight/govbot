@@ -319,7 +319,7 @@ same bytes). `downloads/` is **gitignored** (the repo's root `.gitignore` alread
 a build artifact like the legislator photos, published by mdbook. Offline-tested in
 `scripts/test_build_site_slices.py`.
 
-**"Skip to content" on every page.** `govbot-shell.js` puts a `.gb-skip` link first in `<body>`
+**"Skip to content" on every page.** `govbot-shell.js` puts a `.gb-skip` link first inside `<header class="gb-header">` (so it sits in the banner landmark, not loose on `<body>`)
 (styled in `govbot.css`, shown only while it has keyboard focus) on every page that has the shared header,
 including Govbot Public Hearings, which loads this script by full address. Its target is the page's `<main>`,
 else the first block after the header and drawer (`tabindex=-1`, `.gb-skip-target`); it moves focus without

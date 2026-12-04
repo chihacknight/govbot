@@ -705,11 +705,11 @@
         <a href="https://govbot-public-hearings.vercel.app/" role="menuitem" target="_blank" rel="noopener" style="--accent:var(--gb-gold-hi)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><path d="M9 21v-6h6v6"/></svg>
           <span><span class="mega-t">Hearings &amp; Public Comment ↗</span><span class="mega-d">Upcoming hearings and how to weigh in</span></span></a>
-        <div class="mega-group" style="--accent:var(--gb-amber-hi)">
+        <div class="mega-group" role="none" style="--accent:var(--gb-amber-hi)">
           <a href="https://govbot-know-your-ballot.vercel.app/" role="menuitem" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8l8-4 8 4-8 4z"/><path d="M4 8v8l8 4 8-4V8"/></svg>
             <span><span class="mega-t">Know Your Ballot ↗</span><span class="mega-d">Every race, candidate, judge &amp; question on your ballot, by address</span></span></a>
-          <div class="mega-states" aria-label="Know Your Ballot: upcoming elections">
+          <div class="mega-states" role="group" aria-label="Know Your Ballot: upcoming elections">
             <span class="mega-states-h is-up">Upcoming</span>
             <a href="https://govbot-know-your-ballot.vercel.app/2027-02/chicago" role="menuitem" target="_blank" rel="noopener">Chicago · Feb 23 ↗</a>
             <a href="https://govbot-know-your-ballot.vercel.app/2027-03/jacksonville" role="menuitem" target="_blank" rel="noopener">Jacksonville · Mar 9 ↗</a>
@@ -717,7 +717,7 @@
             <a href="https://govbot-know-your-ballot.vercel.app/2027-04/oak-park" role="menuitem" target="_blank" rel="noopener">Oak Park · Apr 6 ↗</a>
             <a href="https://govbot-know-your-ballot.vercel.app/2027-04/wisconsin" role="menuitem" target="_blank" rel="noopener">Wisconsin spring · Apr 6 ↗</a>
           </div>
-          <div class="mega-states" aria-label="Know Your Ballot: past elections">
+          <div class="mega-states" role="group" aria-label="Know Your Ballot: past elections">
             <span class="mega-states-h is-past">Past · Nov 2026 midterms</span>
             <a href="https://govbot-know-your-ballot.vercel.app/2026-11/illinois" role="menuitem" target="_blank" rel="noopener">Illinois ↗</a>
             <a href="https://govbot-know-your-ballot.vercel.app/2026-11/michigan" role="menuitem" target="_blank" rel="noopener">Michigan ↗</a>
@@ -753,7 +753,7 @@
 </header>
 
 <!-- mobile drawer -->
-<div class="gb-drawer" data-gb-drawer>
+<div class="gb-drawer" data-gb-drawer role="navigation" aria-label="Menu">
   <!-- Mirrors the desktop nav: the Made With Govbot group (same items as its dropdown), then the plain links. -->
   <a class="gb-dplain" href="../download/">Download</a>
   <a class="gb-dplain" href="../how-it-works/">How It Works</a>
@@ -770,7 +770,7 @@
       <a href="https://govbot-know-your-ballot.vercel.app/" target="_blank" rel="noopener">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8l8-4 8 4-8 4z"/><path d="M4 8v8l8 4 8-4V8"/></svg>
         <span><span class="mega-t">Know Your Ballot ↗</span><span class="mega-d">Every race, candidate, judge &amp; question on your ballot, by address</span></span></a>
-      <div class="mega-states" aria-label="Know Your Ballot: upcoming elections">
+      <div class="mega-states" role="group" aria-label="Know Your Ballot: upcoming elections">
         <span class="mega-states-h is-up">Upcoming</span>
         <a href="https://govbot-know-your-ballot.vercel.app/2027-02/chicago" target="_blank" rel="noopener">Chicago · Feb 23 ↗</a>
         <a href="https://govbot-know-your-ballot.vercel.app/2027-03/jacksonville" target="_blank" rel="noopener">Jacksonville · Mar 9 ↗</a>
@@ -778,7 +778,7 @@
         <a href="https://govbot-know-your-ballot.vercel.app/2027-04/oak-park" target="_blank" rel="noopener">Oak Park · Apr 6 ↗</a>
         <a href="https://govbot-know-your-ballot.vercel.app/2027-04/wisconsin" target="_blank" rel="noopener">Wisconsin spring · Apr 6 ↗</a>
       </div>
-      <div class="mega-states" aria-label="Know Your Ballot: past elections">
+      <div class="mega-states" role="group" aria-label="Know Your Ballot: past elections">
         <span class="mega-states-h is-past">Past · Nov 2026 midterms</span>
         <a href="https://govbot-know-your-ballot.vercel.app/2026-11/illinois" target="_blank" rel="noopener">Illinois ↗</a>
         <a href="https://govbot-know-your-ballot.vercel.app/2026-11/michigan" target="_blank" rel="noopener">Michigan ↗</a>
