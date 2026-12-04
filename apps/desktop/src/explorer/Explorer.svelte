@@ -8,6 +8,8 @@
   import BillPanel from "./BillPanel.svelte";
   import SearchAll from "./SearchAll.svelte";
   import PeopleView from "./PeopleView.svelte";
+  import MapView from "./MapView.svelte";
+  import type { Jurisdiction } from "./map.ts";
   import { resetRosters } from "./rosterStore.ts";
   import RecentStrip from "./RecentStrip.svelte";
   import ExportButton from "./ExportButton.svelte";
@@ -44,9 +46,12 @@
     folder: string;
     /** Open this jurisdiction (from a tile's Explore button); `n` makes a repeat click count. */
     request: { code: string; n: number } | null;
-    goToData: () => void;
+    /** Home's Data list; with a jurisdiction, filtered to it so its Download is in view. */
+    goToData: (j?: Jurisdiction) => void;
+    /** Everything Govbot can download, for the map's "not downloaded" states. */
+    jurisdictions: Jurisdiction[];
   };
-  let { places, reading, folder, request, goToData }: Props = $props();
+  let { places, reading, folder, request, goToData, jurisdictions }: Props = $props();
 
   const LAST_KEY = "govbot-explorer-last";
   const PAGE = 100;
@@ -60,8 +65,19 @@
 
   /** The picker's "All downloaded" choice: one search box over every jurisdiction. */
   const ALL = "*";
-  /** Bills (the table and search) or People (legislators from the roster, and their bills). */
-  let tab = $state<"bills" | "people">("bills");
+  /** Map (every state, and recent activity), Bills (the table and search) or People
+   *  (legislators from the roster, and their bills). The last one used is remembered. */
+  type Tab = "map" | "bills" | "people";
+  const TAB_KEY = "govbot-explorer-tab";
+  const savedTab = localStorage.getItem(TAB_KEY);
+  let tab = $state<Tab>(savedTab === "bills" || savedTab === "people" ? savedTab : "map");
+  $effect(() => localStorage.setItem(TAB_KEY, tab));
+  /** A state chosen on the map: its bills. */
+  function explore(c: string) {
+    code = c;
+    tab = "bills";
+    window.scrollTo(0, 0);
+  }
   let code = $state("");
   type Loaded = { code: string; catalog: Catalog; ix: Indexed };
   // Read lists, by folder + jurisdiction + stamp. Not reactive: only `loaded` is shown.
@@ -95,7 +111,10 @@
   $effect.pre(() => resetRosters(`${folder}|${places.map((p) => `${p.code}:${p.stamp}`).join(",")}`));
 
   $effect(() => {
-    if (request) code = request.code;
+    if (request) {
+      code = request.code;
+      tab = "bills";
+    }
   });
   // Keep `code` on a downloaded jurisdiction: the last one looked at, else the first.
   $effect(() => {
@@ -202,16 +221,19 @@
 <div class="explorer" inert={selected !== null}>
   <div class="intro">
     <div class="title-row">
-      <h1>Explore {tab === "people" ? "people" : "bills"}</h1>
+      <h1>{tab === "people" ? "Explore people" : tab === "map" ? "Explore your downloads" : "Explore bills"}</h1>
       {#if places.length}
         <div class="tabs" role="group" aria-label="What to explore">
+          <button aria-pressed={tab === "map"} onclick={() => (tab = "map")}>Map</button>
           <button aria-pressed={tab === "bills"} onclick={() => (tab = "bills")}>Bills</button>
           <button aria-pressed={tab === "people"} onclick={() => (tab = "people")}>People</button>
         </div>
       {/if}
     </div>
     <p class="lede">
-      {tab === "people"
+      {tab === "map"
+        ? "Every state, shaded by how many bills you downloaded for it. Click one to see its bills. Read from this computer."
+        : tab === "people"
         ? "Legislators in the places you downloaded, with their party, district and bills. Read from this computer; each roster is downloaded once."
         : "Search and browse the legislation in your folder. Everything here is read from this computer."}
     </p>
@@ -229,7 +251,11 @@
         The Explorer searches the states you download: every bill, its sponsors, votes and status,
         read from this computer. Nothing is downloaded in this folder yet.
       </p>
-      <button class="primary" onclick={goToData}>Download a state</button>
+      <button class="primary" onclick={() => goToData()}>Download a state</button>
+    </section>
+  {:else if tab === "map"}
+    <section class="pane" aria-label="Map">
+      <MapView {places} {jurisdictions} {folder} onexplore={explore} ondownload={(j) => goToData(j)} />
     </section>
   {:else if tab === "people"}
     <section class="pane" aria-label="People">

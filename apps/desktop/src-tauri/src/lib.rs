@@ -28,6 +28,7 @@ use tauri::{AppHandle, Emitter, Manager};
 mod connect;
 mod csv_export;
 mod folder;
+mod overview;
 mod people;
 mod query_bill;
 
@@ -765,28 +766,31 @@ fn spec(code: &str, part: &str) -> Result<String, String> {
 /// read of a state builds the CLI's index, which takes a few seconds; later reads are fast.
 #[tauri::command]
 async fn explorer_catalog(codes: Vec<String>) -> Result<String, String> {
+    blocking(move || read_catalog(&codes)).await
+}
+
+/// `govbot query catalog` for these jurisdictions, as text. Shared by the bill list and the
+/// map's overview (overview.rs).
+fn read_catalog(codes: &[String]) -> Result<String, String> {
     if codes.is_empty() {
         return Err("no jurisdiction was asked for".into());
     }
-    for code in &codes {
+    for code in codes {
         valid_code(code)?;
     }
-    blocking(move || {
-        let mut c = command(app_cli());
-        c.args(["query", "catalog", "--jurisdiction"])
-            .arg(codes.join(","))
-            .arg("--govbot-dir")
-            .arg(data_dir())
-            .arg("--tags-dir")
-            .arg(workspace());
-        let out = c.output().map_err(|e| format!("govbot: {e}"))?;
-        if out.status.success() {
-            String::from_utf8(out.stdout).map_err(|e| format!("reading govbot's bill list: {e}"))
-        } else {
-            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-        }
-    })
-    .await
+    let mut c = command(app_cli());
+    c.args(["query", "catalog", "--jurisdiction"])
+        .arg(codes.join(","))
+        .arg("--govbot-dir")
+        .arg(data_dir())
+        .arg("--tags-dir")
+        .arg(workspace());
+    let out = c.output().map_err(|e| format!("govbot: {e}"))?;
+    if out.status.success() {
+        String::from_utf8(out.stdout).map_err(|e| format!("reading govbot's bill list: {e}"))
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
 }
 
 /// Download one part of a jurisdiction, or update it if it's already here.
@@ -891,6 +895,7 @@ pub fn run() {
             download,
             remove,
             explorer_catalog,
+            overview::explorer_overview,
             query_bill::query_bill,
             csv_export::export_csv,
             people::people_roster,

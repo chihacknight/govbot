@@ -85,7 +85,13 @@ and a finished download offers one too.
   or its wording when it has none, with the same rules as the bill panel's timeline
   (`billPanel.ts`). Catalogs are read once and kept by `catalogStore.ts`, shared with the
   all-states search; a state that can't be read is named and the rest still show.
-- **People** (the Bills | People switch) lists who holds each seat, with party, district
+- **Map** (the first tab, until you pick another) shades every state by how many bills you
+  downloaded for it (the website's old heat map: steps from quantiles of the counts, a hatch
+  for what isn't here; `src/explorer/map.ts`), with Congress and the territories as chips and
+  a List view of the same. A state opens its bills; one that isn't here opens Data, filtered
+  to it. Counts come from `explorer_overview` (`overview.rs`), which reads the same cached
+  catalog in Rust and sends the window only the counts. Outlines: `src/explorer/us-states.json`.
+- **People** (the Map | Bills | People switch) lists who holds each seat, with party, district
   and the bills they sponsor in your download; a bill opens in the same panel, and the panel
   marks sponsors' party. It reads the roster `govbot roster --state <code>` saves in
   `<data folder>/roster/<code>.json` (Congress uses `us.json`). A data download fetches that roster afterwards (the

@@ -99,10 +99,15 @@
     screen = "explorer";
     window.scrollTo(0, 0);
   }
-  async function goToData() {
+  /** Home's Data list. From the Explorer's map, filtered to the jurisdiction that was
+   *  clicked, so its Download button is the first thing there. */
+  async function goToData(j?: { code: string; name: string }) {
+    if (j) filter = j.name;
     screen = "home";
     await tick();
     document.getElementById("data")?.scrollIntoView();
+    // The map's button is gone: focus goes to the filter that now names the jurisdiction.
+    if (j) document.querySelector<HTMLInputElement>("#data input[type=search]")?.focus();
   }
   let libraryError = $state("");
   let filter = $state("");
@@ -535,7 +540,10 @@
     {/if}
 
     {#if screen === "explorer"}
-      <Explorer {places} reading={items === null && !libraryError} folder={folder?.path ?? ""} request={exploreRequest} {goToData} />
+      <Explorer {places} reading={items === null && !libraryError} folder={folder?.path ?? ""} request={exploreRequest}
+        {goToData}
+        jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
+      />
     {:else}
     <div class="hero">
       <div>
