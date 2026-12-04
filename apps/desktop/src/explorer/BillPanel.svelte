@@ -10,6 +10,7 @@
   import { matchSponsor, partyShort, rosterCode, seatLabel } from "./people.ts";
   import { chamberLabel, formatDay, localToday } from "./explorer.ts";
   import type { BillRef } from "./explorer.ts";
+  import { billLink } from "./deepLink.ts";
   import {
     stageLabels,
     stageIndex,
@@ -28,6 +29,9 @@
 
   type Props = { bill: BillRef; onclose: () => void };
   let { bill, onclose }: Props = $props();
+  // Unique per panel: a link can open one while the Explorer's own is still in the page.
+  const uid = $props.id();
+  const titleId = `bill-title-${uid}`;
 
   let detail = $state<BillDetail | null>(null);
   let error = $state("");
@@ -86,6 +90,23 @@
     openUrl(url).catch(() => {});
   };
 
+  // "Copy link": a govbot:// link that opens this bill in Govbot Desktop.
+  let copied = $state<"" | "ok" | "failed">("");
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  const link = $derived(billLink(bill));
+  async function copyLink() {
+    clearTimeout(copiedTimer);
+    try {
+      await navigator.clipboard.writeText(link);
+      copied = "ok";
+      copiedTimer = setTimeout(() => (copied = ""), 3000);
+    } catch {
+      // Say so where it can be seen, and show the link so it can be copied by hand
+      // (WebKitGTK can refuse the clipboard). It stays until the next click.
+      copied = "failed";
+    }
+  }
+
   let revealError = $state("");
   async function reveal() {
     revealError = "";
@@ -128,7 +149,7 @@
   role="dialog"
   tabindex="-1"
   aria-modal="true"
-  aria-labelledby="bill-title"
+  aria-labelledby={titleId}
   bind:this={panel}
   {onkeydown}
 >
@@ -140,9 +161,16 @@
       <span class="chip">{b?.session ?? bill.session}</span>
       {#if becameLaw(last?.description)}<span class="chip law">Became law</span>{/if}
     </div>
-    <button class="ghost sm close" bind:this={closeButton} onclick={onclose} aria-label="Close bill">Close</button>
+    <div class="head-buttons">
+      <button class="ghost sm" onclick={copyLink} aria-label="Copy link to this bill">{copied === "ok" ? "Copied ✓" : "Copy link"}</button>
+      <button class="ghost sm close" bind:this={closeButton} onclick={onclose} aria-label="Close bill">Close</button>
+    </div>
+    <span class="sr" role="status">{copied === "ok" ? "Link copied" : ""}</span>
   </header>
-  <h2 id="bill-title">{b?.title || bill.id}</h2>
+  {#if copied === "failed"}
+    <p class="error small" role="alert">Couldn't copy the link. Select it here instead: <code class="link-text">{link}</code></p>
+  {/if}
+  <h2 id={titleId}>{b?.title || bill.id}</h2>
 
   <div class="body" aria-busy={loading}>
     {#if loading}
@@ -300,6 +328,22 @@
     justify-content: space-between;
     align-items: flex-start;
     gap: 12px;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .link-text {
+    user-select: all;
+    word-break: break-all;
+  }
+  .head-buttons {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
   }
   h2 {
     margin: 10px 0 4px;

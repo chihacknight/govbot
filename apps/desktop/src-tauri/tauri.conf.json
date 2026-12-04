@@ -53,6 +53,11 @@
   },
   "mainBinaryName": "govbot-desktop",
   "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["govbot"]
+      }
+    },
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDkyOTA0MDY2MTFCREMwRTMKUldUandMMFJaa0NRa3VjR3laUkxaK3pYRmE2TUpudzVYczVXM3FkNGVycHhLa0ZBb0dLcU5waHEK",
       "endpoints": [
