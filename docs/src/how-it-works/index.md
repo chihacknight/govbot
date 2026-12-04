@@ -2,7 +2,7 @@
 
 <section class="gl-pagehead">
 <div class="gl-wrap">
-<h1 class="gl-h1">How it <span class="gl-accent">works</span></h1>
+<h1 class="gl-h1">How It <span class="gl-accent">Works</span></h1>
 </div>
 </section>
 

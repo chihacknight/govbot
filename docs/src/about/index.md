@@ -6,7 +6,7 @@
 <div class="gl-wrap">
 <h1 class="gl-h1">About <span class="gl-accent">Govbot</span></h1>
 <p class="gl-lede">Govbot is an open-source project of ChiHackNight that turns every U.S. legislature's activity into open data anyone can clone, query and build on.</p>
-<div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="../how-it-works/">How it works</a><a class="gl-btn gl-btn-ghost" href="#history">History</a><a class="gl-btn gl-btn-ghost" href="#contribute">Contribute</a><a class="gl-btn gl-btn-ghost" href="#faq">Questions</a></div>
+<div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="../how-it-works/">How It Works</a><a class="gl-btn gl-btn-ghost" href="#history">History</a><a class="gl-btn gl-btn-ghost" href="#contribute">Contribute</a><a class="gl-btn gl-btn-ghost" href="#faq">Questions</a></div>
 </div>
 </section>
 

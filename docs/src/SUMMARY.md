@@ -2,7 +2,7 @@
 
 - [Download](./download/index.md)
 - [Made With Govbot](./made-with/index.md)
-- [How it works](./how-it-works/index.md)
+- [How It Works](./how-it-works/index.md)
 - [About](./about/index.md)
 
 # History
