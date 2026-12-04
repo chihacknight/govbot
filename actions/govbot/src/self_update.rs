@@ -9,14 +9,16 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// The nightly Windows zip, or `GOVBOT_NIGHTLY_URL` (CI points it at a local build).
-pub fn nightly_url() -> String {
-    std::env::var("GOVBOT_NIGHTLY_URL")
-        .ok()
-        .filter(|u| !u.is_empty())
-        .unwrap_or_else(|| {
-            "https://github.com/chihacknight/govbot/releases/download/nightly/govbot-windows-x86_64.zip".to_string()
-        })
+/// The override CI uses to point the update at a local build (`GOVBOT_NIGHTLY_URL`).
+pub fn url_override() -> Option<String> {
+    std::env::var("GOVBOT_NIGHTLY_URL").ok().filter(|u| !u.is_empty())
+}
+
+/// The Windows zip of a release tag (`nightly`, `v0.2.19`), or the override.
+pub fn zip_url(tag: &str) -> String {
+    url_override().unwrap_or_else(|| {
+        format!("https://github.com/chihacknight/govbot/releases/download/{tag}/govbot-windows-x86_64.zip")
+    })
 }
 
 /// The govbot that is running, which `govbot update` replaces: wherever it came from

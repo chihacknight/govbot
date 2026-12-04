@@ -77,6 +77,12 @@ detect_platform() {
 }
 
 latest_nightly_tag() {
+  # `govbot update` passes GOVBOT_TAG (a release such as v0.2.19) to install that release
+  # instead of the nightly; its existence was just read from github.com.
+  if [[ -n "${GOVBOT_TAG:-}" && "${GOVBOT_TAG}" != "nightly" ]]; then
+    LATEST_TAG="${GOVBOT_TAG}"
+    return
+  fi
   # Check that the nightly release exists, so a missing release reads as that
   # and not as a failed download. The API allows an address only 60 anonymous
   # calls an hour, and GitHub's own runners share addresses, so the check is
@@ -134,8 +140,8 @@ download_binary() {
     fi
   fi
 
-  if [[ -f "${INSTALL_PATH}" ]]; then
-    log "Overwriting existing binary at ${INSTALL_PATH}"
+  if [[ -x "${INSTALL_PATH}" ]]; then
+    log "Replacing $("${INSTALL_PATH}" --version 2>/dev/null || echo "the existing binary") at ${INSTALL_PATH}"
   fi
   mv -f "${temp_file}" "${INSTALL_PATH}"
   chmod +x "${INSTALL_PATH}"
