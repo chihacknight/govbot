@@ -119,7 +119,11 @@ jobs:
   # precedence, see src/updates.ts) and people on an older nightly get a notice.
   #
   # The bundle carries the CLI (a universal Mac binary made from the two builds
-  # above), so it runs on macOS: the build proves the binary starts.
+  # above), so it runs on macOS: the build proves the binary starts. On a pull request the
+  # bundle is built on Linux with the Linux CLI instead (a macOS runner costs about ten times
+  # a Linux one): that still tests the packaging, since build-bundle.sh has nothing Mac-only.
+  # The universal-binary step runs on main and manual runs, and the CLI builds above run on
+  # every change, so macOS is still checked.
   #
   # The nightly release does not wait on this job succeeding (see
   # create-nightly-release): a broken bundle must not hold back the CLI that
@@ -127,7 +131,7 @@ jobs:
   mcp-bundle:
     name: Build Claude Desktop bundle
     needs: build
-    runs-on: macos-latest
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'macos-latest' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -143,17 +147,33 @@ jobs:
           echo "GOVBOT_MCP_VERSION=$version" >> "$GITHUB_ENV"
           echo "Bundle version: $version"
 
-      - uses: actions/download-artifact@v4
+      - name: Get the Linux CLI (pull requests)
+        if: github.event_name == 'pull_request'
+        uses: actions/download-artifact@v4
+        with:
+          name: govbot-linux-x86_64
+          path: cli
+
+      - name: Make the Linux CLI runnable (pull requests)
+        if: github.event_name == 'pull_request'
+        run: chmod +x cli/govbot
+
+      - name: Get the Mac CLI (arm64, main and manual runs)
+        if: github.event_name != 'pull_request'
+        uses: actions/download-artifact@v4
         with:
           name: govbot-macos-arm64
           path: cli/arm64
 
-      - uses: actions/download-artifact@v4
+      - name: Get the Mac CLI (x86_64, main and manual runs)
+        if: github.event_name != 'pull_request'
+        uses: actions/download-artifact@v4
         with:
           name: govbot-macos-x86_64
           path: cli/x86_64
 
-      - name: Make the universal CLI
+      - name: Make the universal CLI (main and manual runs)
+        if: github.event_name != 'pull_request'
         run: |
           lipo -create -output cli/govbot cli/arm64/govbot cli/x86_64/govbot
           # lipo leaves the slices' signatures unverifiable as a whole; ad-hoc sign the result.
