@@ -20,6 +20,8 @@ RELEASES = "https://github.com/chihacknight/govbot/releases/download/"
 # Tauri updater platform key -> the release file that updates it.
 PLATFORMS = {
     "darwin-aarch64": "Govbot-mac-arm64.app.tar.gz",
+    # The NSIS installer is the update file on Windows (Tauri runs it with the passive mode).
+    "windows-x86_64": "Govbot-windows-x64-setup.exe",
     "linux-x86_64": "Govbot-linux-x64.AppImage",
     # A .deb install looks for its own key first, then falls back to the AppImage one.
     "linux-x86_64-deb": "Govbot-linux-x64.deb",

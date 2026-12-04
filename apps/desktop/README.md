@@ -213,11 +213,12 @@ with the old key whose `tauri.conf.json` carries the new public key.
 
 ## Release
 
-`.github/workflows/desktop-release.yml` builds every PR that touches the app (and on
-`workflow_dispatch`) for Apple Silicon Macs (`.dmg`) and Linux (`.AppImage`,
-`.deb`). Windows is left out of the first release: the code handles it (paths, `.exe`
-names, no console windows), but it has never been built or run. Every merge to main that changes the app publishes them as the repo's latest release
-under fixed names (`Govbot-mac-arm64.dmg`,
+`.github/workflows/desktop-release.yml` builds every PR that touches the app on Linux, and
+main and `workflow_dispatch` for Apple Silicon Macs (`.dmg`), Windows (x64, an NSIS installer
+with the Visual C++ runtime DLLs next to the app) and Linux (`.AppImage`, `.deb`). The Windows
+app is also built, tested and checked on every PR by `windows.yml`. The Windows installer is
+unsigned for now, so SmartScreen warns on the first run. Every merge to main that changes the app publishes them as the repo's latest release
+under fixed names (`Govbot-mac-arm64.dmg`, `Govbot-windows-x64-setup.exe`,
 `Govbot-linux-x64.AppImage`, `Govbot-linux-x64.deb`), which
 the website's download page (`docs/src/download/index.md`) links through
 `releases/latest/download/<name>`. Mac builds are signed and notarized when the Apple secrets
