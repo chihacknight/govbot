@@ -129,7 +129,7 @@
     drawer.addEventListener("click", function (e) { if (e.target.closest && e.target.closest("a")) setOpen(false); });
     // Escape closes the drawer and hands focus back to the button that opened it.
     document.addEventListener("keydown", function (e) {
-      if (e.key !== "Escape" || !drawer.classList.contains("open")) return;
+      if (e.key !== "Escape" || e.defaultPrevented || !drawer.classList.contains("open")) return;
       setOpen(false);
       menuBtn.focus();
     });
@@ -177,13 +177,12 @@
     // Escape closes an open dropdown; if focus was inside it, focus returns to its button.
     document.addEventListener("keydown", function (e) {
       if (e.key !== "Escape") return;
-      dropdowns.forEach(function (d) {
-        if (!d.classList.contains("open")) return;
-        var t = d.querySelector(".gb-nav-trigger");
-        var inside = d.contains(document.activeElement);
-        closeDropdowns(null);
-        if (inside && t) t.focus();
-      });
+      var open = dropdowns.filter(function (d) { return d.classList.contains("open"); })[0];
+      if (!open) return;
+      var t = open.querySelector(".gb-nav-trigger");
+      var inside = open.contains(document.activeElement);
+      closeDropdowns(null);
+      if (inside && t) t.focus();
     });
   }
 

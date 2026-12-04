@@ -495,5 +495,6 @@ input::placeholder, textarea::placeholder { color: var(--gb-placeholder) !import
 /* ============================ MOTION / A11Y ============================ */
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto !important; }
-  .gb-to-top, .gb-card-link, .gb-drawer, .gb-mega, .gb-caret { transition: none; }
+  .gb-to-top, .gb-card-link, .gb-drawer, .gb-mega,
+  .gb-nav-trigger .gb-caret, .gb-drawer .gb-dgroup > summary .gb-caret { transition: none; }
 }
