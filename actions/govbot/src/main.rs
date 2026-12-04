@@ -2927,11 +2927,21 @@ async fn plan_update(nightly: bool, check: bool) -> anyhow::Result<Option<String
             return Ok(Some("nightly".to_string()));
         }
     }
-    let running = env!("GOVBOT_VERSION_LONG");
+    // The version word to compare; the long form (with commit and date) is only for messages.
+    let running = env!("GOVBOT_VERSION");
     let (tag, latest) = if nightly {
         ("nightly".to_string(), uc::latest_nightly_version().await)
     } else {
-        match uc::latest_release_tag().await.and_then(|t| uc::release_version(&t).map(|v| (t, v))) {
+        // A failed check is an error, not "no release": a bad minute at GitHub must not
+        // turn into a nightly install.
+        let latest = uc::latest_release_tag().await.map_err(|why| {
+            anyhow::anyhow!("Could not check for the latest release ({why}). Try again in a moment, or use --nightly.")
+        })?;
+        let release = match latest {
+            uc::LatestRelease::Tag(tag) => uc::release_version(&tag).map(|v| (tag, v)),
+            uc::LatestRelease::None => None,
+        };
+        match release {
             Some((tag, version)) => (tag, Some(version)),
             None => {
                 eprintln!("There is no release with the command-line tool yet, so this uses the nightly build (same as --nightly).");

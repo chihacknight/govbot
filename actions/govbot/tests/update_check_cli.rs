@@ -34,13 +34,17 @@ fn fake_github(latest_location: Option<&'static str>, nightly_json: Option<&'sta
     base
 }
 
-fn check(base: &str, nightly: bool) -> String {
+fn check_result(base: &str, nightly: bool) -> std::process::Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_govbot"));
     c.arg("update").arg("--check").env("GOVBOT_UPDATE_BASE", base).env_remove("GOVBOT_NIGHTLY_URL");
     if nightly {
         c.arg("--nightly");
     }
-    let out = c.output().unwrap();
+    c.output().unwrap()
+}
+
+fn check(base: &str, nightly: bool) -> String {
+    let out = check_result(base, nightly);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8_lossy(&out.stderr).to_string()
 }
@@ -69,4 +73,19 @@ fn nightly_flag_reads_the_nightly_and_offline_still_installs() {
     assert!(said.contains("nothing to do"), "{said}");
     let said = check(&fake_github(None, None), true);
     assert!(said.contains("Could not find out the latest version"), "{said}");
+}
+
+#[test]
+fn a_failed_release_check_is_an_error_not_a_nightly_install() {
+    // GitHub answering 404 (or 5xx, 429, a timeout) is not "no release".
+    let out = check_result(&fake_github(None, Some(r#"{"mcp":"9.0.0-nightly.202612051200"}"#)), false);
+    assert!(!out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("Could not check for the latest release") && !said.contains("nightly build"), "{said}");
+}
+
+#[test]
+fn a_repo_with_no_releases_at_all_uses_the_nightly() {
+    let base = fake_github(Some("https://github.com/x/govbot/releases"), Some(r#"{"mcp":"9.0.0-nightly.202612051200"}"#));
+    assert!(check(&base, false).contains("no release with the command-line tool yet"));
 }

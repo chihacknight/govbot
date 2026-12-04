@@ -31,11 +31,10 @@ struct Parsed {
 /// The version word of `govbot --version` output (`govbot 0.2.19 (abc1234, 2026-12-05)`) or of
 /// a bare version (`0.2.19-nightly.202612051200.abc1234`).
 fn parse(text: &str) -> Option<Parsed> {
+    // The first word only: `0.2.19 (abc1234, 2026-12-05)` must not be read through the date.
     let text = text.trim();
-    let word = match text.strip_prefix("govbot ") {
-        Some(rest) => rest.split_whitespace().next()?,
-        None => text,
-    };
+    let text = text.strip_prefix("govbot ").unwrap_or(text);
+    let word = text.split_whitespace().next()?;
     let dev = word.contains("+dev");
     let (version, _meta) = word.split_once('+').unwrap_or((word, ""));
     let (core, pre) = version.split_once('-').unwrap_or((version, ""));
@@ -96,16 +95,48 @@ pub fn release_version(tag: &str) -> Option<String> {
     parts.next().is_none().then(|| v.to_string())
 }
 
-/// The latest release's tag, from the `/releases/latest` redirect.
-pub async fn latest_release_tag() -> Option<String> {
+/// What `/releases/latest` says.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LatestRelease {
+    /// The repo's latest release is this tag.
+    Tag(String),
+    /// GitHub answered, and there is no release at all (it redirects to `/releases`).
+    None,
+}
+
+/// The latest release's tag, from the `/releases/latest` redirect. Any failure to get a
+/// proper answer (timeout, rate limit, 5xx, no redirect) is an `Err`, never "no release":
+/// the caller must not fall back to the nightly because GitHub had a bad minute.
+///
+/// "Latest" is one release for everything: from step 5 on, `v<major>.<minor>.<patch>` is the
+/// tag that carries Desktop's installers and `latest.json` as well as the CLI binaries, so
+/// GitHub's latest release is the CLI's too. While Desktop alone still tags `desktop-v*`,
+/// the tag is not a `v` one and the caller falls back to the nightly (see `release_version`).
+pub async fn latest_release_tag() -> Result<LatestRelease, String> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(std::time::Duration::from_secs(15))
         .build()
-        .ok()?;
-    let response = client.get(format!("{}/{REPO}/releases/latest", base_url())).send().await.ok()?;
-    let location = response.headers().get(reqwest::header::LOCATION)?.to_str().ok()?.to_string();
-    location.rsplit('/').next().map(str::to_string)
+        .map_err(|e| e.to_string())?;
+    let response = client
+        .get(format!("{}/{REPO}/releases/latest", base_url()))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !response.status().is_redirection() {
+        return Err(format!("GitHub answered HTTP {}", response.status().as_u16()));
+    }
+    let location = response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|l| l.to_str().ok())
+        .ok_or("GitHub's answer had no location")?;
+    let path = location.split(['?', '#']).next().unwrap_or(location).trim_end_matches('/');
+    match path.rsplit_once("/releases/tag/") {
+        Some((_, tag)) if !tag.is_empty() => Ok(LatestRelease::Tag(tag.to_string())),
+        _ if path.ends_with("/releases") => Ok(LatestRelease::None),
+        _ => Err(format!("unexpected redirect to {location}")),
+    }
 }
 
 /// The version stamped into the current nightly, from `govbot-mcp-version.json`.
@@ -151,6 +182,16 @@ mod tests {
         assert_eq!(decide("govbot 0.2.0+dev (abc1234, 2026-12-05)", "0.2.0-nightly.202612061200"), Decision::Unknown);
         assert_eq!(decide("govbot hello", "0.2.19"), Decision::Unknown);
         assert_eq!(decide("govbot 0.2.19", "latest"), Decision::Unknown);
+    }
+
+    #[test]
+    fn the_exact_text_of_a_stamped_build_compares_through_its_date() {
+        // GOVBOT_VERSION_LONG has no "govbot " in front and a date with dashes after the version.
+        let long = "0.2.19 (abc1234, 2026-12-05)";
+        assert_eq!(decide(long, "0.2.19"), Decision::Current);
+        assert_eq!(decide(long, "0.2.20"), Decision::Update);
+        assert_eq!(decide("0.2.19-nightly.202612051200.abc1234 (abc1234, 2026-12-05)", "0.2.19-nightly.202612051200.abc1234"), Decision::Current);
+        assert_eq!(decide("govbot 0.2.19 (abc1234, 2026-12-05)", "0.2.19"), Decision::Current);
     }
 
     #[test]
