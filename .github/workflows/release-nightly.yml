@@ -33,10 +33,23 @@ jobs:
             arch: x86_64
             target: x86_64-apple-darwin
             artifact_name: govbot-macos-x86_64
+          # Tested on windows-latest by windows.yml (#21).
+          - os: windows-latest
+            arch: x86_64
+            target: x86_64-pc-windows-msvc
+            artifact_name: govbot-windows-x86_64.exe
+            exe: .exe
 
     steps:
       - name: Checkout repository
+        if: runner.os != 'Windows'
         uses: actions/checkout@v4
+
+      # Some test data has ':' in its file names, which Windows can't hold (see windows.yml).
+      - name: Checkout repository (without ':' file names)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -59,6 +72,7 @@ jobs:
 
       - name: Build binary
         working-directory: actions/govbot
+        shell: bash
         run: |
           # Install target if not already installed
           rustup target add ${{ matrix.target }} || true
@@ -68,7 +82,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
-          path: actions/govbot/target/${{ matrix.target }}/release/govbot
+          path: actions/govbot/target/${{ matrix.target }}/release/govbot${{ matrix.exe }}
           retention-days: 1
 
   # The Claude Desktop bundle, published next to the CLI so its URL is stable:

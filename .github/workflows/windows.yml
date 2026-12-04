@@ -100,3 +100,59 @@ jobs:
       - name: Build the installer (unsigned, not uploaded)
         working-directory: apps/desktop
         run: npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+  install:
+    name: Install and update govbot
+    runs-on: windows-latest
+    steps:
+      - name: Checkout (without ':' file names)
+        run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: actions/govbot
+      - name: Build govbot
+        working-directory: actions/govbot
+        run: cargo build --bin govbot
+      # The install script and `govbot update` download this build instead of the nightly one.
+      - name: Serve the build locally
+        shell: pwsh
+        run: |
+          Start-Process python -ArgumentList '-m','http.server','8765','--bind','127.0.0.1' -WorkingDirectory actions/govbot/target/debug -WindowStyle Hidden
+          Start-Sleep 3
+      - name: install-nightly.ps1 replaces a govbot.exe that is running
+        shell: pwsh
+        env:
+          GOVBOT_NIGHTLY_URL: http://127.0.0.1:8765/govbot.exe
+        run: |
+          # Stand-in for a running old govbot: a long-running program at the install path.
+          $bin = Join-Path $HOME '.govbot\bin'
+          New-Item -ItemType Directory -Force $bin | Out-Null
+          Copy-Item "$env:SystemRoot\System32\PING.EXE" "$bin\govbot.exe"
+          $old = Start-Process "$bin\govbot.exe" -ArgumentList '-n','120','127.0.0.1' -PassThru -WindowStyle Hidden
+          ./actions/govbot/scripts/install-nightly.ps1
+          if ($old.HasExited) { throw "the stand-in exited early, so this proved nothing" }
+          $v = & "$bin\govbot.exe" --version
+          if ($v -notmatch '^govbot ') { throw "unexpected: $v" }
+          $path = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if (-not (($path -split ';') -contains $bin)) { throw "$bin is not on the user PATH: $path" }
+          # Running it again leaves PATH alone.
+          ./actions/govbot/scripts/install-nightly.ps1
+          $again = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if ($again -ne $path) { throw "PATH changed on the second install: $again" }
+          Get-ChildItem $bin | Format-Table Name, Length
+      - name: govbot update replaces itself while it runs
+        shell: pwsh
+        env:
+          GOVBOT_NIGHTLY_URL: http://127.0.0.1:8765/govbot.exe
+        run: |
+          $bin = Join-Path $HOME '.govbot\bin'
+          & "$bin\govbot.exe" update
+          if ($LASTEXITCODE -ne 0) { throw "govbot update failed ($LASTEXITCODE)" }
+          $v = & "$bin\govbot.exe" --version
+          if ($v -notmatch '^govbot ') { throw "unexpected: $v" }
+          Get-ChildItem $bin | Format-Table Name, Length
+      - name: Stop the stand-in and the server
+        if: always()
+        shell: pwsh
+        run: Get-Process govbot, python -ErrorAction SilentlyContinue | Stop-Process -Force
