@@ -3,6 +3,7 @@
 //! This module only knows *what changed* since an index was last built (see [`store`]).
 //! The builders that turn changed bills into index entries land in follow-up PRs.
 
+pub mod catalog;
 pub mod store;
 
 use std::path::Path;

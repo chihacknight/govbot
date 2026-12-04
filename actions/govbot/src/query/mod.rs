@@ -38,6 +38,8 @@ pub enum QueryKind {
     People,
     /// What data is present and what it can and cannot answer.
     Coverage,
+    /// Every bill as a compact row, cached per repo (see `crate::index::catalog`).
+    Catalog,
 }
 
 impl QueryKind {
@@ -47,6 +49,7 @@ impl QueryKind {
             "votes" | "vote" | "vote_events" => Some(QueryKind::Votes),
             "people" | "person" => Some(QueryKind::People),
             "coverage" => Some(QueryKind::Coverage),
+            "catalog" => Some(QueryKind::Catalog),
             _ => None,
         }
     }
@@ -57,6 +60,7 @@ impl QueryKind {
             QueryKind::Votes => "votes",
             QueryKind::People => "people",
             QueryKind::Coverage => "coverage",
+            QueryKind::Catalog => "catalog",
         }
     }
 }
@@ -120,6 +124,9 @@ pub struct Truncation {
 
 /// Run a query.
 pub fn run(request: &QueryRequest) -> Result<QueryResponse> {
+    if request.kind == QueryKind::Catalog {
+        anyhow::bail!("Catalog queries have their own shape: use `crate::index::catalog::run`.");
+    }
     // People and coverage have no topic filter. Running anyway would echo the
     // `tag` back in `query` while ignoring it, which reads as "filtered by topic".
     if matches!(request.kind, QueryKind::People | QueryKind::Coverage) {
@@ -184,7 +191,7 @@ pub fn run(request: &QueryRequest) -> Result<QueryResponse> {
             (results, total, caveats)
         }
         QueryKind::People => query_people(request)?,
-        QueryKind::Coverage => (Vec::new(), 0, Vec::new()),
+        QueryKind::Coverage | QueryKind::Catalog => (Vec::new(), 0, Vec::new()),
     };
     caveats.extend(extra_caveats);
 
@@ -243,7 +250,7 @@ fn describe(request: &QueryRequest) -> Value {
 /// Tag files are keyed by the bill id that `govbot logs` emitted, which is the
 /// bill's `identifier` — `"HR 1"`, with a space, where the directory is `HR1`.
 /// Both are tried.
-struct TagScores {
+pub(crate) struct TagScores {
     threshold: f64,
     by_bill: BTreeMap<String, Value>,
     /// Bills scored for this topic, matched or not. `None` for tag files written
@@ -264,14 +271,43 @@ impl TagScores {
         let Some(tag) = request.tag.as_ref() else {
             return Ok(None);
         };
-        let path = request
-            .tags_dir
+        Self::load_topic(&request.tags_dir, jurisdiction, session_id, tag)
+    }
+
+    /// `<tags_dir>/country:us/state:<x>/sessions/<session>/tags/`, where `govbot tag` writes.
+    pub(crate) fn session_dir(tags_dir: &std::path::Path, jurisdiction: &Jurisdiction, session_id: &str) -> PathBuf {
+        tags_dir
             .join("country:us")
             .join(format!("state:{}", jurisdiction.path_segment()))
             .join("sessions")
             .join(session_id)
             .join("tags")
-            .join(format!("{tag}.tag.json"));
+    }
+
+    /// The topics with a tag file for this session, sorted.
+    pub(crate) fn topics(tags_dir: &std::path::Path, jurisdiction: &Jurisdiction, session_id: &str) -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(Self::session_dir(tags_dir, jurisdiction, session_id)) else {
+            return Vec::new();
+        };
+        let mut topics: Vec<String> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                name.strip_suffix(".tag.json").map(str::to_string)
+            })
+            .collect();
+        topics.sort();
+        topics
+    }
+
+    /// One topic's tag file for one session; see [`TagScores::load`] for what `Ok(None)` means.
+    pub(crate) fn load_topic(
+        tags_dir: &std::path::Path,
+        jurisdiction: &Jurisdiction,
+        session_id: &str,
+        tag: &str,
+    ) -> Result<Option<Self>> {
+        let path = Self::session_dir(tags_dir, jurisdiction, session_id).join(format!("{tag}.tag.json"));
 
         let raw = match std::fs::read_to_string(&path) {
             Ok(raw) => raw,
@@ -326,6 +362,22 @@ impl TagScores {
     }
 
     /// `None` when the file predates `scored_bills`.
+    /// Whether the topic applies to `bill`: `Some(true)` when its score clears the topic's
+    /// threshold, `Some(false)` when it was scored and does not, `None` when it was not
+    /// scored (or, for a tag file without `scored_bills`, nothing says it was).
+    pub(crate) fn applies_to(&self, bill: &BillRecord) -> Option<bool> {
+        if let Some(score) = self.score_for(bill) {
+            let final_score = score.get("final_score").and_then(Value::as_f64).unwrap_or(0.0);
+            return Some(final_score >= self.threshold);
+        }
+        (self.was_scored(bill) == Some(true)).then_some(false)
+    }
+
+    /// Whether the file records which bills were scored (`scored_bills`).
+    pub(crate) fn tracks_coverage(&self) -> bool {
+        self.scored.is_some()
+    }
+
     fn was_scored(&self, bill: &BillRecord) -> Option<bool> {
         let scored = self.scored.as_ref()?;
         Some(scored.contains(&bill.identifier) || scored.contains(&bill.bill_id))
@@ -1880,7 +1932,7 @@ fn describe_surname_link(resolved: &NameMatch, minimum: Confidence) -> Option<St
     }
 }
 
-fn truncate(text: &str, max_chars: usize) -> String {
+pub(crate) fn truncate(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_string();
     }

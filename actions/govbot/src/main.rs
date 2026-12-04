@@ -126,8 +126,10 @@ enum Command {
     /// codes: `ocd-jurisdiction/country:us/state:il/government`,
     /// `ocd-division/country:us/state:il/sldl:4`, or simply `il`.
     Query {
-        /// What to ask for: bills | votes | people | coverage
-        #[arg(value_parser = ["bills", "votes", "people", "coverage"])]
+        /// What to ask for: bills | votes | people | coverage | catalog
+        /// (catalog: every bill as a compact row, uncapped and cached; takes only
+        /// --jurisdiction, --session, --govbot-dir and --tags-dir)
+        #[arg(value_parser = ["bills", "votes", "people", "coverage", "catalog"])]
         kind: String,
 
         /// Jurisdictions, as OCD ids or locale codes (default: everything cloned)
@@ -175,9 +177,9 @@ enum Command {
         #[arg(long)]
         chamber: Option<String>,
 
-        /// Maximum rows to return (default: 20)
-        #[arg(long, default_value = "20")]
-        limit: usize,
+        /// Maximum rows to return (default: 20; not for catalog, which returns every bill)
+        #[arg(long)]
+        limit: Option<usize>,
 
         /// Directory containing repositories (default: $CWD/govbot_data/repos)
         #[arg(long = "govbot-dir")]
@@ -1691,6 +1693,32 @@ async fn run_query_command(cmd: Command) -> anyhow::Result<()> {
         None => std::env::current_dir()?,
     };
 
+    if kind == govbot::query::QueryKind::Catalog {
+        for (flag, given) in [
+            ("identifier", identifier.is_some()),
+            ("person", person.is_some()),
+            ("tag", tag.is_some()),
+            ("min-score", min_score.is_some()),
+            ("text", text.is_some()),
+            ("subject", subject.is_some()),
+            ("motion", motion.is_some()),
+            ("chamber", chamber.is_some()),
+            ("limit", limit.is_some()),
+        ] {
+            if given {
+                anyhow::bail!(
+                    "`--{flag}` does not apply to `query catalog`, which lists every bill. \
+                     Filter the rows yourself, or use `query bills`."
+                );
+            }
+        }
+        let response =
+            govbot::index::catalog::run(&repos_dir, &tags_dir, &resolved, session.as_deref())?;
+        // Compact: a large state's catalog is megabytes, and its reader is a program.
+        println!("{}", serde_json::to_string(&response)?);
+        return Ok(());
+    }
+
     let request = govbot::query::QueryRequest {
         kind,
         repos_dir,
@@ -1704,7 +1732,7 @@ async fn run_query_command(cmd: Command) -> anyhow::Result<()> {
         min_confidence,
         text,
         subject,
-        limit,
+        limit: limit.unwrap_or(20),
         motion,
         chamber,
     };
