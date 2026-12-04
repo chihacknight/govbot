@@ -816,6 +816,31 @@ fn register_link_scheme(app: &tauri::App) {
     let _ = app;
 }
 
+/// CI only (windows-deeplinks.yml): append every govbot:// link the app receives to the
+/// file in GOVBOT_CI_LINK_LOG, so the job can see a link reached the running app.
+fn ci_log_links(app: &tauri::App) {
+    #[cfg(desktop)]
+    {
+        use std::io::Write;
+        use tauri_plugin_deep_link::DeepLinkExt;
+        let Some(log) = std::env::var_os("GOVBOT_CI_LINK_LOG") else { return };
+        let log = PathBuf::from(log);
+        let write = move |what: &str, urls: Vec<tauri::Url>| {
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
+                for u in urls {
+                    let _ = writeln!(f, "{what} {u}");
+                }
+            }
+        };
+        if let Ok(Some(urls)) = app.deep_link().get_current() {
+            write("start", urls);
+        }
+        app.deep_link().on_open_url(move |e| write("open", e.urls()));
+    }
+    #[cfg(not(desktop))]
+    let _ = app;
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -855,6 +880,7 @@ pub fn run() {
         ])
         .setup(|app| {
             register_link_scheme(app);
+            ci_log_links(app);
             Ok(())
         })
         .run(tauri::generate_context!())

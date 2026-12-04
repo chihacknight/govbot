@@ -45,8 +45,13 @@ git2 = { version = "0.18", default-features = false, features = ["https", "vendo
 
 # Text similarity and embeddings (lightweight, no external models)
 # Using ONNX Runtime + tokenizers for semantic embeddings
-ort = { version = "2.0.0-rc.10", default-features = true, features = ["ndarray"] }
-tokenizers = "0.19"
+# Default features minus "copy-dylibs": the libraries are linked statically, and on Windows
+# that step panics copying them into a target/*/examples folder that doesn't exist yet.
+ort = { version = "2.0.0-rc.10", default-features = false, features = ["std", "ndarray", "tracing", "download-binaries"] }
+# Default features minus "esaxx_fast": that builds a C++ suffix array (only used to train
+# tokenizers) against the static C runtime, and on Windows it then fails to link with
+# ONNX Runtime, which uses the DLL one.
+tokenizers = { version = "0.19", default-features = false, features = ["progressbar", "onig"] }
 ndarray = "0.15"
 toml = "0.8"
 # HTTP client for downloading models

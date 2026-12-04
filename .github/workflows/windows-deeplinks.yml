@@ -1,0 +1,95 @@
+# CI-only test for govbot:// links on Windows (cli-desktop's deep links). Builds the NSIS
+# installer as windows.yml does, installs it silently, and checks that the installer
+# registers govbot://, that a link starts the app with that link, and that a second link
+# goes to the running app instead of starting another one. Publishes nothing.
+name: Windows deep links
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/windows-deeplinks.yml"
+      - "apps/desktop/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-deeplinks-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  deeplinks:
+    name: Govbot Desktop deep links
+    runs-on: windows-latest
+    steps:
+      - name: Checkout (without ':' file names)
+        run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            actions/govbot
+            apps/desktop/src-tauri
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build bundled programs (govbot CLI + govbot-mcp)
+        working-directory: apps/desktop
+        run: sh scripts/build-sidecars.sh x86_64-pc-windows-msvc
+      - name: Install app dependencies
+        working-directory: apps/desktop
+        run: npm ci
+      - name: Build the installer (unsigned, not uploaded)
+        working-directory: apps/desktop
+        run: npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+      - name: Install silently
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Write-Host "installing $($setup.FullName)"
+          Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
+      - name: The installer registered govbot://
+        shell: pwsh
+        run: |
+          $cmd = (Get-ItemProperty 'HKCU:\Software\Classes\govbot\shell\open\command').'(default)'
+          Write-Host "HKCU govbot command: $cmd"
+          if ($cmd -notmatch 'govbot-desktop\.exe" "%1"$') { throw "unexpected command: $cmd" }
+          $exe = ($cmd -split '"')[1]
+          if (-not (Test-Path $exe)) { throw "registered exe missing: $exe" }
+          reg query 'HKCU\Software\Classes\govbot' /s
+      - name: A link starts the app with that link
+        shell: pwsh
+        run: |
+          $env:GOVBOT_CI_LINK_LOG = "$env:RUNNER_TEMP\links.log"
+          Start-Process 'govbot://bill/il/104th/HB1369'
+          $deadline = (Get-Date).AddSeconds(60)
+          do { Start-Sleep 2; $log = Get-Content $env:GOVBOT_CI_LINK_LOG -ErrorAction SilentlyContinue }
+          until ($log -or (Get-Date) -gt $deadline)
+          Get-Process govbot-desktop -ErrorAction SilentlyContinue | Format-Table Id, Path
+          Write-Host "log:"; $log
+          if (-not ($log -match '^start govbot://bill/il/104th/HB1369$')) { throw "the app didn't get the link at start" }
+      - name: A second link goes to the running app, which stays the only one
+        shell: pwsh
+        run: |
+          $env:GOVBOT_CI_LINK_LOG = "$env:RUNNER_TEMP\links.log"
+          $before = @(Get-Process govbot-desktop).Count
+          Start-Process 'govbot://bill/wy/2025/HB0001'
+          $deadline = (Get-Date).AddSeconds(30)
+          do { Start-Sleep 2; $log = Get-Content $env:GOVBOT_CI_LINK_LOG }
+          until (($log -match '^open ') -or (Get-Date) -gt $deadline)
+          Start-Sleep 5
+          $after = @(Get-Process govbot-desktop -ErrorAction SilentlyContinue).Count
+          Write-Host "processes before: $before, after: $after"; Write-Host "log:"; $log
+          if (-not ($log -match '^open govbot://bill/wy/2025/HB0001$')) { throw "the running app didn't get the second link" }
+          if ($after -ne 1) { throw "expected one govbot-desktop, found $after" }
+      - name: Stop the app
+        if: always()
+        shell: pwsh
+        run: Get-Process govbot-desktop -ErrorAction SilentlyContinue | Stop-Process -Force
