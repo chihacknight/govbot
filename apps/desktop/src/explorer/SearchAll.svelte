@@ -70,6 +70,15 @@
     }
     return out;
   });
+  const summaryLine = $derived.by(() => {
+    if (!found) return "";
+    const n = Object.keys(found.byState).length;
+    const states = `${n} ${n === 1 ? "state" : "states"}`;
+    if (found.total === 0) return `No bill matches “${term.trim()}”.`;
+    if (found.total > found.rows.length)
+      return `Showing the newest ${found.rows.length} of ${thousands(found.total)} bills in ${states}. Add a word to narrow it.`;
+    return `${thousands(found.total)} ${found.total === 1 ? "bill" : "bills"} in ${states}.`;
+  });
   const open = (r: Row) => onopen({ state: r.state, session: r.session, bill: r.bill, id: r.id });
 </script>
 
@@ -86,17 +95,7 @@
   {:else if !places.length}
     <p class="note">Nothing downloaded in this folder yet.</p>
   {:else if found}
-    <p class="note" role="status">
-      {#if found.total === 0}
-        No bill matches “{term.trim()}”.
-      {:else if found.total > found.rows.length}
-        Showing the newest {found.rows.length} of {thousands(found.total)} bills in {Object.keys(found.byState).length}
-        {Object.keys(found.byState).length === 1 ? "state" : "states"}. Add a word to narrow it.
-      {:else}
-        {thousands(found.total)} {found.total === 1 ? "bill" : "bills"} in {Object.keys(found.byState).length}
-        {Object.keys(found.byState).length === 1 ? "state" : "states"}.
-      {/if}
-    </p>
+    <p class="note" role="status">{summaryLine}</p>
     {#each groups as g (g.code)}
       <section aria-labelledby={`sa-${g.code}`}>
         <h2 id={`sa-${g.code}`}>{names.get(g.code) ?? g.code.toUpperCase()} <span class="n">{thousands(found.byState[g.code] ?? 0)}</span></h2>
