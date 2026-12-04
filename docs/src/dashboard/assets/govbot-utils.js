@@ -6,7 +6,7 @@
   "use strict";
 
   // A bill's unique key (state + session + id). Govbot Explore Bills
-  // (govbot-explore-bills.vercel.app) opens `#bill=<key>` straight to that one bill, so every page that
+  // (frankies2727.github.io/govbot-explore-bills) opens `#bill=<key>` straight to that one bill, so every page that
   // links to a bill must build the key this exact way.
   function billKey(b) {
     return encodeURIComponent(b.state || "") + "~" +

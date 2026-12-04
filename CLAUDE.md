@@ -501,10 +501,10 @@ pipeline follows in using Google News' public RSS rather than scraping). Reuses 
 fails → that sponsor just isn't pictured).
 Offline-tested with injected fetch/wiki/commons functions: `python3 scripts/test_fetch_sponsor_photos.py`.
 
-**Explore Legislation is its own site (Dec 2026)**: [Govbot Explore Bills](https://govbot-explore-bills.vercel.app/), repo
+**Explore Legislation is its own site (Dec 2026)**: [Govbot Explore Bills](https://frankies2727.github.io/govbot-explore-bills/), repo
 `frankies2727/govbot-explore-bills` (the page and the builders for the summaries only it shows moved there with their
 history: `build_il_summaries.py` — the Illinois "Synopsis as introduced" — and `build_bill_summaries.py` — the MI/TN/ID/LA
-official summaries; its CLAUDE.md holds the page notes). It deploys on Vercel in about a minute and refreshes the
+official summaries; its CLAUDE.md holds the page notes). It deploys on GitHub Pages in about a minute and refreshes the
 summaries twice a day, after this repo's scheduled builds. Here, `dashboard/legislation.html` is a forwarder that keeps
 the hash (`#bill=`, `#state=`, `#q=`); the header, drawer, footer, homepage rows, Made With Govbot, Download page, search
 results, the archived elections page and each CSV row's link point at the new site. **Govbot still builds and publishes

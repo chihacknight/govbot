@@ -62,7 +62,7 @@
 <div class="gl-data-list" id="dl-st-list" role="group" aria-labelledby="dl-multi-t"><p class="gl-data-none">Loading the list of states…</p></div>
 <div class="gl-data-row gl-data-foot"><button type="button" class="gl-data-btn" id="dl-states-go" disabled>Download selected (CSV)</button><button type="button" class="gl-data-clear" id="dl-st-clear" hidden>Clear</button><span class="gl-data-meta" id="dl-st-meta" aria-live="polite">Pick one or more states.</span></div>
 </div>
-<p class="gl-data-tip">Tip: unzip the file first, then open the <b>.csv</b>. In Google Sheets use <b>File → Import</b>. Each state's bills list on <a href="https://govbot-explore-bills.vercel.app/" target="_blank" rel="noopener">Explore Legislation ↗</a> also has a button to download just the bills you've searched or filtered.</p>
+<p class="gl-data-tip">Tip: unzip the file first, then open the <b>.csv</b>. In Google Sheets use <b>File → Import</b>. Each state's bills list on <a href="https://frankies2727.github.io/govbot-explore-bills/" target="_blank" rel="noopener">Explore Legislation ↗</a> also has a button to download just the bills you've searched or filtered.</p>
 </div>
 <div class="gl-card">
 <h3 class="gl-h3">For developers</h3>

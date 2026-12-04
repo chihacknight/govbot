@@ -20,7 +20,7 @@
   var UP = root.getAttribute("data-up") || "";
   var BASE = UP + "dashboard/";
   var HEARINGS = "https://govbot-public-hearings.vercel.app/";  // Govbot Public Hearings, its own site
-  var EXPLORE = "https://govbot-explore-bills.vercel.app/";  // Govbot Explore Bills, its own site
+  var EXPLORE = "https://frankies2727.github.io/govbot-explore-bills/";  // Govbot Explore Bills, its own site
   var MS_DAY = 86400000;
   var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
