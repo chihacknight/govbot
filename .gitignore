@@ -142,3 +142,4 @@ tamara-notes/
 
 # Per-district legislator roster for `govbot roster` (build artifact, published by Pages).
 docs/src/roster/
+.build-state/

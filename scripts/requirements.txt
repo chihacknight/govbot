@@ -1,0 +1,3 @@
+# What the site scripts and their tests need (deploy-docs.yml installs this).
+pyyaml
+pytest

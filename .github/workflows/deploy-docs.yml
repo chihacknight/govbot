@@ -6,6 +6,9 @@ on:
   pull_request:
     paths:
       - "docs/**"
+      - "scripts/**"
+      - "actions/pipeline-manager/jurisdictions.yml"
+      - "catalog.json"
       - ".github/workflows/deploy-docs.yml"
   schedule:
     # Refresh twice daily: 08:00 UTC (after the 6am UTC bill scrapes) and 20:00
@@ -63,6 +66,15 @@ jobs:
       # a push to main falls back to a full refresh so we never publish stale/
       # sample data; a PR just builds with whatever is present (no deploy).
       # ---------------------------------------------------------------------
+      # Offline checks for the site's scripts, on pull requests only (a failing test must not hold up
+      # the scheduled data refresh). Seconds. catalog.json is generated from jurisdictions.yml.
+      - name: Test the site scripts and check catalog.json
+        if: github.event_name == 'pull_request'
+        run: |
+          pip install -q -r scripts/requirements.txt
+          python3 -m pytest -q -p no:cacheprovider scripts
+          python3 scripts/build_catalog.py --check
+
       - name: Determine build scope
         id: scope
         run: |
@@ -123,7 +135,6 @@ jobs:
       # committed copies of those are old samples.
       - name: Restore last full build's data
         id: builtdata
-        if: steps.scope.outputs.refresh != 'true'
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -136,6 +147,7 @@ jobs:
             docs/src/dashboard/elections.json
             docs/src/dashboard/elections.xml
             docs/src/dashboard/elections
+            .build-state
           key: govbot-built-data-${{ github.run_id }}
           restore-keys: |
             govbot-built-data-
@@ -169,9 +181,37 @@ jobs:
           # "latest" fails to render. Bump only together with a re-based index.hbs.
           mdbook-version: '0.4.43'
 
+      # Skip the 17-minute clone + tag + build of data.json when it would come out the same.
+      # The data repos are cloned from scratch on every full run (80 repos, tens of GB: too big
+      # for actions/cache, whose limit is 10 GB), so the cheap test is whether anything changed:
+      # no new commit in any data repo (git ls-remote, ~2 s), none of the scripts and configs
+      # that shape data.json edited, and still the same UTC day (Chicago's matters and the
+      # govbot CLI nightly come from places the test can't see). scripts/data_fingerprint.py.
+      # Then the last full build's data.json (restored above) is reused as is. Manual runs
+      # (workflow_dispatch) always rebuild. Elections and the other steps below still run on every
+      # full refresh: their inputs are live web pages.
+      - name: Check whether the bill data changed
+        id: fp
+        if: steps.gate.outputs.refresh == 'true'
+        run: |
+          set -uo pipefail
+          pip install -q -r scripts/requirements.txt
+          mkdir -p .build-state
+          SZ="$(wc -c < docs/src/dashboard/data.json 2>/dev/null || echo 0)"
+          if python3 scripts/data_fingerprint.py --write .build-state/pending-fingerprint \
+             && [ "${{ github.event_name }}" != "workflow_dispatch" ] \
+             && [ "$SZ" -ge 100000 ] \
+             && cmp -s .build-state/pending-fingerprint .build-state/data-fingerprint; then
+            echo "bill data unchanged (data.json=$SZ bytes, same repo heads, scripts and day) -> skipping clone, tag and build"
+            echo "bills=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "bill data changed, or unknowable -> full clone, tag and build"
+            echo "bills=true" >> "$GITHUB_OUTPUT"
+          fi
+
       # Install the govbot CLI so we can run the embedding tagger (`govbot tag`).
       - name: Install govbot CLI
-        if: steps.gate.outputs.refresh == 'true'
+        if: steps.fp.outputs.bills == 'true'
         env:
           # The installer checks the release through the GitHub API; anonymous calls
           # from the shared runner addresses get rate-limited (a scheduled run in
@@ -207,7 +247,7 @@ jobs:
       # The ~90MB all-MiniLM-L6-v2 ONNX model is downloaded once and reused
       # across runs. Stable key => downloaded on the first run, restored after.
       - name: Cache embedding model
-        if: steps.gate.outputs.refresh == 'true'
+        if: steps.fp.outputs.bills == 'true'
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/govbot-model
@@ -218,7 +258,7 @@ jobs:
       # busts the cache (forces a full re-tag); the run-id suffix + restore-keys
       # prefix means each run saves a fresh snapshot and restores the latest one.
       - name: Cache incremental tag state
-        if: steps.gate.outputs.refresh == 'true'
+        if: steps.fp.outputs.bills == 'true'
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/govbot-cache
@@ -239,14 +279,14 @@ jobs:
       # missing from the site. Delete preinstalled toolchains this workflow never uses
       # (.NET, Android, Haskell, CodeQL), which frees tens of GB.
       - name: Free runner disk space for the clones
-        if: steps.gate.outputs.refresh == 'true'
+        if: steps.fp.outputs.bills == 'true'
         run: |
           df -h / | tail -1
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h / | tail -1
 
       - name: Build dashboard data from legislation repos
-        if: steps.gate.outputs.refresh == 'true'
+        if: steps.fp.outputs.bills == 'true'
         env:
           GOVBOT_DATA: ${{ runner.temp }}/govbot-data
           MODEL_DIR: ${{ runner.temp }}/govbot-model
@@ -310,7 +350,7 @@ jobs:
       # "aux" for the catalog's Auxiliary tab (scripts/build_chicago_matters.py; ~45 s, ~53
       # requests). Fail-soft: an API outage leaves data.json without Chicago.
       - name: Add Chicago City Council legislation
-        if: steps.gate.outputs.refresh == 'true'
+        if: steps.fp.outputs.bills == 'true'
         run: |
           python3 scripts/build_chicago_matters.py \
             --data docs/src/dashboard/data.json \
@@ -325,7 +365,7 @@ jobs:
       # step. Fully fail-soft: a missing checkout or a failed image just leaves
       # those sponsors as monogram avatars; the deploy never breaks.
       - name: Vendor sponsor photos for on-screen bills
-        if: steps.gate.outputs.refresh == 'true'
+        if: steps.fp.outputs.bills == 'true'
         run: |
           set -uo pipefail
           # ImageMagick shrinks each photo to its 26px circle's needs (128px JPEG);
@@ -345,6 +385,16 @@ jobs:
           fi
           ls -lh docs/src/dashboard/legislator_images.json 2>/dev/null || true
           ls -1 docs/src/dashboard/assets/legislators/ 2>/dev/null | wc -l || true
+
+
+      # Remember what this data.json was built from, so the next run can skip the build if nothing
+      # moved. Not when the build fell back to the committed sample (too small to be real data).
+      - name: Record the bill data fingerprint
+        if: steps.fp.outputs.bills == 'true'
+        run: |
+          SZ="$(wc -c < docs/src/dashboard/data.json 2>/dev/null || echo 0)"
+          if [ "$SZ" -ge 100000 ]; then cp .build-state/pending-fingerprint .build-state/data-fingerprint
+          else echo "::warning::data.json is only $SZ bytes; not recording a fingerprint"; fi
 
       # Hearings & Public Comment is its own site (frankies2727/govbot-public-hearings, which
       # scrapes every 3 hours). Copy its latest hearings.json + RSS feeds here on every deploy,
@@ -630,6 +680,7 @@ jobs:
             docs/src/dashboard/elections.json
             docs/src/dashboard/elections.xml
             docs/src/dashboard/elections
+            .build-state
           key: govbot-built-data-${{ github.run_id }}
 
       # Split the all-bills data.json into the small files each page reads (bills/index.json,
