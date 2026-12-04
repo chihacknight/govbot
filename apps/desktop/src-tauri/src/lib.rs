@@ -396,7 +396,12 @@ struct Setup {
 /// First-run (and every-launch) setup: put the CLI and MCP server where Claude will
 /// run them, and make the workspace folder. Idempotent.
 #[tauri::command]
-fn setup() -> Result<Setup, String> {
+async fn setup() -> Result<Setup, String> {
+    // It runs programs with --version (up to 5 s each): never on the main thread.
+    blocking(setup_now).await
+}
+
+fn setup_now() -> Result<Setup, String> {
     let mut installed = Vec::new();
     // First, so the programs can start as soon as they land in ~/.govbot/bin.
     if cfg!(windows) {
@@ -555,7 +560,7 @@ async fn connect_claude_code() -> Result<String, String> {
 }
 
 fn connect_claude_code_inner() -> Result<String, String> {
-    setup()?;
+    setup_now()?;
     let claude = find_claude().ok_or("Claude Code isn't installed on this computer.")?;
     // Re-adding an existing name fails, so replace any earlier registration, keeping a
     // copy to put back if the add fails.
@@ -665,7 +670,7 @@ fn prune_backups(config: &Path, keep: usize) {
 
 #[tauri::command]
 async fn connect_claude_desktop() -> Result<String, String> {
-    let result = setup().and_then(|_| edit_desktop_config(true));
+    let result = blocking(|| setup_now().and_then(|_| edit_desktop_config(true))).await;
     if result.is_ok() {
         // Claude Desktop only loads servers when it starts: remember when we wrote this.
         let marker = connect::desktop_marker();
