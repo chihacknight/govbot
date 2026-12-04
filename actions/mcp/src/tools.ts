@@ -1222,7 +1222,8 @@ function pushCaveats(lines: string[], caveats: string[] | undefined): void {
  * HEAD), else `.git/HEAD` (set at clone). `FETCH_HEAD` is deliberately not used: a
  * fetch writes it even when the following merge fails, which would show a fresh
  * date on old data. A pull that changes nothing does not bump the date, which errs
- * toward "older".
+ * toward "older". A copied or restored workspace resets file mtimes, so the date can
+ * read newer than the data.
  *
  * This is a download date, not the date of the legislature's newest action:
  * `query coverage` does not expose that, and nothing cheap on disk does. A repo

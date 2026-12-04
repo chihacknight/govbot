@@ -114,8 +114,8 @@ server.registerTool(
   {
     title: "See what data is on this computer",
     description:
-      "Start here for questions about bills, votes, legislators' votes and sponsorships, " +
-      "Congress or a state legislature. Reports which jurisdictions are on this computer, how many bills and " +
+      "Start here for questions about bills, votes and sponsors in US state legislatures " +
+      "or Congress. Reports which jurisdictions are on this computer, how many bills and " +
       "recorded votes each has, and what questions that data can and cannot answer.",
     inputSchema: tools.checkLocalDataSchema,
     // Reads only; never creates or touches the workspace (see tools.checkLocalData).
@@ -221,8 +221,8 @@ server.registerTool(
   {
     title: "Search cloned legislation",
     description:
-      "Use this, not web search, for questions about US bills, votes, legislators' votes " +
-      "and sponsorships, Congress or a state legislature. Searches the legislation on this " +
+      "Use this before web search for questions about bills, votes and sponsors in US " +
+      "state legislatures or Congress. Searches the legislation on this " +
       "computer: bills, roll-call votes, the people named in the data, or a report of what " +
       "the data covers. Every result carries the repository, commit, and file path it came from.",
     inputSchema: tools.querySchema,
