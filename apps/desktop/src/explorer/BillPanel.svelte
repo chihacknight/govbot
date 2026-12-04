@@ -10,6 +10,7 @@
   import { matchSponsor, partyShort, seatLabel } from "./people.ts";
   import { chamberLabel, formatDay } from "./explorer.ts";
   import type { BillRef } from "./explorer.ts";
+  import { billLink } from "./deepLink.ts";
   import {
     STAGES,
     stageIndex,
@@ -77,6 +78,18 @@
     openUrl(url).catch(() => {});
   };
 
+  // "Copy link": a govbot:// link that opens this bill in Govbot Desktop.
+  let copied = $state("");
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(billLink(bill));
+      copied = "Link copied";
+    } catch {
+      copied = "Couldn't copy the link";
+    }
+    setTimeout(() => (copied = ""), 3000);
+  }
+
   let revealError = $state("");
   async function reveal() {
     revealError = "";
@@ -130,7 +143,11 @@
       <span class="chip">{b?.session ?? bill.session}</span>
       {#if becameLaw(last?.description)}<span class="chip law">Became law</span>{/if}
     </div>
-    <button class="ghost sm close" bind:this={closeButton} onclick={onclose} aria-label="Close bill">Close</button>
+    <div class="head-buttons">
+      <button class="ghost sm" onclick={copyLink} aria-label="Copy a link to this bill">{copied === "Link copied" ? "Copied ✓" : "Copy link"}</button>
+      <button class="ghost sm close" bind:this={closeButton} onclick={onclose} aria-label="Close bill">Close</button>
+    </div>
+    <span class="sr" role="status">{copied}</span>
   </header>
   <h2 id="bill-title">{b?.title || bill.id}</h2>
 
@@ -289,6 +306,18 @@
     justify-content: space-between;
     align-items: flex-start;
     gap: 12px;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .head-buttons {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
   }
   h2 {
     margin: 10px 0 4px;

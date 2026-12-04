@@ -23,7 +23,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 mod connect;
 mod csv_export;
@@ -798,9 +798,37 @@ async fn remove(app: AppHandle, code: String, part: String) -> Result<String, St
     blocking(move || run_with_progress(&app, &["delete"], &spec, &spec)).await
 }
 
+/// Makes govbot:// links open this copy of the app. The installers (.deb, .rpm, the Windows
+/// installer, the macOS bundle) already declare the scheme from tauri.conf.json; this covers
+/// the cases that have no installer: an AppImage, and a development build.
+fn register_link_scheme(app: &tauri::App) {
+    #[cfg(any(target_os = "linux", windows))]
+    {
+        use tauri_plugin_deep_link::DeepLinkExt;
+        let appimage = std::env::var_os("APPIMAGE").is_some();
+        if (appimage || cfg!(debug_assertions))
+            && let Err(e) = app.deep_link().register_all()
+        {
+            eprintln!("couldn't register the govbot:// link scheme: {e}");
+        }
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let _ = app;
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // First, so a second launch (Linux and Windows start one for every govbot:// link)
+        // hands its link to this window and exits.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -825,6 +853,10 @@ pub fn run() {
             people::people_roster,
             people::fetch_roster,
         ])
+        .setup(|app| {
+            register_link_scheme(app);
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("error while running Govbot Desktop");
 }

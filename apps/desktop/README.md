@@ -39,6 +39,13 @@ commands either way. Then:
   `claude_desktop_config.govbot-backup-*.json` next to it. Other servers and settings are kept;
   a config that isn't valid JSON is never overwritten. Its keys keep their order, a symlinked config is written
   through the link, and only the newest five backups are kept. Restart Claude Desktop afterwards.
+- **Links to a bill:** `govbot://bill/<state>/<session>/<bill>` (for example `govbot://bill/il/104th/HB1369`)
+  opens the bill panel; the panel's "Copy link" button makes one. The scheme is declared in
+  `tauri.conf.json` (`plugins.deep-link`), so the .deb, .rpm, macOS bundle and Windows installer register
+  it; an AppImage and development builds register it at start (`register_all`). On Linux and Windows the OS
+  starts a second copy for each link, and `tauri-plugin-single-instance` hands it to the running window.
+  A link is read strictly (`src/explorer/deepLink.ts`), and if the state isn't downloaded the app asks
+  before downloading it. Links don't work from `tauri dev` on macOS (needs an installed bundle).
 - **Data:** jurisdictions and their repos come from the repo's `catalog.json` (`history` repos are
   the archive; `session` and `live` repos are the current session). What's downloaded, and its
   size, comes from `govbot clone --list --json --govbot-dir ~/govbot-workspace/govbot_data`.
