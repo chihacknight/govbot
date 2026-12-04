@@ -30,7 +30,7 @@
 <div class="gl-sec-intro"><h2 class="gl-h2">Possibilities with Govbot</h2></div>
 <div class="gl-pgrid gl-poss">
 <div class="gl-pcard">
-<h3 class="gl-h3">Audit your government</h3>
+<h3 class="gl-h3">Audit your politicians</h3>
 <p class="gl-p">Ask Claude to audit your politicians. With Govbot Desktop connected, it can build a dashboard of your elected officials' voting records and compare them with your own values.</p>
 <div class="gl-prompt"><span class="gl-code-t">Audit my politicians. I care about public transit and housing.</span><button type="button" class="gl-copy" aria-label="Copy audit prompt">Copy</button></div>
 <div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="download/">Get Govbot Desktop</a></div>
