@@ -42,7 +42,7 @@
   let focused = $state<string | null>(null);
   let call = 0;
 
-  // The outlines are 140 KB: a chunk of their own, read the first time the map is shown.
+  // The outlines are 160 KB: a chunk of their own, read the first time the map is shown.
   import("./us-states.json").then((m) => (geo = m.default as Geo)).catch((e) => (geoError = String(e)));
 
   $effect(() => {

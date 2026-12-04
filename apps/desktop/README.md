@@ -94,8 +94,7 @@ and a finished download offers one too.
   named and the others still show. Outlines: `src/explorer/us-states.json`, rebuilt by `scripts/make-us-states.mjs` from
   us-atlas 3.0.1 `states-10m.json` (ISC; a redistribution of the US Census Bureau's 2017
   cartographic boundary files, public domain), projected with d3's Albers USA (Alaska and
-  Hawaii as the usual insets). The script lists how to run it (`npm install --no-save
-  us-atlas@3.0.1 topojson-client@3 d3-geo@3`); Puerto Rico and the territories are left out.
+  Hawaii as the usual insets). The exact pinned install and run command is in the script's header. Puerto Rico and the territories are left out.
   (The first version of this file came from the site's old Explore Legislation map, #160,
   which didn't record how it was made.)
 - **People** (the Map | Bills | People switch) lists who holds each seat, with party, district
