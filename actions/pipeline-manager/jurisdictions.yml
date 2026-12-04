@@ -416,7 +416,7 @@ states:
     sessions:
     - id: '2025'
       seed: true
-    - id: 2025E1
+    - id: '2025E1'
     old_repos:
       status: history
       scraper: govbot-history/nc-legislation-scraper

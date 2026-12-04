@@ -47,10 +47,19 @@ fn pair_key(state: &str, id: &str) -> String {
         .collect()
 }
 
-fn session_id(value: &serde_yaml::Value) -> String {
+/// A session id as text. Only a string or a whole number is accepted: YAML reads an unquoted
+/// `2025E1` as the float 20250, which gave the repo name `nc-20250.0` (a repo that does not
+/// exist). Quote ids like that in jurisdictions.yml (`id: '2025E1'`); this stops the
+/// generator rather than guess.
+fn session_id(state: &str, value: &serde_yaml::Value) -> String {
     match value {
         serde_yaml::Value::String(s) => s.clone(),
-        other => serde_yaml::to_string(other).unwrap_or_default().trim().to_string(),
+        serde_yaml::Value::Number(n) if n.is_i64() || n.is_u64() => n.to_string(),
+        other => panic!(
+            "jurisdictions.yml: session id {:?} of {state} is not a string or a whole number \
+             (YAML reads it as another type, e.g. 2025E1 as a float). Quote it: id: '...'",
+            other
+        ),
     }
 }
 
@@ -60,7 +69,7 @@ fn session_id(value: &serde_yaml::Value) -> String {
 fn data_repos(orgs: &Orgs, code: &str, state: &State) -> Vec<(String, String)> {
     let mut repos = vec![(state.old_repos.data.clone(), format!("{}-legislation", code))];
     for session in &state.sessions {
-        let key = pair_key(code, &session_id(&session.id));
+        let key = pair_key(code, &session_id(code, &session.id));
         repos.push((format!("{}/{}", orgs.data, key), key));
     }
     repos
