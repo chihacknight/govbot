@@ -28,16 +28,32 @@ export function indexAll(catalogs: { name: string; rows: Row[] }[]): Searchable 
 export type Found = { rows: Row[]; total: number; byState: Record<string, number> };
 
 /** Rows matching every word, newest last action first (ties keep catalog order), cut to
- *  `limit`, with how many matched in all and per state. Nothing typed matches nothing. */
-export function searchAll(ix: Searchable, query: string, limit = 60): Found {
+ *  `limit`, with how many matched in all and per state. Nothing typed matches nothing.
+ *  The cut keeps each state's newest `perState` matches before filling up with the newest
+ *  overall, so one busy state can't push every other state off the list. */
+export function searchAll(ix: Searchable, query: string, limit = 60, perState = 10): Found {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return { rows: [], total: 0, byState: {} };
   const hits: number[] = [];
   for (let i = 0; i < ix.rows.length; i++) {
-    if (words.every((w) => ix.hay[i].includes(w) || ix.hayN[i].includes(squash(w)) && squash(w) !== "")) hits.push(i);
+    if (words.every((w) => ix.hay[i].includes(w) || (squash(w) !== "" && ix.hayN[i].includes(squash(w))))) hits.push(i);
   }
   hits.sort((a, b) => (ix.rows[b].latest_action ?? "").localeCompare(ix.rows[a].latest_action ?? "") || a - b);
   const byState: Record<string, number> = {};
   for (const i of hits) byState[ix.rows[i].state] = (byState[ix.rows[i].state] ?? 0) + 1;
-  return { rows: hits.slice(0, limit).map((i) => ix.rows[i]), total: hits.length, byState };
+  if (hits.length <= limit) return { rows: hits.map((i) => ix.rows[i]), total: hits.length, byState };
+  const keep = new Set<number>();
+  const taken: Record<string, number> = {};
+  for (const i of hits) {
+    const st = ix.rows[i].state;
+    if (keep.size < limit && (taken[st] ?? 0) < perState) {
+      keep.add(i);
+      taken[st] = (taken[st] ?? 0) + 1;
+    }
+  }
+  for (const i of hits) {
+    if (keep.size >= limit) break;
+    keep.add(i);
+  }
+  return { rows: hits.filter((i) => keep.has(i)).map((i) => ix.rows[i]), total: hits.length, byState };
 }

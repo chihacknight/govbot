@@ -77,7 +77,7 @@
     const states = `${n} ${n === 1 ? "state" : "states"}`;
     if (found.total === 0) return `No bill matches “${term.trim()}”.`;
     if (found.total > found.rows.length)
-      return `Showing the newest ${found.rows.length} of ${thousands(found.total)} bills in ${states}. Add a word to narrow it.`;
+      return `Showing ${found.rows.length} of ${thousands(found.total)} bills in ${states}, the newest of each. Add a word to narrow it.`;
     return `${thousands(found.total)} ${found.total === 1 ? "bill" : "bills"} in ${states}.`;
   });
   const open = (r: Row) => onopen({ state: r.state, session: r.session, bill: r.bill, id: r.id });
