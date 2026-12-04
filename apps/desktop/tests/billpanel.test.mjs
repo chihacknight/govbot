@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   stageIndex, becameLaw, latestAction, newestFirst, sponsorGroups, docLinks, sourceLinks,
-  countList, countSummary, votersByOption, votesNewestFirst, citationLine, STAGES,
+  countList, countSummary, votersByOption, votesNewestFirst, citationLine, STAGES, stageLabels,
 } from "../src/explorer/billPanel.ts";
 
 const act = (description, date = "2026-01-01") => ({ description, date });
@@ -43,6 +43,27 @@ test("the status timeline reads classifications and chambers first (real IL HB38
   // Governor actions aren't "the other chamber".
   assert.equal(stageIndex([{ chamber: "lower", classification: ["passage"] }, { chamber: "executive", classification: [] }]), 2);
   assert.equal(stageIndex([{ chamber: "executive", classification: ["executive-signature"] }]), 4);
+});
+
+test("a Senate bill's timeline names the Senate first (real IL SB8, 104th)", () => {
+  const sb8 = [
+    { date: "2025-01-13", chamber: "upper", classification: ["reading-1"], description: "First Reading" },
+    { date: "2025-04-03", chamber: "upper", classification: [], description: "Do Pass as Amended Executive;  009-004-000" },
+    { date: "2025-04-10", chamber: "upper", classification: ["passage", "reading-3"], description: "Third Reading - Passed; 033-019-000" },
+    { date: "2025-04-10", chamber: "lower", classification: ["introduction"], description: "Arrived in House" },
+  ];
+  const label = (acts) => stageLabels("upper")[stageIndex(acts, undefined, "upper")];
+  assert.equal(label(sb8.slice(0, 2)), "Committee");
+  assert.equal(label(sb8.slice(0, 3)), "Passed Senate");
+  assert.equal(label(sb8), "House");
+  // Without classifications, the wording is read in the Senate-first order too.
+  const plain = sb8.map(({ description }) => ({ description }));
+  assert.equal(label(plain.slice(0, 3)), "Passed Senate");
+  assert.equal(label(plain), "House", "'Arrived in House' is the second chamber for a Senate bill");
+  assert.equal(stageIndex([{ description: "Passed the House" }], undefined, "upper"), 3, "a Senate bill passing the House is in its second chamber");
+  // A House bill keeps the House-first labels.
+  assert.deepEqual(stageLabels("lower"), STAGES);
+  assert.deepEqual(stageLabels(undefined), STAGES);
 });
 
 test("future-dated actions don't count yet, for the stage or the latest action", () => {

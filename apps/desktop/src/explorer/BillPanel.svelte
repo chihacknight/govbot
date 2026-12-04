@@ -9,7 +9,7 @@
   import { chamberLabel, formatDay, localToday } from "./explorer.ts";
   import type { BillRef } from "./explorer.ts";
   import {
-    STAGES,
+    stageLabels,
     stageIndex,
     becameLaw,
     latestAction,
@@ -66,7 +66,8 @@
       ? { date: bill.latest_action, description: bill.latest_action_desc }
       : latestAction(b?.actions, today),
   );
-  const stage = $derived(stageIndex(b?.actions, today));
+  const stage = $derived(stageIndex(b?.actions, today, b?.chamber));
+  const stages = $derived(stageLabels(b?.chamber));
   const sponsors = $derived(sponsorGroups(b?.sponsorships));
   const text = $derived([...docLinks(b?.versions), ...docLinks(b?.documents)]);
   const sources = $derived(sourceLinks(b?.sources, b?.citation?.source_url));
@@ -146,7 +147,7 @@
       <section aria-labelledby="h-status">
         <h3 id="h-status">Status</h3>
         <ol class="timeline" aria-label="How far the bill got">
-          {#each STAGES as label, i (label)}
+          {#each stages as label, i (label)}
             <li class:done={i < stage} class:current={i === stage} aria-current={i === stage ? "step" : undefined}>
               <span class="node" aria-hidden="true"></span>
               <span class="lbl">{label}</span>
