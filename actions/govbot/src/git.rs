@@ -323,6 +323,21 @@ fn clone_or_pull_target(
     let target_dir = repos_dir.join(&repo_name);
     let mut is_reclone = false;
 
+    // On Windows, a clone that isn't govbot's layout (made by git, or whose first write
+    // never finished) has no usable files: start over.
+    if cfg!(windows) {
+        if let Ok(repo) = Repository::open(&target_dir) {
+            if !crate::checkout::is_windows_layout(&repo) {
+                drop(repo);
+                if !quiet {
+                    eprintln!("{} isn't a complete govbot clone; cloning it again...", repo_name);
+                }
+                delete_folder(&repo_name, repos_dir)?;
+                is_reclone = true;
+            }
+        }
+    }
+
     // Check if repository already exists
     if target_dir.exists() && Repository::open(&target_dir).is_ok() {
         // Repository exists, pull instead
@@ -463,7 +478,7 @@ fn clone_or_pull_target(
                     .map_err(|e| {
                         Error::Config(format!("Failed to set HEAD to {}: {}", default_branch, e))
                     })?;
-                checkout_head(&repo, None).map_err(|e| {
+                checkout_head(&repo).map_err(|e| {
                     Error::Config(format!("Failed to checkout {}: {}", default_branch, e))
                 })?;
                 checked_out = true;
@@ -475,13 +490,13 @@ fn clone_or_pull_target(
             .map_err(|e| {
                 Error::Config(format!("Failed to set HEAD to {}: {}", default_branch, e))
             })?;
-        checkout_head(&repo, None)
+        checkout_head(&repo)
             .map_err(|e| Error::Config(format!("Failed to checkout {}: {}", default_branch, e)))?;
         checked_out = true;
     }
     // A normal clone has checked its files out already; the Windows layout writes them now.
     if windows_layout && !checked_out {
-        checkout_head(&repo, None).map_err(|e| Error::Config(format!("Failed to write {}: {}", repo_path, e)))?;
+        checkout_head(&repo).map_err(|e| Error::Config(format!("Failed to write {}: {}", repo_path, e)))?;
     }
 
     // Explicitly drop the repository to ensure all file handles are closed
@@ -667,7 +682,6 @@ fn pull_repo_internal(repo: &Repository, token: Option<&str>, quiet: bool) -> Re
             repo.branch(target_local_branch, &commit_obj, false)?;
         }
 
-        let before = head.target();
         repo.set_head(&format!("refs/heads/{}", target_local_branch))
             .map_err(|e| {
                 Error::Config(format!(
@@ -675,7 +689,7 @@ fn pull_repo_internal(repo: &Repository, token: Option<&str>, quiet: bool) -> Re
                     target_local_branch, e
                 ))
             })?;
-        checkout_head(repo, before)
+        checkout_head(repo)
             .map_err(|e| {
                 Error::Config(format!("Failed to checkout {}: {}", target_local_branch, e))
             })?;
@@ -686,20 +700,22 @@ fn pull_repo_internal(repo: &Repository, token: Option<&str>, quiet: bool) -> Re
         .map_err(|e| Error::Config(format!("Failed to analyze merge: {}", e)))?;
 
     if analysis.0.is_up_to_date() {
-        // Already up to date
+        // Already up to date. On Windows the files may not be: finish a write that stopped.
+        if cfg!(windows) {
+            checkout_head(repo).map_err(|e| Error::Config(format!("Failed to write the files: {}", e)))?;
+        }
         return Ok(false);
     } else if analysis.0.is_fast_forward() {
         // Fast-forward merge
         let mut reference = head
             .resolve()
             .map_err(|e| Error::Config(format!("Failed to resolve HEAD: {}", e)))?;
-        let before = reference.target();
         reference
             .set_target(fetch_commit.id(), "Fast-forward")
             .map_err(|e| Error::Config(format!("Failed to update reference: {}", e)))?;
         repo.set_head(reference.name().unwrap())
             .map_err(|e| Error::Config(format!("Failed to set HEAD: {}", e)))?;
-        checkout_head(repo, before)
+        checkout_head(repo)
             .map_err(|e| Error::Config(format!("Failed to checkout: {}", e)))?;
 
         // Updates were made
@@ -713,12 +729,11 @@ fn pull_repo_internal(repo: &Repository, token: Option<&str>, quiet: bool) -> Re
     }
 }
 
-/// Make the files on disk match HEAD. `from` is the commit they match now, if known.
-/// Normally git's own forced checkout; on Windows govbot writes them
-/// (checkout.rs), only the difference from `from` when there is one.
-fn checkout_head(repo: &Repository, from: Option<git2::Oid>) -> Result<()> {
+/// Make the files on disk match HEAD: git's own forced checkout, or on Windows govbot
+/// writes them (checkout.rs).
+fn checkout_head(repo: &Repository) -> Result<()> {
     if cfg!(windows) {
-        return crate::checkout::write_head(repo, from);
+        return crate::checkout::write_head(repo);
     }
     Ok(repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))?)
 }
@@ -754,6 +769,13 @@ fn pull_target(target: &RepoTarget, repos_dir: &Path, token: Option<&str>, quiet
             return Ok(());
         }
     };
+
+    if cfg!(windows) && !crate::checkout::is_windows_layout(&repo) {
+        return Err(Error::Config(format!(
+            "{} isn't a complete govbot clone; run `govbot clone` to clone it again",
+            repo_path
+        )));
+    }
 
     // Pull the latest changes (credentials will be used if token is provided)
     if !quiet {

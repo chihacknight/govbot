@@ -3,14 +3,23 @@
 //! The data repos are full of `:` in file names (`country:us/state:wy/...`), which Windows
 //! can't hold, so git can't check them out there. Instead the clone is bare, in
 //! `<folder>/.git`, and govbot writes HEAD's files into `<folder>` itself, every name through
-//! `layout::on_disk`. A pull writes only what changed. Symlinks (the old layout's
-//! `sessions/<s>/logs`, which readers skip anyway) and submodules are left out. Files are
-//! written byte for byte: no line-ending conversion.
+//! `layout::on_disk`. Symlinks (the old layout's `sessions/<s>/logs`, which readers skip
+//! anyway) and submodules are left out. Files are written byte for byte: no line-ending
+//! conversion.
+//!
+//! git's own checkout refuses names that reach outside the folder or into `.git`; so does
+//! this, part by part (`check_part`), plus names Windows can't hold. `.git/govbot-written`
+//! records the commit the files match, so a pull writes only the difference and a write
+//! that stopped partway is redone.
 
 use crate::error::{Error, Result};
 use crate::layout::on_disk;
 use git2::{FileMode, Oid, Repository, Tree, TreeWalkMode, TreeWalkResult};
-use std::path::{Path, PathBuf};
+use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
+
+/// In `.git`: the commit the files on disk match, written after they all are.
+const MARKER: &str = "govbot-written";
 
 /// The folder the files go in: the one holding `.git`.
 fn workdir(repo: &Repository) -> Result<PathBuf> {
@@ -20,34 +29,90 @@ fn workdir(repo: &Repository) -> Result<PathBuf> {
         .ok_or_else(|| Error::Path(format!("no folder around {}", repo.path().display())))
 }
 
-/// Where a path inside the repo goes on disk.
-fn disk_path(workdir: &Path, repo_path: &Path) -> PathBuf {
-    let mut out = workdir.to_path_buf();
-    for part in repo_path.iter() {
-        out.push(on_disk(&part.to_string_lossy()));
-    }
-    out
+/// The commit whose files govbot last wrote in full, if any.
+pub fn written(repo: &Repository) -> Option<Oid> {
+    let text = std::fs::read_to_string(repo.path().join(MARKER)).ok()?;
+    Oid::from_str(text.trim()).ok()
 }
 
-fn write_blob(repo: &Repository, workdir: &Path, repo_path: &Path, id: Oid) -> Result<()> {
-    let path = disk_path(workdir, repo_path);
+/// Whether this clone is govbot's Windows layout: bare, with files govbot wrote.
+pub fn is_windows_layout(repo: &Repository) -> bool {
+    repo.is_bare() && written(repo).is_some()
+}
+
+/// Why one part of a path in the repo can't be a file or folder name here, if it can't.
+fn check_part(part: &str) -> std::result::Result<(), &'static str> {
+    if part.is_empty() || part == "." || part == ".." {
+        return Err("has an empty, . or .. part");
+    }
+    if part.contains(['/', '\\']) {
+        return Err("has a \\ in a name");
+    }
+    let lower = part.to_ascii_lowercase();
+    if lower.trim_end_matches(['.', ' ']) == ".git" || lower.starts_with("git~") {
+        return Err("names git's own folder");
+    }
+    if part.ends_with(['.', ' ']) {
+        return Err("has a name ending in a dot or space, which Windows drops");
+    }
+    let name = on_disk(part);
+    if name.chars().any(|c| c.is_control() || "<>\"|?*".contains(c)) {
+        return Err("has a character Windows doesn't allow in file names");
+    }
+    let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ').to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit()
+            && stem.as_bytes()[3] != b'0');
+    if device {
+        return Err("has a name Windows keeps for devices (CON, NUL, COM1, ...)");
+    }
+    let mut parts = Path::new(&name).components();
+    match (parts.next(), parts.next()) {
+        (Some(Component::Normal(_)), None) => Ok(()),
+        _ => Err("has a name that isn't a plain file name"),
+    }
+}
+
+/// Where a path in the repo (`/`-separated, as git stores it) goes on disk, or why it can't.
+fn disk_path(workdir: &Path, repo_path: &str) -> Result<PathBuf> {
+    let mut out = workdir.to_path_buf();
+    for part in repo_path.split('/') {
+        check_part(part).map_err(|why| Error::Path(format!("can't write {repo_path:?}: it {why}")))?;
+        out.push(on_disk(part));
+    }
+    inside(workdir, &out)?;
+    Ok(out)
+}
+
+fn inside(workdir: &Path, path: &Path) -> Result<()> {
+    if path.starts_with(workdir) && path != workdir {
+        Ok(())
+    } else {
+        Err(Error::Path(format!("{} is outside {}", path.display(), workdir.display())))
+    }
+}
+
+fn write_blob(repo: &Repository, workdir: &Path, path: &Path, id: Oid) -> Result<()> {
+    inside(workdir, path)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(&path, repo.find_blob(id)?.content())
+    std::fs::write(path, repo.find_blob(id)?.content())
         .map_err(|e| Error::Path(format!("could not write {}: {e}", path.display())))
 }
 
-/// Remove a file, then any folders it leaves empty (up to the repo folder).
-fn remove(workdir: &Path, repo_path: &Path) -> Result<()> {
-    let path = disk_path(workdir, repo_path);
-    match std::fs::remove_file(&path) {
+/// Remove a file, then any folders it leaves empty, up to (not including) the repo folder.
+fn remove(workdir: &Path, path: &Path) -> Result<()> {
+    inside(workdir, path)?;
+    match std::fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
         _ => {}
     }
     let mut dir = path.parent();
     while let Some(d) = dir {
-        if d == workdir || std::fs::remove_dir(d).is_err() {
+        if d == workdir || !d.starts_with(workdir) || std::fs::remove_dir(d).is_err() {
             break;
         }
         dir = d.parent();
@@ -60,47 +125,113 @@ fn is_file(mode: FileMode) -> bool {
     matches!(mode, FileMode::Blob | FileMode::BlobExecutable)
 }
 
-/// Write every file of `tree`.
-fn write_all(repo: &Repository, workdir: &Path, tree: &Tree) -> Result<()> {
+/// Every file of `tree`, by its path in the repo, with where it goes on disk. Fails on a
+/// name that can't be written, or on two files that would be one on disk (Windows names
+/// ignore case, and `:` is `_`).
+fn plan(workdir: &Path, tree: &Tree) -> Result<HashMap<String, (PathBuf, Oid)>> {
+    let mut files = HashMap::new();
+    let mut seen: HashMap<String, String> = HashMap::new();
     let mut failed = None;
     tree.walk(TreeWalkMode::PreOrder, |dir, entry| {
-        let mode = entry.filemode();
-        if mode == i32::from(FileMode::Blob) || mode == i32::from(FileMode::BlobExecutable) {
-            let path = Path::new(dir).join(entry.name().unwrap_or_default());
-            if let Err(e) = write_blob(repo, workdir, &path, entry.id()) {
+        let file = entry.filemode() == i32::from(FileMode::Blob)
+            || entry.filemode() == i32::from(FileMode::BlobExecutable);
+        if !file {
+            return TreeWalkResult::Ok;
+        }
+        let repo_path = format!("{dir}{}", String::from_utf8_lossy(entry.name_bytes()));
+        let disk = match disk_path(workdir, &repo_path) {
+            Ok(disk) => disk,
+            Err(e) => {
                 failed = Some(e);
                 return TreeWalkResult::Abort;
             }
+        };
+        let key = disk.to_string_lossy().to_lowercase();
+        if let Some(other) = seen.insert(key, repo_path.clone()) {
+            failed = Some(Error::Path(format!(
+                "can't write both {other:?} and {repo_path:?}: they are the same file on Windows"
+            )));
+            return TreeWalkResult::Abort;
         }
+        files.insert(repo_path, (disk, entry.id()));
         TreeWalkResult::Ok
     })?;
-    failed.map_or(Ok(()), Err)
+    failed.map_or(Ok(files), Err)
 }
 
-/// Make the files on disk match HEAD. `from` is the commit they match now: only the
-/// difference is written. `None` writes everything (a fresh clone).
-pub fn write_head(repo: &Repository, from: Option<Oid>) -> Result<()> {
+/// Remove everything in the repo folder but `.git`, before writing a tree in full.
+fn clear(workdir: &Path) -> Result<()> {
+    for entry in std::fs::read_dir(workdir)? {
+        let entry = entry?;
+        if entry.file_name() == ".git" {
+            continue;
+        }
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(&path)?;
+        } else {
+            std::fs::remove_file(&path)?;
+        }
+    }
+    Ok(())
+}
+
+/// Make the files on disk match HEAD. If they matched an earlier commit (the marker), only
+/// the difference is written: every removal first, then every write, so a file renamed to
+/// one Windows sees as the same (`hb1` to `HB1`) survives. Otherwise the folder is cleared
+/// and every file written. The marker moves to HEAD once all of it is done.
+pub fn write_head(repo: &Repository) -> Result<()> {
     let workdir = workdir(repo)?;
-    let new = repo.head()?.peel_to_tree()?;
-    let Some(from) = from else {
-        return write_all(repo, &workdir, &new);
-    };
-    let old = repo.find_commit(from)?.tree()?;
-    let diff = repo.diff_tree_to_tree(Some(&old), Some(&new), None)?;
-    for delta in diff.deltas() {
-        let (before, after) = (delta.old_file(), delta.new_file());
-        let rewritten = before.path() == after.path() && is_file(after.mode());
-        if let (Some(path), false) = (before.path(), rewritten) {
-            if is_file(before.mode()) {
-                remove(&workdir, path)?;
+    let head = repo.head()?.peel_to_commit()?;
+    let from = written(repo);
+    if from == Some(head.id()) {
+        return Ok(());
+    }
+    let new = head.tree()?;
+    let files = plan(&workdir, &new)?;
+    let old = from.and_then(|id| repo.find_commit(id).ok()).and_then(|c| c.tree().ok());
+
+    match old {
+        Some(old) => {
+            let diff = repo.diff_tree_to_tree(Some(&old), Some(&new), None)?;
+            let mut removals = Vec::new();
+            let mut writes = HashSet::new();
+            for delta in diff.deltas() {
+                let (before, after) = (delta.old_file(), delta.new_file());
+                let path = |f: &git2::DiffFile| f.path_bytes().map(|b| String::from_utf8_lossy(b).into_owned());
+                let (before_path, after_path) = (path(&before), path(&after));
+                if let Some(p) = &after_path {
+                    if is_file(after.mode()) {
+                        writes.insert(p.clone());
+                    }
+                }
+                let rewritten = before_path == after_path && is_file(after.mode());
+                if let (Some(p), false) = (before_path, rewritten) {
+                    // A name that can't be written never was, so there is nothing to remove.
+                    if is_file(before.mode()) {
+                        if let Ok(disk) = disk_path(&workdir, &p) {
+                            removals.push(disk);
+                        }
+                    }
+                }
+            }
+            for disk in &removals {
+                remove(&workdir, disk)?;
+            }
+            for p in &writes {
+                let (disk, id) = &files[p];
+                write_blob(repo, &workdir, disk, *id)?;
             }
         }
-        if let Some(path) = after.path() {
-            if is_file(after.mode()) {
-                write_blob(repo, &workdir, path, after.id())?;
+        None => {
+            let _ = std::fs::remove_file(repo.path().join(MARKER));
+            clear(&workdir)?;
+            for (disk, id) in files.values() {
+                write_blob(repo, &workdir, disk, *id)?;
             }
         }
     }
+    std::fs::write(repo.path().join(MARKER), head.id().to_string())?;
     Ok(())
 }
 
@@ -167,7 +298,7 @@ mod tests {
             ],
             &[("country:us/state:wy/sessions/2025/logs/HB1-a.json", "../bills/HB1/logs/a.json")],
         );
-        write_head(&repo, None).unwrap();
+        write_head(&repo).unwrap();
         assert_eq!(read(&tmp, "README.md").as_deref(), Some("hi\r\n"), "bytes as they are");
         assert_eq!(read(&tmp, "country:us/state:wy/sessions/2025/bills/HB1/metadata.json").as_deref(), Some("{}"));
         assert!(!tmp
@@ -181,7 +312,7 @@ mod tests {
     #[test]
     fn a_pull_writes_only_the_difference() {
         let (tmp, repo) = bare();
-        let first = commit(
+        commit(
             &repo,
             &[
                 ("country:us/state:wy/a.json", "1"),
@@ -190,7 +321,7 @@ mod tests {
             ],
             &[],
         );
-        write_head(&repo, None).unwrap();
+        write_head(&repo).unwrap();
         // A file govbot didn't write and git doesn't know: a pull leaves it alone.
         let own = tmp.path().join("repo").join(crate::layout::state_dir("wy")).join("mine.txt");
         std::fs::write(&own, "x").unwrap();
@@ -204,7 +335,7 @@ mod tests {
             ],
             &[],
         );
-        write_head(&repo, Some(first)).unwrap();
+        write_head(&repo).unwrap();
         assert_eq!(read(&tmp, "country:us/state:wy/a.json").as_deref(), Some("1 changed"));
         assert_eq!(read(&tmp, "country:us/state:wy/same.json").as_deref(), Some("3"));
         assert_eq!(read(&tmp, "country:us/state:wy/new/c.json").as_deref(), Some("4"));
@@ -212,5 +343,132 @@ mod tests {
         let gone = tmp.path().join("repo").join(crate::layout::state_dir("wy")).join("gone");
         assert!(!gone.exists(), "an emptied folder goes too");
         assert!(own.exists());
+    }
+
+    fn blob(repo: &Repository, data: &str) -> Oid {
+        repo.blob(data.as_bytes()).unwrap()
+    }
+
+    /// A tree written as raw bytes, so it can hold names git's own tools refuse but a pushed
+    /// repo can still contain. Entries must be in git's order.
+    fn raw_tree(repo: &Repository, entries: &[(&str, &[u8], Oid)]) -> Oid {
+        let mut bytes = Vec::new();
+        for (mode, name, id) in entries {
+            bytes.extend_from_slice(mode.as_bytes());
+            bytes.push(b' ');
+            bytes.extend_from_slice(name);
+            bytes.push(0);
+            bytes.extend_from_slice(id.as_bytes());
+        }
+        repo.odb().unwrap().write(git2::ObjectType::Tree, &bytes).unwrap()
+    }
+
+    fn commit_tree(repo: &Repository, tree: Oid) -> Oid {
+        let tree = repo.find_tree(tree).unwrap();
+        let sig = git2::Signature::now("t", "t@example.org").unwrap();
+        let parent = repo.head().ok().and_then(|h| h.peel_to_commit().ok());
+        let parents: Vec<&git2::Commit> = parent.iter().collect();
+        repo.commit(Some("HEAD"), &sig, &sig, "c", &tree, &parents).unwrap()
+    }
+
+    fn refused(repo: &Repository) -> String {
+        let err = write_head(repo).expect_err("the tree should be refused").to_string();
+        assert!(written(repo).is_none(), "nothing is marked written");
+        err
+    }
+
+    #[test]
+    fn refuses_names_that_leave_the_folder() {
+        for name in [&b"..\\x"[..], b"\\x", b".."] {
+            let (tmp, repo) = bare();
+            let file = blob(&repo, "evil");
+            commit_tree(&repo, raw_tree(&repo, &[("100644", name, file)]));
+            let err = refused(&repo);
+            assert!(err.contains("can't write"), "{err}");
+            assert!(!tmp.path().join("x").exists(), "{name:?} wrote outside the repo folder");
+        }
+    }
+
+    #[test]
+    fn refuses_names_that_reach_into_git() {
+        for dir in [&b".GIT"[..], b"git~1", b".git.", b".Git "] {
+            let (_tmp, repo) = bare();
+            let config = std::fs::read(repo.path().join("config")).unwrap();
+            let inner = raw_tree(&repo, &[("100644", b"config", blob(&repo, "evil"))]);
+            commit_tree(&repo, raw_tree(&repo, &[("40000", dir, inner)]));
+            let err = refused(&repo);
+            assert!(err.contains("git's own folder") || err.contains("dot or space"), "{err}");
+            assert_eq!(std::fs::read(repo.path().join("config")).unwrap(), config, "{dir:?}");
+        }
+    }
+
+    #[test]
+    fn a_pull_never_removes_outside_the_folder() {
+        let (tmp, repo) = bare();
+        let victim = tmp.path().join("victim");
+        std::fs::write(&victim, "keep").unwrap();
+        // As if this tree had been written once: the next write removes what it had.
+        let bad = commit_tree(&repo, raw_tree(&repo, &[("100644", b"..\\victim", blob(&repo, "x"))]));
+        std::fs::write(repo.path().join(MARKER), bad.to_string()).unwrap();
+        commit(&repo, &[("a.json", "1")], &[]);
+        write_head(&repo).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+        assert_eq!(read(&tmp, "a.json").as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn refuses_names_windows_cant_hold_and_says_which_bill() {
+        for name in [&b"CON.json"[..], b"nul", b"COM1", b"lpt9.txt", b"a?b.json", b"a<b", b"x.", b"x "] {
+            let (_tmp, repo) = bare();
+            let bill = raw_tree(&repo, &[("100644", name, blob(&repo, "{}"))]);
+            commit_tree(&repo, raw_tree(&repo, &[("40000", b"HB1", bill)]));
+            let err = refused(&repo);
+            let shown = format!("HB1/{}", String::from_utf8_lossy(name));
+            assert!(err.contains(&shown), "{err} should name {shown}");
+        }
+        // Names that only look close are fine.
+        let (tmp, repo) = bare();
+        commit(&repo, &[("CONSOLE.json", "1"), ("com10.txt", "2"), ("nullable", "3")], &[]);
+        write_head(&repo).unwrap();
+        assert_eq!(read(&tmp, "com10.txt").as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn refuses_two_files_that_are_one_on_windows() {
+        let (_tmp, repo) = bare();
+        let a = raw_tree(&repo, &[("100644", b"a.json", blob(&repo, "1"))]);
+        commit_tree(&repo, raw_tree(&repo, &[("40000", b"HB1", a), ("40000", b"hb1", a)]));
+        let err = refused(&repo);
+        assert!(err.contains("same file"), "{err}");
+    }
+
+    #[test]
+    fn a_rename_windows_sees_as_the_same_name_keeps_the_file() {
+        let (tmp, repo) = bare();
+        commit(&repo, &[("bills/hb1/a.json", "1")], &[]);
+        write_head(&repo).unwrap();
+        commit(&repo, &[("bills/HB1/a.json", "1")], &[]);
+        write_head(&repo).unwrap();
+        assert_eq!(read(&tmp, "bills/HB1/a.json").as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn the_marker_follows_head_and_a_missing_one_rewrites_everything() {
+        let (tmp, repo) = bare();
+        let first = commit(&repo, &[("a.json", "1"), ("b.json", "2")], &[]);
+        write_head(&repo).unwrap();
+        assert_eq!(written(&repo), Some(first));
+        assert!(is_windows_layout(&repo));
+
+        // A write that stopped partway: no marker, a file missing, a stray one.
+        std::fs::remove_file(repo.path().join(MARKER)).unwrap();
+        std::fs::remove_file(tmp.path().join("repo/b.json")).unwrap();
+        std::fs::write(tmp.path().join("repo/stray.json"), "x").unwrap();
+        assert!(!is_windows_layout(&repo));
+        write_head(&repo).unwrap();
+        assert_eq!(read(&tmp, "b.json").as_deref(), Some("2"));
+        assert_eq!(read(&tmp, "stray.json"), None);
+        assert_eq!(written(&repo), Some(first));
+        assert!(repo.path().join("config").exists(), ".git is kept");
     }
 }

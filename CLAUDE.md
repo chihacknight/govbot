@@ -1466,7 +1466,7 @@ just govbot logs     # Run CLI in dev mode (uses mocks/govbot_data)
 just mocks wy il     # Update mock data for testing
 ```
 
-**Layout folder names** (`country:us/state:<x>`) are built and parsed only through `actions/govbot/src/layout.rs`; Open Civic Data ids keep their `:`. On Windows, which can't hold `:` in a file name, the disk spells them `country_us/state_wy` and govbot writes a clone's files itself (`src/checkout.rs`, bare repo in `<folder>/.git`); anything that leaves the machine (citations, `sources.log`, RSS guids) goes through `layout::repo_path` and keeps the `:` names.
+**Layout folder names** (`country:us/state:<x>`) are built and parsed only through `actions/govbot/src/layout.rs`; Open Civic Data ids keep their `:`. On Windows, which can't hold `:` in a file name, the disk spells them `country_us/state_wy` and govbot writes a clone's files itself (`src/checkout.rs`, bare repo in `<folder>/.git`, `.git/govbot-written` names the commit the files match). Every tree name is checked before it touches the disk (no `..`, `\`, `.git`/`git~1`, device names or characters Windows refuses), since git's own checkout checks are bypassed; anything that leaves the machine (citations, `sources.log`, RSS guids) goes through `layout::repo_path` and keeps the `:` names.
 
 `govbot index bills|people|all [--commit-manifest]` (`src/index/`) prints which bills were added/changed/removed since each index was built, from a per-repo `<govbot_data>/index/<repo>/<kind>/manifest.json` of sha256 input hashes; the index builders themselves land in follow-up PRs.
 
