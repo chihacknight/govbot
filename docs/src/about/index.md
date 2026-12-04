@@ -10,7 +10,7 @@
 
 <section id="how" class="gl-sec">
 <div class="gl-wrap">
-<div class="gl-sec-intro"><h2 class="gl-h2">How it works</h2><p class="gl-sub">Legislative data is hard to parse, track and organize. Govbot does that work in the open, every day, so anyone can use the result.</p></div>
+<div class="gl-sec-intro"><h2 class="gl-h2">How it works</h2></div>
 <div class="gw-pipeline" role="img" aria-label="Government sources, then Govbot pipelines, then validate and normalize, then AI topic tagging, then open data, then your dashboards">
 <div class="gw-stage"><svg class="gw-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-5 9 5"/><path d="M4 9v10h16V9"/><path d="M8 19v-6M12 19v-6M16 19v-6"/></svg><h3 class="gl-h3">Government sources</h3><p>50+ legislatures, agencies and election boards — the official record.</p></div>
 <div class="gw-arrow" aria-hidden="true">→</div>
@@ -50,7 +50,7 @@
 <section id="history" class="gl-sec">
 <div class="gl-wrap gl-narrow">
 <h2 class="gl-h2">History</h2>
-<p class="gl-sub">Govbot began in 2022 with a simple goal: a place for simplified, summarized updates on legislative action that you could follow or filter by topic. Each year has its own page.</p>
+<p class="gl-sub">Govbot started at ChiHackNight in 2022. Each year has its own page.</p>
 <ol class="gl-timeline">
 <li><a href="../2022-Socratic-Center/index.html">2022 · Socratic Center</a><span>Find who represents you. Joined ChiHackNight as a breakout group.</span></li>
 <li><a href="../2023-Civi-Social/index.html">2023 · Civi Social</a><span>Chicago residents talk directly with their elected officials.</span></li>

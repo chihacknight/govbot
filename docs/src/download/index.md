@@ -3,7 +3,7 @@
 <section class="gl-pagehead">
 <div class="gl-wrap">
 <h1 class="gl-h1">Download <span class="gl-accent">Govbot</span></h1>
-<p class="gl-lede">Use the app, download the data as a spreadsheet, run the command line, or build your own project on the data. Everything here is free and open source.</p>
+
 <div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="#desktop">Govbot Desktop</a><a class="gl-btn gl-btn-ghost" href="#data">Download the data</a><a class="gl-btn gl-btn-ghost" href="#cli">Command line</a><a class="gl-btn gl-btn-ghost" href="#ai">Ask an AI</a><a class="gl-btn gl-btn-ghost" href="#build">Build your own</a></div>
 </div>
 </section>
@@ -60,7 +60,7 @@
 
 <section id="data" class="gl-sec gl-band gl-data">
 <div class="gl-wrap">
-<div class="gl-sec-intro"><h2 class="gl-h2">Download the data</h2><p class="gl-sub">No install. Every bill Govbot tracks, free to download, reuse and analyze. <span id="dl-asof"></span></p></div>
+<div class="gl-sec-intro"><h2 class="gl-h2">Download the data</h2><p class="gl-sub">Don't want to install anything? Download every bill as a spreadsheet or JSON.</p></div>
 <div class="gl-data-cols">
 <div class="gl-card">
 <h3 class="gl-h3">For spreadsheets</h3>
@@ -105,7 +105,7 @@
 
 <section id="cli" class="gl-sec">
 <div class="gl-wrap">
-<div class="gl-sec-intro"><h2 class="gl-h2">Command line</h2><p class="gl-sub">Each jurisdiction is a git repo. Clone it, stream it as JSON Lines, tag it with private local models, or load it into DuckDB and query every state at once.</p></div>
+<div class="gl-sec-intro"><h2 class="gl-h2">Command line</h2><p class="gl-sub">Each state's data is a git repo you can clone.</p></div>
 <div class="gl-build">
 <div class="gl-cli-main">
 <h3 class="gl-h3">Install</h3>
@@ -143,7 +143,7 @@
 
 <section id="build" class="gl-sec gl-band">
 <div class="gl-wrap">
-<div class="gl-sec-intro"><h2 class="gl-h2">Build your own</h2><p class="gl-sub">Each jurisdiction is a git repo. Tag bills with private, local models and query everything with SQL.</p></div>
+<div class="gl-sec-intro"><h2 class="gl-h2">Build your own</h2></div>
 <div class="gl-build">
 <ol class="gl-steps">
 <li class="gl-step"><span class="gl-step-n">1</span><div class="gl-step-b"><span class="gl-step-t">Install</span><p class="gl-p">Use the one-line installer under <a href="#cli">Command line</a>.</p></div></li>

@@ -3,14 +3,14 @@
 <section class="gl-pagehead">
 <div class="gl-wrap">
 <h1 class="gl-h1">Made with <span class="gl-accent">Govbot</span></h1>
-<p class="gl-lede">Each project runs on the same open data. Browse the featured ones, or see the full list below.</p>
+<p class="gl-lede">Sites, apps and bots people have built with Govbot.</p>
 </div>
 </section>
 
 <section id="projects" class="gl-sec">
 <div class="gl-wrap">
 <div class="gl-sec-head">
-<div><h2 class="gl-h2">Featured projects</h2><p class="gl-sub">Each one runs on the same open data. Yours could be next.</p></div>
+<div><h2 class="gl-h2">Featured projects</h2></div>
 <div class="gl-car-nav"><span class="gl-count" id="gl-count" aria-live="polite">1 / 5</span><button type="button" class="gl-navbtn" data-car="prev" aria-label="Previous project" disabled><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button><button type="button" class="gl-navbtn" data-car="next" aria-label="Next project"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button></div>
 </div>
 <div class="gl-chips" role="group" aria-label="Choose a project"><button type="button" class="gl-chip" data-slide="0" aria-pressed="true">Legislation Bills Visualization</button><button type="button" class="gl-chip" data-slide="1" aria-pressed="false">Hearings</button><button type="button" class="gl-chip" data-slide="2" aria-pressed="false">Elections</button><button type="button" class="gl-chip" data-slide="3" aria-pressed="false">Social media trackers</button><button type="button" class="gl-chip" data-slide="4" aria-pressed="false">Your project</button></div>
@@ -108,7 +108,7 @@
 
 <section id="all" class="gl-sec gl-band">
 <div class="gl-wrap">
-<div class="gl-sec-intro"><h2 class="gl-h2">Every project</h2><p class="gl-sub">Everything built on Govbot's open data, in one list.</p></div>
+<div class="gl-sec-intro"><h2 class="gl-h2">Every project</h2></div>
 <div class="gl-pgrid">
 <div class="gl-pcard"><h3 class="gl-h3">Legislation</h3><p class="gl-p">Bills from 56 jurisdictions by place, topic, sponsor and status, with a download for every state.</p><div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="../dashboard/legislation.html">Explore legislation</a></div></div>
 <div class="gl-pcard"><h3 class="gl-h3">Hearings</h3><p class="gl-p">Upcoming legislative hearings, and the comment or witness-slip form for each one.</p><div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="https://govbot-public-hearings.vercel.app/" target="_blank" rel="noopener">See hearings ↗</a></div></div>
