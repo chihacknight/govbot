@@ -5,6 +5,23 @@
   "type": "object",
   "required": ["query", "bill", "votes"],
   "properties": {
+    "summary": {
+      "type": "object",
+      "description": "Present only when `govbot summarize` wrote a summary for this bill (read from the workspace's `sessions/<session>/summaries/summaries.json`, see actions/govbot/src/summary.rs). MACHINE-WRITTEN: always show it with its `label` and `disclaimer`, never as the bill's own text or abstract, and send people to the bill for anything that matters.",
+      "required": ["label", "generated_by", "summary", "based_on", "truncated", "model", "generated_at", "disclaimer"],
+      "properties": {
+        "label": { "const": "AI summary" },
+        "generated_by": { "const": "AI" },
+        "headline": { "type": "string" },
+        "summary": { "type": "string" },
+        "based_on": { "enum": ["the bill text", "the official abstract"] },
+        "truncated": { "type": "boolean", "description": "The model read only the start of a long bill" },
+        "model": { "type": "string" },
+        "generated_at": { "type": "string", "format": "date-time" },
+        "disclaimer": { "type": "string" }
+      }
+    },
+    "summary_error": { "type": "string", "description": "The summaries file for this bill's session is damaged or newer than this govbot; the bill itself is still returned" },
     "query": {
       "type": "object",
       "required": ["type", "jurisdiction", "identifier"],

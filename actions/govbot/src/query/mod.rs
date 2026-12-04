@@ -528,6 +528,15 @@ fn query_bills(request: &QueryRequest) -> Result<(Vec<Value>, usize, Vec<String>
                 caveats.push(unscored_caveat(request, jurisdiction, &session_id, tag)?);
                 continue;
             }
+            // AI summaries for this session, if `govbot summarize` wrote any. A damaged file
+            // is a caveat; the bills still come back.
+            let summaries = match crate::summary::load(&request.tags_dir, jurisdiction, &session_id) {
+                Ok(file) => file,
+                Err(error) => {
+                    caveats.push(format!("AI summaries for {} {session_id} were not read: {error}", jurisdiction.locale));
+                    None
+                }
+            };
 
             // Of the bills the tag filter is applied to (those passing every other
             // filter), how many were scored. Only meaningful with a tag file that
@@ -574,7 +583,13 @@ fn query_bills(request: &QueryRequest) -> Result<(Vec<Value>, usize, Vec<String>
                     let rank = score.as_ref().map(|(value, _)| *value).unwrap_or(0.0);
                     rows.push((
                         rank,
-                        bill_row(&bill, sponsorship, score, person_match.as_ref()),
+                        bill_row(
+                            &bill,
+                            sponsorship,
+                            score,
+                            person_match.as_ref(),
+                            crate::summary::view_of(summaries.as_ref(), &bill.bill_id),
+                        ),
                     ));
                     Ok(ControlFlow::Continue)
                 },
@@ -770,6 +785,7 @@ fn bill_row(
     sponsorship: Option<scan::Sponsorship>,
     score: Option<(f64, Value)>,
     person_match: Option<&NameMatch>,
+    summary: Option<Value>,
 ) -> Value {
     let mut row = serde_json::Map::new();
     row.insert("identifier".into(), json!(bill.identifier));
@@ -793,6 +809,9 @@ fn bill_row(
     }
     if let Some(abstract_text) = bill.abstract_text() {
         row.insert("abstract".into(), json!(truncate(&abstract_text, 400)));
+    }
+    if let Some(summary) = summary {
+        row.insert("ai_summary".into(), summary);
     }
     if let Some((date, description)) = bill.latest_action() {
         row.insert(

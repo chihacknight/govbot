@@ -1797,7 +1797,7 @@ async fn run_query_command(cmd: Command) -> anyhow::Result<()> {
             );
         };
         let response =
-            govbot::query::bill::run(&repos_dir, jurisdiction, session.as_deref(), identifier)?;
+            govbot::query::bill::run(&repos_dir, &tags_dir, jurisdiction, session.as_deref(), identifier)?;
         println!("{}", serde_json::to_string_pretty(&response)?);
         return Ok(());
     }

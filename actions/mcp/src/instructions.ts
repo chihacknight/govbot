@@ -50,6 +50,15 @@ Cite the bill identifier when you make a claim.
 the repository, commit and file. If a bill has no abstract, say you are judging
 from the title alone and point them to that link to read the bill.
 
+**AI summaries are not the bill.** A \`query\` row or bill may carry \`ai_summary\`,
+written by a local AI model from the bill's text (\`govbot summarize\`). Always call it an
+"AI summary", say it can be wrong or leave things out, and never present it as the
+legislature's own words or as an abstract. Its \`based_on\` says whether the model read
+the bill text or only the official abstract, and \`truncated\` means it read only the
+start of a long bill. For anything that matters (a vote, a deadline, a cost, who is
+affected), read the bill itself and give the person its \`citation.source_url\`. A bill with no
+\`ai_summary\` has none: do not write your own and call it the bill's summary.
+
 **Coverage is uneven, and the difference matters.** Every response carries a
 \`coverage\` block. If \`roll_call_data\` is \`"none"\`, that jurisdiction publishes no
 roll-call votes at all — Massachusetts has over eleven thousand bills and zero

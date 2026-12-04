@@ -19,6 +19,7 @@ use super::Jurisdiction;
 /// an error listing them, so the caller can add `--session` instead of getting the wrong bill.
 pub fn run(
     repos_dir: &Path,
+    tags_dir: &Path,
     jurisdiction: &Jurisdiction,
     session: Option<&str>,
     identifier: &str,
@@ -64,11 +65,22 @@ pub fn run(
     let mut events = scan::vote_events(&bill, repos_dir);
     events.sort_by(|a, b| a.start_date.cmp(&b.start_date));
     let votes: Vec<Value> = events.iter().map(vote_json).collect();
-    Ok(json!({
+    let mut answer = json!({
         "query": query,
         "bill": bill_json(&bill),
         "votes": votes,
-    }))
+    });
+    // A summary written by `govbot summarize`, if there is one. A damaged summaries file
+    // must not hide the bill, so it is reported and the bill still comes back.
+    match crate::summary::load(tags_dir, jurisdiction, &bill.session_id) {
+        Ok(file) => {
+            if let Some(summary) = crate::summary::view_of(file.as_ref(), &bill.bill_id) {
+                answer["summary"] = summary;
+            }
+        }
+        Err(error) => answer["summary_error"] = json!(error.to_string()),
+    }
+    Ok(answer)
 }
 
 /// True only for a single plain file name: exactly one `Component::Normal` and nothing else.

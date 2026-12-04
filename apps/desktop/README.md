@@ -98,6 +98,11 @@ and a finished download offers one too.
   Hawaii as the usual insets). The exact pinned install and run command is in the script's header. Puerto Rico and the territories are left out.
   (The first version of this file came from the site's old Explore Legislation map, #160,
   which didn't record how it was made.)
+- **AI summary**: when `govbot summarize` has written a summary for the bill (it keeps them in
+  your folder, beside the tag files), the bill panel shows it at the top, labelled "AI
+  summary", with what it was based on, the model and the day, and a reminder that it can be
+  wrong. It is never shown as the bill's own text or abstract. Nothing writes summaries yet
+  from the window; this only displays them.
 - **People** (the Map | Bills | People switch) lists who holds each seat, with party, district
   and the bills they sponsor in your download; a bill opens in the same panel, and the panel
   marks sponsors' party. It reads the roster `govbot roster --state <code>` saves in

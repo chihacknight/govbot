@@ -9,7 +9,7 @@
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-use super::{app_cli, blocking, command, data_dir, valid_code};
+use super::{app_cli, blocking, command, data_dir, valid_code, workspace};
 
 /// A name from a data repo as it is on disk: a `:` is `_` on Windows (see layout.rs in the CLI,
 /// whose checkout writes it that way) and stays on Mac and Linux.
@@ -47,7 +47,9 @@ fn query_bill_inner(state: &str, session: &str, bill: &str) -> Result<String, St
     c.args(["query", "bill"])
         .arg(format!("--jurisdiction={state}"))
         .arg(format!("--identifier={bill}"))
-        .arg(format!("--govbot-dir={}", data_dir().display()));
+        .arg(format!("--govbot-dir={}", data_dir().display()))
+        // Where `govbot summarize` keeps its AI summaries (beside the tag files).
+        .arg(format!("--tags-dir={}", workspace().display()));
     if !session.is_empty() {
         c.arg(format!("--session={session}"));
     }

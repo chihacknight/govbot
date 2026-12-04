@@ -162,3 +162,12 @@ test("the citation is one readable line", () => {
   assert.equal(citationLine(undefined), "");
 });
 
+
+test("an AI summary's small print says what it read, the model and the day", async () => {
+  const { summaryDetails } = await import("../src/explorer/billPanel.ts");
+  const { readFileSync } = await import("node:fs");
+  const s = JSON.parse(readFileSync(new URL("./fixtures/ai-summary.json", import.meta.url), "utf8"));
+  assert.equal(s.label, "AI summary");
+  assert.equal(summaryDetails(s), "Based on the bill text (only the start of it, the bill is long). Model gemma3:4b, 2026-12-05.");
+  assert.equal(summaryDetails({ ...s, truncated: false, based_on: "the official abstract" }), "Based on the official abstract. Model gemma3:4b, 2026-12-05.");
+});

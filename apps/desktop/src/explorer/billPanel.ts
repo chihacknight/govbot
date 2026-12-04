@@ -35,8 +35,34 @@ export type Bill = {
   sources?: Link[];
   citation?: Citation;
 };
+/** A summary `govbot summarize` wrote (schemas/govbot.query.bill.schema.json, `summary`). Machine
+ *  written: it is always shown with its label and disclaimer, never as the bill's own words. */
+export type AiSummary = {
+  label: string;
+  headline?: string;
+  summary: string;
+  based_on: string;
+  truncated: boolean;
+  model: string;
+  generated_at: string;
+  disclaimer: string;
+};
 /** `govbot query bill`'s answer, plus the app's `folder_on_disk` (absolute, or null). */
-export type BillDetail = { bill: Bill; votes: Vote[]; folder_on_disk: string | null };
+export type BillDetail = {
+  bill: Bill;
+  votes: Vote[];
+  folder_on_disk: string | null;
+  summary?: AiSummary;
+  /** The summaries file is damaged or newer than this govbot; the bill is still here. */
+  summary_error?: string;
+};
+
+/** The small print under an AI summary: what it read, which model, when. */
+export function summaryDetails(s: AiSummary): string {
+  const day = s.generated_at.slice(0, 10);
+  const read = s.truncated ? `${s.based_on} (only the start of it, the bill is long)` : s.based_on;
+  return `Based on ${read}. Model ${s.model}, ${day}.`;
+}
 
 export const STAGES = ["Introduced", "Committee", "Passed House", "Senate", "Governor"];
 /** The stages for a bill that starts in the Senate (IL's SB, WY's SF): the chambers swap. */
