@@ -298,3 +298,175 @@ fn a_future_action_is_not_the_latest_and_expires_the_cache_on_its_day() {
         "built"
     );
 }
+
+/// Review #367: several actions on the last day. The row takes the same one `query bills`
+/// does (the newest timestamp, the last listed on a tie), whatever order the source lists.
+#[test]
+fn the_latest_action_on_a_busy_day_matches_query_bills() {
+    let (tmp, repo_dir) = git_workspace();
+    let tags = tempfile::tempdir().unwrap();
+    let data = tmp.path();
+    let metadata = repo_dir.join("country:us/state:wy/sessions/2025/bills/HB0001/metadata.json");
+    let mut bill: Value =
+        serde_json::from_str(&std::fs::read_to_string(&metadata).unwrap()).unwrap();
+    // Oldest first, as most states list them; two share a timestamp.
+    bill["actions"] = json!([
+        { "description": "Filed", "date": "2025-04-01" },
+        { "description": "First Reading", "date": "2025-04-01" },
+        { "description": "Referred to Rules", "date": "2025-04-01" },
+        { "description": "Earlier", "date": "2025-03-01" },
+    ]);
+    std::fs::write(&metadata, bill.to_string()).unwrap();
+    commit_all(&repo_dir, "busy day");
+
+    let out = ok(data, tags.path(), &["--jurisdiction", "wy"]);
+    let row = row(&out, "2025", "HB0001");
+    assert_eq!(row["latest_action"], "2025-04-01");
+    assert_eq!(row["latest_action_desc"], "Referred to Rules");
+    assert_eq!(row["introduced"], "2025-03-01");
+
+    let bills = Command::new(env!("CARGO_BIN_EXE_govbot"))
+        .args([
+            "query",
+            "bills",
+            "--jurisdiction",
+            "wy",
+            "--session",
+            "2025",
+            "--identifier",
+            "HB0001",
+            "--govbot-dir",
+        ])
+        .arg(data)
+        .output()
+        .unwrap();
+    let bills: Value = serde_json::from_slice(&bills.stdout).unwrap();
+    assert_eq!(
+        bills["results"][0]["latest_action"]["description"],
+        row["latest_action_desc"]
+    );
+}
+
+/// Review #367: `govbot tag` scores part of a session. A row tells "applies", "checked and
+/// does not" and "not checked" apart, and the response counts what was scored.
+#[test]
+fn topics_say_what_was_scored() {
+    let (tmp, _repo_dir) = git_workspace();
+    let tags = tempfile::tempdir().unwrap();
+    let data = tmp.path();
+    write_tag_file(
+        tags.path(),
+        "public budgets",
+        json!({
+            "tag_config": { "threshold": 0.5 },
+            "bills": {
+                "HB0001": { "score": { "final_score": 0.9 } },
+                "HB0002": { "score": { "final_score": 0.2 } },
+            },
+            // HB0003 was scored and has no score entry; HB0004 and HB0005 were not scored.
+            "scored_bills": ["HB0001", "HB0002", "HB0003"],
+        }),
+    );
+    let out = ok(data, tags.path(), &["--jurisdiction", "wy"]);
+    assert_eq!(
+        row(&out, "2025", "HB0001")["tags"],
+        json!(["public budgets"])
+    );
+    for bill in ["HB0002", "HB0003"] {
+        let row = row(&out, "2025", bill);
+        assert!(row.get("tags").is_none(), "{bill}");
+        assert_eq!(
+            row["tags_below_threshold"],
+            json!(["public budgets"]),
+            "{bill}"
+        );
+    }
+    let unscored = row(&out, "2025", "HB0004");
+    assert!(unscored.get("tags").is_none() && unscored.get("tags_below_threshold").is_none());
+
+    // 2025 is scored in part; 2026 has no tag file at all.
+    assert_eq!(
+        out["jurisdictions"][0]["topics"],
+        json!([{ "topic": "public budgets", "sessions": [
+            { "session": "2025", "bills": 5, "scored": 3 },
+            { "session": "2026", "bills": 5, "scored": 0 },
+        ]}])
+    );
+    let caveats = out["caveats"].as_array().unwrap();
+    assert!(
+        caveats[0]
+            .as_str()
+            .unwrap()
+            .starts_with("wy 2025: 3 of 5 bills were scored for 'public budgets'"),
+        "{caveats:?}"
+    );
+    assert!(
+        caveats[1]
+            .as_str()
+            .unwrap()
+            .starts_with("wy 2026: 0 of 5 bills"),
+        "{caveats:?}"
+    );
+
+    // A tag file written before `scored_bills`: coverage unknown, and said so.
+    write_tag_file(
+        tags.path(),
+        "public budgets",
+        json!({ "tag_config": { "threshold": 0.5 }, "bills": { "HB0001": { "score": { "final_score": 0.9 } } } }),
+    );
+    let old = ok(data, tags.path(), &["--jurisdiction", "wy"]);
+    assert_eq!(
+        old["jurisdictions"][0]["topics"][0]["sessions"][0]["scored"],
+        Value::Null
+    );
+    assert!(old["caveats"][0]
+        .as_str()
+        .unwrap()
+        .contains("before govbot recorded which bills it scored"));
+}
+
+#[test]
+fn limit_is_refused() {
+    let tags = tempfile::tempdir().unwrap();
+    let (_, stderr, code) = catalog(
+        &manifest_dir().join("mocks/govbot_data"),
+        tags.path(),
+        &["--jurisdiction", "wy", "--limit", "1"],
+    );
+    assert_ne!(code, 0);
+    assert!(
+        stderr.contains("`--limit` does not apply to `query catalog`"),
+        "{stderr}"
+    );
+}
+
+/// Review #367: the cache records the full commit, and a cached link that is not http(s)
+/// (an edited file) is not trusted.
+#[test]
+fn the_cache_records_the_full_commit_and_rejects_a_non_web_link() {
+    let (tmp, repo_dir) = git_workspace();
+    let tags = tempfile::tempdir().unwrap();
+    let data = tmp.path();
+    let cache = data.join("index/wy-legislation/bills/catalog.json");
+    ok(data, tags.path(), &["--jurisdiction", "wy"]);
+
+    let head = git2::Repository::open(&repo_dir)
+        .unwrap()
+        .head()
+        .unwrap()
+        .peel_to_commit()
+        .unwrap()
+        .id()
+        .to_string();
+    let mut saved: Value = serde_json::from_str(&std::fs::read_to_string(&cache).unwrap()).unwrap();
+    assert_eq!(saved["commit"], head);
+    assert_eq!(head.len(), 40);
+
+    saved["bills"][0]["url"] = json!("javascript:alert(1)");
+    std::fs::write(&cache, saved.to_string()).unwrap();
+    let out = ok(data, tags.path(), &["--jurisdiction", "wy"]);
+    assert_eq!(cache_state(&out), "built");
+    assert!(out["bills"].as_array().unwrap().iter().all(|row| row["url"]
+        .as_str()
+        .is_none_or(|url| url.starts_with("http"))));
+}

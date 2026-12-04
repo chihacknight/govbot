@@ -177,9 +177,9 @@ enum Command {
         #[arg(long)]
         chamber: Option<String>,
 
-        /// Maximum rows to return (default: 20)
-        #[arg(long, default_value = "20")]
-        limit: usize,
+        /// Maximum rows to return (default: 20; not for catalog, which returns every bill)
+        #[arg(long)]
+        limit: Option<usize>,
 
         /// Directory containing repositories (default: $CWD/govbot_data/repos)
         #[arg(long = "govbot-dir")]
@@ -1703,6 +1703,7 @@ async fn run_query_command(cmd: Command) -> anyhow::Result<()> {
             ("subject", subject.is_some()),
             ("motion", motion.is_some()),
             ("chamber", chamber.is_some()),
+            ("limit", limit.is_some()),
         ] {
             if given {
                 anyhow::bail!(
@@ -1731,7 +1732,7 @@ async fn run_query_command(cmd: Command) -> anyhow::Result<()> {
         min_confidence,
         text,
         subject,
-        limit,
+        limit: limit.unwrap_or(20),
         motion,
         chamber,
     };

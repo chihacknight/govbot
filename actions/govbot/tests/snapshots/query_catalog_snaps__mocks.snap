@@ -247,7 +247,8 @@ expression: out
       "sessions": [
         "2025",
         "2026"
-      ]
+      ],
+      "topics": []
     },
     {
       "id": "ocd-jurisdiction/country:us/state:gu/government",
@@ -261,7 +262,8 @@ expression: out
       ],
       "sessions": [
         "38th"
-      ]
+      ],
+      "topics": []
     }
   ],
   "query": {

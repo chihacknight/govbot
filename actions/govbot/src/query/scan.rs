@@ -62,10 +62,7 @@ pub fn official_source_url(record: &Value) -> Option<String> {
         .iter()
         .filter_map(|source| source.get("url").and_then(Value::as_str))
         .map(str::trim)
-        .filter(|url| {
-            let lower = url.to_ascii_lowercase();
-            lower.starts_with("https://") || lower.starts_with("http://")
-        })
+        .filter(|url| is_web_url(url))
         .collect();
     let is_xml = |url: &str| {
         let lower = url.to_ascii_lowercase();
@@ -229,15 +226,7 @@ impl BillRecord {
 
     /// The most recent action, by date.
     pub fn latest_action(&self) -> Option<(String, String)> {
-        let actions = self.metadata.get("actions")?.as_array()?;
-        actions
-            .iter()
-            .filter_map(|action| {
-                let date = action.get("date").and_then(Value::as_str)?;
-                let description = action.get("description").and_then(Value::as_str)?;
-                Some((date.to_string(), description.to_string()))
-            })
-            .max_by(|a, b| a.0.cmp(&b.0))
+        newest_action(&self.metadata, None)
     }
 
     pub fn jurisdiction_name(&self) -> Option<String> {
@@ -307,6 +296,30 @@ impl VoteEventRecord {
     }
 }
 
+/// A bill's newest action as `(date, description)`, comparing the full `date` (time
+/// included). Several actions at the same time go to the one listed last, whatever order
+/// the source lists them in. `until` (YYYY-MM-DD) leaves out actions dated after that day,
+/// such as an effective date years ahead. Actions without a date or description are skipped.
+pub fn newest_action(metadata: &Value, until: Option<&str>) -> Option<(String, String)> {
+    metadata
+        .get("actions")?
+        .as_array()?
+        .iter()
+        .filter_map(|action| {
+            let date = action.get("date").and_then(Value::as_str)?;
+            let description = action.get("description").and_then(Value::as_str)?;
+            Some((date.to_string(), description.to_string()))
+        })
+        .filter(|(date, _)| until.is_none_or(|day| date.get(..10).unwrap_or(date) <= day))
+        .max_by(|a, b| a.0.cmp(&b.0))
+}
+
+/// Whether `url` is a web page a person can open: `http://` or `https://`, nothing else.
+pub fn is_web_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("https://") || lower.starts_with("http://")
+}
+
 /// Resolve the commit a repository is currently on, for citations.
 ///
 /// Tries libgit2 first, then falls back to reading git's own files. The fallback
@@ -316,6 +329,11 @@ impl VoteEventRecord {
 /// large jurisdiction ends up with, and a citation without a commit is a citation
 /// nobody can check.
 pub fn head_commit(repo_path: &Path) -> Option<String> {
+    head_commit_id(repo_path).map(|sha| short_sha(&sha))
+}
+
+/// The full object id of the commit a repository is on (see [`head_commit`]).
+pub fn head_commit_id(repo_path: &Path) -> Option<String> {
     if let Some(sha) = head_commit_via_libgit2(repo_path) {
         return Some(sha);
     }
@@ -326,7 +344,7 @@ fn head_commit_via_libgit2(repo_path: &Path) -> Option<String> {
     let repo = git2::Repository::open(repo_path).ok()?;
     let head = repo.head().ok()?;
     let commit = head.peel_to_commit().ok()?;
-    Some(short_sha(&commit.id().to_string()))
+    Some(commit.id().to_string())
 }
 
 /// Read `HEAD` and resolve it through loose refs and then `packed-refs`.
@@ -337,13 +355,13 @@ fn head_commit_from_files(repo_path: &Path) -> Option<String> {
 
     // A detached HEAD holds the object id directly.
     let Some(reference) = head.strip_prefix("ref: ") else {
-        return is_object_id(head).then(|| short_sha(head));
+        return is_object_id(head).then(|| head.to_string());
     };
 
     if let Ok(contents) = std::fs::read_to_string(git_dir.join(reference)) {
         let sha = contents.trim();
         if is_object_id(sha) {
-            return Some(short_sha(sha));
+            return Some(sha.to_string());
         }
     }
 
@@ -357,7 +375,7 @@ fn head_commit_from_files(repo_path: &Path) -> Option<String> {
             continue;
         };
         if name.trim() == reference && is_object_id(sha) {
-            return Some(short_sha(sha));
+            return Some(sha.to_string());
         }
     }
     None
@@ -824,7 +842,12 @@ mod tests {
              9be2e4f61f0000000000000000000000000000aa refs/heads/main\n",
         )
         .expect("write");
-        assert_eq!(head_commit_from_files(dir.path()).as_deref(), Some("9be2e4f"));
+        // Citations show the short form; the full id (the catalog's cache key) is there too.
+        assert_eq!(head_commit(dir.path()).as_deref(), Some("9be2e4f"));
+        assert_eq!(
+            head_commit_id(dir.path()).as_deref(),
+            Some("9be2e4f61f0000000000000000000000000000aa")
+        );
 
         // A loose ref wins over packed-refs.
         std::fs::write(
@@ -832,12 +855,12 @@ mod tests {
             "1111111000000000000000000000000000000000\n",
         )
         .expect("write");
-        assert_eq!(head_commit_from_files(dir.path()).as_deref(), Some("1111111"));
+        assert_eq!(head_commit(dir.path()).as_deref(), Some("1111111"));
 
         // Detached HEAD.
         std::fs::write(git.join("HEAD"), "2222222000000000000000000000000000000000\n")
             .expect("write");
-        assert_eq!(head_commit_from_files(dir.path()).as_deref(), Some("2222222"));
+        assert_eq!(head_commit(dir.path()).as_deref(), Some("2222222"));
     }
 
     fn federal_bill(metadata: Value) -> BillRecord {
