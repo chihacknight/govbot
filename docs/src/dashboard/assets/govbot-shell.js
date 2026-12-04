@@ -127,7 +127,12 @@
     menuBtn.addEventListener("click", function () { setOpen(!drawer.classList.contains("open")); });
     // Close on any link tap — including the icon/description spans inside a group item.
     drawer.addEventListener("click", function (e) { if (e.target.closest && e.target.closest("a")) setOpen(false); });
-    document.addEventListener("keydown", function (e) { if (e.key === "Escape") setOpen(false); });
+    // Escape closes the drawer and hands focus back to the button that opened it.
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || !drawer.classList.contains("open")) return;
+      setOpen(false);
+      menuBtn.focus();
+    });
   }
 
   /* ---- back to top -------------------------------------------------- */
@@ -169,7 +174,17 @@
   });
   if (dropdowns.length) {
     document.addEventListener("click", function () { closeDropdowns(null); });
-    document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeDropdowns(null); });
+    // Escape closes an open dropdown; if focus was inside it, focus returns to its button.
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape") return;
+      dropdowns.forEach(function (d) {
+        if (!d.classList.contains("open")) return;
+        var t = d.querySelector(".gb-nav-trigger");
+        var inside = d.contains(document.activeElement);
+        closeDropdowns(null);
+        if (inside && t) t.focus();
+      });
+    });
   }
 
   /* ---- a clear (×) button in every search box ------------------------- */
