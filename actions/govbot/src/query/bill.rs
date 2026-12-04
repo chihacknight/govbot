@@ -5,7 +5,7 @@
 //! name (the identifier with its spaces removed, as the data repos name folders); only if
 //! that finds nothing are the sessions scanned for a bill whose identifier matches.
 
-use std::path::Path;
+use std::path::{Component, Path};
 
 use anyhow::Result;
 use serde_json::{json, Map, Value};
@@ -24,11 +24,9 @@ pub fn run(
     identifier: &str,
 ) -> Result<Value> {
     let folder: String = identifier.chars().filter(|c| !c.is_whitespace()).collect();
-    // Only a plain name is joined onto a path: `../x` or `a/b` would leave the bills folder.
-    // Anything else goes straight to comparing identifiers, which never builds a path.
-    let plain =
-        !folder.is_empty() && folder != "." && folder != ".." && !folder.contains(['/', '\\']);
-    let mut found = if plain {
+    // Only a plain name is joined onto a path (see `is_plain_name`). Anything else goes
+    // straight to comparing identifiers, which never builds a path.
+    let mut found = if is_plain_name(&folder) {
         scan::find_bill_folder(repos_dir, jurisdiction, session, &folder)
     } else {
         Vec::new()
@@ -71,6 +69,35 @@ pub fn run(
         "bill": bill_json(&bill),
         "votes": votes,
     }))
+}
+
+/// True only for a single plain file name: exactly one `Component::Normal` and nothing else.
+/// An allow-list, because a blacklist of `..` and separators misses Windows forms: `C:x` and
+/// `C:..` (a drive prefix with no root makes `join` replace the base), `\\server\share`, and
+/// NTFS aliases like `HB1.`. Checked on every platform, so Linux tests cover the Windows strings.
+fn is_plain_name(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    let single_normal = matches!(parts.next(), Some(Component::Normal(_))) && parts.next().is_none();
+    single_normal
+        && !name.ends_with('.')
+        && !name.chars().any(|c| c.is_control() || ":*?\"<>|/\\".contains(c))
+}
+
+/// Copy of `value` with every `url` that is not http(s) removed, like `source_url` is filtered.
+/// A data repo is untrusted: a `javascript:` or `file:` link must never reach a webview.
+fn web_links_only(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .filter(|(key, v)| {
+                    key.as_str() != "url" || v.as_str().is_some_and(scan::is_web_url)
+                })
+                .map(|(key, v)| (key.clone(), web_links_only(v)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(web_links_only).collect()),
+        other => other.clone(),
+    }
 }
 
 /// The slow path, for a folder named differently from its identifier: compare identifiers
@@ -125,7 +152,7 @@ fn bill_json(bill: &BillRecord) -> Value {
         "related_bills",
     ] {
         if let Some(value) = bill.metadata.get(key).filter(|v| !is_empty(v)) {
-            out.insert(key.into(), value.clone());
+            out.insert(key.into(), web_links_only(value));
         }
     }
     let sponsorships = bill.sponsorships();
@@ -212,5 +239,47 @@ fn is_empty(value: &Value) -> bool {
         Value::Array(items) => items.is_empty(),
         Value::Object(map) => map.is_empty(),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_single_plain_name_is_joined_onto_a_path() {
+        for ok in ["HB0001", "SB12", "hb1", "H.R.1234", "2025-HB1"] {
+            assert!(is_plain_name(ok), "{ok}");
+        }
+        for bad in [
+            "", ".", "..", "...", "HB1.", "../x", "a/b", "a\\b", "/abs", "C:x", "C:..", "C:\\x", "\\\\server\\share",
+            "HB1::$INDEX_ALLOCATION", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b", "a\nb", "a\u{0}b",
+        ] {
+            assert!(!is_plain_name(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn links_that_are_not_http_are_dropped_everywhere() {
+        let input = json!({
+            "versions": [{ "note": "Enrolled", "links": [
+                { "url": "https://x.gov/a.pdf", "media_type": "application/pdf" },
+                { "url": "javascript:alert(1)" },
+                { "url": "data:text/html,x" },
+                { "url": "file:///etc/passwd" },
+            ] }],
+            "sources": [{ "url": "HTTP://x.gov/b", "note": "page" }, { "url": "ftp://x.gov/c" }],
+        });
+        let out = web_links_only(&input);
+        assert_eq!(
+            out,
+            json!({
+                "versions": [{ "note": "Enrolled", "links": [
+                    { "url": "https://x.gov/a.pdf", "media_type": "application/pdf" },
+                    {}, {}, {},
+                ] }],
+                "sources": [{ "url": "HTTP://x.gov/b", "note": "page" }, {}],
+            })
+        );
     }
 }
