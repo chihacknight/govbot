@@ -6,6 +6,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { tick, untrack } from "svelte";
   import BillPanel from "./BillPanel.svelte";
+  import SearchAll from "./SearchAll.svelte";
   import {
     index,
     filter,
@@ -52,6 +53,8 @@
     { key: "latest_action", label: "Last action" },
   ];
 
+  /** The picker's "All downloaded" choice: one search box over every jurisdiction. */
+  const ALL = "*";
   let code = $state("");
   type Loaded = { code: string; catalog: Catalog; ix: Indexed };
   // Read lists, by folder + jurisdiction + stamp. Not reactive: only `loaded` is shown.
@@ -69,7 +72,7 @@
   // The bill open in the panel, and the row button that opened it (focus goes back there).
   let selected = $state<BillRef | null>(null);
   let opener: HTMLElement | null = null;
-  function openBill(r: BillRef, from: HTMLElement) {
+  function openBill(r: BillRef, from: HTMLElement | null) {
     opener = from;
     selected = { state: r.state, session: r.session, bill: r.bill, id: r.id };
   }
@@ -84,9 +87,10 @@
   });
   // Keep `code` on a downloaded jurisdiction: the last one looked at, else the first.
   $effect(() => {
-    if (places.some((p) => p.code === code)) return;
+    const ok = (c: string | null) => (c === ALL ? places.length > 1 : places.some((p) => p.code === c));
+    if (ok(code)) return;
     const saved = localStorage.getItem(LAST_KEY);
-    code = places.find((p) => p.code === saved)?.code ?? places[0]?.code ?? "";
+    code = ok(saved) ? saved! : (places[0]?.code ?? "");
   });
   $effect(() => {
     const place = places.find((p) => p.code === code);
@@ -97,6 +101,7 @@
   async function load(place: Place | undefined, key: string) {
     const mine = ++call;
     error = "";
+    if (code === ALL) localStorage.setItem(LAST_KEY, ALL);
     if (!place) {
       loaded = null;
       return;
@@ -196,16 +201,20 @@
         <label class="field place">
           <span>Jurisdiction</span>
           <select bind:value={code}>
+            {#if places.length > 1}<option value={ALL}>All downloaded ({places.length})</option>{/if}
             {#each places as p (p.code)}
               <option value={p.code}>{p.name}</option>
             {/each}
           </select>
         </label>
+        {#if code !== ALL}
         <label class="field grow">
           <span>Search</span>
           <input type="search" bind:value={q} placeholder="Bill number, title or sponsor" disabled={!loaded} />
         </label>
+        {/if}
       </div>
+      {#if code !== ALL}
       <div class="row">
         <label class="field">
           <span>Session</span>
@@ -279,9 +288,14 @@
           {/if}
         </p>
       {/if}
+      {/if}
     </section>
 
-    {#if error}
+    {#if code === ALL}
+      <section class="pane all" aria-label="Search every downloaded jurisdiction">
+        <SearchAll {places} onopen={(b) => openBill(b, document.activeElement as HTMLElement | null)} />
+      </section>
+    {:else if error}
       <p class="note error" role="alert">
         Couldn't read {place?.name ?? "this jurisdiction"}'s bills: {error}
       </p>
