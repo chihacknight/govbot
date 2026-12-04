@@ -76,7 +76,16 @@
   function explore(c: string) {
     code = c;
     tab = "bills";
+    void toHeading();
+  }
+  // When the screen changes under the focused button (a state chosen on the map or on Home),
+  // focus goes to the heading, so a screen reader says where it is and Tab carries on from
+  // the top rather than from nowhere.
+  let heading: HTMLElement | null = null;
+  async function toHeading() {
     window.scrollTo(0, 0);
+    await tick();
+    heading?.focus();
   }
   let code = $state("");
   type Loaded = { code: string; catalog: Catalog; ix: Indexed };
@@ -92,6 +101,15 @@
   let filters = $state<Filters>({ ...NO_FILTERS });
   let sortBy = $state<Sort>(DEFAULT_SORT);
   let shown = $state(PAGE);
+  // "Show more" focuses the first new row: the button sits below the rows it adds (and goes
+  // when there are no more), so focus would otherwise stay past them or be lost.
+  let tbody = $state<HTMLElement | null>(null);
+  async function showMore() {
+    const first = shown;
+    shown += PAGE;
+    await tick();
+    tbody?.querySelectorAll<HTMLElement>(".bill-id")[first]?.focus();
+  }
   // The bill open in the panel, and the row button that opened it (focus goes back there).
   let selected = $state<BillRef | null>(null);
   let opener: HTMLElement | null = null;
@@ -114,6 +132,7 @@
     if (request) {
       code = request.code;
       tab = "bills";
+      void toHeading();
     }
   });
   // Keep `code` on a downloaded jurisdiction: the last one looked at, else the first.
@@ -224,7 +243,10 @@
 <div class="explorer" inert={selected !== null}>
   <div class="intro">
     <div class="title-row">
-      <h1>{tab === "people" ? "Explore people" : tab === "map" ? "Explore your downloads" : "Explore bills"}</h1>
+      <!-- Names the state, so focus landing here after one is chosen says which. -->
+      <h1 bind:this={heading} tabindex="-1">
+        {tab === "people" ? "Explore people" : tab === "map" ? "Explore your downloads" : place ? `Explore bills: ${place.name}` : "Explore bills"}
+      </h1>
       {#if places.length}
         <div class="tabs" role="group" aria-label="What to explore">
           <button aria-pressed={tab === "map"} onclick={() => (tab = "map")}>Map</button>
@@ -418,7 +440,7 @@
                   {/each}
                 </tr>
               </thead>
-              <tbody>
+              <tbody bind:this={tbody}>
                 {#each visible as r (`${r.session}/${r.bill}`)}
                   <tr>
                     <td class="col-id">
@@ -456,7 +478,7 @@
           </div>
           {#if ordered.length > shown}
             <div class="more">
-              <button class="ghost sm" onclick={() => (shown += PAGE)}>
+              <button class="ghost sm" onclick={showMore}>
                 Show {thousands(Math.min(PAGE, ordered.length - shown))} more
               </button>
               <span class="small">Showing {thousands(shown)} of {thousands(ordered.length)}</span>
@@ -483,6 +505,10 @@
   }
   .intro h1 {
     margin: 0 0 6px;
+  }
+  /* Focused only by script, to move the reading point; it isn't a control. */
+  .intro h1:focus {
+    outline: none;
   }
   .lede {
     margin: 0;

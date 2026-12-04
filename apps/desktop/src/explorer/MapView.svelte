@@ -163,7 +163,7 @@
           onpointerleave={() => (hover = null)}
           onfocus={() => (hover = focused = code)}
           onblur={() => (hover = focused = null)}
-        ><title>{label(code, s.name)}</title></path>
+        />
       {/each}
       {#if focusedPath}
         <!-- The focus ring, last so nothing paints over it: a dark halo, then white. -->

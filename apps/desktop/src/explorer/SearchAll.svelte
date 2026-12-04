@@ -112,7 +112,7 @@
     {#each groups as g (g.code)}
       <section aria-labelledby={`sa-${g.code}`}>
         <h2 id={`sa-${g.code}`}>
-          {#if flagFor(g.code)}<img class="flag" src={flagFor(g.code)} alt="" />{/if}{names.get(g.code) ?? g.code.toUpperCase()} <span class="n">{thousands(found.byState[g.code] ?? 0)}</span></h2>
+          {#if flagFor(g.code)}<img class="flag" src={flagFor(g.code)} alt="" />{/if}{names.get(g.code) ?? g.code.toUpperCase()} <span class="n">{thousands(found.byState[g.code] ?? 0)}<span class="sr"> {found.byState[g.code] === 1 ? "bill" : "bills"}</span></span></h2>
         <ul>
           {#each g.rows as r (`${r.session}/${r.bill}`)}
             <li>
