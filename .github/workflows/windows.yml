@@ -58,10 +58,12 @@ jobs:
           git --git-dir=$repo/.git rev-parse HEAD~1 > $repo/.git/govbot-written
           "$govbot" clone vi < /dev/null
           test "$(cat $repo/.git/govbot-written)" = "$head"
-          # No marker: not a complete clone, so it is cloned again.
+          # No marker: not a complete clone, so it is cloned again (the stray file goes with
+          # the old folder; an up-to-date pull would keep it).
           rm $repo/.git/govbot-written
-          "$govbot" clone vi < /dev/null 2>&1 | tee reclone.txt
-          grep -q "cloning it again" reclone.txt
+          touch $repo/stray.txt
+          "$govbot" clone vi < /dev/null
+          test ! -e $repo/stray.txt
           test "$(cat $repo/.git/govbot-written)" = "$head"
           "$govbot" query bills --jurisdiction vi --limit 1 > bills.json
           grep -q '"path": "country:us/state:vi/sessions/' bills.json
