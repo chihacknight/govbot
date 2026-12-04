@@ -28,6 +28,7 @@ use tauri::{AppHandle, Emitter};
 mod connect;
 mod csv_export;
 mod folder;
+mod people;
 mod query_bill;
 
 /// The jurisdiction directory shipped in the repo root. Names and repos come from here;
@@ -780,7 +781,15 @@ async fn explorer_catalog(codes: Vec<String>) -> Result<String, String> {
 #[tauri::command]
 async fn download(app: AppHandle, code: String, part: String) -> Result<String, String> {
     let spec = spec(&code, &part)?;
-    blocking(move || run_with_progress(&app, &["clone"], &spec, &spec)).await
+    blocking(move || {
+        let done = run_with_progress(&app, &["clone"], &spec, &spec);
+        if done.is_ok() {
+            // The people list needs the roster; a failure here must not fail the download.
+            people::fetch_quietly(&code);
+        }
+        done
+    })
+    .await
 }
 
 #[tauri::command]
@@ -813,6 +822,8 @@ pub fn run() {
             explorer_catalog,
             query_bill::query_bill,
             csv_export::write_csv,
+            people::people_roster,
+            people::fetch_roster,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Govbot Desktop");
