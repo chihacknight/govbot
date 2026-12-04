@@ -368,3 +368,10 @@ test("when both the server's number and cli_min trip, the notice names the highe
   assert.match(needed("0.3.0"), /0\.4\.0 or newer/);
   assert.match(needed("0.5.0"), /0\.5\.0 or newer/);
 });
+
+test("an unreadable server version ('unknown') still lets cli_min speak, and never throws", () => {
+  const input = { bundle: "unknown", cli: "govbot 0.1.0", state: checked("0.4.0", "0.3.0") };
+  const [notice] = updateNotices(input);
+  assert.match(notice!, /0\.3\.0 or newer/);
+  assert.deepEqual(updateNotices({ ...input, state: { status: "unavailable" } as UpdateState }), []);
+});
