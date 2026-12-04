@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 
 import { pathFromEnv } from "./env.js";
-import { resolveBinary } from "./govbot.js";
+import { CLI_FILE, resolveBinary } from "./govbot.js";
 import { workspacePath } from "./workspace.js";
 
 const saved = { ...process.env };
@@ -68,8 +68,8 @@ test("the workspace Claude Desktop's default passes is ~/govbot-workspace", () =
 
 test("the copy in the bundle wins over a home install, and GOVBOT_BIN over both", () => {
   const bin = join(home, ".govbot", "bin");
-  const bundled = join(home, "bundle", "bin", "govbot");
-  for (const path of [join(bin, "govbot"), bundled]) {
+  const bundled = join(home, "bundle", "bin", CLI_FILE);
+  for (const path of [join(bin, CLI_FILE), bundled]) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, "#!/bin/sh\n");
     chmodSync(path, 0o755);
@@ -82,7 +82,7 @@ test("the copy in the bundle wins over a home install, and GOVBOT_BIN over both"
 
   // A checkout has no bundled copy, so development keeps using the home install.
   process.env.GOVBOT_BIN = "";
-  assert.equal(resolveBinary(join(home, "no-bundle", "govbot")), join(bin, "govbot"));
+  assert.equal(resolveBinary(join(home, "no-bundle", CLI_FILE)), join(bin, CLI_FILE));
 });
 
 test("an empty GOVBOT_BIN falls back to ~/.govbot/bin, then PATH", () => {
@@ -91,10 +91,10 @@ test("an empty GOVBOT_BIN falls back to ~/.govbot/bin, then PATH", () => {
 
   const bin = join(home, ".govbot", "bin");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "govbot"), "#!/bin/sh\n");
-  chmodSync(join(bin, "govbot"), 0o755);
-  assert.equal(resolveBinary(), join(bin, "govbot"));
+  writeFileSync(join(bin, CLI_FILE), "#!/bin/sh\n");
+  chmodSync(join(bin, CLI_FILE), 0o755);
+  assert.equal(resolveBinary(), join(bin, CLI_FILE));
 
   process.env.GOVBOT_BIN = "${user_config.govbot_binary}";
-  assert.equal(resolveBinary(), join(bin, "govbot"));
+  assert.equal(resolveBinary(), join(bin, CLI_FILE));
 });
