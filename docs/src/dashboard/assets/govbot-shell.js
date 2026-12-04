@@ -177,7 +177,7 @@
     // Escape closes an open dropdown; if focus was inside it, focus returns to its button.
     document.addEventListener("keydown", function (e) {
       if (e.key !== "Escape") return;
-      var open = dropdowns.filter(function (d) { return d.classList.contains("open"); })[0];
+      var open = Array.prototype.slice.call(dropdowns).filter(function (d) { return d.classList.contains("open"); })[0];
       if (!open) return;
       var t = open.querySelector(".gb-nav-trigger");
       var inside = open.contains(document.activeElement);
