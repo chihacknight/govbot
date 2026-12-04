@@ -120,9 +120,12 @@
 
   const key = (j: Jurisdiction, p: Part) => `${j.code}:${p.part}`;
 
+  // Govbot Desktop ships for Mac and Linux only (#343).
+  const desktopBlurb = navigator.userAgent.includes("Mac") ? "The Claude app for Mac." : "The Claude app for Linux (beta).";
+
   const CLIENTS: { key: ClientKey; title: string; blurb: string; get: string }[] = [
     { key: "claude_code", title: "Claude Code", blurb: "The coding assistant in your terminal and editor.", get: "https://claude.com/claude-code" },
-    { key: "claude_desktop", title: "Claude Desktop", blurb: "The Claude app for Mac.", get: "https://claude.ai/download" },
+    { key: "claude_desktop", title: "Claude Desktop", blurb: desktopBlurb, get: "https://claude.ai/download" },
   ];
 
   /** Every state a client can be in, and what the card shows for it. The switch is
