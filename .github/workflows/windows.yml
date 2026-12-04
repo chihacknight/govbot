@@ -77,10 +77,14 @@ jobs:
           # A file left off the disk is noted once when the repo is read (and nothing else
           # changes): vi has none, so stand one in.
           printf 'country:us/a?.pdf\tname\n' > $repo/.git/govbot-skipped
-          "$govbot" query bills --jurisdiction vi --limit 1 2> note.txt > /dev/null
-          grep -q '1 file(s) of vi-legislation' note.txt
-          "$govbot" logs > /dev/null 2> note.txt
-          grep -q '1 file(s) of vi-legislation' note.txt
+          # Once per repo, on stderr only (stdout is still the JSON).
+          "$govbot" query bills --jurisdiction vi --limit 1 2> note.txt > bills.json
+          test "$(grep -c '1 file(s) of vi-legislation' note.txt)" = 1
+          grep -q '"path": "country:us/state:vi/sessions/' bills.json
+          if grep -q 'file(s) of' bills.json; then echo 'the note reached stdout'; exit 1; fi
+          "$govbot" logs 2> note.txt > logs.txt
+          test "$(grep -c '1 file(s) of vi-legislation' note.txt)" = 1
+          if grep -q 'file(s) of' logs.txt; then echo 'the note reached stdout'; exit 1; fi
           rm $repo/.git/govbot-skipped
 
   mcp:
@@ -320,6 +324,26 @@ jobs:
           & "$bin\govbot.exe" --version
           # The last native exit code would otherwise fail this step.
           exit $LASTEXITCODE
+      # Windows PowerShell 5.1, which `irm ... | iex` usually runs in (the steps above use
+      # pwsh 7): the script read and run the same way, a good zip installs and a broken one
+      # (a govbot.exe that fails --version) is refused.
+      - name: install-nightly.ps1 under Windows PowerShell 5.1, the way irm | iex runs it
+        shell: powershell
+        run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw "not Windows PowerShell 5.1: $($PSVersionTable.PSVersion)" }
+          $bin = Join-Path $HOME '.govbot\bin'
+          $script = Get-Content -Raw ./actions/govbot/scripts/install-nightly.ps1
+          $env:GOVBOT_NIGHTLY_URL = 'http://127.0.0.1:8765/good.zip'
+          Invoke-Expression $script
+          $v = & "$bin\govbot.exe" --version
+          if ($v -notmatch '^govbot ') { throw "unexpected: $v" }
+          $good = (Get-FileHash "$bin\govbot.exe").Hash
+          $env:GOVBOT_NIGHTLY_URL = 'http://127.0.0.1:8765/broken.zip'
+          try { Invoke-Expression $script; $ok = $true } catch { $ok = $false; Write-Host "refused broken.zip as expected: $_" }
+          if ($ok) { throw "the install of broken.zip said it worked" }
+          if ((Get-FileHash "$bin\govbot.exe").Hash -ne $good) { throw "broken.zip replaced the working govbot" }
+          if (Test-Path "$bin\.govbot-update") { throw "the staging folder was left behind" }
+          exit 0
       - name: Stop the stand-in and the server
         if: always()
         shell: pwsh

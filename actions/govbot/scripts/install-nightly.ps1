@@ -23,6 +23,8 @@ New-Item -ItemType Directory -Force -Path $staged | Out-Null
 try {
   Write-Host "[govbot install] Downloading $url"
   $zip = "$staged.zip"
+  # A server that doesn't answer within 5 minutes fails the install (the limit covers the
+  # connection and the response's start, not the whole download).
   Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -TimeoutSec 300
   try { Expand-Archive -Path $zip -DestinationPath $staged -Force }
   catch { throw "The download from $url is not a govbot zip: $_" }
@@ -33,8 +35,12 @@ try {
   # Same 30 second limit as `govbot update`.
   $check = Start-Process (Join-Path $staged 'govbot.exe') -ArgumentList '--version' -NoNewWindow -PassThru `
     -RedirectStandardOutput (Join-Path $staged '.version.txt')
+  # Windows PowerShell 5.1 (where `irm | iex` usually runs) reports no ExitCode for a process
+  # that exits before its handle is opened; opening it now keeps the code.
+  $null = $check.Handle
   if (-not $check.WaitForExit(30000)) {
     $check.Kill()
+    $null = $check.WaitForExit(5000)
     throw "The downloaded govbot didn't answer within 30 seconds, so nothing was changed."
   }
   if ($check.ExitCode -ne 0) {
