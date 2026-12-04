@@ -88,7 +88,7 @@ def run_downloads(data):
     hb9 = next(r for r in il if r[3] == "HB 9")
     assert hb9[4] == "'-5% tax", "a formula-like title is neutralised in the CSV"
     assert hb9[9] == "housing"
-    assert hb9[11] == m.SITE + "dashboard/legislation.html#bill=il~104th~HB%209", hb9[11]
+    assert hb9[11] == m.EXPLORE + "#bill=il~104th~HB%209", hb9[11]
     assert m.bill_key({"state": "il", "session": "2025-2026", "id": "SB 1 (a)"}) == "il~2025-2026~SB%201%20(a)"
 
     z = zipfile.ZipFile(io.BytesIO(d["govbot-bills-all.csv.zip"]))

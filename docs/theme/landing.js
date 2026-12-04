@@ -20,6 +20,7 @@
   var UP = root.getAttribute("data-up") || "";
   var BASE = UP + "dashboard/";
   var HEARINGS = "https://govbot-public-hearings.vercel.app/";  // Govbot Public Hearings, its own site
+  var EXPLORE = "https://frankies2727.github.io/govbot-explore-bills/";  // Govbot Explore Bills, its own site
   var MS_DAY = 86400000;
   var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -74,7 +75,7 @@
   // ---- Projects › Legislation: recent activity, one bill per state ----
   // Resolve a sponsor to a single roster legislator [given, full, party, area],
   // or null when it can't be pinned to exactly one person (never guess) — the
-  // shared matcher in dashboard/assets/govbot-utils.js, same as legislation.html.
+  // shared matcher in dashboard/assets/govbot-utils.js, same as Govbot Explore Bills.
   function matchLeg(state, name, people) {
     return people ? GB.matchLegislator(people[state], name) : null;
   }
@@ -119,7 +120,7 @@
       getJSON("legislator_images.json").catch(function () { return null; })
     ]).then(function (res) {
       if (!res[0]) {
-        activityEl.innerHTML = stateHtml("error", "Recent bills didn't load", "The legislation dashboard still works.", BASE + "legislation.html", "Open legislation");
+        activityEl.innerHTML = stateHtml("error", "Recent bills didn't load", "The legislation dashboard still works.", EXPLORE, "Open legislation");
         return;
       }
       var people = res[1] || {}, photos = res[2] || {};
@@ -139,7 +140,7 @@
         return p ? BASE + p : "";
       }
       if (!rows.length) {
-        activityEl.innerHTML = stateHtml("empty", "No recent bills yet", "New activity shows up after the next refresh.", BASE + "legislation.html", "Browse all bills");
+        activityEl.innerHTML = stateHtml("empty", "No recent bills yet", "New activity shows up after the next refresh.", EXPLORE, "Browse all bills");
         return;
       }
       var MAX_SPON = 3;
@@ -180,7 +181,7 @@
         var sponHtml = spItems ? '<div class="ar-sponsors">' + spItems + moreHtml + '</div>' : "";
         var titleHtml = title ? '<span class="ar-title">' + esc(title) + '</span>' : "";
         var descHtml = action ? '<div class="desc">' + esc(action) + '</div>' : "";
-        return '<a class="activity-row rich" href="' + BASE + 'legislation.html#bill=' + escAttr(billKey(b)) + '">' +
+        return '<a class="activity-row rich" href="' + EXPLORE + '#bill=' + escAttr(billKey(b)) + '">' +
           '<div class="ar-head"><span class="ar-idtitle"><span class="tag">' + esc(st) + ' · ' + esc(b.id) + '</span>' +
           titleHtml + '</span><span class="when">' + esc(ago(b.latest_action)) + '</span></div>' +
           descHtml + tagsHtml + sponHtml + '</a>';

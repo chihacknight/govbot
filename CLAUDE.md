@@ -501,64 +501,20 @@ pipeline follows in using Google News' public RSS rather than scraping). Reuses 
 fails → that sponsor just isn't pictured).
 Offline-tested with injected fetch/wiki/commons functions: `python3 scripts/test_fetch_sponsor_photos.py`.
 
-**Illinois bill synopses ("What this bill is about").** Illinois is the one jurisdiction whose
-dashboard bills read badly: the stored `title` is the ILGA cryptic short-code ("$DFPR-TECH",
-"URBAN PROBLEMS-TECH") and govbot's metadata carries **no abstract** (unlike CA/FL/CO/MD/… which
-already ship a readable title), so the plain-language synopsis is missing. `scripts/build_il_summaries.py`
-fills the gap: for each IL bill it reads the bill's **full-text PDF** (the `versions[].links[]` PDF in
-that bill's `metadata.json`), extracts it with `pdftotext` (poppler, the same tool the elections BOE
-step uses), and pulls out the official **"SYNOPSIS AS INTRODUCED"** — dropping the leading run of bare
-statute citations ("New Act", "30 ILCS 105/5.10 new") and keeping the prose (`extract_synopsis`, a pure
-offline-tested function; the synopsis-extraction idea is adapted from the same author's
-`frankies2727/CHN-SocialMedia-Govbot-Main` `bill_text.py`). Output is
-`docs/src/dashboard/il_summaries.json` = `{"il~<session>~<id>": "<synopsis>"}`, the same `billKey`
-the frontend builds. **Bounded + incremental:** a bill's "as introduced" synopsis never changes, so a
-summarized bill is cached and never re-fetched; each run summarizes at most `--cap` (1500) new bills, so
-the ~12.8k IL backlog backfills over successive twice-daily deploys and steady state costs only the
-day's new bills. The cache is carried between runs by `actions/cache` (deploy-docs.yml, "Cache/Build
-Illinois bill synopses", after `data.json` is built); the file is a **`.gitignore`d build artifact**
-(never committed). **Fail-soft with transient-vs-permanent caching:** a bill with no PDF link or with
-extractable text but no synopsis is cached as `""` (a confirmed no-synopsis, not retried), but a
-*transient* failure (metadata/PDF unreachable, or `pdftotext` unavailable → empty extraction) is left
-**uncached** so it retries next run — an outage never poisons the backlog. The frontend keeps the
-official short-code as the `title` and shows the synopsis as the plain-language summary: the legislation
-bill modal's "What is this bill about" (`plainSummary`'s fallback chain: `il_summaries.json[billKey]`
-→ the metadata **abstract** → the longest descriptive **`other_titles`** entry (Open States frequently
-stores the plain "AN ACT relating to…" description there while `title` is a short name like Wyoming's
-"Fast Track Permits Act." — this was the biggest source of previously-empty summaries) → the bill's
-own **title** when it reads like a description (not an Illinois cryptic short-code, via
-`looksDescriptive`) → the record's **`subject`** tags → else a "see the official source" note. A
-shouty ALL-CAPS title is title-cased for readability by `prettyTitle`, but **only** when it carries no
-lowercase letters at all — so a title with case-sensitive statute citations like "§ 26603(d)(5)(B)" is
-left verbatim rather than risk corrupting subsection case), and a synopsis line on the elections page's
-"Recent Illinois legislative activity"
-(`.ilrc-syn`) and Springfield (`.sf-syn`) cards. All fetched fail-soft (absent before the first backfill
-→ the pages fall back). Offline-tested against real extracted IL bill text in
-`scripts/__snapshots__/il_fulltext/`: `python3 scripts/test_build_il_summaries.py`.
-
-**Official summaries for MI / TN / ID / LA.** In many states govbot's metadata has no abstract, so
-"What this bill is about" used to just restate the title. Four of those legislatures publish a
-nonpartisan summary of each bill that Open States already links in the bill's `documents`:
-Michigan's House/Senate Fiscal Agency analyses (`SUMMARY:` / `CONTENT`), Tennessee's fiscal note
-(`SUMMARY OF BILL:`), Idaho's Statement of Purpose, and Louisiana's digest (its `Abstract:` unless it
-only restates the title, else the "Proposed/New law" paragraphs). `scripts/build_bill_summaries.py`
-reads them (HTML preferred, PDFs via `pdftotext`) into **`docs/src/dashboard/summaries/<state>.json`**
-= `{billKey: [summary, source document URL]}` — a **`.gitignore`d build artifact** carried between runs
-by `actions/cache` (deploy-docs.yml, "Cache/Build official bill summaries", and in the fast-path
-built-data cache). **Never the wrong bill:** a summary is kept only when the document's header names
-that bill's number (`mentions_bill`) — Open States sometimes links another bill's document (a TN HB
-linked to a different SB's fiscal note). Same bounded/incremental/fail-soft model as the IL synopses
-(cap per run, newest activity first, round-robin across states; a definitive miss is cached
-`["",""]`, a transient failure retries). Its User-Agent is `chihacknight-civic-data/1.0`: Michigan's
-site returns 403 for any UA containing "bot" or a URL. The legislation modal loads only the opened
-bill's state file (`SUMMARY_STATES` in legislation.html — keep in sync with the script's `STATES`),
-shows the summary (bullet lines kept, `.m-plain.is-lines`) with a **"Read the official summary ↗"**
-link (the shard's source URL, else any summary-type document in the record — analyses, digests,
-bill reports — so CA/FL/OH get the link too). When the only text left would repeat the title, the
-modal says instead that the legislature hasn't published a plain-language summary and links the
-full bill text — only when the record loaded (a failed fetch never claims that). Offline-tested
-against real documents in `scripts/__snapshots__/bill_summaries/`:
-`python3 scripts/test_build_bill_summaries.py`.
+**Explore Legislation is its own site (Dec 2026)**: [Govbot Explore Bills](https://frankies2727.github.io/govbot-explore-bills/), repo
+`frankies2727/govbot-explore-bills` (the page and the builders for the summaries only it shows moved there with their
+history: `build_il_summaries.py` — the Illinois "Synopsis as introduced" — and `build_bill_summaries.py` — the MI/TN/ID/LA
+official summaries; its CLAUDE.md holds the page notes). It deploys on GitHub Pages in about a minute and refreshes the
+summaries twice a day, after this repo's scheduled builds. Here, `dashboard/legislation.html` is a forwarder that keeps
+the hash (`#bill=`, `#state=`, `#q=`); the header, drawer, footer, homepage rows, Made With Govbot, Download page, search
+results, the archived elections page and each CSV row's link point at the new site. **Govbot still builds and publishes
+the bill data that page reads**, by full address: `bills/` (index, per-state, `chi_aux`, search), `people.json`, `flags/`
+and `downloads/` — keep those paths and shapes stable (a change lands here first). It also reads `bills/index.json`'s
+`repos` map to find each bill's data repo. The page notes below that describe `legislation.html` (the map, catalog, bill
+card, book animation, deep links) now describe that site's `site/index.html`. The Illinois synopses had been empty since
+the reorg: ilga.gov sends an incomplete certificate chain and answers 403 to a User-Agent containing "bot" or a URL; the
+new repo fixes both. `actions/scrape-elections/main.py` still links Springfield bills to `legislation.html#bill=` (the
+forwarder carries them).
 
 The **"Next hearings open to comment"** card renders each date as a little
 **calendar figure** (`.mini-date`: a gold month band with two binding rings, a big day numeral, and
@@ -935,8 +891,8 @@ The Pages site has a **civic landing homepage (mdbook root) plus three dashboard
 How-Govbot-Works page plus a global search page**:
 `docs/src/readme.md` → the site root (the **civic landing / Homepage**),
 `docs/src/dashboard/index.html` (**redirect** → `../`, the old dashboard homepage retired),
-`docs/src/dashboard/legislation.html` (**Explore Legislation** — the legislation dashboard,
-formerly `index.html`; deep links are `legislation.html#q=<billid>`),
+`docs/src/dashboard/legislation.html` (**forwarder** → Govbot Explore Bills, its own site since Dec 2026;
+it keeps `#bill=` / `#state=` / `#q=` hashes),
 `docs/src/dashboard/hearings.html` (**forwarder** → Govbot Public Hearings, its own site),
 `docs/src/dashboard/michigan-elections.html`, `minnesota-elections.html` and `wisconsin-elections.html`
 (**Michigan / Minnesota / Wisconsin Elections**: each forwards to its Know Your Ballot guide,
@@ -1046,8 +1002,8 @@ those paths, and full-refreshes only if anything else remains; PRs always skip) 
 pipeline steps are all guarded `if: steps.gate.outputs.refresh == 'true'`, so they're skipped and mdbook
 builds + deploys with the committed data. Markdown docs never feed the data pipeline, so a docs-only
 change (updating this file included) stays fast; mdbook still rebuilds so any published `.md` page
-updates. The committed `data.json` is a tiny sample, the `.gitignore`d artifacts (`il_summaries.json`,
-`summaries/`, `legislator_images.json` + `assets/legislators/`) aren't committed at all, and the committed
+updates. The committed `data.json` is a tiny sample, the `.gitignore`d artifacts (`legislator_images.json` +
+`assets/legislators/`) aren't committed at all, and the committed
 `people.json`, `maps.json` and
 `elections.json`/`elections.xml`/`elections/` are **old samples** the pipeline never writes back — so a full
 build snapshots **all** of them into a rolling `actions/cache` (`govbot-built-data-<run_id>`, restore-key
