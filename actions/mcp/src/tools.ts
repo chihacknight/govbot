@@ -1216,10 +1216,13 @@ function pushCaveats(lines: string[], caveats: string[] | undefined): void {
 }
 
 /**
- * When this computer last fetched a jurisdiction's repo, as `YYYY-MM-DD` (UTC),
- * or null if it cannot be told. No network, no `git` process: the newest mtime of
- * `.git/FETCH_HEAD` (written by every fetch/pull) and `.git/logs/HEAD` (written by
- * the clone and by any pull that moves HEAD), else `.git/HEAD` (set at clone).
+ * When a jurisdiction's checkout last moved on this computer, as local-time
+ * `YYYY-MM-DD`, or null if it cannot be told. No network, no `git` process: the
+ * newest mtime of `.git/logs/HEAD` (written by the clone and by any pull that moves
+ * HEAD), else `.git/HEAD` (set at clone). `FETCH_HEAD` is deliberately not used: a
+ * fetch writes it even when the following merge fails, which would show a fresh
+ * date on old data. A pull that changes nothing does not bump the date, which errs
+ * toward "older".
  *
  * This is a download date, not the date of the legislature's newest action:
  * `query coverage` does not expose that, and nothing cheap on disk does. A repo
@@ -1233,14 +1236,14 @@ export function downloadedDate(
   for (const name of [`${locale}${suffix}`, `${locale}-data-pipeline`]) {
     const git = join(reposDir, name, ".git");
     let newest = 0;
-    for (const file of ["FETCH_HEAD", "logs/HEAD", "HEAD"]) {
+    for (const file of ["logs/HEAD", "HEAD"]) {
       try {
         newest = Math.max(newest, statSync(join(git, file)).mtimeMs);
       } catch {
         // missing file: try the next
       }
     }
-    if (newest > 0) return new Date(newest).toISOString().slice(0, 10);
+    if (newest > 0) return new Date(newest).toLocaleDateString("en-CA");
   }
   return null;
 }
@@ -1288,6 +1291,8 @@ export function describeCoverage(
         `    Downloaded to this computer: ${downloaded}. The legislature may have acted since; ` +
           `this is not the date of its newest action.`,
       );
+    } else {
+      lines.push("    Download date unknown; the legislature may have acted since.");
     }
     if (entry.roll_call_data === "none") {
       lines.push(
