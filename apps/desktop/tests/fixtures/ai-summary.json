@@ -1,0 +1,11 @@
+{
+  "label": "AI summary",
+  "generated_by": "AI",
+  "headline": "Sets a rule",
+  "summary": "It sets a rule for how counties report their budgets.",
+  "based_on": "the bill text",
+  "truncated": true,
+  "model": "gemma3:4b",
+  "generated_at": "2026-12-05T10:00:00Z",
+  "disclaimer": "Written by an AI model from the bill's text. It can be wrong or leave things out: read the bill itself before relying on it."
+}

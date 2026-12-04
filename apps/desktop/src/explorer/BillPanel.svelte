@@ -24,6 +24,7 @@
     votersByOption,
     votesNewestFirst,
     citationLine,
+    summaryDetails,
     type BillDetail,
   } from "./billPanel.ts";
 
@@ -179,6 +180,18 @@
       <p class="error" role="alert">{error}</p>
       <button class="ghost sm" onclick={load}>Try again</button>
     {:else if detail && b}
+      {#if detail.summary}
+        <section class="ai" aria-labelledby="h-ai">
+          <h3 id="h-ai"><span class="chip">{detail.summary.label}</span></h3>
+          {#if detail.summary.headline}<p class="ai-head">{detail.summary.headline}</p>{/if}
+          <p>{detail.summary.summary}</p>
+          <p class="muted small">{summaryDetails(detail.summary)}</p>
+          <p class="muted small">{detail.summary.disclaimer}</p>
+        </section>
+      {:else if detail.summary_error}
+        <p class="muted small" role="status">AI summary not shown: {detail.summary_error}</p>
+      {/if}
+
       <section aria-labelledby="h-status">
         <h3 id="h-status">Status</h3>
         <ol class="timeline" aria-label="How far the bill got">
@@ -455,6 +468,21 @@
     border-radius: var(--gb-radius-pill);
     border: 1px solid var(--gb-border-strong);
     vertical-align: 1px;
+  }
+  .ai {
+    padding: 10px 12px;
+    border-radius: var(--gb-radius, 10px);
+    border: 1px dashed var(--gb-border-strong);
+    background: var(--app-inset);
+  }
+  .ai h3 {
+    margin: 0 0 6px;
+  }
+  .ai p {
+    margin: 4px 0;
+  }
+  .ai-head {
+    font-weight: 600;
   }
   .latest {
     margin-top: 8px;
