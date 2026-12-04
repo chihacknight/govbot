@@ -43,11 +43,8 @@ jobs:
       # staying in step with jurisdictions.yml. They do NOT run on scheduled or
       # manual runs, on purpose: a failing check must never stop the twice-daily
       # data refresh or the deploy (a scheduled run builds a main commit that its
-      # push run already checked).
-      - uses: actions/setup-python@v5
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
-        with:
-          python-version: "3.12"
+      # push run already checked). They use the runner's python3, like the
+      # pipeline, so push and scheduled runs see the same interpreter.
       - name: Install script requirements
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         run: python3 -m pip install -r scripts/requirements.txt
