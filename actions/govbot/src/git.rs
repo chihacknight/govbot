@@ -194,13 +194,13 @@ pub fn shadowed_session_dirs(repos_dir: &Path) -> std::collections::HashSet<std:
         let folders = repo_folders(locale.as_lowercase());
         let Some((old, pairs)) = folders.split_first() else { continue };
         for pair in pairs {
-            let Ok(states) = std::fs::read_dir(repos_dir.join(pair).join("country:us")) else { continue };
+            let Ok(states) = std::fs::read_dir(repos_dir.join(pair).join(crate::layout::country_us())) else { continue };
             for state in states.flatten() {
                 let Ok(sessions) = std::fs::read_dir(state.path().join("sessions")) else { continue };
                 for session in sessions.flatten() {
                     let old_dir = repos_dir
                         .join(old)
-                        .join("country:us")
+                        .join(crate::layout::country_us())
                         .join(state.file_name())
                         .join("sessions")
                         .join(session.file_name());

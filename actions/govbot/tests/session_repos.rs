@@ -19,7 +19,8 @@ fn bill(repos: &Path, folder: &str, session: &str, id: &str) {
 fn bill_in(repos: &Path, folder: &str, state: &str, session: &str, id: &str) {
     let dir = repos
         .join(folder)
-        .join(format!("country:us/state:{}/sessions", state))
+        .join(govbot::layout::state_dir(state))
+        .join("sessions")
         .join(session)
         .join("bills")
         .join(id);
@@ -133,8 +134,12 @@ fn a_seeded_session_is_read_from_its_pair_only() {
     );
     let shadowed = git::shadowed_session_dirs(tmp.path());
     assert!(git::is_shadowed(
-        &tmp.path().join("il-legislation/country:us/state:il/sessions/104th/bills/HB2/metadata.json"),
+        &tmp.path()
+            .join("il-legislation")
+            .join(govbot::layout::state_dir("il"))
+            .join("sessions/104th/bills/HB2/metadata.json"),
         &shadowed
     ));
-    assert!(!git::is_shadowed(&tmp.path().join("il-104th/country:us/state:il/sessions/104th"), &shadowed));
+    let pair_session = tmp.path().join("il-104th").join(govbot::layout::state_dir("il")).join("sessions/104th");
+    assert!(!git::is_shadowed(&pair_session, &shadowed));
 }

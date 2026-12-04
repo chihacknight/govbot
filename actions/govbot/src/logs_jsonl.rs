@@ -278,7 +278,7 @@ mod tests {
     }
 
     fn bill(dir: &Path) -> PathBuf {
-        let bill = dir.join("country:us/state:wy/sessions/2025/bills/SF0001");
+        let bill = dir.join(crate::layout::state_dir("wy")).join("sessions/2025/bills/SF0001");
         std::fs::create_dir_all(&bill).unwrap();
         bill
     }
@@ -350,7 +350,7 @@ mod tests {
         let action = bill.join("logs/20250131T030931Z.classification.introduction.lower.json");
         std::fs::write(&action, r#"{"action": {"description": "Introduced"}, "bill_id": "SF0001"}"#).unwrap();
         std::fs::write(bill.join("logs/20250205T173055Z_vote_event_fail.json"), r#"{"result": "fail", "motion_text": "x"}"#).unwrap();
-        let session_logs = tmp.path().join("country:us/state:wy/sessions/2025/logs");
+        let session_logs = tmp.path().join(crate::layout::state_dir("wy")).join("sessions/2025/logs");
         std::fs::create_dir_all(&session_logs).unwrap();
         let copy = session_logs.join("20250131T030931Z.classification.introduction.lower.json");
         std::fs::copy(&action, &copy).unwrap();

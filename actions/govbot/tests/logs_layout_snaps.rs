@@ -50,7 +50,7 @@ fn mocks_copy() -> (tempfile::TempDir, PathBuf) {
 
 fn bill_dirs(repo: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    for session in std::fs::read_dir(repo.join("country:us/state:wy/sessions")).unwrap() {
+    for session in std::fs::read_dir(repo.join(govbot::layout::state_dir("wy")).join("sessions")).unwrap() {
         let bills = session.unwrap().path().join("bills");
         for bill in std::fs::read_dir(bills).unwrap() {
             out.push(bill.unwrap().path());

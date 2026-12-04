@@ -289,8 +289,7 @@ impl TagScores {
     /// `<tags_dir>/country:us/state:<x>/sessions/<session>/tags/`, where `govbot tag` writes.
     pub(crate) fn session_dir(tags_dir: &std::path::Path, jurisdiction: &Jurisdiction, session_id: &str) -> PathBuf {
         tags_dir
-            .join("country:us")
-            .join(format!("state:{}", jurisdiction.path_segment()))
+            .join(crate::layout::state_dir(jurisdiction.path_segment()))
             .join("sessions")
             .join(session_id)
             .join("tags")
