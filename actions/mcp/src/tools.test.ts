@@ -6,14 +6,21 @@
  * that would fail silently and wrongly.
  */
 
+// The download-date tests format in local time from UTC fixtures; pin the zone so they pass everywhere.
+process.env.TZ = "UTC";
+
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
   countScoredBills,
+  describeCoverage,
   describeTagCoverage,
+  downloadedDate,
   describeVoteSummary,
   detectTaggingMode,
   normalizeLocale,
@@ -398,4 +405,77 @@ test("an ambiguous or unknown name explains itself and lists what is valid", () 
 
 test("every table value is a real code", () => {
   assert.equal(resolveLocales(["wa", "dc", "pr", "gu", "vi", "mp", "usa"]).hasOwnProperty("codes"), true);
+});
+
+/** Run `body` with the default repo naming and a temp repos folder that is removed afterwards. */
+function withReposDir(body: (repos: string) => void): void {
+  const saved = process.env.GOVBOT_REPO_URL_TEMPLATE;
+  delete process.env.GOVBOT_REPO_URL_TEMPLATE;
+  const repos = mkdtempSync(join(tmpdir(), "govbot-dl-"));
+  try {
+    body(repos);
+  } finally {
+    rmSync(repos, { recursive: true, force: true });
+    if (saved !== undefined) process.env.GOVBOT_REPO_URL_TEMPLATE = saved;
+  }
+}
+
+test("downloadedDate reads the checkout time from the repo's .git, never invents one", () => {
+  withReposDir((repos) => {
+    const git = join(repos, "il-legislation", ".git");
+    mkdirSync(git, { recursive: true });
+    writeFileSync(join(git, "HEAD"), "ref: refs/heads/main\n");
+    utimesSync(join(git, "HEAD"), new Date("2026-09-01T12:00:00Z"), new Date("2026-09-01T12:00:00Z"));
+    assert.equal(downloadedDate("il", repos), "2026-09-01");
+    // A later logs/HEAD wins over the clone-time HEAD.
+    mkdirSync(join(git, "logs"));
+    writeFileSync(join(git, "logs", "HEAD"), "");
+    utimesSync(join(git, "logs", "HEAD"), new Date("2026-10-20T12:00:00Z"), new Date("2026-10-20T12:00:00Z"));
+    assert.equal(downloadedDate("il", repos), "2026-10-20");
+    // A fetch alone (FETCH_HEAD) must not move the date: the merge may have failed.
+    writeFileSync(join(git, "FETCH_HEAD"), "");
+    utimesSync(join(git, "FETCH_HEAD"), new Date("2026-11-30T12:00:00Z"), new Date("2026-11-30T12:00:00Z"));
+    assert.equal(downloadedDate("il", repos), "2026-10-20");
+    assert.equal(downloadedDate("wy", repos), null);
+  });
+});
+
+function illinoisCoverage(repos: string): string {
+  return describeCoverage(
+    {
+      query: {},
+      results: [],
+      truncation: { returned: 0, total_matching: 0, limit: 0 },
+      coverage: [
+        {
+          jurisdiction: { id: "x", name: "Illinois", locale: "il" },
+          bills: 3,
+          vote_events: 0,
+          member_vote_rows: 0,
+          roll_call_data: "none",
+          sessions: ["104th"],
+        },
+      ],
+    },
+    { tags: {} } as never,
+    { requested: [], cloned: ["il"], reposDir: repos },
+  );
+}
+
+test("check_local_data text states the download date and that it is not the newest action", () => {
+  withReposDir((repos) => {
+    const git = join(repos, "il-legislation", ".git");
+    mkdirSync(git, { recursive: true });
+    writeFileSync(join(git, "HEAD"), "x");
+    utimesSync(join(git, "HEAD"), new Date("2026-09-01T12:00:00Z"), new Date("2026-09-01T12:00:00Z"));
+    const text = illinoisCoverage(repos);
+    assert.match(text, /Downloaded to this computer: 2026-09-01/);
+    assert.match(text, /not the date of its newest action/);
+  });
+});
+
+test("check_local_data text says so when the download date is unknown", () => {
+  withReposDir((repos) => {
+    assert.match(illinoisCoverage(repos), /Download date unknown; the legislature may have acted since\./);
+  });
 });
