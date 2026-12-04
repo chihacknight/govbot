@@ -375,7 +375,7 @@ fn short_sha(sha: &str) -> String {
 /// field out of the object inside.
 ///
 /// `"~{\"classification\": \"lower\"}"` -> `"lower"`.
-fn pseudo_json_field(raw: Option<&Value>, field: &str) -> String {
+pub(crate) fn pseudo_json_field(raw: Option<&Value>, field: &str) -> String {
     let Some(text) = raw.and_then(Value::as_str) else {
         return String::new();
     };
@@ -407,7 +407,7 @@ fn string_array(value: Option<&Value>) -> Vec<String> {
 /// A jurisdiction's local repo folders that are cloned, in a fixed order: the old
 /// one-repo-per-state folder (`<locale>-legislation`) first, then each session pair's
 /// (see git::repo_targets). Each is (folder name, its `.../state:<x>/sessions` dir).
-fn cloned_roots(repos_dir: &Path, jurisdiction: &Jurisdiction) -> Vec<(String, PathBuf)> {
+pub fn cloned_roots(repos_dir: &Path, jurisdiction: &Jurisdiction) -> Vec<(String, PathBuf)> {
     let mut folders = crate::git::repo_folders(&jurisdiction.locale);
     if !folders.contains(&jurisdiction.repo_name()) {
         folders.insert(0, jurisdiction.repo_name());
@@ -435,7 +435,7 @@ pub fn repo_dir(repos_dir: &Path, jurisdiction: &Jurisdiction) -> PathBuf {
     repos_dir.join(jurisdiction.repo_name())
 }
 
-fn session_ids(root: &Path) -> Vec<String> {
+pub fn session_ids(root: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
@@ -485,7 +485,7 @@ where
 }
 
 /// The bills of one repo folder; returns Stop if the visitor stopped.
-fn for_each_bill_in<F>(
+pub(crate) fn for_each_bill_in<F>(
     repos_dir: &Path,
     jurisdiction: &Jurisdiction,
     repo_name: &str,

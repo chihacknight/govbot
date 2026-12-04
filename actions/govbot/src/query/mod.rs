@@ -38,6 +38,8 @@ pub enum QueryKind {
     People,
     /// What data is present and what it can and cannot answer.
     Coverage,
+    /// Every bill as a compact row, cached per repo (see `crate::index::catalog`).
+    Catalog,
 }
 
 impl QueryKind {
@@ -47,6 +49,7 @@ impl QueryKind {
             "votes" | "vote" | "vote_events" => Some(QueryKind::Votes),
             "people" | "person" => Some(QueryKind::People),
             "coverage" => Some(QueryKind::Coverage),
+            "catalog" => Some(QueryKind::Catalog),
             _ => None,
         }
     }
@@ -57,6 +60,7 @@ impl QueryKind {
             QueryKind::Votes => "votes",
             QueryKind::People => "people",
             QueryKind::Coverage => "coverage",
+            QueryKind::Catalog => "catalog",
         }
     }
 }
@@ -120,6 +124,9 @@ pub struct Truncation {
 
 /// Run a query.
 pub fn run(request: &QueryRequest) -> Result<QueryResponse> {
+    if request.kind == QueryKind::Catalog {
+        anyhow::bail!("Catalog queries have their own shape: use `crate::index::catalog::run`.");
+    }
     // People and coverage have no topic filter. Running anyway would echo the
     // `tag` back in `query` while ignoring it, which reads as "filtered by topic".
     if matches!(request.kind, QueryKind::People | QueryKind::Coverage) {
@@ -184,7 +191,7 @@ pub fn run(request: &QueryRequest) -> Result<QueryResponse> {
             (results, total, caveats)
         }
         QueryKind::People => query_people(request)?,
-        QueryKind::Coverage => (Vec::new(), 0, Vec::new()),
+        QueryKind::Coverage | QueryKind::Catalog => (Vec::new(), 0, Vec::new()),
     };
     caveats.extend(extra_caveats);
 
@@ -1880,7 +1887,7 @@ fn describe_surname_link(resolved: &NameMatch, minimum: Confidence) -> Option<St
     }
 }
 
-fn truncate(text: &str, max_chars: usize) -> String {
+pub(crate) fn truncate(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_string();
     }

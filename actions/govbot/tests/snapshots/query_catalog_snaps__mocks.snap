@@ -1,0 +1,275 @@
+---
+source: tests/query_catalog_snaps.rs
+expression: out
+---
+{
+  "bills": [
+    {
+      "bill": "HB0001",
+      "chamber": "lower",
+      "id": "HB0001",
+      "introduced": "2025-01-29",
+      "latest_action": "2025-03-06",
+      "latest_action_desc": "H See Mirror Bill SF0001",
+      "path": "country:us/state:wy/sessions/2025/bills/HB0001/metadata.json",
+      "session": "2025",
+      "sponsors": [
+        "Appropriations"
+      ],
+      "state": "wy",
+      "title": "General government appropriations-2.",
+      "url": "https://wyoleg.gov/Legislation/2025/HB0001"
+    },
+    {
+      "bill": "HB0002",
+      "chamber": "lower",
+      "id": "HB0002",
+      "introduced": "2024-12-03",
+      "latest_action": "2025-02-11",
+      "latest_action_desc": "H COW:H Did not consider for COW",
+      "path": "country:us/state:wy/sessions/2025/bills/HB0002/metadata.json",
+      "session": "2025",
+      "sponsors": [
+        "Travel, Recreation, Wildlife and Cultural Resource"
+      ],
+      "state": "wy",
+      "title": "Hunting license application fees increase.",
+      "url": "https://wyoleg.gov/Legislation/2025/HB0002"
+    },
+    {
+      "bill": "HB0003",
+      "chamber": "lower",
+      "id": "HB0003",
+      "introduced": "2024-12-03",
+      "latest_action": "2025-03-03",
+      "latest_action_desc": "H:Died in Committee Returned Bill Pursuant to HR 5-4",
+      "path": "country:us/state:wy/sessions/2025/bills/HB0003/metadata.json",
+      "session": "2025",
+      "sponsors": [
+        "Travel, Recreation, Wildlife and Cultural Resource"
+      ],
+      "state": "wy",
+      "title": "Animal abuse-predatory animals.",
+      "url": "https://wyoleg.gov/Legislation/2025/HB0003"
+    },
+    {
+      "bill": "HB0004",
+      "chamber": "lower",
+      "id": "HB0004",
+      "introduced": "2024-12-03",
+      "latest_action": "2025-02-25",
+      "latest_action_desc": "Assigned Chapter Number 38",
+      "path": "country:us/state:wy/sessions/2025/bills/HB0004/metadata.json",
+      "session": "2025",
+      "sponsors": [
+        "Travel, Recreation, Wildlife and Cultural Resource"
+      ],
+      "state": "wy",
+      "title": "Snowmobile registration and user fees.",
+      "url": "https://wyoleg.gov/Legislation/2025/HB0004"
+    },
+    {
+      "bill": "HB0005",
+      "chamber": "lower",
+      "id": "HB0005",
+      "introduced": "2024-12-03",
+      "latest_action": "2025-02-27",
+      "latest_action_desc": "Assigned Chapter Number 50",
+      "path": "country:us/state:wy/sessions/2025/bills/HB0005/metadata.json",
+      "session": "2025",
+      "sponsors": [
+        "Travel, Recreation, Wildlife and Cultural Resource"
+      ],
+      "state": "wy",
+      "title": "Fishing outfitters and guides-registration of fishing boats.",
+      "url": "https://wyoleg.gov/Legislation/2025/HB0005"
+    },
+    {
+      "bill": "HB0002",
+      "chamber": "lower",
+      "id": "HB0002",
+      "introduced": "2025-12-01",
+      "latest_action": "2025-12-01",
+      "latest_action_desc": "Bill Number Assigned",
+      "path": "country:us/state:wy/sessions/2026/bills/HB0002/metadata.json",
+      "session": "2026",
+      "sponsors": [
+        "Filer",
+        "Geringer",
+        "Love",
+        "Nethercott"
+      ],
+      "state": "wy",
+      "title": "Fast Track Permits Act.",
+      "url": "https://wyoleg.gov/Legislation/2026/HB0002"
+    },
+    {
+      "bill": "HB0003",
+      "chamber": "lower",
+      "id": "HB0003",
+      "introduced": "2025-12-01",
+      "latest_action": "2025-12-01",
+      "latest_action_desc": "Bill Number Assigned",
+      "path": "country:us/state:wy/sessions/2026/bills/HB0003/metadata.json",
+      "session": "2026",
+      "sponsors": [
+        "Labor, Health and Social Services"
+      ],
+      "state": "wy",
+      "title": "Wyoming pregnancy centers-autonomy and rights.",
+      "url": "https://wyoleg.gov/Legislation/2026/HB0003"
+    },
+    {
+      "bill": "HB0004",
+      "chamber": "lower",
+      "id": "HB0004",
+      "introduced": "2025-12-01",
+      "latest_action": "2025-12-01",
+      "latest_action_desc": "Bill Number Assigned",
+      "path": "country:us/state:wy/sessions/2026/bills/HB0004/metadata.json",
+      "session": "2026",
+      "sponsors": [
+        "Labor, Health and Social Services"
+      ],
+      "state": "wy",
+      "title": "Birthing centers-Medicaid coverage.",
+      "url": "https://wyoleg.gov/Legislation/2026/HB0004"
+    },
+    {
+      "bill": "HB0005",
+      "chamber": "lower",
+      "id": "HB0005",
+      "introduced": "2025-12-01",
+      "latest_action": "2025-12-01",
+      "latest_action_desc": "Bill Number Assigned",
+      "path": "country:us/state:wy/sessions/2026/bills/HB0005/metadata.json",
+      "session": "2026",
+      "sponsors": [
+        "Minerals, Business and Economic Development"
+      ],
+      "state": "wy",
+      "title": "Oil and gas bonding pool-investment and earnings.",
+      "url": "https://wyoleg.gov/Legislation/2026/HB0005"
+    },
+    {
+      "bill": "HB0006",
+      "chamber": "lower",
+      "id": "HB0006",
+      "introduced": "2025-12-01",
+      "latest_action": "2025-12-01",
+      "latest_action_desc": "Bill Number Assigned",
+      "path": "country:us/state:wy/sessions/2026/bills/HB0006/metadata.json",
+      "session": "2026",
+      "sponsors": [
+        "Labor, Health and Social Services"
+      ],
+      "state": "wy",
+      "title": "Unemployment insurance coverage-period and reporting.",
+      "url": "https://wyoleg.gov/Legislation/2026/HB0006"
+    },
+    {
+      "bill": "B1-38",
+      "chamber": "legislature",
+      "id": "B 1-38",
+      "path": "country:us/state:gu/sessions/38th/bills/B1-38/metadata.json",
+      "session": "38th",
+      "sponsors": [
+        "Telo T. Taitague"
+      ],
+      "state": "gu",
+      "title": "AN ACT TO AMEND § 26603(d)(5)(B) OF ARTICLE 2, CHAPTER 26, TITLE 11 GUAM CODE ANNOTATED, RELATIVE TO THE ANNUAL APPROPRIATION LEVEL TO THE GUAM CANCER TRUST FUND.",
+      "url": "https://guamlegislature.gov/bills/"
+    },
+    {
+      "bill": "B10-38",
+      "chamber": "legislature",
+      "id": "B 10-38",
+      "path": "country:us/state:gu/sessions/38th/bills/B10-38/metadata.json",
+      "session": "38th",
+      "sponsors": [
+        "Eulogio Shawn Gumataotao"
+      ],
+      "state": "gu",
+      "title": "AN ACT TO ADD NEW §§ 4131 AND 4131.1 TO ARTICLE 1 OF CHAPTER 4, TITLE 4, GUAM CODE ANNOTATED, RELATIVE TO ESTABLISHING THE GOVERNMENT OF GUAM PUBLIC SAFETY AND LAW ENFORCEMENT OFFICERS’ LINE OF DUTY DEATH BENEFIT, AND TO REQUIRE THE DEVELOPMENT OF ADMINISTRATIVE RULES AND REGULATIONS.",
+      "url": "https://guamlegislature.gov/bills/"
+    },
+    {
+      "bill": "B100-38",
+      "chamber": "legislature",
+      "id": "B 100-38",
+      "path": "country:us/state:gu/sessions/38th/bills/B100-38/metadata.json",
+      "session": "38th",
+      "sponsors": [
+        "Sabina Flores Perez"
+      ],
+      "state": "gu",
+      "title": "AN ACT TO AMEND § 1102, CHAPTER 1, DIVISION 1; TO AMEND § 2407(f) OF ARTICLE 4, CHAPTER 2, DIVISION 1; AMEND ARTICLE 1, CHAPTER 12; ADD A NEW § 12101.1 OF ARTICLE 1, CHAPTER 12; ADD A NEW § 80110 (c)(11) TO CHAPTER 80, DIVISION 4; ADD A NEW § 86105 (e) TO CHAPTER 86, ALL OF TITLE 10, GUAM CODE ANNOT…",
+      "url": "https://guamlegislature.gov/bills/"
+    },
+    {
+      "bill": "B11-38",
+      "chamber": "legislature",
+      "id": "B 11-38",
+      "path": "country:us/state:gu/sessions/38th/bills/B11-38/metadata.json",
+      "session": "38th",
+      "sponsors": [
+        "Eulogio Shawn Gumataotao"
+      ],
+      "state": "gu",
+      "title": "AN ACT TO AMEND § 26202(a), § 26202(c), § 26202(d), § 26202(e), § 26202(f), § 26202(g), § 26202(h), § 26202(i), AND § 26202(j), ALL OF ARTICLE 2, CHAPTER 26, TITLE 11, GUAM CODE ANNOTATED, RELATIVE TO DELIVERING FINANCIAL RELIEF TO GUAM FAMILIES AND BUSINESSES IN THE FACE OF HIGHER COSTS OF LIVING, …",
+      "url": "https://guamlegislature.gov/bills/"
+    },
+    {
+      "bill": "B12-38",
+      "chamber": "legislature",
+      "id": "B 12-38",
+      "path": "country:us/state:gu/sessions/38th/bills/B12-38/metadata.json",
+      "session": "38th",
+      "sponsors": [
+        "Therese M. Terlaje"
+      ],
+      "state": "gu",
+      "title": "AN ACT TO RESERVE LOT NO. 2417-1-R7, THE FORMER DEPARTMENT OF PUBLIC HEALTH AND SOCIAL SERVICES MAIN BUILDING IN MANGILAO, FOR IMMEDIATE USE BY THE DEPARTMENT OF PUBLIC HEALTH AND SOCIAL SERVICES AND TO AUTHORIZE ITS USE FOR THE GUAM COMMUNITY COLLEGE NURSING PROGRAM.",
+      "url": "https://guamlegislature.gov/bills/"
+    }
+  ],
+  "jurisdictions": [
+    {
+      "id": "ocd-jurisdiction/country:us/state:wy/government",
+      "locale": "wy",
+      "repos": [
+        {
+          "bills": 10,
+          "cache": "off",
+          "repo": "wy-legislation"
+        }
+      ],
+      "sessions": [
+        "2025",
+        "2026"
+      ]
+    },
+    {
+      "id": "ocd-jurisdiction/country:us/state:gu/government",
+      "locale": "gu",
+      "repos": [
+        {
+          "bills": 5,
+          "cache": "off",
+          "repo": "gu-legislation"
+        }
+      ],
+      "sessions": [
+        "38th"
+      ]
+    }
+  ],
+  "query": {
+    "jurisdictions": [
+      "ocd-jurisdiction/country:us/state:wy/government",
+      "ocd-jurisdiction/country:us/state:gu/government"
+    ],
+    "type": "catalog"
+  },
+  "total": 15
+}

@@ -1468,6 +1468,8 @@ just mocks wy il     # Update mock data for testing
 
 `govbot index bills|people|all [--commit-manifest]` (`src/index/`) prints which bills were added/changed/removed since each index was built, from a per-repo `<govbot_data>/index/<repo>/<kind>/manifest.json` of sha256 input hashes; the index builders themselves land in follow-up PRs.
 
+`govbot query catalog [--jurisdiction il,wy] [--session S] [--tags-dir W]` (`src/index/catalog.rs`) prints every bill as a compact row (`state, session, id, bill, title, chamber, introduced, latest_action, latest_action_desc, sponsors, tags, url, path`), uncapped, as one line of JSON; it feeds the Desktop Explorer. Rows are cached per repo in `<govbot_data>/index/<repo>/bills/catalog.json`, keyed by sha256 of the HEAD commit + every `govbot tag` file for the repo's sessions + which sessions a session pair shadows + `CATALOG_SCHEMA` (bump it when rows change); `latest_action` is the newest action on or before today, and the cache lapses on `valid_until`, the first day a future-dated action becomes the latest. Repos without a HEAD (the mocks) are never cached. IL (12,809 bills): ~2.3 s to build, then a cache hit (`jurisdictions[].repos[].cache` says `hit`/`built`/`off`).
+
 ## When in Doubt
 
 1. Check existing snapshots for expected behavior
