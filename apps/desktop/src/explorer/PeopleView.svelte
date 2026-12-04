@@ -35,6 +35,14 @@
   let filters = $state<PeopleFilters>({ ...NO_PEOPLE_FILTERS });
   let open = $state<string | null>(null);
   let shownBills = $state(15);
+  // As in the Bills table: "Show more" focuses the first new bill.
+  let billList = $state<HTMLElement | null>(null);
+  async function showMoreBills() {
+    const first = shownBills;
+    shownBills += 25;
+    await tick();
+    billList?.querySelectorAll<HTMLElement>(".bill-id")[first]?.focus();
+  }
   // Bill counts are still being read (the catalog), so a count of 0 isn't final yet.
   let billsLoading = $state(false);
   let searchBox = $state<HTMLInputElement | null>(null);
@@ -219,7 +227,7 @@
             {#if open === p.ocd_person}
               <tr class="bills" id={`bills-${p.ocd_person}`}>
                 <td colspan="4">
-                  <ul>
+                  <ul bind:this={billList}>
                     {#each mine.slice(0, shownBills) as r (`${r.session}/${r.bill}`)}
                       <li>
                         <button class="bill-id" aria-label={`Open ${r.id}, ${r.session}`} onclick={(e) => openBill(r, e.currentTarget)}>{r.id}</button>
@@ -229,7 +237,7 @@
                     {/each}
                   </ul>
                   {#if mine.length > shownBills}
-                    <button class="link" onclick={() => (shownBills += 25)}>Show {thousands(Math.min(25, mine.length - shownBills))} more</button>
+                    <button class="link" onclick={showMoreBills}>Show {thousands(Math.min(25, mine.length - shownBills))} more</button>
                   {/if}
                 </td>
               </tr>

@@ -92,6 +92,15 @@
   let filters = $state<Filters>({ ...NO_FILTERS });
   let sortBy = $state<Sort>(DEFAULT_SORT);
   let shown = $state(PAGE);
+  // "Show more" focuses the first new row: the button sits below the rows it adds (and goes
+  // when there are no more), so focus would otherwise stay past them or be lost.
+  let tbody = $state<HTMLElement | null>(null);
+  async function showMore() {
+    const first = shown;
+    shown += PAGE;
+    await tick();
+    tbody?.querySelectorAll<HTMLElement>(".bill-id")[first]?.focus();
+  }
   // The bill open in the panel, and the row button that opened it (focus goes back there).
   let selected = $state<BillRef | null>(null);
   let opener: HTMLElement | null = null;
@@ -418,7 +427,7 @@
                   {/each}
                 </tr>
               </thead>
-              <tbody>
+              <tbody bind:this={tbody}>
                 {#each visible as r (`${r.session}/${r.bill}`)}
                   <tr>
                     <td class="col-id">
@@ -456,7 +465,7 @@
           </div>
           {#if ordered.length > shown}
             <div class="more">
-              <button class="ghost sm" onclick={() => (shown += PAGE)}>
+              <button class="ghost sm" onclick={showMore}>
                 Show {thousands(Math.min(PAGE, ordered.length - shown))} more
               </button>
               <span class="small">Showing {thousands(shown)} of {thousands(ordered.length)}</span>
