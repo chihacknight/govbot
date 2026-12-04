@@ -248,6 +248,7 @@
   // On a Mac the window has no title bar: the close/minimise/zoom buttons sit on our header
   // (tauri.conf.json titleBarStyle "Overlay"), so the header leaves room for them, except in
   // full screen, where macOS hides them.
+  const isReady = $derived(updates.s.state === "ready" || updates.s.state === "installing");
   const isMac = navigator.userAgent.includes("Mac");
   let fullscreen = $state(false);
   function applyTheme(t: Theme) {
@@ -296,15 +297,15 @@
       <span data-tauri-drag-region>Govbot</span>
     </div>
     <div class="glass">
-      {#if updates.s.state === "ready" || updates.s.state === "installing"}
-        <button class="version ready" onclick={restartToUpdate} disabled={updates.s.state === "installing"} title={`Install Govbot ${updates.s.version} and restart. Your data and Claude connections stay as they are.`}>
-          {updates.s.state === "installing" ? "Restarting…" : "Restart to update"}
-        </button>
-      {:else}
-        <button class="version" onclick={() => checkForUpdates(false)} disabled={updates.s.state === "checking" || updates.s.state === "downloading"} title="Check for updates">
-          {#if updates.s.state === "checking"}Checking…{:else if updates.s.state === "downloading"}Downloading update{#if updates.s.percent !== null}{` · ${updates.s.percent}%`}{/if}…{:else if updates.s.state === "up_to_date"}Up to date{#if updates.current}{` · v${updates.current}`}{/if}{:else}Check for updates{#if updates.current}{` · v${updates.current}`}{/if}{/if}
-        </button>
-      {/if}
+      <button
+        class="version"
+        class:ready={isReady}
+        onclick={isReady ? restartToUpdate : () => checkForUpdates(false)}
+        disabled={updates.s.state === "installing" || updates.s.state === "checking" || updates.s.state === "downloading"}
+        title={updates.s.state === "ready" ? `Install Govbot ${updates.s.version} and restart` : isReady ? "Restarting" : "Check for updates"}
+      >
+        {#if updates.s.state === "installing"}Restarting…{:else if updates.s.state === "ready"}Restart to update{:else if updates.s.state === "checking"}Checking…{:else if updates.s.state === "downloading"}Downloading update{#if updates.s.percent !== null}{` · ${updates.s.percent}%`}{/if}…{:else if updates.s.state === "up_to_date"}Up to date{#if updates.current}{` · v${updates.current}`}{/if}{:else}Check for updates{#if updates.current}{` · v${updates.current}`}{/if}{/if}
+      </button>
       <label class="theme">
         <span class="sr">Theme</span>
         <select
@@ -318,7 +319,7 @@
         </select>
       </label>
     </div>
-    <span class="sr" role="status">{updates.s.state === "ready" ? `Govbot ${updates.s.version} is ready. Restart to update.` : ""}</span>
+    <span class="sr" role="status">{updates.s.state === "ready" ? `Govbot ${updates.s.version} is ready. Restart to update. Your data and Claude connections stay as they are.` : ""}</span>
   </header>
 
   <main>

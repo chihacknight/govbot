@@ -32,8 +32,8 @@
 <h3 class="cl-h2" id="steps">How it works</h3>
 <p class="cl-sub">The app is one screen with three sections.</p>
 <ol class="cl-steps">
-<li class="cl-step"><div><h4 class="cl-h4" id="step-data">Data</h4><p>Pick a state and click <b>Download</b> to get its current session. Earlier sessions are under <b>Other versions</b>, and the app asks before it downloads them.</p></div></li>
 <li class="cl-step"><div><h4 class="cl-h4">Connect Claude</h4><p>One click connects govbot to Claude Code and to Claude Desktop. Then ask Claude about bills, votes and legislators. Answers come from the data on your own computer, with a citation for every claim. Restart Claude Desktop after you connect it.</p><figure class="cl-shot"><img src="../dashboard/assets/claude/cited-answer.webp" srcset="../dashboard/assets/claude/cited-answer-700.webp 700w, ../dashboard/assets/claude/cited-answer.webp 1400w" sizes="(min-width: 800px) 760px, 92vw" loading="lazy" width="1400" height="1179" decoding="async" alt="Claude answering “Find one Illinois bill about rent or tenants”. It used Govbot, names HB5528, and lists the repository, commit, file path and a link to the official ILGA bill status page."><figcaption>Every answer says where it came from, down to the file and the official page.</figcaption></figure></div></li>
+<li class="cl-step"><div><h4 class="cl-h4" id="step-data">Data</h4><p>Pick a state and click <b>Download</b> to get its current session. Earlier sessions are under <b>Other versions</b>, and the app asks before it downloads them.</p></div></li>
 <li class="cl-step"><div><h4 class="cl-h4">Contribute your computer <span class="cl-soon">Coming soon</span></h4><p>Lend your home connection to scrapers that cloud servers can't reach.</p></div></li>
 </ol>
 <h3 class="cl-h2">Things to ask</h3>
