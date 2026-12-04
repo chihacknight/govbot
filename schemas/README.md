@@ -14,6 +14,7 @@ The `*.schema.json` files are JSON Schema definitions that validate the structur
 
 - **`fleet-record.schema.json`** - Schema for the jurisdiction records emitted by the fleet-monitor action's `list-fleet` command (one JSON Lines record per locale per fleet)
 - **`fleet-poller-record.schema.json`** - Schema for the per-repo poll records emitted by fleet-monitor's poller and consumed by its metrics shipper and `collect --poller-records`
+- **`govbot.query.catalog.schema.json`** - Schema for `govbot query catalog` output (the Desktop Explorer's bill list): one compact row per bill, with topic coverage and caveats
 - **`openstates.*.schema.json`** - Schemas for OpenStates scraped data structures
 - **`ocdfiles.*.schema.json`** - Schemas for OCD (Open Civic Data) formatted files
 

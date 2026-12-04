@@ -46,6 +46,7 @@ govbot logs | govbot tag   # process and tag data
 govbot build               # generate RSS feeds
 govbot load                # load bill metadata into DuckDB
 govbot index bills         # show which bills changed since the index was built (builders land in follow-up PRs)
+govbot query catalog --jurisdiction il   # every bill as one compact JSON row (cached; for the Desktop Explorer)
 govbot roster --state wy   # download who holds each seat (wy + federal) into govbot_data/roster/
 govbot locate              # address (on stdin) to your district numbers
 govbot delete all          # remove all downloaded data

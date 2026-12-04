@@ -1,0 +1,92 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "govbot query catalog",
+  "description": "Output of `govbot query catalog`: every bill of the asked-for jurisdictions as one compact row, for the Desktop Explorer. Built by actions/govbot/src/index/catalog.rs and cached per repo in <govbot_data>/index/<repo>/bills/catalog.json. Row fields come from each bill's metadata.json (ocdfiles.bill.metadata.schema.json) and from `govbot tag` files.",
+  "type": "object",
+  "required": ["query", "jurisdictions", "total", "bills"],
+  "properties": {
+    "query": {
+      "type": "object",
+      "required": ["type", "jurisdictions"],
+      "properties": {
+        "type": { "const": "catalog" },
+        "jurisdictions": { "type": "array", "items": { "type": "string" }, "description": "OCD jurisdiction ids asked for" },
+        "session": { "type": "string" }
+      }
+    },
+    "jurisdictions": {
+      "type": "array",
+      "description": "One entry per cloned jurisdiction asked for",
+      "items": {
+        "type": "object",
+        "required": ["locale", "id", "sessions", "topics", "repos"],
+        "properties": {
+          "locale": { "type": "string", "description": "Locale code, e.g. il" },
+          "id": { "type": "string", "description": "OCD jurisdiction id" },
+          "sessions": { "type": "array", "items": { "type": "string" }, "description": "Sessions with at least one row, sorted" },
+          "topics": {
+            "type": "array",
+            "description": "Per `govbot tag` topic, how many bills of each session were scored. A row without a topic in `tags` or `tags_below_threshold` was not checked for it.",
+            "items": {
+              "type": "object",
+              "required": ["topic", "sessions"],
+              "properties": {
+                "topic": { "type": "string" },
+                "sessions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["session", "bills", "scored"],
+                    "properties": {
+                      "session": { "type": "string" },
+                      "bills": { "type": "integer", "minimum": 0 },
+                      "scored": { "type": ["integer", "null"], "minimum": 0, "description": "Bills scored; 0 when the session has no tag file for the topic; null when the tag file predates scored_bills (unknown)" }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "repos": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["repo", "cache", "bills"],
+              "properties": {
+                "repo": { "type": "string", "description": "Repo folder under govbot_data/repos" },
+                "commit": { "type": "string", "description": "Short HEAD commit; absent when the folder is not a git checkout" },
+                "cache": { "enum": ["hit", "built", "off"] },
+                "bills": { "type": "integer", "minimum": 0 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "total": { "type": "integer", "minimum": 0, "description": "Number of rows in bills" },
+    "bills": { "type": "array", "items": { "$ref": "#/definitions/row" } },
+    "caveats": { "type": "array", "items": { "type": "string" }, "description": "Missing jurisdictions and partly scored topics, in plain words" }
+  },
+  "definitions": {
+    "row": {
+      "type": "object",
+      "required": ["state", "session", "id", "bill", "title", "sponsors", "path"],
+      "properties": {
+        "state": { "type": "string", "description": "Locale code" },
+        "session": { "type": "string", "description": "Session folder name" },
+        "id": { "type": "string", "description": "metadata.json identifier, as published (HB 1)" },
+        "bill": { "type": "string", "description": "Bill folder name (HB1); with state and session, the key for `govbot query bill`" },
+        "title": { "type": "string", "maxLength": 301, "description": "metadata.json title, cut to 300 characters plus an ellipsis" },
+        "chamber": { "type": "string", "description": "from_organization classification: lower, upper, legislature, ..." },
+        "introduced": { "type": "string", "format": "date", "description": "Earliest actions[].date" },
+        "latest_action": { "type": "string", "format": "date", "description": "Day of the newest actions[].date on or before the build date (full timestamps compared; on a tie the action listed last)" },
+        "latest_action_desc": { "type": "string", "maxLength": 201, "description": "That action's description, cut to 200 characters plus an ellipsis" },
+        "sponsors": { "type": "array", "items": { "type": "string" }, "description": "sponsorships[].name, primary sponsors first" },
+        "tags": { "type": "array", "items": { "type": "string" }, "description": "Topics whose `govbot tag` score clears the topic's threshold" },
+        "tags_below_threshold": { "type": "array", "items": { "type": "string" }, "description": "Topics this bill was scored for and does not clear" },
+        "url": { "type": "string", "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://", "description": "The legislature's page for the bill, from sources[]" },
+        "path": { "type": "string", "description": "metadata.json, relative to the repo folder" }
+      }
+    }
+  }
+}
