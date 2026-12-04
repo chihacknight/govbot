@@ -248,6 +248,7 @@ pub fn desktop_marker() -> PathBuf {
 }
 
 /// `[[dd-]hh:]mm:ss`, as `ps -o etime` prints it, in seconds.
+#[cfg(any(target_os = "macos", test))]
 pub fn parse_etime(s: &str) -> Option<u64> {
     let (days, rest) = match s.trim().split_once('-') {
         Some((d, r)) => (d.parse::<u64>().ok()?, r),
@@ -278,7 +279,7 @@ fn desktop_started() -> Option<SystemTime> {
 }
 
 /// Whether Claude Desktop is on this computer. Mac: the app. Windows: the installer's
-/// folder in %LOCALAPPDATA%. Either, and Linux (no official build): its settings folder.
+/// folder in %LOCALAPPDATA%. Either, and Linux (official beta, no fixed install path): its settings folder.
 pub fn desktop_installed() -> bool {
     let app = if cfg!(target_os = "macos") {
         Path::new("/Applications/Claude.app").exists()
