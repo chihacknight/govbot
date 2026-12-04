@@ -22,6 +22,29 @@ test("the status timeline reads the furthest stage from the actions", () => {
   assert.equal(stageIndex([{ description: undefined }, {}]), 0, "missing descriptions");
 });
 
+test("the status timeline reads classifications and chambers first (real IL HB3815, 104th)", () => {
+  const il = [
+    { date: "2025-02-18", chamber: "lower", classification: ["introduction"], description: "Filed with the Clerk by Rep. Michael J. Kelly" },
+    { date: "2025-02-18", chamber: "lower", classification: ["reading-1"], description: "First Reading" },
+    { date: "2026-03-25", chamber: "lower", classification: [], description: "Do Pass / Short Debate Labor & Commerce Committee;  018-010-000" },
+    { date: "2026-04-17", chamber: "lower", classification: ["passage", "reading-3"], description: "Third Reading - Short Debate - Passed 095-009-000" },
+    { date: "2026-04-21", chamber: "upper", classification: ["introduction"], description: "Arrive in Senate" },
+    { date: "2026-07-02", chamber: "upper", classification: ["referral-committee"], description: "Referred to Assignments" },
+  ];
+  assert.equal(STAGES[stageIndex(il.slice(0, 3))], "Committee");
+  assert.equal(STAGES[stageIndex(il.slice(0, 4))], "Passed House", "IL's 'Third Reading ... Passed'");
+  assert.equal(STAGES[stageIndex(il)], "Senate", "an action in the other chamber after passing");
+  // The same IL wording without classifications still reads right.
+  const plain = il.map(({ description }) => ({ description }));
+  assert.equal(STAGES[stageIndex(plain.slice(0, 4))], "Passed House");
+  assert.equal(STAGES[stageIndex(plain)], "Senate");
+  // A passage only in one chamber, with later actions in the same chamber, stays there.
+  assert.equal(stageIndex([{ chamber: "upper", classification: ["passage"] }, { chamber: "upper", classification: ["reading-1"] }]), 2);
+  // Governor actions aren't "the other chamber".
+  assert.equal(stageIndex([{ chamber: "lower", classification: ["passage"] }, { chamber: "executive", classification: [] }]), 2);
+  assert.equal(stageIndex([{ chamber: "executive", classification: ["executive-signature"] }]), 4);
+});
+
 test("Became law follows the site's wording", () => {
   assert.ok(becameLaw("Public Act 104-0100"));
   assert.ok(becameLaw("Governor Approved"));

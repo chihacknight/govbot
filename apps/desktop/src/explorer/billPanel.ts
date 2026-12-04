@@ -40,16 +40,31 @@ export type BillDetail = { bill: Bill; votes: Vote[]; folder: string | null };
 
 export const STAGES = ["Introduced", "Committee", "Passed House", "Senate", "Governor"];
 
-/** How far the bill got (an index into STAGES), inferred from what its actions say. The
- *  site read the actions and the latest action's text; the actions are the whole history,
- *  so they are enough here. Wording differs by state, so this is a guide, not a fact. */
+/** How far the bill got (an index into STAGES). Open States classifies most actions
+ *  (`passage`, `referral-committee`, `executive-signature`, ...) and says which chamber took
+ *  them, so those decide first: a passage is "Passed House" (the first chamber), and any later
+ *  action in the other chamber means it reached the second ("Senate"). The site's wording
+ *  rules stay as a fallback for actions without classifications; IL, for one, writes "Third
+ *  Reading - Short Debate - Passed" and "Arrive in Senate", which they never matched. Wording
+ *  and classifications differ by state, so this is a guide, not a fact. */
 export function stageIndex(actions: Action[] | undefined): number {
-  const all = (actions ?? []).map((a) => a.description ?? "").join(" | ").toLowerCase();
+  const list = actions ?? [];
+  const all = list.map((a) => a.description ?? "").join(" | ").toLowerCase();
+  const has = (a: Action, ...cs: string[]) => (a.classification ?? []).some((c) => cs.some((k) => c === k || c.startsWith(`${k}-`)));
+  const legislative = (c: string | undefined) => c === "lower" || c === "upper";
   let i = 0;
   if (/committee|referred|assigned to|first reading|second reading|do pass|reported/.test(all)) i = Math.max(i, 1);
-  if (/passed (the )?house|house passed|passed lower/.test(all)) i = Math.max(i, 2);
-  if (/passed (the )?senate|senate passed|passed upper|concurred|sent to (the )?senate/.test(all)) i = Math.max(i, 3);
+  if (list.some((a) => has(a, "referral", "committee-passage", "reading-2"))) i = Math.max(i, 1);
+  if (/passed (the )?house|house passed|passed lower|third reading[^|]*\bpassed\b/.test(all)) i = Math.max(i, 2);
+  const firstPassage = list.findIndex((a) => has(a, "passage"));
+  if (firstPassage >= 0) {
+    i = Math.max(i, 2);
+    const from = list[firstPassage].chamber;
+    if (legislative(from) && list.slice(firstPassage + 1).some((a) => legislative(a.chamber) && a.chamber !== from)) i = Math.max(i, 3);
+  }
+  if (/passed (the )?senate|senate passed|passed upper|concurred|sent to (the )?senate|arrived? in (the )?(senate|house)/.test(all)) i = Math.max(i, 3);
   if (/governor|signed into law|public act|chaptered|enacted|approved by governor|became law|delivered to (the )?governor/.test(all)) i = Math.max(i, 4);
+  if (list.some((a) => has(a, "executive-receipt", "executive-signature", "became-law"))) i = Math.max(i, 4);
   return i;
 }
 
