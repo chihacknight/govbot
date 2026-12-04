@@ -103,7 +103,7 @@ export function parseQuery(q: string): Query {
   return { kind: "words", words };
 }
 
-function matchesQuery(ix: Indexed, i: number, q: Query): boolean {
+export function matchesQuery(ix: Indexed, i: number, q: Query): boolean {
   if (q.kind === "none") return true;
   if (q.kind === "bill") return ix.ids[i].startsWith(q.id);
   return q.words.every((w) => {
@@ -243,6 +243,10 @@ export const thousands = (n: number) => n.toLocaleString("en-US");
 
 /** One bill, as the bill panel is asked to open it: `state`, `session` and `bill` (the
  *  folder name) are what `govbot query bill` needs; `id` is the identifier for display. */
+/** A downloaded jurisdiction. `stamp` changes when its data does (a download or update),
+ *  so a list read before that is read again. */
+export type Place = { code: string; name: string; stamp: string };
+
 export type BillRef = {
   state: string;
   session: string;

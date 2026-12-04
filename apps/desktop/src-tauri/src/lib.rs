@@ -26,6 +26,7 @@ use std::sync::OnceLock;
 use tauri::{AppHandle, Emitter};
 
 mod connect;
+mod csv_export;
 mod folder;
 mod query_bill;
 
@@ -847,6 +848,7 @@ pub fn run() {
             remove,
             explorer_catalog,
             query_bill::query_bill,
+            csv_export::export_csv,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Govbot Desktop");

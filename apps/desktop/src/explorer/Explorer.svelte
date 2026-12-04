@@ -6,6 +6,8 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { tick, untrack } from "svelte";
   import BillPanel from "./BillPanel.svelte";
+  import SearchAll from "./SearchAll.svelte";
+  import ExportButton from "./ExportButton.svelte";
   import {
     index,
     filter,
@@ -30,10 +32,8 @@
     type Sort,
     type SortKey,
   } from "./explorer";
+  import type { Place } from "./explorer";
 
-  /** A downloaded jurisdiction. `stamp` changes when its data does (a download or update),
-   *  so a list read before that is read again. */
-  type Place = { code: string; name: string; stamp: string };
   type Props = {
     places: Place[];
     /** The page is still listing what's in the folder (a big download takes a while to size). */
@@ -55,6 +55,8 @@
     { key: "latest_action", label: "Last action" },
   ];
 
+  /** The picker's "All downloaded" choice: one search box over every jurisdiction. */
+  const ALL = "*";
   let code = $state("");
   type Loaded = { code: string; catalog: Catalog; ix: Indexed };
   // Read lists, by folder + jurisdiction + stamp. Not reactive: only `loaded` is shown.
@@ -88,9 +90,10 @@
   });
   // Keep `code` on a downloaded jurisdiction: the last one looked at, else the first.
   $effect(() => {
-    if (places.some((p) => p.code === code)) return;
+    const ok = (c: string | null) => (c === ALL ? places.length > 1 : places.some((p) => p.code === c));
+    if (ok(code)) return;
     const saved = localStorage.getItem(LAST_KEY);
-    code = places.find((p) => p.code === saved)?.code ?? places[0]?.code ?? "";
+    code = ok(saved) ? saved! : (places[0]?.code ?? "");
   });
   $effect(() => {
     const place = places.find((p) => p.code === code);
@@ -104,6 +107,7 @@
     // A read still running for another jurisdiction no longer owns the spinner.
     loading = false;
     slow = false;
+    if (code === ALL) localStorage.setItem(LAST_KEY, ALL);
     if (!place) {
       loaded = null;
       return;
@@ -212,92 +216,104 @@
         <label class="field place">
           <span>Jurisdiction</span>
           <select bind:value={code}>
+            {#if places.length > 1}<option value={ALL}>All downloaded ({places.length})</option>{/if}
             {#each places as p (p.code)}
               <option value={p.code}>{p.name}</option>
             {/each}
           </select>
         </label>
-        <label class="field grow">
-          <span>Search</span>
-          <input type="search" bind:value={q} placeholder="Bill number, title or sponsor" disabled={!loaded} />
-        </label>
-      </div>
-      <div class="row">
-        <label class="field">
-          <span>Session</span>
-          <select bind:value={filters.session} disabled={!loaded}>
-            <option value="">All sessions</option>
-            {#each sessions as s (s)}<option value={s}>{s}</option>{/each}
-          </select>
-        </label>
-        <label class="field">
-          <span>Chamber</span>
-          <select bind:value={filters.chamber} disabled={!loaded}>
-            <option value="">All chambers</option>
-            {#each chambers as c (c)}<option value={c}>{chamberLabel(c)}</option>{/each}
-          </select>
-        </label>
-        <label class="field">
-          <span>Last action</span>
-          <select bind:value={filters.range} disabled={!loaded}>
-            {#each RANGES as r (r.value)}<option value={r.value}>{r.label}</option>{/each}
-          </select>
-        </label>
-        {#if filters.range === "custom"}
-          <label class="field">
-            <span>From</span>
-            <input type="date" bind:value={filters.from} />
-          </label>
-          <label class="field">
-            <span>To</span>
-            <input type="date" bind:value={filters.to} />
+        {#if code !== ALL}
+          <label class="field grow">
+            <span>Search</span>
+            <input type="search" bind:value={q} placeholder="Bill number, title or sponsor" disabled={!loaded} />
           </label>
         {/if}
-        {#if topicNames.length}
-          <details class="topics">
-            <summary>Topics{filters.topics.length ? ` (${filters.topics.length})` : ""}</summary>
-            <fieldset>
-              <legend class="sr">Show bills on any of these topics</legend>
-              {#each topicNames as t (t)}
-                <label class="check">
-                  <input
-                    type="checkbox"
-                    checked={filters.topics.includes(t)}
-                    onchange={(e) => toggleTopic(t, (e.currentTarget as HTMLInputElement).checked)}
-                  />
-                  {t}
-                </label>
-              {/each}
-            </fieldset>
-          </details>
-        {/if}
       </div>
-      <div class="row status">
-        <p class="count" role="status">
-          {#if loading}
-            Reading {place?.name ?? ""}'s bills…
-          {:else if loaded}
-            {thousands(matched.length)}{anyFilter(filters) ? ` of ${thousands(loaded.catalog.total)}` : ""}
-            {loaded.catalog.total === 1 ? "bill" : "bills"}
+      {#if code !== ALL}
+        <div class="row">
+          <label class="field">
+            <span>Session</span>
+            <select bind:value={filters.session} disabled={!loaded}>
+              <option value="">All sessions</option>
+              {#each sessions as s (s)}<option value={s}>{s}</option>{/each}
+            </select>
+          </label>
+          <label class="field">
+            <span>Chamber</span>
+            <select bind:value={filters.chamber} disabled={!loaded}>
+              <option value="">All chambers</option>
+              {#each chambers as c (c)}<option value={c}>{chamberLabel(c)}</option>{/each}
+            </select>
+          </label>
+          <label class="field">
+            <span>Last action</span>
+            <select bind:value={filters.range} disabled={!loaded}>
+              {#each RANGES as r (r.value)}<option value={r.value}>{r.label}</option>{/each}
+            </select>
+          </label>
+          {#if filters.range === "custom"}
+            <label class="field">
+              <span>From</span>
+              <input type="date" bind:value={filters.from} />
+            </label>
+            <label class="field">
+              <span>To</span>
+              <input type="date" bind:value={filters.to} />
+            </label>
           {/if}
-        </p>
-        {#if loaded && (anyFilter(filters) || q)}
-          <button class="link" onclick={resetFilters}>Clear filters</button>
+          {#if topicNames.length}
+            <details class="topics">
+              <summary>Topics{filters.topics.length ? ` (${filters.topics.length})` : ""}</summary>
+              <fieldset>
+                <legend class="sr">Show bills on any of these topics</legend>
+                {#each topicNames as t (t)}
+                  <label class="check">
+                    <input
+                      type="checkbox"
+                      checked={filters.topics.includes(t)}
+                      onchange={(e) => toggleTopic(t, (e.currentTarget as HTMLInputElement).checked)}
+                    />
+                    {t}
+                  </label>
+                {/each}
+              </fieldset>
+            </details>
+          {/if}
+        </div>
+        <div class="row status">
+          <p class="count" role="status">
+            {#if loading}
+              Reading {place?.name ?? ""}'s bills…
+            {:else if loaded}
+              {thousands(matched.length)}{anyFilter(filters) ? ` of ${thousands(loaded.catalog.total)}` : ""}
+              {loaded.catalog.total === 1 ? "bill" : "bills"}
+            {/if}
+          </p>
+          {#if loaded && (anyFilter(filters) || q)}
+            <button class="link" onclick={resetFilters}>Clear filters</button>
+          {/if}
+          {#if loaded}
+            <ExportButton rows={() => ordered.map((i) => loaded!.ix.rows[i])} count={ordered.length} name={[place?.code ?? "", filters.q]} />
+          {/if}
+        </div>
+        {#if coverage}
+          <p class="note">
+            {#if coverage.unknown}
+              These topics were tagged before Govbot recorded which bills it checked, so bills without a topic here may never have been checked.
+            {:else}
+              Only {thousands(coverage.checked)} of {thousands(coverage.bills)} bills were checked for
+              {filters.topics.length === 1 ? "this topic" : "these topics"}. The rest are unknown, not "no".
+            {/if}
+          </p>
         {/if}
-      </div>
-      {#if coverage}
-        <p class="note">
-          {#if coverage.unknown}
-            These topics were tagged before Govbot recorded which bills it checked, so bills without a topic here may never have been checked.
-          {:else}
-            Only {thousands(coverage.checked)} of {thousands(coverage.bills)} bills were checked for
-            {filters.topics.length === 1 ? "this topic" : "these topics"}. The rest are unknown, not "no".
-          {/if}
-        </p>
       {/if}
     </section>
 
-    {#if error}
+    {#if code === ALL}
+      <section class="pane all" aria-label="Search every downloaded jurisdiction">
+        <SearchAll {places} {folder} onopen={openBill} />
+      </section>
+    {:else if error}
       <p class="note error" role="alert">
         Couldn't read {place?.name ?? "this jurisdiction"}'s bills: {error}
       </p>
