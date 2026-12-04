@@ -49,7 +49,8 @@
     }
   }
 
-  const partName = (p: Part) => (p.part === "archive" ? "earlier sessions" : "current session");
+  // With the verb that agrees with it: "earlier sessions aren't", "current session isn't".
+  const partName = (p: Part) => (p.part === "archive" ? "earlier sessions aren't" : "current session isn't");
 
   async function handle(urls: string[] | null | undefined) {
     const url = urls?.find((u) => u.toLowerCase().startsWith("govbot://"));
@@ -203,9 +204,10 @@
   >
     <h2 id="offer-title">Download {offer.j.name} to open this bill?</h2>
     <p id="offer-body">
-      A link asked for a bill from {offer.j.name}, which isn't on this computer yet. Govbot can download its
-      {partName(offer.part)}{offer.guess ? ". If the bill isn't there, it may be in another part of the state's data" : ""}, which can take
-      a few minutes for a large state. Nothing is downloaded unless you choose to.
+      A link asked for a bill from {offer.j.name}. Its {partName(offer.part)} on this computer yet, and
+      Govbot can download {offer.part.part === "archive" ? "them" : "it"}, which can take a few minutes for a large
+      state.{offer.guess ? " If the bill isn't there, it may be in another part of the state's data." : ""} Nothing is
+      downloaded unless you choose to.
     </p>
     {#if failed}
       <p class="error" role="alert">{offer.j.name} didn't download: {failed}</p>
