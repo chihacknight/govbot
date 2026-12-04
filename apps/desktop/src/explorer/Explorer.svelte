@@ -6,6 +6,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { tick, untrack } from "svelte";
   import BillPanel from "./BillPanel.svelte";
+  import ExportButton from "./ExportButton.svelte";
   import {
     index,
     filter,
@@ -261,6 +262,9 @@
         </p>
         {#if loaded && (anyFilter(filters) || q)}
           <button class="link" onclick={resetFilters}>Clear filters</button>
+        {/if}
+        {#if loaded}
+          <ExportButton rows={() => ordered.map((i) => loaded!.ix.rows[i])} count={ordered.length} name={[place?.code ?? "", filters.q]} />
         {/if}
       </div>
       {#if coverage}

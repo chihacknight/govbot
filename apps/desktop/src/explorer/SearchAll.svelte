@@ -6,6 +6,7 @@
   import { untrack } from "svelte";
   import { chamberLabel, formatDay, thousands } from "./explorer.ts";
   import type { BillRef, Catalog, Row } from "./explorer.ts";
+  import ExportButton from "./ExportButton.svelte";
   import { indexAll, searchAll, type Found, type Searchable } from "./search.ts";
 
   type Place = { code: string; name: string; stamp: string };
@@ -96,6 +97,11 @@
     <p class="note">Nothing downloaded in this folder yet.</p>
   {:else if found}
     <p class="note" role="status">{summaryLine}</p>
+    {#if found.total > 0 && ix}
+      {@const all = ix}
+      <!-- Every match, not just the newest 60 shown. -->
+      <ExportButton rows={() => searchAll(all, term, Infinity).rows} count={found.total} name={["search", term]} />
+    {/if}
     {#each groups as g (g.code)}
       <section aria-labelledby={`sa-${g.code}`}>
         <h2 id={`sa-${g.code}`}>{names.get(g.code) ?? g.code.toUpperCase()} <span class="n">{thousands(found.byState[g.code] ?? 0)}</span></h2>
