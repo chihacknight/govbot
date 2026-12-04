@@ -1,5 +1,6 @@
-# Checks the govbot nightly as published, on a clean Windows: install-nightly.ps1 against the
-# real release (no local build, no stand-in), then a clone and a query with the installed
+# Checks the govbot nightly as published, on a clean Windows: the documented install command
+# (`irm .../main/.../install-nightly.ps1 | iex`, in Windows PowerShell 5.1 as most people run
+# it) against the real release (no local build, no stand-in), then a clone and a query with the installed
 # govbot, then `govbot update` from the same release. It tests what users download, not a
 # pull request, so it runs after each nightly is published (and by hand), never on PRs.
 name: Windows nightly
@@ -25,17 +26,19 @@ defaults:
 jobs:
   published-nightly:
     name: "Windows: the published nightly installs, runs and updates"
-    # Only after a nightly that published (a failed run published nothing new).
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    # Only after a nightly that published: a successful run, and not a pull request's run (a
+    # fork's PR from its own main matches `branches: [main]` too).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request')
     runs-on: windows-latest
     steps:
-      - name: Checkout (without ':' file names)
-        run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
-      - name: Install the published nightly with install-nightly.ps1
-        shell: pwsh
+      - name: Install the published nightly with the documented command, in Windows PowerShell 5.1
+        shell: powershell
         run: |
+          if ($PSVersionTable.PSVersion.Major -ne 5) { throw "not Windows PowerShell 5.1: $($PSVersionTable.PSVersion)" }
           Remove-Item Env:GOVBOT_NIGHTLY_URL -ErrorAction SilentlyContinue
-          ./actions/govbot/scripts/install-nightly.ps1
+          irm https://raw.githubusercontent.com/chihacknight/govbot/main/actions/govbot/scripts/install-nightly.ps1 | iex
           $bin = Join-Path $HOME '.govbot\bin'
           Get-ChildItem $bin | Format-Table Name, Length
           foreach ($f in 'govbot.exe', 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll') {
