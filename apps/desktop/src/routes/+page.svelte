@@ -248,6 +248,9 @@
   // On a Mac the window has no title bar: the close/minimise/zoom buttons sit on our header
   // (tauri.conf.json titleBarStyle "Overlay"), so the header leaves room for them, except in
   // full screen, where macOS hides them.
+  // aria-disabled, not disabled: a disabled button drops keyboard focus, and this one keeps
+  // it while its label changes from checking to "Restart to update".
+  const versionBusy = $derived(["installing", "checking", "downloading"].includes(updates.s.state));
   const isReady = $derived(updates.s.state === "ready" || updates.s.state === "installing");
   const isMac = navigator.userAgent.includes("Mac");
   let fullscreen = $state(false);
@@ -300,8 +303,8 @@
       <button
         class="version"
         class:ready={isReady}
-        onclick={isReady ? restartToUpdate : () => checkForUpdates(false)}
-        disabled={updates.s.state === "installing" || updates.s.state === "checking" || updates.s.state === "downloading"}
+        onclick={() => { if (!versionBusy) (isReady ? restartToUpdate() : checkForUpdates(false)); }}
+        aria-disabled={versionBusy}
         title={updates.s.state === "ready" ? `Install Govbot ${updates.s.version} and restart` : isReady ? "Restarting" : "Check for updates"}
       >
         {#if updates.s.state === "installing"}Restarting…{:else if updates.s.state === "ready"}Restart to update{:else if updates.s.state === "checking"}Checking…{:else if updates.s.state === "downloading"}Downloading update{#if updates.s.percent !== null}{` · ${updates.s.percent}%`}{/if}…{:else if updates.s.state === "up_to_date"}Up to date{#if updates.current}{` · v${updates.current}`}{/if}{:else}Check for updates{#if updates.current}{` · v${updates.current}`}{/if}{/if}
@@ -621,7 +624,11 @@
     border-radius: var(--gb-radius-pill);
     cursor: pointer;
   }
-  .version:hover:not(:disabled) {
+  .version[aria-disabled="true"] {
+    opacity: 0.6;
+    cursor: default;
+  }
+  .version:hover:not([aria-disabled="true"]) {
     background: var(--gb-hover);
   }
   .version.ready {
@@ -629,7 +636,7 @@
     color: var(--gb-on-primary);
     font-weight: 600;
   }
-  .version.ready:hover:not(:disabled) {
+  .version.ready:hover:not([aria-disabled="true"]) {
     background: var(--gb-primary-hi);
   }
   .update {
