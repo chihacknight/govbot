@@ -172,3 +172,33 @@ fn errors_say_what_is_missing() {
         "{stderr}"
     );
 }
+
+#[test]
+fn an_identifier_that_is_a_path_never_leaves_the_bills_folder() {
+    // A real metadata.json two levels up from a bill folder would be read if `../..` were joined on.
+    let tmp = tempfile::tempdir().unwrap();
+    copy_dir(&mocks(), tmp.path());
+    let sessions = tmp
+        .path()
+        .join("repos/wy-legislation/country:us/state:wy/sessions/2025");
+    std::fs::copy(
+        sessions.join("bills/HB0001/metadata.json"),
+        sessions.join("metadata.json"),
+    )
+    .unwrap();
+    for identifier in ["..", "../", "../../2025"] {
+        let (_, stderr, code) = bill(
+            tmp.path(),
+            &[
+                "--jurisdiction",
+                "wy",
+                "--session",
+                "2025",
+                "--identifier",
+                identifier,
+            ],
+        );
+        assert_ne!(code, 0, "{identifier}");
+        assert!(stderr.contains("No bill"), "{identifier}: {stderr}");
+    }
+}
