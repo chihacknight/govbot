@@ -6,6 +6,9 @@
  * that would fail silently and wrongly.
  */
 
+// The download-date tests format in local time from UTC fixtures; pin the zone so they pass everywhere.
+process.env.TZ = "UTC";
+
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
