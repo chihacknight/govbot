@@ -42,7 +42,7 @@ test("a row's fields land in their columns; sponsors and topics are joined with 
   ]);
   assert.equal(
     out.slice(1).split("\r\n")[1],
-    'IL,104th,HB 1,A title,lower,2025-01-02,2026-02-03,"Passed, 90-3","Doe, Jane; Roe","housing; tax",https://x.gov/1,country:us/state:il/sessions/104th/bills/HB1/metadata.json',
+    'IL,104th,HB 1,A title,House,2025-01-02,2026-02-03,"Passed, 90-3","Doe, Jane; Roe","housing; tax",https://x.gov/1,country:us/state:il/sessions/104th/bills/HB1/metadata.json',
   );
 });
 

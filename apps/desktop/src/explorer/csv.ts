@@ -6,14 +6,14 @@
 // gets a leading apostrophe; and the file starts with a byte-order mark so Excel reads the
 // accents in names as UTF-8.
 
-import { isWebUrl, type Row } from "./explorer.ts";
+import { chamberLabel, isWebUrl, type Row } from "./explorer.ts";
 
 export const COLUMNS: { header: string; cell: (r: Row) => string }[] = [
   { header: "Jurisdiction", cell: (r) => r.state.toUpperCase() },
   { header: "Session", cell: (r) => r.session },
   { header: "Bill", cell: (r) => r.id },
   { header: "Title", cell: (r) => r.title },
-  { header: "Chamber", cell: (r) => r.chamber ?? "" },
+  { header: "Chamber", cell: (r) => (r.chamber ? chamberLabel(r.chamber) : "") },
   { header: "Introduced", cell: (r) => r.introduced ?? "" },
   { header: "Last action", cell: (r) => r.latest_action ?? "" },
   { header: "Latest action", cell: (r) => r.latest_action_desc ?? "" },
