@@ -106,6 +106,8 @@
   }
   let libraryError = $state("");
   let filter = $state("");
+  // A bill from a link (or its download offer) is on screen: the page behind it can't be reached.
+  let linkOpen = $state(false);
   let working = $state<Record<string, string>>({}); // "il:current" -> last progress line
   // An archive download waits for a second click; its approximate size is looked up
   // from GitHub meanwhile (null while loading, 0 when unknown).
@@ -343,8 +345,11 @@
     else if ("refresh" in a) await refreshStatus();
   }
 
-  async function data(j: Jurisdiction, p: Part, command: "download" | "remove") {
+  // Returns what went wrong ("" when it worked), so a caller can show it where the person is
+  // looking; the same text goes to the Home banner.
+  async function data(j: Jurisdiction, p: Part, command: "download" | "remove"): Promise<string> {
     const k = key(j, p);
+    let problem = "";
     delete confirming[k];
     working[k] = command === "download" ? "Starting…" : "Deleting…";
     justDownloaded = null;
@@ -352,11 +357,13 @@
       await invoke<string>(command, { code: j.code, part: p.part });
       if (command === "download") justDownloaded = { code: j.code, name: j.name };
     } catch (e) {
-      libraryError = `${j.name} (${p.part === "current" ? "current session" : "archive"}): ${String(e).split("\n").slice(-3).join(" ")}`;
+      problem = String(e).split("\n").slice(-3).join(" ");
+      libraryError = `${j.name} (${p.part === "current" ? "current session" : "archive"}): ${problem}`;
     } finally {
       delete working[k];
       await refreshLibrary();
     }
+    return problem;
   }
 
   // GitHub reports a repository's packed size in KB; the files on disk come to about that much
@@ -480,7 +487,7 @@
   });
 </script>
 
-<div class="app">
+<div class="app" inert={linkOpen}>
   <header class="top" class:scrolled class:mac={isMac && !fullscreen} data-tauri-drag-region>
     <div class="brand" data-tauri-drag-region>
       <img src={mascot} alt="" width="36" height="36" draggable="false" data-tauri-drag-region />
@@ -717,8 +724,13 @@
     </section>
     {/if}
   </main>
-  <DeepLinkHost refresh={refreshLibrary} />
 </div>
+<DeepLinkHost
+  items={items}
+  download={(j, p) => data(j, p, "download")}
+  busy={(code) => Object.keys(working).some((k) => k.startsWith(`${code}:`))}
+  bind:active={linkOpen}
+/>
 
 {#snippet partStatus(j: Jurisdiction, p: Part, isMain: boolean)}
   {@const k = key(j, p)}

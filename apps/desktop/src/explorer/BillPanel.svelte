@@ -88,15 +88,20 @@
   };
 
   // "Copy link": a govbot:// link that opens this bill in Govbot Desktop.
-  let copied = $state("");
+  let copied = $state<"" | "ok" | "failed">("");
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  const link = $derived(billLink(bill));
   async function copyLink() {
+    clearTimeout(copiedTimer);
     try {
-      await navigator.clipboard.writeText(billLink(bill));
-      copied = "Link copied";
+      await navigator.clipboard.writeText(link);
+      copied = "ok";
+      copiedTimer = setTimeout(() => (copied = ""), 3000);
     } catch {
-      copied = "Couldn't copy the link";
+      // Say so where it can be seen, and show the link so it can be copied by hand
+      // (WebKitGTK can refuse the clipboard). It stays until the next click.
+      copied = "failed";
     }
-    setTimeout(() => (copied = ""), 3000);
   }
 
   let revealError = $state("");
@@ -154,11 +159,14 @@
       {#if becameLaw(last?.description)}<span class="chip law">Became law</span>{/if}
     </div>
     <div class="head-buttons">
-      <button class="ghost sm" onclick={copyLink} aria-label="Copy a link to this bill">{copied === "Link copied" ? "Copied ✓" : "Copy link"}</button>
+      <button class="ghost sm" onclick={copyLink} aria-label="Copy link to this bill">{copied === "ok" ? "Copied ✓" : "Copy link"}</button>
       <button class="ghost sm close" bind:this={closeButton} onclick={onclose} aria-label="Close bill">Close</button>
     </div>
-    <span class="sr" role="status">{copied}</span>
+    <span class="sr" role="status">{copied === "ok" ? "Link copied" : ""}</span>
   </header>
+  {#if copied === "failed"}
+    <p class="error small" role="alert">Couldn't copy the link. Select it here instead: <code class="link-text">{link}</code></p>
+  {/if}
   <h2 id="bill-title">{b?.title || bill.id}</h2>
 
   <div class="body" aria-busy={loading}>
@@ -324,6 +332,10 @@
     height: 1px;
     overflow: hidden;
     clip: rect(0 0 0 0);
+  }
+  .link-text {
+    user-select: all;
+    word-break: break-all;
   }
   .head-buttons {
     display: flex;

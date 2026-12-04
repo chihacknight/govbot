@@ -842,15 +842,15 @@ async fn remove(app: AppHandle, code: String, part: String) -> Result<String, St
 
 /// Makes govbot:// links open this copy of the app. The installers (.deb, .rpm, the Windows
 /// installer, the macOS bundle) already declare the scheme from tauri.conf.json; this covers
-/// the cases that have no installer: an AppImage, and a development build.
+/// the cases that have no installer: an AppImage, and a development build that sets
+/// `GOVBOT_REGISTER_LINKS` (a debug build must not take over links by itself: the
+/// registration points at that binary and nothing removes it).
 fn register_link_scheme(app: &tauri::App) {
     #[cfg(any(target_os = "linux", windows))]
     {
         use tauri_plugin_deep_link::DeepLinkExt;
-        let appimage = std::env::var_os("APPIMAGE").is_some();
-        if (appimage || cfg!(debug_assertions))
-            && let Err(e) = app.deep_link().register_all()
-        {
+        let wanted = std::env::var_os("APPIMAGE").is_some() || std::env::var_os("GOVBOT_REGISTER_LINKS").is_some();
+        if wanted && let Err(e) = app.deep_link().register_all() {
             eprintln!("couldn't register the govbot:// link scheme: {e}");
         }
     }
