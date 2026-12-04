@@ -1,4 +1,4 @@
-// `npm test`: the Explorer's filters, matching and sort (src/lib/explorer.ts).
+// `npm test`: the Explorer's filters, matching and sort (src/explorer/explorer.ts).
 // Node 22.18+ runs the .ts module directly (type stripping), so no test framework is needed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -14,7 +14,7 @@ import {
   chamberLabel,
   NO_FILTERS,
   DEFAULT_SORT,
-} from "../src/lib/explorer.ts";
+} from "../src/explorer/explorer.ts";
 
 const row = (over) => ({ state: "il", session: "104th", bill: "", sponsors: [], path: "", title: "", ...over });
 const rows = [

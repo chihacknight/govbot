@@ -8,7 +8,7 @@
   import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
-  import Explorer from "$lib/Explorer.svelte";
+  import Explorer from "../explorer/Explorer.svelte";
 
   // Prompts to paste into Claude once it's connected. "Start here" and "Audit my
   // politicians" are two names for one experience: Claude asks where you live and what
