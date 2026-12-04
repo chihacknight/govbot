@@ -264,9 +264,12 @@ input::placeholder, textarea::placeholder { color: var(--gb-placeholder) !import
     display: block; position: fixed; inset: 66px 0 0 0; z-index: 49;
     background: var(--gb-bg); padding: 20px 24px;
     transform: translateY(-8px); opacity: 0; pointer-events: none;
-    transition: opacity .18s ease, transform .18s ease; overflow-y: auto;
+    /* visibility keeps the closed drawer out of the tab order and the accessibility tree; it flips
+       after the fade when closing and at once when opening. */
+    visibility: hidden;
+    transition: opacity .18s ease, transform .18s ease, visibility 0s linear .18s; overflow-y: auto;
   }
-  .gb-drawer.open { opacity: 1; transform: none; pointer-events: auto; }
+  .gb-drawer.open { opacity: 1; transform: none; pointer-events: auto; visibility: visible; transition-delay: 0s; }
   /* The drawer mirrors the desktop nav: Projects / Data groups (tap to expand, same items as the
      dropdowns, with their icons + descriptions), then the plain links. */
   .gb-drawer .gb-dplain, .gb-drawer .gb-dgroup > summary { display: flex; align-items: center; gap: 8px; padding: 14px 4px;
