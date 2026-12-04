@@ -227,7 +227,6 @@ pub fn default_repos_dir() -> Result<PathBuf> {
     Ok(cwd.join("govbot_data").join("repos"))
 }
 
-/// Build callbacks for git operations with optional token authentication
 /// Whether a credential request from this URL may be answered with the GitHub token.
 fn sends_token_to(url: &str) -> bool {
     url.strip_prefix("https://")
@@ -236,6 +235,7 @@ fn sends_token_to(url: &str) -> bool {
         .is_some_and(|host| host.eq_ignore_ascii_case("github.com"))
 }
 
+/// Build callbacks for git operations with optional token authentication
 fn build_callbacks(token: Option<&str>, show_progress: bool) -> RemoteCallbacks<'_> {
     let mut callbacks = RemoteCallbacks::new();
     let token = token.map(|t| t.to_string());
