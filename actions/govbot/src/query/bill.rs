@@ -83,20 +83,52 @@ fn is_plain_name(name: &str) -> bool {
         && !name.chars().any(|c| c.is_control() || ":*?\"<>|/\\".contains(c))
 }
 
-/// Copy of `value` with every `url` that is not http(s) removed, like `source_url` is filtered.
-/// A data repo is untrusted: a `javascript:` or `file:` link must never reach a webview.
-fn web_links_only(value: &Value) -> Value {
+/// Keys that hold a link: `url`, `uri`, `link`, `href`, `src`, and anything ending in
+/// `_url`, `_uri`, `_link` or `_href` (case ignored).
+fn is_link_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    matches!(key.as_str(), "url" | "uri" | "link" | "href" | "src")
+        || ["_url", "_uri", "_link", "_href"].iter().any(|end| key.ends_with(end))
+}
+
+/// Copy of `value` where every link (a string under a link key, see `is_link_key`) that is
+/// not http(s) is gone, like `source_url` is filtered. The kept link is trimmed first. A
+/// data repo is untrusted: a `javascript:` or `file:` link must never reach a webview.
+///
+/// A record whose links were all dropped is dropped too (`None`), rather than left as `{}`
+/// or a note with nothing to open; so is a list that ends up empty because of that.
+fn web_links_only(value: &Value) -> Option<Value> {
     match value {
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .filter(|(key, v)| {
-                    key.as_str() != "url" || v.as_str().is_some_and(scan::is_web_url)
-                })
-                .map(|(key, v)| (key.clone(), web_links_only(v)))
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.iter().map(web_links_only).collect()),
-        other => other.clone(),
+        Value::Object(map) => {
+            let mut out = Map::new();
+            let (mut dropped, mut kept) = (false, false);
+            for (key, v) in map {
+                if let (true, Some(text)) = (is_link_key(key), v.as_str()) {
+                    if scan::is_web_url(text) {
+                        out.insert(key.clone(), json!(text.trim()));
+                        kept = true;
+                    } else {
+                        dropped = true;
+                    }
+                } else if let Some(clean) = web_links_only(v) {
+                    out.insert(key.clone(), clean);
+                }
+            }
+            if dropped && !kept {
+                None
+            } else {
+                Some(Value::Object(out))
+            }
+        }
+        Value::Array(items) => {
+            let clean: Vec<Value> = items.iter().filter_map(web_links_only).collect();
+            if clean.is_empty() && !items.is_empty() {
+                None
+            } else {
+                Some(Value::Array(clean))
+            }
+        }
+        other => Some(other.clone()),
     }
 }
 
@@ -125,7 +157,7 @@ fn scan_for_identifier(
 }
 
 /// The bill's own fields, plus where it is on disk. Fields are copied from `metadata.json`
-/// as published (only those present), so nothing here is inferred.
+/// (only those present, links limited to http(s)), so nothing here is inferred.
 fn bill_json(bill: &BillRecord) -> Value {
     let mut out = Map::new();
     out.insert("state".into(), json!(bill.jurisdiction.locale));
@@ -151,8 +183,13 @@ fn bill_json(bill: &BillRecord) -> Value {
         "sources",
         "related_bills",
     ] {
-        if let Some(value) = bill.metadata.get(key).filter(|v| !is_empty(v)) {
-            out.insert(key.into(), web_links_only(value));
+        if let Some(value) = bill
+            .metadata
+            .get(key)
+            .filter(|v| !is_empty(v))
+            .and_then(web_links_only)
+        {
+            out.insert(key.into(), value);
         }
     }
     let sponsorships = bill.sponsorships();
@@ -263,23 +300,29 @@ mod tests {
     fn links_that_are_not_http_are_dropped_everywhere() {
         let input = json!({
             "versions": [{ "note": "Enrolled", "links": [
-                { "url": "https://x.gov/a.pdf", "media_type": "application/pdf" },
+                { "url": "  https://x.gov/a.pdf ", "media_type": "application/pdf" },
                 { "url": "javascript:alert(1)" },
-                { "url": "data:text/html,x" },
-                { "url": "file:///etc/passwd" },
+                { "url": "data:text/html,x", "note": "gone with its link" },
+                { "href": "file:///etc/passwd" },
+                { "source_url": "vbscript:x" },
             ] }],
+            "documents": [{ "note": "only bad", "links": [{ "url": "javascript:x" }] }],
             "sources": [{ "url": "HTTP://x.gov/b", "note": "page" }, { "url": "ftp://x.gov/c" }],
+            "related_bills": [{ "identifier": "HB2", "link": "https://x.gov/hb2", "note": "kept" }],
         });
-        let out = web_links_only(&input);
+        let out = web_links_only(&input).unwrap();
         assert_eq!(
             out,
             json!({
                 "versions": [{ "note": "Enrolled", "links": [
                     { "url": "https://x.gov/a.pdf", "media_type": "application/pdf" },
-                    {}, {}, {},
                 ] }],
-                "sources": [{ "url": "HTTP://x.gov/b", "note": "page" }, {}],
+                "documents": [{ "note": "only bad" }],
+                "sources": [{ "url": "HTTP://x.gov/b", "note": "page" }],
+                "related_bills": [{ "identifier": "HB2", "link": "https://x.gov/hb2", "note": "kept" }],
             })
         );
+        // A list that is nothing but bad links goes away entirely.
+        assert_eq!(web_links_only(&json!([{ "url": "javascript:x" }])), None);
     }
 }
