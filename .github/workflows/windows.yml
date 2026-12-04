@@ -1,11 +1,8 @@
 # Windows test bench: builds and tests the govbot CLI, the MCP server and Govbot Desktop on
 # windows-latest. Nothing here publishes anything; it only proves the Windows build works.
 #
-# Checkout: some test data has ':' in its file names (`country:us/state:wy/...`), which
-# Windows can't hold, so a plain checkout fails. Each job checks out every folder except
-# those (scripts/windows_sparse_dirs.py picks them), with a sparse index so git never
-# writes a ':' name, then removes .git: Cargo lists a package's files with libgit2, which
-# can't read a sparse index.
+# Checkout: some test data has ':' in its file names, which Windows can't hold, so
+# actions/checkout fails there. scripts/windows-checkout.sh checks out everything else.
 name: Windows
 
 on:
@@ -14,6 +11,7 @@ on:
     paths:
       - ".github/workflows/windows.yml"
       - "scripts/windows_sparse_dirs.py"
+      - "scripts/windows-checkout.sh"
       - "actions/govbot/**"
       - "actions/mcp/**"
       - "apps/desktop/**"
@@ -29,27 +27,13 @@ defaults:
   run:
     shell: bash
 
-env:
-  CHECKOUT: |
-    git init -q .
-    git config core.autocrlf false
-    git config core.longpaths true
-    git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
-    git fetch -q --no-tags --depth=1 origin "+$GITHUB_SHA:refs/remotes/origin/ci"
-    git show refs/remotes/origin/ci:scripts/windows_sparse_dirs.py > "$RUNNER_TEMP/sparse.py"
-    git ls-tree -r --name-only refs/remotes/origin/ci | python "$RUNNER_TEMP/sparse.py" > "$RUNNER_TEMP/cone.txt"
-    git sparse-checkout init --cone --sparse-index
-    git sparse-checkout set --stdin < "$RUNNER_TEMP/cone.txt"
-    git checkout -q --force refs/remotes/origin/ci
-    rm -rf .git
-
 jobs:
   cli:
     name: govbot CLI
     runs-on: windows-latest
     steps:
       - name: Checkout (without ':' file names)
-        run: eval "$CHECKOUT"
+        run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -63,7 +47,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout (without ':' file names)
-        run: eval "$CHECKOUT"
+        run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -79,7 +63,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout (without ':' file names)
-        run: eval "$CHECKOUT"
+        run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
