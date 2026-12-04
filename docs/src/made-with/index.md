@@ -98,7 +98,7 @@
 <a class="gl-btn gl-btn-primary gl-slide-cta" href="../download/#build">Start building</a>
 </div>
 <div class="gl-slide-body gl-yours-note">
-<p class="gl-p">Built something? Tell us on the Chi Hack Night Slack and we'll add it here.</p>
+<p class="gl-p">Built something? Tell us on the ChiHackNight Slack and we'll add it here.</p>
 <a href="https://chihacknight.slack.com/archives/C047500M5RS" target="_blank" rel="noopener">Share your project ↗</a>
 </div>
 </article>
