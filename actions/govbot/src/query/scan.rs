@@ -375,7 +375,7 @@ fn short_sha(sha: &str) -> String {
 /// field out of the object inside.
 ///
 /// `"~{\"classification\": \"lower\"}"` -> `"lower"`.
-fn pseudo_json_field(raw: Option<&Value>, field: &str) -> String {
+pub(crate) fn pseudo_json_field(raw: Option<&Value>, field: &str) -> String {
     let Some(text) = raw.and_then(Value::as_str) else {
         return String::new();
     };
@@ -523,47 +523,99 @@ where
         bill_dirs.sort();
 
         for dir in bill_dirs {
-            let metadata_path = dir.join("metadata.json");
-            let Ok(raw) = std::fs::read_to_string(&metadata_path) else {
+            let Some(record) = read_bill(repos_dir, jurisdiction, &repo_name, commit, &session_id, &dir) else {
                 continue;
             };
-            let Ok(metadata) = serde_json::from_str::<Value>(&raw) else {
-                continue;
-            };
-
-            let bill_id = dir
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default()
-                .to_string();
-            let identifier = metadata
-                .get("identifier")
-                .and_then(Value::as_str)
-                .unwrap_or(&bill_id)
-                .to_string();
-
-            let source_url = official_source_url(&metadata);
-            let record = BillRecord {
-                jurisdiction: jurisdiction.clone(),
-                session_id: session_id.clone(),
-                bill_id,
-                identifier,
-                metadata,
-                dir: dir.clone(),
-                citation: Citation {
-                    repo: repo_name.clone(),
-                    commit: commit.clone(),
-                    path: relative_path(&dir.join("metadata.json"), repos_dir, &repo_name),
-                    source_url,
-                },
-            };
-
             if visit(record)? == ControlFlow::Stop {
                 return Ok(ControlFlow::Stop);
             }
         }
     }
     Ok(ControlFlow::Continue)
+}
+
+/// One bill folder as a record; `None` when its `metadata.json` is missing or not JSON.
+fn read_bill(
+    repos_dir: &Path,
+    jurisdiction: &Jurisdiction,
+    repo_name: &str,
+    commit: &Option<String>,
+    session_id: &str,
+    dir: &Path,
+) -> Option<BillRecord> {
+    let metadata_path = dir.join("metadata.json");
+    let raw = std::fs::read_to_string(&metadata_path).ok()?;
+    let metadata = serde_json::from_str::<Value>(&raw).ok()?;
+
+    let bill_id = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_string();
+    let identifier = metadata
+        .get("identifier")
+        .and_then(Value::as_str)
+        .unwrap_or(&bill_id)
+        .to_string();
+
+    let source_url = official_source_url(&metadata);
+    Some(BillRecord {
+        jurisdiction: jurisdiction.clone(),
+        session_id: session_id.to_string(),
+        bill_id,
+        identifier,
+        metadata,
+        dir: dir.to_path_buf(),
+        citation: Citation {
+            repo: repo_name.to_string(),
+            commit: commit.clone(),
+            path: relative_path(&metadata_path, repos_dir, repo_name),
+            source_url,
+        },
+    })
+}
+
+/// Find one bill without scanning: the folder named `folder` (an identifier with its
+/// spaces removed, `HB 1` -> `HB1`) in each session of each cloned repo, skipping
+/// sessions a session pair holds. Returns every match, so a caller can tell one bill
+/// from the same number in several sessions.
+pub fn find_bill_folder(
+    repos_dir: &Path,
+    jurisdiction: &Jurisdiction,
+    session_filter: Option<&str>,
+    folder: &str,
+) -> Vec<BillRecord> {
+    let shadowed = crate::git::shadowed_session_dirs(repos_dir);
+    let mut found = Vec::new();
+    for (repo_name, root) in cloned_roots(repos_dir, jurisdiction) {
+        let commit = head_commit(&repos_dir.join(&repo_name));
+        for session_id in session_ids(&root) {
+            if shadowed.contains(&root.join(&session_id))
+                || session_filter.is_some_and(|wanted| wanted != session_id)
+            {
+                continue;
+            }
+            let bills = root.join(&session_id).join("bills");
+            let Some(record) = read_bill(repos_dir, jurisdiction, &repo_name, &commit, &session_id, &bills.join(folder))
+            else {
+                continue;
+            };
+            // On a case-insensitive disk (most Macs) `hb304` opens `HB304/`, and the record
+            // would carry the caller's spelling as its folder and citation path. Read it again
+            // under the identifier's own spelling, which is how the repos name folders.
+            let canonical: String = record.identifier.chars().filter(|c| !c.is_whitespace()).collect();
+            if canonical != folder && canonical.eq_ignore_ascii_case(folder) {
+                if let Some(exact) =
+                    read_bill(repos_dir, jurisdiction, &repo_name, &commit, &session_id, &bills.join(&canonical))
+                {
+                    found.push(exact);
+                    continue;
+                }
+            }
+            found.push(record);
+        }
+    }
+    found
 }
 
 /// Whether a scan should keep going.

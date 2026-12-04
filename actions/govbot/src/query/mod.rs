@@ -13,6 +13,7 @@
 //! The vocabulary is Open Civic Data, because the data already speaks it: every
 //! `metadata.json` carries `jurisdiction: {id, name, classification, division_id}`.
 
+pub mod bill;
 pub mod names;
 pub mod ocd;
 pub mod scan;
@@ -38,15 +39,18 @@ pub enum QueryKind {
     People,
     /// What data is present and what it can and cannot answer.
     Coverage,
+    /// One bill in full, with its roll calls (see [`bill`]).
+    Bill,
 }
 
 impl QueryKind {
     pub fn parse(input: &str) -> Option<Self> {
         match input.trim().to_lowercase().as_str() {
-            "bills" | "bill" => Some(QueryKind::Bills),
+            "bills" => Some(QueryKind::Bills),
             "votes" | "vote" | "vote_events" => Some(QueryKind::Votes),
             "people" | "person" => Some(QueryKind::People),
             "coverage" => Some(QueryKind::Coverage),
+            "bill" => Some(QueryKind::Bill),
             _ => None,
         }
     }
@@ -57,6 +61,7 @@ impl QueryKind {
             QueryKind::Votes => "votes",
             QueryKind::People => "people",
             QueryKind::Coverage => "coverage",
+            QueryKind::Bill => "bill",
         }
     }
 }
@@ -120,6 +125,9 @@ pub struct Truncation {
 
 /// Run a query.
 pub fn run(request: &QueryRequest) -> Result<QueryResponse> {
+    if request.kind == QueryKind::Bill {
+        anyhow::bail!("Bill queries have their own shape: use `query::bill::run`.");
+    }
     // People and coverage have no topic filter. Running anyway would echo the
     // `tag` back in `query` while ignoring it, which reads as "filtered by topic".
     if matches!(request.kind, QueryKind::People | QueryKind::Coverage) {
@@ -184,7 +192,7 @@ pub fn run(request: &QueryRequest) -> Result<QueryResponse> {
             (results, total, caveats)
         }
         QueryKind::People => query_people(request)?,
-        QueryKind::Coverage => (Vec::new(), 0, Vec::new()),
+        QueryKind::Coverage | QueryKind::Bill => (Vec::new(), 0, Vec::new()),
     };
     caveats.extend(extra_caveats);
 
@@ -2022,6 +2030,8 @@ mod tests {
     #[test]
     fn parses_query_kinds() {
         assert_eq!(QueryKind::parse("bills"), Some(QueryKind::Bills));
+        // One bill in full, not the bills search.
+        assert_eq!(QueryKind::parse("bill"), Some(QueryKind::Bill));
         assert_eq!(QueryKind::parse("VOTES"), Some(QueryKind::Votes));
         assert_eq!(QueryKind::parse("people"), Some(QueryKind::People));
         assert_eq!(QueryKind::parse("coverage"), Some(QueryKind::Coverage));

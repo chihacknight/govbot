@@ -1468,6 +1468,8 @@ just mocks wy il     # Update mock data for testing
 
 `govbot index bills|people|all [--commit-manifest]` (`src/index/`) prints which bills were added/changed/removed since each index was built, from a per-repo `<govbot_data>/index/<repo>/<kind>/manifest.json` of sha256 input hashes; the index builders themselves land in follow-up PRs.
 
+`govbot query bill --jurisdiction il --identifier "HB 304" [--session S]` (`src/query/bill.rs`) prints one bill in full for the Desktop Explorer's bill panel: its `metadata.json` fields as published (versions, documents, sources, sponsorships, actions oldest first without the scraper's bookkeeping) plus `folder` and `citation`, and `votes` (roll calls oldest first, with counts, member votes and a citation to the jsonl line). It reads one folder (`scan::find_bill_folder`: the identifier with spaces removed; on a case-insensitive disk it re-reads under the identifier's own spelling), falling back to a scan only when no folder matches; the same number in several sessions is an error asking for `--session`.
+
 ## When in Doubt
 
 1. Check existing snapshots for expected behavior
