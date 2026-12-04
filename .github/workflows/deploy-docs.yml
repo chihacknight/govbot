@@ -39,13 +39,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Cheap checks on every run (PRs included): the site script tests and
-      # catalog.json staying in step with jurisdictions.yml.
+      # Cheap checks on PRs and pushes: the site script tests and catalog.json
+      # staying in step with jurisdictions.yml. They do NOT run on scheduled or
+      # manual runs, on purpose: a failing check must never stop the twice-daily
+      # data refresh or the deploy (a scheduled run builds a main commit that its
+      # push run already checked).
+      - uses: actions/setup-python@v5
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        with:
+          python-version: "3.12"
       - name: Install script requirements
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         run: python3 -m pip install -r scripts/requirements.txt
       - name: Test site scripts
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         run: python3 -m pytest scripts -q
       - name: Check catalog.json is current
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         run: python3 scripts/build_catalog.py --check
 
       # ---------------------------------------------------------------------
@@ -108,6 +118,8 @@ jobs:
           #   tamara-notes/**         design notes
           #   apps/**                 Govbot Desktop (its own release workflow; the site never reads it)
           #   .github/** except this workflow (other workflows, templates)
+          #   scripts/requirements.txt, scripts/test_*.py   CI-only (the checks above); the
+          #                           pipeline does not read them
           # The ~40-min refresh is skipped and mdbook rebuilds with the last full build's
           # data. Anything else (actions/**, scripts/**, schemas/**, this workflow, …) is a
           # data/machinery change and forces a full refresh.
@@ -118,6 +130,7 @@ jobs:
             | grep -vE '^tamara-notes/' \
             | grep -vE '^apps/' \
             | grep -vE '^\.github/' \
+            | grep -vE '^scripts/(requirements\.txt|test_[^/]*\.py)$' \
             || true)"
           if printf '%s\n' "$CHANGED" | grep -qx '.github/workflows/deploy-docs.yml'; then
             REST="$REST .github/workflows/deploy-docs.yml"
