@@ -26,9 +26,9 @@ fn settings_path() -> PathBuf {
     home().join(".govbot").join("desktop-settings.json")
 }
 
-/// Whether a saved folder can still be used: an absolute path that is a folder, or that
-/// doesn't exist yet inside a folder that does (the app makes it). A path under a
-/// disconnected drive fails this, so the app falls back instead of creating `/Volumes/X`.
+/// Whether a saved folder can still be used: an absolute path that is a folder. `prepare`
+/// always makes the folder before saving it, so a missing one was deleted or its drive
+/// unplugged: fail, so the app falls back instead of creating `/Volumes/X` again.
 fn usable(path: &Path) -> Result<(), String> {
     if !path.is_absolute() {
         return Err(format!("{} isn't a full path", path.display()));
@@ -36,7 +36,6 @@ fn usable(path: &Path) -> Result<(), String> {
     match path.metadata() {
         Ok(m) if m.is_dir() => Ok(()),
         Ok(_) => Err(format!("{} isn't a folder", path.display())),
-        Err(_) if path.parent().is_some_and(Path::is_dir) => Ok(()),
         Err(_) => Err(format!("{} isn't there (is its drive connected?)", path.display())),
     }
 }
@@ -109,8 +108,10 @@ pub fn prepare(raw: &str) -> Result<PathBuf, String> {
     if path.parent().is_none() {
         return Err("Choose a folder inside the drive, not the drive itself.".into());
     }
-    if path.starts_with(home().join(".govbot")) {
-        return Err("That folder is where Govbot keeps its own settings. Choose another.".into());
+    let inside_settings = |p: &Path| p.starts_with(home().join(".govbot"));
+    const OWN: &str = "That folder is where Govbot keeps its own settings. Choose another.";
+    if inside_settings(&path) {
+        return Err(OWN.into());
     }
     if path.exists() && !path.is_dir() {
         return Err(format!("{} is a file, not a folder.", path.display()));
@@ -121,8 +122,8 @@ pub fn prepare(raw: &str) -> Result<PathBuf, String> {
     std::fs::write(&probe, "").map_err(|_| format!("Govbot can't write to {}. Choose another folder.", path.display()))?;
     let _ = std::fs::remove_file(&probe);
     let real = path.canonicalize().map_err(|e| e.to_string())?;
-    if real.starts_with(home().join(".govbot")) {
-        return Err("That folder is where Govbot keeps its own settings. Choose another.".into());
+    if inside_settings(&real) {
+        return Err(OWN.into());
     }
     Ok(real)
 }
@@ -181,15 +182,13 @@ mod tests {
         assert_eq!(saved_in(&file), Ok(None), "no workspace key");
         std::fs::write(&file, json!({ "workspace": chosen }).to_string()).unwrap();
         assert_eq!(saved_in(&file), Ok(Some(chosen.clone())));
-        // Not yet made, inside a folder that exists: fine (the app creates it).
-        std::fs::write(&file, json!({ "workspace": chosen.join("new") }).to_string()).unwrap();
-        assert!(saved_in(&file).unwrap().is_some());
 
         for bad in [
             "{ not json".to_string(),
             r#"{"workspace":42}"#.to_string(),
             r#"{"workspace":"relative/path"}"#.to_string(),
-            json!({ "workspace": d.join("gone/deeper") }).to_string(), // parent missing: drive unplugged
+            json!({ "workspace": chosen.join("new") }).to_string(),     // missing, even in a folder that exists: unplugged drive
+            json!({ "workspace": d.join("gone/deeper") }).to_string(),
             json!({ "workspace": file }).to_string(),                   // a file, not a folder
         ] {
             std::fs::write(&file, &bad).unwrap();
@@ -233,7 +232,7 @@ mod tests {
         let file = d.join(".govbot/desktop-settings.json");
         let chosen = d.join("mine");
         save_in(&file, Some(&chosen)).unwrap();
-        assert_eq!(saved_in(&file), Ok(Some(chosen.clone())), "saved, though not made yet");
+        assert!(saved_in(&file).is_err(), "a saved folder that's gone is not used");
         std::fs::create_dir_all(&chosen).unwrap();
         assert_eq!(saved_in(&file), Ok(Some(chosen.clone())));
 

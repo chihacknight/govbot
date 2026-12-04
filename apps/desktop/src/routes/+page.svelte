@@ -4,7 +4,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
@@ -97,6 +97,7 @@
   let folder = $state<Folder | null>(null);
   let folderMessage = $state<{ kind: "ok" | "error"; text: string } | null>(null);
   let changingFolder = $state(false);
+  let changeButton = $state<HTMLButtonElement | null>(null);
   const downloading = $derived(Object.keys(working).length > 0);
   const revealLabel = navigator.userAgent.includes("Mac") ? "Show in Finder" : "Show in folder";
 
@@ -114,11 +115,16 @@
       items = null;
       status = null;
       confirming = {};
-      await Promise.all([refreshLibrary(), refreshStatus()]);
+      await Promise.all([refreshLibrary(true), refreshStatus()]);
     } catch (e) {
       folderMessage = { kind: "error", text: String(e) };
     } finally {
       changingFolder = false;
+    }
+    // "Use the default folder" disappears once it worked: keep keyboard focus on the page.
+    if (path === null) {
+      await tick();
+      changeButton?.focus();
     }
   }
 
@@ -145,14 +151,24 @@
     }
   }
 
+  // Only the newest status call may set `status`: a slow earlier one (it can take a while)
+  // must not land after a folder switch and show the old folder's result.
+  let statusCall = 0;
   async function refreshStatus() {
-    status = await invoke<Status>("status");
+    const mine = ++statusCall;
+    const s = await invoke<Status>("status");
+    if (mine === statusCall) status = s;
   }
 
-  async function refreshLibrary() {
+  // Codes that had data when the list last loaded for a folder (see `shown`).
+  let firstHad = $state(new Set<string>());
+
+  async function refreshLibrary(reorder = false) {
     libraryError = "";
     try {
-      items = await invoke<Jurisdiction[]>("library");
+      const list = await invoke<Jurisdiction[]>("library");
+      if (reorder) firstHad = new Set(list.filter((j) => j.parts.some((p) => p.cloned)).map((j) => j.code));
+      items = list;
     } catch (e) {
       libraryError = String(e);
     }
@@ -301,11 +317,12 @@
     return `${days} days ago`;
   }
 
-  // What's already in the folder comes first (the list is otherwise in the catalog's order).
+  // What was already in the folder when the list loaded comes first (the rest is in the
+  // catalog's order). Fixed at load, so a row doesn't jump while you use it.
   const shown = $derived(
     (items ?? [])
       .filter((j) => `${j.name} ${j.code}`.toLowerCase().includes(filter.trim().toLowerCase()))
-      .map((j, i) => ({ j, i, have: j.parts.some((p) => p.cloned) }))
+      .map((j, i) => ({ j, i, have: firstHad.has(j.code) }))
       .sort((a, b) => Number(b.have) - Number(a.have) || a.i - b.i)
       .map((x) => x.j),
   );
@@ -363,7 +380,7 @@
         setupError = String(e);
       }
       await refreshStatus();
-      refreshLibrary();
+      refreshLibrary(true);
     })();
     return () => {
       window.removeEventListener("scroll", onScroll);
@@ -435,7 +452,7 @@
         <p class="small">Downloads go here, and Claude reads from here.{folder?.is_default ? "" : " This isn't the default folder."}</p>
       </div>
       <div class="folder-actions">
-        <button class="primary" onclick={changeFolder} disabled={!folder || changingFolder || downloading || busy !== null} title={downloading ? "Wait for the downloads to finish" : undefined}>
+        <button class="primary" bind:this={changeButton} onclick={changeFolder} disabled={!folder || changingFolder || downloading || busy !== null} title={downloading ? "Wait for the downloads to finish" : undefined}>
           {changingFolder ? "Switching…" : "Change…"}
         </button>
         <button class="ghost" onclick={showFolder} disabled={!folder}>{revealLabel}</button>
@@ -446,9 +463,11 @@
       {#if folder?.warning}
         <p class="note error" role="alert">{folder.warning}</p>
       {/if}
-      {#if folderMessage}
-        <p class="note {folderMessage.kind}" role={folderMessage.kind === "error" ? "alert" : "status"}>{folderMessage.text}</p>
+      {#if folderMessage?.kind === "error"}
+        <p class="note error" role="alert">{folderMessage.text}</p>
       {/if}
+      <!-- Always mounted so screen readers announce the text when it changes. -->
+      <p class={folderMessage?.kind === "ok" ? "note ok" : "sr"} role="status">{folderMessage?.kind === "ok" ? folderMessage.text : ""}</p>
     </section>
 
     <section id="claude">
