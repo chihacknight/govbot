@@ -210,12 +210,22 @@ fn record_skipped(repo: &Repository, skipped: &[(String, String)]) -> Result<()>
         text.push_str(&format!("{p}\t{why}\n"));
     }
     std::fs::write(&path, text)?;
-    let (example, why) = &skipped[0];
     let folder = repo.path().parent().map(|p| p.display().to_string()).unwrap_or_default();
-    eprintln!(
-        "⚠️  {} file(s) in {folder} can't be on disk on Windows and were left out, e.g. {example} ({why}). The list is in .git/{SKIPPED}.",
-        skipped.len()
-    );
+    // Bill attachments (`bills/<id>/files/...`) are only read by the pipeline's text
+    // extraction, so leaving them out costs a Windows user nothing; anything else might.
+    let (attachments, other): (Vec<_>, Vec<_>) = skipped.iter().partition(|(p, _)| p.contains("/files/"));
+    if let Some((example, _)) = attachments.first() {
+        eprintln!(
+            "⚠️  {} bill attachment(s) in {folder} have names Windows can't hold, so they aren't on disk (e.g. {example}). Nothing in govbot reads them, and the bills' links to the source documents still work. The list is in .git/{SKIPPED}.",
+            attachments.len()
+        );
+    }
+    if let Some((example, why)) = other.first() {
+        eprintln!(
+            "⚠️  {} file(s) in {folder} aren't on disk on Windows, e.g. {example} ({why}). The list is in .git/{SKIPPED}.",
+            other.len()
+        );
+    }
     Ok(())
 }
 
@@ -515,16 +525,20 @@ mod tests {
                 ("100644", b"x.", blob(&repo, "x")),
             ],
         );
-        let head = commit_tree(&repo, raw_tree(&repo, &[("40000", b"HB4001", files)]));
+        let bill = raw_tree(&repo, &[("40000", b"files", files)]);
+        let head = commit_tree(&repo, raw_tree(&repo, &[("40000", b"HB4001", bill)]));
         write_head(&repo).unwrap();
         assert_eq!(written(&repo), Some(head), "the marker is written, so the next run doesn't reclone");
-        assert_eq!(read(&tmp, "HB4001/metadata.json").as_deref(), Some("{}"));
+        assert_eq!(read(&tmp, "HB4001/files/metadata.json").as_deref(), Some("{}"));
         let mut left_out = skipped(&tmp.path().join("repo"));
         left_out.sort();
-        assert_eq!(left_out, ["HB4001/GetObject?objectName=HB4001.pdf", "HB4001/a<b", "HB4001/x ", "HB4001/x."]);
+        assert_eq!(
+            left_out,
+            ["HB4001/files/GetObject?objectName=HB4001.pdf", "HB4001/files/a<b", "HB4001/files/x ", "HB4001/files/x."]
+        );
 
         // Once the tree has none, the list goes.
-        commit(&repo, &[("HB4001/metadata.json", "{}")], &[]);
+        commit(&repo, &[("HB4001/files/metadata.json", "{}")], &[]);
         write_head(&repo).unwrap();
         assert!(skipped(&tmp.path().join("repo")).is_empty());
     }
