@@ -305,8 +305,15 @@ test("a network that hangs is abandoned at the timeout", async () => {
 
 test("even a fetch that ignores its abort signal cannot hold things up", async () => {
   const never = (() => new Promise(() => {})) as typeof fetch;
+  // fetchRemote's timer is unref'd so it never keeps the server alive; with a fetch that
+  // never settles, nothing else would keep this test's process running until it fires.
+  const keepAlive = setInterval(() => {}, 1_000);
   const started = Date.now();
-  assert.equal(await fetchRemote("http://example.invalid/", 100, never), null);
+  try {
+    assert.equal(await fetchRemote("http://example.invalid/", 100, never), null);
+  } finally {
+    clearInterval(keepAlive);
+  }
   assert.ok(Date.now() - started < 1_000);
 });
 
