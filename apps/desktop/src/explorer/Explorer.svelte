@@ -7,6 +7,7 @@
   import { tick, untrack } from "svelte";
   import BillPanel from "./BillPanel.svelte";
   import SearchAll from "./SearchAll.svelte";
+  import PeopleView from "./PeopleView.svelte";
   import ExportButton from "./ExportButton.svelte";
   import {
     index,
@@ -56,6 +57,8 @@
 
   /** The picker's "All downloaded" choice: one search box over every jurisdiction. */
   const ALL = "*";
+  /** Bills (the table and search) or People (legislators from the roster, and their bills). */
+  let tab = $state<"bills" | "people">("bills");
   let code = $state("");
   type Loaded = { code: string; catalog: Catalog; ix: Indexed };
   // Read lists, by folder + jurisdiction + stamp. Not reactive: only `loaded` is shown.
@@ -186,8 +189,21 @@
 
 <div class="explorer">
   <div class="intro">
-    <h1>Explore bills</h1>
-    <p class="lede">Search and browse the legislation in your folder. Everything here is read from this computer.</p>
+    <div class="title-row">
+      <h1>Explore {tab === "people" ? "people" : "bills"}</h1>
+      {#if places.length}
+        <div class="tabs" role="group" aria-label="What to explore">
+          <button aria-pressed={tab === "bills"} onclick={() => (tab = "bills")}>Bills</button>
+          <button aria-pressed={tab === "people"} onclick={() => (tab = "people")}>People</button>
+        </div>
+      {/if}
+    </div>
+    <p class="lede">
+      {tab === "people"
+        ? "Legislators in the states you downloaded, with their party, district and bills."
+        : "Search and browse the legislation in your folder."}
+      Everything here is read from this computer.
+    </p>
   </div>
 
   {#if !places.length}
@@ -198,6 +214,10 @@
         read from this computer. Nothing is downloaded in this folder yet.
       </p>
       <button class="primary" onclick={goToData}>Download a state</button>
+    </section>
+  {:else if tab === "people"}
+    <section class="pane" aria-label="People">
+      <PeopleView {places} onopen={(b) => openBill(b, document.activeElement as HTMLElement | null)} />
     </section>
   {:else}
     <section class="pane controls" aria-label="Find bills">
@@ -421,6 +441,37 @@
   .lede {
     margin: 0;
     color: var(--gb-text-muted);
+  }
+  .title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .tabs {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--gb-radius-pill);
+    background: var(--app-inset);
+    border: 1px solid var(--gb-border);
+  }
+  .tabs button {
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--gb-text-muted);
+    background: none;
+    border: none;
+    border-radius: var(--gb-radius-pill);
+    padding: 6px 16px;
+    cursor: pointer;
+  }
+  .tabs button[aria-pressed="true"] {
+    color: var(--gb-text);
+    background: var(--app-pane);
+    box-shadow: var(--app-lift);
   }
   .pane {
     background: var(--app-pane);
