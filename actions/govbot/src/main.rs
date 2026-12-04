@@ -1109,6 +1109,10 @@ async fn run_logs_command(cmd: Command) -> anyhow::Result<()> {
         }
     }
 
+    for folder in &repos_to_process {
+        govbot::checkout::note_skipped(&git_dir.join(folder));
+    }
+
     // Per-repo limit
     let per_repo_limit = limit_parsed;
 

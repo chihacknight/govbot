@@ -442,11 +442,13 @@ pub fn cloned_roots(repos_dir: &Path, jurisdiction: &Jurisdiction) -> Vec<(Strin
     folders
         .into_iter()
         .filter_map(|folder| {
-            let root = repos_dir
-                .join(&folder)
-                .join(crate::layout::state_dir(jurisdiction.path_segment()))
-                .join("sessions");
-            root.is_dir().then_some((folder, root))
+            let repo = repos_dir.join(&folder);
+            let root = repo.join(crate::layout::state_dir(jurisdiction.path_segment())).join("sessions");
+            let cloned = root.is_dir();
+            if cloned {
+                crate::checkout::note_skipped(&repo);
+            }
+            cloned.then_some((folder, root))
         })
         .collect()
 }

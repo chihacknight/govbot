@@ -74,6 +74,14 @@ jobs:
           "$govbot" query bills --jurisdiction vi --limit 1 > bills.json
           grep -q '"path": "country:us/state:vi/sessions/' bills.json
           test "$("$govbot" logs | wc -l)" -gt 0
+          # A file left off the disk is noted once when the repo is read (and nothing else
+          # changes): vi has none, so stand one in.
+          printf 'country:us/a?.pdf\tname\n' > $repo/.git/govbot-skipped
+          "$govbot" query bills --jurisdiction vi --limit 1 2> note.txt > /dev/null
+          grep -q '1 file(s) of vi-legislation' note.txt
+          "$govbot" logs > /dev/null 2> note.txt
+          grep -q '1 file(s) of vi-legislation' note.txt
+          rm $repo/.git/govbot-skipped
 
   mcp:
     name: "Windows: MCP server tests"
