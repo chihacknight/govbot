@@ -868,7 +868,7 @@ All six pages (including `search.html`) share a single **browser-tab favicon**: 
 civic tile, crisp at 16px — replacing the earlier robot-face and per-page torch/pinwheel icons.
 
 **Site structure (Dec 2026) — this supersedes the older landing/nav/about.md/desktop.html notes below where they differ.**
-Top-level nav: **Download · Made With Govbot ▾ · How it works · About · GitHub Repo ↗** (the Data ▾ menu was removed in Dec 2026: its items live on the Download page — `#data`, `#cli`, `#ai` — and the footer's Data column) (templates `docs/theme/header.html` /
+Top-level nav: **Download · How it works · Made With Govbot ▾ · About** (GitHub is linked from the footer) (the Data ▾ menu was removed in Dec 2026: its items live on the Download page — `#data`, `#cli`, `#ai` — and the footer's Data column) (templates `docs/theme/header.html` /
 `footer.html`, synced by `sync_shell.py`; the Data menu's "Clone the datasets" → `download/#cli`, "Read it from an AI" →
 `download/#ai`). Pages are mdbook markdown whose body is one `<div class="gb-landing" data-up="../">` block (same rules
 as `readme.md`: each `<section>` one unindented block, no blank lines, `gl-mono` not `<code>`), so they inherit the shell,
