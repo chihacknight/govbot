@@ -1,6 +1,6 @@
 [package]
 name = "govbot-desktop"
-version = "0.1.0"
+version = "0.2.0"
 description = "Govbot Desktop"
 authors = ["Chi Hack Night"]
 edition = "2024"

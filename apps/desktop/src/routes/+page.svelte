@@ -9,6 +9,7 @@
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
+  import { aboutLines, type Versions } from "../aboutVersions";
   import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
   import { flagFor } from "../explorer/flags.ts";
 
@@ -64,6 +65,7 @@
     claude_desktop: Client;
   };
   // The folder everything is pointed at; mirrors Folder in src-tauri/src/lib.rs.
+  let versions = $state<Versions | null>(null);
   type Folder = { path: string; shown: string; is_default: boolean; warning: string | null };
   type Part = {
     part: "current" | "archive";
@@ -470,6 +472,11 @@
         setupError = String(e);
       }
       try {
+        versions = await invoke<Versions>("versions");
+      } catch {
+        versions = null;
+      }
+      try {
         folder = await invoke<Folder>("workspace_info");
       } catch (e) {
         setupError = String(e);
@@ -725,6 +732,12 @@
         </div>
       </div>
     </section>
+
+    {#if versions}
+      <footer class="about" aria-label="About">
+        {#each aboutLines(versions) as line}<p class="small">{line}</p>{/each}
+      </footer>
+    {/if}
     {/if}
   </main>
 </div>
@@ -862,6 +875,13 @@
     gap: 10px;
     font-size: 22px;
     font-weight: 700;
+  }
+  .about {
+    margin: 2.5rem 0 1rem;
+    text-align: center;
+  }
+  .about p {
+    margin: 0.15rem 0;
   }
   .version {
     font: inherit;

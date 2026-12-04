@@ -201,6 +201,39 @@ fn files_differ(a: &Path, b: &Path) -> bool {
     }
 }
 
+/// The version a govbot program reports (`govbot 0.2.19 (abc1234, 2026-12-05)` gives
+/// `0.2.19`; a nightly gives `0.2.19-nightly...`), or None when it can't be run or read.
+fn cli_version(path: &Path) -> Option<String> {
+    let out = std::process::Command::new(path).arg("--version").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let word = text.split_whitespace().nth(1)?;
+    core_version(word).map(|_| word.to_string())
+}
+
+/// major.minor.patch of a version word; anything after (`-nightly.X`, `+dev`) is ignored.
+fn core_version(word: &str) -> Option<(u64, u64, u64)> {
+    let core = word.split(['-', '+']).next()?;
+    let mut parts = core.split('.');
+    let v = (
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    );
+    parts.next().is_none().then_some(v)
+}
+
+/// True when the bundled program's number is strictly above the installed one's. Either
+/// one unreadable means no: the app never replaces what it cannot place.
+fn bundled_is_newer(bundled: &Path, installed: &Path) -> bool {
+    match (cli_version(bundled).and_then(|v| core_version(&v)), cli_version(installed).and_then(|v| core_version(&v))) {
+        (Some(new), Some(old)) => new > old,
+        _ => false,
+    }
+}
+
 /// The CLI the app runs for its own Data commands: the copy inside the app, so they work
 /// even when ~/.govbot/bin holds someone's own (maybe older) install. Tests, which have no
 /// app bundle, fall back to ~/.govbot/bin.
@@ -224,7 +257,8 @@ fn install_record() -> PathBuf {
 
 /// Copy a bundled program into ~/.govbot/bin, replacing an older copy atomically. A copy
 /// this app didn't put there (install-nightly.sh, a developer build) is left alone and
-/// logged, so the app never downgrades someone's own install.
+/// logged, so the app never downgrades someone's own install; the one exception is the CLI
+/// when the bundled release number is higher than the installed one's.
 fn install_one(name: &str) -> Result<bool, String> {
     let name = exe(name);
     install_file(&bundled(&name)?, &name)
@@ -241,8 +275,15 @@ fn install_file(src: &Path, name: &str) -> Result<bool, String> {
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
     if dest.exists() && record.get(name).and_then(Value::as_str) != fingerprint(&dest).as_deref() {
-        connect::log("app", "kept_existing", json!(dest.display().to_string()));
-        return Ok(false);
+        // Not our copy. The CLI is the exception when ours is a newer release: the app, the
+        // CLI and the Claude extension are one version, so an older copy is replaced, and
+        // a newer or equal one (or one that won't say) is left alone.
+        if *name == exe("govbot") && bundled_is_newer(src, &dest) {
+            connect::log("app", "replaced_older_cli", json!(dest.display().to_string()));
+        } else {
+            connect::log("app", "kept_existing", json!(dest.display().to_string()));
+            return Ok(false);
+        }
     }
     std::fs::create_dir_all(bin_dir()).map_err(|e| e.to_string())?;
     let tmp = bin_dir().join(format!(".{name}.installing"));
@@ -288,6 +329,36 @@ fn install_vc_runtime() -> Result<Vec<String>, String> {
         }
     }
     Ok(installed)
+}
+
+/// The lines the Home page shows under About: what version each part is.
+#[derive(Serialize)]
+struct Versions {
+    app: String,
+    /// The CLI inside the app.
+    bundled_cli: Option<String>,
+    /// What `~/.govbot/bin/govbot` says, if it is there and runs.
+    installed_cli: Option<String>,
+    installed_path: String,
+    /// The installed CLI is the app's own copy (not someone else's).
+    installed_is_ours: bool,
+}
+
+#[tauri::command]
+fn versions(app: tauri::AppHandle) -> Versions {
+    let installed = installed_cli();
+    let record: Map<String, Value> = std::fs::read_to_string(install_record())
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    Versions {
+        app: app.package_info().version.to_string(),
+        bundled_cli: bundled(&exe("govbot")).ok().and_then(|p| cli_version(&p)),
+        installed_cli: cli_version(&installed),
+        installed_path: installed.display().to_string(),
+        installed_is_ours: record.get(&exe("govbot")).and_then(Value::as_str) == fingerprint(&installed).as_deref()
+            && installed.exists(),
+    }
 }
 
 #[derive(Serialize)]
@@ -904,6 +975,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
             setup,
+            versions,
             status,
             workspace_info,
             set_workspace,
@@ -934,6 +1006,16 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn version_words_compare_on_their_numbers_only() {
+        assert_eq!(super::core_version("0.2.19"), Some((0, 2, 19)));
+        assert_eq!(super::core_version("0.2.19-nightly.202612051200.abc1234"), Some((0, 2, 19)));
+        assert_eq!(super::core_version("0.1.0+dev"), Some((0, 1, 0)));
+        assert_eq!(super::core_version("0.1"), None);
+        assert_eq!(super::core_version("hello"), None);
+        assert!(super::core_version("0.2.10") > super::core_version("0.2.9"), "numbers, not text");
+    }
+
     use super::*;
 
     /// One test, because HOME is process-wide and the helpers read it on every call.
@@ -997,6 +1079,27 @@ mod tests {
         std::fs::write(bin_dir().join("tool"), "nightly").unwrap();
         assert!(!install_file(&v1, "tool").unwrap(), "someone else's copy is kept");
         assert_eq!(std::fs::read_to_string(bin_dir().join("tool")).unwrap(), "nightly");
+
+        // The CLI is replaced by a higher bundled release number even when it is not ours.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let script = |name: &str, said: &str| {
+                let p = home.join(name);
+                std::fs::write(&p, format!("#!/bin/sh\necho '{said}'\n")).unwrap();
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+                p
+            };
+            let new = script("govbot-new", "govbot 0.2.5 (abc1234, 2026-12-05)");
+            let same = script("govbot-same", "govbot 0.2.4+dev");
+            let junk = script("govbot-junk", "hello");
+            let dest = bin_dir().join("govbot");
+            std::fs::write(&dest, "#!/bin/sh\necho 'govbot 0.2.4-nightly.202612041200.abc1234 (abc1234, 2026-12-04)'\n").unwrap();
+            std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(!install_file(&same, "govbot").unwrap(), "an equal release number is kept (nightly and +dev ignored)");
+            assert!(!install_file(&junk, "govbot").unwrap(), "a bundled copy that won't say its version never replaces");
+            assert!(install_file(&new, "govbot").unwrap(), "a higher release replaces someone else's older CLI");
+        }
 
         // The person's key order survives an edit; only our entry changes.
         std::fs::write(&cfg, r#"{"zeta":1,"mcpServers":{"other":{"command":"x"}},"alpha":2}"#).unwrap();
