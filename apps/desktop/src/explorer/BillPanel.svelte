@@ -1,27 +1,441 @@
 <script lang="ts">
-  // The bill panel: one bill in full, opened from a row of the Explorer's table.
-  // Placeholder for piece 4 (built by cli-desktop): keep these props and `onclose`.
-  import type { BillRef } from "./explorer";
+  // The bill panel: one bill in full, opened from a row of the Explorer's table. It reads
+  // `govbot query bill` (the query_bill command): status, sponsors, actions, roll-call
+  // votes, bill text, sources, and where the bill is on this computer. Escape closes it and
+  // Tab stays inside it; the Explorer puts focus back on the row that opened it.
+  import { invoke } from "@tauri-apps/api/core";
+  import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+  import { onMount, tick } from "svelte";
+  import { chamberLabel, formatDay } from "./explorer.ts";
+  import type { BillRef } from "./explorer.ts";
+  import {
+    STAGES,
+    stageIndex,
+    becameLaw,
+    latestAction,
+    newestFirst,
+    sponsorGroups,
+    docLinks,
+    sourceLinks,
+    countSummary,
+    votersByOption,
+    votesNewestFirst,
+    citationLine,
+    type BillDetail,
+  } from "./billPanel.ts";
 
   type Props = { bill: BillRef; onclose: () => void };
   let { bill, onclose }: Props = $props();
+
+  let detail = $state<BillDetail | null>(null);
+  let error = $state("");
+  let loading = $state(true);
+  let showAllActions = $state(false);
+  let panel: HTMLElement;
+  let closeButton: HTMLButtonElement;
+  const ACTIONS_SHOWN = 8;
+  const revealLabel = navigator.userAgent.includes("Mac") ? "Show in Finder" : "Show in folder";
+
+  async function load() {
+    loading = true;
+    error = "";
+    try {
+      detail = JSON.parse(
+        await invoke<string>("query_bill", { state: bill.state, session: bill.session, bill: bill.bill }),
+      ) as BillDetail;
+    } catch (e) {
+      detail = null;
+      error = String(e);
+    } finally {
+      loading = false;
+    }
+  }
+
+  onMount(() => {
+    load();
+    tick().then(() => closeButton?.focus());
+  });
+
+  const b = $derived(detail?.bill);
+  const actions = $derived(newestFirst(b?.actions));
+  const last = $derived(latestAction(b?.actions));
+  const stage = $derived(stageIndex(b?.actions));
+  const sponsors = $derived(sponsorGroups(b?.sponsorships));
+  const text = $derived([...docLinks(b?.versions), ...docLinks(b?.documents)]);
+  const sources = $derived(sourceLinks(b?.sources, b?.citation?.source_url));
+  const votes = $derived(votesNewestFirst(detail?.votes));
+  const cite = $derived(citationLine(b?.citation));
+
+  const open = (e: Event, url: string) => {
+    e.preventDefault();
+    openUrl(url).catch(() => {});
+  };
+
+  let revealError = $state("");
+  async function reveal() {
+    revealError = "";
+    try {
+      if (detail?.folder) await revealItemInDir(detail.folder);
+    } catch (e) {
+      revealError = `Couldn't open the folder: ${String(e)}`;
+    }
+  }
+
+  // Escape closes; Tab and Shift+Tab wrap around inside the panel.
+  function onkeydown(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onclose();
+      return;
+    }
+    if (e.key !== "Tab") return;
+    const items = [...panel.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), summary, [tabindex='0']")];
+    if (!items.length) return;
+    const first = items[0];
+    const lastItem = items[items.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || !panel.contains(active))) {
+      e.preventDefault();
+      lastItem.focus();
+    } else if (!e.shiftKey && (active === lastItem || !panel.contains(active))) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
 </script>
 
-<aside class="panel" aria-label={`Bill ${bill.id}`}>
-  <p>{bill.id} ({bill.session})</p>
-  <button class="ghost sm" onclick={onclose}>Close</button>
-</aside>
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div class="scrim" onclick={onclose}></div>
+<div
+  class="panel"
+  role="dialog"
+  tabindex="-1"
+  aria-modal="true"
+  aria-labelledby="bill-title"
+  bind:this={panel}
+  {onkeydown}
+>
+  <header>
+    <div class="chips">
+      <span class="chip state">{b?.jurisdiction_name ?? bill.state.toUpperCase()}</span>
+      <span class="chip">{b?.id ?? bill.id}</span>
+      {#if b?.chamber}<span class="chip">{chamberLabel(b.chamber)}</span>{/if}
+      <span class="chip">{b?.session ?? bill.session}</span>
+      {#if becameLaw(last?.description)}<span class="chip law">Became law</span>{/if}
+    </div>
+    <button class="ghost sm close" bind:this={closeButton} onclick={onclose} aria-label="Close bill">Close</button>
+  </header>
+  <h2 id="bill-title">{b?.title || bill.id}</h2>
+
+  <div class="body" aria-busy={loading}>
+    {#if loading}
+      <p class="muted" role="status">Opening {bill.id}…</p>
+    {:else if error}
+      <p class="error" role="alert">{error}</p>
+      <button class="ghost sm" onclick={load}>Try again</button>
+    {:else if detail && b}
+      <section aria-labelledby="h-status">
+        <h3 id="h-status">Status</h3>
+        <ol class="timeline" aria-label="How far the bill got">
+          {#each STAGES as label, i (label)}
+            <li class:done={i < stage} class:current={i === stage} aria-current={i === stage ? "step" : undefined}>
+              <span class="node" aria-hidden="true"></span>
+              <span class="lbl">{label}</span>
+            </li>
+          {/each}
+        </ol>
+        <p class="muted small">Read from the wording of the bill's actions, which differs by state.</p>
+        {#if last}
+          <p class="latest"><b>{formatDay(last.date?.slice(0, 10))}</b> {last.description}</p>
+        {/if}
+      </section>
+
+      <section aria-labelledby="h-sponsors">
+        <h3 id="h-sponsors">Sponsors</h3>
+        {#if sponsors.primary.length || sponsors.other.length}
+          {#if sponsors.primary.length}
+            <p><span class="k">Primary</span> {sponsors.primary.join(", ")}</p>
+          {/if}
+          {#if sponsors.other.length}
+            <p><span class="k">Co-sponsors</span> {sponsors.other.join(", ")}</p>
+          {/if}
+        {:else}
+          <p class="muted">No sponsors are listed.</p>
+        {/if}
+      </section>
+
+      <section aria-labelledby="h-votes">
+        <h3 id="h-votes">Roll-call votes</h3>
+        {#if votes.length}
+          <ul class="votes">
+            {#each votes as v, i (i)}
+              <li>
+                <p class="motion">{v.motion_text || "Vote"}</p>
+                <p class="muted small">
+                  {formatDay(v.start_date?.slice(0, 10))}{v.chamber ? ` · ${chamberLabel(v.chamber)}` : ""}{v.result ? ` · ${v.result}` : ""}
+                </p>
+                {#if v.counts}<p class="counts">{countSummary(v.counts)}</p>{/if}
+                {#if v.votes?.length}
+                  <details>
+                    <summary>How each member voted</summary>
+                    {#each votersByOption(v.votes) as [option, names] (option)}
+                      <p><span class="k">{option} ({names.length})</span> {names.join(", ")}</p>
+                    {/each}
+                  </details>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="muted">No roll-call votes are recorded for this bill.</p>
+        {/if}
+      </section>
+
+      <section aria-labelledby="h-actions">
+        <h3 id="h-actions">Actions</h3>
+        {#if actions.length}
+          <ol class="actions">
+            {#each showAllActions ? actions : actions.slice(0, ACTIONS_SHOWN) as a, i (i)}
+              <li><span class="when">{formatDay(a.date?.slice(0, 10))}</span> {a.description}</li>
+            {/each}
+          </ol>
+          {#if actions.length > ACTIONS_SHOWN}
+            <button class="link" onclick={() => (showAllActions = !showAllActions)} aria-expanded={showAllActions}>
+              {showAllActions ? "Show fewer actions" : `Show all ${actions.length} actions`}
+            </button>
+          {/if}
+        {:else}
+          <p class="muted">No actions are recorded.</p>
+        {/if}
+      </section>
+
+      {#if text.length}
+        <section aria-labelledby="h-text">
+          <h3 id="h-text">Bill text</h3>
+          <ul class="links">
+            {#each text as t (t.url)}
+              <li>
+                <a href={t.url} onclick={(e) => open(e, t.url)}>{t.label}</a>
+                {#if t.type}<span class="muted small">{t.type}</span>{/if}
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+
+      {#if sources.length}
+        <section aria-labelledby="h-sources">
+          <h3 id="h-sources">Sources</h3>
+          <ul class="links">
+            {#each sources as s (s.url)}
+              <li><a href={s.url} onclick={(e) => open(e, s.url)}>{s.label}</a></li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+
+      <section aria-labelledby="h-cite">
+        <h3 id="h-cite">Where this came from</h3>
+        <p class="cite">{cite}</p>
+        {#if detail.folder}
+          <button class="ghost sm" onclick={reveal}>{revealLabel}</button>
+        {:else}
+          <p class="muted small">This bill's folder wasn't found on this computer.</p>
+        {/if}
+        {#if revealError}<p class="error" role="alert">{revealError}</p>{/if}
+      </section>
+    {/if}
+  </div>
+</div>
 
 <style>
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 4;
+    background: color-mix(in srgb, #000 28%, transparent);
+  }
   .panel {
     position: fixed;
     top: 0;
     right: 0;
     bottom: 0;
-    width: min(480px, 100%);
+    width: min(520px, 100%);
     z-index: 5;
-    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    padding: 20px 22px 0;
+    overflow: hidden;
     background: var(--app-pane);
+    color: var(--gb-text);
     box-shadow: var(--app-lift-hover);
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  h2 {
+    margin: 10px 0 4px;
+    font-size: 20px;
+    line-height: 1.25;
+  }
+  h3 {
+    margin: 0 0 8px;
+    font-size: 13px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--gb-text-muted, var(--gb-text));
+  }
+  .body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px 2px 28px 0;
+  }
+  section {
+    padding: 14px 0;
+    border-top: 1px solid var(--gb-border);
+  }
+  p {
+    margin: 0 0 6px;
+  }
+  .muted {
+    opacity: 0.75;
+  }
+  .small {
+    font-size: 12.5px;
+  }
+  .error {
+    color: var(--gb-red);
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .chip {
+    font-size: 12px;
+    padding: 2px 8px;
+    margin: 0 4px 4px 0;
+    border-radius: var(--gb-radius-pill);
+    border: 1px solid var(--gb-border-strong);
+    white-space: nowrap;
+  }
+  .chip.law {
+    background: color-mix(in srgb, var(--gb-primary) 14%, var(--app-pane));
+    border-color: var(--gb-primary);
+    font-weight: 600;
+  }
+  .timeline {
+    display: flex;
+    list-style: none;
+    margin: 4px 0 8px;
+    padding: 0;
+  }
+  .timeline li {
+    flex: 1;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    text-align: center;
+  }
+  .timeline li:not(:first-child)::before {
+    content: "";
+    position: absolute;
+    top: 6px;
+    right: 50%;
+    width: 100%;
+    height: 2px;
+    background: var(--gb-border-strong);
+  }
+  .timeline li.done::before,
+  .timeline li.current::before {
+    background: var(--gb-primary);
+  }
+  .node {
+    position: relative;
+    z-index: 1;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid var(--gb-border-strong);
+    background: var(--app-pane);
+  }
+  .done .node {
+    background: var(--gb-primary);
+    border-color: var(--gb-primary);
+  }
+  .current .node {
+    border-color: var(--gb-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--gb-primary) 25%, transparent);
+  }
+  .current .lbl {
+    font-weight: 700;
+  }
+  .k {
+    font-weight: 600;
+    text-transform: capitalize;
+    margin-right: 4px;
+  }
+  .latest {
+    margin-top: 8px;
+  }
+  .actions {
+    margin: 0 0 6px;
+    padding: 0;
+    list-style: none;
+  }
+  .actions li {
+    padding: 3px 0;
+  }
+  .when {
+    display: inline-block;
+    min-width: 96px;
+    opacity: 0.75;
+    font-size: 12.5px;
+  }
+  .votes,
+  .links {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .votes li {
+    padding: 8px 0;
+    border-bottom: 1px solid var(--gb-border);
+  }
+  .votes li:last-child {
+    border-bottom: 0;
+  }
+  .motion {
+    font-weight: 600;
+  }
+  .counts {
+    font-variant-numeric: tabular-nums;
+  }
+  details {
+    margin-top: 4px;
+  }
+  summary {
+    cursor: pointer;
+  }
+  .links li {
+    padding: 3px 0;
+  }
+  .cite {
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+    word-break: break-all;
+  }
+  a {
+    color: var(--gb-link, var(--gb-primary));
+  }
+  :where(a, button, summary):focus-visible {
+    outline: 2px solid var(--gb-primary);
+    outline-offset: 2px;
   }
 </style>

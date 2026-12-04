@@ -135,6 +135,14 @@ export function countList(counts: Record<string, number> | undefined): [string, 
   return Object.entries(counts ?? {}).sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
 }
 
+/** "43 yes, 14 no, 2 absent": zero counts are left out, except yes and no. */
+export function countSummary(counts: Record<string, number> | undefined): string {
+  return countList(counts)
+    .filter(([k, n]) => n > 0 || k === "yes" || k === "no")
+    .map(([k, n]) => `${n} ${k}`)
+    .join(", ");
+}
+
 /** Member votes grouped by option, in the same order as countList; names sorted. */
 export function votersByOption(votes: MemberVote[] | undefined): [string, string[]][] {
   const groups = new Map<string, string[]>();

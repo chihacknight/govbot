@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   stageIndex, becameLaw, latestAction, newestFirst, sponsorGroups, docLinks, sourceLinks,
-  countList, votersByOption, votesNewestFirst, citationLine, STAGES,
+  countList, countSummary, votersByOption, votesNewestFirst, citationLine, STAGES,
 } from "../src/explorer/billPanel.ts";
 import { indexAll, searchAll } from "../src/explorer/search.ts";
 
@@ -70,6 +70,8 @@ test("only http(s) links are shown, from versions, documents and sources", () =>
 
 test("vote counts and voters come in yes, no, then the rest", () => {
   assert.deepEqual(countList({ absent: 2, no: 14, yes: 43, odd: 1 }), [["yes", 43], ["no", 14], ["absent", 2], ["odd", 1]]);
+  assert.equal(countSummary({ yes: 6, no: 0, "not voting": 0, absent: 2 }), "6 yes, 0 no, 2 absent");
+  assert.equal(countSummary(undefined), "");
   assert.deepEqual(
     votersByOption([
       { option: "no", voter_name: "Zed" },
