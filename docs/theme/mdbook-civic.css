@@ -726,7 +726,9 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
   .gw-arrow { transform: rotate(90deg); padding: 2px 0; }
   .gl-dl .cl-hero { grid-template-columns: 1fr; gap: 24px; padding-top: 8px; }
   .gl-dl .cl-app-name { font-size: 34px; }
-  .gb-landing .gl-dl a.cl-dl { width: 100%; justify-content: center; box-sizing: border-box; }
+  /* Full-width on phones: the label sits in the middle of the button, the icon just left of it. */
+  .gb-landing .gl-dl a.cl-dl { display: grid; grid-template-columns: 1fr auto 1fr; width: 100%; box-sizing: border-box; text-align: center; }
+  .gl-dl .cl-dl svg { justify-self: end; }
   .gl-dl .cl-step { grid-template-columns: 1fr; }
   .gl-dl .cl-step::before { margin-bottom: 8px; }
 }
