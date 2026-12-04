@@ -29,6 +29,9 @@
 
   type Props = { bill: BillRef; onclose: () => void };
   let { bill, onclose }: Props = $props();
+  // Unique per panel: a link can open one while the Explorer's own is still in the page.
+  const uid = $props.id();
+  const titleId = `bill-title-${uid}`;
 
   let detail = $state<BillDetail | null>(null);
   let error = $state("");
@@ -146,7 +149,7 @@
   role="dialog"
   tabindex="-1"
   aria-modal="true"
-  aria-labelledby="bill-title"
+  aria-labelledby={titleId}
   bind:this={panel}
   {onkeydown}
 >
@@ -167,7 +170,7 @@
   {#if copied === "failed"}
     <p class="error small" role="alert">Couldn't copy the link. Select it here instead: <code class="link-text">{link}</code></p>
   {/if}
-  <h2 id="bill-title">{b?.title || bill.id}</h2>
+  <h2 id={titleId}>{b?.title || bill.id}</h2>
 
   <div class="body" aria-busy={loading}>
     {#if loading}

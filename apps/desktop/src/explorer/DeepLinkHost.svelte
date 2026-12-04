@@ -62,6 +62,7 @@
       return;
     }
     const mine = ++seq;
+    queued = null; // a link being handled now replaces any that was waiting
     notice = "";
     const bill = parseBillLink(url);
     if (!bill) {
@@ -80,13 +81,19 @@
         notice = `${j.name} is being downloaded or deleted. Open the link again when that has finished.`;
         return;
       }
-      if (!open && !offer) returnTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       const plan = planLink(j.parts, bill.session);
+      // Where focus goes back to on close: what had it when the first link showed something,
+      // kept while a queued link takes over from the dialog.
+      const remember = () => {
+        if (returnTo === null && !open && !offer) returnTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      };
       failed = "";
       if (plan.open) {
+        remember();
         offer = null;
         open = bill;
       } else if (plan.part) {
+        remember();
         open = null;
         offer = { bill, j, part: plan.part, guess: plan.guess };
         await tick();
@@ -108,6 +115,12 @@
     working = false;
     if (error) {
       failed = error.split("\n").slice(-3).join(" ");
+      // The waiting link was meant for after this download: drop it, and say so.
+      notice = queued ? "The download failed, so the link that was waiting wasn't opened." : "";
+      queued = null;
+      // The button that had focus was disabled while it ran, which drops focus: put it on the dialog.
+      await tick();
+      dialog?.focus();
       return;
     }
     if (offer !== mine) return; // closed or replaced while it ran
@@ -117,6 +130,7 @@
       queued = null;
       notice = "";
       await handle(next);
+      await restoreFocus(); // a link that ends in a notice leaves nothing open
     } else {
       open = mine.bill;
     }
@@ -130,7 +144,7 @@
       const next = queued;
       queued = null;
       notice = "";
-      handle(next);
+      handle(next).then(restoreFocus);
     } else {
       restoreFocus();
     }
