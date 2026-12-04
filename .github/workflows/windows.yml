@@ -10,6 +10,8 @@ on:
   pull_request:
     paths:
       - ".github/workflows/windows.yml"
+      - ".github/workflows/release-nightly.yml"
+      - "scripts/windows-vc-runtime.sh"
       - "scripts/windows_sparse_dirs.py"
       - "scripts/windows-checkout.sh"
       - "actions/govbot/**"
@@ -29,7 +31,7 @@ defaults:
 
 jobs:
   cli:
-    name: govbot CLI
+    name: "Windows: CLI tests and govbot.exe smoke test"
     runs-on: windows-latest
     steps:
       - name: Checkout (without ':' file names)
@@ -38,11 +40,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: actions/govbot
-      - name: Tests
+      - name: Tests (cargo test runs them on Windows)
         working-directory: actions/govbot
         run: cargo test --no-fail-fast
-      # Real data with ':' in its folder names (vi, about 1 MB): clone, pull, then read it.
-      - name: Clone, pull and read real data
+      - name: Build govbot.exe
+        working-directory: actions/govbot
+        run: cargo build --bin govbot
+      # Smoke test of the built govbot.exe on real data with ':' in its folder names (vi, about
+      # 1 MB): clone it (country:us is country_us on disk), pull, then query it and read the log.
+      - name: Smoke test, govbot.exe clones vi through the ':' to '_' mapping and queries it
         working-directory: ${{ runner.temp }}
         run: |
           govbot="$GITHUB_WORKSPACE/actions/govbot/target/debug/govbot.exe"
@@ -70,7 +76,7 @@ jobs:
           test "$("$govbot" logs | wc -l)" -gt 0
 
   mcp:
-    name: MCP server
+    name: "Windows: MCP server tests"
     runs-on: windows-latest
     steps:
       - name: Checkout (without ':' file names)
@@ -86,7 +92,7 @@ jobs:
           npm test
 
   desktop:
-    name: Govbot Desktop
+    name: "Windows: Desktop build, tests and installer"
     runs-on: windows-latest
     steps:
       - name: Checkout (without ':' file names)
@@ -204,7 +210,7 @@ jobs:
           if ($r -match "desktop=$notFound") { throw "the app needs a DLL it doesn't ship: $r" }
 
   install:
-    name: Install and update govbot
+    name: "Windows: install and update govbot"
     runs-on: windows-latest
     steps:
       - name: Checkout (without ':' file names)
