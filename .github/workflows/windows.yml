@@ -131,6 +131,27 @@ jobs:
           if ($LASTEXITCODE) { throw 'Docker did not start' }
           docker pull -q $image
           if ($LASTEXITCODE) { throw "couldn't pull $image" }
+
+          # Server Core lacks some DLLs every Windows 10/11 desktop has. govbot.exe imports two
+          # of them for ONNX Runtime (DirectML.dll since Windows 10 1903, dxcore.dll since
+          # 2004). Copy the host's into both test folders so the check below tests only the
+          # Visual C++ runtime; any other missing import fails the step.
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
+          $imports = & $dumpbin.FullName -nologo -dependents "$app\govbot.exe" "$app\govbot-desktop.exe" |
+            ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ -match '^[\w.-]+\.dll$' } | Sort-Object -Unique
+          $list = $imports -join ','
+          $check = "'$list'.Split(',') | Where-Object { -not (Test-Path (Join-Path `$env:SystemRoot\System32 `$_)) }"
+          $missing = docker run --rm $image powershell -NoProfile -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($check))) |
+            Where-Object { $_ -match '^[\w.-]+\.dll$' -and $_ -notmatch '^(api|ext)-ms-' }
+          Write-Host "imports: $list"
+          Write-Host "not in the container's System32: $($missing -join ', ')"
+          foreach ($d in $missing) {
+            if ($d -in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll') { continue }
+            if ($d -notin 'directml.dll', 'dxcore.dll') { throw "the container lacks $d, which isn't known to be on every Windows desktop" }
+            Copy-Item "$env:SystemRoot\System32\$d" $with
+            Copy-Item "$env:SystemRoot\System32\$d" $without
+          }
           $probe = @'
           $ErrorActionPreference = 'Continue'
           $runtime = Test-Path "$env:SystemRoot\System32\vcruntime140.dll"
