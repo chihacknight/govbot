@@ -197,6 +197,62 @@ enum Command {
         tags_dir: Option<String>,
     },
 
+    /// Write short AI summaries of bills (shown labelled as AI by Desktop and `govbot query`)
+    ///
+    /// Summaries are saved to `summaries.json` in the workspace. It works on the bills you
+    /// choose, because a model takes seconds to minutes per bill. A bill is re-run only when
+    /// its text, the prompt or the model changed.
+    Summarize {
+        /// Jurisdictions, as OCD ids or locale codes (default: everything cloned)
+        #[arg(long = "jurisdiction", num_args = 0.., value_delimiter = ',')]
+        jurisdictions: Vec<String>,
+
+        /// Restrict to one legislative session
+        #[arg(long)]
+        session: Option<String>,
+
+        /// A bill to summarize, by identifier (`HB 1`) or folder name (`HB0001`); repeatable
+        #[arg(long = "bill")]
+        bills: Vec<String>,
+
+        /// Only the bills this tag matched (see `govbot tag`)
+        #[arg(long)]
+        tag: Option<String>,
+
+        /// At most this many bills
+        #[arg(long)]
+        limit: Option<usize>,
+
+        /// Every bill in scope (a whole state is a long run on a real model)
+        #[arg(long)]
+        all: bool,
+
+        /// Write summaries again even if the bill, prompt and model are unchanged
+        #[arg(long)]
+        force: bool,
+
+        /// Say what would be summarized and write nothing
+        #[arg(long = "dry-run")]
+        dry_run: bool,
+
+        /// Which model runs: `fake` (no model; repeats the bill's first sentence, for trying
+        /// the plumbing). Real models are not built yet.
+        #[arg(long, default_value = "auto")]
+        backend: String,
+
+        /// The whole prompt, in characters (gemma3:4b answers nothing past ~21,000)
+        #[arg(long = "max-chars", default_value_t = govbot::summarize::MAX_PROMPT_CHARS)]
+        max_chars: usize,
+
+        /// Directory containing repositories (default: $CWD/govbot_data/repos)
+        #[arg(long = "govbot-dir")]
+        govbot_dir: Option<String>,
+
+        /// The workspace folder summaries are kept in (default: current directory)
+        #[arg(long = "tags-dir")]
+        tags_dir: Option<String>,
+    },
+
     /// Process and display pipeline log files
     Logs {
         /// Repos to output (default: `all`) `--repos="il,ca"`
@@ -1673,6 +1729,105 @@ async fn run_load_command(cmd: Command) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The jurisdictions a command was asked about (locale codes or OCD ids), or everything
+/// already on disk when none were named. That keeps the common case short, and it never
+/// implies we hold data we do not.
+fn resolve_jurisdictions(
+    repos_dir: &PathBuf,
+    jurisdictions: &[String],
+) -> anyhow::Result<Vec<govbot::query::Jurisdiction>> {
+    let resolved: Vec<govbot::query::Jurisdiction> = if jurisdictions.is_empty() {
+        govbot::git::get_available_locales(repos_dir)
+            .map_err(|e| anyhow::anyhow!("{}", e))?
+            .iter()
+            .map(govbot::query::Jurisdiction::new)
+            .collect()
+    } else {
+        let mut resolved = Vec::new();
+        for raw in jurisdictions {
+            let jurisdiction = govbot::query::ocd::parse_jurisdiction(raw).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Could not read {:?} as a jurisdiction. Use a locale code such as `il`, \
+                     or an Open Civic Data id such as \
+                     `ocd-jurisdiction/country:us/state:il/government`.",
+                    raw
+                )
+            })?;
+            resolved.push(jurisdiction);
+        }
+        resolved
+    };
+    if resolved.is_empty() {
+        anyhow::bail!(
+            "Nothing cloned at {} yet. Run `govbot clone <jurisdiction>` first.",
+            repos_dir.display()
+        );
+    }
+    Ok(resolved)
+}
+
+/// `govbot summarize`: see `govbot::summarize`.
+fn run_summarize_command(cmd: Command) -> anyhow::Result<()> {
+    let Command::Summarize {
+        jurisdictions,
+        session,
+        bills,
+        tag,
+        limit,
+        all,
+        force,
+        dry_run,
+        backend,
+        max_chars,
+        govbot_dir,
+        tags_dir,
+    } = cmd
+    else {
+        unreachable!()
+    };
+    let repos_dir = get_govbot_dir(govbot_dir)?;
+    if !repos_dir.exists() {
+        anyhow::bail!("No cloned data at {}. Run `govbot clone <jurisdiction>` first.", repos_dir.display());
+    }
+    let backend = govbot::summarize::backend_named(&backend)?;
+    let options = govbot::summarize::Options {
+        jurisdictions: resolve_jurisdictions(&repos_dir, &jurisdictions)?,
+        repos_dir,
+        tags_dir: match tags_dir {
+            Some(dir) => PathBuf::from(dir),
+            None => std::env::current_dir()?,
+        },
+        session,
+        bills,
+        tag,
+        limit,
+        all,
+        force,
+        dry_run,
+        max_prompt_chars: max_chars,
+    };
+    // One JSON line per bill on stderr, so a window or script can show progress; the totals
+    // are the one JSON object on stdout.
+    let report = govbot::summarize::run(&options, backend.as_ref(), &mut |event| {
+        eprintln!(
+            "{}",
+            serde_json::json!({
+                "type": "summarize", "state": event.state, "session": event.session, "bill": event.bill,
+                "status": event.status, "detail": event.detail, "ms": event.millis,
+            })
+        );
+    })?;
+    println!(
+        "{}",
+        serde_json::json!({
+            "written": report.written, "fresh": report.fresh, "no_text": report.no_text,
+            "rejected": report.rejected, "failed": report.failed, "would_run": report.would_run,
+            "model": backend.model(),
+        })
+    );
+    Ok(())
+}
+
 /// Run `govbot query`.
 ///
 /// Resolves jurisdictions, hands off to `govbot::query`, and prints one JSON object.
@@ -1713,36 +1868,7 @@ async fn run_query_command(cmd: Command) -> anyhow::Result<()> {
     let min_confidence = govbot::query::Confidence::parse(&min_confidence)
         .ok_or_else(|| anyhow::anyhow!("Unknown confidence level: {}", min_confidence))?;
 
-    // No jurisdiction given means everything already on disk. That keeps the common
-    // case short, and it never implies we hold data we do not.
-    let resolved: Vec<govbot::query::Jurisdiction> = if jurisdictions.is_empty() {
-        govbot::git::get_available_locales(&repos_dir)
-            .map_err(|e| anyhow::anyhow!("{}", e))?
-            .iter()
-            .map(govbot::query::Jurisdiction::new)
-            .collect()
-    } else {
-        let mut resolved = Vec::new();
-        for raw in &jurisdictions {
-            let jurisdiction = govbot::query::ocd::parse_jurisdiction(raw).ok_or_else(|| {
-                anyhow::anyhow!(
-                    "Could not read {:?} as a jurisdiction. Use a locale code such as `il`, \
-                     or an Open Civic Data id such as \
-                     `ocd-jurisdiction/country:us/state:il/government`.",
-                    raw
-                )
-            })?;
-            resolved.push(jurisdiction);
-        }
-        resolved
-    };
-
-    if resolved.is_empty() {
-        anyhow::bail!(
-            "Nothing cloned at {} yet. Run `govbot clone <jurisdiction>` first.",
-            repos_dir.display()
-        );
-    }
+    let resolved = resolve_jurisdictions(&repos_dir, &jurisdictions)?;
 
     let tags_dir = match tags_dir {
         Some(dir) => PathBuf::from(dir),
@@ -2864,6 +2990,7 @@ async fn main() -> anyhow::Result<()> {
         Some(Command::Update) => {
             run_update_command().await
         }
+        Some(cmd @ Command::Summarize { .. }) => run_summarize_command(cmd),
         Some(cmd @ Command::Tag { .. }) => {
             run_tag_command(cmd).await
         }
