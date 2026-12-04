@@ -131,6 +131,9 @@
       items = null;
       status = null;
       confirming = {};
+      // Sizes belong to the old folder: clear them, and drop a walk of it that is still running.
+      sizes = {};
+      sizesEpoch++;
       await Promise.all([refreshLibrary(true), refreshStatus()]);
     } catch (e) {
       folderMessage = { kind: "error", text: String(e) };
@@ -182,17 +185,38 @@
   // Folder sizes arrive after the list: measuring them reads every file and can take 30 s
   // or more for big states. Until then the page shows the list without sizes.
   let sizes = $state<Record<string, number>>({});
-  let sizesCall = 0;
+  // `sizesEpoch` changes when a walk in flight can no longer be trusted (another folder, or a
+  // part was downloaded or deleted): its answer is dropped. Walks run one at a time; a refresh
+  // that comes while one runs only sets `sizesAgain`, so three deletes in a row cost one more
+  // walk, not three at once.
+  let sizesEpoch = 0;
+  let sizesRunning = false;
+  let sizesAgain = false;
   const sizeOf = (j: Jurisdiction, p: Part) => sizes[key(j, p)];
 
   async function loadSizes() {
-    const call = ++sizesCall;
+    if (sizesRunning) {
+      sizesAgain = true;
+      return;
+    }
+    sizesRunning = true;
     try {
-      const list = await invoke<Jurisdiction[]>("library_sizes");
-      if (call !== sizesCall) return;
-      sizes = Object.fromEntries(list.flatMap((j) => j.parts.map((p) => [key(j, p), p.size_bytes])));
-    } catch {
-      // The sizes are decoration; the list works without them.
+      do {
+        sizesAgain = false;
+        const epoch = sizesEpoch;
+        try {
+          const list = await invoke<Jurisdiction[]>("library_sizes");
+          // Only downloaded parts have a size; the others would hold a 0.
+          if (epoch === sizesEpoch)
+            sizes = Object.fromEntries(
+              list.flatMap((j) => j.parts.filter((p) => p.cloned).map((p) => [key(j, p), p.size_bytes])),
+            );
+        } catch {
+          // The sizes are decoration; the list works without them.
+        }
+      } while (sizesAgain);
+    } finally {
+      sizesRunning = false;
     }
   }
 
@@ -201,6 +225,14 @@
     try {
       const list = await invoke<Jurisdiction[]>("library");
       if (reorder) firstHad = new Set(list.filter((j) => j.parts.some((p) => p.cloned)).map((j) => j.code));
+      // A part that was downloaded or deleted since the last list has no trustworthy size
+      // until the next walk: show none rather than the old one.
+      const was = new Map((items ?? []).flatMap((j) => j.parts.map((p) => [key(j, p), p.cloned] as const)));
+      const changed = list.flatMap((j) => j.parts.filter((p) => was.has(key(j, p)) && was.get(key(j, p)) !== p.cloned).map((p) => key(j, p)));
+      if (changed.length) {
+        sizes = Object.fromEntries(Object.entries(sizes).filter(([k]) => !changed.includes(k)));
+        sizesEpoch++;
+      }
       items = list;
       loadSizes();
     } catch (e) {
@@ -379,7 +411,7 @@
     })),
   );
   const totalSize = $derived(
-    (items ?? []).flatMap((j) => j.parts.map((p) => sizeOf(j, p) ?? 0)).reduce((n, b) => n + b, 0),
+    (items ?? []).flatMap((j) => j.parts.filter((p) => p.cloned).map((p) => sizeOf(j, p) ?? 0)).reduce((n, b) => n + b, 0),
   );
   // Sizes are known once measured, or at once when nothing is downloaded.
   const sizesKnown = $derived(Object.keys(sizes).length > 0 || downloaded.length === 0);

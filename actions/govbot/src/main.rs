@@ -96,7 +96,7 @@ enum Command {
 
         /// With --list --json: skip measuring folder sizes (`size_bytes` is null). Measuring walks
         /// every file of every cloned repo, which takes tens of seconds for big ones on a slow disk
-        #[arg(long = "no-sizes")]
+        #[arg(long = "no-sizes", requires = "json")]
         no_sizes: bool,
     },
 

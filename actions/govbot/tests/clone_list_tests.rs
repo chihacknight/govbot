@@ -34,3 +34,13 @@ fn no_sizes_still_says_what_is_cloned_but_leaves_sizes_null() {
     assert!(quick["size_bytes"].is_null());
     assert!(quick["repos"].as_array().unwrap().iter().all(|r| r["size_bytes"].is_null()));
 }
+
+#[test]
+fn no_sizes_without_json_is_refused() {
+    let out = Command::new(env!("CARGO_BIN_EXE_govbot"))
+        .args(["clone", "--list", "--no-sizes"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--json"));
+}
