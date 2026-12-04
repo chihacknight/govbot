@@ -38,12 +38,14 @@
   type Place = { code: string; name: string; stamp: string };
   type Props = {
     places: Place[];
+    /** The page is still listing what's in the folder (a big download takes a while to size). */
+    reading: boolean;
     folder: string;
     /** Open this jurisdiction (from a tile's Explore button); `n` makes a repeat click count. */
     request: { code: string; n: number } | null;
     goToData: () => void;
   };
-  let { places, folder, request, goToData }: Props = $props();
+  let { places, reading, folder, request, goToData }: Props = $props();
 
   const LAST_KEY = "govbot-explorer-last";
   const PAGE = 100;
@@ -206,7 +208,12 @@
     </p>
   </div>
 
-  {#if !places.length}
+  {#if !places.length && reading}
+    <section class="pane waiting" aria-busy="true">
+      <span class="spin" aria-hidden="true"></span>
+      <p role="status">Reading what's in the folder…</p>
+    </section>
+  {:else if !places.length}
     <section class="pane empty">
       <h2>Download a state to explore its bills</h2>
       <p>

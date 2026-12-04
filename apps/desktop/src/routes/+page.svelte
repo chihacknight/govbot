@@ -468,7 +468,7 @@
     {/if}
 
     {#if screen === "explorer"}
-      <Explorer {places} folder={folder?.path ?? ""} request={exploreRequest} {goToData} />
+      <Explorer {places} reading={items === null && !libraryError} folder={folder?.path ?? ""} request={exploreRequest} {goToData} />
     {:else}
     <div class="hero">
       <div>
