@@ -75,7 +75,7 @@ and a finished download offers one too.
   panel from `govbot query bill`. Filtering, search and sort run in the window
   (`src/explorer/explorer.ts`).
 - With two or more downloaded, the picker's **All downloaded** searches every state at once
-  (`src/explorer/search.ts`: same rules, results grouped by state, newest first, capped with
+  (`src/explorer/search.ts`: same rules, results grouped by state under its flag (`flags.ts`, the site's flag files, shared with Home), newest first, capped with
   a per-state minimum so a small state isn't crowded out). **Export CSV** saves the rows
   you're looking at (`csv_export.rs`: the save dialog is opened there, not in the window, and the file is written only to the path it returns).
 - **Recent** (a strip above the search, `RecentStrip.svelte`, `recent.ts`) lists what moved in
