@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import {
   index,
   filter,
+  parseQuery,
+  exactFirst,
   sort,
   nextSort,
   dateBounds,
@@ -31,6 +33,32 @@ test("search matches id, title and sponsors, ignoring case and punctuation", () 
   assert.deepEqual(ids(filter(ix, { ...NO_FILTERS, q: "HOUSING" }, today)), ["SB 813"]);
   assert.deepEqual(ids(filter(ix, { ...NO_FILTERS, q: "roe" }, today)), ["HB 10"]);
   assert.deepEqual(ids(filter(ix, { ...NO_FILTERS, q: "   " }, today)).length, 3);
+});
+
+test("every word must appear, in any field and any order", () => {
+  assert.deepEqual(ids(filter(ix, { ...NO_FILTERS, q: "doe housing" }, today)), ["SB 813"]);
+  assert.deepEqual(ids(filter(ix, { ...NO_FILTERS, q: "housing roe" }, today)), []);
+  // A word matches ignoring punctuation too.
+  const obrien = index([row({ id: "HB 1", sponsors: ["Pat O'Brien"] })]);
+  assert.equal(filter(obrien, { ...NO_FILTERS, q: "obrien" }, today).length, 1);
+});
+
+test("a bill number matches bill numbers only, the exact one first", () => {
+  assert.deepEqual(parseQuery("HB 304"), { kind: "bill", id: "hb304" });
+  assert.deepEqual(parseQuery("sb813"), { kind: "bill", id: "sb813" });
+  assert.equal(parseQuery("harmon housing").kind, "words");
+  const many = [
+    row({ id: "HB3043", latest_action: "2026-05-01" }),
+    row({ id: "HB304", latest_action: "2025-01-01" }),
+    row({ id: "HB1304", title: "Amends HB304", latest_action: "2026-06-01" }),
+  ];
+  const mix = index(many);
+  const f = { ...NO_FILTERS, q: "hb 304" };
+  const hit = filter(mix, f, today);
+  // HB1304 mentions HB304 in its title, but a bill-number search is about numbers.
+  assert.deepEqual(hit.map((i) => many[i].id), ["HB3043", "HB304"]);
+  const ordered = exactFirst(mix, sort(many, hit, DEFAULT_SORT), parseQuery(f.q));
+  assert.deepEqual(ordered.map((i) => many[i].id), ["HB304", "HB3043"]);
 });
 
 test("session, chamber and topic filters", () => {

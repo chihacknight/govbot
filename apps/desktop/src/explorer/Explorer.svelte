@@ -10,6 +10,8 @@
     index,
     filter,
     sort,
+    exactFirst,
+    parseQuery,
     nextSort,
     anyFilter,
     topicCoverage,
@@ -42,7 +44,7 @@
 
   const LAST_KEY = "govbot-explorer-last";
   const PAGE = 100;
-  const COLUMNS: { key: SortKey | null; label: string }[] = [
+  const ALL_COLUMNS: { key: SortKey | null; label: string }[] = [
     { key: "id", label: "Bill" },
     { key: "session", label: "Session" },
     { key: "title", label: "Title & latest action" },
@@ -144,7 +146,9 @@
   const place = $derived(places.find((p) => p.code === code));
   const juris = $derived(loaded?.catalog.jurisdictions[0]);
   const matched = $derived(loaded ? filter(loaded.ix, filters, today) : []);
-  const ordered = $derived(loaded ? sort(loaded.ix.rows, matched, sortBy) : []);
+  const ordered = $derived(
+    loaded ? exactFirst(loaded.ix, sort(loaded.ix.rows, matched, sortBy), parseQuery(filters.q)) : [],
+  );
   const visible = $derived(loaded ? ordered.slice(0, shown).map((i) => loaded!.ix.rows[i]) : []);
   // Newest session first.
   const sessions = $derived([...(juris?.sessions ?? [])].reverse());
@@ -152,6 +156,8 @@
     loaded ? [...new Set(loaded.catalog.bills.map((r) => r.chamber).filter((c): c is string => !!c))].sort() : [],
   );
   const topicNames = $derived((juris?.topics ?? []).map((t) => t.topic));
+  // The Topics column only when `govbot tag` has scored this jurisdiction.
+  const columns = $derived(ALL_COLUMNS.filter((c) => c.key || topicNames.length));
   const coverage = $derived(topicCoverage(juris?.topics ?? [], filters.topics, filters.session));
 
   // A new filter or sort starts again at the top.
@@ -303,7 +309,7 @@
             <table>
               <thead>
                 <tr>
-                  {#each COLUMNS as col (col.label)}
+                  {#each columns as col (col.label)}
                     <th scope="col" class="col-{col.key ?? 'topics'}" aria-sort={ariaSort(col.key)}>
                       {#if col.key}
                         {@const key = col.key}
@@ -345,9 +351,11 @@
                       <span class="title">{r.title}</span>
                       {#if r.latest_action_desc}<span class="sub">{r.latest_action_desc}</span>{/if}
                     </td>
-                    <td class="col-topics">
-                      {#each r.tags ?? [] as t (t)}<span class="chip">{t}</span>{/each}
-                    </td>
+                    {#if topicNames.length}
+                      <td class="col-topics">
+                        {#each r.tags ?? [] as t (t)}<span class="chip">{t}</span>{/each}
+                      </td>
+                    {/if}
                     <td class="col-latest_action">{formatDay(r.latest_action)}</td>
                   </tr>
                 {/each}
@@ -435,9 +443,12 @@
     background: var(--app-inset);
     border: 1px solid var(--gb-border-strong);
     border-radius: var(--gb-radius);
-    padding: 8px 10px;
-    min-height: 40px;
+    padding: 0 10px;
+    height: 42px;
     box-sizing: border-box;
+  }
+  .field select {
+    padding-right: 28px;
   }
   .topics {
     position: relative;

@@ -69,14 +69,46 @@ export function anyFilter(f: Filters): boolean {
   return Boolean(f.q.trim() || f.session || f.chamber || f.range || f.topics.length);
 }
 
-/** A catalog's rows with their search text built once (a big state has 12,000+ rows). */
-export type Indexed = { rows: Row[]; hay: string[]; hayN: string[] };
+/** A catalog's rows with their search text built once (a big state has 12,000+ rows):
+ *  `hay` is id, title and sponsors in lower case, `hayN` the same without spaces or
+ *  punctuation, `ids` the bill number alone, squashed ("HB 304" -> "hb304"). */
+export type Indexed = { rows: Row[]; hay: string[]; hayN: string[]; ids: string[] };
 
-const squash = (s: string) => s.replace(/[^a-z0-9]/g, "");
+const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 export function index(rows: Row[]): Indexed {
   const hay = rows.map((r) => `${r.id} ${r.title} ${r.sponsors.join(" ")}`.toLowerCase());
-  return { rows, hay, hayN: hay.map(squash) };
+  return { rows, hay, hayN: hay.map(squash), ids: rows.map((r) => squash(r.id)) };
+}
+
+/** What the search box asks for. Something shaped like a bill number ("HB 304", "sb813",
+ *  "hjr 12") matches bill numbers that start with it; anything else is words, and every
+ *  word must appear in the id, title or sponsors (as search.html did), so "harmon housing"
+ *  finds Harmon's housing bills. A word also matches ignoring punctuation ("obrien"). */
+export type Query = { kind: "none" } | { kind: "bill"; id: string } | { kind: "words"; words: string[] };
+
+export function parseQuery(q: string): Query {
+  const text = q.trim().toLowerCase();
+  if (!text) return { kind: "none" };
+  if (/^[a-z]{1,5}[\s.-]*\d+[a-z]?$/.test(text)) return { kind: "bill", id: squash(text) };
+  return { kind: "words", words: text.split(/\s+/) };
+}
+
+function matchesQuery(ix: Indexed, i: number, q: Query): boolean {
+  if (q.kind === "none") return true;
+  if (q.kind === "bill") return ix.ids[i].startsWith(q.id);
+  return q.words.every((w) => {
+    if (ix.hay[i].includes(w)) return true;
+    const n = squash(w);
+    return n !== "" && ix.hayN[i].includes(n);
+  });
+}
+
+/** For a bill-number search, the bill with exactly that number comes first. */
+export function exactFirst(ix: Indexed, idx: number[], q: Query): number[] {
+  if (q.kind !== "bill") return idx;
+  const exact = idx.filter((i) => ix.ids[i] === q.id);
+  return exact.length ? [...exact, ...idx.filter((i) => ix.ids[i] !== q.id)] : idx;
 }
 
 /** YYYY-MM-DD, `days` before `today` (YYYY-MM-DD), in UTC like the dates in the data. */
@@ -93,12 +125,9 @@ export function dateBounds(f: Filters, today: string): { from: string; to: strin
   return days ? { from: daysBefore(today, days), to: "" } : { from: "", to: "" };
 }
 
-/** Indices of the rows that pass every filter, in catalog order.
- *  Search: case-insensitive substring over id, title and sponsors, and failing that the
- *  same ignoring spaces and punctuation, so "sb813" finds "SB 813" (as on the site). */
+/** Indices of the rows that pass every filter, in catalog order (search: see `parseQuery`). */
 export function filter(ix: Indexed, f: Filters, today: string): number[] {
-  const q = f.q.trim().toLowerCase();
-  const qN = squash(q);
+  const q = parseQuery(f.q);
   const { from, to } = dateBounds(f, today);
   const topics = new Set(f.topics);
   const out: number[] = [];
@@ -112,7 +141,7 @@ export function filter(ix: Indexed, f: Filters, today: string): number[] {
       const d = r.latest_action;
       if (!d || (from && d < from) || (to && d > to)) continue;
     }
-    if (q && !ix.hay[i].includes(q) && !(qN && ix.hayN[i].includes(qN))) continue;
+    if (!matchesQuery(ix, i, q)) continue;
     out.push(i);
   }
   return out;
