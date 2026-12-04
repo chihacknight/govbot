@@ -632,7 +632,7 @@
           <p>
             {#if items}
               {#if downloaded.length}
-                {downloaded.length} {downloaded.length === 1 ? "jurisdiction" : "jurisdictions"} downloaded{#if sizesKnown} · {size(totalSize)}{/if}
+                {downloaded.length} {downloaded.length === 1 ? "jurisdiction" : "jurisdictions"} downloaded{#if sizesKnown}{" · "}{size(totalSize)}{/if}
               {:else}
                 Nothing downloaded in this folder yet. Download a state below.
               {/if}
@@ -727,7 +727,7 @@
         ? `about ${size(confirming[k] ?? 0)}.`
         : "size unknown, may be several GB."}
   {:else if p.cloned}
-    {what} · {#if sizeOf(j, p) !== undefined}{size(sizeOf(j, p) ?? 0)} · {/if}{when(p.updated)}
+    {what} · {#if sizeOf(j, p) !== undefined}{size(sizeOf(j, p) ?? 0)}{" · "}{/if}{when(p.updated)}
   {:else if isMain}
     {what}
   {:else}
