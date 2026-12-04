@@ -18,7 +18,7 @@
 
 <section class="gl-proof" aria-label="About Govbot in brief">
 <div class="gl-wrap gl-proof-grid">
-<div class="gl-proof-cell"><span class="gl-num">56</span><span class="gl-num-label">jurisdictions: every state, Congress, DC and the territories</span></div>
+<div class="gl-proof-cell"><span class="gl-num is-word">56 Jurisdictions</span><span class="gl-num-label">Every state, Congress, DC and the territories.</span></div>
 <div class="gl-proof-cell"><span class="gl-num is-word">Decentralized</span><span class="gl-num-label">Government data belongs to the people.</span></div>
 <div class="gl-proof-cell"><span class="gl-num is-word">Built by humans</span><span class="gl-num-label">Volunteer-led at ChiHackNight for four years.</span></div>
 <div class="gl-proof-cell"><span class="gl-num is-word">Ethical AI</span><span class="gl-num-label">Energy-efficient and fully local. It runs even on a Raspberry Pi.</span></div>
