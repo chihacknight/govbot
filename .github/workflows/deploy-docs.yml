@@ -56,8 +56,8 @@ jobs:
       #      pipeline — so a docs-only change stays on the fast path; mdbook still
       #      rebuilds and publishes with the committed data.)
       #
-      # Everything except data.json + the two .gitignore'd artifacts
-      # (il_summaries.json, summaries/, legislator_images.json + assets/legislators/) is
+      # Everything except data.json + the .gitignore'd sponsor photos
+      # (legislator_images.json + assets/legislators/) is
       # committed with real data, so the only thing the fast path must restore is
       # those. If the cache is missing (or holds only the tiny sample data.json),
       # a push to main falls back to a full refresh so we never publish stale/
@@ -117,7 +117,7 @@ jobs:
           fi
 
       # On the fast path, restore the last full build's data.json + gitignored
-      # artifacts (IL synopses, state summaries, sponsor-photo manifest + images) and the
+      # artifacts (sponsor-photo manifest + images) and the
       # other pipeline-built files (roster, maps, elections data and RSS feeds),
       # so the deploy carries the same real data the scheduled build produced — the
       # committed copies of those are old samples.
@@ -128,8 +128,6 @@ jobs:
         with:
           path: |
             docs/src/dashboard/data.json
-            docs/src/dashboard/il_summaries.json
-            docs/src/dashboard/summaries
             docs/src/dashboard/legislator_images.json
             docs/src/dashboard/assets/legislators
             docs/src/dashboard/people.json
@@ -347,65 +345,6 @@ jobs:
           fi
           ls -lh docs/src/dashboard/legislator_images.json 2>/dev/null || true
           ls -1 docs/src/dashboard/assets/legislators/ 2>/dev/null | wc -l || true
-
-      # Illinois bill synopses ("What this bill is about"). IL is the one state
-      # whose dashboard bills read badly — the stored title is the ILGA short-code
-      # ("$DFPR-TECH") and govbot carries no abstract — so we extract each bill's
-      # official "SYNOPSIS AS INTRODUCED" from its full-text PDF (poppler) into
-      # il_summaries.json. A bill's introduced synopsis never changes, so the file
-      # is CACHED between runs and each run only summarizes a capped number of new
-      # bills: the ~12.8k IL backlog backfills over successive deploys and steady
-      # state costs only the day's new bills. The run-id key + restore-keys prefix
-      # carries the growing cache forward. Fully fail-soft (no poppler / unreachable
-      # PDF -> that bill just stays unsummarized).
-      - name: Cache Illinois bill synopses
-        if: steps.gate.outputs.refresh == 'true'
-        uses: actions/cache@v4
-        with:
-          path: docs/src/dashboard/il_summaries.json
-          key: il-summaries-${{ github.run_id }}
-          restore-keys: |
-            il-summaries-
-      - name: Build Illinois bill synopses
-        if: steps.gate.outputs.refresh == 'true'
-        run: |
-          set -uo pipefail
-          sudo apt-get update && sudo apt-get install -y poppler-utils \
-            || echo "::warning::poppler-utils install failed; IL synopses skipped this run"
-          python3 scripts/build_il_summaries.py \
-            --data docs/src/dashboard/data.json \
-            --cache docs/src/dashboard/il_summaries.json \
-            --out docs/src/dashboard/il_summaries.json \
-            --cap 1500 \
-            || echo "::warning::IL synopsis build reported errors; bills stay unsummarized"
-          ls -lh docs/src/dashboard/il_summaries.json 2>/dev/null || true
-
-      # Official bill summaries for states whose bills otherwise just repeat their
-      # title under "What this bill is about": the summary document each legislature
-      # publishes and Open States links in the bill's record (MI House/Senate fiscal
-      # agency analyses, TN fiscal notes, ID statements of purpose, LA digests). A
-      # summary is kept only when the document names that bill. Same model as the IL
-      # synopses: cached between runs, capped per run (newest activity first,
-      # round-robin across states) so the backlog fills over successive deploys,
-      # fully fail-soft. Writes summaries/<state>.json (gitignored).
-      - name: Cache official bill summaries
-        if: steps.gate.outputs.refresh == 'true'
-        uses: actions/cache@v4
-        with:
-          path: docs/src/dashboard/summaries
-          key: bill-summaries-${{ github.run_id }}
-          restore-keys: |
-            bill-summaries-
-      - name: Build official bill summaries
-        if: steps.gate.outputs.refresh == 'true'
-        run: |
-          set -uo pipefail
-          python3 scripts/build_bill_summaries.py \
-            --data docs/src/dashboard/data.json \
-            --out-dir docs/src/dashboard/summaries \
-            --cap 2500 \
-            || echo "::warning::bill summary build reported errors; bills stay unsummarized"
-          ls -lh docs/src/dashboard/summaries 2>/dev/null || true
 
       # Hearings & Public Comment is its own site (frankies2727/govbot-public-hearings, which
       # scrapes every 3 hours). Copy its latest hearings.json + RSS feeds here on every deploy,
@@ -683,8 +622,6 @@ jobs:
         with:
           path: |
             docs/src/dashboard/data.json
-            docs/src/dashboard/il_summaries.json
-            docs/src/dashboard/summaries
             docs/src/dashboard/legislator_images.json
             docs/src/dashboard/assets/legislators
             docs/src/dashboard/people.json

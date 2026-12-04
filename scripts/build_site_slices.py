@@ -114,6 +114,8 @@ def build_slices(data, recent=RECENT_PER_STATE, il_days=IL_RECENT_DAYS, today=No
 
 
 SITE = "https://chihacknight.github.io/govbot/"
+# Govbot Explore Bills (frankies2727/govbot-explore-bills), the bill explorer: each CSV row links its bill there.
+EXPLORE = "https://govbot-explore-bills.vercel.app/"
 LICENSE_URL = "https://creativecommons.org/licenses/by/4.0/"
 CREDIT = "Govbot (Chi Hack Night), https://chihacknight.github.io/govbot/"
 CSV_COLUMNS = ["Jurisdiction", "Jurisdiction name", "Session", "Bill", "Title", "Chamber",
@@ -122,7 +124,7 @@ ALL_CSV = "govbot-bills-all.csv"
 
 
 def bill_key(b):
-    """The state~session~id key behind legislation.html#bill= (same as GB.billKey in
+    """The state~session~id key behind Explore Bills' #bill= links (same as GB.billKey in
     docs/src/dashboard/assets/govbot-utils.js: each part URI-encoded like encodeURIComponent)."""
     q = lambda v: urllib.parse.quote(str(v or ""), safe="!'()*-._~")
     return q(b.get("state")) + "~" + q(b.get("session")) + "~" + q(b.get("id"))
@@ -145,7 +147,7 @@ def _csv_bytes(bills, names):
             code, names.get(code, code.upper()), b.get("session"), b.get("id"), b.get("title"),
             b.get("chamber"), b.get("latest_action"), b.get("latest_action_desc"),
             "; ".join(b.get("sponsors") or []), "; ".join(b.get("tags") or []), b.get("url"),
-            SITE + "dashboard/legislation.html#bill=" + bill_key(b))])
+            EXPLORE + "#bill=" + bill_key(b))])
     return buf.getvalue().encode("utf-8-sig")
 
 
@@ -168,7 +170,7 @@ def _readme(data, total):
         "Govbot bill data\n================\n\n"
         f"{total:,} bills, as of {data.get('generated_at') or 'unknown'}.\n"
         f"Source: public government records gathered by the Open States scrapers ({data.get('source') or ''}),\n"
-        "tagged by Govbot and refreshed twice a day. Explore it at " + SITE + "dashboard/legislation.html\n\n"
+        "tagged by Govbot and refreshed twice a day. Explore it at " + EXPLORE + "\n\n"
         "License: CC BY 4.0 (" + LICENSE_URL + ").\n"
         "You may share and adapt this data for any purpose, including commercially, as long as you\n"
         "credit: " + CREDIT + "\n\n"

@@ -699,9 +699,9 @@
         <svg class="gb-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
       </button>
       <div class="gb-mega" role="menu" aria-label="Made With Govbot">
-        <a href="legislation.html" role="menuitem" style="--accent:var(--gb-blue-hi)">
+        <a href="https://govbot-explore-bills.vercel.app/" role="menuitem" target="_blank" rel="noopener" style="--accent:var(--gb-blue-hi)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
-          <span><span class="mega-t">Legislation Bills Visualization</span><span class="mega-d">Bills, topics, states, sponsors &amp; status</span></span></a>
+          <span><span class="mega-t">Legislation Bills Visualization ↗</span><span class="mega-d">Bills, topics, states, sponsors &amp; status</span></span></a>
         <a href="https://govbot-public-hearings.vercel.app/" role="menuitem" target="_blank" rel="noopener" style="--accent:var(--gb-gold-hi)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><path d="M9 21v-6h6v6"/></svg>
           <span><span class="mega-t">Hearings &amp; Public Comment ↗</span><span class="mega-d">Upcoming hearings and how to weigh in</span></span></a>
@@ -760,9 +760,9 @@
   <details class="gb-dgroup">
     <summary>Made With Govbot <svg class="gb-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
     <div class="gb-dgroup-items">
-    <a href="legislation.html" style="--accent:var(--gb-blue-hi)">
+    <a href="https://govbot-explore-bills.vercel.app/" target="_blank" rel="noopener" style="--accent:var(--gb-blue-hi)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
-      <span><span class="mega-t">Legislation Bills Visualization</span><span class="mega-d">Bills, topics, states, sponsors &amp; status</span></span></a>
+      <span><span class="mega-t">Legislation Bills Visualization ↗</span><span class="mega-d">Bills, topics, states, sponsors &amp; status</span></span></a>
     <a href="https://govbot-public-hearings.vercel.app/" target="_blank" rel="noopener" style="--accent:var(--gb-gold-hi)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><path d="M9 21v-6h6v6"/></svg>
       <span><span class="mega-t">Hearings &amp; Public Comment ↗</span><span class="mega-d">Upcoming hearings and how to weigh in</span></span></a>
@@ -914,7 +914,7 @@
         Follow this race (RSS)</button></span>
     </div>
     <div class="sf-list" id="sf-list"></div>
-    <a class="ilr-explore" id="ilr-explore" href="legislation.html#state=il" target="_blank" rel="noopener">
+    <a class="ilr-explore" id="ilr-explore" href="https://govbot-explore-bills.vercel.app/#state=il" target="_blank" rel="noopener">
       Explore entire catalog of IL bills <span aria-hidden="true">↗</span>
     </a>
   </section>
@@ -1133,7 +1133,7 @@
     // ILGA full text at deploy and keyed by billKey. Fetched fail-soft; when it
     // arrives, re-render the two IL bill lists so their synopsis lines fill in.
     state.ilSummaries = null;
-    fetch("il_summaries.json").then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    fetch("https://govbot-explore-bills.vercel.app/il_summaries.json").then((r) => (r.ok ? r.json() : null)).catch(() => null)
       .then((d) => { state.ilSummaries = d || {}; renderSpringfield(); });
     renderCalendar(data.races);
     initSpringfield(data.springfield || []);  // populates; visibility is the picker's job
@@ -2815,7 +2815,7 @@
     // dashboard) in a NEW TAB, so it doesn't replace the elections page — same
     // convention as the "Recent Illinois legislative activity" cards. Springfield
     // bills are always Illinois, so the deep-link state is "il".
-    const href = "legislation.html#bill=" + ilBillKey({ state: "il", session: b.session, id: b.id });
+    const href = "https://govbot-explore-bills.vercel.app/#bill=" + ilBillKey({ state: "il", session: b.session, id: b.id });
     card.setAttribute("role", "link");
     card.tabIndex = 0;
     card.title = "Open the full bill details";
@@ -2958,7 +2958,7 @@
     </div>
     <div>
       <div class="gb-footer-h" role="heading" aria-level="2">Made With Govbot</div>
-      <a href="legislation.html">Legislation Bills Visualization</a>
+      <a href="https://govbot-explore-bills.vercel.app/" target="_blank" rel="noopener">Legislation Bills Visualization ↗</a>
       <a href="https://govbot-public-hearings.vercel.app/" target="_blank" rel="noopener">Hearings ↗</a>
       <a href="https://govbot-know-your-ballot.vercel.app/" target="_blank" rel="noopener">Know Your Ballot ↗</a>
       <div class="gb-footer-sub"><span class="gb-when is-up">Upcoming</span>: <a href="https://govbot-know-your-ballot.vercel.app/2027-02/chicago" target="_blank" rel="noopener">Chicago</a> · <a href="https://govbot-know-your-ballot.vercel.app/2027-03/jacksonville" target="_blank" rel="noopener">Jacksonville</a> · <a href="https://govbot-know-your-ballot.vercel.app/2027-04/denver" target="_blank" rel="noopener">Denver</a> · <a href="https://govbot-know-your-ballot.vercel.app/2027-04/oak-park" target="_blank" rel="noopener">Oak Park</a> · <a href="https://govbot-know-your-ballot.vercel.app/2027-04/wisconsin" target="_blank" rel="noopener">Wisconsin spring</a></div>

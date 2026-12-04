@@ -77,7 +77,7 @@ import yaml
 _UA = "govbot-photo-vendor (+https://github.com/chihacknight/govbot)"
 # Legislature/CMS image hosts (Illinois' cdn.ilga.gov, Michigan's site, …) answer 403 to any
 # User-Agent containing "bot" or a URL, so image downloads from them use the project's plain
-# name instead (the same one build_bill_summaries.py uses). Wikimedia asks for contact info in
+# name instead (the same one Govbot Explore Bills' summary builders use). Wikimedia asks for contact info in
 # the User-Agent, so its hosts keep _UA.
 _IMAGE_UA = "chihacknight-civic-data/1.0"
 

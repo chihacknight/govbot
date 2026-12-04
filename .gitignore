@@ -137,16 +137,6 @@ reviews/
 docs/src/dashboard/assets/legislators/
 docs/src/dashboard/legislator_images.json
 
-# Illinois bill synopses ("What this bill is about"): a build artifact extracted
-# from official ILGA full text during the Pages deploy (scripts/build_il_summaries.py),
-# carried between runs by actions/cache and published with the site — not committed.
-docs/src/dashboard/il_summaries.json
-
-# Official bill summaries for MI/TN/ID/LA ("What this bill is about"): build artifacts
-# extracted during the Pages deploy (scripts/build_bill_summaries.py), cached between
-# runs by actions/cache and published with the site — not committed.
-docs/src/dashboard/summaries/
-
 # Tamara's working notes live in a private repo (moved 2026-11-27); keep any local copy out of git.
 tamara-notes/
 

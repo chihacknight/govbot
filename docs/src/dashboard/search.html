@@ -119,9 +119,9 @@
         <svg class="gb-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
       </button>
       <div class="gb-mega" role="menu" aria-label="Made With Govbot">
-        <a href="legislation.html" role="menuitem" style="--accent:var(--gb-blue-hi)">
+        <a href="https://govbot-explore-bills.vercel.app/" role="menuitem" target="_blank" rel="noopener" style="--accent:var(--gb-blue-hi)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
-          <span><span class="mega-t">Legislation Bills Visualization</span><span class="mega-d">Bills, topics, states, sponsors &amp; status</span></span></a>
+          <span><span class="mega-t">Legislation Bills Visualization ↗</span><span class="mega-d">Bills, topics, states, sponsors &amp; status</span></span></a>
         <a href="https://govbot-public-hearings.vercel.app/" role="menuitem" target="_blank" rel="noopener" style="--accent:var(--gb-gold-hi)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><path d="M9 21v-6h6v6"/></svg>
           <span><span class="mega-t">Hearings &amp; Public Comment ↗</span><span class="mega-d">Upcoming hearings and how to weigh in</span></span></a>
@@ -180,9 +180,9 @@
   <details class="gb-dgroup">
     <summary>Made With Govbot <svg class="gb-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
     <div class="gb-dgroup-items">
-    <a href="legislation.html" style="--accent:var(--gb-blue-hi)">
+    <a href="https://govbot-explore-bills.vercel.app/" target="_blank" rel="noopener" style="--accent:var(--gb-blue-hi)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
-      <span><span class="mega-t">Legislation Bills Visualization</span><span class="mega-d">Bills, topics, states, sponsors &amp; status</span></span></a>
+      <span><span class="mega-t">Legislation Bills Visualization ↗</span><span class="mega-d">Bills, topics, states, sponsors &amp; status</span></span></a>
     <a href="https://govbot-public-hearings.vercel.app/" target="_blank" rel="noopener" style="--accent:var(--gb-gold-hi)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10l7-5 7 5v11"/><path d="M9 21v-6h6v6"/></svg>
       <span><span class="mega-t">Hearings &amp; Public Comment ↗</span><span class="mega-d">Upcoming hearings and how to weigh in</span></span></a>
@@ -255,7 +255,7 @@
     </div>
     <div>
       <div class="gb-footer-h" role="heading" aria-level="2">Made With Govbot</div>
-      <a href="legislation.html">Legislation Bills Visualization</a>
+      <a href="https://govbot-explore-bills.vercel.app/" target="_blank" rel="noopener">Legislation Bills Visualization ↗</a>
       <a href="https://govbot-public-hearings.vercel.app/" target="_blank" rel="noopener">Hearings ↗</a>
       <a href="https://govbot-know-your-ballot.vercel.app/" target="_blank" rel="noopener">Know Your Ballot ↗</a>
       <div class="gb-footer-sub"><span class="gb-when is-up">Upcoming</span>: <a href="https://govbot-know-your-ballot.vercel.app/2027-02/chicago" target="_blank" rel="noopener">Chicago</a> · <a href="https://govbot-know-your-ballot.vercel.app/2027-03/jacksonville" target="_blank" rel="noopener">Jacksonville</a> · <a href="https://govbot-know-your-ballot.vercel.app/2027-04/denver" target="_blank" rel="noopener">Denver</a> · <a href="https://govbot-know-your-ballot.vercel.app/2027-04/oak-park" target="_blank" rel="noopener">Oak Park</a> · <a href="https://govbot-know-your-ballot.vercel.app/2027-04/wisconsin" target="_blank" rel="noopener">Wisconsin spring</a></div>
@@ -354,7 +354,7 @@
           ? (b.sponsors.slice(0, 3).join(", ") + (b.sponsors.length > 3 ? " +" + (b.sponsors.length - 3) + " more" : ""))
           : "",
         juris: b.state, id: b.id, tags: (b.tags || []).slice(0, 3),
-        href: "legislation.html#bill=" + billKey(b)
+        href: "https://govbot-explore-bills.vercel.app/#bill=" + billKey(b)
       });
     });
     return out;
@@ -375,7 +375,7 @@
             sub: area || "",
             juris: code, badge: "Legislator", party: party,
             // Opens that legislator's state catalog, filtered to their name.
-            href: "legislation.html#state=" + encodeURIComponent(code) + "&q=" + encodeURIComponent(full)
+            href: "https://govbot-explore-bills.vercel.app/#state=" + encodeURIComponent(code) + "&q=" + encodeURIComponent(full)
           });
         });
       });
