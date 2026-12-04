@@ -24,11 +24,11 @@ export const COLUMNS: { header: string; cell: (r: Row) => string }[] = [
 ];
 
 /** One cell, as text: formula-leading cells defanged, then quoted when it holds a comma,
- *  quote or line break. */
+ *  semicolon (Excel splits on it in some regions), quote or line break. */
 export function cell(value: string): string {
   let v = value;
   if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`;
-  return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  return /[",;\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 }
 
 const BOM = "﻿";

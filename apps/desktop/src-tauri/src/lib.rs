@@ -812,7 +812,7 @@ pub fn run() {
             remove,
             explorer_catalog,
             query_bill::query_bill,
-            csv_export::write_csv,
+            csv_export::export_csv,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Govbot Desktop");

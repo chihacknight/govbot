@@ -1,9 +1,13 @@
-//! Writes the Explorer's CSV export. The window picks the file with the save dialog and
-//! builds the text; this command only writes it, after checking the path is one a person
-//! could have chosen for a CSV: absolute, ending in `.csv`, in a folder that exists, and not
-//! inside Govbot's own settings folder.
+//! Writes the Explorer's CSV export. The save dialog is opened here, not in the window, and
+//! the file goes only to the path the dialog returns: a script in the window can't choose
+//! where a file is written, only offer text for the person to save. The window builds the
+//! text. The path is checked once more: absolute, ending in `.csv` (added when the person
+//! left it off), in a folder that exists, and not inside Govbot's own settings folder.
 
 use std::path::{Path, PathBuf};
+
+use tauri::AppHandle;
+use tauri_plugin_dialog::DialogExt;
 
 use super::{blocking, home};
 
@@ -12,6 +16,11 @@ use super::{blocking, home};
 const MAX_BYTES: usize = 200 * 1024 * 1024;
 
 fn checked(path: &str) -> Result<PathBuf, String> {
+    checked_in(path, &home().join(".govbot"))
+}
+
+/// `checked`, with the settings folder named (so a test can use a scratch one).
+fn checked_in(path: &str, settings: &Path) -> Result<PathBuf, String> {
     let p = PathBuf::from(path);
     if !p.is_absolute() {
         return Err("Choose a file by its full path.".into());
@@ -27,9 +36,10 @@ fn checked(path: &str) -> Result<PathBuf, String> {
         Some(dir) if dir.is_dir() => {}
         _ => return Err(format!("The folder for {} doesn't exist.", p.display())),
     }
-    let settings = home().join(".govbot");
+    // Both sides canonical, so a symlinked home (`/home` -> `/var/home`) can't get around it.
+    let real_settings = settings.canonicalize().unwrap_or_else(|_| settings.to_path_buf());
     let real_parent = p.parent().and_then(|d| d.canonicalize().ok()).unwrap_or_else(|| p.clone());
-    if p.starts_with(&settings) || real_parent.starts_with(&settings) {
+    if p.starts_with(settings) || real_parent.starts_with(settings) || real_parent.starts_with(&real_settings) {
         return Err("That folder is where Govbot keeps its own settings. Choose another.".into());
     }
     Ok(p)
@@ -42,11 +52,37 @@ fn write(path: &Path, contents: &str) -> Result<(), String> {
     std::fs::write(path, contents).map_err(|e| format!("Couldn't save {}: {e}", path.display()))
 }
 
+/// A name for the dialog and the file: always ends in `.csv` (GTK and portal dialogs don't
+/// add the extension from the filter).
+fn with_csv_extension(path: PathBuf) -> PathBuf {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("csv")) {
+        path
+    } else {
+        let mut s = path.into_os_string();
+        s.push(".csv");
+        PathBuf::from(s)
+    }
+}
+
+/// Asks where to save, then writes `contents` there. `Ok(None)`: the person cancelled.
 #[tauri::command]
-pub async fn write_csv(path: String, contents: String) -> Result<(), String> {
+pub async fn export_csv(app: AppHandle, name: String, contents: String) -> Result<Option<String>, String> {
     blocking(move || {
-        let p = checked(&path)?;
-        write(&p, &contents)
+        if contents.len() > MAX_BYTES {
+            return Err("That export is too large to save.".into());
+        }
+        let chosen = app
+            .dialog()
+            .file()
+            .set_title("Export bills as CSV")
+            .set_file_name(&name)
+            .add_filter("CSV", &["csv"])
+            .blocking_save_file();
+        let Some(chosen) = chosen else { return Ok(None) };
+        let path = chosen.into_path().map_err(|e| format!("Couldn't read the chosen file: {e}"))?;
+        let p = checked(&with_csv_extension(path).display().to_string())?;
+        write(&p, &contents)?;
+        Ok(Some(p.display().to_string()))
     })
     .await
 }
@@ -80,6 +116,33 @@ mod tests {
             assert!(checked(&bad).is_err(), "{bad}");
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_name_without_the_extension_gets_it() {
+        assert_eq!(with_csv_extension(PathBuf::from("/a/bills")), PathBuf::from("/a/bills.csv"));
+        assert_eq!(with_csv_extension(PathBuf::from("/a/bills.CSV")), PathBuf::from("/a/bills.CSV"));
+        assert_eq!(with_csv_extension(PathBuf::from("/a/b.txt")), PathBuf::from("/a/b.txt.csv"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_settings_folder_is_refused_even_through_a_symlink() {
+        // `home` is a symlink to the real home, as with /home -> /var/home: the settings
+        // folder is named through one path and the chosen file reached through the other.
+        let real = scratch("realhome");
+        std::fs::create_dir_all(real.join(".govbot")).unwrap();
+        let link = std::env::temp_dir().join(format!("govbot-csv-link-{}", std::process::id()));
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let settings = link.join(".govbot");
+        let through_real = real.join(".govbot").join("x.csv").display().to_string();
+        let through_link = settings.join("x.csv").display().to_string();
+        assert!(checked_in(&through_real, &settings).is_err(), "real path, settings named by the link");
+        assert!(checked_in(&through_link, &settings).is_err(), "through the link");
+        assert!(checked_in(&real.join("ok.csv").display().to_string(), &settings).is_ok(), "next to it is fine");
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_dir_all(&real);
     }
 
     #[test]

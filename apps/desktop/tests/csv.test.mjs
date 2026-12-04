@@ -14,6 +14,7 @@ test("cells with commas, quotes or line breaks are quoted, quotes doubled", () =
   assert.equal(cell('say "hi"'), '"say ""hi"""');
   assert.equal(cell("two\nlines"), '"two\nlines"');
   assert.equal(cell(""), "");
+  assert.equal(cell('Act;=cmd|x'), '"Act;=cmd|x"', "a semicolon is quoted (Excel splits on it in some regions)");
 });
 
 test("a cell a spreadsheet would run as a formula is made harmless", () => {
@@ -41,7 +42,7 @@ test("a row's fields land in their columns; sponsors and topics are joined with 
   ]);
   assert.equal(
     out.slice(1).split("\r\n")[1],
-    'IL,104th,HB 1,A title,lower,2025-01-02,2026-02-03,"Passed, 90-3","Doe, Jane; Roe",housing; tax,https://x.gov/1,country:us/state:il/sessions/104th/bills/HB1/metadata.json',
+    'IL,104th,HB 1,A title,lower,2025-01-02,2026-02-03,"Passed, 90-3","Doe, Jane; Roe","housing; tax",https://x.gov/1,country:us/state:il/sessions/104th/bills/HB1/metadata.json',
   );
 });
 

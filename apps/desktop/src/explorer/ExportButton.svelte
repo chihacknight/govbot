@@ -1,45 +1,48 @@
 <script lang="ts">
   // "Export CSV": saves the rows it is given, in the order given, to a file the person
-  // picks. The window builds the text (csv.ts); the write_csv command only writes it.
+  // picks. The window builds the text (csv.ts); the export_csv command opens the save dialog
+  // itself and writes only where the person chose, so the window never names a path.
   import { invoke } from "@tauri-apps/api/core";
-  import { save } from "@tauri-apps/plugin-dialog";
   import { thousands, type Row } from "./explorer.ts";
   import { toCsv, fileName } from "./csv.ts";
 
   /** `rows` is a function so a long list is only built when the button is used. */
-  type Props = { rows: () => Row[]; count: number; name: string[]; disabled?: boolean };
-  let { rows, count, name, disabled = false }: Props = $props();
+  type Props = { rows: () => Row[]; count: number; name: string[] };
+  let { rows, count, name }: Props = $props();
 
   let busy = $state(false);
-  let message = $state<{ kind: "ok" | "error"; text: string } | null>(null);
+  let ok = $state("");
+  let failed = $state("");
+
+  // New results: the old "Saved N bills" no longer describes them.
+  $effect(() => {
+    count;
+    name.join("\u0000");
+    ok = "";
+    failed = "";
+  });
 
   async function exportCsv() {
-    message = null;
+    ok = "";
+    failed = "";
     busy = true;
     try {
-      const path = await save({
-        title: "Export bills as CSV",
-        defaultPath: fileName(name),
-        filters: [{ name: "CSV", extensions: ["csv"] }],
-      });
-      if (!path) return; // cancelled
-      await invoke("write_csv", { path, contents: toCsv(rows()) });
-      message = { kind: "ok", text: `Saved ${thousands(count)} ${count === 1 ? "bill" : "bills"} to ${path}.` };
+      const path = await invoke<string | null>("export_csv", { name: fileName(name), contents: toCsv(rows()) });
+      if (path) ok = `Saved ${thousands(count)} ${count === 1 ? "bill" : "bills"} to ${path}.`; // null: cancelled
     } catch (e) {
-      message = { kind: "error", text: String(e) };
+      failed = String(e);
     } finally {
       busy = false;
     }
   }
 </script>
 
-<button class="ghost sm" onclick={exportCsv} disabled={disabled || busy || count === 0}>
+<button class="ghost sm" onclick={exportCsv} disabled={busy || count === 0}>
   {busy ? "Saving…" : "Export CSV"}
 </button>
-<!-- Always mounted, so a screen reader announces the text when it changes. -->
-<span class={message?.kind === "error" ? "msg error" : "msg"} role={message?.kind === "error" ? "alert" : "status"}>
-  {message?.text ?? ""}
-</span>
+<!-- Both always mounted, so a screen reader announces the text when it is filled in. -->
+<span class="msg" role="status">{ok}</span>
+<span class="msg error" role="alert">{failed}</span>
 
 <style>
   .msg {

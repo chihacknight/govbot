@@ -66,7 +66,7 @@ and a finished download offers one too.
 - With two or more downloaded, the picker's **All downloaded** searches every state at once
   (`src/explorer/search.ts`: same rules, results grouped by state, newest first, capped with
   a per-state minimum so a small state isn't crowded out). **Export CSV** saves the rows
-  you're looking at (`csv_export.rs`, through the native save dialog).
+  you're looking at (`csv_export.rs`: the save dialog is opened there, not in the window, and the file is written only to the path it returns).
 - `npm test` runs the Explorer's logic tests (`tests/*.test.mjs`, Node 22.18+, no framework).
 
 ## Connect states
