@@ -50,7 +50,7 @@ struct CloneResult {
 
 /// Type-safe, functional reactive processor for pipeline log files
 #[derive(Parser, Debug)]
-#[command(name = "govbot")]
+#[command(name = "govbot", bin_name = "govbot")]
 #[command(about = "Process pipeline log files with type-safe reactive streams")]
 #[command(version)]
 struct Args {
