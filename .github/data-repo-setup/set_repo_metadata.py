@@ -25,7 +25,7 @@ from pathlib import Path
 import yaml
 
 JURISDICTIONS_YML = Path(__file__).resolve().parents[2] / "actions" / "pipeline-manager" / "jurisdictions.yml"
-HOMEPAGE = "https://chihacknight.github.io/govbot/"
+HOMEPAGE = "https://getgovbot.org/"
 
 # code -> (name used in the description, topic for the place)
 JURISDICTIONS = {

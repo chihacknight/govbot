@@ -11,7 +11,7 @@ teaches any AI assistant to read the govbot data repos (`govbot-data` per-sessio
 for sessions up to 2026; `catalog.json` is generated from `jurisdictions.yml` by `scripts/build_catalog.py`) directly
 over HTTPS — no CLI, phone-friendly — and `catalog.json` (repo root) is the
 machine-readable directory of every jurisdiction repo plus the bill path pattern. Keep
-both in sync with the real data layout (they are also published at `chihacknight.github.io/govbot/llms.txt` and `/catalog.json`, copied into the build with `sitemap.xml` by `scripts/build_sitemap.py`, which the deploy workflow runs after `mdbook build` and which also finishes each page's `<head>` — a canonical address, social-share tags from the page's own title and description, the landing's real title, and FAQ markup generated from the landing's visible questions (so add or edit a question in `docs/src/readme.md` and the markup follows; `test_build_sitemap.py` guards it). The landing's site/organization/dataset JSON-LD is the static `<script>` at the end of `readme.md`; `docs/src/robots.txt` states the crawler policy) (the authoritative per-repo pattern lives in each
+both in sync with the real data layout (they are also published at `getgovbot.org/llms.txt` and `/catalog.json`, copied into the build with `sitemap.xml` by `scripts/build_sitemap.py`, which the deploy workflow runs after `mdbook build` and which also finishes each page's `<head>` — a canonical address, social-share tags from the page's own title and description, the landing's real title, and FAQ markup generated from the landing's visible questions (so add or edit a question in `docs/src/readme.md` and the markup follows; `test_build_sitemap.py` guards it). The landing's site/organization/dataset JSON-LD is the static `<script>` at the end of `readme.md`; `docs/src/robots.txt` states the crawler policy) (the authoritative per-repo pattern lives in each
 repo's own `data.json`); the README's "Read it from an AI assistant" section links them. CI (`deploy-docs.yml`, on PRs and pushes only, never on the scheduled refresh) fails if `catalog.json` is stale (`python3 scripts/build_catalog.py --check`) and runs `pytest scripts`; the script dependencies are in `scripts/requirements.txt`.
 
 ## Senior Engineering Prompts
@@ -840,7 +840,7 @@ the `.gl-*` CSS and `landing.js`; `data-up` is the relative path back to the sit
 
 **The site root is the civic landing (the main homepage), not a dashboard page.** The whole site —
 the mdbook text docs *and* the dashboards — now wears one civic shell. The root
-`https://chihacknight.github.io/govbot/` is rendered by **mdbook** from `docs/src/readme.md`, the
+`https://getgovbot.org/` is rendered by **mdbook** from `docs/src/readme.md`, the
 civic landing (`.gb-landing`, designed on the "Govbot Landing Revamp" Design canvas). Top to bottom:
 a hero with the big green **Liberty** (`dashboard/assets/liberty-hero.webp`, a soft green glow behind her
 in dark mode, a deep-green rounded "night" panel in light mode so she stays prominent; the square sparks once baked into the PNG were erased and replaced by live **rising embers** — a `.gl-embers` canvas in `landing.js`, positioned in the image's own 520×1000 pixel space, flickering up off the torch and past the crown, a still scatter under reduced motion; the "Open civic data · Government Transparency" overline has a rule on **both** sides; **on phones (≤620px) she stands inside the hero beside the headline**, not stacked below it — absolutely positioned full-height on the right with a left-edge fade, the copy at 62% width over her with a text-shadow, the overline on its own full-width line above her torch, and in light mode the phone hero becomes the same deep-green night panel (dark-token overrides on `.gl-hero`); tablets (621–860px) keep narrower side-by-side columns); a **"By the numbers"** strip
@@ -968,7 +968,7 @@ below that shared header: legislation's search hero, elections' waving Illinois 
 plain-English pipeline, and hearings' hand-drawn zine hero card (see the hearings paragraph). The per-hero "govbot docs · GitHub repo" links were dropped from
 hearings and elections (the footer already carries them). **External-link convention:** any link that
 leaves the dashboard (`github.com`, `chihacknight.org`, official-source sites, and the mdBook docs at
-`../index.html` — anything outside `github.io/govbot/dashboard/`) opens in a
+`../index.html` — anything outside `getgovbot.org/dashboard/`) opens in a
 new tab (`target="_blank" rel="noopener"`) and carries a trailing `↗`; links that stay within
 `/dashboard/` (the sibling pages, in-page anchors, RSS `.xml` feeds, deep links) stay same-tab with no
 arrow. **Every generated RSS feed** (both
@@ -995,7 +995,7 @@ on the twice-daily **schedule**, on **manual dispatch**, and on any **push to ma
 the data pipeline reads** — `actions/**`, `scripts/**`, `schemas/**`, **this workflow file**, seeds, … A
 push to main touching **only site files** — anything under **`docs/**`** (the landing, docs pages, the
 civic theme `docs/theme/**`, `book.toml`, images, the dashboards, and any future sub-site at
-`docs/src/<name>/` → `github.io/govbot/<name>/`), Markdown docs anywhere (`*.md`), the root `llms.txt` /
+`docs/src/<name>/` → `getgovbot.org/<name>/`), Markdown docs anywhere (`*.md`), the root `llms.txt` /
 `catalog.json`, or `.github/**` other than `deploy-docs.yml` — and **every pull
 request**, take a **fast path**: a `Determine build scope` step (`git diff` of the pushed range — it strips
 those paths, and full-refreshes only if anything else remains; PRs always skip) sets `refresh=false`, and the

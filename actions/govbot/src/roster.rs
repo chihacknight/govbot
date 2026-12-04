@@ -10,7 +10,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_URL_BASE: &str = "https://chihacknight.github.io/govbot/roster/";
+pub const DEFAULT_URL_BASE: &str = "https://getgovbot.org/roster/";
 pub const SCHEMA: u32 = 1;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

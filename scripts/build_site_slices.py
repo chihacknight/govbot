@@ -113,11 +113,11 @@ def build_slices(data, recent=RECENT_PER_STATE, il_days=IL_RECENT_DAYS, today=No
     return out
 
 
-SITE = "https://chihacknight.github.io/govbot/"
+SITE = "https://getgovbot.org/"
 # Govbot Explore Bills (frankies2727/govbot-explore-bills), the bill explorer: each CSV row links its bill there.
 EXPLORE = "https://frankies2727.github.io/govbot-explore-bills/"
 LICENSE_URL = "https://creativecommons.org/licenses/by/4.0/"
-CREDIT = "Govbot (Chi Hack Night), https://chihacknight.github.io/govbot/"
+CREDIT = "Govbot (Chi Hack Night), https://getgovbot.org/"
 CSV_COLUMNS = ["Jurisdiction", "Jurisdiction name", "Session", "Bill", "Title", "Chamber",
                "Last action date", "Last action", "Sponsors", "Topics", "Official link", "Govbot link"]
 ALL_CSV = "govbot-bills-all.csv"

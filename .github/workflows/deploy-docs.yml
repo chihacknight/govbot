@@ -109,7 +109,7 @@ jobs:
           #   docs/**                 the whole mdbook site: the landing + docs pages, the
           #                           civic theme (docs/theme/**), book.toml, images, the
           #                           dashboards (docs/src/dashboard/**) and any future
-          #                           sub-site under docs/src/<name>/ (github.io/govbot/<name>/)
+          #                           sub-site under docs/src/<name>/ (getgovbot.org/<name>/)
           #   *.md                    Markdown docs anywhere (CLAUDE.md, README.md, …)
           #   llms.txt, catalog.json  root AI/catalog guides (not read by any pipeline)
           #   tamara-notes/**         design notes
@@ -383,6 +383,10 @@ jobs:
             cp "$src/site/hearings.json" "$src/site/hearings.xml" docs/src/dashboard/
             rm -rf docs/src/dashboard/hearings
             cp -r "$src/site/hearings" docs/src/dashboard/hearings
+            # The feeds' self links still name the old github.io address; they live at getgovbot.org now.
+            # (grep exits 1 when nothing matches, which is fine once Public Hearings has moved on.)
+            { grep -rlF "chihacknight.github.io/govbot" docs/src/dashboard/hearings.json docs/src/dashboard/hearings.xml docs/src/dashboard/hearings || true; } \
+              | xargs -r sed -i 's#https://chihacknight\.github\.io/govbot/#https://getgovbot.org/#g'
             echo "copied hearings from govbot-public-hearings@$(git -C "$src" rev-parse --short HEAD)"
           else
             echo "::warning::couldn't reach govbot-public-hearings; shipping the committed hearings files"
@@ -668,7 +672,7 @@ jobs:
 
       # The plain files crawlers and AI assistants look for at the site's root: sitemap.xml (every
       # listed page; redirect pages are left out) plus llms.txt and catalog.json, which live at the
-      # repo root and are copied here so they are published at chihacknight.github.io/govbot/.
+      # repo root and are copied here so they are published at getgovbot.org/.
       - name: Publish sitemap, llms.txt and catalog.json
         run: python3 scripts/build_sitemap.py --book docs/book
 

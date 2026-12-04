@@ -2642,7 +2642,7 @@ def assemble(candidates, seed, source, now, springfield=None):
 # --------------------------------------------------------------------------- #
 # RSS feeds
 # --------------------------------------------------------------------------- #
-DASHBOARD_URL = "https://chihacknight.github.io/govbot/dashboard/"
+DASHBOARD_URL = "https://getgovbot.org/dashboard/"
 FEED_URL = DASHBOARD_URL + "elections.xml"
 
 # Attaching this XSLT makes a browser render the feed as a readable page instead

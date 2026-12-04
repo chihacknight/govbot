@@ -39,11 +39,11 @@ def run():
         xml = (book / "sitemap.xml").read_text(encoding="utf-8")
         locs = [line.split("<loc>")[1].split("</loc>")[0] for line in xml.splitlines() if "<loc>" in line]
         want = [
-            "https://chihacknight.github.io/govbot/",
-            "https://chihacknight.github.io/govbot/2025_deck.html",
-            "https://chihacknight.github.io/govbot/about/",
-            "https://chihacknight.github.io/govbot/dashboard/hearings.html",
-            "https://chihacknight.github.io/govbot/dashboard/legislation.html",
+            "https://getgovbot.org/",
+            "https://getgovbot.org/2025_deck.html",
+            "https://getgovbot.org/about/",
+            "https://getgovbot.org/dashboard/hearings.html",
+            "https://getgovbot.org/dashboard/legislation.html",
         ]
         assert locs == want, locs
         assert "lastmod" not in xml
@@ -68,16 +68,16 @@ def run():
         assert m.main(["--book", str(book), "--root", str(root)]) == 0
         home = (book / "index.html").read_text(encoding="utf-8")
         assert f"<title>{m.LANDING_TITLE}</title>" in home and "Home - govbot" not in home
-        assert '<link rel="canonical" href="https://chihacknight.github.io/govbot/">' in home
+        assert '<link rel="canonical" href="https://getgovbot.org/">' in home
         assert '<meta property="og:description" content="A &amp; B">' in home
         assert "ld+json" not in home, "only the About page carries FAQ markup"
         about = (book / "about/index.html").read_text(encoding="utf-8")
-        assert '<link rel="canonical" href="https://chihacknight.github.io/govbot/about/">' in about
+        assert '<link rel="canonical" href="https://getgovbot.org/about/">' in about
         ld = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', about, re.S).group(1))
         got = [(q["name"], q["acceptedAnswer"]["text"]) for q in ld["mainEntity"]]
         assert got == [("What is Govbot?", "An open toolkit & dataset."), ("Is it free?", "Yes, see the license ↗. Use govbot.")], got
         dl = (book / "download/index.html").read_text(encoding="utf-8")
-        assert 'href="https://chihacknight.github.io/govbot/download/"' in dl and "ld+json" not in dl
+        assert 'href="https://getgovbot.org/download/"' in dl and "ld+json" not in dl
         hear = (book / "dashboard/hearings.html").read_text(encoding="utf-8")
         assert hear.count("canonical") == 1 and hear.count("og:title") == 1 and "example.test/own" in hear
         for name in ("illinois-elections.html", "illinois-elections-v1.html"):
@@ -85,7 +85,7 @@ def run():
         before = {p.name: p.read_text(encoding="utf-8") for p in book.rglob("*.html")}
         assert m.main(["--book", str(book), "--root", str(root)]) == 0
         assert before == {p.name: p.read_text(encoding="utf-8") for p in book.rglob("*.html")}, "running twice must change nothing"
-    assert m.page_url(Path("a/b/index.html")) == "https://chihacknight.github.io/govbot/a/b/"
+    assert m.page_url(Path("a/b/index.html")) == "https://getgovbot.org/a/b/"
     assert m.sitemap_xml(["https://x/?a=1&b=2"]).count("&amp;") == 1
     print("ok")
 

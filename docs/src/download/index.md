@@ -73,7 +73,7 @@
 <li><a href="https://github.com/govbot-data" target="_blank" rel="noopener">govbot-data repos ↗</a>: the full record for each bill (every action, vote and version). Use <span class="gl-mono">govbot clone all</span>, then <span class="gl-mono">govbot load</span> for DuckDB; see <a href="#cli">Command line</a>.</li>
 <li><a href="https://github.com/chihacknight/govbot/blob/main/catalog.json" target="_blank" rel="noopener">catalog.json ↗</a> and <a href="#ai">llms.txt</a>: read the catalogs from code or an AI assistant</li>
 </ul>
-<div class="gl-code"><span class="gl-code-t"># Every bill as JSON<br>curl -L https://chihacknight.github.io/govbot/dashboard/data.json -o govbot-bills.json<br><br># One state in Python (pandas)<br>import pandas as pd<br>bills = pd.read_csv("https://chihacknight.github.io/govbot/dashboard/downloads/bills-il.csv")</span><button type="button" class="gl-copy" aria-label="Copy download commands">Copy</button></div>
+<div class="gl-code"><span class="gl-code-t"># Every bill as JSON<br>curl -L https://getgovbot.org/dashboard/data.json -o govbot-bills.json<br><br># One state in Python (pandas)<br>import pandas as pd<br>bills = pd.read_csv("https://getgovbot.org/dashboard/downloads/bills-il.csv")</span><button type="button" class="gl-copy" aria-label="Copy download commands">Copy</button></div>
 </div>
 </div>
 <details class="gl-data-dict"><summary>What each column means</summary><dl>
@@ -144,7 +144,7 @@
 <div class="gl-build-side">
 <div id="ai" class="gl-card">
 <span class="gl-card-t" style="color: var(--gb-link)">No install? Ask an AI.</span>
-<p class="gl-p">Paste this into Claude or ChatGPT, even on your phone. <a href="https://chihacknight.github.io/govbot/llms.txt" target="_blank" rel="noopener">llms.txt ↗</a> is the guide it reads, and <a href="https://chihacknight.github.io/govbot/catalog.json" target="_blank" rel="noopener">catalog.json ↗</a> lists every jurisdiction repo. This works best for specific questions; for big cross-state number-crunching, use the command line and DuckDB.</p>
+<p class="gl-p">Paste this into Claude or ChatGPT, even on your phone. <a href="https://getgovbot.org/llms.txt" target="_blank" rel="noopener">llms.txt ↗</a> is the guide it reads, and <a href="https://getgovbot.org/catalog.json" target="_blank" rel="noopener">catalog.json ↗</a> lists every jurisdiction repo. This works best for specific questions; for big cross-state number-crunching, use the command line and DuckDB.</p>
 <div class="gl-prompt"><span class="gl-code-t">Read this guide, then follow it to answer my question:<br>https://raw.githubusercontent.com/chihacknight/govbot/main/llms.txt<br><br>Question: What's the status of Wyoming HB0001 in the 2025 session, who sponsored it, and what's the official source link?</span><button type="button" class="gl-copy" aria-label="Copy AI prompt">Copy</button></div>
 </div>
 <div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="https://github.com/chihacknight/govbot/blob/main/catalog.json" target="_blank" rel="noopener">Data catalog ↗</a><a class="gl-btn gl-btn-ghost" href="https://github.com/chihacknight/govbot/blob/main/actions/format/docs/DATA_STRUCTURES.md" target="_blank" rel="noopener">Data structure ↗</a><a class="gl-btn gl-btn-ghost" href="#cli">All commands &amp; SQL</a><a class="gl-btn gl-btn-ghost" href="https://github.com/chihacknight/govbot" target="_blank" rel="noopener">GitHub Repo ↗</a></div>
