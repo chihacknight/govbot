@@ -413,8 +413,11 @@
   const totalSize = $derived(
     (items ?? []).flatMap((j) => j.parts.filter((p) => p.cloned).map((p) => sizeOf(j, p) ?? 0)).reduce((n, b) => n + b, 0),
   );
-  // Sizes are known once measured, or at once when nothing is downloaded.
-  const sizesKnown = $derived(Object.keys(sizes).length > 0 || downloaded.length === 0);
+  // The total is shown only when every downloaded part has been measured; a part downloaded
+  // since the last walk would count as 0 and make the total too low.
+  const sizesKnown = $derived(
+    (items ?? []).every((j) => j.parts.every((p) => !p.cloned || sizeOf(j, p) !== undefined)),
+  );
 
   // Light by default; the person can pick dark, or follow the system setting. govbot.css
   // reads data-theme="light" | "dark", and follows the OS when the attribute is absent.
