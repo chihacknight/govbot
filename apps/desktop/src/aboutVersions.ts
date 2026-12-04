@@ -5,6 +5,7 @@ export type Versions = {
   app: string;
   bundled_cli: string | null;
   installed_cli: string | null;
+  installed_exists: boolean;
   installed_path: string;
   installed_is_ours: boolean;
 };
@@ -19,9 +20,15 @@ export function aboutLines(v: Versions): string[] {
   const bundled = v.bundled_cli;
   const installed = v.installed_cli;
   if (!installed) {
-    lines.push(bundled ? `govbot command: ${bundled} (in the app, not installed yet)` : "govbot command: not found");
-  } else if (v.installed_is_ours || (bundled && core(bundled) === core(installed))) {
+    if (v.installed_exists) {
+      lines.push(`govbot command: installed at ${v.installed_path}, version unknown`);
+    } else {
+      lines.push(bundled ? `govbot command: ${bundled} (in the app, not installed yet)` : "govbot command: not found");
+    }
+  } else if (v.installed_is_ours) {
     lines.push(`govbot command: ${installed}, from this app`);
+  } else if (bundled && core(bundled) === core(installed)) {
+    lines.push(`govbot command: ${installed} at ${v.installed_path}, same version as this app, installed separately`);
   } else if (bundled && compare(bundled, installed) > 0) {
     lines.push(`govbot command: ${installed} at ${v.installed_path} (older than this app's ${bundled}; the app updates it on the next start)`);
   } else {

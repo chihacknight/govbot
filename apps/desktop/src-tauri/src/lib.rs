@@ -204,7 +204,10 @@ fn files_differ(a: &Path, b: &Path) -> bool {
 /// The version a govbot program reports (`govbot 0.2.19 (abc1234, 2026-12-05)` gives
 /// `0.2.19`; a nightly gives `0.2.19-nightly...`), or None when it can't be run or read.
 fn cli_version(path: &Path) -> Option<String> {
-    let out = std::process::Command::new(path).arg("--version").output().ok()?;
+    // A deadline (a hung program must not freeze the window) and no console flash on Windows.
+    let mut c = command(path);
+    c.arg("--version");
+    let out = connect::output_within(c, std::time::Duration::from_secs(5)).ok()??;
     if !out.status.success() {
         return None;
     }
@@ -228,10 +231,23 @@ fn core_version(word: &str) -> Option<(u64, u64, u64)> {
 /// True when the bundled program's number is strictly above the installed one's. Either
 /// one unreadable means no: the app never replaces what it cannot place.
 fn bundled_is_newer(bundled: &Path, installed: &Path) -> bool {
-    match (cli_version(bundled).and_then(|v| core_version(&v)), cli_version(installed).and_then(|v| core_version(&v))) {
-        (Some(new), Some(old)) => new > old,
-        _ => false,
+    let (Some(new), Some(old)) = (cli_version(bundled), cli_version(installed)) else {
+        return false;
+    };
+    newer_release(&new, &old)
+}
+
+/// Is release `new` higher than `old`? Numbers only, except that an installed `+dev` build
+/// (someone's own build from the repo) counts as the newest code of its major.minor: it is
+/// kept unless the bundled release is a higher major.minor.
+fn newer_release(new: &str, old: &str) -> bool {
+    let (Some(n), Some(o)) = (core_version(new), core_version(old)) else {
+        return false;
+    };
+    if old.contains("+dev") {
+        return (n.0, n.1) > (o.0, o.1);
     }
+    n > o
 }
 
 /// The CLI the app runs for its own Data commands: the copy inside the app, so they work
@@ -339,22 +355,31 @@ struct Versions {
     bundled_cli: Option<String>,
     /// What `~/.govbot/bin/govbot` says, if it is there and runs.
     installed_cli: Option<String>,
+    /// The file is there, whether or not it would say its version.
+    installed_exists: bool,
     installed_path: String,
     /// The installed CLI is the app's own copy (not someone else's).
     installed_is_ours: bool,
 }
 
 #[tauri::command]
-fn versions(app: tauri::AppHandle) -> Versions {
+async fn versions(app: tauri::AppHandle) -> Versions {
+    // Runs the programs with --version: off the main thread.
+    let version = app.package_info().version.to_string();
+    blocking(move || versions_now(version)).await
+}
+
+fn versions_now(app: String) -> Versions {
     let installed = installed_cli();
     let record: Map<String, Value> = std::fs::read_to_string(install_record())
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
     Versions {
-        app: app.package_info().version.to_string(),
+        app,
         bundled_cli: bundled(&exe("govbot")).ok().and_then(|p| cli_version(&p)),
         installed_cli: cli_version(&installed),
+        installed_exists: installed.exists(),
         installed_path: installed.display().to_string(),
         installed_is_ours: record.get(&exe("govbot")).and_then(Value::as_str) == fingerprint(&installed).as_deref()
             && installed.exists(),
@@ -1006,6 +1031,16 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_own_dev_build_is_not_replaced_by_an_older_release() {
+        assert!(!super::newer_release("0.2.19", "0.2.0+dev"), "same major.minor: the dev build is newer code");
+        assert!(super::newer_release("0.3.0", "0.2.0+dev"), "a higher major.minor replaces it");
+        assert!(super::newer_release("0.2.19", "0.2.17"));
+        assert!(super::newer_release("0.2.19", "0.2.17-nightly.202612051200.abc1234"));
+        assert!(!super::newer_release("0.2.19", "0.2.19"));
+        assert!(!super::newer_release("0.2.19", "junk"));
+    }
+
     #[test]
     fn version_words_compare_on_their_numbers_only() {
         assert_eq!(super::core_version("0.2.19"), Some((0, 2, 19)));
