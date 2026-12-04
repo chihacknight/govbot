@@ -8,6 +8,7 @@
   import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
+  import Explorer from "$lib/Explorer.svelte";
 
   // Prompts to paste into Claude once it's connected. "Start here" and "Audit my
   // politicians" are two names for one experience: Claude asks where you live and what
@@ -87,6 +88,21 @@
   let message = $state<{ kind: "ok" | "error"; text: string } | null>(null);
 
   let items = $state<Jurisdiction[] | null>(null);
+  // Home (Connect Claude, Data) or the Explorer. A tile's Explore button opens the Explorer
+  // on that jurisdiction; a finished download offers it.
+  let screen = $state<"home" | "explorer">("home");
+  let exploreRequest = $state<{ code: string; n: number } | null>(null);
+  let justDownloaded = $state<{ code: string; name: string } | null>(null);
+  function explore(code: string) {
+    exploreRequest = { code, n: (exploreRequest?.n ?? 0) + 1 };
+    screen = "explorer";
+    window.scrollTo(0, 0);
+  }
+  async function goToData() {
+    screen = "home";
+    await tick();
+    document.getElementById("data")?.scrollIntoView();
+  }
   let libraryError = $state("");
   let filter = $state("");
   let working = $state<Record<string, string>>({}); // "il:current" -> last progress line
@@ -276,8 +292,10 @@
     const k = key(j, p);
     delete confirming[k];
     working[k] = command === "download" ? "Starting…" : "Deleting…";
+    justDownloaded = null;
     try {
       await invoke<string>(command, { code: j.code, part: p.part });
+      if (command === "download") justDownloaded = { code: j.code, name: j.name };
     } catch (e) {
       libraryError = `${j.name} (${p.part === "current" ? "current session" : "archive"}): ${String(e).split("\n").slice(-3).join(" ")}`;
     } finally {
@@ -327,6 +345,17 @@
       .map((x) => x.j),
   );
   const downloaded = $derived((items ?? []).filter((j) => j.parts.some((p) => p.cloned)));
+  // What the Explorer can open. The stamp changes when a jurisdiction's data does.
+  const places = $derived(
+    downloaded.map((j) => ({
+      code: j.code,
+      name: j.name,
+      stamp: j.parts
+        .filter((p) => p.cloned)
+        .map((p) => `${p.part}:${p.updated ?? ""}:${p.size_bytes}`)
+        .join(","),
+    })),
+  );
   const totalSize = $derived(
     (items ?? []).flatMap((j) => j.parts).reduce((n, p) => n + p.size_bytes, 0),
   );
@@ -397,6 +426,10 @@
       <img src={mascot} alt="" width="36" height="36" draggable="false" data-tauri-drag-region />
       <span data-tauri-drag-region>Govbot</span>
     </div>
+    <nav class="views" aria-label="Views">
+      <button aria-current={screen === "home" ? "page" : undefined} onclick={() => (screen = "home")}>Home</button>
+      <button aria-current={screen === "explorer" ? "page" : undefined} onclick={() => (screen = "explorer")}>Explorer</button>
+    </nav>
     <div class="glass">
       <button
         class="version"
@@ -434,6 +467,9 @@
       <p class="note error" role="alert">Setup didn't finish: {setupError}</p>
     {/if}
 
+    {#if screen === "explorer"}
+      <Explorer {places} folder={folder?.path ?? ""} request={exploreRequest} {goToData} />
+    {:else}
     <div class="hero">
       <div>
         <h1>Government data on your computer</h1>
@@ -560,6 +596,12 @@
       {#if libraryError}
         <p class="note error" role="alert">{libraryError}</p>
       {/if}
+      {#if justDownloaded}
+        <div class="note ok explore-next" role="status">
+          <span>{justDownloaded.name} is downloaded. Search and browse its bills in the Explorer.</span>
+          <button class="primary sm" onclick={() => justDownloaded && explore(justDownloaded.code)}>Explore {justDownloaded.name}</button>
+        </div>
+      {/if}
 
       {#if items}
         <ul class="grid">
@@ -613,6 +655,7 @@
         </div>
       </div>
     </section>
+    {/if}
   </main>
 </div>
 
@@ -644,6 +687,7 @@
     <button class="primary sm" onclick={() => data(j, p, "download")}>Download</button>
     <button class="ghost sm" onclick={() => delete confirming[k]}>Cancel</button>
   {:else if p.cloned}
+    {#if isMain}<button class="primary sm" onclick={() => explore(j.code)} aria-label={`Explore ${j.name}'s bills`}>Explore</button>{/if}
     <button class={isMain ? "ghost sm" : "link"} onclick={() => data(j, p, "download")}>Update</button>
     <button class={isMain ? "ghost sm danger" : "link"} onclick={() => data(j, p, "remove")}>Delete</button>
   {:else if isMain && p.part === "current"}
@@ -780,6 +824,38 @@
     border-color: var(--gb-amber);
     background: color-mix(in srgb, var(--gb-amber) 10%, var(--app-pane));
   }
+  /* Home | Explorer, a segmented switch in the header. */
+  .views {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--gb-radius-pill);
+    background: var(--app-inset);
+    border: 1px solid var(--gb-border);
+  }
+  .views button {
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--gb-text-muted);
+    background: none;
+    border: none;
+    border-radius: var(--gb-radius-pill);
+    padding: 6px 14px;
+    cursor: pointer;
+  }
+  .views button[aria-current="page"] {
+    color: var(--gb-text);
+    background: var(--app-pane);
+    box-shadow: var(--app-lift);
+  }
+  .explore-next {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
   .glass {
     display: flex;
     align-items: center;
@@ -803,7 +879,7 @@
     color: var(--gb-text);
     cursor: pointer;
   }
-  .sr {
+  :global(.sr) {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -906,18 +982,18 @@
     align-items: center;
     gap: 8px;
   }
-  .pill {
+  :global(.pill) {
     font-size: 13px;
     font-weight: 600;
     padding: 3px 10px;
     border-radius: var(--gb-radius-pill);
     border: 1.5px solid var(--gb-border-strong);
   }
-  .pill.on {
+  :global(.pill.on) {
     border-color: var(--gb-primary);
     background: var(--gb-glow-primary);
   }
-  .pill.warn {
+  :global(.pill.warn) {
     border-color: var(--gb-amber);
   }
   .card-actions {
@@ -933,12 +1009,12 @@
     border-radius: var(--gb-radius);
     border: 1px solid var(--gb-amber);
   }
-  .pill.off {
+  :global(.pill.off) {
     border-style: dashed;
   }
-  button.primary,
-  button.ghost,
-  a.button {
+  :global(button.primary),
+  :global(button.ghost),
+  :global(a.button) {
     font: inherit;
     font-weight: 600;
     border-radius: var(--gb-radius-pill);
@@ -947,30 +1023,30 @@
     text-align: center;
     text-decoration: none;
   }
-  button.primary {
+  :global(button.primary) {
     background: var(--gb-primary);
     color: var(--gb-on-primary);
     border: 2px solid var(--gb-primary);
   }
-  button.ghost,
-  a.button {
+  :global(button.ghost),
+  :global(a.button) {
     background: transparent;
     color: var(--gb-text);
     border: 2px solid var(--gb-text);
   }
-  button.sm {
+  :global(button.sm) {
     padding: 6px 12px;
     font-size: 14px;
   }
-  button.danger:hover {
+  :global(button.danger:hover) {
     border-color: var(--gb-red);
     color: var(--gb-red);
   }
-  button:disabled {
+  :global(button:disabled) {
     opacity: 0.6;
     cursor: default;
   }
-  .note {
+  :global(.note) {
     margin: 18px 0 0;
     padding: 12px 14px;
     border-radius: var(--gb-radius);
@@ -978,11 +1054,11 @@
     white-space: pre-wrap;
     word-break: break-word;
   }
-  .note.ok {
+  :global(.note.ok) {
     border-color: var(--gb-primary);
     background: var(--gb-glow-primary);
   }
-  .note.error {
+  :global(.note.error) {
     border-color: var(--gb-red);
   }
   .try {
@@ -1023,7 +1099,7 @@
     padding: 6px 14px;
     font-size: 13px;
   }
-  .small {
+  :global(.small) {
     font-size: 14px;
   }
   .section-head input {
@@ -1100,7 +1176,7 @@
   .other .tile-row {
     padding-left: 48px;
   }
-  button.link {
+  :global(button.link) {
     background: none;
     border: none;
     padding: 0 4px;
@@ -1118,7 +1194,7 @@
     gap: 6px;
     flex: none;
   }
-  .spin {
+  :global(.spin) {
     width: 18px;
     height: 18px;
     border-radius: 50%;
@@ -1126,13 +1202,13 @@
     border-top-color: var(--gb-primary);
     animation: spin 0.8s linear infinite;
   }
-  @keyframes spin {
+  @keyframes -global-spin {
     to {
       transform: rotate(360deg);
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .spin {
+    :global(.spin) {
       animation: none;
     }
   }

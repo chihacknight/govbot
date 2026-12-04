@@ -745,6 +745,35 @@ fn spec(code: &str, part: &str) -> Result<String, String> {
     }
 }
 
+/// The Explorer's bill list for downloaded jurisdictions: `govbot query catalog`'s JSON,
+/// passed through as text (megabytes for a big state; the window parses it once). The first
+/// read of a state builds the CLI's index, which takes a few seconds; later reads are fast.
+#[tauri::command]
+async fn explorer_catalog(codes: Vec<String>) -> Result<String, String> {
+    if codes.is_empty() {
+        return Err("no jurisdiction was asked for".into());
+    }
+    for code in &codes {
+        valid_code(code)?;
+    }
+    blocking(move || {
+        let mut c = command(app_cli());
+        c.args(["query", "catalog", "--jurisdiction"])
+            .arg(codes.join(","))
+            .arg("--govbot-dir")
+            .arg(data_dir())
+            .arg("--tags-dir")
+            .arg(workspace());
+        let out = c.output().map_err(|e| format!("govbot: {e}"))?;
+        if out.status.success() {
+            String::from_utf8(out.stdout).map_err(|e| format!("reading govbot's bill list: {e}"))
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
+    })
+    .await
+}
+
 /// Download one part of a jurisdiction, or update it if it's already here.
 #[tauri::command]
 async fn download(app: AppHandle, code: String, part: String) -> Result<String, String> {
@@ -779,6 +808,7 @@ pub fn run() {
             library,
             download,
             remove,
+            explorer_catalog,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Govbot Desktop");
