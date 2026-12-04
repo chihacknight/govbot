@@ -33,7 +33,7 @@ sh -c "$(curl -fsSL https://raw.githubusercontent.com/chihacknight/govbot/main/a
 
 ## Install into Claude Desktop
 
-Step-by-step guide with screenshots: <https://chihacknight.github.io/govbot/dashboard/claude.html>
+Step-by-step guide with screenshots: <https://getgovbot.org/dashboard/claude.html>
 
 1. Download [`govbot.mcpb`](https://github.com/chihacknight/govbot/releases/download/nightly/govbot.mcpb)
    and double-click it, or drag it onto Claude Desktop → Settings → Desktop app → Extensions. Click **Install**.

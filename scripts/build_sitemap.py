@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-SITE = "https://chihacknight.github.io/govbot/"
+SITE = "https://getgovbot.org/"
 HELPERS = {"print.html", "toc.html", "404.html"}
 REFRESH = re.compile(r'http-equiv=["\']refresh["\']', re.I)
 NOINDEX = re.compile(r'<meta[^>]+name=["\']robots["\'][^>]+noindex', re.I)

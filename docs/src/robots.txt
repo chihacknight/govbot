@@ -5,4 +5,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://chihacknight.github.io/govbot/sitemap.xml
+Sitemap: https://getgovbot.org/sitemap.xml

@@ -61,7 +61,7 @@ govbot --help              # see all commands and options
 `govbot_data/roster/<state>.json`. Each person has an Open States id, name, party, chamber and the
 seat they hold (`district` exactly as Open States writes it; Congress members also carry `state`
 and a `bioguide` id). The files are built from the public-domain Open States people data and published at
-`https://chihacknight.github.io/govbot/roster/<state>.json`; govbot sends the saved ETag, so re-running
+`https://getgovbot.org/roster/<state>.json`; govbot sends the saved ETag, so re-running
 costs one small request when nothing changed. Change the source with `--url-base`.
 
 Offline: build the files with `python3 scripts/build_people_roster.py --people-dir <openstates/people checkout>

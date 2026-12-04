@@ -7,7 +7,7 @@
 
 Govbot is an open-source project of Chi Hack Night that turns every U.S. legislature's activity into open data anyone can clone, query and build on. [Know Your Ballot](https://govbot-know-your-ballot.vercel.app/) is a free, nonpartisan voter guide built on Govbot.
 
-**Website:** [chihacknight.github.io/govbot](https://chihacknight.github.io/govbot/) · **Data:** [govbot-data on GitHub](https://github.com/orgs/govbot-data/repositories) · **Guide for AI assistants:** [llms.txt](https://chihacknight.github.io/govbot/llms.txt)
+**Website:** [getgovbot.org](https://getgovbot.org/) · **Data:** [govbot-data on GitHub](https://github.com/orgs/govbot-data/repositories) · **Guide for AI assistants:** [llms.txt](https://getgovbot.org/llms.txt)
 
 **Every U.S. legislature, as data you can clone.** `govbot` is a terminal-native toolkit that turns government updates into git repositories you can analyze, query, and build on — no scraper to maintain, no data platform to pay for.
 
@@ -97,7 +97,7 @@ Formatted legislation data for all 56 jurisdictions is available at [github.com/
 - Federal (USA)
 - DC, Puerto Rico, Guam, US Virgin Islands, Northern Mariana Islands
 
-**Just want a spreadsheet?** [Download → Download the data](https://chihacknight.github.io/govbot/download/#data) has every bill as CSV (all at once or one state at a time) plus JSON and a `manifest.json` for scripts — licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), see [LICENSE-DATA](LICENSE-DATA).
+**Just want a spreadsheet?** [Download → Download the data](https://getgovbot.org/download/#data) has every bill as CSV (all at once or one state at a time) plus JSON and a `manifest.json` for scripts — licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), see [LICENSE-DATA](LICENSE-DATA).
 
 ### Data Structure
 
@@ -131,7 +131,7 @@ See [`actions/format/docs/DATA_STRUCTURES.md`](actions/format/docs/DATA_STRUCTUR
 current session, then connect Claude Code or Claude Desktop with one click and ask about
 bills, votes and legislators, answered from data on your own computer with a citation for
 every claim. Nothing else to install. Download page:
-<https://chihacknight.github.io/govbot/download/>
+<https://getgovbot.org/download/>
 (source: [`apps/desktop`](apps/desktop)).
 
 ### Read it from an AI assistant (no install)
