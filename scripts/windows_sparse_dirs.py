@@ -5,6 +5,9 @@ Windows file names cannot contain ':', and some test data here can't be checked 
 path on stdin (`git ls-tree -r --name-only HEAD`) and prints folders that cover everything
 else. A folder holding a ':' name directly is left out whole, so with `--sparse-index` git
 never writes a ':' name into the index either.
+
+`--write-the-rest <ref>` then writes the files left out, with ':' as '_': govbot's Windows
+layout, so the test data is there as govbot reads it on Windows.
 """
 
 import sys
@@ -40,5 +43,37 @@ def cone_dirs(paths):
     return out
 
 
+def windows_name(path):
+    """Where a file left out of the sparse checkout goes: govbot's Windows layout, ':' as '_'."""
+    return path.replace(":", "_")
+
+
+def write_the_rest(ref):
+    """Write every regular file the sparse checkout left out, under its Windows name, so the
+    test data is there in the layout govbot uses on Windows. Symlinks are skipped, as govbot
+    skips them."""
+    import os
+    import subprocess
+
+    listing = subprocess.run(
+        ["git", "ls-tree", "-r", "-z", ref], check=True, capture_output=True
+    ).stdout.decode()
+    written = 0
+    for entry in filter(None, listing.split("\0")):
+        meta, path = entry.split("\t", 1)
+        mode, kind, oid = meta.split()
+        if kind != "blob" or mode not in ("100644", "100755") or os.path.exists(path):
+            continue
+        target = windows_name(path)
+        os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+        with open(target, "wb") as out:
+            out.write(subprocess.run(["git", "cat-file", "blob", oid], check=True, capture_output=True).stdout)
+        written += 1
+    print(f"wrote {written} files under their Windows names", file=sys.stderr)
+
+
 if __name__ == "__main__":
-    print("\n".join(cone_dirs(line.strip() for line in sys.stdin if line.strip())))
+    if sys.argv[1:2] == ["--write-the-rest"]:
+        write_the_rest(sys.argv[2])
+    else:
+        print("\n".join(cone_dirs(line.strip() for line in sys.stdin if line.strip())))

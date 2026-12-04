@@ -1,6 +1,6 @@
 import unittest
 
-from windows_sparse_dirs import cone_dirs
+from windows_sparse_dirs import cone_dirs, windows_name
 
 
 class ConeDirsTest(unittest.TestCase):
@@ -22,6 +22,12 @@ class ConeDirsTest(unittest.TestCase):
                 "actions/govbot/mocks/repos/gu",
                 "actions/govbot/src",
             ],
+        )
+
+    def test_windows_names_match_govbots_layout(self):
+        self.assertEqual(
+            windows_name("repos/wy/country:us/state:wy/x-country:us.json"),
+            "repos/wy/country_us/state_wy/x-country_us.json",
         )
 
     def test_whole_tree_when_nothing_has_a_colon(self):
