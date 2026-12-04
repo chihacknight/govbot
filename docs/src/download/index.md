@@ -12,7 +12,7 @@
 <div class="gl-wrap">
 <div class="cl-hero">
 <div>
-<div class="cl-app"><div><h2 class="cl-app-name">Govbot Desktop</h2><div class="cl-app-by">For Macs with Apple Silicon (M1 or newer) and Linux · by ChiHackNight</div></div></div>
+<div class="cl-app"><div><h2 class="cl-app-name">Govbot Desktop</h2><div class="cl-app-by">For Macs with Apple Silicon (M1 or newer) and Linux · Windows is coming · by ChiHackNight</div></div></div>
 <p class="cl-tag">Download legislation to your computer, then ask Claude about bills, votes and legislators. Answers come from your own data and cite the official record.</p>
 <a class="cl-dl" id="cl-dl" href="https://github.com/chihacknight/govbot/releases/latest/download/Govbot-mac-arm64.dmg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span id="cl-dl-t">Download for Mac<small id="cl-dl-s">Apple Silicon · .dmg</small></span></a>
 <div class="cl-meta">Other downloads: <a href="https://github.com/chihacknight/govbot/releases/latest/download/Govbot-mac-arm64.dmg">Mac (Apple Silicon)</a> · <a href="https://github.com/chihacknight/govbot/releases/latest/download/Govbot-linux-x64.AppImage">Linux (.AppImage)</a> · <a href="https://github.com/chihacknight/govbot/releases/latest/download/Govbot-linux-x64.deb">Linux (.deb)</a><br>Free and open source · <a href="https://github.com/chihacknight/govbot/releases?q=desktop" target="_blank" rel="noopener">All releases ↗</a> · <a href="https://github.com/chihacknight/govbot/tree/main/apps/desktop" target="_blank" rel="noopener">Source ↗</a></div>
@@ -99,8 +99,11 @@
 <div class="gl-sec-intro"><h2 class="gl-h2">Command line</h2><p class="gl-sub">Each state's data is a git repo you can clone.</p></div>
 <div class="gl-build">
 <div class="gl-cli-main">
-<h3 class="gl-h3">Install</h3>
+<h3 class="gl-h3">Install on Mac and Linux</h3>
 <div class="gl-code"><span class="gl-code-t">sh -c "$(curl -fsSL https://raw.githubusercontent.com/chihacknight/govbot/main/actions/govbot/scripts/install-nightly.sh)"</span><button type="button" class="gl-copy" aria-label="Copy install command">Copy</button></div>
+<h3 class="gl-h3">Install on Windows</h3>
+<p class="gl-p">Windows 10 (1903 or later) or Windows 11. In PowerShell:</p>
+<div class="gl-code"><span class="gl-code-t">irm https://raw.githubusercontent.com/chihacknight/govbot/main/actions/govbot/scripts/install-nightly.ps1 | iex</span><button type="button" class="gl-copy" aria-label="Copy Windows install command">Copy</button></div>
 <h3 class="gl-h3">Basic commands</h3>
 <ul class="gl-cmds">
 <li><span class="gl-mono">govbot</span><span>With no config file, a short wizard picks your jurisdictions and topics and sets up a GitHub Actions workflow. With a <span class="gl-mono">govbot.yml</span>, it runs the whole pipeline: clone, tag, build RSS.</span></li>
