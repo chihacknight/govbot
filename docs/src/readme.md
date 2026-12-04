@@ -41,7 +41,7 @@
 <div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="made-with/">See the trackers</a><a class="gl-btn gl-btn-ghost" href="https://bsky.app/profile/govboteducation.bsky.social" target="_blank" rel="noopener">Follow on Bluesky ↗</a></div>
 </div>
 <div class="gl-pcard">
-<h3 class="gl-h3">Build government websites</h3>
+<h3 class="gl-h3">Build civic websites</h3>
 <p class="gl-p">Govbot's open data runs sites like <a href="dashboard/legislation.html">Explore Legislation</a>, <a href="https://govbot-public-hearings.vercel.app/" target="_blank" rel="noopener">Govbot Public Hearings ↗</a> and <a href="https://govbot-know-your-ballot.vercel.app/" target="_blank" rel="noopener">Know Your Ballot ↗</a>. Build the next one.</p>
 <div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="made-with/">See what's been made</a><a class="gl-btn gl-btn-ghost" href="download/#build">Build your own</a></div>
 </div>
