@@ -73,7 +73,7 @@
       : latestAction(b?.actions, today),
   );
   const stage = $derived(stageIndex(b?.actions, today, b?.chamber));
-  const stages = $derived(stageLabels(b?.chamber));
+  const stages = $derived(stageLabels(b?.chamber, bill.state));
   const sponsors = $derived(sponsorGroups(b?.sponsorships));
   const text = $derived([...docLinks(b?.versions), ...docLinks(b?.documents)]);
   const sources = $derived(sourceLinks(b?.sources, b?.citation?.source_url));

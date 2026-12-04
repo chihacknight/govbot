@@ -42,8 +42,12 @@ export const STAGES = ["Introduced", "Committee", "Passed House", "Senate", "Gov
 /** The stages for a bill that starts in the Senate (IL's SB, WY's SF): the chambers swap. */
 export const SENATE_STAGES = ["Introduced", "Committee", "Passed Senate", "House", "Governor"];
 
-/** The timeline's labels for a bill from this chamber (`upper` starts in the Senate). */
-export const stageLabels = (origin: string | undefined) => (origin === "upper" ? SENATE_STAGES : STAGES);
+/** The timeline's labels for a bill from this chamber (`upper` starts in the Senate). A bill
+ *  of Congress (`usa`) ends with the President, not a governor. */
+export function stageLabels(origin: string | undefined, state?: string): string[] {
+  const labels = origin === "upper" ? SENATE_STAGES : STAGES;
+  return state === "usa" ? [...labels.slice(0, -1), "President"] : labels;
+}
 
 /** How far the bill got (an index into `stageLabels(origin)`). Open States classifies most
  *  actions (`passage`, `referral-committee`, `executive-signature`, ...) and says which chamber
@@ -82,9 +86,9 @@ export function stageIndex(actions: Action[] | undefined, today?: string, origin
   return i;
 }
 
-/** The site's "Became law" chip: the latest action says so. */
+/** The site's "Became law" chip: the latest action says so (Congress: "Became Public Law No: ..."). */
 export function becameLaw(latestAction: string | undefined): boolean {
-  return /public act|governor approved|chaptered|signed into law/i.test(latestAction ?? "");
+  return /public act|governor approved|chaptered|signed into law|became public law/i.test(latestAction ?? "");
 }
 
 /** Newest action: the latest date, and among equal dates the one listed last. */
