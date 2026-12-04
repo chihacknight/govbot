@@ -23,17 +23,24 @@ New-Item -ItemType Directory -Force -Path $staged | Out-Null
 try {
   Write-Host "[govbot install] Downloading $url"
   $zip = "$staged.zip"
-  Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+  Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -TimeoutSec 300
   try { Expand-Archive -Path $zip -DestinationPath $staged -Force }
   catch { throw "The download from $url is not a govbot zip: $_" }
   finally { Remove-Item $zip -Force -ErrorAction SilentlyContinue }
   if (-not (Test-Path (Join-Path $staged 'govbot.exe'))) { throw "The download from $url has no govbot.exe." }
 
   # Only a govbot that starts (next to its DLLs, where it is) replaces the current one.
-  & (Join-Path $staged 'govbot.exe') --version | Out-Null
-  if ($LASTEXITCODE -ne 0) {
-    throw "The downloaded govbot didn't start (exit code $LASTEXITCODE), so nothing was changed."
+  # Same 30 second limit as `govbot update`.
+  $check = Start-Process (Join-Path $staged 'govbot.exe') -ArgumentList '--version' -NoNewWindow -PassThru `
+    -RedirectStandardOutput (Join-Path $staged '.version.txt')
+  if (-not $check.WaitForExit(30000)) {
+    $check.Kill()
+    throw "The downloaded govbot didn't answer within 30 seconds, so nothing was changed."
   }
+  if ($check.ExitCode -ne 0) {
+    throw "The downloaded govbot didn't start (exit code $($check.ExitCode)), so nothing was changed."
+  }
+  Remove-Item (Join-Path $staged '.version.txt') -Force
 
   # A running govbot.exe, or a DLL it has loaded, can't be overwritten or deleted, but it can
   # be renamed. Copies moved aside earlier are removed once nothing uses them. If a move
@@ -47,14 +54,14 @@ try {
       $aside = $null
       if (Test-Path $dest) { $aside = "$dest.$stamp.old"; Move-Item $dest $aside }
       try { Move-Item $file.FullName $dest }
-      catch { if ($aside) { Move-Item $aside $dest }; throw }
+      catch { if ($aside) { Move-Item $aside $dest -Force }; throw }
       $done += ,@($dest, $aside)
     }
   } catch {
     [array]::Reverse($done)
     foreach ($d in $done) {
       Remove-Item $d[0] -Force -ErrorAction SilentlyContinue
-      if ($d[1]) { Move-Item $d[1] $d[0] -ErrorAction SilentlyContinue }
+      if ($d[1]) { Move-Item $d[1] $d[0] -Force -ErrorAction SilentlyContinue }
     }
     throw
   }
