@@ -20,7 +20,7 @@ The app is a small Tauri window around two programs it ships with:
 
 | Program | From | Job |
 |---|---|---|
-| `govbot` | `actions/govbot` (Rust CLI) | Lists, downloads, updates and deletes data (`clone --list --json`, `clone`, `delete`) |
+| `govbot` | `actions/govbot` (Rust CLI) | Lists, downloads, updates and deletes data (`clone --list --json`, `clone`, `delete`); reads bills for the Explorer (`query catalog`, `query bill`) |
 | `govbot-mcp` | `actions/mcp`, compiled by Bun into one file | The MCP server Claude runs; needs no Node |
 
 On every launch the app copies both into `~/.govbot/bin/` (where `install-nightly.sh` puts
@@ -49,6 +49,21 @@ Outside programs are always run with an argument list, never a shell string. The
 `claude` through the login shell's `PATH` on Mac and Linux, because apps opened from the Dock
 or a menu don't get it; on Windows it also looks for `claude.exe`/`claude.cmd` in
 `%USERPROFILE%\.local\bin` and `%APPDATA%\npm`. Windows runs them without flashing a console.
+
+## Explorer
+
+The header's **Explorer** searches and browses the bills you downloaded, read from this
+computer (it replaces the website's Explore Legislation page). Pick a jurisdiction, then
+search by bill number, title or sponsor and filter by session, chamber, last action and
+topic; columns sort, and a bill opens in a side panel with its status, sponsors, roll-call
+votes, actions, text and sources. Each Data tile you've downloaded has an **Explore** button,
+and a finished download offers one too.
+
+- Rows come from `govbot query catalog --jurisdiction <code>` (cached per repo by the CLI:
+  the first read of a big state takes a few seconds, later ones well under a second); the
+  panel from `govbot query bill`. Filtering, search and sort run in the window
+  (`src/explorer/explorer.ts`).
+- `npm test` runs the Explorer's logic tests (`tests/*.test.mjs`, Node 22.18+, no framework).
 
 ## Connect states
 
