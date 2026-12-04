@@ -131,6 +131,9 @@
       items = null;
       status = null;
       confirming = {};
+      // Sizes belong to the old folder: clear them, and drop a walk of it that is still running.
+      sizes = {};
+      sizesEpoch++;
       await Promise.all([refreshLibrary(true), refreshStatus()]);
     } catch (e) {
       folderMessage = { kind: "error", text: String(e) };
@@ -179,12 +182,59 @@
   // Codes that had data when the list last loaded for a folder (see `shown`).
   let firstHad = $state(new Set<string>());
 
+  // Folder sizes arrive after the list: measuring them reads every file and can take 30 s
+  // or more for big states. Until then the page shows the list without sizes.
+  let sizes = $state<Record<string, number>>({});
+  // `sizesEpoch` changes when a walk in flight can no longer be trusted (another folder, or a
+  // part was downloaded or deleted): its answer is dropped. Walks run one at a time; a refresh
+  // that comes while one runs only sets `sizesAgain`, so three deletes in a row cost one more
+  // walk, not three at once.
+  let sizesEpoch = 0;
+  let sizesRunning = false;
+  let sizesAgain = false;
+  const sizeOf = (j: Jurisdiction, p: Part) => sizes[key(j, p)];
+
+  async function loadSizes() {
+    if (sizesRunning) {
+      sizesAgain = true;
+      return;
+    }
+    sizesRunning = true;
+    try {
+      do {
+        sizesAgain = false;
+        const epoch = sizesEpoch;
+        try {
+          const list = await invoke<Jurisdiction[]>("library_sizes");
+          // Only downloaded parts have a size; the others would hold a 0.
+          if (epoch === sizesEpoch)
+            sizes = Object.fromEntries(
+              list.flatMap((j) => j.parts.filter((p) => p.cloned).map((p) => [key(j, p), p.size_bytes])),
+            );
+        } catch {
+          // The sizes are decoration; the list works without them.
+        }
+      } while (sizesAgain);
+    } finally {
+      sizesRunning = false;
+    }
+  }
+
   async function refreshLibrary(reorder = false) {
     libraryError = "";
     try {
       const list = await invoke<Jurisdiction[]>("library");
       if (reorder) firstHad = new Set(list.filter((j) => j.parts.some((p) => p.cloned)).map((j) => j.code));
+      // A part that was downloaded or deleted since the last list has no trustworthy size
+      // until the next walk: show none rather than the old one.
+      const was = new Map((items ?? []).flatMap((j) => j.parts.map((p) => [key(j, p), p.cloned] as const)));
+      const changed = list.flatMap((j) => j.parts.filter((p) => was.has(key(j, p)) && was.get(key(j, p)) !== p.cloned).map((p) => key(j, p)));
+      if (changed.length) {
+        sizes = Object.fromEntries(Object.entries(sizes).filter(([k]) => !changed.includes(k)));
+        sizesEpoch++;
+      }
       items = list;
+      loadSizes();
     } catch (e) {
       libraryError = String(e);
     }
@@ -361,7 +411,12 @@
     })),
   );
   const totalSize = $derived(
-    (items ?? []).flatMap((j) => j.parts).reduce((n, p) => n + p.size_bytes, 0),
+    (items ?? []).flatMap((j) => j.parts.filter((p) => p.cloned).map((p) => sizeOf(j, p) ?? 0)).reduce((n, b) => n + b, 0),
+  );
+  // The total is shown only when every downloaded part has been measured; a part downloaded
+  // since the last walk would count as 0 and make the total too low.
+  const sizesKnown = $derived(
+    (items ?? []).every((j) => j.parts.every((p) => !p.cloned || sizeOf(j, p) !== undefined)),
   );
 
   // Light by default; the person can pick dark, or follow the system setting. govbot.css
@@ -580,7 +635,7 @@
           <p>
             {#if items}
               {#if downloaded.length}
-                {downloaded.length} {downloaded.length === 1 ? "jurisdiction" : "jurisdictions"} downloaded · {size(totalSize)}
+                {downloaded.length} {downloaded.length === 1 ? "jurisdiction" : "jurisdictions"} downloaded{#if sizesKnown}{" · "}{size(totalSize)}{/if}
               {:else}
                 Nothing downloaded in this folder yet. Download a state below.
               {/if}
@@ -675,7 +730,7 @@
         ? `about ${size(confirming[k] ?? 0)}.`
         : "size unknown, may be several GB."}
   {:else if p.cloned}
-    {what} · {size(p.size_bytes)} · {when(p.updated)}
+    {what} · {#if sizeOf(j, p) !== undefined}{size(sizeOf(j, p) ?? 0)}{" · "}{/if}{when(p.updated)}
   {:else if isMain}
     {what}
   {:else}

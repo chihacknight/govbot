@@ -41,7 +41,9 @@ commands either way. Then:
   through the link, and only the newest five backups are kept. Restart Claude Desktop afterwards.
 - **Data:** jurisdictions and their repos come from the repo's `catalog.json` (`history` repos are
   the archive; `session` and `live` repos are the current session). What's downloaded, and its
-  size, comes from `govbot clone --list --json --govbot-dir ~/govbot-workspace/govbot_data`.
+  size, comes from `govbot clone --list --json --govbot-dir ~/govbot-workspace/govbot_data`. The page
+  asks twice: first with `--no-sizes` (instant), then in the background for sizes, because
+  measuring walks every file and takes 30 s or more for big states.
   After a download finishes the app runs `govbot query catalog` once for that state, so the Explorer's
   bill list is already cached (about 15 s to build for Illinois, 0.5 s to read back).
   Downloads run `govbot clone <code>:current` or `<code>:archive`; Delete runs the same with
