@@ -43,7 +43,7 @@ use crate::query::{truncate, Jurisdiction, TagScores};
 use super::store::{kind_dir, IndexKind};
 
 /// Bump when [`CatalogRow`], [`TopicCoverage`] or how they are built changes.
-pub const CATALOG_SCHEMA: u32 = 2;
+pub const CATALOG_SCHEMA: u32 = 3;
 const CATALOG_FILE: &str = "catalog.json";
 
 /// Longest title and latest-action text kept in a row, as on the website.
@@ -72,6 +72,9 @@ pub struct CatalogRow {
     pub latest_action: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub latest_action_desc: Option<String>,
+    /// That action's Open States classifications (`passage`, `became-law`, ...), as published.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub latest_action_class: Vec<String>,
     /// Every sponsor's name, primary sponsors first.
     pub sponsors: Vec<String>,
     /// Topics from `govbot tag` whose score clears the topic's threshold.
@@ -368,6 +371,14 @@ fn row_for(
         .filter(|(_, description)| !description.is_empty())
         .map(|(_, description)| truncate(description, MAX_ACTION_DESC));
 
+    let latest_action_class: Vec<String> = scan::newest_action_value(&bill.metadata, Some(today))
+        .and_then(|action| action.get("classification"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c.as_str().map(str::to_string))
+        .collect();
+
     let mut sponsorships = bill.sponsorships();
     sponsorships.sort_by_key(|sponsorship| !sponsorship.primary);
     let chamber = scan::pseudo_json_field(bill.metadata.get("from_organization"), "classification");
@@ -381,6 +392,7 @@ fn row_for(
         introduced: introduced.map(str::to_string),
         latest_action,
         latest_action_desc,
+        latest_action_class,
         sponsors: sponsorships
             .into_iter()
             .map(|sponsorship| sponsorship.name)

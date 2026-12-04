@@ -78,6 +78,13 @@ and a finished download offers one too.
   (`src/explorer/search.ts`: same rules, results grouped by state, newest first, capped with
   a per-state minimum so a small state isn't crowded out). **Export CSV** saves the rows
   you're looking at (`csv_export.rs`: the save dialog is opened there, not in the window, and the file is written only to the path it returns).
+- **Recent** (a strip above the search, `RecentStrip.svelte`, `recent.ts`) lists what moved in
+  the last 7, 30 or 90 days across everything you downloaded: bills that became law, passed a
+  chamber, or are new (the newest 3 of each, up to 25 on request). A bill's kind comes from
+  the newest action's Open States classifications (`latest_action_class` in the catalog row),
+  or its wording when it has none, with the same rules as the bill panel's timeline
+  (`billPanel.ts`). Catalogs are read once and kept by `catalogStore.ts`, shared with the
+  all-states search; a state that can't be read is named and the rest still show.
 - **People** (the Bills | People switch) lists who holds each seat, with party, district
   and the bills they sponsor in your download; a bill opens in the same panel, and the panel
   marks sponsors' party. It reads the roster `govbot roster --state <code>` saves in

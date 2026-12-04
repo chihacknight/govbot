@@ -2,10 +2,10 @@
   // Search across every downloaded jurisdiction: one box, results grouped by state, the
   // site's search.html rule (every word must appear in the id, title, sponsors, topics or
   // state). It loads each catalog through the same explorer_catalog command as the table.
-  import { invoke } from "@tauri-apps/api/core";
-  import { untrack } from "svelte";
+    import { untrack } from "svelte";
+  import { loadRows, notIncluded } from "./catalogStore.ts";
   import { chamberLabel, formatDay, thousands } from "./explorer.ts";
-  import type { BillRef, Catalog, Place, Row } from "./explorer.ts";
+  import type { BillRef, Place, Row } from "./explorer.ts";
   import ExportButton from "./ExportButton.svelte";
   import { indexAll, searchAll, type Found, type Searchable } from "./search.ts";
 
@@ -18,9 +18,9 @@
   let ix = $state.raw<Searchable | null>(null);
   let loading = $state(false);
   let error = $state("");
+  // States that failed to read; the others are still searched.
+  let skipped = $state("");
   let slow = $state(false);
-  // Catalogs already read, by folder + code + stamp, so a download elsewhere reads only what changed.
-  const cache = new Map<string, Row[]>();
   let call = 0;
 
   $effect(() => {
@@ -36,15 +36,11 @@
     slow = false;
     const timer = setTimeout(() => mine === call && (slow = true), 1200);
     try {
-      const catalogs: { name: string; rows: Row[] }[] = [];
-      const missing = list.filter((p) => !cache.has(`${dir}|${p.code}|${p.stamp}`));
-      // One call for everything not read yet: the CLI answers for several codes at once.
-      if (missing.length) {
-        const all = JSON.parse(await invoke<string>("explorer_catalog", { codes: missing.map((p) => p.code) })) as Catalog;
-        for (const p of missing) cache.set(`${dir}|${p.code}|${p.stamp}`, all.bills.filter((r) => r.state === p.code));
+      const got = await loadRows(dir, list);
+      if (mine === call) {
+        ix = indexAll(list.filter((p) => got.byCode.has(p.code)).map((p) => ({ name: p.name, rows: got.byCode.get(p.code)! })));
+        skipped = notIncluded(got.failed);
       }
-      for (const p of list) catalogs.push({ name: p.name, rows: cache.get(`${dir}|${p.code}|${p.stamp}`) ?? [] });
-      if (mine === call) ix = indexAll(catalogs);
     } catch (e) {
       if (mine === call) error = String(e);
     } finally {
@@ -104,6 +100,7 @@
   {#if error}
     <p class="note error" role="alert">{error}</p>
   {/if}
+  {#if skipped}<p class="note error" role="alert">{skipped}</p>{/if}
   <p class="note" role="status">{status}</p>
   {#if !error && !(loading && !ix) && places.length && found}
     {#if found.total > 0 && ix}
