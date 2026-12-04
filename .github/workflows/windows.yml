@@ -1,0 +1,102 @@
+# Windows test bench: builds and tests the govbot CLI, the MCP server and Govbot Desktop on
+# windows-latest. Nothing here publishes anything; it only proves the Windows build works.
+#
+# Checkout: some test data has ':' in its file names, which Windows can't hold, so
+# actions/checkout fails there. scripts/windows-checkout.sh checks out everything else.
+name: Windows
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/windows.yml"
+      - "scripts/windows_sparse_dirs.py"
+      - "scripts/windows-checkout.sh"
+      - "actions/govbot/**"
+      - "actions/mcp/**"
+      - "apps/desktop/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  cli:
+    name: govbot CLI
+    runs-on: windows-latest
+    steps:
+      - name: Checkout (without ':' file names)
+        run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: actions/govbot
+      # Builds the tests without running them: most read the mock data, whose folder names
+      # have ':' (country:us/...), and govbot's Windows layout for those comes next (#21).
+      - name: Build the tests
+        working-directory: actions/govbot
+        run: cargo test --no-run
+
+  mcp:
+    name: MCP server
+    runs-on: windows-latest
+    steps:
+      - name: Checkout (without ':' file names)
+        run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tests
+        working-directory: actions/mcp
+        run: |
+          npm ci
+          npm run build
+          npm test
+
+  desktop:
+    name: Govbot Desktop
+    runs-on: windows-latest
+    steps:
+      - name: Checkout (without ':' file names)
+        run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            actions/govbot
+            apps/desktop/src-tauri
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build bundled programs (govbot CLI + govbot-mcp)
+        working-directory: apps/desktop
+        run: sh scripts/build-sidecars.sh x86_64-pc-windows-msvc
+      - name: Check the compiled MCP server answers
+        working-directory: apps/desktop
+        run: |
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | (cat; sleep 3) | src-tauri/binaries/govbot-mcp-x86_64-pc-windows-msvc.exe > mcp.out
+          grep -q '"name":"query"' mcp.out
+      - name: Install app dependencies
+        working-directory: apps/desktop
+        run: npm ci
+      - name: Check the UI
+        working-directory: apps/desktop
+        run: npm run check
+      - name: Backend tests
+        working-directory: apps/desktop/src-tauri
+        run: cargo test
+      - name: Build the installer (unsigned, not uploaded)
+        working-directory: apps/desktop
+        run: npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'

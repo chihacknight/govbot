@@ -35,6 +35,12 @@ function workspaceWith(locales: string[]): string {
   return dir;
 }
 
+/**
+ * Tests that run a stub CLI. The stubs are sh scripts, which Windows can't start, and
+ * what they cover (reading the CLI's exit and stderr) is the same on every system.
+ */
+const SH_STUB = { skip: process.platform === "win32" ? "stub CLIs are sh scripts" : false };
+
 /** A stub CLI: answers --version, and runs `body` for everything else. */
 function stub(body: string): string {
   const path = join(mkdtempSync(join(tmpdir(), "govbot-stub-")), "govbot");
@@ -81,7 +87,7 @@ function call(
   };
 }
 
-test("an old CLI is reported as a tool problem, not as nothing cloned", () => {
+test("an old CLI is reported as a tool problem, not as nothing cloned", SH_STUB, () => {
   const out = call(TOO_OLD, workspaceWith(["il", "usa"]), "check_local_data", {});
   assert.equal(out.isError, true);
   assert.doesNotMatch(out.text, /No government data has been cloned/);
@@ -91,7 +97,7 @@ test("an old CLI is reported as a tool problem, not as nothing cloned", () => {
   assert.match(out.text, /install-nightly\.sh/);
 });
 
-test("an unreadable jurisdiction name lists what is cloned instead", () => {
+test("an unreadable jurisdiction name lists what is cloned instead", SH_STUB, () => {
   const bin = stub(
     `echo 'Error: Could not read "Illinois" as a jurisdiction. Use a locale code such as \`il\`.' >&2; exit 1`,
   );
@@ -104,7 +110,7 @@ test("an unreadable jurisdiction name lists what is cloned instead", () => {
   assert.match(out.text, /Cloned here: il, usa\./);
 });
 
-test("a state that is not cloned is named, alongside the ones that are", () => {
+test("a state that is not cloned is named, alongside the ones that are", SH_STUB, () => {
   const bin = stub(
     `echo '{"query":{},"results":[],"truncation":{"returned":0,"total_matching":0,"limit":20},"coverage":[]}'`,
   );
@@ -116,7 +122,7 @@ test("a state that is not cloned is named, alongside the ones that are", () => {
   assert.match(out.text, /ca is not cloned yet\. Cloned here: il, usa\./);
 });
 
-test("a genuinely empty workspace is still a normal first run", () => {
+test("a genuinely empty workspace is still a normal first run", SH_STUB, () => {
   const bin = stub(`echo "Error: No cloned data at $4/repos. Run \\\`govbot clone <jurisdiction>\\\` first." >&2; exit 1`);
   const out = call(bin, workspaceWith([]), "check_local_data", {});
   assert.equal(out.isError, false);
@@ -145,7 +151,7 @@ test("only the CLI's own nothing-cloned messages count as a first run", () => {
   assert.equal(classifyCoverageFailure("`govbot query` did not return readable JSON."), "tool-problem");
 });
 
-test("a crash is not blamed on an old tool", () => {
+test("a crash is not blamed on an old tool", SH_STUB, () => {
   const bin = stub(`echo "thread 'main' panicked at src/query.rs:1" >&2; exit 101`);
   const out = call(bin, workspaceWith(["il"]), "check_local_data", {});
   assert.equal(out.isError, true);
@@ -154,7 +160,7 @@ test("a crash is not blamed on an old tool", () => {
   assert.match(out.text, /still there/);
 });
 
-test("an old CLI on query gets the install step and the data-is-still-there line", () => {
+test("an old CLI on query gets the install step and the data-is-still-there line", SH_STUB, () => {
   const out = call(TOO_OLD, workspaceWith(["il", "usa"]), "query", { type: "bills" });
   assert.equal(out.isError, true);
   assert.match(out.text, /unrecognized subcommand 'query'/);
@@ -163,7 +169,7 @@ test("an old CLI on query gets the install step and the data-is-still-there line
   assert.match(out.text, /install-nightly\.sh/);
 });
 
-test("an interrupted clone (a folder that is not a git repo) does not count as cloned", () => {
+test("an interrupted clone (a folder that is not a git repo) does not count as cloned", SH_STUB, () => {
   const ws = workspaceWith(["usa"]);
   mkdirSync(join(ws, "govbot_data", "repos", "il-legislation"));
   const bin = stub(

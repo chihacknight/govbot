@@ -333,10 +333,11 @@ test("an empty bill search says so without an empty JSON array", () => {
 test("rows say once where citation paths live, and that source_url is the official page", () => {
   // A relative git path is useless to someone who doesn't know where the clone
   // is; stating the folder once is cheaper than an absolute path on every row.
-  const text = summarize(billsResponse({ text: "rent" }, [bigBill(), bigBill()]), "/home/x/govbot_data/repos");
+  const repos = join("/home", "x", "govbot_data", "repos");
+  const text = summarize(billsResponse({ text: "rent" }, [bigBill(), bigBill()]), repos);
   const notes = text.split("\n").filter((line) => line.includes("citation.path"));
   assert.equal(notes.length, 1);
-  assert.match(notes[0] ?? "", /\/home\/x\/govbot_data\/repos\/<citation\.repo>/);
+  assert.ok(notes[0]?.includes(join(repos, "<citation.repo>")), notes[0]);
   assert.match(notes[0] ?? "", /source_url/);
   assert.equal(rowsOf(text).length, 2, "the note is not mistaken for a row");
 });
