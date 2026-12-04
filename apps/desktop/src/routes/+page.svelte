@@ -875,9 +875,24 @@
     padding: 6px 10px;
     border-radius: var(--gb-radius-pill);
     border: none;
-    background: color-mix(in srgb, var(--gb-text) 6%, transparent);
+    background-color: color-mix(in srgb, var(--gb-text) 6%, transparent);
     color: var(--gb-text);
     cursor: pointer;
+  }
+  /* WebKitGTK paints native selects with the GTK theme and ignores the page's background,
+     so in dark mode they came out light on light. Draw them ourselves, chevron included. */
+  :global(select) {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 30px !important;
+    background-image:
+      linear-gradient(45deg, transparent 50%, var(--gb-text-muted, var(--gb-text)) 50%),
+      linear-gradient(135deg, var(--gb-text-muted, var(--gb-text)) 50%, transparent 50%);
+    background-position:
+      right 15px center,
+      right 10px center;
+    background-size: 5px 5px;
+    background-repeat: no-repeat;
   }
   :global(.sr) {
     position: absolute;

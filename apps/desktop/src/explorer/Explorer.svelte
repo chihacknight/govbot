@@ -440,15 +440,12 @@
     font-size: 15px;
     font-weight: 400;
     color: var(--gb-text);
-    background: var(--app-inset);
+    background-color: var(--app-inset);
     border: 1px solid var(--gb-border-strong);
     border-radius: var(--gb-radius);
     padding: 0 10px;
     height: 42px;
     box-sizing: border-box;
-  }
-  .field select {
-    padding-right: 28px;
   }
   .topics {
     position: relative;
