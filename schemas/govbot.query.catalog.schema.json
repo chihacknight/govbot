@@ -81,6 +81,7 @@
         "introduced": { "type": "string", "format": "date", "description": "Earliest actions[].date" },
         "latest_action": { "type": "string", "format": "date", "description": "Day of the newest actions[].date on or before the build date (full timestamps compared; on a tie the action listed last)" },
         "latest_action_desc": { "type": "string", "maxLength": 201, "description": "That action's description, cut to 200 characters plus an ellipsis" },
+        "latest_action_class": { "type": "array", "items": { "type": "string" }, "description": "That action's classification list (passage, became-law, ...), as published; absent when it has none" },
         "sponsors": { "type": "array", "items": { "type": "string" }, "description": "sponsorships[].name, primary sponsors first" },
         "tags": { "type": "array", "items": { "type": "string" }, "description": "Topics whose `govbot tag` score clears the topic's threshold" },
         "tags_below_threshold": { "type": "array", "items": { "type": "string" }, "description": "Topics this bill was scored for and does not clear" },

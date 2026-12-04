@@ -14,6 +14,8 @@ export type Row = {
   introduced?: string;
   latest_action?: string;
   latest_action_desc?: string;
+  /** The newest action's Open States classifications (`passage`, `became-law`). */
+  latest_action_class?: string[];
   sponsors: string[];
   tags?: string[];
   tags_below_threshold?: string[];

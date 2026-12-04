@@ -301,17 +301,26 @@ impl VoteEventRecord {
 /// the source lists them in. `until` (YYYY-MM-DD) leaves out actions dated after that day,
 /// such as an effective date years ahead. Actions without a date or description are skipped.
 pub fn newest_action(metadata: &Value, until: Option<&str>) -> Option<(String, String)> {
+    let action = newest_action_value(metadata, until)?;
+    let date = action.get("date").and_then(Value::as_str)?;
+    let description = action.get("description").and_then(Value::as_str)?;
+    Some((date.to_string(), description.to_string()))
+}
+
+/// The action [`newest_action`] picks, whole, so its `classification` can be read too.
+pub fn newest_action_value<'a>(metadata: &'a Value, until: Option<&str>) -> Option<&'a Value> {
     metadata
         .get("actions")?
         .as_array()?
         .iter()
-        .filter_map(|action| {
-            let date = action.get("date").and_then(Value::as_str)?;
-            let description = action.get("description").and_then(Value::as_str)?;
-            Some((date.to_string(), description.to_string()))
+        .filter(|action| {
+            action.get("description").and_then(Value::as_str).is_some()
+                && action
+                    .get("date")
+                    .and_then(Value::as_str)
+                    .is_some_and(|date| until.is_none_or(|day| date.get(..10).unwrap_or(date) <= day))
         })
-        .filter(|(date, _)| until.is_none_or(|day| date.get(..10).unwrap_or(date) <= day))
-        .max_by(|a, b| a.0.cmp(&b.0))
+        .max_by(|a, b| a.get("date").and_then(Value::as_str).cmp(&b.get("date").and_then(Value::as_str)))
 }
 
 /// Whether `url` is a web page a person can open: `http://` or `https://`, nothing else.

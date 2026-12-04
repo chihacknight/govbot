@@ -1,9 +1,10 @@
 // "Recent": what moved lately across every downloaded jurisdiction, read from the cached
 // catalogs (one row per bill: its newest action and when it was introduced). Free of Svelte
 // so `npm test` can run it. A catalog row holds only the newest action, so a bill is counted
-// by what that action says, and wording differs by state: a guide, like the status timeline.
+// by that action's classifications, or its wording when it has none (as the status timeline
+// does, with the same functions): a guide, since states differ.
 
-import { becameLaw } from "./billPanel.ts";
+import { becameLaw, passedChamber } from "./billPanel.ts";
 import { daysBefore } from "./explorer.ts";
 import type { Row } from "./explorer.ts";
 
@@ -14,19 +15,12 @@ export const KINDS: { kind: Kind; title: string; empty: string }[] = [
   { kind: "new", title: "New bills", empty: "No new bills in this time." },
 ];
 
-/** Passage by a whole chamber, from the action's wording ("Third Reading - Short Debate -
- *  Passed", "Passed both houses"). Committee votes, failures and "not passed" don't count. */
-export function passedChamber(desc: string | undefined): boolean {
-  const d = desc ?? "";
-  return /\b(passed|concurred|adopted)\b/i.test(d) && !/committee|\bnot\b|\bfail|\bpostpone|\bmotion/i.test(d);
-}
-
 /** What a bill's newest action makes it, if it falls in the window `from`..`today` (inclusive
  *  YYYY-MM-DD). One kind per bill, the furthest it got: law, then passed, then new. */
 export function kindOf(r: Row, from: string, today: string): Kind | null {
   const acted = r.latest_action && r.latest_action >= from && r.latest_action <= today;
-  if (acted && becameLaw(r.latest_action_desc)) return "law";
-  if (acted && passedChamber(r.latest_action_desc)) return "passed";
+  if (acted && becameLaw(r.latest_action_desc, r.latest_action_class)) return "law";
+  if (acted && passedChamber(r.latest_action_desc, r.latest_action_class)) return "passed";
   if (r.introduced && r.introduced >= from && r.introduced <= today) return "new";
   return null;
 }

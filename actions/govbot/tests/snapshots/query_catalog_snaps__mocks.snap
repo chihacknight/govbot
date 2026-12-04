@@ -26,6 +26,9 @@ expression: out
       "id": "HB0002",
       "introduced": "2024-12-03",
       "latest_action": "2025-02-11",
+      "latest_action_class": [
+        "committee-failure"
+      ],
       "latest_action_desc": "H COW:H Did not consider for COW",
       "path": "country:us/state:wy/sessions/2025/bills/HB0002/metadata.json",
       "session": "2025",
@@ -42,6 +45,9 @@ expression: out
       "id": "HB0003",
       "introduced": "2024-12-03",
       "latest_action": "2025-03-03",
+      "latest_action_class": [
+        "committee-failure"
+      ],
       "latest_action_desc": "H:Died in Committee Returned Bill Pursuant to HR 5-4",
       "path": "country:us/state:wy/sessions/2025/bills/HB0003/metadata.json",
       "session": "2025",
@@ -58,6 +64,9 @@ expression: out
       "id": "HB0004",
       "introduced": "2024-12-03",
       "latest_action": "2025-02-25",
+      "latest_action_class": [
+        "became-law"
+      ],
       "latest_action_desc": "Assigned Chapter Number 38",
       "path": "country:us/state:wy/sessions/2025/bills/HB0004/metadata.json",
       "session": "2025",
@@ -74,6 +83,9 @@ expression: out
       "id": "HB0005",
       "introduced": "2024-12-03",
       "latest_action": "2025-02-27",
+      "latest_action_class": [
+        "became-law"
+      ],
       "latest_action_desc": "Assigned Chapter Number 50",
       "path": "country:us/state:wy/sessions/2025/bills/HB0005/metadata.json",
       "session": "2025",
@@ -90,6 +102,9 @@ expression: out
       "id": "HB0002",
       "introduced": "2025-12-01",
       "latest_action": "2025-12-01",
+      "latest_action_class": [
+        "reading-1"
+      ],
       "latest_action_desc": "Bill Number Assigned",
       "path": "country:us/state:wy/sessions/2026/bills/HB0002/metadata.json",
       "session": "2026",
@@ -109,6 +124,9 @@ expression: out
       "id": "HB0003",
       "introduced": "2025-12-01",
       "latest_action": "2025-12-01",
+      "latest_action_class": [
+        "reading-1"
+      ],
       "latest_action_desc": "Bill Number Assigned",
       "path": "country:us/state:wy/sessions/2026/bills/HB0003/metadata.json",
       "session": "2026",
@@ -125,6 +143,9 @@ expression: out
       "id": "HB0004",
       "introduced": "2025-12-01",
       "latest_action": "2025-12-01",
+      "latest_action_class": [
+        "reading-1"
+      ],
       "latest_action_desc": "Bill Number Assigned",
       "path": "country:us/state:wy/sessions/2026/bills/HB0004/metadata.json",
       "session": "2026",
@@ -141,6 +162,9 @@ expression: out
       "id": "HB0005",
       "introduced": "2025-12-01",
       "latest_action": "2025-12-01",
+      "latest_action_class": [
+        "reading-1"
+      ],
       "latest_action_desc": "Bill Number Assigned",
       "path": "country:us/state:wy/sessions/2026/bills/HB0005/metadata.json",
       "session": "2026",
@@ -157,6 +181,9 @@ expression: out
       "id": "HB0006",
       "introduced": "2025-12-01",
       "latest_action": "2025-12-01",
+      "latest_action_class": [
+        "reading-1"
+      ],
       "latest_action_desc": "Bill Number Assigned",
       "path": "country:us/state:wy/sessions/2026/bills/HB0006/metadata.json",
       "session": "2026",

@@ -1,29 +1,31 @@
 <script lang="ts">
   // "Recent": the newest movement across every downloaded state, in three short lists
-  // (became law, passed a chamber, new bills). Read from the same cached catalogs the table
-  // uses (the explorer_catalog command, one call for all states), a moment after the
-  // Explorer opens so the table comes first. Each bill opens the bill panel.
-  import { invoke } from "@tauri-apps/api/core";
+  // (became law, passed a chamber, new bills). Read from the catalogs through the shared
+  // catalogStore (the same read SearchAll uses, kept while the window is open), a moment
+  // after the Explorer opens so the table comes first. Each bill opens the bill panel.
   import { untrack } from "svelte";
-  import { formatDay, thousands } from "./explorer.ts";
-  import type { BillRef, Catalog, Place, Row } from "./explorer.ts";
+  import { loadRows } from "./catalogStore.ts";
+  import { formatDay, localToday, thousands } from "./explorer.ts";
+  import type { BillRef, Place, Row } from "./explorer.ts";
   import { KINDS, recent, type Recent } from "./recent.ts";
 
   type Props = { places: Place[]; folder: string; onopen: (b: BillRef, from: HTMLElement | null) => void };
   let { places, folder, onopen }: Props = $props();
 
   const HIDE_KEY = "govbot-explorer-recent-hidden";
-  const SHOWN = 5;
+  const SHOWN = 3;
   const MORE = 25;
   const RANGES = [7, 30, 90];
+  const DAYS_KEY = "govbot-explorer-recent-days";
 
   let hidden = $state(localStorage.getItem(HIDE_KEY) === "1");
-  let days = $state(7);
+  const saved = Number(localStorage.getItem(DAYS_KEY));
+  let days = $state(RANGES.includes(saved) ? saved : 7);
   let rows = $state.raw<Row[] | null>(null);
   let error = $state("");
   let expanded = $state<Record<string, boolean>>({});
-  // Read lists, by folder + jurisdiction + stamp, so a download reads only what changed.
-  const cache = new Map<string, Row[]>();
+  // States that could not be read (the others are still listed).
+  let skipped = $state("");
   let call = 0;
 
   $effect(() => {
@@ -38,14 +40,12 @@
   async function load(list: Place[], dir: string) {
     const mine = ++call;
     error = "";
+    skipped = "";
     try {
-      const key = (p: Place) => `${dir}|${p.code}|${p.stamp}`;
-      const missing = list.filter((p) => !cache.has(key(p)));
-      if (missing.length) {
-        const all = JSON.parse(await invoke<string>("explorer_catalog", { codes: missing.map((p) => p.code) })) as Catalog;
-        for (const p of missing) cache.set(key(p), all.bills.filter((r) => r.state === p.code));
-      }
-      if (mine === call) rows = list.flatMap((p) => cache.get(key(p)) ?? []);
+      const got = await loadRows(dir, list);
+      if (mine !== call) return;
+      rows = got.rows;
+      skipped = got.failed.length ? `Could not read ${got.failed.map((f) => f.name).join(", ")}: ${got.failed[0].message}` : "";
     } catch (e) {
       if (mine === call) error = String(e);
     }
@@ -56,10 +56,18 @@
     localStorage.setItem(HIDE_KEY, hidden ? "1" : "0");
   }
 
-  // UTC, like the dates in the data.
-  const today = new Date().toISOString().slice(0, 10);
+  // The user's day, as in the table and the bill panel.
+  const today = localToday();
+  $effect(() => localStorage.setItem(DAYS_KEY, String(days)));
   const result = $derived<Recent | null>(rows ? recent(rows, today, days, MORE) : null);
   const names = $derived(new Map(places.map((p) => [p.code, p.name])));
+  // One line that stays in the page, so a change of window or data is announced.
+  const status = $derived.by(() => {
+    if (error) return "";
+    if (!result) return "Reading recent activity…";
+    const n = (k: string) => thousands(result.groups.find((g) => g.kind === k)?.total ?? 0);
+    return `Last ${days} days: ${n("law")} became law, ${n("passed")} passed a chamber, ${n("new")} new bills.`;
+  });
   const open = (r: Row, from: HTMLElement) => {
     const { state, session, bill, id, latest_action, latest_action_desc } = r;
     onopen({ state, session, bill, id, latest_action, latest_action_desc }, from);
@@ -68,7 +76,11 @@
 
 <section class="recent" aria-labelledby="recent-h">
   <div class="head">
-    <h2 id="recent-h">Recent</h2>
+    <h2 id="recent-h">
+      <button class="toggle" onclick={toggle} aria-expanded={!hidden}>
+        <span class="chev" aria-hidden="true">{hidden ? "▸" : "▾"}</span> Recent
+      </button>
+    </h2>
     {#if !hidden}
       <label class="range">
         <span class="sr">Time window</span>
@@ -77,49 +89,58 @@
         </select>
       </label>
     {/if}
-    <button class="ghost sm" onclick={toggle} aria-expanded={!hidden}>{hidden ? "Show" : "Hide"}</button>
   </div>
 
   {#if !hidden}
+    <p class="sr" role="status">{status}</p>
     {#if error}
       <p class="note error" role="alert">{error}</p>
-    {:else if !result}
-      <p class="note" role="status">Reading recent activity…</p>
-    {:else if result.total === 0}
-      <p class="note" role="status">Nothing moved in the last {days} days in the states you downloaded. Try a longer time, or update your data.</p>
     {:else}
-      <div class="cols">
-        {#each result.groups as g (g.kind)}
-          {@const meta = KINDS.find((k) => k.kind === g.kind)!}
-          {@const open_ = expanded[g.kind]}
-          <section class="col" aria-labelledby={`recent-${g.kind}`}>
-            <h3 id={`recent-${g.kind}`}>{meta.title} <span class="n">{thousands(g.total)}</span></h3>
-            {#if g.total === 0}
-              <p class="muted small">{meta.empty}</p>
-            {:else}
-              <ul>
-                {#each g.rows.slice(0, open_ ? MORE : SHOWN) as r (`${r.state}/${r.session}/${r.bill}`)}
-                  <li>
-                    <button
-                      class="bill-id"
-                      aria-label={`Open ${r.id}, ${names.get(r.state) ?? r.state}, ${r.session}`}
-                      onclick={(e) => open(r, e.currentTarget)}>{r.id}</button
-                    >
-                    <span class="what">
-                      <span class="title">{r.title}</span>
-                      <span class="sub">{r.state.toUpperCase()} · {formatDay(g.kind === "new" ? r.introduced : r.latest_action)}</span>
-                    </span>
-                  </li>
-                {/each}
-              </ul>
-              {#if g.total > SHOWN}
-                <button class="link more" onclick={() => (expanded[g.kind] = !open_)} aria-expanded={!!open_}>
-                  {open_ ? "Show fewer" : `Show ${Math.min(g.total, MORE) - SHOWN} more`}
-                </button>
-              {/if}
-            {/if}
-          </section>
-        {/each}
+      {#if skipped}<p class="note error" role="alert">{skipped}</p>{/if}
+      <!-- The height is held while reading, so the controls below don't jump when it arrives. -->
+      <div class="body" class:hold={!result || result.total > 0}>
+        {#if !result}
+          <p class="note" aria-hidden="true">Reading recent activity…</p>
+        {:else if result.total === 0}
+          <p class="note">Nothing moved in the last {days} days in the states you downloaded. Try a longer time, or update your data.</p>
+        {:else}
+          <div class="cols">
+            {#each result.groups as g (g.kind)}
+              {@const meta = KINDS.find((k) => k.kind === g.kind)!}
+              {@const isOpen = expanded[g.kind]}
+              <section class="col" aria-labelledby={`recent-${g.kind}`}>
+                <h3 id={`recent-${g.kind}`}>{meta.title} <span class="n">({thousands(g.total)})</span></h3>
+                {#if g.total === 0}
+                  <p class="muted small">{meta.empty}</p>
+                {:else}
+                  <ul>
+                    {#each g.rows.slice(0, isOpen ? MORE : SHOWN) as r (`${r.state}/${r.session}/${r.bill}`)}
+                      <li>
+                        <button
+                          class="bill-id"
+                          aria-label={`Open ${r.id}, ${names.get(r.state) ?? r.state}, ${r.session}`}
+                          onclick={(e) => open(r, e.currentTarget)}>{r.id}</button
+                        >
+                        <span class="what">
+                          <span class="title">{r.title}</span>
+                          <span class="sub">{r.state.toUpperCase()} · {formatDay(g.kind === "new" ? r.introduced : r.latest_action)}</span>
+                        </span>
+                      </li>
+                    {/each}
+                  </ul>
+                  {#if g.total > SHOWN}
+                    <button class="link more" onclick={() => (expanded[g.kind] = !isOpen)} aria-expanded={!!isOpen}>
+                      {isOpen ? `Show fewer ${meta.title.toLowerCase()}` : `Show ${Math.min(g.total, MORE) - SHOWN} more ${meta.title.toLowerCase()}`}
+                    </button>
+                  {/if}
+                  {#if isOpen && g.total > MORE}
+                    <p class="muted small">The newest {MORE} of {thousands(g.total)}. Search for the rest.</p>
+                  {/if}
+                {/if}
+              </section>
+            {/each}
+          </div>
+        {/if}
       </div>
     {/if}
   {/if}
@@ -143,6 +164,18 @@
     font-size: 16px;
     margin-right: auto;
   }
+  .toggle {
+    font: inherit;
+    font-weight: 600;
+    background: none;
+    border: 0;
+    padding: 2px 4px;
+    color: inherit;
+    cursor: pointer;
+  }
+  .hold {
+    min-height: 235px;
+  }
   h3 {
     margin: 0 0 6px;
     font-size: 13px;
@@ -158,7 +191,7 @@
     padding: 4px 10px;
     border-radius: var(--gb-radius-pill);
     border: 1px solid var(--gb-border-strong);
-    background: var(--app-inset);
+    background-color: var(--app-inset);
     color: var(--gb-text);
   }
   .cols {

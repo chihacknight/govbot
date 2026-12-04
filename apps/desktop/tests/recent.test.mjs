@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { passedChamber, kindOf, recent } from "../src/explorer/recent.ts";
+import { becameLaw, passedChamber } from "../src/explorer/billPanel.ts";
+import { kindOf, recent } from "../src/explorer/recent.ts";
 
 const row = (state, id, extra = {}) => ({ state, session: "2025", id, bill: id.replace(/\s/g, ""), title: `${id} title`, sponsors: [], path: "p", ...extra });
 const TODAY = "2026-12-04";
@@ -8,7 +9,8 @@ const TODAY = "2026-12-04";
 test("passage by a whole chamber, not by a committee or a failed vote", () => {
   for (const yes of ["Third Reading - Short Debate - Passed", "Passed Both Houses", "Senate concurred", "Resolution adopted"])
     assert.equal(passedChamber(yes), true, yes);
-  for (const no of ["Committee do pass", "Passed committee", "Motion to pass failed", "Not passed", "Postponed", "Referred to Rules", undefined])
+  assert.equal(passedChamber("Motion to concur passed"), true);
+  for (const no of ["S COW:Passed", "S 2nd Reading:Passed", "Passed to third reading", "House Floor Amendment No. 1 Adopted", "Senate non-concurred", "Committee do pass", "Passed committee", "Motion to pass failed", "Not passed", "Postponed", "Referred to Rules", undefined])
     assert.equal(passedChamber(no), false, String(no));
 });
 
@@ -39,4 +41,19 @@ test("newest first within each kind, counts cover everything, the list is cut", 
   assert.deepEqual(g.new.rows.map((x) => x.id), ["HB 9"]);
   assert.equal(r.total, 5);
   assert.equal(recent(rows, TODAY, 0).total, 1, "today only: HB 9");
+});
+
+test("Wyoming laws count as law, by wording or by classification", () => {
+  for (const d of ["Assigned Chapter Number 41", "Became Law without Signature", "Governor Signed SEA No. 0024", "Signed by the Governor", "Approved by Governor 3/4"])
+    assert.equal(becameLaw(d), true, d);
+  assert.equal(becameLaw("Whatever the state wrote", ["became-law"]), true);
+  assert.equal(becameLaw("Referred to Rules", ["referral-committee"]), false);
+});
+
+test("classifications decide passage when the row has them", () => {
+  assert.equal(passedChamber("Do something odd", ["passage"]), true);
+  assert.equal(passedChamber("Passed", ["committee-passage"]), false);
+  assert.equal(passedChamber("S 2nd Reading:Passed", ["reading-2"]), false);
+  const r = row("wy", "SF 1", { introduced: "2026-01-01", latest_action: "2026-12-01", latest_action_desc: "Assigned Chapter Number 41", latest_action_class: ["became-law"] });
+  assert.equal(kindOf(r, "2026-11-27", TODAY), "law", "enacted bill introduced before the window");
 });

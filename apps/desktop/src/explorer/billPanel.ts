@@ -86,9 +86,30 @@ export function stageIndex(actions: Action[] | undefined, today?: string, origin
   return i;
 }
 
-/** The site's "Became law" chip: the latest action says so (Congress: "Became Public Law No: ..."). */
-export function becameLaw(latestAction: string | undefined): boolean {
-  return /public act|governor approved|chaptered|signed into law|became public law/i.test(latestAction ?? "");
+const hasClass = (classes: string[] | undefined, ...cs: string[]) => (classes ?? []).some((c) => cs.some((k) => c === k || c.startsWith(`${k}-`)));
+
+/** The site's "Became law" chip: the latest action says so. Open States' classification of
+ *  that action (`became-law`, `executive-signature`) decides when it has one; otherwise its
+ *  wording (IL "Public Act", Congress "Became Public Law No: ...", WY "Assigned Chapter Number", "Governor Signed"). */
+export function becameLaw(latestAction: string | undefined, classes?: string[]): boolean {
+  if (hasClass(classes, "became-law", "executive-signature")) return true;
+  return /public act|governor approved|chaptered|signed into law|became public law|assigned chapter|became law|governor signed|signed by (the )?governor|approved by (the )?governor/i.test(
+    latestAction ?? "",
+  );
+}
+
+/** Passage by a whole chamber. A `passage` classification says so (committee passage and
+ *  readings have their own); without classifications the wording decides ("Third Reading -
+ *  Short Debate - Passed", "Passed both houses", "Motion to concur passed"), leaving out
+ *  committee votes, failures, and steps on the way ("COW:Passed", "2nd Reading:Passed",
+ *  "Passed to third reading", amendments, "non-concurred"). */
+export function passedChamber(desc: string | undefined, classes?: string[]): boolean {
+  if (classes && classes.length) return hasClass(classes, "passage") && !hasClass(classes, "committee-passage");
+  const d = desc ?? "";
+  return (
+    /\b(passed|concurred|adopted)\b/i.test(d) &&
+    !/committee|\bnot\b|\bfail|\bpostpone|\bcow\b|2nd reading|second reading|to (3rd|third) reading|amendment|non-?concur/i.test(d)
+  );
 }
 
 /** Newest action: the latest date, and among equal dates the one listed last. */
