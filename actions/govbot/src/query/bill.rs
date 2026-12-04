@@ -24,7 +24,15 @@ pub fn run(
     identifier: &str,
 ) -> Result<Value> {
     let folder: String = identifier.chars().filter(|c| !c.is_whitespace()).collect();
-    let mut found = scan::find_bill_folder(repos_dir, jurisdiction, session, &folder);
+    // Only a plain name is joined onto a path: `../x` or `a/b` would leave the bills folder.
+    // Anything else goes straight to comparing identifiers, which never builds a path.
+    let plain =
+        !folder.is_empty() && folder != "." && folder != ".." && !folder.contains(['/', '\\']);
+    let mut found = if plain {
+        scan::find_bill_folder(repos_dir, jurisdiction, session, &folder)
+    } else {
+        Vec::new()
+    };
     if found.is_empty() {
         found = scan_for_identifier(repos_dir, jurisdiction, session, &folder)?;
     }
