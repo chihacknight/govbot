@@ -361,3 +361,10 @@ test("the same release is never flagged, whatever its pre-release stamp", () => 
   assert.equal(same("0.2.5", "govbot 0.2.4").length, 1, "an older patch is out of step");
   assert.equal(same("0.2.5-nightly.202612051200.abc1234", "govbot 0.2.4").length, 1);
 });
+
+test("when both the server's number and cli_min trip, the notice names the higher", () => {
+  const needed = (cliMin: string) =>
+    updateNotices({ bundle: "0.4.0", cli: "govbot 0.1.0", state: checked("0.4.0", cliMin) })[0]!;
+  assert.match(needed("0.3.0"), /0\.4\.0 or newer/);
+  assert.match(needed("0.5.0"), /0\.5\.0 or newer/);
+});

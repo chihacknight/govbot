@@ -190,7 +190,9 @@ export function updateNotices(input: NoticeInput): string[] {
     const behindServer = coreOlder(input.cli, input.bundle);
     const behindFloor = remote?.cli_min && isOlder(input.cli, remote.cli_min);
     if (behindServer || behindFloor) {
-      const needed = behindFloor ? remote!.cli_min! : parseVersion(input.bundle)!.core.join(".");
+      // Name the higher of the two numbers that tripped, so updating to it clears both.
+      const server = parseVersion(input.bundle)!.core.join(".");
+      const needed = behindFloor && behindServer ? (isOlder(server, remote!.cli_min!) ? remote!.cli_min! : server) : behindFloor ? remote!.cli_min! : server;
       notices.push(
         `Update needed: the govbot command-line tool on this computer is ${current}, but ` +
           `${needed} or newer is needed (it is released together with this extension). ` +
