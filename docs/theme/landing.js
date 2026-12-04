@@ -1065,7 +1065,7 @@
     var dlT = document.getElementById("cl-dl-t");
     var dlS = document.getElementById("cl-dl-s");
     var tip = document.getElementById("cl-tip");
-    if (dl && dlT && dlS && tip) {
+    if (dl && dlT && dlS) { // the tip line is on Download only, not the home hero
       try {
         var base = "https://github.com/chihacknight/govbot/releases/latest/download/";
         var p = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "") + " " + (navigator.userAgent || "");
@@ -1079,7 +1079,7 @@
         dl.href = base + d.f;
         dlT.firstChild.nodeValue = d.t;
         dlS.textContent = d.s;
-        tip.textContent = d.tip + (os === "win" ? "" : " More under Help.");
+        if (tip) tip.textContent = d.tip + (os === "win" ? "" : " More under Help.");
       } catch (e) { /* keep the Mac default */ }
     }
     root.querySelectorAll(".cl-chip").forEach(function (chip) {

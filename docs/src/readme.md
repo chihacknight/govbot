@@ -4,11 +4,9 @@
 <div class="gl-wrap">
 <div class="cl-hero">
 <div>
-<div class="cl-app"><div><h1 class="cl-app-name">Audit Your Government</h1><div class="cl-app-by">For Macs with Apple Silicon (M1 or newer) and Linux · by Chi Hack Night</div></div></div>
+<div class="cl-app"><div><h1 class="cl-app-name">Audit Your Government</h1><div class="cl-app-by">By volunteers at Chi Hack Night</div></div></div>
 <p class="cl-tag">Download legislation to your computer, then ask Claude about bills, votes and legislators. Answers come from your own data and cite the official record.</p>
 <a class="cl-dl" id="cl-dl" href="https://github.com/chihacknight/govbot/releases/latest/download/Govbot-mac-arm64.dmg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span id="cl-dl-t">Download for Mac<small id="cl-dl-s">Apple Silicon · .dmg</small></span></a>
-<div class="cl-meta">Other downloads: <a href="https://github.com/chihacknight/govbot/releases/latest/download/Govbot-mac-arm64.dmg">Mac (Apple Silicon)</a> · <a href="https://github.com/chihacknight/govbot/releases/latest/download/Govbot-linux-x64.AppImage">Linux (.AppImage)</a> · <a href="https://github.com/chihacknight/govbot/releases/latest/download/Govbot-linux-x64.deb">Linux (.deb)</a><br>Free and open source · <a href="https://github.com/chihacknight/govbot/releases?q=desktop" target="_blank" rel="noopener">All releases ↗</a> · <a href="https://github.com/chihacknight/govbot/tree/main/apps/desktop" target="_blank" rel="noopener">Source ↗</a></div>
-<p class="cl-open"><b>Opening it the first time.</b> Early builds may be unsigned. <span id="cl-tip"></span></p>
 </div>
 <figure class="cl-mac">
 <img class="cl-mac-light" src="dashboard/assets/desktop/app-mac-light.webp" width="1488" height="1152" decoding="async" alt="Govbot Desktop on a Mac: the Data section with Illinois and Wyoming downloaded and Download buttons for California and D.C.">

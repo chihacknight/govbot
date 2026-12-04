@@ -83,6 +83,7 @@ html { scroll-padding-top: calc(var(--gb-header-h) + var(--menu-bar-height, 50px
 /* ---------- homepage: full-bleed, no mdbook chrome (:has the landing) ---------- */
 body:has(.gb-landing) #sidebar,
 body:has(.gb-landing) #menu-bar,
+body:has(.gb-landing) #menu-bar-hover-placeholder,
 body:has(.gb-landing) #sidebar-resize-handle { display: none !important; }
 body:has(.gb-landing) #page-wrapper { margin-left: 0 !important; left: 0 !important; transform: none !important; }
 body:has(.gb-landing) .gb-footer { padding-left: 0 !important; }
@@ -605,7 +606,8 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 
 /* ---- site pages below the root (download/, made-with/, about/) and the home teasers ---- */
 /* Home opens with the Govbot Desktop download block, titled "Audit Your Government". */
-.gl-home-hero { padding-top: 48px; }
+.gl-home-hero { padding-top: 40px; }
+@media (max-width: 760px) { .gl-home-hero { padding-top: 28px; } }
 .gl-pagehead { padding-top: 56px; padding-bottom: 8px; }
 .gl-pagehead .gl-wrap { display: flex; flex-direction: column; gap: 18px; }
 .gl-narrow { max-width: 880px; }
