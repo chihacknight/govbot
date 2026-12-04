@@ -47,7 +47,7 @@ TOML_VERSION = re.compile(r'(?m)^(version\s*=\s*")([^"]*)(")')
 
 
 def read_major_minor(root: Path) -> str:
-    text = (root / "VERSION").read_text().strip()
+    text = (root / "VERSION").read_text(encoding="utf-8").strip()
     if not MAJOR_MINOR.match(text):
         raise SystemExit(f"VERSION must be MAJOR.MINOR (like 0.2), found {text!r}")
     return text
@@ -67,7 +67,7 @@ def _toml_span(text: str):
 
 
 def get_manifest(root: Path, path: str, kind: str) -> str:
-    text = (root / path).read_text()
+    text = (root / path).read_text(encoding="utf-8")
     if kind == "toml":
         a, b = _toml_span(text)
         return text[a:b]
@@ -89,18 +89,18 @@ def _put_json(text: str, old: str, new: str, count: int) -> str:
 
 def set_manifest(root: Path, path: str, kind: str, new: str) -> None:
     file = root / path
-    text = file.read_text()
+    text = file.read_text(encoding="utf-8")
     old = get_manifest(root, path, kind)
     if kind == "toml":
         a, b = _toml_span(text)
         text = text[:a] + new + text[b:]
     else:
         text = _put_json(text, old, new, 1)
-    file.write_text(text)
+    file.write_text(text, encoding="utf-8", newline="")
 
 
 def get_lock(root: Path, path: str, kind: str, name) -> str:
-    text = (root / path).read_text()
+    text = (root / path).read_text(encoding="utf-8")
     if kind == "cargo":
         m = re.search(r'(?m)^name = "%s"\nversion = "([^"]*)"' % re.escape(name), text)
         if not m:
@@ -116,13 +116,13 @@ def get_lock(root: Path, path: str, kind: str, name) -> str:
 def set_lock(root: Path, path: str, kind: str, name, new: str) -> None:
     file = root / path
     old = get_lock(root, path, kind, name)
-    text = file.read_text()
+    text = file.read_text(encoding="utf-8")
     if kind == "cargo":
         pattern = re.compile(r'(?m)^(name = "%s"\nversion = ")([^"]*)(")' % re.escape(name))
         text = pattern.sub(lambda m: m.group(1) + new + m.group(3), text, count=1)
     else:
         text = _put_json(text, old, new, 2)  # the file's own, then packages[""]
-    file.write_text(text)
+    file.write_text(text, encoding="utf-8", newline="")
 
 
 def set_version(root: Path, version: str) -> None:
@@ -183,9 +183,12 @@ def check(root: Path, exact=None, cli=None, mcpb=None) -> list:
                 out = subprocess.run([cli, "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
             except (OSError, subprocess.SubprocessError) as error:
                 out = f"(could not run: {error})"
-            if not out.startswith(f"govbot {exact}"):
-                problems.append(f"{cli} --version says {out!r}, expected it to start with 'govbot {exact}'")
-    if mcpb:
+            words = out.split()
+            if len(words) < 2 or words[0] != "govbot" or words[1] != exact:
+                problems.append(f"{cli} --version says {out!r}, expected 'govbot {exact}' (then optionally the commit)")
+    if mcpb and not exact:
+        problems.append("--mcpb needs --exact")
+    elif mcpb:
         try:
             with zipfile.ZipFile(mcpb) as z:
                 got = json.loads(z.read("manifest.json")).get("version")

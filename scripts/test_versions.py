@@ -91,3 +91,14 @@ def test_cli_and_mcpb_are_compared_with_the_release_version(repo, tmp_path):
         z.writestr("manifest.json", json.dumps({"version": "0.0.1"}))
     problems = versions.check(repo, exact=target, cli=str(fake), mcpb=str(bundle))
     assert len(problems) == 2, problems
+
+
+def test_the_cli_version_must_equal_the_release_not_just_start_with_it(repo, tmp_path):
+    target = f"{versions.read_major_minor(repo)}.1"
+    versions.set_version(repo, target)
+    fake = tmp_path / "govbot"
+    fake.chmod(0o755) if fake.exists() else None
+    for said in (f"{target}9 (abc1234, 2026-12-05)", f"{target}+dev"):
+        fake.write_text(f"#!/bin/sh\necho 'govbot {said}'\n")
+        fake.chmod(0o755)
+        assert len(versions.check(repo, exact=target, cli=str(fake))) == 1, said
