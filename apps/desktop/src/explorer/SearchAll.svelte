@@ -7,6 +7,7 @@
   import { chamberLabel, formatDay, thousands } from "./explorer.ts";
   import type { BillRef, Place, Row } from "./explorer.ts";
   import ExportButton from "./ExportButton.svelte";
+  import { flagFor } from "./flags.ts";
   import { indexAll, searchAll, type Found, type Searchable } from "./search.ts";
 
   // `from` is the button that was used, so Esc in the bill panel can put focus back on it.
@@ -110,7 +111,8 @@
     {/if}
     {#each groups as g (g.code)}
       <section aria-labelledby={`sa-${g.code}`}>
-        <h2 id={`sa-${g.code}`}>{names.get(g.code) ?? g.code.toUpperCase()} <span class="n">{thousands(found.byState[g.code] ?? 0)}</span></h2>
+        <h2 id={`sa-${g.code}`}>
+          {#if flagFor(g.code)}<img class="flag" src={flagFor(g.code)} alt="" />{/if}{names.get(g.code) ?? g.code.toUpperCase()} <span class="n">{thousands(found.byState[g.code] ?? 0)}</span></h2>
         <ul>
           {#each g.rows as r (`${r.session}/${r.bill}`)}
             <li>
@@ -155,6 +157,18 @@
   h2 {
     margin: 0 0 6px;
     font-size: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  /* The site's search results show the same flag (search.html .sc-flag). */
+  .flag {
+    width: 24px;
+    height: 16px;
+    object-fit: cover;
+    border-radius: 2px;
+    border: 1px solid var(--gb-border);
+    flex: none;
   }
   .n {
     font-size: 12px;

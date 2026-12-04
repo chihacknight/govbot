@@ -10,6 +10,7 @@
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
   import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
+  import { flagFor } from "../explorer/flags.ts";
 
   // Prompts to paste into Claude once it's connected. "Start here" and "Audit my
   // politicians" are two names for one experience: Claude asks where you live and what
@@ -73,15 +74,6 @@
     updated: number | null;
   };
   type Jurisdiction = { code: string; name: string; kind: string; parts: Part[] };
-
-  // One flag per jurisdiction, from the site's own flags (federal uses us.png).
-  const flags = import.meta.glob("../../../../docs/src/dashboard/flags/*.png", {
-    eager: true,
-    query: "?url",
-    import: "default",
-  }) as Record<string, string>;
-  const flagFor = (code: string) =>
-    flags[`../../../../docs/src/dashboard/flags/${code === "usa" ? "us" : code}.png`];
 
   let status = $state<Status | null>(null);
   let setupError = $state("");

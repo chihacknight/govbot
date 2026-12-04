@@ -265,3 +265,11 @@ export type BillRef = {
 export function localToday(now = new Date()): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
+
+/** The site's flag file for a jurisdiction (`docs/src/dashboard/flags/`): Congress uses the
+ *  US flag, DC's is an SVG, everything else is `<code>.png`. Whether the file exists is up
+ *  to the caller (flags.ts). */
+export function flagFile(code: string): string {
+  const c = code === "usa" ? "us" : code;
+  return c === "dc" ? "dc.svg" : `${c}.png`;
+}

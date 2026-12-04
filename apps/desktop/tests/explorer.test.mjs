@@ -2,6 +2,7 @@
 // Node 22.18+ runs the .ts module directly (type stripping), so no test framework is needed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import {
   index,
   filter,
@@ -16,6 +17,7 @@ import {
   chamberLabel,
   NO_FILTERS,
   DEFAULT_SORT,
+  flagFile,
 } from "../src/explorer/explorer.ts";
 
 const row = (over) => ({ state: "il", session: "104th", bill: "", sponsors: [], path: "", title: "", ...over });
@@ -132,4 +134,16 @@ test("formatting and links", () => {
   assert.equal(isWebUrl("https://ilga.gov/x"), true);
   assert.equal(isWebUrl("javascript:alert(1)"), false);
   assert.equal(isWebUrl(undefined), false);
+});
+
+test("flags: Congress uses the US flag, DC's is an SVG, and every state on the map has one", () => {
+  assert.equal(flagFile("usa"), "us.png");
+  assert.equal(flagFile("dc"), "dc.svg");
+  assert.equal(flagFile("il"), "il.png");
+  const dir = new URL("../../../docs/src/dashboard/flags/", import.meta.url);
+  const states = "ak al ar az ca co ct dc de fl ga hi ia id il in ks ky la ma md me mi mn mo ms mt nc nd ne nh nj nm nv ny oh ok or pa ri sc sd tn tx ut va vt wa wi wv wy".split(" ");
+  assert.equal(states.length, 51);
+  for (const code of [...states, "usa", "pr", "gu", "vi", "mp"]) {
+    assert.ok(existsSync(new URL(flagFile(code), dir)), code);
+  }
 });
