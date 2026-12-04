@@ -63,6 +63,10 @@ and a finished download offers one too.
   the first read of a big state takes a few seconds, later ones well under a second); the
   panel from `govbot query bill`. Filtering, search and sort run in the window
   (`src/explorer/explorer.ts`).
+- With two or more downloaded, the picker's **All downloaded** searches every state at once
+  (`src/explorer/search.ts`: same rules, results grouped by state, newest first, capped with
+  a per-state minimum so a small state isn't crowded out). **Export CSV** saves the rows
+  you're looking at (`csv_export.rs`, through the native save dialog).
 - `npm test` runs the Explorer's logic tests (`tests/*.test.mjs`, Node 22.18+, no framework).
 
 ## Connect states
