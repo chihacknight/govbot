@@ -178,7 +178,7 @@ def _readme(data, total):
         "  manifest.json             every file with its rows and size, for scripts\n"
         "  ../data.json              every bill as JSON; ../bills/<code>.json one jurisdiction as JSON\n"
         "  Full per-bill records (all actions, votes, versions): the govbot-data and govbot-history\n"
-        "  git repos on GitHub, or `govbot clone all` (see " + SITE + "about.html).\n\n"
+        "  git repos on GitHub, or `govbot clone all` (see " + SITE + "download/#cli).\n\n"
         "Columns\n-------\n" + cols + "\n\n"
         "Note: in the CSV files a cell that starts with = + - or @ has a ' added in front so a\n"
         "spreadsheet shows it as text instead of running it as a formula. The JSON files are unchanged.\n"

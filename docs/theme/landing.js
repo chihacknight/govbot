@@ -16,7 +16,9 @@
     while (hl.firstChild) hl.parentNode.insertBefore(hl.firstChild, hl);
     hl.parentNode.removeChild(hl);
   }
-  var BASE = "dashboard/";
+  // Pages one folder below the site root (download/, made-with/, about/) set data-up="../" on .gb-landing.
+  var UP = root.getAttribute("data-up") || "";
+  var BASE = UP + "dashboard/";
   var HEARINGS = "https://govbot-public-hearings.vercel.app/";  // Govbot Public Hearings, its own site
   var MS_DAY = 86400000;
   var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -259,7 +261,7 @@
     if (el) fillCountdown(el, ymd);
   }
   root.querySelectorAll("[data-countdown]").forEach(function (el) { fillCountdown(el, el.getAttribute("data-countdown")); });
-  getJSON("elections.json").then(function (e) {
+  if (document.getElementById("election-date")) getJSON("elections.json").then(function (e) {
     var today = new Date().toISOString().slice(0, 10);
     var byDate = {};
     ((e && e.races) || []).forEach(function (r) {
@@ -407,7 +409,7 @@
     var BOTS_DATA = "https://frankies2727.github.io/CHN-SocialMedia-Govbot-Main/data.json";
     var BSKY_API = "https://public.api.bsky.app/xrpc/app.bsky.feed.";
     var PER_PLATFORM = 5;                       // 4 platforms × 5 = the newest 20 posts
-    var AVATAR = "dashboard/assets/govbot-mark.webp";
+    var AVATAR = UP + "dashboard/assets/govbot-mark.webp";
     // Topic key → [display name, dot colour]; names match the slide's "Topics tracked" chips.
     var TOPICS = {
       ai_data_centers: ["AI, Data Centers & Crypto", "#818CF8"], criminal_justice: ["Criminal Justice", "#94A3B8"],
@@ -750,7 +752,7 @@
       c.who = i;
       c.el.style.setProperty("--cc", p[1]);
       c.el.style.color = p[1];
-      c.label.innerHTML = '<img src="dashboard/assets/contributors/' + p[0] + '.png" alt="" width="18" height="18"><b>@' + p[0] + "</b>";
+      c.label.innerHTML = '<img src="' + UP + 'dashboard/assets/contributors/' + p[0] + '.png" alt="" width="18" height="18"><b>@' + p[0] + "</b>";
     }
     function build() {
       layer.innerHTML = "";
@@ -845,7 +847,7 @@
           t.el = document.createElement("div");
           t.el.className = "gl-crew-note";
           t.el.style.left = (c.x + 12) + "px"; t.el.style.top = (c.y + 46) + "px";   // under the cursor's name tag
-          t.el.innerHTML = '<span></span><small>— @' + PEOPLE[c.who][0] + "</small>";
+          t.el.innerHTML = '<span></span><small>@' + PEOPLE[c.who][0] + "</small>";
           fx.appendChild(t.el);
           requestAnimationFrame(function () { t.el.classList.add("is-on"); });
         }
@@ -1036,97 +1038,6 @@
     });
   })();
 
-  // ---- Liberty embers: little green sparks rising off the torch and drifting up
-  // past the crown, flickering like embers off a fireplace. Positions are in the
-  // statue image's own pixels (520×1000) so they track it at every size.
-  (function () {
-    var cv = root.querySelector(".gl-embers");
-    var img = root.querySelector(".gl-art-img");
-    if (!cv || !img || !cv.getContext) return;
-    var ctx = cv.getContext("2d");
-    var IW = 520, IH = 1000, N = 46;
-    var W = 0, H = 0, ox = 0, oy = 0, sc = 1, embers = [], raf = 0, last = 0;
-    function rnd(a, b) { return a + Math.random() * (b - a); }
-    function layout() {
-      var dpr = Math.min(window.devicePixelRatio || 1, 2);
-      var cr = cv.getBoundingClientRect(), ir = img.getBoundingClientRect();
-      W = cr.width; H = cr.height;
-      cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      sc = ir.height / IH; ox = ir.left - cr.left; oy = ir.top - cr.top;
-    }
-    // ~35% leap off the torch flame; the rest rise out of the field beside the crown.
-    function spawn(e, warm) {
-      var torch = Math.random() < 0.35;
-      e.x = torch ? rnd(122, 165) : rnd(190, 405);
-      e.y = torch ? rnd(40, 80) : rnd(150, 400);
-      e.vy = -rnd(16, 38);                     // image px / s, upward
-      e.vx = torch ? rnd(4, 16) : rnd(-4, 8);  // a light draught to the right
-      e.size = rnd(2.5, 7.5);
-      e.life = rnd(2.8, 6);
-      e.age = warm ? rnd(0, e.life) : 0;
-      e.ph = rnd(0, 6.28); e.fq = rnd(5, 13); e.sw = rnd(0.6, 1.8);
-      e.hi = Math.random() < 0.3;
-      return e;
-    }
-    function step(dt) {
-      for (var i = 0; i < embers.length; i++) {
-        var e = embers[i];
-        e.age += dt;
-        if (e.age >= e.life) { spawn(e, false); continue; }
-        e.x += (e.vx + Math.sin(e.age * e.sw * 2 + e.ph) * 9) * dt;
-        e.y += e.vy * dt;
-      }
-    }
-    function draw(t) {
-      ctx.clearRect(0, 0, W, H);
-      ctx.globalCompositeOperation = "lighter";
-      for (var i = 0; i < embers.length; i++) {
-        var e = embers[i], k = e.age / e.life;
-        var fade = Math.min(1, k / 0.15) * Math.min(1, (1 - k) / 0.4);
-        var flick = 0.6 + 0.4 * Math.sin(t * e.fq + e.ph);
-        var a = fade * flick;
-        if (a <= 0.01) continue;
-        var s = e.size * sc * (1 - k * 0.45), x = ox + e.x * sc, y = oy + e.y * sc;
-        ctx.fillStyle = "rgba(108,196,238," + (a * 0.22).toFixed(3) + ")";   // soft glow
-        ctx.fillRect(x - s * 1.4, y - s * 1.4, s * 2.8, s * 2.8);
-        ctx.fillStyle = e.hi ? "rgba(220,240,252," + a.toFixed(3) + ")" : "rgba(179,221,242," + (a * 0.9).toFixed(3) + ")";
-        ctx.fillRect(x - s / 2, y - s / 2, s, s);
-      }
-      ctx.globalCompositeOperation = "source-over";
-    }
-    function frame(ts) {
-      var dt = last ? Math.min(0.05, (ts - last) / 1000) : 0.016;
-      last = ts; step(dt); draw(ts / 1000);
-      raf = requestAnimationFrame(frame);
-    }
-    function start() { if (!raf) { last = 0; raf = requestAnimationFrame(frame); } }
-    function stop() { if (raf) cancelAnimationFrame(raf); raf = 0; }
-    function init() {
-      layout();
-      if (!W) return;
-      embers = [];
-      for (var i = 0; i < N; i++) embers.push(spawn({}, true));
-      draw(0);
-      if (reduceMotion) return;                 // a still scatter, like the original art
-      try {
-        new IntersectionObserver(function (es) {
-          if (es[0].isIntersecting && !document.hidden) start(); else stop();
-        }).observe(cv);
-      } catch (e) { start(); }
-      document.addEventListener("visibilitychange", function () {
-        if (document.hidden) stop();
-        else { var r = cv.getBoundingClientRect(); if (r.bottom > 0 && r.top < innerHeight) start(); }
-      });
-    }
-    var rt;
-    window.addEventListener("resize", function () {
-      clearTimeout(rt);
-      rt = setTimeout(function () { layout(); if (reduceMotion) draw(0); }, 150);
-    });
-    if (img.complete) init(); else img.addEventListener("load", init);
-  })();
-
   // ---- Copy buttons (install / clone / AI prompt) ----
   var copyBtns = root.querySelectorAll(".gl-copy");
   for (var b = 0; b < copyBtns.length; b++) {
@@ -1146,6 +1057,152 @@
       }
     });
   }
+
+  // ---- Download page: pick the visitor's Govbot Desktop build, and copy-on-click prompts ----
+  // Default: Mac, Apple Silicon. Fail-soft: any error keeps the default link and copy in the markup.
+  (function () {
+    var dl = document.getElementById("cl-dl");
+    var dlT = document.getElementById("cl-dl-t");
+    var dlS = document.getElementById("cl-dl-s");
+    var tip = document.getElementById("cl-tip");
+    if (dl && dlT && dlS) {
+      try {
+        var base = "https://github.com/chihacknight/govbot/releases/latest/download/";
+        var p = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "") + " " + (navigator.userAgent || "");
+        var os = /win/i.test(p) ? "win" : /android|iphone|ipad/i.test(p) ? "mac" : /linux|x11|cros/i.test(p) ? "linux" : "mac";
+        var d = {
+          mac: { f: "Govbot-mac-arm64.dmg", t: "Download for Mac", s: "Apple Silicon · .dmg", tip: "The first time, macOS may block it: open System Settings → Privacy & Security and click Open Anyway." },
+          // No Windows build yet: Windows visitors keep the Mac button and get told so.
+          win: { f: "Govbot-mac-arm64.dmg", t: "Download for Mac", s: "Apple Silicon · .dmg", tip: "Govbot Desktop is for Mac and Linux for now; Windows is coming." },
+          linux: { f: "Govbot-linux-x64.AppImage", t: "Download for Linux", s: "64-bit · .AppImage", tip: "On Linux, run chmod +x on the AppImage, then run it." }
+        }[os];
+        dl.href = base + d.f;
+        dlT.firstChild.nodeValue = d.t;
+        dlS.textContent = d.s;
+        if (tip) tip.textContent = d.tip;
+      } catch (e) { /* keep the Mac default */ }
+    }
+    root.querySelectorAll(".cl-chip").forEach(function (chip) {
+      var em = chip.querySelector("em");
+      chip.addEventListener("click", function () {
+        if (!(navigator.clipboard && window.isSecureContext)) return;
+        navigator.clipboard.writeText(chip.firstChild.textContent.trim()).then(function () {
+          em.textContent = "Copied"; setTimeout(function () { em.textContent = "Copy"; }, 1800);
+        }, function () {});
+      });
+    });
+  })();
+
+  // ---- Download page: "Download the data" (moved here from Explore Legislation) ----
+  // The files are built at deploy (scripts/build_site_slices.py --downloads-dir): one CSV per
+  // jurisdiction, every bill in one zipped CSV, and manifest.json, which also names each
+  // jurisdiction and gives its rows and size, so the picker needs nothing else. The manifest is
+  // fetched once the section nears the screen. One picked state downloads its pre-built file as
+  // is; several are fetched and joined into one CSV (same columns, so only the first header is
+  // kept). Fail-soft: without the manifest the "All bills" link still works.
+  (function () {
+    var list = document.getElementById("dl-st-list");
+    var sec = document.getElementById("data");
+    if (!list || !sec) return;
+    var base = UP + "dashboard/downloads/";
+    var go = document.getElementById("dl-states-go"), meta = document.getElementById("dl-st-meta");
+    var clear = document.getElementById("dl-st-clear"), filter = document.getElementById("dl-st-filter");
+    var picked = {}, byCode = {}, manifest = null, started = false;
+    function fmt(n) { return Number(n || 0).toLocaleString("en-US"); }
+    function mb(bytes) { var m = bytes / 1e6; return (m < 0.1 ? "<0.1" : m.toFixed(1)) + " MB"; }
+    function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+    function pickedCodes() {
+      return Object.keys(picked).filter(function (c) { return picked[c]; })
+        .sort(function (a, b) { return byCode[a].name.localeCompare(byCode[b].name); });
+    }
+    function sync() {
+      var codes = pickedCodes(), n = codes.length;
+      go.disabled = !n;
+      go.textContent = n > 1 ? "Download " + n + " states (CSV)" : "Download selected (CSV)";
+      clear.hidden = !n;
+      if (!n) { meta.textContent = "Pick one or more states."; return; }
+      var rows = 0, bytes = 0;
+      codes.forEach(function (c) { rows += byCode[c].rows || 0; bytes += byCode[c].bytes || 0; });
+      // Name the picks (they may be scrolled out of the list), up to 3; more reads "N states".
+      var names = codes.map(function (c) { return byCode[c].name; });
+      meta.textContent = (n <= 3 ? names.join(", ") : n + " states") + " · " + fmt(rows) + " bills" + (bytes ? " · " + mb(bytes) : "");
+    }
+    function applyFilter() {
+      var q = (filter.value || "").trim().toLowerCase(), shown = 0;
+      list.querySelectorAll(".gl-data-st").forEach(function (lab) {
+        var hit = !q || lab.getAttribute("data-name").indexOf(q) !== -1 || lab.querySelector("input").value === q;
+        lab.hidden = !hit; if (hit) shown++;
+      });
+      var none = list.querySelector(".gl-data-none");
+      if (none) none.hidden = shown > 0;
+    }
+    function fill(m) {
+      list.textContent = "";
+      var js = (m && m.jurisdictions) || [];
+      if (!js.length) { list.append(el("p", "gl-data-none", "The list of states couldn't load. The all-bills download above still works.")); return; }
+      js.slice().sort(function (a, b) { return (a.name || a.jurisdiction).localeCompare(b.name || b.jurisdiction); })
+        .forEach(function (j) {
+          var c = j.jurisdiction; byCode[c] = { name: j.name || c.toUpperCase(), rows: j.rows, bytes: j.bytes, file: j.file };
+          var lab = el("label", "gl-data-st");
+          lab.setAttribute("data-name", byCode[c].name.toLowerCase());
+          var cb = document.createElement("input"); cb.type = "checkbox"; cb.value = c;
+          var flag = document.createElement("img");
+          flag.src = UP + "dashboard/flags/" + (c === "usa" ? "us" : c) + ".png"; flag.alt = ""; flag.loading = "lazy";
+          flag.onerror = function () { flag.remove(); };
+          lab.append(cb, flag, el("span", "gl-data-st-name", byCode[c].name), el("span", "gl-data-st-n", fmt(j.rows)));
+          list.append(lab);
+        });
+      var none = el("p", "gl-data-none", "No state matches."); none.hidden = true; list.append(none);
+      if (m.all) document.getElementById("dl-all-meta").textContent = "CSV in a zip · " + fmt(m.all.rows) + " bills · " + mb(m.all.bytes);
+      applyFilter(); sync();
+    }
+    function load() {
+      if (started) return; started = true;
+      fetch(base + "manifest.json").then(function (r) { return r.ok ? r.json() : null; })
+        .catch(function () { return null; }).then(function (m) { manifest = m; fill(m); });
+    }
+    function saveFile(name, text) {
+      var url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+      var a = document.createElement("a"); a.href = url; a.download = name;
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    }
+    function download() {
+      var codes = pickedCodes(); if (!codes.length) return;
+      var url = function (c) { return base + (byCode[c].file || "bills-" + encodeURIComponent(c) + ".csv"); };
+      if (codes.length === 1) {   // the pre-built file as is, no copy in memory
+        var a = document.createElement("a"); a.href = url(codes[0]); a.download = "";
+        document.body.append(a); a.click(); a.remove();
+        return;
+      }
+      go.disabled = true; go.textContent = "Preparing…";
+      // text() drops each file's BOM; every file after the first also drops its header line.
+      Promise.all(codes.map(function (c) {
+        return fetch(url(c)).then(function (r) { if (!r.ok) throw new Error(c); return r.text(); });
+      })).then(function (parts) {
+        var body = parts.map(function (t, i) { return i ? t.slice(t.indexOf("\r\n") + 2) : t; }).join("");
+        var tag = codes.length <= 4 ? codes.join("-") : codes.length + "-states";
+        saveFile("govbot-bills-" + tag + "-" + new Date().toISOString().slice(0, 10) + ".csv", "﻿" + body);
+        sync();
+      }, function (e) {
+        sync();
+        meta.textContent = "Couldn't download " + (e && e.message ? e.message.toUpperCase() : "the files") + ". Please try again.";
+      });
+    }
+    list.addEventListener("change", function (e) {
+      var cb = e.target; if (!cb || cb.type !== "checkbox") return;
+      picked[cb.value] = cb.checked; sync();
+    });
+    filter.addEventListener("input", applyFilter);
+    clear.addEventListener("click", function () {
+      picked = {}; list.querySelectorAll("input").forEach(function (cb) { cb.checked = false; }); sync();
+    });
+    go.addEventListener("click", download);
+    if ("IntersectionObserver" in window && location.hash !== "#data") {
+      var io = new IntersectionObserver(function (es) { if (es.some(function (x) { return x.isIntersecting; })) { io.disconnect(); load(); } }, { rootMargin: "400px" });
+      io.observe(sec);
+    } else load();
+  })();
 
   // ---- "From the firehose to the point." canvas animation ----
   (function () {

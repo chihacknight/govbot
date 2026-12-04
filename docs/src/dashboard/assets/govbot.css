@@ -1,8 +1,9 @@
 /* ==========================================================================
    Govbot design system — shared tokens + components
    Dark-mode-first civic identity. Loaded by every dashboard page.
-   Light theme is an override under [data-theme="light"] and, when the user
-   has made no explicit choice, the OS light preference. Legacy token names
+   Light is the default: every page's pre-paint snippet sets data-theme
+   (light unless the visitor picked Dark, or Match system on a dark device).
+   The base tokens below are the dark palette; [data-theme="light"] overrides them. Legacy token names
    (--page, --series-N, …) are aliased to the civic palette so the existing
    chart/table CSS reskins with no per-page color edits.
    ========================================================================== */
@@ -201,16 +202,6 @@ h1, h2, h3 { font-family: var(--gb-font-display); font-weight: 500; letter-spaci
 .gb-nav > a:hover, .gb-nav > a[aria-current="page"], .gb-nav > .gb-nav-item:hover > button
   { text-decoration: underline 2px var(--gb-primary); text-underline-offset: 7px; }
 .gb-header-utils { display: flex; align-items: center; gap: 10px; }
-.gb-search {
-  display: flex; align-items: center; gap: 9px;
-  background: var(--gb-surface-2); border: 1px solid var(--gb-border);
-  border-radius: var(--gb-radius-pill); padding: 8px 14px; width: 244px;
-}
-.gb-search input {
-  font: inherit; font-size: 14px; color: var(--gb-text);
-  background: transparent; border: none; outline: none; width: 100%;
-}
-.gb-search input::placeholder { color: var(--gb-placeholder); }
 /* One clear (×) for every search box, phones included (govbot-shell.js places it); the
    browser's own desktop-only × is hidden so a box never shows two. */
 input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
@@ -235,13 +226,27 @@ input::placeholder, textarea::placeholder { color: var(--gb-placeholder) !import
 }
 .gb-icon-btn:hover { border-color: var(--gb-border-strong); }
 .gb-menu-btn { display: none; }
-/* Narrow desktops: the full header doesn't fit, so the search box collapses to an icon that opens
-   the search page (phones use the drawer, which has its own search box). */
-.gb-search-btn { display: none; }
+/* Theme menu: Light (default) / Dark / Match system, under the header's theme button. */
+.gb-theme { position: relative; display: inline-flex; }
+.gb-theme .gb-icon-btn { color: var(--gb-primary-hi); }
+.gb-theme [data-theme-icon][hidden] { display: none !important; }
+.gb-theme-menu {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 70; min-width: 170px;
+  display: flex; flex-direction: column; padding: 6px;
+  background: var(--gb-elevated); border: 1px solid var(--gb-border); border-radius: 12px; box-shadow: var(--gb-shadow);
+}
+.gb-theme-menu[hidden] { display: none; }
+.gb-theme-menu button {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  font: inherit; font-size: 14px; color: var(--gb-text); background: none; border: 0;
+  border-radius: 8px; padding: 9px 10px; cursor: pointer;
+}
+.gb-theme-menu button::before { content: ""; width: 14px; flex: none; text-align: center; }
+.gb-theme-menu button[aria-checked="true"] { font-weight: 600; }
+.gb-theme-menu button[aria-checked="true"]::before { content: "\2713"; color: var(--gb-primary); }
+.gb-theme-menu button:hover, .gb-theme-menu button:focus-visible { background: var(--gb-hover); outline: none; }
 .gb-nav a, .gb-nav-trigger { white-space: nowrap; }
 @media (min-width: 861px) and (max-width: 1180px) {
-  .gb-header .gb-header-utils .gb-search { display: none; }
-  .gb-search-btn { display: inline-flex; color: var(--gb-text-2); }
   .gb-nav { gap: 20px; }
 }
 .gb-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -253,7 +258,7 @@ input::placeholder, textarea::placeholder { color: var(--gb-placeholder) !import
 /* mobile nav drawer */
 .gb-drawer { display: none; }
 @media (max-width: 860px) {
-  .gb-nav, .gb-search { display: none; }
+  .gb-nav { display: none; }
   .gb-menu-btn { display: inline-flex; }
   .gb-drawer {
     display: block; position: fixed; inset: 66px 0 0 0; z-index: 49;
@@ -277,7 +282,6 @@ input::placeholder, textarea::placeholder { color: var(--gb-placeholder) !import
   .gb-drawer .mega-t { font-size: 16px; font-weight: 600; display: block; }
   .gb-drawer .mega-d { font-size: 13.5px; color: var(--gb-text-2); display: block; margin-top: 1px; }
   .gb-drawer a[aria-current="page"] { text-decoration: underline 2px var(--gb-primary); text-underline-offset: 6px; }
-  .gb-drawer .gb-search { display: flex; width: auto; margin-bottom: 12px; }
 }
 
 /* ============================== TABS ==================================== */
@@ -340,7 +344,7 @@ input::placeholder, textarea::placeholder { color: var(--gb-placeholder) !import
 /* Light mode: the 30%-black mix reads as a heavy grey slab — use the plain surface. */
 :root[data-theme="light"] .gb-footer { background: var(--gb-surface); }
 @media (prefers-color-scheme: light) { :root:not([data-theme]) .gb-footer { background: var(--gb-surface); } }
-.gb-footer .gb-footer-grid { display: grid; grid-template-columns: 1.6fr 1fr 1fr 1fr; gap: 32px; padding: 52px var(--gb-gutter) 20px; max-width: var(--gb-page-max); margin: 0 auto; }
+.gb-footer .gb-footer-grid { display: grid; grid-template-columns: 1.5fr 1fr 1.3fr 1fr 1fr; gap: 32px; padding: 52px var(--gb-gutter) 20px; max-width: var(--gb-page-max); margin: 0 auto; }
 /* Footer copy is full-contrast (not dimmed); section headings carry the brand green. The markup is
    one shared template: docs/theme/footer.html → python3 docs/theme/sync_footer.py. */
 .gb-footer { font-family: var(--gb-font-sans); line-height: 1.5; }

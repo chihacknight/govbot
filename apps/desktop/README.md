@@ -155,7 +155,7 @@ with the old key whose `tauri.conf.json` carries the new public key.
 names, no console windows), but it has never been built or run. Every merge to main that changes the app publishes them as the repo's latest release
 under fixed names (`Govbot-mac-arm64.dmg`,
 `Govbot-linux-x64.AppImage`, `Govbot-linux-x64.deb`), which
-the website's download page (`docs/src/dashboard/desktop.html`) links through
+the website's download page (`docs/src/download/index.md`) links through
 `releases/latest/download/<name>`. Mac builds are signed and notarized when the Apple secrets
 listed in the workflow are set.
 

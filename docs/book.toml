@@ -2,7 +2,7 @@
 language = "en"
 src = "src"
 title = "Govbot"
-description = "Govbot turns every U.S. legislature's activity into open, daily-updated git repositories that anyone can clone, query and build on. An open civic data project from Chi Hack Night."
+description = "Govbot turns every U.S. legislature's activity into open, daily-updated git repositories that anyone can clone, query and build on. An open civic data project from ChiHackNight."
 
 [rust]
 edition = "2021"
@@ -28,3 +28,13 @@ boost-hierarchy = 2
 boost-paragraph = 1
 expand = true
 heading-split-level = 2
+
+# Old addresses keep working. Keys are the old page paths; values are relative to the old page.
+[output.html.redirect]
+"/about.html" = "about/"
+"/dashboard-guide.html" = "made-with/"
+"/state-status-reference.html" = "about/"
+"/2025-Decentralize/index.html" = "../2025_deck.html"
+"/2025-Decentralize/readme.html" = "../2025_deck.html"
+"/2025-Decentralize/bill-blockchain.html" = "../2025_deck.html"
+"/2025-Decentralize/bill-bot-designer.html" = "../2025_deck.html"

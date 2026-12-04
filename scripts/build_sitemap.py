@@ -3,7 +3,7 @@
 write sitemap.xml, copy in llms.txt and catalog.json (kept at the repo root so GitHub readers
 see them too), and finish each page's <head>: a canonical address, social-share tags built from
 the page's own title and description, a real title on the landing page, and FAQ markup made from
-the landing page's visible questions (so the markup can never say anything the page doesn't).
+the About page's visible questions (so the markup can never say anything the page doesn't).
 
     python3 scripts/build_sitemap.py --book docs/book
 
@@ -28,6 +28,7 @@ HELPERS = {"print.html", "toc.html", "404.html"}
 REFRESH = re.compile(r'http-equiv=["\']refresh["\']', re.I)
 NOINDEX = re.compile(r'<meta[^>]+name=["\']robots["\'][^>]+noindex', re.I)
 ROOT_FILES = ("llms.txt", "catalog.json")
+FAQ_PAGE = "about/index.html"  # the page whose visible questions become FAQPage markup
 LANDING_TITLE = "Govbot: every U.S. legislature as open data you can clone"
 TITLE = re.compile(r"<title>(.*?)</title>", re.S)
 DESCRIPTION = re.compile(r'<meta name="description" content="([^"]*)"', re.I)
@@ -55,7 +56,7 @@ def plain(fragment: str) -> str:
 
 
 def faq_json_ld(page_html: str) -> str | None:
-    """FAQPage markup made from the landing page's visible questions, word for word; None when there are none."""
+    """FAQPage markup made from the About page's visible questions, word for word; None when there are none."""
     block = FAQ_BLOCK.search(page_html)
     items = FAQ_ITEM.findall(block.group(1)) if block else []
     if not items:
@@ -81,7 +82,7 @@ def enrich(rel: Path, text: str) -> str:
         if desc:
             add.append(f'<meta property="og:description" content="{desc.group(1)}">')
         add.append('<meta name="twitter:card" content="summary">')
-    if rel.as_posix() == "index.html" and 'application/ld+json">{"@context":"https://schema.org","@type":"FAQPage"' not in text:
+    if rel.as_posix() == FAQ_PAGE and 'application/ld+json">{"@context":"https://schema.org","@type":"FAQPage"' not in text:
         ld = faq_json_ld(text)
         if ld:
             add.append(ld)

@@ -237,7 +237,7 @@ the first. Tests: `cd actions/format && python3 test_log_jsonl.py && python3 tes
 The GitHub Pages dashboard's topic taxonomy lives in `scripts/govbot-dashboard.yml`
 (the canonical `tags:` config the deploy workflow runs `govbot tag` against). Its topic
 names must stay in sync with the keyword fallback in `scripts/dashboard_tags.json`. See
-`docs/src/dashboard-guide.md` for the data flow; tagging in CI is incremental via
+`docs/src/about/index.md` (How it works) for the data flow (the old dashboard guide was removed); tagging in CI is incremental via
 `scripts/filter_new_bills.py` + `scripts/tag_dashboard_repo.sh`.
 
 **No page downloads every bill (performance).** `data.json` holds all ~180k bills (~75 MB raw / ~10 MB
@@ -285,7 +285,7 @@ territories & cities"); its bill card links "Official Chicago City Clerk site", 
 the govbot-record and Open States links, and shows a city timeline (`CITY_STAGES`: Filed → Committee → Council vote →
 Final action, read from the Clerk's status). The slices, search index and CSV downloads needed no change.
 
-**Download the data (Explore Legislation, CC BY 4.0).** Anyone can take the bill data: a **"Download the
+**Download the data (Dec 2026: moved to the Download page, `download/#data`).** The panel described below now lives as the `#data` section of `docs/src/download/index.md` (no install: the all-bills zip, the multi-state picker, developer files, column guide, CC BY 4.0 note; styles `.gl-data-*` in `mdbook-civic.css`, picker in `landing.js`, which reads names/rows/bytes from `downloads/manifest.json` once the section nears the screen). Explore Legislation keeps only the hero pill, now a link to it (`#dl-open`), and the per-state catalog download (`#dl-cat`); its old `#download` hash forwards to `../download/#data`. The header's Data menu, the footer, About's FAQ, README and LICENSE-DATA link the new spot. This is a step toward moving the search/catalog pages to their own site. What follows is the original panel's description (still accurate for the files and the picker's rules). Anyone can take the bill data: a **"Download the
 data"** pill in legislation.html's hero (`#dl-open`, `.is-rainbow`: a 3px border in six colours —
 `--dl-rainbow`: #5EBD3E, #FFB900, #F78200, #E23838, #973999, #009CDF — that travels around it, a spinning
 conic gradient behind a page-coloured inner layer, transform-only, paused while a panel is open, still
@@ -401,7 +401,7 @@ now show a green underline (they used to brighten from grey). The one deliberate
 homepage carousel's peeking neighbour slides, faded so the active slide reads as active. Shared design system lives in
 `docs/src/dashboard/assets/govbot.css` (dark-first tokens + components; legacy token names like
 `--page`/`--series-N` are aliased to the civic palette so unmigrated inline page CSS reskins
-automatically) and `docs/src/dashboard/assets/govbot-shell.js` (theme toggle with dark default,
+automatically) and `docs/src/dashboard/assets/govbot-shell.js` (theme menu, light by default — see "Theme" under Site structure,
 mobile nav drawer, back-to-top, global search, and the global-nav mega-menu dropdowns).
 The shared CSS also provides designed **state** components — `.gb-state` (empty / no-results /
 `.gb-state--error`, with an icon, message and a recovery action) and `.gb-loading` + `.gb-spinner`
@@ -867,6 +867,21 @@ All six pages (including `search.html`) share a single **browser-tab favicon**: 
 (flared drum head with a gold center band, a turned handle, and a sound block) on the dark rounded
 civic tile, crisp at 16px — replacing the earlier robot-face and per-page torch/pinwheel icons.
 
+**Site structure (Dec 2026) — this supersedes the older landing/nav/about.md/desktop.html notes below where they differ.**
+Top-level nav: **Download · How It Works · Made With Govbot ▾ · About · GitHub Repo ↗** (the Data ▾ menu was removed in Dec 2026: its items live on the Download page — `#data`, `#cli`, `#ai` — and the footer's Data column) (templates `docs/theme/header.html` /
+`footer.html`, synced by `sync_shell.py`; the Data menu's "Clone the datasets" → `download/#cli`, "Read it from an AI" →
+`download/#ai`). Pages are mdbook markdown whose body is one `<div class="gb-landing" data-up="../">` block (same rules
+as `readme.md`: each `<section>` one unindented block, no blank lines, `gl-mono` not `<code>`), so they inherit the shell,
+the `.gl-*` CSS and `landing.js`; `data-up` is the relative path back to the site root (landing.js prefixes it onto
+`dashboard/…` fetches and avatars; every behaviour no-ops when its element is absent):
+- **Home** (`docs/src/readme.md`): opens with the Govbot Desktop download block (the same `.cl-hero` markup as Download, `.gl-home-hero`) titled **"Audit Your Government"** as the page h1 (its one-line "Download / Get Started" button links to the Download page; no OS picking on Home) — the Liberty hero, its embers script and `liberty-hero.webp` were removed (Dec 2026; the paragraphs below that describe Liberty are history) — then a four-cell strip (`.gl-proof`: 56 Jurisdictions · Decentralized · Built by humans · Ethical AI; words use `.gl-num.is-word`), "Possibilities with Govbot" (`#possibilities`, three `.gl-pcard`s: audit your politicians with a copyable Claude prompt, track issues via the social media trackers, build civic websites) Keeps the site/org/dataset JSON-LD (the firehose finale moved to How it works).
+- **Download** (`docs/src/download/index.md`): Govbot Desktop on top (ported from the retired `dashboard/desktop.html`; styles are `.gl-dl .cl-*` in `mdbook-civic.css`, the OS picker and "Things to ask" copy chips live in `landing.js`), then `#cli` (install, basic commands, DuckDB), `#build` (Build your own) and `#ai` (the llms.txt prompt).
+- **Made With Govbot** (`docs/src/made-with/index.md`): the projects carousel (live Legislation / Hearings / Elections cards, the Social media trackers feed, "Your project") plus a plain grid of every project (`.gl-pgrid`).
+- **How It Works** (`docs/src/how-it-works/index.md`, Dec 2026): the firehose canvas animation (`#stream`, moved from Home) and the six-stage pipeline + trust cards (`#pipeline`, moved from About; from `architecture.html`, which stays as the out-of-nav deep dive). About's old `#how` forwards here.
+- **About** (`docs/src/about/index.md`): `#why`, `#history` (2022–2026 timeline; 2025 links the deck `2025_deck.md`), `#contribute` (the contributor-cursor band + contribute cards) and `#faq`. `scripts/build_sitemap.py` builds the FAQPage JSON-LD from this page's `.gl-faq` (`FAQ_PAGE`).
+- **Theme (Dec 2026): light by default.** The header's theme button opens a small menu (`.gb-theme` / `.gb-theme-menu`, `menuitemradio`s): Light, Dark, Match system. `localStorage['govbot-theme']` holds `dark` or `system` (nothing = light; an old saved `light` also reads as light). Every page's pre-paint `<head>` snippet (`docs/theme/head.hbs` and the inline copies in `legislation.html`, `architecture.html`, `search.html`, `illinois-elections-v1.html`) always sets `data-theme` to `light` or `dark`; `govbot-shell.js` re-applies it and follows the device while Match system is picked. The base CSS tokens are still the dark palette with `[data-theme="light"]` overrides, so a page without the snippet falls back to the OS. A bare `[data-gb-theme-toggle]` with no menu around it (an older header copy on a sister site) still flips light/dark.
+- `dashboard/desktop.html` and `claude.html` are hash-keeping redirects to `../download/`. The old `about.md`, `dashboard-guide.md`, `state-status-reference.md` and `2025-Decentralize/` are deleted; `[output.html.redirect]` in `docs/book.toml` keeps their addresses working. History = 2022, 2023, 2024 pages + the 2025 deck.
+
 **The site root is the civic landing (the main homepage), not a dashboard page.** The whole site —
 the mdbook text docs *and* the dashboards — now wears one civic shell. The root
 `https://chihacknight.github.io/govbot/` is rendered by **mdbook** from `docs/src/readme.md`, the
@@ -897,8 +912,7 @@ they move between slides (doc pages keep chapter navigation). The landing uses `
 mdbook wraps every `<h1>`–`<h3>` (raw HTML too) in an `a.header` anchor, which the landing CSS
 neutralises. mdbook's `.content a:link` colour out-ranks plain class rules, so the landing pins its
 button/card/timeline link colours with `!important`. The full project reference (install, commands,
-DuckDB, data catalogs, contributing, history, FAQ) is `docs/src/about.md`, kept in sync with
-`README.md` (linked as "All commands & SQL" / "Govbot docs ↗"). mdbook wears the civic skin via a custom theme in **`docs/theme/`**:
+DuckDB, data catalogs, contributing, history, FAQ) is now split across the Download and About pages (see "Site structure" above); `README.md` is kept in step with them. mdbook wears the civic skin via a custom theme in **`docs/theme/`**:
 `index.hbs` injects the shared `.gb-header`/`.gb-drawer`/`.gb-footer` (all nav/asset hrefs prefixed
 `{{ path_to_root }}`, pointing into `dashboard/…`; brand → `{{ path_to_root }}` = the landing) and
 loads `dashboard/assets/govbot.css` + `govbot-shell.js`; `head.hbs` is the pre-paint
@@ -912,7 +926,7 @@ HTML in `readme.md` keeps **each `<section>` as one unindented block with no int
 CommonMark ends an HTML block at a blank line and would render the next indented lines as a code
 block. The **old dashboard homepage `docs/src/dashboard/index.html` is retired to a tiny redirect to
 `../`** (the root landing, preserving any hash), so there's one homepage; the five dashboard pages'
-brand/home link now points to `../` and their "Govbot docs ↗" footer/hero links to `../about.html`.
+brand/home link now points to `../` and their "Govbot docs ↗" footer/hero links to `../about/`.
 Because this touched `docs/theme/**` + `docs/book.toml` (neither `dashboard/**` nor `*.md`), the
 migration merge ran one full ~40-min build; later landing/doc tweaks (only `*.md` or `dashboard/**`)
 stay on the fast path. The shell/search/nav details below still describe the dashboards.
@@ -939,7 +953,7 @@ a state picker once there's a second state. Data/RSS files keep their names (`el
 three backend pipelines), and
 `docs/src/dashboard/search.html` (**Search** — the site-wide search page).
 
-**Govbot Desktop (`dashboard/desktop.html`).** The download page for the `apps/desktop` app (Data / Connect
+**Govbot Desktop (now the top of `download/index.md`; `dashboard/desktop.html` only redirects).** The download page for the `apps/desktop` app (Data / Connect
 Claude / Contribute your computer): one big button that picks the visitor's OS in a few lines of JS (default Mac
 Apple Silicon), plain links to the other builds, all pointing at `https://github.com/chihacknight/govbot/releases/latest/download/<asset>`
 (`Govbot-mac-arm64.dmg`, `Govbot-linux-x64.AppImage`/`.deb`; Apple Silicon Macs only, since CI can't test an Intel build; no Windows build yet, so Windows visitors get the Mac button and a note,
@@ -948,8 +962,7 @@ published by the automatic `desktop-v<version>` release every merge that changes
 is only a redirect (hash kept) to it, so old links work. The homepage links it from the `#desktop` band (above
 "Built together"), the Projects menu and the footer. The retired `.mcpb` extension (`actions/mcp` bundle) is no longer promoted on the site. Its hero shows the app in a Mac window (`assets/desktop/app-mac-light.webp` / `-dark.webp`, swapped by the site theme like the rest of the page); the cited Claude answer sits under "Connect Claude".
 
-**Global search is cross-site.** The shared header/drawer `.gb-search` boxes (wired in
-`govbot-shell.js`) route to `search.html#q=<query>` (not `legislation.html` any more). `search.html`
+**Global search is cross-site.** (Dec 2026: the header no longer links it — the drawer's search box, the top bar's search icon and their `govbot-shell.js` handler were removed because search is moving to its own site; `search.html` stays reachable from old links and `legislation.html#q=` until then.) It used to be reached from the mobile drawer's box and the top bar's icon, routing to `search.html#q=<query>`. `search.html`
 shares the standard shell and, on load or `#q=`/`?q=` change, fetches `data.json`, `elections.json`,
 `hearings.json` and `people.json` (all fail-soft) and searches them in-browser, rendering **five
 categorized result groups** — **Bills** (id/title/sponsors/tags → `legislation.html#bill=<key>`),
@@ -983,11 +996,11 @@ mascot logo (the baseball-cap robot from Govbot Desktop, one transparent drawing
 old `govbot-mark.webp` stays only as the social-bots feed avatar) linking to the Homepage — enlarged to 46px with a 28px "Govbot" wordmark that is **Chicago sky blue
 (`--gb-primary-hi`, via `--gb-brand-word`) in dark mode** and the normal text colour in light mode, the Projects / Data mega-menus + How Govbot Works /
 **GitHub Repo** plain links (the "GitHub Repo ↗" link → the repo, in a new tab; formerly labelled
-"About"), the global `.gb-search`, and a single `[data-gb-theme-toggle]` icon button), the
+"About"), a search icon (`.gb-search-btn` → search.html; no search box in the top bar), and a single `[data-gb-theme-toggle]` icon button), the
 mobile `.gb-drawer` (hamburger → search + the **same nav as desktop**: collapsible "Projects" / "Data"
 `<details class="gb-dgroup">` groups holding the same items as the desktop dropdowns — icons + descriptions —
 then How Govbot Works / GitHub Repo ↗; no separate "Home" link, the logo goes home; a tap on any link,
-including the spans inside a group item, closes the drawer), the civic `.gb-footer` — **the header, mobile drawer and footer are each one template for the whole site**: `docs/theme/header.html` (header + drawer) and `docs/theme/footer.html` are the single sources, written into `docs/theme/index.hbs` (homepage + doc pages) and every `docs/src/dashboard/*.html` page by `python3 docs/theme/sync_shell.py` (`--check` reports drift); edit the templates, never a page copy. Placeholders: `{ROOT}` site-root folder, `{HOME}` the homepage (`index.html` on mdbook pages, whose `path_to_root` is empty at the top level), `{DASH}` the dashboard folder. The current page's nav/drawer link gets `aria-current` at runtime in `govbot-shell.js` (a same-site path match), not in the markup; search forms carry `action="{DASH}search.html"` so they work from any page. **Header nav:** **Projects ▾** (only things built on Govbot: Legislation, Hearings & Public Comment, **Know Your Ballot ↗** (one item, "Every race, candidate, judge & question on your ballot, by address", with its elections as small pills under it, `.mega-states`, in two groups: **Upcoming** (Chicago · Feb 23, Jacksonville · Mar 9, Denver · Apr 6, Oak Park · Apr 6, Wisconsin spring · Apr 6) and **Past · Nov 2026 midterms** (Illinois, Michigan, Minnesota, Wisconsin), each label with a coloured underline — green upcoming, blue past (`.mega-states-h.is-up` / `.is-past`, `.gb-when` in the footer); the footer's Explore column lists them the same way, `.gb-footer-sub`; add a new guide in all three places) + "All projects" → the homepage carousel) · Data ▾ (the Follow ▾ menu and the homepage's "Follow along" RSS slide were removed; RSS feeds stay linked from each dashboard) · How Govbot Works · GitHub Repo ↗ (the About page is linked from the footer as "Legacy Site/Documentation"); between 861–1180px the search box collapses to a search icon (`.gb-search-btn`) so the nav never wraps. Its headings are `div.gb-footer-h[role=heading]`, not `<h4>`, because mdbook turns every `<h4>` into a self-link; all footer copy is full-contrast `--gb-text` with green headings (a 30%-black
+including the spans inside a group item, closes the drawer), the civic `.gb-footer` — **the header, mobile drawer and footer are each one template for the whole site**: `docs/theme/header.html` (header + drawer) and `docs/theme/footer.html` are the single sources, written into `docs/theme/index.hbs` (homepage + doc pages) and every `docs/src/dashboard/*.html` page by `python3 docs/theme/sync_shell.py` (`--check` reports drift); edit the templates, never a page copy. Placeholders: `{ROOT}` site-root folder, `{HOME}` the homepage (`index.html` on mdbook pages, whose `path_to_root` is empty at the top level), `{DASH}` the dashboard folder. The current page's nav/drawer link gets `aria-current` at runtime in `govbot-shell.js` (a same-site path match), not in the markup; search forms carry `action="{DASH}search.html"` so they work from any page. **Header nav:** **Projects ▾** (only things built on Govbot: Legislation, Hearings & Public Comment, **Know Your Ballot ↗** (one item, "Every race, candidate, judge & question on your ballot, by address", with its elections as small pills under it, `.mega-states`, in two groups: **Upcoming** (Chicago · Feb 23, Jacksonville · Mar 9, Denver · Apr 6, Oak Park · Apr 6, Wisconsin spring · Apr 6) and **Past · Nov 2026 midterms** (Illinois, Michigan, Minnesota, Wisconsin), each label with a coloured underline — green upcoming, blue past (`.mega-states-h.is-up` / `.is-past`, `.gb-when` in the footer); the footer's Explore column lists them the same way, `.gb-footer-sub`; add a new guide in all three places) + "All projects" → the homepage carousel) · Data ▾ (the Follow ▾ menu and the homepage's "Follow along" RSS slide were removed; RSS feeds stay linked from each dashboard) · How Govbot Works · GitHub Repo ↗ (the About page is linked from the footer as "Legacy Site/Documentation"). Its headings are `div.gb-footer-h[role=heading]`, not `<h4>`, because mdbook turns every `<h4>` into a self-link; all footer copy is full-contrast `--gb-text` with green headings (a 30%-black
 mix of the page colour in dark mode, the plain `--gb-surface` in light mode so it isn't a grey slab; the
 `assets/govbot-logo.webp` mascot logo + brand blurb + a `.gb-social` row of gold-outline social chips —
 Bluesky / Threads / X / Instagram, styled in `govbot.css` off the `--gb-gold` tokens so they adapt
@@ -999,7 +1012,7 @@ below that shared header: legislation's search hero, elections' waving Illinois 
 plain-English pipeline, and hearings' hand-drawn zine hero card (see the hearings paragraph). The per-hero "govbot docs · GitHub repo" links were dropped from
 hearings and elections (the footer already carries them). **External-link convention:** any link that
 leaves the dashboard (`github.com`, `chihacknight.org`, official-source sites, and the mdBook docs at
-`../index.html`/`../dashboard-guide.md` — anything outside `github.io/govbot/dashboard/`) opens in a
+`../index.html` — anything outside `github.io/govbot/dashboard/`) opens in a
 new tab (`target="_blank" rel="noopener"`) and carries a trailing `↗`; links that stay within
 `/dashboard/` (the sibling pages, in-page anchors, RSS `.xml` feeds, deep links) stay same-tab with no
 arrow. **Every generated RSS feed** (both

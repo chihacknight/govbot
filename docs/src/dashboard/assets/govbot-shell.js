@@ -1,14 +1,14 @@
 /* ==========================================================================
    Govbot shell — shared interactions for every dashboard page.
    Dependency-free. Every hook is optional: a page that lacks an element
-   simply skips that behavior. Theme is dark-first; a per-visitor override is
-   remembered in localStorage. To avoid a flash, pages also inline the tiny
+   simply skips that behavior. Theme is light by default; Dark or Match system
+   is remembered in localStorage. To avoid a flash, pages also inline the tiny
    pre-paint snippet below in <head>; this file wires the controls.
    ========================================================================== */
 (function () {
   "use strict";
   var root = document.documentElement;
-  var STORE = "govbot-theme"; // "dark" | "light" | absent (follow OS)
+  var STORE = "govbot-theme"; // "dark" | "system" | absent (light)
 
   /* ---- skip link ---------------------------------------------------- */
   // "Skip to content" as the page's first stop for keyboard and screen-reader
@@ -40,36 +40,77 @@
   })();
 
   /* ---- theme -------------------------------------------------------- */
-  function save(v) {
-    try { v ? localStorage.setItem(STORE, v) : localStorage.removeItem(STORE); } catch (e) {}
+  // Light by default. The header's theme menu offers Light, Dark and Match
+  // system; the choice is saved under STORE ("dark" | "system"; nothing saved
+  // = light). The pre-paint snippet in each page's <head> applies it before
+  // the first paint; this keeps it applied and follows the device while
+  // "system" is picked.
+  var mqDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  function mode() {
+    var m = null;
+    try { m = localStorage.getItem(STORE); } catch (e) {}
+    return m === "dark" || m === "system" ? m : "light";
   }
-  function osDark() {
-    return !window.matchMedia || window.matchMedia("(prefers-color-scheme: dark)").matches;
-  }
-  function isDark() {
-    var t = root.getAttribute("data-theme");
-    if (t === "dark") return true;
-    if (t === "light") return false;
-    return osDark();
-  }
-  function applyToggleState() {
-    document.querySelectorAll("[data-gb-theme-toggle]").forEach(function (btn) {
-      var dark = isDark();
-      btn.setAttribute("aria-pressed", String(dark));
-      btn.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme");
+  function applyTheme() {
+    var m = mode();
+    var dark = m === "dark" || (m === "system" && !!mqDark && mqDark.matches);
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    document.querySelectorAll("[data-gb-theme]").forEach(function (box) {
+      box.querySelectorAll("[data-theme-icon]").forEach(function (svg) {
+        svg.toggleAttribute("hidden", svg.getAttribute("data-theme-icon") !== m); // SVG has no .hidden property
+      });
+      box.querySelectorAll("[data-gb-theme-set]").forEach(function (b) {
+        b.setAttribute("aria-checked", String(b.getAttribute("data-gb-theme-set") === m));
+      });
+      var btn = box.querySelector("[data-gb-theme-toggle]");
+      if (btn) btn.setAttribute("aria-label", "Theme: " + (m === "system" ? "match system" : m));
     });
   }
-  function setTheme(mode) {
-    if (mode === "dark" || mode === "light") root.setAttribute("data-theme", mode);
-    else root.removeAttribute("data-theme");
-    save(mode === "dark" || mode === "light" ? mode : null);
-    applyToggleState();
+  function setTheme(m) {
+    try { m === "light" ? localStorage.removeItem(STORE) : localStorage.setItem(STORE, m); } catch (e) {}
+    applyTheme();
   }
-  // wire toggle buttons — click flips between explicit dark and light
-  document.querySelectorAll("[data-gb-theme-toggle]").forEach(function (btn) {
-    btn.addEventListener("click", function () { setTheme(isDark() ? "light" : "dark"); });
+  if (mqDark) {
+    var onOsChange = function () { if (mode() === "system") applyTheme(); };
+    mqDark.addEventListener ? mqDark.addEventListener("change", onOsChange) : mqDark.addListener(onOsChange);
+  }
+  document.querySelectorAll("[data-gb-theme]").forEach(function (box) {
+    var btn = box.querySelector("[data-gb-theme-toggle]");
+    var menu = box.querySelector(".gb-theme-menu");
+    if (!btn || !menu) return;
+    var items = [].slice.call(menu.querySelectorAll("[data-gb-theme-set]"));
+    function open(show, focusItem) {
+      menu.hidden = !show;
+      btn.setAttribute("aria-expanded", String(show));
+      if (show && focusItem) (menu.querySelector('[aria-checked="true"]') || items[0]).focus();
+    }
+    btn.addEventListener("click", function (e) { e.stopPropagation(); open(menu.hidden, e.detail === 0); });
+    btn.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); open(true, true); }
+    });
+    items.forEach(function (it, i) {
+      it.addEventListener("click", function (e) {
+        e.stopPropagation();
+        setTheme(it.getAttribute("data-gb-theme-set"));
+        open(false); btn.focus();
+      });
+      it.addEventListener("keydown", function (e) {
+        var n = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+        if (n) { e.preventDefault(); items[(i + n + items.length) % items.length].focus(); }
+        else if (e.key === "Escape") { e.preventDefault(); open(false); btn.focus(); }
+        else if (e.key === "Tab") open(false);
+      });
+    });
+    document.addEventListener("click", function (e) { if (!box.contains(e.target)) open(false); });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !menu.hidden) { open(false); btn.focus(); } });
   });
-  applyToggleState();
+  // Sites that load this script by full address but carry an older copy of the
+  // header (a bare toggle, no menu) keep a working button: it flips light/dark.
+  document.querySelectorAll("[data-gb-theme-toggle]").forEach(function (btn) {
+    if (btn.closest("[data-gb-theme]")) return;
+    btn.addEventListener("click", function () { setTheme(root.getAttribute("data-theme") === "dark" ? "light" : "dark"); });
+  });
+  applyTheme();
 
   /* ---- mobile nav drawer -------------------------------------------- */
   var menuBtn = document.querySelector("[data-gb-menu]");
@@ -128,19 +169,6 @@
     document.addEventListener("click", function () { closeDropdowns(null); });
     document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeDropdowns(null); });
   }
-
-  /* ---- global search (cross-site: bills, sponsors, candidates, races,
-     hearings) — routes to the dedicated search page ------------------- */
-  document.querySelectorAll("[data-gb-search]").forEach(function (form) {
-    form.addEventListener("submit", function (e) {
-      e.preventDefault();
-      var input = form.querySelector("input");
-      var q = input && input.value ? input.value.trim() : "";
-      if (!q) return;
-      // action="<path>/search.html" comes from the shared header, so it resolves from any page
-      window.location.href = (form.getAttribute("action") || "search.html") + "#q=" + encodeURIComponent(q);
-    });
-  });
 
   /* ---- a clear (×) button in every search box ------------------------- */
   // Desktop browsers draw their own ×; phones (iOS Safari) don't. So one Govbot × replaces it
