@@ -166,6 +166,8 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 .gl-proof-cell + .gl-proof-cell { border-left: 1px solid var(--gb-border); }
 .gl-num { font-family: var(--gb-font-display); font-size: 40px; font-weight: 600; line-height: 1; color: var(--gb-gold-hi); }
 .gl-num-label { font-size: 14.5px; line-height: 1.4; color: var(--gb-text-2); }
+/* A word or phrase in place of a number: smaller, and allowed to wrap. */
+.gl-num.is-word { font-size: 28px; line-height: 1.1; }
 
 /* projects carousel */
 .gl-sec-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 22px; }
@@ -584,6 +586,7 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
   .gl-build, .gl-story { grid-template-columns: minmax(0, 1fr); }
   .gl-elect-date { font-size: 36px; }
   .gl-num { font-size: 30px; white-space: nowrap; }
+  .gl-num.is-word { font-size: 21px; white-space: normal; }
   .gl-proof-cell { padding: 20px 14px; }
   .gl-center { flex-direction: column; align-items: stretch; }
 }

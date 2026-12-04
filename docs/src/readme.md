@@ -16,12 +16,12 @@
 </div>
 </section>
 
-<section class="gl-proof" aria-label="By the numbers">
+<section class="gl-proof" aria-label="About Govbot in brief">
 <div class="gl-wrap gl-proof-grid">
-<div class="gl-proof-cell"><span class="gl-num">56</span><span class="gl-num-label">jurisdictions — all 50 states, federal, DC &amp; 4 territories</span></div>
-<div class="gl-proof-cell"><span class="gl-num">&lt; 1 min</span><span class="gl-num-label">to clone every dataset</span></div>
-<div class="gl-proof-cell"><span class="gl-num">$0</span><span class="gl-num-label">to tag bills — private models run on free CI</span></div>
-<div class="gl-proof-cell"><span class="gl-num">2× a day</span><span class="gl-num-label">refreshed from official sources</span></div>
+<div class="gl-proof-cell"><span class="gl-num">56</span><span class="gl-num-label">jurisdictions: every state, Congress, DC and the territories</span></div>
+<div class="gl-proof-cell"><span class="gl-num is-word">Decentralized</span><span class="gl-num-label">Government data belongs to the people.</span></div>
+<div class="gl-proof-cell"><span class="gl-num is-word">Built by humans</span><span class="gl-num-label">Volunteer-led at ChiHackNight for four years.</span></div>
+<div class="gl-proof-cell"><span class="gl-num is-word">Ethical AI</span><span class="gl-num-label">Energy-efficient and fully local. It runs even on a Raspberry Pi.</span></div>
 </div>
 </section>
 
