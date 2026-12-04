@@ -6,6 +6,9 @@ on:
   pull_request:
     paths:
       - "docs/**"
+      - "scripts/**"
+      - "catalog.json"
+      - "actions/pipeline-manager/jurisdictions.yml"
       - ".github/workflows/deploy-docs.yml"
   schedule:
     # Refresh twice daily: 08:00 UTC (after the 6am UTC bill scrapes) and 20:00
@@ -35,6 +38,15 @@ jobs:
     # every image.
     steps:
       - uses: actions/checkout@v4
+
+      # Cheap checks on every run (PRs included): the site script tests and
+      # catalog.json staying in step with jurisdictions.yml.
+      - name: Install script requirements
+        run: python3 -m pip install -r scripts/requirements.txt
+      - name: Test site scripts
+        run: python3 -m pytest scripts -q
+      - name: Check catalog.json is current
+        run: python3 scripts/build_catalog.py --check
 
       # ---------------------------------------------------------------------
       # Fast path for frontend-only changes.
