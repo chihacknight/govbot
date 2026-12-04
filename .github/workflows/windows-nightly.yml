@@ -1,0 +1,68 @@
+# Checks the govbot nightly as published, on a clean Windows: install-nightly.ps1 against the
+# real release (no local build, no stand-in), then a clone and a query with the installed
+# govbot, then `govbot update` from the same release. It tests what users download, not a
+# pull request, so it runs after each nightly is published (and by hand), never on PRs.
+name: Windows nightly
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Govbot Nightly"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-nightly
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  published-nightly:
+    name: "Windows: the published nightly installs, runs and updates"
+    # Only after a nightly that published (a failed run published nothing new).
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout (without ':' file names)
+        run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
+      - name: Install the published nightly with install-nightly.ps1
+        shell: pwsh
+        run: |
+          Remove-Item Env:GOVBOT_NIGHTLY_URL -ErrorAction SilentlyContinue
+          ./actions/govbot/scripts/install-nightly.ps1
+          $bin = Join-Path $HOME '.govbot\bin'
+          Get-ChildItem $bin | Format-Table Name, Length
+          foreach ($f in 'govbot.exe', 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll') {
+            if (-not (Test-Path (Join-Path $bin $f))) { throw "$f is not in $bin" }
+          }
+          # The user PATH now has the folder (a new shell would see it).
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if (($userPath -split ';') -notcontains $bin) { throw "$bin is not on the user PATH" }
+          & "$bin\govbot.exe" --version
+          if ($LASTEXITCODE) { throw "govbot --version exited $LASTEXITCODE" }
+          Add-Content $env:GITHUB_PATH $bin
+      - name: The installed govbot clones a state and queries it
+        working-directory: ${{ runner.temp }}
+        run: |
+          govbot clone vi < /dev/null
+          test -d govbot_data/repos/vi-legislation/country_us/state_vi/sessions
+          govbot query bills --jurisdiction vi --limit 1 > bills.json
+          grep -q '"path": "country:us/state:vi/sessions/' bills.json
+      - name: govbot update from the published nightly
+        shell: pwsh
+        run: |
+          $bin = Join-Path $HOME '.govbot\bin'
+          govbot update
+          if ($LASTEXITCODE) { throw "govbot update exited $LASTEXITCODE" }
+          govbot --version
+          if ($LASTEXITCODE) { throw "govbot --version after the update exited $LASTEXITCODE" }
+          Get-ChildItem $bin | Format-Table Name, Length
+          foreach ($f in 'govbot.exe', 'vcruntime140.dll', 'msvcp140.dll') {
+            if (-not (Test-Path (Join-Path $bin $f))) { throw "$f is gone from $bin after the update" }
+          }
