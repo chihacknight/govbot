@@ -3,6 +3,7 @@
 //! This library provides a reactive stream-based API for discovering, filtering,
 //! sorting, and processing JSON log files from pipeline repositories.
 
+pub mod checkout;
 pub mod config;
 pub mod embeddings;
 pub mod error;

@@ -155,7 +155,7 @@ impl PipelineProcessor {
                 let relative_path = if path_str.starts_with(&*git_dir_str) {
                     path.strip_prefix(&config.git_dir)
                         .ok()
-                        .map(|p| p.to_string_lossy().to_string())
+                        .map(|p| crate::layout::repo_path(&p.to_string_lossy()))
                         .unwrap_or_else(|| path_str.clone())
                 } else {
                     path_str.clone()
@@ -200,7 +200,7 @@ impl PipelineProcessor {
         let filename = path.file_name()
             .ok_or_else(|| Error::Path(format!("Failed to get filename: {}", path.display())))?;
         
-        Ok(relative.join(filename).to_string_lossy().to_string())
+        Ok(crate::layout::repo_path(&relative.join(filename).to_string_lossy()))
     }
 
     /// Sort files by timestamp according to sort order

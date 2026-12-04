@@ -50,7 +50,7 @@ struct CloneResult {
 
 /// Type-safe, functional reactive processor for pipeline log files
 #[derive(Parser, Debug)]
-#[command(name = "govbot")]
+#[command(name = "govbot", bin_name = "govbot")]
 #[command(about = "Process pipeline log files with type-safe reactive streams")]
 #[command(version)]
 struct Args {
@@ -1511,7 +1511,8 @@ fn compute_relative_source_path(file_path: &PathBuf, git_dir: &PathBuf) -> Strin
     };
     
     // Get relative path from git_dir to the file
-    match pathdiff::diff_paths(&canonical_file, &canonical_git_dir) {
+    // In the repo's own names (`country:us`, `/`), whatever the disk uses (see layout).
+    let rel = match pathdiff::diff_paths(&canonical_file, &canonical_git_dir) {
         Some(rel_path) => rel_path.to_string_lossy().replace('\\', "/"),
         None => {
             // Fallback: use path relative to git_dir directly
@@ -1519,7 +1520,8 @@ fn compute_relative_source_path(file_path: &PathBuf, git_dir: &PathBuf) -> Strin
                 .map(|p| p.to_string_lossy().replace('\\', "/"))
                 .unwrap_or_else(|| file_path.to_string_lossy().replace('\\', "/"))
         }
-    }
+    };
+    layout::repo_path(&rel)
 }
 
 async fn run_load_command(cmd: Command) -> anyhow::Result<()> {

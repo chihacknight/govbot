@@ -38,11 +38,36 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: actions/govbot
-      # Builds the tests without running them: most read the mock data, whose folder names
-      # have ':' (country:us/...), and govbot's Windows layout for those comes next (#21).
-      - name: Build the tests
+      - name: Tests
         working-directory: actions/govbot
-        run: cargo test --no-run
+        run: cargo test --no-fail-fast
+      # Real data with ':' in its folder names (vi, about 1 MB): clone, pull, then read it.
+      - name: Clone, pull and read real data
+        working-directory: ${{ runner.temp }}
+        run: |
+          govbot="$GITHUB_WORKSPACE/actions/govbot/target/debug/govbot.exe"
+          "$govbot" clone vi < /dev/null
+          test -d govbot_data/repos/vi-legislation/country_us/state_vi/sessions
+          # The marker says which commit the files match.
+          repo=govbot_data/repos/vi-legislation
+          head=$(git --git-dir=$repo/.git rev-parse HEAD)
+          test "$(cat $repo/.git/govbot-written)" = "$head"
+          "$govbot" clone vi < /dev/null
+          # As if a pull had stopped partway: the marker one commit back. The next clone
+          # (up to date) writes the difference and moves the marker to HEAD.
+          git --git-dir=$repo/.git rev-parse HEAD~1 > $repo/.git/govbot-written
+          "$govbot" clone vi < /dev/null
+          test "$(cat $repo/.git/govbot-written)" = "$head"
+          # No marker: not a complete clone, so it is cloned again (the stray file goes with
+          # the old folder; an up-to-date pull would keep it).
+          rm $repo/.git/govbot-written
+          touch $repo/stray.txt
+          "$govbot" clone vi < /dev/null
+          test ! -e $repo/stray.txt
+          test "$(cat $repo/.git/govbot-written)" = "$head"
+          "$govbot" query bills --jurisdiction vi --limit 1 > bills.json
+          grep -q '"path": "country:us/state:vi/sessions/' bills.json
+          test "$("$govbot" logs | wc -l)" -gt 0
 
   mcp:
     name: MCP server

@@ -323,6 +323,21 @@ fn clone_or_pull_target(
     let target_dir = repos_dir.join(&repo_name);
     let mut is_reclone = false;
 
+    // On Windows, a clone that isn't govbot's layout (made by git, or whose first write
+    // never finished) has no usable files: start over.
+    if cfg!(windows) {
+        if let Ok(repo) = Repository::open(&target_dir) {
+            if !crate::checkout::is_windows_layout(&repo) {
+                drop(repo);
+                if !quiet {
+                    eprintln!("{} isn't a complete govbot clone; cloning it again...", repo_name);
+                }
+                delete_folder(&repo_name, repos_dir)?;
+                is_reclone = true;
+            }
+        }
+    }
+
     // Check if repository already exists
     if target_dir.exists() && Repository::open(&target_dir).is_ok() {
         // Repository exists, pull instead
@@ -393,7 +408,17 @@ fn clone_or_pull_target(
     let mut builder = RepoBuilder::new();
     builder.fetch_options(fetch_options);
 
-    builder.clone(&clone_url, &target_dir).map_err(|e| {
+    // The Windows layout clones bare into <folder>/.git, and govbot writes the files
+    // itself (see checkout.rs): git can't check out the ':' names there.
+    let windows_layout = cfg!(windows);
+    builder.bare(windows_layout);
+    let clone_into = if windows_layout { target_dir.join(".git") } else { target_dir.clone() };
+    if windows_layout {
+        // libgit2 makes only the last folder of the path on Windows.
+        std::fs::create_dir_all(&target_dir)?;
+    }
+
+    builder.clone(&clone_url, &clone_into).map_err(|e| {
         Error::Config(format!(
             "Failed to shallow clone repository {}: {}",
             repo_path, e
@@ -444,6 +469,7 @@ fn clone_or_pull_target(
     };
 
     // Set HEAD to the default branch if it's not already set correctly
+    let mut checked_out = false;
     if let Ok(head) = repo.head() {
         if let Some(head_name) = head.name() {
             if head_name != format!("refs/heads/{}", default_branch) {
@@ -452,10 +478,10 @@ fn clone_or_pull_target(
                     .map_err(|e| {
                         Error::Config(format!("Failed to set HEAD to {}: {}", default_branch, e))
                     })?;
-                repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))
-                    .map_err(|e| {
-                        Error::Config(format!("Failed to checkout {}: {}", default_branch, e))
-                    })?;
+                checkout_head(&repo).map_err(|e| {
+                    Error::Config(format!("Failed to checkout {}: {}", default_branch, e))
+                })?;
+                checked_out = true;
             }
         }
     } else {
@@ -464,8 +490,13 @@ fn clone_or_pull_target(
             .map_err(|e| {
                 Error::Config(format!("Failed to set HEAD to {}: {}", default_branch, e))
             })?;
-        repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))
+        checkout_head(&repo)
             .map_err(|e| Error::Config(format!("Failed to checkout {}: {}", default_branch, e)))?;
+        checked_out = true;
+    }
+    // A normal clone has checked its files out already; the Windows layout writes them now.
+    if windows_layout && !checked_out {
+        checkout_head(&repo).map_err(|e| Error::Config(format!("Failed to write {}: {}", repo_path, e)))?;
     }
 
     // Explicitly drop the repository to ensure all file handles are closed
@@ -658,7 +689,7 @@ fn pull_repo_internal(repo: &Repository, token: Option<&str>, quiet: bool) -> Re
                     target_local_branch, e
                 ))
             })?;
-        repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))
+        checkout_head(repo)
             .map_err(|e| {
                 Error::Config(format!("Failed to checkout {}: {}", target_local_branch, e))
             })?;
@@ -669,7 +700,10 @@ fn pull_repo_internal(repo: &Repository, token: Option<&str>, quiet: bool) -> Re
         .map_err(|e| Error::Config(format!("Failed to analyze merge: {}", e)))?;
 
     if analysis.0.is_up_to_date() {
-        // Already up to date
+        // Already up to date. On Windows the files may not be: finish a write that stopped.
+        if cfg!(windows) {
+            checkout_head(repo).map_err(|e| Error::Config(format!("Failed to write the files: {}", e)))?;
+        }
         return Ok(false);
     } else if analysis.0.is_fast_forward() {
         // Fast-forward merge
@@ -681,7 +715,7 @@ fn pull_repo_internal(repo: &Repository, token: Option<&str>, quiet: bool) -> Re
             .map_err(|e| Error::Config(format!("Failed to update reference: {}", e)))?;
         repo.set_head(reference.name().unwrap())
             .map_err(|e| Error::Config(format!("Failed to set HEAD: {}", e)))?;
-        repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))
+        checkout_head(repo)
             .map_err(|e| Error::Config(format!("Failed to checkout: {}", e)))?;
 
         // Updates were made
@@ -693,6 +727,15 @@ fn pull_repo_internal(repo: &Repository, token: Option<&str>, quiet: bool) -> Re
                 .to_string(),
         ));
     }
+}
+
+/// Make the files on disk match HEAD: git's own forced checkout, or on Windows govbot
+/// writes them (checkout.rs).
+fn checkout_head(repo: &Repository) -> Result<()> {
+    if cfg!(windows) {
+        return crate::checkout::write_head(repo);
+    }
+    Ok(repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))?)
 }
 
 /// Pull a repository for a given locale
@@ -726,6 +769,13 @@ fn pull_target(target: &RepoTarget, repos_dir: &Path, token: Option<&str>, quiet
             return Ok(());
         }
     };
+
+    if cfg!(windows) && !crate::checkout::is_windows_layout(&repo) {
+        return Err(Error::Config(format!(
+            "{} isn't a complete govbot clone; run `govbot clone` to clone it again",
+            repo_path
+        )));
+    }
 
     // Pull the latest changes (credentials will be used if token is provided)
     if !quiet {
@@ -1057,37 +1107,25 @@ fn delete_folder(repo_name: &str, repos_dir: &Path) -> Result<()> {
     }
 
     // Use robust removal that handles macOS edge cases
-    if let Err(e) = remove_dir_all_robust(&target_dir) {
-        // If robust removal fails, try using shell command as fallback
-        // This is often more reliable on macOS for stubborn directories
-        let output = std::process::Command::new("rm")
-            .arg("-rf")
-            .arg(&target_dir)
-            .output();
-
-        match output {
-            Ok(result) if result.status.success() => {
-                // Successfully removed via shell command
-                Ok(())
-            }
-            Ok(result) => {
-                // Shell command failed, return original error with shell error info
-                let shell_err = String::from_utf8_lossy(&result.stderr);
-                Err(Error::Config(format!(
-                    "Failed to delete repository {}: {} (shell fallback also failed: {})",
-                    repo_name, e, shell_err
-                )))
-            }
-            Err(shell_err) => {
-                // Couldn't execute shell command, return original error
-                Err(Error::Config(format!(
-                    "Failed to delete repository {}: {} (shell fallback unavailable: {})",
-                    repo_name, e, shell_err
-                )))
-            }
-        }
-    } else {
-        Ok(())
+    let Err(e) = remove_dir_all_robust(&target_dir) else { return Ok(()) };
+    // Windows has no `rm`, and nothing to gain from a shell there: give the error as is.
+    if cfg!(windows) {
+        return Err(Error::Config(format!("Failed to delete repository {}: {}", repo_name, e)));
+    }
+    // If robust removal fails, try using shell command as fallback
+    // This is often more reliable on macOS for stubborn directories
+    match std::process::Command::new("rm").arg("-rf").arg(&target_dir).output() {
+        Ok(result) if result.status.success() => Ok(()),
+        Ok(result) => Err(Error::Config(format!(
+            "Failed to delete repository {}: {} (shell fallback also failed: {})",
+            repo_name,
+            e,
+            String::from_utf8_lossy(&result.stderr)
+        ))),
+        Err(shell_err) => Err(Error::Config(format!(
+            "Failed to delete repository {}: {} (shell fallback unavailable: {})",
+            repo_name, e, shell_err
+        ))),
     }
 }
 

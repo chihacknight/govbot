@@ -1104,6 +1104,8 @@ export function summarize(response: QueryResponse, reposDir?: string, cloned?: C
     lines.push(
       "",
       `Each citation.path is a file under ${join(reposDir, "<citation.repo>")}; ` +
+        // govbot writes `:` in folder names as `_` on Windows; citations keep the repo's `:`.
+        (process.platform === "win32" ? "on this computer each ':' in it is '_' (country_us\\state_il). " : "") +
         "citation.source_url, where present, is the official page to give the person.",
     );
   }
