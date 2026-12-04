@@ -174,9 +174,13 @@
             {#if names.length}
               <p>
                 <span class="k">{label}</span>
-                {#each names as n, i (`${i}-${n}`)}{@const m = placed(n)}{#if i > 0}{", "}{/if}{n}{#if m && partyShort(m.party)}<span class="party" aria-hidden="true">{partyShort(m.party)}</span><span class="sr"
-                      >{` (${m.party}, ${seatLabel(m)})`}</span
-                    >{/if}{/each}
+                <!-- The name's last word, its chip and the comma never break apart, so a line
+                     doesn't start with a comma or a lone chip. -->
+                {#each names as n, i (`${i}-${n}`)}{@const m = placed(n)}{@const cut = n.lastIndexOf(" ") + 1}{#if i > 0}{" "}{/if}{n.slice(0, cut)}<span class="nowrap"
+                    >{n.slice(cut)}{#if m && partyShort(m.party)}<span class="party" aria-hidden="true">{partyShort(m.party)}</span><span class="sr"
+                        >{` (${m.party}, ${seatLabel(m)})`}</span
+                      >{/if}{#if i < names.length - 1},{/if}</span
+                  >{/each}
               </p>
             {/if}
           {/each}
@@ -400,6 +404,9 @@
     font-weight: 600;
     text-transform: capitalize;
     margin-right: 4px;
+  }
+  .nowrap {
+    white-space: nowrap;
   }
   .party {
     display: inline-block;
