@@ -1,7 +1,7 @@
 // `npm test`: the roster matching and people helpers (src/explorer/people.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { indexRoster, matchSponsor, partyShort, seatLabel, sponsoredBills, filterPeople, parties } from "../src/explorer/people.ts";
+import { indexRoster, matchSponsor, rosterCode, partyShort, seatLabel, sponsoredBills, filterPeople, parties } from "../src/explorer/people.ts";
 
 const P = (given, family, party, chamber = "lower", district = "1", extra = {}) => ({
   ocd_person: `ocd-person/${given}-${family}`, name: `${given} ${family}`, given, family, party, chamber, district, ...extra,
@@ -49,6 +49,41 @@ test("name shapes: suffix, district tag, two-word surname, accents", () => {
   assert.equal(who("Ochoa Bogh"), "Marcela Ochoa Bogh");
   assert.equal(who("Pena"), "Ángel Peña", "accents ignored");
   assert.equal(who("Peña, Angel"), "Ángel Peña");
+});
+
+test("a surname ending in v keeps it, and V after a comma is an initial", () => {
+  const pv = indexRoster([P("Anna", "Pavlov", "Democratic"), P("Vera", "Campbell", "Republican")]);
+  assert.equal(matchSponsor(pv, "Anna Pavlov")?.name, "Anna Pavlov");
+  assert.equal(matchSponsor(pv, "Pavlov")?.name, "Anna Pavlov");
+  assert.equal(matchSponsor(pv, "Campbell, V")?.name, "Vera Campbell");
+  assert.equal(matchSponsor(pv, "Campbell, K"), null, "a different initial is someone else");
+});
+
+test("a sole match accepts the display name's and other names' first letter, and an empty given name", () => {
+  const nick = indexRoster([
+    { ...P("Robert", "Hall", "Republican"), name: "Bob Hall" },
+    { ...P("", "Lee", "Democratic"), name: "Dana Lee" },
+    { ...P("William", "Ortiz", "Democratic"), other_names: ["Bill Ortiz"] },
+  ]);
+  assert.equal(matchSponsor(nick, "Bob Hall")?.name, "Bob Hall");
+  assert.equal(matchSponsor(nick, "Robert Hall")?.name, "Bob Hall");
+  assert.equal(matchSponsor(nick, "Dana Lee")?.name, "Dana Lee", "no given name in the roster");
+  assert.equal(matchSponsor(nick, "Bill Ortiz")?.name, "William Ortiz");
+  assert.equal(matchSponsor(nick, "Tom Hall"), null, "still a different first name");
+});
+
+test("a lone one-word namesake doesn't stop the two-word surname", () => {
+  const two = indexRoster([P("Jane", "Bogh", "Democratic"), P("Marcela", "Ochoa Bogh", "Republican")]);
+  assert.equal(matchSponsor(two, "Marcela Ochoa Bogh")?.name, "Marcela Ochoa Bogh");
+  assert.equal(matchSponsor(two, "Jane Bogh")?.name, "Jane Bogh");
+});
+
+test("Congress reads the us roster; other codes are their own or none", () => {
+  assert.equal(rosterCode("usa"), "us");
+  assert.equal(rosterCode("il"), "il");
+  assert.equal(rosterCode("dc"), "dc");
+  assert.equal(rosterCode("../x"), null);
+  assert.equal(rosterCode("ocd"), null);
 });
 
 test("party and seat read as short labels", () => {

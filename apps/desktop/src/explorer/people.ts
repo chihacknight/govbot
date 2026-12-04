@@ -28,6 +28,13 @@ export type Person = {
 
 export type Roster = { schema: number; state: string; generated_at: string; people: Person[] };
 
+/** The roster file a jurisdiction's people come from: its two-letter code, and `us` for
+ *  Congress (`usa`); null when there is none. */
+export function rosterCode(code: string): string | null {
+  if (code === "usa") return "us";
+  return /^[a-z]{2}$/.test(code) ? code : null;
+}
+
 /** Lower-case surname without accents ("Peña" -> "pena"), the key people are looked up by. */
 const fold = (s: string) =>
   s
@@ -48,7 +55,9 @@ export function indexRoster(people: Person[]): RosterIndex {
   return ix;
 }
 
-const SUFFIX = /,?\s*(?:jr|sr|ii|iii|iv|v)\.?\s*$/i;
+// A generational suffix needs a comma or a space before it, so "Pavlov" keeps its "v". "V" is
+// left alone: after a comma it is far more often an initial ("Campbell, V") than "the fifth".
+const SUFFIX = /(?:,\s*|\s+)(?:jr|sr|ii|iii|iv)\.?$/i;
 const letters = (s: string) => s.replace(/[^\p{L}]/gu, "");
 
 /** The one roster person a sponsor's name stands for, or null when it can't be pinned to a
@@ -80,11 +89,18 @@ export function matchSponsor(ix: RosterIndex, name: string | undefined): Person 
   for (const { key, initial } of tries) {
     const found = ix.get(key);
     if (!found?.length) continue;
-    const sameInitial = (p: Person) => fold(p.given).charAt(0) === initial;
+    // The roster's given name can be empty or a legal name where sponsors use another
+    // ("Robert" for "Bob Hall"), so the first word of the display name and of every other
+    // name count too.
+    const initials = (p: Person) =>
+      [p.given, p.name, ...(p.other_names ?? [])].map((n) => fold(n ?? "").replace(/[^\p{L}]/gu, " ").trim().charAt(0)).filter(Boolean);
+    const sameInitial = (p: Person) => initials(p).includes(initial);
     if (found.length === 1) {
       // One current legislator with that surname: it is them unless the sponsor's own first
-      // name says otherwise (then it is probably a former legislator).
-      return !initial || sameInitial(found[0]) ? found[0] : null;
+      // name says otherwise (then it is probably a former legislator, or a two-word surname
+      // still to try).
+      if (!initial || sameInitial(found[0])) return found[0];
+      continue;
     }
     if (initial) {
       const hits = found.filter(sameInitial);

@@ -8,6 +8,7 @@
   import BillPanel from "./BillPanel.svelte";
   import SearchAll from "./SearchAll.svelte";
   import PeopleView from "./PeopleView.svelte";
+  import { resetRosters } from "./rosterStore.ts";
   import ExportButton from "./ExportButton.svelte";
   import {
     index,
@@ -87,6 +88,8 @@
     await tick();
     opener?.focus();
   }
+  // Rosters read for another folder, or before a download or update, are read again.
+  $effect(() => resetRosters(`${folder}|${places.map((p) => `${p.code}:${p.stamp}`).join(",")}`));
 
   $effect(() => {
     if (request) code = request.code;
@@ -206,9 +209,8 @@
     </div>
     <p class="lede">
       {tab === "people"
-        ? "Legislators in the states you downloaded, with their party, district and bills."
-        : "Search and browse the legislation in your folder."}
-      Everything here is read from this computer.
+        ? "Legislators in the places you downloaded, with their party, district and bills. Read from this computer; each roster is downloaded once."
+        : "Search and browse the legislation in your folder. Everything here is read from this computer."}
     </p>
   </div>
 

@@ -4,13 +4,14 @@
   // opens in the bill panel (`onopen`). The roster is downloaded with the state's data; if
   // that didn't happen (offline at the time) the list says so and offers to try again.
   import { invoke } from "@tauri-apps/api/core";
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { chamberLabel, formatDay, thousands } from "./explorer.ts";
   import type { BillRef, Catalog, Place, Row } from "./explorer.ts";
   import {
     filterPeople,
     parties,
     partyShort,
+    rosterCode,
     seatLabel,
     sponsoredBills,
     NO_PEOPLE_FILTERS,
@@ -23,8 +24,8 @@
   type Props = { places: Place[]; onopen: (b: BillRef, from: HTMLElement | null) => void };
   let { places, onopen }: Props = $props();
 
-  // Roster files are named by two-letter codes; other jurisdictions have none.
-  const eligible = $derived(places.filter((p) => p.code.length === 2));
+  // Jurisdictions with a roster file: states by their code, Congress (`usa`) by `us`.
+  const eligible = $derived(places.filter((p) => rosterCode(p.code)));
   let code = $state("");
   let rosterState = $state.raw<RosterState | null>(null);
   let bills = $state.raw<Map<string, Row[]>>(new Map());
@@ -34,6 +35,9 @@
   let filters = $state<PeopleFilters>({ ...NO_PEOPLE_FILTERS });
   let open = $state<string | null>(null);
   let shownBills = $state(15);
+  // Bill counts are still being read (the catalog), so a count of 0 isn't final yet.
+  let billsLoading = $state(false);
+  let searchBox = $state<HTMLInputElement | null>(null);
   let call = 0;
   const catalogs = new Map<string, Row[]>();
 
@@ -57,7 +61,7 @@
     }
     loading = true;
     try {
-      const state = await loadRoster(place.code);
+      const state = await loadRoster(rosterCode(place.code)!);
       if (mine !== call) return;
       rosterState = state;
       bills = new Map();
@@ -68,6 +72,7 @@
   }
 
   async function loadBills(place: Place, key: string, roster: Loaded, mine: number) {
+    billsLoading = true;
     try {
       let rows = catalogs.get(key);
       if (!rows) {
@@ -79,18 +84,32 @@
     } catch (e) {
       // The list still works without bill counts.
       if (mine === call) error = `Bills couldn't be read: ${String(e)}`;
+    } finally {
+      if (mine === call) billsLoading = false;
     }
   }
 
+  // "Download the roster" / "Try again". The jurisdiction can't change meanwhile (the picker
+  // is disabled while busy), and a result that arrives for an older pick is dropped anyway.
   async function retry() {
+    const mine = ++call;
+    const place = eligible.find((p) => p.code === code);
+    if (!place) return;
     busy = true;
     error = "";
     try {
-      rosterState = await downloadRoster(code);
-      const place = eligible.find((p) => p.code === code);
-      if (place && rosterState.kind === "ok") await loadBills(place, `${place.code}|${place.stamp}`, rosterState.loaded, call);
+      const state = await downloadRoster(rosterCode(place.code)!);
+      if (mine !== call) return;
+      rosterState = state;
+      bills = new Map();
+      if (state.kind === "ok") {
+        // The button that was pressed is gone now: put focus on the search box.
+        await tick();
+        searchBox?.focus();
+        await loadBills(place, `${place.code}|${place.stamp}`, state.loaded, mine);
+      }
     } catch (e) {
-      error = String(e);
+      if (mine === call) error = `The roster couldn't be downloaded: ${String(e)}`;
     } finally {
       busy = false;
     }
@@ -119,14 +138,14 @@
     <div class="bar">
       <label>
         <span class="lbl">Jurisdiction</span>
-        <select bind:value={code}>
+        <select bind:value={code} disabled={busy}>
           {#each eligible as p (p.code)}<option value={p.code}>{p.name}</option>{/each}
         </select>
       </label>
       {#if rosterState?.kind === "ok"}
         <label class="grow">
           <span class="lbl">Search</span>
-          <input type="search" bind:value={filters.q} placeholder="Name or district" />
+          <input type="search" bind:value={filters.q} bind:this={searchBox} placeholder="Name or district" />
         </label>
         <label>
           <span class="lbl">Party</span>
@@ -151,17 +170,20 @@
       <div class="note">
         <p role="status">The roster for {place?.name} hasn't been downloaded. It lists who holds each seat; downloading it needs the internet once.</p>
         <button class="primary sm" onclick={retry} disabled={busy}>{busy ? "Downloading…" : "Download the roster"}</button>
+        {#if error}<p class="error" role="alert">{error}</p>{/if}
       </div>
     {:else if rosterState?.kind === "error"}
       <div class="note">
         <p role="alert" class="error">{rosterState.message}</p>
         <button class="ghost sm" onclick={retry} disabled={busy}>{busy ? "Downloading…" : "Try again"}</button>
+        {#if error}<p class="error" role="alert">{error}</p>{/if}
       </div>
     {:else if rosterState?.kind === "ok"}
       <p class="count" role="status">
         {thousands(shown.length)}{shown.length === people.length ? "" : ` of ${thousands(people.length)}`}
         {people.length === 1 ? "person" : "people"}
       </p>
+      <div class="scroll">
       <table>
         <caption class="sr">Legislators of {place?.name}</caption>
         <thead>
@@ -171,18 +193,21 @@
           {#each shown as p (p.ocd_person)}
             {@const mine = bills.get(p.ocd_person) ?? []}
             <tr>
-              <td>
-                <button
-                  class="name"
-                  aria-expanded={open === p.ocd_person}
-                  aria-controls={`bills-${p.ocd_person}`}
-                  disabled={!mine.length}
-                  onclick={() => toggle(p)}>{p.name}</button
-                >
-              </td>
+              <th scope="row">
+                {#if mine.length}
+                  <button
+                    class="name"
+                    aria-expanded={open === p.ocd_person}
+                    aria-controls={`bills-${p.ocd_person}`}
+                    onclick={() => toggle(p)}>{p.name}</button
+                  >
+                {:else}
+                  <span class="name plain">{p.name}</span>
+                {/if}
+              </th>
               <td>{p.party || "—"} {#if partyShort(p.party)}<span class="party" aria-hidden="true">{partyShort(p.party)}</span>{/if}</td>
               <td>{seatLabel(p)}</td>
-              <td class="num">{thousands(countFor(p))}</td>
+              <td class="num">{billsLoading ? "…" : thousands(countFor(p))}</td>
             </tr>
             {#if open === p.ocd_person}
               <tr class="bills" id={`bills-${p.ocd_person}`}>
@@ -205,10 +230,12 @@
           {/each}
         </tbody>
       </table>
+      </div>
       {#if error}<p class="note error" role="alert">{error}</p>{/if}
       <p class="small">
-        Seat holders from the Open States roster (as of {rosterState.loaded.roster.generated_at.slice(0, 10)}). Bills are matched to people by sponsor name; a name
-        shared by two legislators, or a former legislator, is left unmatched, so counts can be low.
+        Seat holders from the Open States roster (as of {rosterState.loaded.roster.generated_at.slice(0, 10)}). Bills are matched to people by sponsor name: a name
+        shared by two legislators, or one whose first name or initial disagrees, is left unmatched, so counts can be low; a
+        sponsor listed by surname alone in an earlier session can be counted for today's namesake.
       </p>
     {/if}
   {/if}
@@ -269,8 +296,14 @@
     border-top: 1px solid var(--gb-border);
     vertical-align: top;
   }
-  th {
+  thead th {
     font-size: 12.5px;
+  }
+  tbody th {
+    font-weight: 400;
+  }
+  .scroll {
+    overflow-x: auto;
   }
   .num {
     text-align: right;
@@ -288,7 +321,7 @@
     cursor: pointer;
     text-align: left;
   }
-  .name:disabled {
+  .name.plain {
     color: inherit;
     text-decoration: none;
     cursor: default;
@@ -310,7 +343,8 @@
   }
   .bills li {
     display: flex;
-    gap: 12px;
+    flex-wrap: wrap;
+    gap: 4px 12px;
     padding: 4px 0;
   }
   .bills .bill-id {
@@ -320,7 +354,7 @@
   .sub {
     margin-left: auto;
     font-size: 12.5px;
-    opacity: 0.75;
+    color: var(--gb-text-muted, var(--gb-text));
     white-space: nowrap;
   }
   .sr {

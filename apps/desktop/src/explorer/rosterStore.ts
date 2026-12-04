@@ -1,6 +1,10 @@
 // Loads rosters through the people_roster command and keeps them, so the people list and
 // every bill panel share one read per jurisdiction. A roster that was never downloaded is
 // `missing`, which is a state to show ("roster not downloaded, try again"), not an error.
+//
+// Only rosters that were read are kept: `missing` and errors are asked again next time (a
+// data download fetches the roster in the background). Everything is dropped when the data
+// folder or what's downloaded in it changes (`resetRosters`).
 
 import { invoke } from "@tauri-apps/api/core";
 import { indexRoster, type Roster, type RosterIndex } from "./people.ts";
@@ -9,6 +13,7 @@ export type Loaded = { roster: Roster; index: RosterIndex };
 export type RosterState = { kind: "ok"; loaded: Loaded } | { kind: "missing" } | { kind: "error"; message: string };
 
 const cache = new Map<string, Promise<RosterState>>();
+let generation = "";
 
 async function read(code: string): Promise<RosterState> {
   try {
@@ -21,21 +26,33 @@ async function read(code: string): Promise<RosterState> {
   }
 }
 
-/** The roster of a two-letter jurisdiction code, read once until `forget` or a fetch. */
+/** Forget every roster when `key` (the data folder and its downloads) differs from last time. */
+export function resetRosters(key: string) {
+  if (key === generation) return;
+  generation = key;
+  cache.clear();
+}
+
+/** A roster by its file code (`rosterCode`): read once while it is there. */
 export function loadRoster(code: string): Promise<RosterState> {
   let p = cache.get(code);
-  if (!p) cache.set(code, (p = read(code)));
+  if (!p) {
+    p = read(code);
+    cache.set(code, p);
+    p.then((s) => {
+      if (s.kind !== "ok" && cache.get(code) === p) cache.delete(code);
+    });
+  }
   return p;
 }
 
-export function forgetRoster(code?: string) {
-  if (code) cache.delete(code);
-  else cache.clear();
-}
-
-/** Download a jurisdiction's roster (network, once), then read it again. */
+/** Download a roster (network, once), then read it again. On failure the cached state is
+ *  dropped too, since the CLI can fail after writing one of its files. */
 export async function downloadRoster(code: string): Promise<RosterState> {
-  await invoke("fetch_roster", { code });
-  forgetRoster(code);
+  try {
+    await invoke("fetch_roster", { code });
+  } finally {
+    cache.delete(code);
+  }
   return loadRoster(code);
 }

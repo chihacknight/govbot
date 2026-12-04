@@ -52,29 +52,31 @@ fn fetch_inner(code: &str) -> Result<(), String> {
     roster_code(code)?;
     let mut c = command(app_cli());
     c.args(["roster", &format!("--state={code}")]).arg(format!("--govbot-dir={}", data_dir().display()));
-    run_checked(c, "govbot roster").map(|_| ())
+    let r = run_checked(c, "govbot roster").map(|_| ());
+    if let Err(e) = &r {
+        connect::log("app", "roster_failed", json!({ "code": code, "error": e }));
+    }
+    r
+}
+
+/// The roster file for a downloaded jurisdiction: its own code, and `us` for Congress
+/// (`usa`); None for anything else.
+fn roster_for(code: &str) -> Option<&str> {
+    let c = if code == "usa" { "us" } else { code };
+    roster_code(c).ok().map(|_| c)
 }
 
 /// Download the roster for one jurisdiction (and the federal one, which the CLI always adds).
 #[tauri::command]
 pub async fn fetch_roster(code: String) -> Result<(), String> {
-    blocking(move || {
-        let r = fetch_inner(&code);
-        if let Err(e) = &r {
-            connect::log("app", "roster_failed", json!({ "code": code, "error": e }));
-        }
-        r
-    })
-    .await
+    blocking(move || fetch_inner(&code)).await
 }
 
 /// After a successful data download: get that jurisdiction's roster, and never fail.
+/// The failure is logged by `fetch_inner`.
 pub fn fetch_quietly(code: &str) {
-    if roster_code(code).is_err() {
-        return;
-    }
-    if let Err(e) = fetch_inner(code) {
-        connect::log("app", "roster_failed", json!({ "code": code, "error": e }));
+    if let Some(c) = roster_for(code) {
+        let _ = fetch_inner(c);
     }
 }
 
@@ -116,9 +118,13 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_fetch_never_panics_or_returns() {
-        // No CLI is installed in tests, so the call fails; fetch_quietly must swallow it.
-        fetch_quietly("wy");
+    fn congress_reads_the_us_roster_and_odd_codes_none() {
+        assert_eq!(roster_for("usa"), Some("us"));
+        assert_eq!(roster_for("il"), Some("il"));
+        for bad in ["", "ocd", "../x", "IL", "--state"] {
+            assert_eq!(roster_for(bad), None, "{bad}");
+        }
+        // An odd code never reaches the CLI (so this test runs nothing).
         fetch_quietly("../x");
     }
 }

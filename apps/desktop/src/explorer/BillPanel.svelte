@@ -7,7 +7,7 @@
   import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
   import { onMount, tick } from "svelte";
   import { loadRoster, type Loaded as RosterLoaded } from "./rosterStore.ts";
-  import { matchSponsor, partyShort, seatLabel } from "./people.ts";
+  import { matchSponsor, partyShort, rosterCode, seatLabel } from "./people.ts";
   import { chamberLabel, formatDay, localToday } from "./explorer.ts";
   import type { BillRef } from "./explorer.ts";
   import {
@@ -57,7 +57,8 @@
 
   onMount(() => {
     load();
-    if (bill.state.length === 2) loadRoster(bill.state).then((r) => (roster = r.kind === "ok" ? r.loaded : null));
+    const rc = rosterCode(bill.state);
+    if (rc) loadRoster(rc).then((r) => (roster = r.kind === "ok" ? r.loaded : null));
     tick().then(() => closeButton?.focus());
   });
 
@@ -173,11 +174,8 @@
             {#if names.length}
               <p>
                 <span class="k">{label}</span>
-                {#each names as n, i (`${i}-${n}`)}{@const m = placed(n)}{#if i > 0}{", "}{/if}{n}{#if m && partyShort(m.party)}<span
-                      class="party"
-                      role="img"
-                      title={`${m.party}, ${seatLabel(m)}`}
-                      aria-label={`${m.party}, ${seatLabel(m)}`}>{partyShort(m.party)}</span
+                {#each names as n, i (`${i}-${n}`)}{@const m = placed(n)}{#if i > 0}{", "}{/if}{n}{#if m && partyShort(m.party)}<span class="party" aria-hidden="true">{partyShort(m.party)}</span><span class="sr"
+                      >{` (${m.party}, ${seatLabel(m)})`}</span
                     >{/if}{/each}
               </p>
             {/if}
