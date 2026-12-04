@@ -2780,7 +2780,7 @@ async fn run_build_command(cmd: Command) -> anyhow::Result<()> {
 async fn run_update_command() -> anyhow::Result<()> {
     use govbot::self_update;
     let url = self_update::nightly_url();
-    let exe = self_update::installed_exe().ok_or_else(|| anyhow::anyhow!("USERPROFILE is not set"))?;
+    let exe = self_update::running_exe()?;
     eprintln!("🔄 Updating govbot to the latest nightly version...");
     eprintln!("Downloading {url}");
     let bytes = reqwest::get(&url).await?.error_for_status()?.bytes().await?;

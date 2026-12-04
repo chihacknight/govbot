@@ -17,6 +17,9 @@ jobs:
   build:
     name: Build ${{ matrix.os }} (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
+    # Windows is the newest target: a Windows-only break must not hold back the other
+    # builds or the bundle. Its file is then missing from that night's release (warned below).
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -217,6 +220,9 @@ jobs:
               done
             fi
           done
+          if [ ! -f release_files/govbot-windows-x86_64.exe ]; then
+            echo "::warning::No Windows CLI this run; install-nightly.ps1 and govbot update fail on Windows until the next good build."
+          fi
           if [ ! -f release_files/govbot.mcpb ]; then
             echo "::warning::No Claude Desktop bundle this run (mcp-bundle: ${{ needs.mcp-bundle.result }}); releasing the CLI only."
           fi

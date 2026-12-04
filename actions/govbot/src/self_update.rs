@@ -17,10 +17,10 @@ pub fn nightly_url() -> String {
         })
 }
 
-/// Where the install script puts govbot on Windows: `%USERPROFILE%\.govbot\bin\govbot.exe`.
-pub fn installed_exe() -> Option<PathBuf> {
-    let home = std::env::var_os("USERPROFILE")?;
-    Some(PathBuf::from(home).join(".govbot").join("bin").join("govbot.exe"))
+/// The govbot that is running, which `govbot update` replaces: wherever it came from
+/// (the install script's `%USERPROFILE%\.govbot\bin`, a copy on PATH, a build).
+pub fn running_exe() -> std::io::Result<PathBuf> {
+    std::env::current_exe()
 }
 
 /// Put `new` at `exe`, even while `exe` is running. The current file is renamed to

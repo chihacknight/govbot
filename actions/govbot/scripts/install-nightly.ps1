@@ -48,4 +48,15 @@ if (-not (($path -split ';') -contains $dir)) {
 $key.Close()
 $env:Path = "$dir;$env:Path"
 
+# govbot.exe uses the Visual C++ runtime. Without it Windows can't start the program, and
+# may only show a dialog, so look for it first.
+$vcredist = 'https://aka.ms/vs/17/release/vc_redist.x64.exe'
+$missing = 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll' |
+  Where-Object { -not (Test-Path (Join-Path $env:SystemRoot "System32\$_")) }
+if ($missing) {
+  throw "govbot is installed, but needs the Microsoft Visual C++ Redistributable (x64), which this computer doesn't have ($($missing -join ', ') missing). Install it from $vcredist, then run: govbot --version"
+}
 & $exe --version
+if ($LASTEXITCODE -ne 0) {
+  throw "govbot is installed at $exe, but it didn't start (exit code $LASTEXITCODE). If the Microsoft Visual C++ Redistributable (x64) isn't installed, install it from $vcredist and try again."
+}
