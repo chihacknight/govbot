@@ -76,7 +76,16 @@
   function explore(c: string) {
     code = c;
     tab = "bills";
+    void toHeading();
+  }
+  // When the screen changes under the focused button (a state chosen on the map or on Home),
+  // focus goes to the heading, so a screen reader says where it is and Tab carries on from
+  // the top rather than from nowhere.
+  let heading: HTMLElement | null = null;
+  async function toHeading() {
     window.scrollTo(0, 0);
+    await tick();
+    heading?.focus();
   }
   let code = $state("");
   type Loaded = { code: string; catalog: Catalog; ix: Indexed };
@@ -123,6 +132,7 @@
     if (request) {
       code = request.code;
       tab = "bills";
+      void toHeading();
     }
   });
   // Keep `code` on a downloaded jurisdiction: the last one looked at, else the first.
@@ -233,7 +243,7 @@
 <div class="explorer" inert={selected !== null}>
   <div class="intro">
     <div class="title-row">
-      <h1>{tab === "people" ? "Explore people" : tab === "map" ? "Explore your downloads" : "Explore bills"}</h1>
+      <h1 bind:this={heading} tabindex="-1">{tab === "people" ? "Explore people" : tab === "map" ? "Explore your downloads" : "Explore bills"}</h1>
       {#if places.length}
         <div class="tabs" role="group" aria-label="What to explore">
           <button aria-pressed={tab === "map"} onclick={() => (tab = "map")}>Map</button>
@@ -492,6 +502,10 @@
   }
   .intro h1 {
     margin: 0 0 6px;
+  }
+  /* Focused only by script, to move the reading point; it isn't a control. */
+  .intro h1:focus {
+    outline: none;
   }
   .lede {
     margin: 0;
