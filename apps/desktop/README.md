@@ -69,6 +69,12 @@ and a finished download offers one too.
   (`src/explorer/search.ts`: same rules, results grouped by state, newest first, capped with
   a per-state minimum so a small state isn't crowded out). **Export CSV** saves the rows
   you're looking at (`csv_export.rs`: the save dialog is opened there, not in the window, and the file is written only to the path it returns).
+- **People** (the Bills | People switch) lists who holds each seat, with party, district
+  and the bills they sponsor in your download; a bill opens in the same panel, and the panel
+  marks sponsors' party. It reads the roster `govbot roster --state <code>` saves in
+  `<data folder>/roster/<code>.json` (Congress uses `us.json`). A data download fetches that roster afterwards (the
+  only network use here; a failure is logged and never fails the download), and the list
+  offers to try again if it's missing.
 - `npm test` runs the Explorer's logic tests (`tests/*.test.mjs`, Node 22.18+, no framework).
 
 ## Connect states
