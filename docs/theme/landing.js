@@ -1079,7 +1079,7 @@
         dl.href = base + d.f;
         dlT.firstChild.nodeValue = d.t;
         dlS.textContent = d.s;
-        if (tip) tip.textContent = d.tip + (os === "win" ? "" : " More under Help.");
+        if (tip) tip.textContent = d.tip;
       } catch (e) { /* keep the Mac default */ }
     }
     root.querySelectorAll(".cl-chip").forEach(function (chip) {

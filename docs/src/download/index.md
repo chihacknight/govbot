@@ -46,15 +46,6 @@
 <button class="cl-chip" type="button">Use Govbot: download Wyoming and show me the newest bills.<em>Copy</em></button>
 <button class="cl-chip" type="button">Use Govbot: is Govbot up to date?<em>Copy</em></button>
 </div>
-<h3 class="cl-h2">Help</h3>
-<div class="cl-faq">
-<details open><summary>Will it open on my computer?</summary><p>Early builds may be unsigned, so your computer may warn you the first time.</p><ul><li><b>Mac:</b> open Govbot once and click <b>Done</b> on the warning. Then go to <b>System Settings → Privacy &amp; Security</b>, click <b>Open Anyway</b> next to Govbot, and confirm.</li><li><b>Linux (.AppImage):</b> run <span class="gl-mono">chmod +x Govbot-linux-x64.AppImage</span>, then run the file.</li></ul></details>
-<details><summary>Already use Claude Code? Prefer the terminal?</summary><p>You can skip the app. The <a href="#cli">command line</a> below has the install and every command, and the <a href="https://github.com/chihacknight/govbot#readme" target="_blank" rel="noopener">README ↗</a> has the setup for Claude.</p></details>
-<details><summary>Claude searched the web instead of using Govbot</summary><p>Start your question with “Use Govbot”. Open Govbot Desktop and check that Claude shows as connected. For Claude Desktop, restart it after you connect.</p></details>
-<details><summary>Where is my data, and what leaves my computer?</summary><p>Everything is in <span class="gl-mono">govbot-workspace</span> in your home folder: the public legislation you downloaded and a <span class="gl-mono">govbot.yml</span> file with the topics you care about, which you can open and edit. Govbot downloads public data from GitHub. It never asks for your address and never sends what you look up anywhere. Claude itself still sees your conversation, as with any chat.</p></details>
-<details><summary>Which states are covered?</summary><p>All 50 states, Washington D.C., U.S. Congress and the territories. Coverage varies. For example, Massachusetts publishes no roll-call votes, and Govbot tells you when something isn't in the data instead of guessing.</p></details>
-<details><summary>Can I ask from my phone, with nothing installed?</summary><p>Yes. Give any AI assistant the <a href="../llms.txt">llms.txt</a> guide and it can read the data straight from GitHub. See <a href="#ai">Ask an AI</a>.</p></details>
-</div>
 </div>
 </section>
 
