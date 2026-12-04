@@ -6,7 +6,7 @@
 /** One jurisdiction Govbot can download, from the Data list. */
 export type Jurisdiction = { code: string; name: string };
 /** The overview command's answer (src-tauri/src/overview.rs): bills per downloaded code. */
-export type Overview = { states: { code: string; bills: number }[] };
+export type Overview = { states: { code: string; bills: number }[]; failed: { code: string; error: string }[] };
 
 /** -1 not downloaded, 0 downloaded with no bills, then 1 (quieter) to 3 (busiest). */
 export type Level = -1 | 0 | 1 | 2 | 3;
@@ -29,11 +29,11 @@ export const LEVEL_LABEL: Record<Level, string> = {
 };
 
 /** Each code's level. Downloaded codes are the keys of `counts`; the thresholds are the
- *  67th and 90th percentiles of the non-zero counts, as on the site, so with one state it's
- *  simply "busiest". */
+ *  67th and 90th percentiles of the non-zero counts, as on the site, taken by nearest rank
+ *  so two or three states still get different shades (one state is simply "busiest"). */
 export function levels(codes: string[], counts: Map<string, number>): Map<string, Level> {
   const nz = [...counts.values()].filter((n) => n > 0).sort((a, b) => a - b);
-  const q = (p: number) => (nz.length ? nz[Math.min(nz.length - 1, Math.floor((nz.length - 1) * p))] : 0);
+  const q = (p: number) => (nz.length ? nz[Math.max(0, Math.ceil(nz.length * p) - 1)] : 0);
   const t2 = q(0.67);
   const t3 = q(0.9);
   const out = new Map<string, Level>();
@@ -61,8 +61,10 @@ export function listOrder(all: Jurisdiction[], counts: Map<string, number>): Jur
   });
 }
 
-/** The accessible name of a state on the map: "Illinois, 12,809 bills" / "Texas, not downloaded". */
-export function stateLabel(name: string, n: number | undefined): string {
+/** The accessible name of a state on the map: "Illinois, 12,809 bills" / "Texas, not
+ *  downloaded" / "Maine, downloaded but couldn't be read". */
+export function stateLabel(name: string, n: number | undefined, unreadable = false): string {
+  if (unreadable) return `${name}, downloaded but couldn't be read`;
   if (n === undefined) return `${name}, not downloaded`;
   return `${name}, ${n.toLocaleString("en-US")} ${n === 1 ? "bill" : "bills"}`;
 }

@@ -65,7 +65,7 @@
 
   /** The picker's "All downloaded" choice: one search box over every jurisdiction. */
   const ALL = "*";
-  /** Map (every state, and recent activity), Bills (the table and search) or People
+  /** Map (every state, shaded by its bills), Bills (the table and search) or People
    *  (legislators from the roster, and their bills). The last one used is remembered. */
   type Tab = "map" | "bills" | "people";
   const TAB_KEY = "govbot-explorer-tab";
@@ -123,7 +123,10 @@
     const saved = localStorage.getItem(LAST_KEY);
     code = ok(saved) ? saved! : (places[0]?.code ?? "");
   });
+  // The table's catalog, read only when Bills is showing: behind the map it would read a
+  // big state's every row for nothing (the map's counts come from explorer_overview).
   $effect(() => {
+    if (tab === "map") return;
     const place = places.find((p) => p.code === code);
     const key = place ? `${folder}|${place.code}|${place.stamp}` : "";
     untrack(() => load(place, key));
@@ -255,7 +258,7 @@
     </section>
   {:else if tab === "map"}
     <section class="pane" aria-label="Map">
-      <MapView {places} {jurisdictions} {folder} onexplore={explore} ondownload={(j) => goToData(j)} />
+      <MapView {places} {jurisdictions} {folder} onexplore={explore} ondownload={goToData} />
     </section>
   {:else if tab === "people"}
     <section class="pane" aria-label="People">

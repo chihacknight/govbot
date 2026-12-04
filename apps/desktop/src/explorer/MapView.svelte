@@ -8,9 +8,9 @@
 <script lang="ts">
   // The Explorer's map: every state, coloured by how many bills you downloaded for it, with
   // Congress and the territories as chips beside it, and a list view of the same thing. The
-  // Explorer's one Recent list is RecentStrip, on the Bills tab. The rules are the website's old Explore
-  // Legislation map (src/explorer/map.ts); counts come from the
-  // explorer_overview command (src-tauri/src/overview.rs).
+  // rules are the website's old Explore Legislation map (src/explorer/map.ts); counts come
+  // from the explorer_overview command (src-tauri/src/overview.rs). The Explorer's one
+  // Recent list is RecentStrip, on the Bills tab.
   import { invoke } from "@tauri-apps/api/core";
   import { untrack } from "svelte";
   import { thousands } from "./explorer.ts";
@@ -32,13 +32,18 @@
   let geo = $state.raw<Geo | null>(null);
   let overview = $state.raw<Overview | null>(null);
   let error = $state("");
+  // The outlines failing to load is its own error: a later count must not hide it.
+  let geoError = $state("");
   let slow = $state(false);
   // The state under the pointer or keyboard focus, named under the map.
   let hover = $state<string | null>(null);
+  // The state with keyboard focus: its ring is drawn again on top, so neighbours drawn
+  // after it can't cover half of it.
+  let focused = $state<string | null>(null);
   let call = 0;
 
   // The outlines are 140 KB: a chunk of their own, read the first time the map is shown.
-  import("./us-states.json").then((m) => (geo = (m.default ?? m) as Geo)).catch((e) => (error = String(e)));
+  import("./us-states.json").then((m) => (geo = m.default as Geo)).catch((e) => (geoError = String(e)));
 
   $effect(() => {
     const key = `${folder}|${places.map((p) => `${p.code}:${p.stamp}`).join(",")}`;
@@ -69,6 +74,8 @@
   }
 
   const counts = $derived(new Map((overview?.states ?? []).map((s) => [s.code, s.bills])));
+  // Downloaded but unreadable (one bad folder): shown as here, never offered for download.
+  const unreadable = $derived(new Set((overview?.failed ?? []).map((f) => f.code)));
   const total = $derived([...counts.values()].reduce((a, b) => a + b, 0));
   // Names from the Data list; a downloaded place it doesn't know keeps its own.
   const all = $derived.by(() => {
@@ -81,10 +88,16 @@
   const level = $derived(levels([...mapCodes, ...all.map((j) => j.code)], counts));
   const named = $derived(new Map(all.map((j) => [j.code, j.name])));
   const nameOf = (code: string) => named.get(code) ?? geo?.states.find((s) => s.id.toLowerCase() === code)?.name ?? code.toUpperCase();
-  const lv = (code: string): Level => level.get(code) ?? -1;
+  const lv = (code: string): Level => (unreadable.has(code) ? 0 : (level.get(code) ?? -1));
+  const here = (code: string) => counts.has(code) || unreadable.has(code);
+  const label = (code: string, name = nameOf(code)) => stateLabel(name, counts.get(code), unreadable.has(code));
+  const notShown = $derived(
+    (overview?.failed ?? []).map((f) => `${nameOf(f.code)} (${f.error})`).join("; "),
+  );
+  const focusedPath = $derived(focused ? geo?.states.find((s) => s.id.toLowerCase() === focused)?.d : undefined);
 
   function choose(code: string) {
-    if (counts.has(code)) onexplore(code);
+    if (here(code)) onexplore(code);
     else ondownload({ code, name: nameOf(code) });
   }
   function key(e: KeyboardEvent, code: string) {
@@ -94,11 +107,12 @@
     }
   }
   const hoverLine = $derived.by(() => {
-    if (!hover) return "Click a state to see its bills, or one that isn't here to download it.";
+    if (!hover) return "Choose a state to see its bills, or one that isn't here to download it.";
+    if (unreadable.has(hover)) return `${nameOf(hover)}: downloaded, but its bills couldn't be read. Open it to see why.`;
     const n = counts.get(hover);
     return n === undefined
-      ? `${nameOf(hover)}: not downloaded. Click to download it.`
-      : `${nameOf(hover)}: ${thousands(n)} ${n === 1 ? "bill" : "bills"}. Click to explore.`;
+      ? `${nameOf(hover)}: not downloaded. Choose it to download.`
+      : `${nameOf(hover)}: ${thousands(n)} ${n === 1 ? "bill" : "bills"}. Choose it to explore.`;
   });
 </script>
 
@@ -112,8 +126,8 @@
   {/if}
 </div>
 
-{#if error}
-  <p class="error" role="alert">Couldn't read what's downloaded: {error}</p>
+{#if error || geoError}
+  <p class="error" role="alert">{geoError ? `Couldn't load the map: ${geoError}` : `Couldn't read what's downloaded: ${error}`}</p>
 {:else if !overview || !geo}
   <div class="waiting" aria-busy="true">
     <span class="spin" aria-hidden="true"></span>
@@ -122,7 +136,9 @@
       {#if slow}<br /><span class="small">The first time for a state, Govbot builds an index of its bills. That takes a few seconds.</span>{/if}
     </p>
   </div>
-{:else if view === "map"}
+{:else}
+  {#if notShown}<p class="error" role="alert">Couldn't read some downloads: {notShown}. The other states are shown.</p>{/if}
+  {#if view === "map"}
   <div class="map">
     <svg viewBox={geo.viewBox} role="group" aria-label="Map of the states. Each state is a button; the list view has the same information.">
       <defs>
@@ -138,18 +154,22 @@
           d={s.d}
           fill={FILL[lv(code)]}
           class="st"
-          class:here={counts.has(code)}
           role="button"
           tabindex="0"
-          aria-label={stateLabel(s.name, counts.get(code))}
+          aria-label={label(code, s.name)}
           onclick={() => choose(code)}
           onkeydown={(e) => key(e, code)}
           onpointerenter={() => (hover = code)}
           onpointerleave={() => (hover = null)}
-          onfocus={() => (hover = code)}
-          onblur={() => (hover = null)}
-        ><title>{stateLabel(s.name, counts.get(code))}</title></path>
+          onfocus={() => (hover = focused = code)}
+          onblur={() => (hover = focused = null)}
+        ><title>{label(code, s.name)}</title></path>
       {/each}
+      {#if focusedPath}
+        <!-- The focus ring, last so nothing paints over it: a dark halo, then white. -->
+        <path d={focusedPath} class="ring halo" aria-hidden="true" />
+        <path d={focusedPath} class="ring" aria-hidden="true" />
+      {/if}
     </svg>
   </div>
   <p class="hint" aria-hidden="true">{hoverLine}</p>
@@ -159,7 +179,7 @@
       {#each chips as j (j.code)}
         {@const l = lv(j.code)}
         {@const name = j.code === "usa" ? "Congress" : j.name}
-        <button class="chip" class:here={l !== -1} aria-label={stateLabel(name, counts.get(j.code))} onclick={() => choose(j.code)}>
+        <button class="chip" class:here={l !== -1} aria-label={label(j.code, name)} onclick={() => choose(j.code)}>
           <span class="sw" class:hatch={l === -1} style:background={l === -1 ? undefined : FILL[l]} aria-hidden="true"></span>
           {name}{#if counts.has(j.code)}<span class="n">{thousands(counts.get(j.code) ?? 0)}</span>{/if}
         </button>
@@ -172,7 +192,7 @@
     <span>More</span>
     <span class="sw hatch"></span><span>Not downloaded</span>
   </div>
-{:else}
+  {:else}
   <div class="scroll">
     <table>
       <caption class="sr">Every jurisdiction, downloaded first, busiest first.</caption>
@@ -182,9 +202,9 @@
           {@const n = counts.get(j.code)}
           <tr>
             <th scope="row">{j.name}</th>
-            <td class="num">{n === undefined ? "Not downloaded" : thousands(n)}</td>
+            <td class="num">{unreadable.has(j.code) ? "Couldn't be read" : n === undefined ? "Not downloaded" : thousands(n)}</td>
             <td class="act">
-              {#if n === undefined}
+              {#if !here(j.code)}
                 <button class="link" onclick={() => ondownload(j)} aria-label={`Download ${j.name}`}>Download</button>
               {:else}
                 <button class="link" onclick={() => onexplore(j.code)} aria-label={`Explore ${j.name}'s bills`}>Explore</button>
@@ -195,6 +215,7 @@
       </tbody>
     </table>
   </div>
+  {/if}
 {/if}
 
 <style>
@@ -270,11 +291,16 @@
   .st:hover {
     filter: brightness(1.16);
   }
-  /* Keyboard focus: a white edge, drawn over the neighbours by the browser's paint order
-     being close enough at this size. */
-  .st:focus-visible {
+  /* Keyboard focus: the ring paths drawn last (see the markup), so it's whole. */
+  .ring {
+    fill: none;
     stroke: #fff;
-    stroke-width: 3;
+    stroke-width: 2.6;
+    pointer-events: none;
+  }
+  .ring.halo {
+    stroke: #0a0e16;
+    stroke-width: 7;
   }
   .hint {
     margin: 8px 0 0;

@@ -9,10 +9,19 @@ test("heat levels: not here, empty, then quantiles of the non-zero counts", () =
   const lv = levels(["il", "ma", "mi", "oh", "pa", "wy", "nc", "tx"], counts);
   assert.equal(lv.get("tx"), -1, "not downloaded");
   assert.equal(lv.get("nc"), 0, "downloaded, no bills");
-  // Non-zero, sorted: 500 3000 5000 6000 11287 12809; 67th percentile 6000, 90th 11287.
-  assert.deepEqual(["il", "ma", "mi", "pa", "oh", "wy"].map((c) => lv.get(c)), [3, 3, 2, 1, 1, 1]);
+  // Non-zero, sorted: 500 3000 5000 6000 11287 12809; by nearest rank the 67th percentile
+  // is the 5th (11287) and the 90th the 6th (12809).
+  assert.deepEqual(["il", "ma", "mi", "pa", "oh", "wy"].map((c) => lv.get(c)), [3, 2, 1, 1, 1, 1]);
   // Every level has a fill.
   for (const v of lv.values()) assert.ok(FILL[v]);
+});
+
+test("two or three states get different shades", () => {
+  const two = levels(["wy", "il"], new Map([["wy", 40], ["il", 12809]]));
+  assert.deepEqual([two.get("wy"), two.get("il")], [1, 3]);
+  const three = levels(["wy", "oh", "il"], new Map([["wy", 40], ["oh", 3000], ["il", 12809]]));
+  assert.notEqual(three.get("oh"), three.get("il"), "OH and IL apart");
+  assert.equal(three.get("il"), 3);
 });
 
 test("one downloaded state is the busiest; none is all hatched", () => {
@@ -32,6 +41,7 @@ test("a state's accessible name says its count or that it isn't here", () => {
   assert.equal(stateLabel("Illinois", 12809), "Illinois, 12,809 bills");
   assert.equal(stateLabel("Wyoming", 1), "Wyoming, 1 bill");
   assert.equal(stateLabel("Texas", undefined), "Texas, not downloaded");
+  assert.equal(stateLabel("Maine", undefined, true), "Maine, downloaded but couldn't be read");
 });
 
 test("the outlines file has the 50 states and DC, each with a path", () => {
