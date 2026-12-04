@@ -57,8 +57,9 @@ test("reading with no workspace leaves no workspace behind", async () => {
 
   assert.equal(existsSync(ws), false, "a read created the workspace");
   // The CLI still ran (from the home directory), so the person gets its answer
-  // rather than a confusing spawn error.
-  assert.match(readFileSync(callLog, "utf8"), /^query bills /m);
+  // rather than a confusing spawn error. (The stub that logs calls is an sh script,
+  // which Windows can't start.)
+  if (process.platform !== "win32") assert.match(readFileSync(callLog, "utf8"), /^query bills /m);
 });
 
 test("reading an existing workspace changes no file, and a later setup keeps edits", async () => {
