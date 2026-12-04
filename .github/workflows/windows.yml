@@ -1,0 +1,116 @@
+# Windows test bench: builds and tests the govbot CLI, the MCP server and Govbot Desktop on
+# windows-latest. Nothing here publishes anything; it only proves the Windows build works.
+#
+# Checkout: some test data has ':' in its file names (`country:us/state:wy/...`), which
+# Windows can't hold, so a plain checkout fails. Each job checks out every folder except
+# those (scripts/windows_sparse_dirs.py picks them), with a sparse index so git never
+# writes a ':' name, then removes .git: Cargo lists a package's files with libgit2, which
+# can't read a sparse index.
+name: Windows
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/windows.yml"
+      - "scripts/windows_sparse_dirs.py"
+      - "actions/govbot/**"
+      - "actions/mcp/**"
+      - "apps/desktop/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CHECKOUT: |
+    git init -q .
+    git config core.autocrlf false
+    git config core.longpaths true
+    git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+    git fetch -q --no-tags --depth=1 origin "+$GITHUB_SHA:refs/remotes/origin/ci"
+    git show refs/remotes/origin/ci:scripts/windows_sparse_dirs.py > "$RUNNER_TEMP/sparse.py"
+    git ls-tree -r --name-only refs/remotes/origin/ci | python "$RUNNER_TEMP/sparse.py" > "$RUNNER_TEMP/cone.txt"
+    git sparse-checkout init --cone --sparse-index
+    git sparse-checkout set --stdin < "$RUNNER_TEMP/cone.txt"
+    git checkout -q --force refs/remotes/origin/ci
+    rm -rf .git
+
+jobs:
+  cli:
+    name: govbot CLI
+    runs-on: windows-latest
+    steps:
+      - name: Checkout (without ':' file names)
+        run: eval "$CHECKOUT"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: actions/govbot
+      - name: Tests
+        working-directory: actions/govbot
+        run: cargo test --no-fail-fast
+
+  mcp:
+    name: MCP server
+    runs-on: windows-latest
+    steps:
+      - name: Checkout (without ':' file names)
+        run: eval "$CHECKOUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tests
+        working-directory: actions/mcp
+        run: |
+          npm ci
+          npm run build
+          npm test
+
+  desktop:
+    name: Govbot Desktop
+    runs-on: windows-latest
+    steps:
+      - name: Checkout (without ':' file names)
+        run: eval "$CHECKOUT"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            actions/govbot
+            apps/desktop/src-tauri
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build bundled programs (govbot CLI + govbot-mcp)
+        working-directory: apps/desktop
+        run: sh scripts/build-sidecars.sh x86_64-pc-windows-msvc
+      - name: Check the compiled MCP server answers
+        working-directory: apps/desktop
+        run: |
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | (cat; sleep 3) | src-tauri/binaries/govbot-mcp-x86_64-pc-windows-msvc.exe > mcp.out
+          grep -q '"name":"query"' mcp.out
+      - name: Install app dependencies
+        working-directory: apps/desktop
+        run: npm ci
+      - name: Check the UI
+        working-directory: apps/desktop
+        run: npm run check
+      - name: Backend tests
+        working-directory: apps/desktop/src-tauri
+        run: cargo test
+      - name: Build the installer (unsigned, not uploaded)
+        working-directory: apps/desktop
+        run: npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
