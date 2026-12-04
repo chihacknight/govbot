@@ -119,3 +119,18 @@ test("the limit cuts the list, not the count", () => {
   assert.equal(f.rows.length, 1);
   assert.equal(f.total, 2);
 });
+
+test("when the list is cut, every state keeps its newest matches", () => {
+  const many = indexAll([
+    { name: "Illinois", rows: Array.from({ length: 30 }, (_, i) => row("il", `HB ${i}`, "Act", { latest_action: `2026-06-${String(30 - i).padStart(2, "0")}` })) },
+    { name: "Wyoming", rows: Array.from({ length: 3 }, (_, i) => row("wy", `HB ${i}`, "Act", { latest_action: `2025-01-0${i + 1}` })) },
+  ]);
+  const f = searchAll(many, "act", 12, 4);
+  assert.equal(f.total, 33);
+  assert.equal(f.rows.length, 12);
+  assert.equal(f.rows.filter((r) => r.state === "wy").length, 3, "all three Wyoming bills are shown");
+  assert.equal(f.rows.filter((r) => r.state === "il").length, 9);
+  const il = f.rows.filter((r) => r.state === "il").map((r) => r.latest_action);
+  assert.deepEqual(il, [...il].sort().reverse(), "newest first within a state");
+  assert.deepEqual(f.rows.map((r) => r.latest_action), [...f.rows.map((r) => r.latest_action)].sort().reverse(), "still newest first overall");
+});
