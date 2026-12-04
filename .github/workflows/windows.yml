@@ -179,6 +179,8 @@ jobs:
           $env:GOVBOT_NIGHTLY_URL = 'http://127.0.0.1:8766/govbot.exe'
           try { ./actions/govbot/scripts/install-nightly.ps1; $ok = $true } catch { $ok = $false; Write-Host "refused as expected: $_" }
           if ($ok) { throw "the install said it worked" }
+          # The stand-in's exit code would otherwise fail this step.
+          exit 0
       - name: Stop the stand-in and the server
         if: always()
         shell: pwsh
