@@ -13,7 +13,7 @@
 //! 21,000 characters, so the whole prompt (instructions + notes + bill) is held to 17,000 and
 //! the bill gets what is left, never less than 1,500.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Instant;
 
@@ -288,7 +288,9 @@ pub fn run(options: &Options, backend: &dyn Backend, progress: &mut dyn FnMut(&E
                 None => None,
             };
             let mut file = summary::load(&options.tags_dir, jurisdiction, &session_id)?.unwrap_or_default();
-            let mut dirty = 0usize;
+            // What this run changed since it last saved: merged into the file as it is on disk
+            // then, so another writer's entries are kept.
+            let mut pending: BTreeMap<String, SummaryEntry> = BTreeMap::new();
             let mut stop = false;
 
             scan::for_each_bill(&options.repos_dir, jurisdiction, Some(&session_id), |bill| {
@@ -338,8 +340,9 @@ pub fn run(options: &Options, backend: &dyn Backend, progress: &mut dyn FnMut(&E
                         progress(&event("would_run", Some("no text: would record that".into())));
                         return Ok(ControlFlow::Continue);
                     }
-                    file.summaries.insert(key, entry_for(None, SOURCE_TEXT, Some(REASON_NO_TEXT), &model, &text_hash, 0, false));
-                    dirty += 1;
+                    let entry = entry_for(None, SOURCE_TEXT, Some(REASON_NO_TEXT), &model, &text_hash, 0, false);
+                    file.summaries.insert(key.clone(), entry.clone());
+                    pending.insert(key, entry);
                     report.no_text += 1;
                     progress(&event("no_text", None));
                     return Ok(ControlFlow::Continue);
@@ -369,23 +372,23 @@ pub fn run(options: &Options, backend: &dyn Backend, progress: &mut dyn FnMut(&E
                             }
                             Parsed::Ok { headline, summary } => {
                                 let entry = entry_for(Some((headline, summary)), material.source, None, &model, &text_hash, built.chars_read, built.truncated);
-                                file.summaries.insert(key, entry);
-                                dirty += 1;
+                                file.summaries.insert(key.clone(), entry.clone());
+                                pending.insert(key, entry);
                                 report.written += 1;
                                 progress(&event("written", None));
                             }
                         }
                     }
                 }
-                if dirty >= SAVE_EVERY {
-                    summary::save(&options.tags_dir, jurisdiction, &session_id, &file)?;
-                    dirty = 0;
+                if pending.len() >= SAVE_EVERY {
+                    summary::merge_save(&options.tags_dir, jurisdiction, &session_id, &pending)?;
+                    pending.clear();
                 }
                 Ok(ControlFlow::Continue)
             })?;
 
-            if dirty > 0 {
-                summary::save(&options.tags_dir, jurisdiction, &session_id, &file)?;
+            if !pending.is_empty() {
+                summary::merge_save(&options.tags_dir, jurisdiction, &session_id, &pending)?;
             }
             if failures_in_a_row >= MAX_CONSECUTIVE_FAILURES {
                 bail!(
