@@ -1,8 +1,8 @@
 Govbot data license
 ===================
 
-The bill data the Govbot site publishes for download — the files behind Explore Legislation's
-"Download the data" panel (https://chihacknight.github.io/govbot/dashboard/legislation.html#download):
+The bill data the Govbot site publishes for download — the files behind the Download page's
+"Download the data" section (https://chihacknight.github.io/govbot/download/#data):
 the CSV downloads and manifest under dashboard/downloads/, dashboard/data.json and
 dashboard/bills/<code>.json — is licensed under the Creative Commons Attribution 4.0
 International License (CC BY 4.0):

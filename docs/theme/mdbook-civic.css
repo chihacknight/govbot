@@ -732,3 +732,48 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
   .gl-dl .cl-step::before { margin-bottom: 8px; }
 }
 @media (prefers-reduced-motion: reduce) { .gb-landing .gl-dl a.cl-dl { transition: none; } .gb-landing .gl-dl a.cl-dl:hover { transform: none; } }
+
+/* ---- Download page: "Download the data" (#data) ---- */
+.gl-data-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 20px; }
+.gl-data .gl-h3 { margin: 0; }
+.gl-data-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.gl-data-meta { font-size: 14px; }
+.gb-landing .gl-data-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: 999px;
+  font: inherit; font-size: 15px; font-weight: 650; cursor: pointer; text-decoration: none;
+  background: var(--gb-bg); color: var(--gb-text) !important; border: 2px solid var(--gb-text); }
+.gb-landing .gl-data-btn.is-primary { background: var(--gb-primary); border-color: var(--gb-primary); color: var(--gb-on-primary) !important; }
+.gb-landing .gl-data-btn:hover { background: var(--gb-hover); }
+.gb-landing .gl-data-btn.is-primary:hover { background: var(--gb-primary-hi); }
+.gb-landing .gl-data-btn:focus-visible, .gl-data-clear:focus-visible { outline: 3px solid var(--gb-link); outline-offset: 2px; }
+.gl-data-btn svg { width: 18px; height: 18px; flex: none; }
+.gl-data-btn[disabled] { opacity: .55; cursor: not-allowed; }
+.gl-data-multi { border: 1px solid var(--gb-border-strong); border-radius: 12px; padding: 12px; }
+.gl-data-multi-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+.gl-data-multi-t { font-size: 15px; font-weight: 700; }
+.gl-data-filter { flex: 1 1 160px; min-width: 0; font: inherit; font-size: 15px; padding: 7px 12px; border-radius: 8px;
+  border: 1px solid var(--gb-border-strong); background: var(--gb-bg); color: var(--gb-text); }
+.gl-data-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 2px 8px;
+  max-height: 260px; overflow-y: auto; overscroll-behavior: contain; }
+.gl-data-st { display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+.gl-data-st:hover { background: var(--gb-hover); }
+.gl-data-st[hidden], .gl-data-none[hidden] { display: none; }
+.gl-data-st input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--gb-primary); }
+.gl-data-st img { width: 20px; height: 13px; object-fit: cover; border-radius: 2px; flex: none; }
+.gl-data-st-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gl-data-st-n { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.gl-data-st:has(input:checked) { background: color-mix(in srgb, var(--gb-primary) 16%, transparent); font-weight: 650; }
+.gl-data-none { grid-column: 1 / -1; margin: 6px 4px; font-size: 14px; }
+.gl-data-foot { margin-top: 12px; }
+.gl-data-clear { font: inherit; font-size: 14px; font-weight: 650; background: none; border: 0; padding: 4px 2px; cursor: pointer;
+  color: var(--gb-link); text-decoration: underline; }
+.gl-data-tip { margin: 0; font-size: 14px; line-height: 1.55; }
+.gl-data-links { margin: 0; padding-left: 20px; font-size: 15px; line-height: 1.55; }
+.gl-data-links li { margin: 4px 0; }
+.gl-data-links a, .gl-data-license a, .gl-data-tip a { font-weight: 650; }
+.gl-data-dict { margin-top: 20px; border: 1px solid var(--gb-border); border-radius: 12px; padding: 0 16px; background: var(--gb-bg); }
+.gl-data-dict summary { cursor: pointer; font-weight: 650; font-size: 15px; padding: 14px 0; }
+.gl-data-dict dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0 0 16px; font-size: 14px; }
+.gl-data-dict dt { font-weight: 650; }
+.gl-data-dict dd { margin: 0; }
+.gl-data-license { margin: 16px 0 0; font-size: 14px; line-height: 1.55; max-width: 900px; }
+@media (max-width: 620px) { .gl-data-dict dl { grid-template-columns: 1fr; gap: 2px; } .gl-data-dict dd { margin-bottom: 8px; } }

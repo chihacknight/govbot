@@ -285,7 +285,7 @@ territories & cities"); its bill card links "Official Chicago City Clerk site", 
 the govbot-record and Open States links, and shows a city timeline (`CITY_STAGES`: Filed → Committee → Council vote →
 Final action, read from the Clerk's status). The slices, search index and CSV downloads needed no change.
 
-**Download the data (Explore Legislation, CC BY 4.0).** Anyone can take the bill data: a **"Download the
+**Download the data (Dec 2026: moved to the Download page, `download/#data`).** The panel described below now lives as the `#data` section of `docs/src/download/index.md` (no install: the all-bills zip, the multi-state picker, developer files, column guide, CC BY 4.0 note; styles `.gl-data-*` in `mdbook-civic.css`, picker in `landing.js`, which reads names/rows/bytes from `downloads/manifest.json` once the section nears the screen). Explore Legislation keeps only the hero pill, now a link to it (`#dl-open`), and the per-state catalog download (`#dl-cat`); its old `#download` hash forwards to `../download/#data`. The header's Data menu, the footer, About's FAQ, README and LICENSE-DATA link the new spot. This is a step toward moving the search/catalog pages to their own site. What follows is the original panel's description (still accurate for the files and the picker's rules). Anyone can take the bill data: a **"Download the
 data"** pill in legislation.html's hero (`#dl-open`, `.is-rainbow`: a 3px border in six colours —
 `--dl-rainbow`: #5EBD3E, #FFB900, #F78200, #E23838, #973999, #009CDF — that travels around it, a spinning
 conic gradient behind a page-coloured inner layer, transform-only, paused while a panel is open, still

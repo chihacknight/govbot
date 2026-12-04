@@ -1093,6 +1093,117 @@
     });
   })();
 
+  // ---- Download page: "Download the data" (moved here from Explore Legislation) ----
+  // The files are built at deploy (scripts/build_site_slices.py --downloads-dir): one CSV per
+  // jurisdiction, every bill in one zipped CSV, and manifest.json, which also names each
+  // jurisdiction and gives its rows and size, so the picker needs nothing else. The manifest is
+  // fetched once the section nears the screen. One picked state downloads its pre-built file as
+  // is; several are fetched and joined into one CSV (same columns, so only the first header is
+  // kept). Fail-soft: without the manifest the "All bills" link still works.
+  (function () {
+    var list = document.getElementById("dl-st-list");
+    var sec = document.getElementById("data");
+    if (!list || !sec) return;
+    var base = UP + "dashboard/downloads/";
+    var go = document.getElementById("dl-states-go"), meta = document.getElementById("dl-st-meta");
+    var clear = document.getElementById("dl-st-clear"), filter = document.getElementById("dl-st-filter");
+    var picked = {}, byCode = {}, manifest = null, started = false;
+    function fmt(n) { return Number(n || 0).toLocaleString("en-US"); }
+    function mb(bytes) { var m = bytes / 1e6; return (m < 0.1 ? "<0.1" : m.toFixed(1)) + " MB"; }
+    function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+    function pickedCodes() {
+      return Object.keys(picked).filter(function (c) { return picked[c]; })
+        .sort(function (a, b) { return byCode[a].name.localeCompare(byCode[b].name); });
+    }
+    function sync() {
+      var codes = pickedCodes(), n = codes.length;
+      go.disabled = !n;
+      go.textContent = n > 1 ? "Download " + n + " states (CSV)" : "Download selected (CSV)";
+      clear.hidden = !n;
+      if (!n) { meta.textContent = "Pick one or more states."; return; }
+      var rows = 0, bytes = 0;
+      codes.forEach(function (c) { rows += byCode[c].rows || 0; bytes += byCode[c].bytes || 0; });
+      // Name the picks (they may be scrolled out of the list), up to 3; more reads "N states".
+      var names = codes.map(function (c) { return byCode[c].name; });
+      meta.textContent = (n <= 3 ? names.join(", ") : n + " states") + " · " + fmt(rows) + " bills" + (bytes ? " · " + mb(bytes) : "");
+    }
+    function applyFilter() {
+      var q = (filter.value || "").trim().toLowerCase(), shown = 0;
+      list.querySelectorAll(".gl-data-st").forEach(function (lab) {
+        var hit = !q || lab.getAttribute("data-name").indexOf(q) !== -1 || lab.querySelector("input").value === q;
+        lab.hidden = !hit; if (hit) shown++;
+      });
+      var none = list.querySelector(".gl-data-none");
+      if (none) none.hidden = shown > 0;
+    }
+    function fill(m) {
+      list.textContent = "";
+      var js = (m && m.jurisdictions) || [];
+      if (!js.length) { list.append(el("p", "gl-data-none", "The list of states couldn't load. The all-bills download above still works.")); return; }
+      js.slice().sort(function (a, b) { return (a.name || a.jurisdiction).localeCompare(b.name || b.jurisdiction); })
+        .forEach(function (j) {
+          var c = j.jurisdiction; byCode[c] = { name: j.name || c.toUpperCase(), rows: j.rows, bytes: j.bytes, file: j.file };
+          var lab = el("label", "gl-data-st");
+          lab.setAttribute("data-name", byCode[c].name.toLowerCase());
+          var cb = document.createElement("input"); cb.type = "checkbox"; cb.value = c;
+          var flag = document.createElement("img");
+          flag.src = UP + "dashboard/flags/" + (c === "usa" ? "us" : c) + ".png"; flag.alt = ""; flag.loading = "lazy";
+          flag.onerror = function () { flag.remove(); };
+          lab.append(cb, flag, el("span", "gl-data-st-name", byCode[c].name), el("span", "gl-data-st-n", fmt(j.rows)));
+          list.append(lab);
+        });
+      var none = el("p", "gl-data-none", "No state matches."); none.hidden = true; list.append(none);
+      if (m.all) document.getElementById("dl-all-meta").textContent = "CSV in a zip · " + fmt(m.all.rows) + " bills · " + mb(m.all.bytes);
+      applyFilter(); sync();
+    }
+    function load() {
+      if (started) return; started = true;
+      fetch(base + "manifest.json").then(function (r) { return r.ok ? r.json() : null; })
+        .catch(function () { return null; }).then(function (m) { manifest = m; fill(m); });
+    }
+    function saveFile(name, text) {
+      var url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+      var a = document.createElement("a"); a.href = url; a.download = name;
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    }
+    function download() {
+      var codes = pickedCodes(); if (!codes.length) return;
+      var url = function (c) { return base + (byCode[c].file || "bills-" + encodeURIComponent(c) + ".csv"); };
+      if (codes.length === 1) {   // the pre-built file as is, no copy in memory
+        var a = document.createElement("a"); a.href = url(codes[0]); a.download = "";
+        document.body.append(a); a.click(); a.remove();
+        return;
+      }
+      go.disabled = true; go.textContent = "Preparing…";
+      // text() drops each file's BOM; every file after the first also drops its header line.
+      Promise.all(codes.map(function (c) {
+        return fetch(url(c)).then(function (r) { if (!r.ok) throw new Error(c); return r.text(); });
+      })).then(function (parts) {
+        var body = parts.map(function (t, i) { return i ? t.slice(t.indexOf("\r\n") + 2) : t; }).join("");
+        var tag = codes.length <= 4 ? codes.join("-") : codes.length + "-states";
+        saveFile("govbot-bills-" + tag + "-" + new Date().toISOString().slice(0, 10) + ".csv", "﻿" + body);
+        sync();
+      }, function (e) {
+        sync();
+        meta.textContent = "Couldn't download " + (e && e.message ? e.message.toUpperCase() : "the files") + ". Please try again.";
+      });
+    }
+    list.addEventListener("change", function (e) {
+      var cb = e.target; if (!cb || cb.type !== "checkbox") return;
+      picked[cb.value] = cb.checked; sync();
+    });
+    filter.addEventListener("input", applyFilter);
+    clear.addEventListener("click", function () {
+      picked = {}; list.querySelectorAll("input").forEach(function (cb) { cb.checked = false; }); sync();
+    });
+    go.addEventListener("click", download);
+    if ("IntersectionObserver" in window && location.hash !== "#data") {
+      var io = new IntersectionObserver(function (es) { if (es.some(function (x) { return x.isIntersecting; })) { io.disconnect(); load(); } }, { rootMargin: "400px" });
+      io.observe(sec);
+    } else load();
+  })();
+
   // ---- "From the firehose to the point." canvas animation ----
   (function () {
     var canvas = document.getElementById("stream-canvas");

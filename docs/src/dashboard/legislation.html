@@ -178,20 +178,18 @@
   .details-btn:hover { background: var(--hover-wash); border-color: var(--series-1); }
   .share-btn { margin-left: 6px; }
 
-  /* ---------- "Download the data" (hero button + panel + catalog buttons) ---------- */
+  /* ---------- "Download the data" (hero link to download/#data + catalog buttons) ---------- */
   .dl-btn { display: inline-flex; align-items: center; gap: 8px; padding: 7px 16px; border-radius: 999px;
     border: 2px solid var(--gb-text); background: transparent; color: var(--gb-text) !important; font: inherit;
     font-size: 14px; font-weight: 650; line-height: 1.2; cursor: pointer; text-decoration: none; }
   .dl-btn:hover { background: var(--hover-wash); }
   .dl-btn:focus-visible { outline: 2px solid var(--gb-link); outline-offset: 2px; }
   .dl-btn svg { width: 16px; height: 16px; flex: none; }
-  .dl-btn.is-primary { background: var(--gb-primary); border-color: var(--gb-primary); color: var(--gb-on-primary) !important; }
-  .dl-btn.is-primary:hover { filter: brightness(1.08); }
   .dl-btn.is-sm { padding: 5px 12px; font-size: 13px; }
   /* The hero's "Download the data" pill: a six-colour border that travels around it. A square
      conic gradient spins behind the pill (transform only, so the GPU does it) and an inner
      page-coloured layer leaves a 3px ring; the text sits on the page colour, readable in both
-     themes. Still under reduced motion, paused while a panel covers the page. */
+     themes. Still under reduced motion, paused while the catalog covers the page. */
   :root { --dl-rainbow: #5EBD3E, #FFB900, #F78200, #E23838, #973999, #009CDF; }
   .dl-btn.is-rainbow { position: relative; isolation: isolate; overflow: hidden; border: 0; padding: 9px 18px; }
   .dl-btn.is-rainbow::before { content: ""; position: absolute; z-index: -2; left: 50%; top: 50%; width: 150%;
@@ -203,65 +201,12 @@
   .dl-btn.is-rainbow:hover::after { background: linear-gradient(var(--hover-wash), var(--hover-wash)), var(--dl-fill, var(--page)); }
   .dl-btn.is-rainbow.is-sm { padding: 7px 14px; }
   @keyframes dl-spin { to { transform: translate(-50%, -50%) rotate(1turn); } }
-  /* Paused while covered: the hero pill under a panel or the catalog, the catalog's pill under a bill. */
-  body.dl-open #dl-open::before, body.results-open #dl-open::before,
+  /* Paused while covered: the hero pill under the catalog, the catalog's pill under a bill. */
+  body.results-open #dl-open::before,
   body:has(#bill-modal:not([hidden])) #dl-cat::before { animation-play-state: paused; }
   @media (prefers-reduced-motion: reduce) { .dl-btn.is-rainbow::before { animation: none; } }
-  /* Six-colour divider between the column guide and the source/license note. */
-  .dl-rule { height: 5px; margin: 16px 0 0; border: 0; border-radius: 999px;
-    background: linear-gradient(90deg, #5EBD3E 0 16.67%, #FFB900 0 33.33%, #F78200 0 50%,
-      #E23838 0 66.67%, #973999 0 83.33%, #009CDF 0); }
-  body.dl-open { overflow: hidden; }
-  .dl-card { position: relative; max-width: 860px; padding: 22px 24px 20px; }
-  .dl-card h2 { margin: 0 44px 6px 0; font-size: 22px; }
-  .dl-lede { margin: 0 0 16px; font-size: 15px; }
-  .dl-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 14px; }
-  .dl-box { border: 1px solid var(--gb-border); border-radius: 12px; padding: 14px 16px; background: var(--surface-1); }
-  .dl-box h3 { margin: 0 0 4px; font-size: 16px; }
-  .dl-box > p { margin: 0 0 12px; font-size: 13.5px; }
-  .dl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 12px; }
-  .dl-meta { font-size: 13px; }
-  /* Multi-state picker: a filterable checkbox list; the chosen states download as one CSV. */
-  .dl-multi { border: 1px solid var(--gb-border-strong); border-radius: 10px; padding: 10px 10px 2px; margin: 0 0 12px; }
-  .dl-multi-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 8px; }
-  .dl-multi-t { font-size: 13.5px; font-weight: 700; }
-  .dl-st-filter { flex: 1 1 140px; min-width: 0; font: inherit; font-size: 13.5px; padding: 6px 10px; border-radius: 8px;
-    border: 1px solid var(--gb-border-strong); background: var(--gb-surface); color: var(--gb-text); }
-  .dl-st-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: 2px 8px;
-    max-height: 200px; overflow-y: auto; overscroll-behavior: contain; padding-right: 4px;
-    scrollbar-width: thin; scrollbar-color: var(--series-1) color-mix(in srgb, var(--series-1) 14%, transparent); }
-  .dl-st { display: flex; align-items: center; gap: 7px; padding: 5px 6px; border-radius: 7px; cursor: pointer; font-size: 13.5px; }
-  .dl-st:hover { background: var(--hover-wash); }
-  .dl-st[hidden] { display: none; }   /* author display:flex would beat [hidden] */
-  .dl-st input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--series-1); }
-  .dl-st img { width: 20px; height: 13px; object-fit: cover; border-radius: 2px; flex: none; }
-  .dl-st-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dl-st-n { font-size: 12px; font-variant-numeric: tabular-nums; }
-  .dl-st:has(input:checked) { background: color-mix(in srgb, var(--series-1) 16%, transparent); font-weight: 650; }
-  .dl-st-none { grid-column: 1 / -1; margin: 6px 4px; font-size: 13px; }
-  .dl-multi-foot { margin: 10px 0 8px; }
-  .dl-btn[disabled] { opacity: .55; cursor: not-allowed; }
-  .dl-clear-btn { font: inherit; font-size: 13px; font-weight: 650; background: none; border: 0; padding: 4px 2px;
-    color: var(--gb-link); text-decoration: underline; cursor: pointer; }
-  .dl-tip { margin: 4px 0 0; font-size: 13px; }
-  .dl-links { margin: 0 0 10px; padding-left: 18px; font-size: 13.5px; line-height: 1.5; }
-  .dl-links li { margin: 3px 0; }
-  .dl-links a { font-weight: 650; }
-  .dl-links code, .dl-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-  .dl-codebox { position: relative; }
-  .dl-code { margin: 0; padding: 10px 12px; padding-right: 64px; border-radius: 8px; font-size: 12px; line-height: 1.5;
-    background: var(--gb-bg); border: 1px solid var(--gb-border); overflow-x: auto; white-space: pre; }
-  .dl-copy { position: absolute; top: 6px; right: 6px; }
-  .dl-dict { margin: 14px 0 0; border-top: 1px solid var(--gb-border); padding-top: 10px; }
-  .dl-dict summary { cursor: pointer; font-weight: 650; font-size: 14px; }
-  .dl-dict dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 10px 0 0; font-size: 13px; }
-  .dl-dict dt { font-weight: 650; }
-  .dl-dict dd { margin: 0; }
-  .dl-license { margin: 14px 0 0; font-size: 13px; line-height: 1.5; }
-  .dl-license a { font-weight: 650; }
   /* In a state's catalog popup: download that state, or exactly the bills on screen. */
   .results-dl { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; --dl-fill: var(--surface-1); }
-  @media (max-width: 620px) { .dl-card { padding: 18px 16px; } .dl-dict dl { grid-template-columns: 1fr; } }
 
   /* ---------- bill details modal ---------- */
   .modal-overlay {
@@ -797,7 +742,7 @@
         <svg class="gb-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
       </button>
       <div class="gb-mega" role="menu" aria-label="Data">
-        <a href="legislation.html#download" role="menuitem" style="--accent:var(--gb-primary-hi)">
+        <a href="../download/#data" role="menuitem" style="--accent:var(--gb-primary-hi)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
           <span><span class="mega-t">Download bill data</span><span class="mega-d">Spreadsheet (CSV) &amp; JSON, free to reuse</span></span></a>
         <a href="https://github.com/chihacknight/govbot/blob/main/catalog.json" role="menuitem" style="--accent:var(--gb-blue-hi)" target="_blank" rel="noopener">
@@ -883,7 +828,7 @@
   <details class="gb-dgroup">
     <summary>Data <svg class="gb-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
     <div class="gb-dgroup-items">
-    <a href="legislation.html#download" style="--accent:var(--gb-primary-hi)">
+    <a href="../download/#data" style="--accent:var(--gb-primary-hi)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
       <span><span class="mega-t">Download bill data</span><span class="mega-d">Spreadsheet (CSV) &amp; JSON, free to reuse</span></span></a>
     <a href="https://github.com/chihacknight/govbot/blob/main/catalog.json" style="--accent:var(--gb-blue-hi)" target="_blank" rel="noopener">
@@ -909,9 +854,9 @@
     <div class="title-row">
       <h1>Explore Legislation</h1>
       <div class="asof" id="asof" hidden><span class="dot"></span><span id="asof-text"></span></div>
-      <button type="button" class="dl-btn is-rainbow" id="dl-open" aria-haspopup="dialog">
+      <a class="dl-btn is-rainbow" id="dl-open" href="../download/#data">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
-        Download the data</button>
+        Download the data</a>
     </div>
     <p>Bills across states and territories, filterable by jurisdiction, session, chamber, and topic tags.
        <a class="docs-link" href="../about/" target="_blank" rel="noopener">About Govbot ↗</a> ·
@@ -1055,7 +1000,7 @@
     </div>
     <div>
       <div class="gb-footer-h" role="heading" aria-level="2">Data</div>
-      <a href="legislation.html#download">Download bill data</a>
+      <a href="../download/#data">Download bill data</a>
       <a href="https://github.com/chihacknight/govbot/blob/main/catalog.json" target="_blank" rel="noopener">Data catalog ↗</a>
       <a href="../download/#ai">Read it from an AI</a>
       <a href="https://github.com/chihacknight/govbot" target="_blank" rel="noopener">GitHub ↗</a>
@@ -1073,87 +1018,6 @@
 </footer>
 
 <div class="modal-overlay" id="bill-modal" hidden role="dialog" aria-modal="true" aria-labelledby="bill-modal-title"></div>
-
-<!-- "Download the data": every bill, free to reuse (files built at deploy by
-     scripts/build_site_slices.py --downloads-dir). Opens from the hero button or #download. -->
-<div class="modal-overlay" id="dl-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="dl-title">
-  <div class="modal-card dl-card">
-    <button type="button" class="results-x" id="dl-x" aria-label="Close download panel">
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
-    </button>
-    <h2 id="dl-title">Download the data</h2>
-    <p class="dl-lede">Every bill Govbot tracks is free to download, reuse and analyze. <span id="dl-asof"></span></p>
-    <div class="dl-cols">
-      <section class="dl-box" aria-labelledby="dl-h-sheet">
-        <h3 id="dl-h-sheet">For spreadsheets</h3>
-        <p>Opens in Excel, Google Sheets or Numbers. No coding needed.</p>
-        <div class="dl-row">
-          <a class="dl-btn is-primary" id="dl-all" href="downloads/govbot-bills-all.csv.zip" download>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>
-            All bills, every state</a>
-          <span class="dl-meta" id="dl-all-meta">CSV in a zip file</span>
-        </div>
-        <!-- Pick any number of states; their pre-built CSVs are joined into one file in the browser. -->
-        <div class="dl-multi">
-          <div class="dl-multi-head">
-            <span class="dl-multi-t" id="dl-multi-t">Pick states</span>
-            <input type="search" id="dl-st-filter" class="dl-st-filter" placeholder="Filter states…" aria-label="Filter states">
-          </div>
-          <div class="dl-st-list" id="dl-st-list" role="group" aria-labelledby="dl-multi-t"></div>
-          <div class="dl-row dl-multi-foot">
-            <button type="button" class="dl-btn" id="dl-states-go" disabled>Download selected (CSV)</button>
-            <button type="button" class="dl-clear-btn" id="dl-st-clear" hidden>Clear</button>
-            <span class="dl-meta" id="dl-st-meta" aria-live="polite">Pick one or more states.</span>
-          </div>
-        </div>
-        <p class="dl-tip">Tip: unzip the file first, then open the <b>.csv</b>. In Google Sheets use <b>File → Import</b>.
-          Each state's bills list also has a button to download just the bills you've searched or filtered.</p>
-      </section>
-      <section class="dl-box" aria-labelledby="dl-h-dev">
-        <h3 id="dl-h-dev">For developers</h3>
-        <ul class="dl-links">
-          <li><a href="data.json" download="govbot-bills.json">data.json</a> — every bill as JSON (~10 MB compressed)</li>
-          <li><a href="bills/il.json" download>bills/il.json</a> — one jurisdiction (<code>bills/&lt;code&gt;.json</code>)</li>
-          <li><a href="downloads/manifest.json">downloads/manifest.json</a> — every file with its rows and size</li>
-          <li><a href="https://github.com/govbot-data" target="_blank" rel="noopener">govbot-data repos ↗</a> — the full record for each bill (every action, vote and version): <code>govbot clone all</code>, then <code>govbot load</code> for DuckDB</li>
-          <li><a href="https://github.com/chihacknight/govbot/blob/main/catalog.json" target="_blank" rel="noopener">catalog.json ↗</a> · <a href="https://github.com/chihacknight/govbot/blob/main/llms.txt" target="_blank" rel="noopener">llms.txt ↗</a> — read the catalogs from code or an AI assistant</li>
-        </ul>
-        <div class="dl-codebox">
-<pre class="dl-code" id="dl-code"># Every bill as JSON
-curl -L https://chihacknight.github.io/govbot/dashboard/data.json -o govbot-bills.json
-
-# One state in Python (pandas)
-import pandas as pd
-bills = pd.read_csv("https://chihacknight.github.io/govbot/dashboard/downloads/bills-il.csv")</pre>
-          <button type="button" class="dl-btn is-sm dl-copy" id="dl-copy">Copy</button>
-        </div>
-      </section>
-    </div>
-    <details class="dl-dict" open>
-      <summary>What each column means</summary>
-      <dl>
-        <dt>Jurisdiction</dt><dd>Two/three-letter code (usa = U.S. Congress)</dd>
-        <dt>Jurisdiction name</dt><dd>The state, territory or federal government</dd>
-        <dt>Session</dt><dd>The legislative session the bill belongs to</dd>
-        <dt>Bill</dt><dd>The bill's number as the legislature writes it</dd>
-        <dt>Title</dt><dd>The bill's official title</dd>
-        <dt>Chamber</dt><dd>lower (House/Assembly), upper (Senate) or legislature (one chamber)</dd>
-        <dt>Last action date</dt><dd>Date of the latest recorded action (YYYY-MM-DD)</dd>
-        <dt>Last action</dt><dd>What that action was</dd>
-        <dt>Sponsors</dt><dd>Sponsors and co-sponsors as the legislature lists them, separated by "; "</dd>
-        <dt>Topics</dt><dd>Govbot's topic tags (AI-assigned), separated by "; "</dd>
-        <dt>Official link</dt><dd>The bill on the legislature's own site</dd>
-        <dt>Govbot link</dt><dd>The bill on this page</dd>
-      </dl>
-    </details>
-    <hr class="dl-rule">
-    <p class="dl-license">Source: public government records gathered by the Open States scrapers, tagged by Govbot
-      and refreshed twice a day. License: <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0 ↗</a>
-      — share and adapt it for any purpose, including commercially; please credit <b>“Govbot (Chi Hack Night)”</b>.
-      In the spreadsheet files a cell that starts with = + - or @ gets a ' in front, so a spreadsheet shows it
-      instead of running it as a formula; the JSON files are unchanged.</p>
-  </div>
-</div>
 
 <!-- Results popup: "Open all N bills" pops this card up over the current screen. -->
 <div class="results-overlay" id="results-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="table-title">
@@ -1360,7 +1224,8 @@ bills = pd.read_csv("https://chihacknight.github.io/govbot/dashboard/downloads/b
   // filter. Returns true only when it changed the filter (so the caller
   // re-renders). Runs on first load and on every hashchange.
   function applyDeepLink() {
-    if (location.hash === "#download") { openDownloads(); return false; }
+    // The download panel moved to the Download page; old #download links land there.
+    if (location.hash === "#download") { location.replace("../download/#data"); return false; }
     const billDeep = location.hash.match(/[#&]bill=([^&]+)/);
     if (billDeep) {
       const key = billDeep[1];
@@ -2510,7 +2375,6 @@ bills = pd.read_csv("https://chihacknight.github.io/govbot/dashboard/downloads/b
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
       const bm = $("bill-modal"); if (bm && !bm.hidden) return;
-      const dl = $("dl-overlay"); if (dl && !dl.hidden) return;
       const ov = $("results-overlay"); if (ov && !ov.hidden) eeBackToMap();
     });
   }
@@ -2570,149 +2434,7 @@ bills = pd.read_csv("https://chihacknight.github.io/govbot/dashboard/downloads/b
     saveFile("govbot-" + one + "-bills-" + isoToday() + ".csv", billsToCsv(catalogRows));
   }
 
-  let dlOpener = null, dlManifest = null, dlManifestData = null;
-  function openDownloads() {
-    const ov = $("dl-overlay"); if (!ov || !ov.hidden) return;
-    dlOpener = document.activeElement;
-    fillDownloadPicker();
-    ov.hidden = false;
-    requestAnimationFrame(() => ov.classList.add("open"));
-    document.body.classList.add("dl-open");
-    if (location.hash !== "#download") history.replaceState(null, "", "#download");
-    $("dl-x").focus();
-    // Counts and sizes come from the deploy's manifest (fetched once, fail-soft).
-    if (!dlManifest) {
-      dlManifest = fetch("downloads/manifest.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    }
-    dlManifest.then((m) => {
-      dlManifestData = m;
-      dlSyncPicked();
-      if (!m || !m.all) return;
-      $("dl-all-meta").textContent = "CSV in a zip · " + fmt(m.all.rows) + " bills · " + (m.all.bytes / 1e6).toFixed(1) + " MB";
-    });
-  }
-  function closeDownloads() {
-    const ov = $("dl-overlay"); if (!ov || ov.hidden) return;
-    ov.classList.remove("open");
-    ov.hidden = true;
-    document.body.classList.remove("dl-open");
-    if (location.hash === "#download") history.replaceState(null, "", location.pathname + location.search);
-    if (dlOpener && dlOpener.focus) dlOpener.focus();
-  }
-  // "Pick states": a checkbox per jurisdiction. One state downloads its pre-built file as is;
-  // several are fetched and joined into one CSV (same columns, so only the first header is kept).
-  const dlPicked = new Set();
-  function fillDownloadPicker() {
-    const list = $("dl-st-list");
-    if (!list || !state.data) return;
-    const counts = state.data.counts || {};
-    if (!list.childElementCount) {
-      Object.keys(counts).filter((c) => counts[c])
-        .sort((a, b) => (state.stateNames[a] || a).localeCompare(state.stateNames[b] || b))
-        .forEach((c) => {
-          const lab = mkel("label", "dl-st");
-          lab.dataset.name = (state.stateNames[c] || c).toLowerCase();
-          const cb = document.createElement("input");
-          cb.type = "checkbox"; cb.value = c;
-          const flag = document.createElement("img");
-          flag.src = "flags/" + (c === "usa" ? "us" : c) + ".png"; flag.alt = ""; flag.loading = "lazy";
-          flag.onerror = () => flag.remove();
-          lab.append(cb, flag, mkel("span", "dl-st-name", state.stateNames[c] || c.toUpperCase()),
-            mkel("span", "dl-st-n", fmt(counts[c])));
-          list.append(lab);
-        });
-      list.append(mkel("p", "dl-st-none", "No state matches."));
-      // Start with the state the reader is looking at, if any.
-      const open = Array.from(state.filters.states)[0] || eeSel;
-      if (open && counts[open]) dlPicked.add(open);
-    }
-    list.querySelectorAll("input").forEach((cb) => { cb.checked = dlPicked.has(cb.value); });
-    dlFilterStates();
-    dlSyncPicked();
-  }
-  function dlFilterStates() {
-    const q = ($("dl-st-filter").value || "").trim().toLowerCase();
-    let shown = 0;
-    $("dl-st-list").querySelectorAll(".dl-st").forEach((lab) => {
-      const hit = !q || lab.dataset.name.indexOf(q) !== -1 || lab.querySelector("input").value === q;
-      lab.hidden = !hit; if (hit) shown++;
-    });
-    $("dl-st-list").querySelector(".dl-st-none").hidden = shown > 0;
-  }
-  // The button and the "N states · N bills · N MB" line follow the picks.
-  function dlSyncPicked() {
-    const go = $("dl-states-go"), meta = $("dl-st-meta"), n = dlPicked.size;
-    const counts = (state.data && state.data.counts) || {};
-    go.disabled = !n;
-    go.textContent = n > 1 ? "Download " + n + " states (CSV)" : "Download selected (CSV)";
-    $("dl-st-clear").hidden = !n;
-    if (!n) { meta.textContent = "Pick one or more states."; return; }
-    const picked = Array.from(dlPicked);
-    let rows = 0; picked.forEach((c) => { rows += counts[c] || 0; });
-    // Name the picks (they may be scrolled out of the list), up to 3; more reads "N states".
-    const names = picked.map((c) => state.stateNames[c] || c.toUpperCase()).sort();
-    let text = (n <= 3 ? names.join(", ") : n + " states") + " · " + fmt(rows) + " bills";
-    const m = dlManifestData;
-    if (m && m.jurisdictions) {
-      let bytes = 0; m.jurisdictions.forEach((j) => { if (dlPicked.has(j.jurisdiction)) bytes += j.bytes || 0; });
-      if (bytes) text += " · " + (bytes / 1e6 < 0.1 ? "<0.1" : (bytes / 1e6).toFixed(1)) + " MB";
-    }
-    meta.textContent = text;
-  }
-  async function dlDownloadPicked() {
-    const picked = Array.from(dlPicked).sort((a, b) =>
-      (state.stateNames[a] || a).localeCompare(state.stateNames[b] || b));
-    if (!picked.length) return;
-    const url = (c) => "downloads/bills-" + encodeURIComponent(c) + ".csv";
-    if (picked.length === 1) {   // the pre-built file as is, no copy in memory
-      const a = document.createElement("a");
-      a.href = url(picked[0]); a.download = ""; document.body.append(a); a.click(); a.remove();
-      return;
-    }
-    const go = $("dl-states-go"), meta = $("dl-st-meta");
-    go.disabled = true; go.textContent = "Preparing…";
-    try {
-      // text() drops each file's BOM; every file after the first also drops its header line.
-      const parts = await Promise.all(picked.map((c) => fetch(url(c)).then((r) => {
-        if (!r.ok) throw new Error(c);
-        return r.text();
-      })));
-      const body = parts.map((t, i) => (i ? t.slice(t.indexOf("\r\n") + 2) : t)).join("");
-      const tag = picked.length <= 4 ? picked.join("-") : picked.length + "-states";
-      saveFile("govbot-bills-" + tag + "-" + isoToday() + ".csv", "\ufeff" + body);
-      dlSyncPicked();
-    } catch (e) {
-      dlSyncPicked();
-      meta.textContent = "Couldn't download " + (e && e.message ? e.message.toUpperCase() : "the files") + ". Please try again.";
-    }
-  }
-  function dlWire() {
-    $("dl-open").addEventListener("click", openDownloads);
-    $("dl-x").addEventListener("click", closeDownloads);
-    const ov = $("dl-overlay");
-    ov.addEventListener("click", (e) => { if (e.target === ov) closeDownloads(); });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDownloads(); });
-    $("dl-cat").addEventListener("click", downloadCatalog);
-    $("dl-st-list").addEventListener("change", (e) => {
-      const cb = e.target; if (!cb || cb.type !== "checkbox") return;
-      if (cb.checked) dlPicked.add(cb.value); else dlPicked.delete(cb.value);
-      dlSyncPicked();
-    });
-    $("dl-st-filter").addEventListener("input", dlFilterStates);
-    $("dl-st-clear").addEventListener("click", () => {
-      dlPicked.clear();
-      $("dl-st-list").querySelectorAll("input").forEach((cb) => { cb.checked = false; });
-      dlSyncPicked();
-    });
-    $("dl-states-go").addEventListener("click", dlDownloadPicked);
-    $("dl-copy").addEventListener("click", () => {
-      const b = $("dl-copy");
-      const done = (msg) => { b.textContent = msg; setTimeout(() => { b.textContent = "Copy"; }, 1400); };
-      if (navigator.clipboard) navigator.clipboard.writeText($("dl-code").textContent).then(() => done("Copied"), () => done("Select & copy"));
-      else done("Select & copy");
-    });
-  }
-  dlWire();
+  $("dl-cat").addEventListener("click", downloadCatalog);
 
   const RECENT_MAX = 12, RECENT_PER_STATE = 2;
   function renderRecent() {
