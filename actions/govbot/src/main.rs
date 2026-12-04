@@ -52,7 +52,7 @@ struct CloneResult {
 #[derive(Parser, Debug)]
 #[command(name = "govbot", bin_name = "govbot")]
 #[command(about = "Process pipeline log files with type-safe reactive streams")]
-#[command(version)]
+#[command(version = env!("GOVBOT_VERSION_LONG"))]
 struct Args {
     #[command(subcommand)]
     command: Option<Command>,
