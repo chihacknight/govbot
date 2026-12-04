@@ -51,6 +51,12 @@ Point govbot at a topic and it publishes a live feed for it. Two running today:
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/chihacknight/govbot/main/actions/govbot/scripts/install-nightly.sh)"
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/chihacknight/govbot/main/actions/govbot/scripts/install-nightly.ps1 | iex
+```
+
 ### 2. Set up your project
 
 ```bash

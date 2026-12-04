@@ -21,6 +21,7 @@ pub mod query;
 pub mod roster;
 pub mod rss;
 pub mod selectors;
+pub mod self_update;
 pub mod types;
 pub mod wizard;
 

@@ -2782,6 +2782,22 @@ async fn run_build_command(cmd: Command) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `govbot update` on Windows: no `sh` there, and a running govbot.exe can only be renamed,
+/// so govbot fetches the nightly build itself (see `self_update`).
+#[cfg(windows)]
+async fn run_update_command() -> anyhow::Result<()> {
+    use govbot::self_update;
+    let url = self_update::nightly_url();
+    let exe = self_update::running_exe()?;
+    eprintln!("🔄 Updating govbot to the latest nightly version...");
+    eprintln!("Downloading {url}");
+    let bytes = reqwest::get(&url).await?.error_for_status()?.bytes().await?;
+    self_update::replace_exe(&exe, &bytes, self_update::starts)?;
+    eprintln!("\n✅ Updated {}", exe.display());
+    Ok(())
+}
+
+#[cfg(not(windows))]
 async fn run_update_command() -> anyhow::Result<()> {
     let install_script_url = "https://raw.githubusercontent.com/chihacknight/govbot/main/actions/govbot/scripts/install-nightly.sh";
     
