@@ -8,9 +8,11 @@
 //! conversion.
 //!
 //! git's own checkout refuses names that reach outside the folder or into `.git`; so does
-//! this, part by part (`check_part`), plus names Windows can't hold. `.git/govbot-written`
-//! records the commit the files match, so a pull writes only the difference and a write
-//! that stopped partway is redone.
+//! this, part by part (`check_part`), and also device names: any of those fails the write.
+//! A name Windows merely can't hold (`?`, a trailing dot) and a second file that would be
+//! the same file there (`HCONRES14` / `HConRes14`) are left out, with one warning, and listed
+//! in `.git/govbot-skipped` (`skipped`). `.git/govbot-written` records the commit the files
+//! match, so a pull writes only the difference and a write that stopped partway is redone.
 
 use crate::error::{Error, Result};
 use crate::layout::on_disk;
@@ -40,25 +42,28 @@ pub fn is_windows_layout(repo: &Repository) -> bool {
     repo.is_bare() && written(repo).is_some()
 }
 
-/// Why one part of a path in the repo can't be a file or folder name here, if it can't.
-fn check_part(part: &str) -> std::result::Result<(), &'static str> {
+/// Why a path in the repo isn't written.
+enum Refusal {
+    /// Could reach outside the folder, into `.git`, or a device: the whole write fails.
+    Unsafe(String),
+    /// A name Windows can't hold: the file is skipped, and listed in `.git/govbot-skipped`.
+    Skip(String),
+}
+
+/// Whether one part of a path in the repo can be a file or folder name here.
+fn check_part(part: &str) -> std::result::Result<(), Refusal> {
+    let unsafe_ = |why: &str| Err(Refusal::Unsafe(why.to_string()));
     if part.is_empty() || part == "." || part == ".." {
-        return Err("has an empty, . or .. part");
+        return unsafe_("has an empty, . or .. part");
     }
     if part.contains(['/', '\\']) {
-        return Err("has a \\ in a name");
+        return unsafe_("has a \\ in a name");
     }
     let lower = part.to_ascii_lowercase();
     if lower.trim_end_matches(['.', ' ']) == ".git" || lower.starts_with("git~") {
-        return Err("names git's own folder");
-    }
-    if part.ends_with(['.', ' ']) {
-        return Err("has a name ending in a dot or space, which Windows drops");
+        return unsafe_("names git's own folder");
     }
     let name = on_disk(part);
-    if name.chars().any(|c| c.is_control() || "<>\"|?*".contains(c)) {
-        return Err("has a character Windows doesn't allow in file names");
-    }
     let stem = name.split('.').next().unwrap_or_default().trim_end_matches(' ').to_ascii_uppercase();
     let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
         || (stem.len() == 4
@@ -66,23 +71,32 @@ fn check_part(part: &str) -> std::result::Result<(), &'static str> {
             && stem.as_bytes()[3].is_ascii_digit()
             && stem.as_bytes()[3] != b'0');
     if device {
-        return Err("has a name Windows keeps for devices (CON, NUL, COM1, ...)");
+        return unsafe_("has a name Windows keeps for devices (CON, NUL, COM1, ...)");
     }
     let mut parts = Path::new(&name).components();
-    match (parts.next(), parts.next()) {
-        (Some(Component::Normal(_)), None) => Ok(()),
-        _ => Err("has a name that isn't a plain file name"),
+    if !matches!((parts.next(), parts.next()), (Some(Component::Normal(_)), None)) {
+        return unsafe_("has a name that isn't a plain file name");
     }
+    if part.ends_with(['.', ' ']) {
+        return Err(Refusal::Skip("a name ending in a dot or space, which Windows drops".into()));
+    }
+    if name.chars().any(|c| c.is_control() || "<>\"|?*".contains(c)) {
+        return Err(Refusal::Skip("a character Windows doesn't allow in file names".into()));
+    }
+    Ok(())
 }
 
-/// Where a path in the repo (`/`-separated, as git stores it) goes on disk, or why it can't.
-fn disk_path(workdir: &Path, repo_path: &str) -> Result<PathBuf> {
+/// Where a path in the repo (`/`-separated, as git stores it) goes on disk, or why it doesn't.
+fn disk_path(workdir: &Path, repo_path: &str) -> std::result::Result<PathBuf, Refusal> {
     let mut out = workdir.to_path_buf();
     for part in repo_path.split('/') {
-        check_part(part).map_err(|why| Error::Path(format!("can't write {repo_path:?}: it {why}")))?;
+        check_part(part).map_err(|r| match r {
+            Refusal::Unsafe(why) => Refusal::Unsafe(format!("can't write {repo_path:?}: it {why}")),
+            skip => skip,
+        })?;
         out.push(on_disk(part));
     }
-    inside(workdir, &out)?;
+    inside(workdir, &out).map_err(|e| Refusal::Unsafe(e.to_string()))?;
     Ok(out)
 }
 
@@ -125,11 +139,18 @@ fn is_file(mode: FileMode) -> bool {
     matches!(mode, FileMode::Blob | FileMode::BlobExecutable)
 }
 
-/// Every file of `tree`, by its path in the repo, with where it goes on disk. Fails on a
-/// name that can't be written, or on two files that would be one on disk (Windows names
-/// ignore case, and `:` is `_`).
-fn plan(workdir: &Path, tree: &Tree) -> Result<HashMap<String, (PathBuf, Oid)>> {
+/// What to write for a tree: every file, by its path in the repo, with where it goes on
+/// disk; and the files left out, with why. Fails on an unsafe name. A name Windows can't hold
+/// is left out, and so is a file that would be the same file on disk as one already kept
+/// (Windows names ignore case, and `:` is `_`).
+struct Plan {
+    files: HashMap<String, (PathBuf, Oid)>,
+    skipped: Vec<(String, String)>,
+}
+
+fn plan(workdir: &Path, tree: &Tree) -> Result<Plan> {
     let mut files = HashMap::new();
+    let mut skipped = Vec::new();
     let mut seen: HashMap<String, String> = HashMap::new();
     let mut failed = None;
     tree.walk(TreeWalkMode::PreOrder, |dir, entry| {
@@ -141,22 +162,61 @@ fn plan(workdir: &Path, tree: &Tree) -> Result<HashMap<String, (PathBuf, Oid)>> 
         let repo_path = format!("{dir}{}", String::from_utf8_lossy(entry.name_bytes()));
         let disk = match disk_path(workdir, &repo_path) {
             Ok(disk) => disk,
-            Err(e) => {
-                failed = Some(e);
+            Err(Refusal::Unsafe(why)) => {
+                failed = Some(Error::Path(why));
                 return TreeWalkResult::Abort;
+            }
+            Err(Refusal::Skip(why)) => {
+                skipped.push((repo_path, why));
+                return TreeWalkResult::Ok;
             }
         };
         let key = disk.to_string_lossy().to_lowercase();
-        if let Some(other) = seen.insert(key, repo_path.clone()) {
-            failed = Some(Error::Path(format!(
-                "can't write both {other:?} and {repo_path:?}: they are the same file on Windows"
-            )));
-            return TreeWalkResult::Abort;
+        if let Some(other) = seen.get(&key) {
+            skipped.push((repo_path, format!("the same file on Windows as {other}")));
+            return TreeWalkResult::Ok;
         }
+        seen.insert(key, repo_path.clone());
         files.insert(repo_path, (disk, entry.id()));
         TreeWalkResult::Ok
     })?;
-    failed.map_or(Ok(files), Err)
+    match failed {
+        Some(e) => Err(e),
+        None => Ok(Plan { files, skipped }),
+    }
+}
+
+/// In `.git`: the files of HEAD that aren't on disk on Windows, one `path<TAB>why` per line.
+const SKIPPED: &str = "govbot-skipped";
+
+/// The files of a clone's HEAD that govbot left off the disk (names Windows can't hold, or
+/// two names that are one file there), as paths in the repo. Empty off Windows.
+pub fn skipped(repo_dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(repo_dir.join(".git").join(SKIPPED))
+        .map(|text| text.lines().filter_map(|l| l.split('\t').next()).map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+fn record_skipped(repo: &Repository, skipped: &[(String, String)]) -> Result<()> {
+    let path = repo.path().join(SKIPPED);
+    if skipped.is_empty() {
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => return Ok(()),
+        }
+    }
+    let mut text = String::new();
+    for (p, why) in skipped {
+        text.push_str(&format!("{p}\t{why}\n"));
+    }
+    std::fs::write(&path, text)?;
+    let (example, why) = &skipped[0];
+    let folder = repo.path().parent().map(|p| p.display().to_string()).unwrap_or_default();
+    eprintln!(
+        "⚠️  {} file(s) in {folder} can't be on disk on Windows and were left out, e.g. {example} ({why}). The list is in .git/{SKIPPED}.",
+        skipped.len()
+    );
+    Ok(())
 }
 
 /// Remove everything in the repo folder but `.git`, before writing a tree in full.
@@ -188,7 +248,10 @@ pub fn write_head(repo: &Repository) -> Result<()> {
         return Ok(());
     }
     let new = head.tree()?;
-    let files = plan(&workdir, &new)?;
+    let Plan { files, skipped } = plan(&workdir, &new)?;
+    // Disk paths the new tree writes: a removal must not take one of these with it (a file
+    // left out for a clash shares its disk path with the one kept).
+    let kept: HashSet<String> = files.values().map(|(d, _)| d.to_string_lossy().to_lowercase()).collect();
     let old = from.and_then(|id| repo.find_commit(id).ok()).and_then(|c| c.tree().ok());
 
     match old {
@@ -210,7 +273,9 @@ pub fn write_head(repo: &Repository) -> Result<()> {
                     // A name that can't be written never was, so there is nothing to remove.
                     if is_file(before.mode()) {
                         if let Ok(disk) = disk_path(&workdir, &p) {
-                            removals.push(disk);
+                            if !kept.contains(&disk.to_string_lossy().to_lowercase()) {
+                                removals.push(disk);
+                            }
                         }
                     }
                 }
@@ -219,8 +284,10 @@ pub fn write_head(repo: &Repository) -> Result<()> {
                 remove(&workdir, disk)?;
             }
             for p in &writes {
-                let (disk, id) = &files[p];
-                write_blob(repo, &workdir, disk, *id)?;
+                // A file left out isn't in `files`.
+                if let Some((disk, id)) = files.get(p) {
+                    write_blob(repo, &workdir, disk, *id)?;
+                }
             }
         }
         None => {
@@ -231,6 +298,7 @@ pub fn write_head(repo: &Repository) -> Result<()> {
             }
         }
     }
+    record_skipped(repo, &skipped)?;
     std::fs::write(repo.path().join(MARKER), head.id().to_string())?;
     Ok(())
 }
@@ -417,8 +485,8 @@ mod tests {
     }
 
     #[test]
-    fn refuses_names_windows_cant_hold_and_says_which_bill() {
-        for name in [&b"CON.json"[..], b"nul", b"COM1", b"lpt9.txt", b"a?b.json", b"a<b", b"x.", b"x "] {
+    fn refuses_device_names_and_says_which_bill() {
+        for name in [&b"CON.json"[..], b"nul", b"COM1", b"lpt9.txt"] {
             let (_tmp, repo) = bare();
             let bill = raw_tree(&repo, &[("100644", name, blob(&repo, "{}"))]);
             commit_tree(&repo, raw_tree(&repo, &[("40000", b"HB1", bill)]));
@@ -434,12 +502,51 @@ mod tests {
     }
 
     #[test]
-    fn refuses_two_files_that_are_one_on_windows() {
-        let (_tmp, repo) = bare();
-        let a = raw_tree(&repo, &[("100644", b"a.json", blob(&repo, "1"))]);
-        commit_tree(&repo, raw_tree(&repo, &[("40000", b"HB1", a), ("40000", b"hb1", a)]));
-        let err = refused(&repo);
-        assert!(err.contains("same file"), "{err}");
+    fn leaves_out_names_windows_cant_hold_and_lists_them() {
+        let (tmp, repo) = bare();
+        // Michigan's attachments look like this.
+        let files = raw_tree(
+            &repo,
+            &[
+                ("100644", b"GetObject?objectName=HB4001.pdf", blob(&repo, "pdf")),
+                ("100644", b"a<b", blob(&repo, "x")),
+                ("100644", b"metadata.json", blob(&repo, "{}")),
+                ("100644", b"x ", blob(&repo, "x")),
+                ("100644", b"x.", blob(&repo, "x")),
+            ],
+        );
+        let head = commit_tree(&repo, raw_tree(&repo, &[("40000", b"HB4001", files)]));
+        write_head(&repo).unwrap();
+        assert_eq!(written(&repo), Some(head), "the marker is written, so the next run doesn't reclone");
+        assert_eq!(read(&tmp, "HB4001/metadata.json").as_deref(), Some("{}"));
+        let mut left_out = skipped(&tmp.path().join("repo"));
+        left_out.sort();
+        assert_eq!(left_out, ["HB4001/GetObject?objectName=HB4001.pdf", "HB4001/a<b", "HB4001/x ", "HB4001/x."]);
+
+        // Once the tree has none, the list goes.
+        commit(&repo, &[("HB4001/metadata.json", "{}")], &[]);
+        write_head(&repo).unwrap();
+        assert!(skipped(&tmp.path().join("repo")).is_empty());
+    }
+
+    #[test]
+    fn keeps_one_of_two_files_that_are_one_on_windows() {
+        // Congress has bills like HCONRES14 and HConRes14.
+        let (tmp, repo) = bare();
+        let upper = raw_tree(&repo, &[("100644", b"a.json", blob(&repo, "upper"))]);
+        let mixed = raw_tree(&repo, &[("100644", b"a.json", blob(&repo, "mixed"))]);
+        let head = commit_tree(&repo, raw_tree(&repo, &[("40000", b"HCONRES14", upper), ("40000", b"HConRes14", mixed)]));
+        write_head(&repo).unwrap();
+        assert_eq!(written(&repo), Some(head));
+        assert_eq!(read(&tmp, "HCONRES14/a.json").as_deref(), Some("upper"));
+        assert_eq!(skipped(&tmp.path().join("repo")), ["HConRes14/a.json"]);
+
+        // A pull that drops the one left out must not remove the kept file (same disk path
+        // on Windows).
+        commit_tree(&repo, raw_tree(&repo, &[("40000", b"HCONRES14", upper)]));
+        write_head(&repo).unwrap();
+        assert_eq!(read(&tmp, "HCONRES14/a.json").as_deref(), Some("upper"));
+        assert!(skipped(&tmp.path().join("repo")).is_empty());
     }
 
     #[test]
