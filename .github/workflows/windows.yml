@@ -120,7 +120,17 @@ jobs:
 
           $tag = if ([Environment]::OSVersion.Version.Build -ge 26100) { 'ltsc2025' } else { 'ltsc2022' }
           $image = "mcr.microsoft.com/windows/servercore:$tag"
+          # The runner has Docker but leaves its service stopped.
+          $docker = Get-Service docker -ErrorAction SilentlyContinue
+          if (-not $docker) {
+            Get-WindowsOptionalFeature -Online -FeatureName Containers | Format-List FeatureName, State
+            throw 'no Docker service on this runner'
+          }
+          if ($docker.Status -ne 'Running') { Start-Service docker }
+          docker version
+          if ($LASTEXITCODE) { throw 'Docker did not start' }
           docker pull -q $image
+          if ($LASTEXITCODE) { throw "couldn't pull $image" }
           $probe = @'
           $ErrorActionPreference = 'Continue'
           $runtime = Test-Path "$env:SystemRoot\System32\vcruntime140.dll"
