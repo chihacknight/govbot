@@ -3,7 +3,7 @@
   // site's search.html rule (every word must appear in the id, title, sponsors, topics or
   // state). It loads each catalog through the same explorer_catalog command as the table.
     import { untrack } from "svelte";
-  import { loadRows } from "./catalogStore.ts";
+  import { loadRows, notIncluded } from "./catalogStore.ts";
   import { chamberLabel, formatDay, thousands } from "./explorer.ts";
   import type { BillRef, Place, Row } from "./explorer.ts";
   import ExportButton from "./ExportButton.svelte";
@@ -39,7 +39,7 @@
       const got = await loadRows(dir, list);
       if (mine === call) {
         ix = indexAll(list.filter((p) => got.byCode.has(p.code)).map((p) => ({ name: p.name, rows: got.byCode.get(p.code)! })));
-        skipped = got.failed.length ? `Could not read ${got.failed.map((f) => f.name).join(", ")}: ${got.failed[0].message}` : "";
+        skipped = notIncluded(got.failed);
       }
     } catch (e) {
       if (mine === call) error = String(e);

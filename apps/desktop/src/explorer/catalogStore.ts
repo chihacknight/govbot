@@ -61,3 +61,10 @@ export async function loadRows(dir: string, list: Place[]): Promise<Loaded> {
   }
   return { rows: list.flatMap((p) => byCode.get(p.code) ?? []), byCode, failed };
 }
+
+/** What to tell the person about states that could not be read ("" when all were). */
+export function notIncluded(failed: Loaded["failed"]): string {
+  if (!failed.length) return "";
+  const which = failed.map((f) => `${f.name} (${f.message})`).join("; ");
+  return `Not included, could not read their data: ${which}. The other states are shown.`;
+}

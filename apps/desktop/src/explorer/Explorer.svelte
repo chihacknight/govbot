@@ -236,7 +236,7 @@
       <PeopleView {places} onopen={openBill} />
     </section>
   {:else}
-    <RecentStrip {places} {folder} onopen={openBill} />
+    <RecentStrip {places} {folder} onopen={openBill} quiet={code === ALL} />
     <section class="pane controls" aria-label="Find bills">
       <div class="row">
         <label class="field place">

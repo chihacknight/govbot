@@ -4,13 +4,14 @@
   // catalogStore (the same read SearchAll uses, kept while the window is open), a moment
   // after the Explorer opens so the table comes first. Each bill opens the bill panel.
   import { untrack } from "svelte";
-  import { loadRows } from "./catalogStore.ts";
+  import { loadRows, notIncluded } from "./catalogStore.ts";
   import { formatDay, localToday, thousands } from "./explorer.ts";
   import type { BillRef, Place, Row } from "./explorer.ts";
   import { KINDS, recent, type Recent } from "./recent.ts";
 
-  type Props = { places: Place[]; folder: string; onopen: (b: BillRef, from: HTMLElement | null) => void };
-  let { places, folder, onopen }: Props = $props();
+  // `quiet`: the all-states search is on screen and already says which states could not be read.
+  type Props = { places: Place[]; folder: string; onopen: (b: BillRef, from: HTMLElement | null) => void; quiet?: boolean };
+  let { places, folder, onopen, quiet = false }: Props = $props();
 
   const HIDE_KEY = "govbot-explorer-recent-hidden";
   const SHOWN = 3;
@@ -45,7 +46,7 @@
       const got = await loadRows(dir, list);
       if (mine !== call) return;
       rows = got.rows;
-      skipped = got.failed.length ? `Could not read ${got.failed.map((f) => f.name).join(", ")}: ${got.failed[0].message}` : "";
+      skipped = notIncluded(got.failed);
     } catch (e) {
       if (mine === call) error = String(e);
     }
@@ -96,9 +97,9 @@
     {#if error}
       <p class="note error" role="alert">{error}</p>
     {:else}
-      {#if skipped}<p class="note error" role="alert">{skipped}</p>{/if}
+      {#if skipped && !quiet}<p class="note error" role="alert">{skipped}</p>{/if}
       <!-- The height is held while reading, so the controls below don't jump when it arrives. -->
-      <div class="body" class:hold={!result || result.total > 0}>
+      <div class="body">
         {#if !result}
           <p class="note" aria-hidden="true">Reading recent activity…</p>
         {:else if result.total === 0}
@@ -173,8 +174,12 @@
     color: inherit;
     cursor: pointer;
   }
-  .hold {
-    min-height: 235px;
+  /* Held for the whole life of the strip (reading, lists, or the empty note), so the controls
+     below never move; only where the three lists sit side by side. */
+  @media (min-width: 720px) {
+    .body {
+      min-height: 264px;
+    }
   }
   h3 {
     margin: 0 0 6px;
