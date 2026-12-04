@@ -93,7 +93,10 @@ and a finished download offers one too.
   catalog in Rust and sends the window only the counts; a state that can't be read is
   named and the others still show. Outlines: `src/explorer/us-states.json`, the site's own
   file from its Explore Legislation map (#160), kept here after #362 moved that page out
-  (#160 doesn't record where the shapes came from or their license).
+  (#160 didn't record how it was made). The shapes are derived from the US Census Bureau
+  cartographic boundary files (public domain), reprojected (Albers) with Alaska and Hawaii as
+  insets: the lower 48 match the Census outlines in us-atlas to within a pixel. The exact
+  conversion wasn't recorded.
 - **People** (the Map | Bills | People switch) lists who holds each seat, with party, district
   and the bills they sponsor in your download; a bill opens in the same panel, and the panel
   marks sponsors' party. It reads the roster `govbot roster --state <code>` saves in
