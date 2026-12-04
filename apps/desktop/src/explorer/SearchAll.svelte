@@ -5,13 +5,13 @@
   import { invoke } from "@tauri-apps/api/core";
   import { untrack } from "svelte";
   import { chamberLabel, formatDay, thousands } from "./explorer.ts";
-  import type { BillRef, Catalog, Row } from "./explorer.ts";
+  import type { BillRef, Catalog, Place, Row } from "./explorer.ts";
   import ExportButton from "./ExportButton.svelte";
   import { indexAll, searchAll, type Found, type Searchable } from "./search.ts";
 
-  type Place = { code: string; name: string; stamp: string };
-  type Props = { places: Place[]; onopen: (b: BillRef) => void };
-  let { places, onopen }: Props = $props();
+  // `from` is the button that was used, so Esc in the bill panel can put focus back on it.
+  type Props = { places: Place[]; folder: string; onopen: (b: BillRef, from: HTMLElement | null) => void };
+  let { places, folder, onopen }: Props = $props();
 
   let q = $state("");
   let term = $state("");
@@ -19,16 +19,17 @@
   let loading = $state(false);
   let error = $state("");
   let slow = $state(false);
-  // Catalogs already read, by code + stamp, so a download elsewhere reads only what changed.
+  // Catalogs already read, by folder + code + stamp, so a download elsewhere reads only what changed.
   const cache = new Map<string, Row[]>();
   let call = 0;
 
   $effect(() => {
     const list = places.map((p) => ({ ...p }));
-    untrack(() => load(list));
+    const dir = folder;
+    untrack(() => load(list, dir));
   });
 
-  async function load(list: Place[]) {
+  async function load(list: Place[], dir: string) {
     const mine = ++call;
     error = "";
     loading = true;
@@ -36,13 +37,13 @@
     const timer = setTimeout(() => mine === call && (slow = true), 1200);
     try {
       const catalogs: { name: string; rows: Row[] }[] = [];
-      const missing = list.filter((p) => !cache.has(`${p.code}|${p.stamp}`));
+      const missing = list.filter((p) => !cache.has(`${dir}|${p.code}|${p.stamp}`));
       // One call for everything not read yet: the CLI answers for several codes at once.
       if (missing.length) {
         const all = JSON.parse(await invoke<string>("explorer_catalog", { codes: missing.map((p) => p.code) })) as Catalog;
-        for (const p of missing) cache.set(`${p.code}|${p.stamp}`, all.bills.filter((r) => r.state === p.code));
+        for (const p of missing) cache.set(`${dir}|${p.code}|${p.stamp}`, all.bills.filter((r) => r.state === p.code));
       }
-      for (const p of list) catalogs.push({ name: p.name, rows: cache.get(`${p.code}|${p.stamp}`) ?? [] });
+      for (const p of list) catalogs.push({ name: p.name, rows: cache.get(`${dir}|${p.code}|${p.stamp}`) ?? [] });
       if (mine === call) ix = indexAll(catalogs);
     } catch (e) {
       if (mine === call) error = String(e);
@@ -80,10 +81,18 @@
       return `Showing ${found.rows.length} of ${thousands(found.total)} bills in ${states}, the newest of each. Add a word to narrow it.`;
     return `${thousands(found.total)} ${found.total === 1 ? "bill" : "bills"} in ${states}.`;
   });
-  const open = (r: Row) => {
+  const open = (r: Row, from: HTMLElement) => {
     const { state, session, bill, id, latest_action, latest_action_desc } = r;
-    onopen({ state, session, bill, id, latest_action, latest_action_desc });
+    onopen({ state, session, bill, id, latest_action, latest_action_desc }, from);
   };
+  // One status line that stays in the page, so changes to its text are announced.
+  const status = $derived.by(() => {
+    if (error) return "";
+    if (loading && !ix) return slow ? "Reading your downloads for the first time. This can take a few seconds." : "Reading your downloads…";
+    if (!places.length) return "Nothing downloaded in this folder yet.";
+    if (found) return summaryLine;
+    return `Type to search ${places.length} downloaded ${places.length === 1 ? "place" : "places"}.`;
+  });
 </script>
 
 <div class="search">
@@ -94,12 +103,9 @@
 
   {#if error}
     <p class="note error" role="alert">{error}</p>
-  {:else if loading && !ix}
-    <p class="note" role="status">{slow ? "Reading your downloads for the first time. This can take a few seconds." : "Reading your downloads…"}</p>
-  {:else if !places.length}
-    <p class="note">Nothing downloaded in this folder yet.</p>
-  {:else if found}
-    <p class="note" role="status">{summaryLine}</p>
+  {/if}
+  <p class="note" role="status">{status}</p>
+  {#if !error && !(loading && !ix) && places.length && found}
     {#if found.total > 0 && ix}
       {@const all = ix}
       <!-- Every match, not just the newest 60 shown. -->
@@ -111,7 +117,7 @@
         <ul>
           {#each g.rows as r (`${r.session}/${r.bill}`)}
             <li>
-              <button class="bill-id" aria-label={`Open ${r.id}, ${names.get(r.state) ?? r.state}, ${r.session}`} onclick={() => open(r)}>{r.id}</button>
+              <button class="bill-id" aria-label={`Open ${r.id}, ${names.get(r.state) ?? r.state}, ${r.session}`} onclick={(e) => open(r, e.currentTarget)}>{r.id}</button>
               <span class="what">
                 <span class="title">{r.title}</span>
                 <span class="sub">
@@ -123,19 +129,10 @@
         </ul>
       </section>
     {/each}
-  {:else}
-    <p class="note">Type to search {places.length} downloaded {places.length === 1 ? "place" : "places"}.</p>
   {/if}
 </div>
 
 <style>
-  .sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-  }
   .search {
     padding-bottom: 40px;
   }
@@ -165,7 +162,7 @@
   .n {
     font-size: 12px;
     font-weight: 400;
-    opacity: 0.7;
+    color: var(--gb-text-muted, var(--gb-text));
     margin-left: 6px;
   }
   ul {
@@ -199,7 +196,7 @@
   }
   .sub {
     font-size: 12.5px;
-    opacity: 0.75;
+    color: var(--gb-text-muted, var(--gb-text));
   }
   :where(button, input):focus-visible {
     outline: 2px solid var(--gb-primary);

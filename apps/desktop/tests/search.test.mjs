@@ -55,3 +55,21 @@ test("a bill number in the cross-state box finds that bill first, in every state
   assert.deepEqual(searchAll(nums, "hb 304").rows.map((r) => `${r.state}:${r.id}`), ["wy:HB0304", "il:HB 304", "il:HB 3041"], "numbers start with it, exact first in every state (newest first), not titles");
   assert.deepEqual(searchAll(nums, "HB-304").rows.map((r) => r.id), ["HB0304", "HB 304", "HB 3041"]);
 });
+
+test("a bill-shaped word that is no bill number is read as words, like the single-state box", () => {
+  const ix = indexAll([{ name: "Illinois", rows: [row("il", "SB 9", "Covid19 relief fund", { latest_action: "2026-01-01" })] }]);
+  assert.deepEqual(searchAll(ix, "covid19").rows.map((r) => r.id), ["SB 9"]);
+});
+
+test("with many matching states every state still gets a row", () => {
+  const codes = ["aa", "bb", "cc", "dd", "ee", "ff", "gg", "hh"];
+  const many = indexAll(
+    codes.map((c, k) => ({
+      name: c,
+      rows: Array.from({ length: 20 }, (_, i) => row(c, `HB ${i}`, "Act", { latest_action: `2026-${String(12 - k).padStart(2, "0")}-${String(28 - i).padStart(2, "0")}` })),
+    })),
+  );
+  const f = searchAll(many, "act", 60, 10);
+  assert.equal(f.rows.length, 60);
+  assert.equal(new Set(f.rows.map((r) => r.state)).size, 8, "all eight states are on the list");
+});
