@@ -32,6 +32,8 @@ if [ "$out" != "-" ]; then
 fi
 
 for program in "$@"; do
+  # dumpbin on a missing file prints no imports, which would read as a pass.
+  [ -f "$program" ] || { echo "::error::$program doesn't exist (check this runs after the build)"; exit 1; }
   need=$("$dumpbin" -nologo -dependents "$program" | tr 'A-Z' 'a-z' | tr -d '\r' |
     grep -oE '(vcruntime|msvcp|concrt|vccorlib|vcomp)[0-9a-z_]*\.dll' | sort -u || true)
   echo "$program needs: ${need:-(no Visual C++ runtime DLLs)}"

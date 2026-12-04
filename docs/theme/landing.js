@@ -1073,7 +1073,7 @@
         var os = /win/i.test(p) ? "win" : /android|iphone|ipad/i.test(p) ? "mac" : /linux|x11|cros/i.test(p) ? "linux" : "mac";
         var d = {
           mac: { f: "Govbot-mac-arm64.dmg", t: "Download for Mac", s: "Apple Silicon · .dmg", tip: "The first time, macOS may block it: open System Settings → Privacy & Security and click Open Anyway." },
-          win: { f: "Govbot-windows-x64-setup.exe", t: "Download for Windows", s: "64-bit · installer (.exe)", tip: "Windows may show a blue \"Windows protected your PC\" screen, because the installer isn't signed yet: click More info, then Run anyway. Needs Windows 10 (1903 or later) or Windows 11." },
+          win: { f: "Govbot-windows-x64-setup.exe", t: "Download for Windows", s: "64-bit · installer (.exe)", tip: "Windows may show a \"Windows protected your PC\" notice, because the installer isn't signed yet: click More info, then Run anyway. Needs Windows 10 (1903 or later) or Windows 11." },
           linux: { f: "Govbot-linux-x64.AppImage", t: "Download for Linux", s: "64-bit · .AppImage", tip: "On Linux, run chmod +x on the AppImage, then run it." }
         }[os];
         dl.href = base + d.f;

@@ -140,10 +140,6 @@ jobs:
             | (cat; sleep 3) | "$mcp" > mcp.out
           grep -q '"name":"query"' mcp.out
 
-      - name: The app needs no Visual C++ runtime DLL beyond the ones shipped
-        if: runner.os == 'Windows'
-        run: sh scripts/windows-vc-runtime.sh - apps/desktop/src-tauri/target/${{ matrix.target }}/release/govbot-desktop.exe
-
       - name: Test the latest.json writer
         if: runner.os == 'Linux'
         run: python3 apps/desktop/scripts/test_latest_json.py
@@ -190,6 +186,10 @@ jobs:
           fi
           npm run tauri build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} "${extra[@]}"
 
+      - name: The app needs no Visual C++ runtime DLL beyond the ones shipped
+        if: runner.os == 'Windows'
+        run: sh scripts/windows-vc-runtime.sh - apps/desktop/src-tauri/target/${{ matrix.target }}/release/govbot-desktop.exe
+
       - name: Name the installers
         run: |
           b=apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle
@@ -211,6 +211,10 @@ jobs:
           name: Govbot-${{ matrix.name }}
           path: dist/*
 
+  # Releases only when every platform built (no result filter on `needs`): Windows, Mac and
+  # Linux are all first-class, and the download page links releases/latest/download/<name>
+  # for each, so a latest release without one of them would break that link. A failure on
+  # any platform holds the whole release until a later merge builds all three.
   release:
     if: needs.version.outputs.release == 'true'
     needs: [version, build]
