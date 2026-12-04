@@ -1065,7 +1065,7 @@
     var dlT = document.getElementById("cl-dl-t");
     var dlS = document.getElementById("cl-dl-s");
     var tip = document.getElementById("cl-tip");
-    if (dl && dlT && dlS) { // the tip line is on Download only, not the home hero
+    if (dl && dlT && dlS) {
       try {
         var base = "https://github.com/chihacknight/govbot/releases/latest/download/";
         var p = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "") + " " + (navigator.userAgent || "");
