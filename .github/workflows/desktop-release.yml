@@ -1,7 +1,7 @@
 name: Govbot Desktop
 
-# Builds the Govbot Desktop app (apps/desktop) for Apple Silicon Macs and
-# Linux (Windows is left out of the first release): the govbot CLI and the Bun-compiled MCP server as bundled programs, then the
+# Builds the Govbot Desktop app (apps/desktop) for Apple Silicon Macs, Windows (x64) and
+# Linux: the govbot CLI and the Bun-compiled MCP server as bundled programs, then the
 # Tauri installers. Every build checks the MCP server answers and runs the app's tests.
 #
 # Releasing is automatic: every merge to main that changes the app (not just its README or
@@ -10,8 +10,11 @@ name: Govbot Desktop
 # one above the newest `desktop-vMAJOR.MINOR.*` release (0.1.0 → 0.1.1 → 0.1.2 …); raise
 # MAJOR.MINOR in tauri.conf.json for a bigger release. The installers get fixed names, so the website links to
 # releases/latest/download/<name>:
-#   Govbot-mac-arm64.dmg  Govbot-linux-x64.AppImage  Govbot-linux-x64.deb
-# Only platforms GitHub's runners can build *and* test are released (no Intel Mac, no Windows yet).
+#   Govbot-mac-arm64.dmg  Govbot-windows-x64-setup.exe  Govbot-linux-x64.AppImage  Govbot-linux-x64.deb
+# Only platforms GitHub's runners can build *and* test are released (no Intel Mac). The
+# Windows build is tested by windows.yml on every pull request; this one builds, tests and
+# releases it on main. The installer is unsigned for now: Windows SmartScreen warns on the
+# first run ("More info", then "Run anyway").
 #
 # Mac signing: when the Apple secrets below are set, Tauri signs and notarizes the app with
 # them. Without them the app is only ad-hoc signed (tauri.conf.json → bundle.macOS), so the
@@ -84,21 +87,26 @@ jobs:
     needs: version
     strategy:
       fail-fast: false
-      # macOS runners cost about ten times Linux ones, so a pull request builds linux-x64 only.
-      # mac-arm64 is built on main and on manual runs (the ones that release), and macOS is
-      # verified by the end-to-end tests on all three systems.
+      # macOS and Windows runners cost more than Linux ones, so a pull request builds linux-x64
+      # only. mac-arm64 and windows-x64 are built on main and on manual runs (the ones that
+      # release); windows.yml builds, tests and checks the Windows app on every pull request,
+      # and macOS is verified by the end-to-end tests on all three systems.
       matrix:
         include: ${{ fromJSON(github.event_name == 'pull_request'
           && '[{"os":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","bundles":"appimage,deb","name":"linux-x64"}]'
-          || '[{"os":"macos-latest","target":"aarch64-apple-darwin","bundles":"app,dmg","name":"mac-arm64"},{"os":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","bundles":"appimage,deb","name":"linux-x64"}]') }}
+          || '[{"os":"macos-latest","target":"aarch64-apple-darwin","bundles":"app,dmg","name":"mac-arm64"},{"os":"windows-latest","target":"x86_64-pc-windows-msvc","bundles":"nsis","name":"windows-x64"},{"os":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","bundles":"appimage,deb","name":"linux-x64"}]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
     steps:
-      # A future Windows build will need a checkout without the test snapshots whose file
-      # names contain ":"; a sparse checkout breaks Cargo's file listing, so use another way.
+      # Windows can't hold the ":" in the test snapshots' file names, so actions/checkout
+      # fails there; scripts/windows-checkout.sh checks out everything else (as windows.yml does).
+      - name: Checkout (without ':' file names)
+        if: runner.os == 'Windows'
+        run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
       - uses: actions/checkout@v4
+        if: runner.os != 'Windows'
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -124,12 +132,17 @@ jobs:
         working-directory: apps/desktop
         run: |
           mcp=src-tauri/binaries/govbot-mcp-${{ matrix.target }}
+          [ "$RUNNER_OS" = Windows ] && mcp=$mcp.exe
           printf '%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
             '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
             | (cat; sleep 3) | "$mcp" > mcp.out
           grep -q '"name":"query"' mcp.out
+
+      - name: The app needs no Visual C++ runtime DLL beyond the ones shipped
+        if: runner.os == 'Windows'
+        run: sh scripts/windows-vc-runtime.sh - apps/desktop/src-tauri/target/${{ matrix.target }}/release/govbot-desktop.exe
 
       - name: Test the latest.json writer
         if: runner.os == 'Linux'
@@ -185,6 +198,7 @@ jobs:
           # put <file> <name>: the installer, plus its update signature when there is one.
           put() { cp "$1" "dist/$2"; [ -f "$1.sig" ] && cp "$1.sig" "dist/$2.sig" || true; }
           case "${{ matrix.name }}" in
+            windows-*)  put "$(ls "$b"/nsis/*-setup.exe)" "$n-setup.exe" ;;
             mac-*)      cp "$b"/dmg/*.dmg "dist/$n.dmg"
                         [ -f "$b"/macos/Govbot.app.tar.gz ] && put "$b"/macos/Govbot.app.tar.gz "$n.app.tar.gz" ;;
             linux-*)    put "$(ls "$b"/appimage/*.AppImage)" "$n.AppImage"
@@ -225,6 +239,6 @@ jobs:
         run: |
           gh release create "desktop-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "Govbot Desktop $VERSION" \
-            --notes "Govbot Desktop for Mac and Linux. Download page: https://getgovbot.org/download/" \
+            --notes "Govbot Desktop for Mac, Windows and Linux. Download page: https://getgovbot.org/download/" \
             --generate-notes \
             dist/*
