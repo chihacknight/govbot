@@ -28,7 +28,7 @@ pub use names::{Confidence, MatchMethod, NameIndex, NameMatch};
 pub use ocd::{District, Jurisdiction};
 use scan::{BillRecord, ControlFlow, VoteEventRecord};
 
-/// The four things a caller can ask for.
+/// The things a caller can ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueryKind {
     /// Bills, optionally narrowed by person, tag score, subject, or text.
@@ -199,7 +199,11 @@ pub fn run(request: &QueryRequest) -> Result<QueryResponse> {
             (results, total, caveats)
         }
         QueryKind::People => query_people(request)?,
-        QueryKind::Coverage | QueryKind::Catalog | QueryKind::Bill => (Vec::new(), 0, Vec::new()),
+        QueryKind::Coverage => (Vec::new(), 0, Vec::new()),
+        // `run` bails for these before this point; they have their own entry points.
+        QueryKind::Catalog | QueryKind::Bill => {
+            unreachable!("`query catalog` and `query bill` bail before the shared query path")
+        }
     };
     caveats.extend(extra_caveats);
 

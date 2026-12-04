@@ -214,7 +214,8 @@ enum Command {
         #[arg(long, default_value = "default", value_parser = ["default", "none"])]
         filter: String,
 
-        /// Sort order (default: DESC) options: `ASC` | `DESC`
+        /// Sort order (default: DESC) options: `ASC` | `DESC`. Sets the order sessions and bills are read in (numbers in names compare as
+        /// numbers), so `--limit` keeps the first N records in that order: newest sessions first by default
         #[arg(long, default_value = "DESC", value_parser = ["ASC", "DESC"])]
         sort: String,
 
@@ -931,11 +932,36 @@ async fn run_delete_command(cmd: Command) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Name order where runs of digits compare as numbers, so `99th` < `100th` and `HB2` < `HB10`.
+/// Plain bytes otherwise, so the result is the same on every OS and filesystem. Total order:
+/// names equal by this rule (`HB01` / `HB1`) fall back to a byte compare.
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (x, y) = (a.as_bytes(), b.as_bytes());
+    let (mut i, mut j) = (0, 0);
+    while i < x.len() && j < y.len() {
+        if x[i].is_ascii_digit() && y[j].is_ascii_digit() {
+            let (si, sj) = (i, j);
+            while i < x.len() && x[i].is_ascii_digit() { i += 1; }
+            while j < y.len() && y[j].is_ascii_digit() { j += 1; }
+            let (nx, ny) = (&a[si..i], &b[sj..j]);
+            let (nx, ny) = (nx.trim_start_matches('0'), ny.trim_start_matches('0'));
+            let order = nx.len().cmp(&ny.len()).then_with(|| nx.cmp(ny));
+            if order != Ordering::Equal { return order; }
+        } else {
+            if x[i] != y[j] { return x[i].cmp(&y[j]); }
+            i += 1;
+            j += 1;
+        }
+    }
+    (x.len() - i).cmp(&(y.len() - j)).then_with(|| a.cmp(b))
+}
+
 async fn run_logs_command(cmd: Command) -> anyhow::Result<()> {
     let Command::Logs {
         govbot_dir,
         repos,
-        sort: _sort,
+        sort,
         limit,
         join,
         select,
@@ -959,6 +985,8 @@ async fn run_logs_command(cmd: Command) -> anyhow::Result<()> {
 
     let git_dir = get_govbot_dir(govbot_dir)?;
 
+    // `--sort DESC` (the default) walks newest names first; only `ASC` walks oldest first.
+    let newest_first = !sort.eq_ignore_ascii_case("ASC");
     // Parse limit: "none" means no limit, otherwise parse as usize
     let limit_parsed: Option<usize> = if limit.to_lowercase() == "none" {
         None
@@ -1049,7 +1077,25 @@ async fn run_logs_command(cmd: Command) -> anyhow::Result<()> {
         };
         let mut file_count = 0;
 
-        for entry_result in WalkDir::new(&repo_path).into_iter() {
+        // Walk each directory in name order (natural: `99th` before `100th`, `HB2` before
+        // `HB10`), newest first when `--sort DESC` (the default). Without a fixed order jwalk
+        // yields filesystem order, which differs between macOS and Linux, so a `--limit N`
+        // run scored different bills per machine. `--limit` is the first N records in this order.
+        for entry_result in WalkDir::new(&repo_path)
+            .process_read_dir(move |_depth, _path, _read_dir_state, children| {
+                children.sort_by(|a, b| match (a, b) {
+                    (Ok(a), Ok(b)) => {
+                        let order = natural_cmp(&a.file_name().to_string_lossy(), &b.file_name().to_string_lossy());
+                        if newest_first { order.reverse() } else { order }
+                    }
+                    // Unreadable entries go last, as before they were skipped.
+                    (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+                    (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+                    (Err(_), Err(_)) => std::cmp::Ordering::Equal,
+                });
+            })
+            .into_iter()
+        {
             let entry = match entry_result {
                 Ok(e) => e,
                 Err(_) => continue,
@@ -2846,5 +2892,20 @@ async fn main() -> anyhow::Result<()> {
             }
             govbot::pipeline::run_pipeline(&config_path)
         }
+    }
+}
+
+#[cfg(test)]
+mod natural_order_tests {
+    use super::natural_cmp;
+
+    #[test]
+    fn numbers_in_names_compare_as_numbers() {
+        let mut names = vec!["HB10", "100th", "2025", "HB2", "99th", "HB1", "HB01", "104th", "38th", "hb3"];
+        names.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(
+            names,
+            ["38th", "99th", "100th", "104th", "2025", "HB01", "HB1", "HB2", "HB10", "hb3"]
+        );
     }
 }

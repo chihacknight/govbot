@@ -186,7 +186,7 @@ fn an_identifier_that_is_a_path_never_leaves_the_bills_folder() {
         sessions.join("metadata.json"),
     )
     .unwrap();
-    for identifier in ["..", "../", "../../2025"] {
+    for identifier in ["..", "../", "../../2025", "C:x", "C:..", "...", "HB0001/../HB0002"] {
         let (_, stderr, code) = bill(
             tmp.path(),
             &[

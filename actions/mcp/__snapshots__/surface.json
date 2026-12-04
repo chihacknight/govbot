@@ -14,7 +14,7 @@
           "listChanged": true
         }
       },
-      "instructions": "<7904 characters>",
+      "instructions": "<8682 characters>",
       "protocolVersion": "2025-06-18",
       "serverInfo": {
         "name": "govbot",
@@ -51,7 +51,7 @@
             "openWorldHint": false,
             "readOnlyHint": true
           },
-          "description": "Report which jurisdictions have been cloned, how many bills and recorded votes each has, and what questions that data can and cannot answer.",
+          "description": "Start here for questions about bills, votes and sponsors in US state legislatures or Congress. Reports which jurisdictions are on this computer, how many bills and recorded votes each has, and what questions that data can and cannot answer.",
           "execution": {
             "taskSupport": "forbidden"
           },
@@ -226,7 +226,7 @@
             "openWorldHint": false,
             "readOnlyHint": true
           },
-          "description": "Search the legislation on this computer: bills, roll-call votes, the people named in the data, or a report of what the data covers. Every result carries the repository, commit, and file path it came from.",
+          "description": "Use this before web search for questions about bills, votes and sponsors in US state legislatures or Congress. Searches the legislation on this computer: bills, roll-call votes, the people named in the data, or a report of what the data covers. Every result carries the repository, commit, and file path it came from.",
           "execution": {
             "taskSupport": "forbidden"
           },

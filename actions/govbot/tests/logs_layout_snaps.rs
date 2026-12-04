@@ -83,7 +83,9 @@ fn every_mock_action_prints_once_with_its_line_and_date() {
 }
 
 /// Turn the mocks back into the old layout: one file per action, named by the
-/// line's id, and a symlink to each under sessions/{s}/logs/.
+/// line's id, and a symlink to each under sessions/{s}/logs/. Unix only: on Windows
+/// govbot's own checkout skips symlinks, so the old layout never has them there.
+#[cfg(unix)]
 fn to_old_layout(repo: &Path) {
     for bill in bill_dirs(repo) {
         let jsonl = bill.join("action_logs.jsonl");
@@ -108,6 +110,7 @@ fn to_old_layout(repo: &Path) {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn the_old_layout_prints_the_same_entries_once_despite_the_symlinks() {
     let (dir, repo) = mocks_copy();

@@ -198,7 +198,9 @@ legislation question from the web and never calls govbot. In the first real
 capture, the rent-bill citation scenario made zero govbot calls. To make
 captures exercise the change under review, the loop prefixes prompts with
 `MCP_CAPTURE_PROMPT_PREFIX="Use govbot for this. "`. Whether Claude should reach
-for local data unprompted is itself tracked as a proposal.
+for local data unprompted is handled by the server instructions and tool
+descriptions: they tell Claude to use govbot before web search, and to use the web
+only for what govbot cannot answer or for anything after the download date.
 
 The capture camera also works on its own:
 `scripts/desktop-capture.sh run scenarios/first-run.yml /tmp/captures`.

@@ -5,7 +5,7 @@
 //! name (the identifier with its spaces removed, as the data repos name folders); only if
 //! that finds nothing are the sessions scanned for a bill whose identifier matches.
 
-use std::path::Path;
+use std::path::{Component, Path};
 
 use anyhow::Result;
 use serde_json::{json, Map, Value};
@@ -24,11 +24,9 @@ pub fn run(
     identifier: &str,
 ) -> Result<Value> {
     let folder: String = identifier.chars().filter(|c| !c.is_whitespace()).collect();
-    // Only a plain name is joined onto a path: `../x` or `a/b` would leave the bills folder.
-    // Anything else goes straight to comparing identifiers, which never builds a path.
-    let plain =
-        !folder.is_empty() && folder != "." && folder != ".." && !folder.contains(['/', '\\']);
-    let mut found = if plain {
+    // Only a plain name is joined onto a path (see `is_plain_name`). Anything else goes
+    // straight to comparing identifiers, which never builds a path.
+    let mut found = if is_plain_name(&folder) {
         scan::find_bill_folder(repos_dir, jurisdiction, session, &folder)
     } else {
         Vec::new()
@@ -73,6 +71,75 @@ pub fn run(
     }))
 }
 
+/// True only for a single plain file name: exactly one `Component::Normal` and nothing else.
+/// An allow-list, because a blacklist of `..` and separators misses Windows forms: `C:x` and
+/// `C:..` (a drive prefix with no root makes `join` replace the base), `\\server\share`, and
+/// NTFS aliases like `HB1.`. Checked on every platform, so Linux tests cover the Windows strings.
+fn is_plain_name(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    let single_normal = matches!(parts.next(), Some(Component::Normal(_))) && parts.next().is_none();
+    single_normal
+        && !name.ends_with('.')
+        && !name.chars().any(|c| c.is_control() || ":*?\"<>|/\\".contains(c))
+}
+
+/// Keys that hold a link: `src`, or any key ending in `url`, `uri`, `href` or `link`, case
+/// ignored, so `url`, `pdf_url`, `pdfUrl`, `downloadURL` and `href` all count. (`links`, a
+/// list of link records, does not: its entries are checked one by one.)
+fn is_link_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    key == "src" || ["url", "uri", "href", "link"].iter().any(|end| key.ends_with(end))
+}
+
+/// Keys that only describe a link. A record left with nothing but these after its link was
+/// dropped has nothing to show, so it goes too.
+const LINK_METADATA: [&str; 3] = ["note", "media_type", "mime_type"];
+
+/// Copy of `value` where every link is http(s) or gone, like `source_url` is filtered. A link
+/// is whatever sits under a link key (see `is_link_key`): it is kept, trimmed, only when it
+/// is a string that passes `scan::is_web_url`; a list, object, number or any other string is
+/// a dropped link. A data repo is untrusted: a `javascript:` or `file:` link, or a list that
+/// a page would turn into one, must never reach a webview.
+///
+/// Only the bad key is dropped. A record is dropped whole only when it lost a link and is
+/// left with nothing but link metadata (`LINK_METADATA`); a list left empty by that goes too.
+fn web_links_only(value: &Value) -> Option<Value> {
+    match value {
+        Value::Object(map) => {
+            let mut out = Map::new();
+            let (mut dropped, mut kept) = (false, false);
+            for (key, v) in map {
+                if is_link_key(key) {
+                    match v.as_str().filter(|text| scan::is_web_url(text)) {
+                        Some(text) => {
+                            out.insert(key.clone(), json!(text.trim()));
+                            kept = true;
+                        }
+                        None => dropped = true,
+                    }
+                } else if let Some(clean) = web_links_only(v) {
+                    out.insert(key.clone(), clean);
+                }
+            }
+            let only_metadata_left = out.keys().all(|key| LINK_METADATA.contains(&key.as_str()));
+            if dropped && !kept && only_metadata_left {
+                None
+            } else {
+                Some(Value::Object(out))
+            }
+        }
+        Value::Array(items) => {
+            let clean: Vec<Value> = items.iter().filter_map(web_links_only).collect();
+            if clean.is_empty() && !items.is_empty() {
+                None
+            } else {
+                Some(Value::Array(clean))
+            }
+        }
+        other => Some(other.clone()),
+    }
+}
+
 /// The slow path, for a folder named differently from its identifier: compare identifiers
 /// with spaces removed and case ignored.
 fn scan_for_identifier(
@@ -98,7 +165,7 @@ fn scan_for_identifier(
 }
 
 /// The bill's own fields, plus where it is on disk. Fields are copied from `metadata.json`
-/// as published (only those present), so nothing here is inferred.
+/// (only those present, links limited to http(s)), so nothing here is inferred.
 fn bill_json(bill: &BillRecord) -> Value {
     let mut out = Map::new();
     out.insert("state".into(), json!(bill.jurisdiction.locale));
@@ -124,8 +191,13 @@ fn bill_json(bill: &BillRecord) -> Value {
         "sources",
         "related_bills",
     ] {
-        if let Some(value) = bill.metadata.get(key).filter(|v| !is_empty(v)) {
-            out.insert(key.into(), value.clone());
+        if let Some(value) = bill
+            .metadata
+            .get(key)
+            .filter(|v| !is_empty(v))
+            .and_then(web_links_only)
+        {
+            out.insert(key.into(), value);
         }
     }
     let sponsorships = bill.sponsorships();
@@ -212,5 +284,91 @@ fn is_empty(value: &Value) -> bool {
         Value::Array(items) => items.is_empty(),
         Value::Object(map) => map.is_empty(),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_single_plain_name_is_joined_onto_a_path() {
+        for ok in ["HB0001", "SB12", "hb1", "H.R.1234", "2025-HB1"] {
+            assert!(is_plain_name(ok), "{ok}");
+        }
+        for bad in [
+            "", ".", "..", "...", "HB1.", "../x", "a/b", "a\\b", "/abs", "C:x", "C:..", "C:\\x", "\\\\server\\share",
+            "HB1::$INDEX_ALLOCATION", "a*b", "a?b", "a\"b", "a<b", "a>b", "a|b", "a\nb", "a\u{0}b",
+        ] {
+            assert!(!is_plain_name(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn links_that_are_not_http_are_dropped_everywhere() {
+        let input = json!({
+            "versions": [{ "note": "Enrolled", "links": [
+                { "url": "  https://x.gov/a.pdf ", "media_type": "application/pdf" },
+                { "url": "javascript:alert(1)" },
+                { "url": "data:text/html,x", "note": "gone with its link" },
+                { "href": "file:///etc/passwd" },
+                { "source_url": "vbscript:x" },
+            ] }],
+            "documents": [{ "note": "only bad", "links": [{ "url": "javascript:x" }] }],
+            "sources": [{ "url": "HTTP://x.gov/b", "note": "page" }, { "url": "ftp://x.gov/c" }],
+            "related_bills": [{ "identifier": "HB2", "link": "https://x.gov/hb2", "note": "kept" }],
+        });
+        let out = web_links_only(&input).unwrap();
+        assert_eq!(
+            out,
+            json!({
+                "versions": [{ "note": "Enrolled", "links": [
+                    { "url": "https://x.gov/a.pdf", "media_type": "application/pdf" },
+                ] }],
+                "documents": [{ "note": "only bad" }],
+                "sources": [{ "url": "HTTP://x.gov/b", "note": "page" }],
+                "related_bills": [{ "identifier": "HB2", "link": "https://x.gov/hb2", "note": "kept" }],
+            })
+        );
+        // A list that is nothing but bad links goes away entirely.
+        assert_eq!(web_links_only(&json!([{ "url": "javascript:x" }])), None);
+    }
+
+    #[test]
+    fn a_link_key_holding_a_list_or_object_is_a_dropped_link() {
+        // A page that does `a.href = link.url` turns a one-item array into the string itself.
+        assert_eq!(web_links_only(&json!({ "url": ["javascript:x"] })), None);
+        assert_eq!(web_links_only(&json!({ "href": { "x": "file:///etc/passwd" } })), None);
+        assert_eq!(
+            web_links_only(&json!({ "identifier": "HB2", "url": ["https://x.gov/ok"], "n": 1 })),
+            Some(json!({ "identifier": "HB2", "n": 1 }))
+        );
+    }
+
+    #[test]
+    fn only_the_bad_link_is_dropped_not_the_record() {
+        // Other fields survive; a relative or empty link is a bad link too.
+        assert_eq!(
+            web_links_only(&json!({ "identifier": "HB2", "url": "/relative", "note": "n" })),
+            Some(json!({ "identifier": "HB2", "note": "n" }))
+        );
+        assert_eq!(
+            web_links_only(&json!({ "extras": { "pdf_url": "", "sponsor": "Smith" } })),
+            Some(json!({ "extras": { "sponsor": "Smith" } }))
+        );
+        // Nothing but link metadata left: the record goes.
+        assert_eq!(web_links_only(&json!({ "url": "", "note": "n", "media_type": "x" })), None);
+        // No link at all is not "dropped": an empty-ish record stays as it is.
+        assert_eq!(web_links_only(&json!({ "note": "n" })), Some(json!({ "note": "n" })));
+    }
+
+    #[test]
+    fn camel_case_and_other_suffix_link_keys_are_filtered() {
+        for key in ["pdfUrl", "sourceUrl", "downloadURL", "pdf_url", "docUri", "fileHref", "hyperlink", "SRC", "src"] {
+            let bad = json!({ "id": 1, key: "javascript:x" });
+            assert_eq!(web_links_only(&bad), Some(json!({ "id": 1 })), "{key}");
+            let good = json!({ "id": 1, key: "https://x.gov/a" });
+            assert_eq!(web_links_only(&good), Some(good.clone()), "{key}");
+        }
     }
 }
