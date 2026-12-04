@@ -111,6 +111,8 @@ mod tests {
     /// A bare repo in `<tmp>/repo/.git`, like a Windows-layout clone.
     fn bare() -> (tempfile::TempDir, Repository) {
         let tmp = tempfile::tempdir().unwrap();
+        // libgit2 makes only the last folder on Windows.
+        std::fs::create_dir_all(tmp.path().join("repo")).unwrap();
         let repo = Repository::init_bare(tmp.path().join("repo").join(".git")).unwrap();
         (tmp, repo)
     }

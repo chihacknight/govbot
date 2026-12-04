@@ -398,6 +398,10 @@ fn clone_or_pull_target(
     let windows_layout = cfg!(windows);
     builder.bare(windows_layout);
     let clone_into = if windows_layout { target_dir.join(".git") } else { target_dir.clone() };
+    if windows_layout {
+        // libgit2 makes only the last folder of the path on Windows.
+        std::fs::create_dir_all(&target_dir)?;
+    }
 
     builder.clone(&clone_url, &clone_into).map_err(|e| {
         Error::Config(format!(
