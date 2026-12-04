@@ -752,7 +752,7 @@ async fn download(app: AppHandle, code: String, part: String) -> Result<String, 
     blocking(move || {
         let done = run_with_progress(&app, &["clone"], &spec, &spec);
         if done.is_ok() {
-            warm_catalog(&app, &code);
+            warm_catalog(&app, &code, &spec);
         }
         done
     })
@@ -763,11 +763,13 @@ async fn download(app: AppHandle, code: String, part: String) -> Result<String, 
 /// the Explorer opens it the answer is already saved (a big state takes about 15 s to build
 /// and under half a second to read back). Same arguments the Explorer uses, so it fills the
 /// same cache. Best effort: a failure here must not fail the download, and the Explorer
-/// would simply build it itself.
-fn warm_catalog(app: &AppHandle, code: &str) {
+/// would simply build it itself. It runs after any download (Update too); when the cache
+/// key still matches it is cheap. `spec` (`il:current`) tags the progress line the way the
+/// page's own progress lines are tagged, so the page shows it.
+fn warm_catalog(app: &AppHandle, code: &str, spec: &str) {
     let _ = app.emit(
         "govbot-progress",
-        Progress { code: code.to_string(), line: "Preparing the bill list for the Explorer…".into() },
+        Progress { code: spec.to_string(), line: "Preparing the bill list for the Explorer…".into() },
     );
     let mut c = command(app_cli());
     c.args(["query", "catalog", "--jurisdiction"])
