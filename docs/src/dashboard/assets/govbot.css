@@ -202,16 +202,6 @@ h1, h2, h3 { font-family: var(--gb-font-display); font-weight: 500; letter-spaci
 .gb-nav > a:hover, .gb-nav > a[aria-current="page"], .gb-nav > .gb-nav-item:hover > button
   { text-decoration: underline 2px var(--gb-primary); text-underline-offset: 7px; }
 .gb-header-utils { display: flex; align-items: center; gap: 10px; }
-.gb-search {
-  display: flex; align-items: center; gap: 9px;
-  background: var(--gb-surface-2); border: 1px solid var(--gb-border);
-  border-radius: var(--gb-radius-pill); padding: 8px 14px; width: 244px;
-}
-.gb-search input {
-  font: inherit; font-size: 14px; color: var(--gb-text);
-  background: transparent; border: none; outline: none; width: 100%;
-}
-.gb-search input::placeholder { color: var(--gb-placeholder); }
 /* One clear (×) for every search box, phones included (govbot-shell.js places it); the
    browser's own desktop-only × is hidden so a box never shows two. */
 input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
@@ -255,9 +245,6 @@ input::placeholder, textarea::placeholder { color: var(--gb-placeholder) !import
 .gb-theme-menu button[aria-checked="true"] { font-weight: 600; }
 .gb-theme-menu button[aria-checked="true"]::before { content: "\2713"; color: var(--gb-primary); }
 .gb-theme-menu button:hover, .gb-theme-menu button:focus-visible { background: var(--gb-hover); outline: none; }
-/* The top bar has no search box, just an icon that opens the search page (phones use the drawer,
-   which has its own search box, so the icon is hidden there). */
-.gb-search-btn { color: var(--gb-text-2); }
 .gb-nav a, .gb-nav-trigger { white-space: nowrap; }
 @media (min-width: 861px) and (max-width: 1180px) {
   .gb-nav { gap: 20px; }
@@ -271,7 +258,7 @@ input::placeholder, textarea::placeholder { color: var(--gb-placeholder) !import
 /* mobile nav drawer */
 .gb-drawer { display: none; }
 @media (max-width: 860px) {
-  .gb-nav, .gb-search, .gb-search-btn { display: none; }
+  .gb-nav { display: none; }
   .gb-menu-btn { display: inline-flex; }
   .gb-drawer {
     display: block; position: fixed; inset: 66px 0 0 0; z-index: 49;
@@ -295,7 +282,6 @@ input::placeholder, textarea::placeholder { color: var(--gb-placeholder) !import
   .gb-drawer .mega-t { font-size: 16px; font-weight: 600; display: block; }
   .gb-drawer .mega-d { font-size: 13.5px; color: var(--gb-text-2); display: block; margin-top: 1px; }
   .gb-drawer a[aria-current="page"] { text-decoration: underline 2px var(--gb-primary); text-underline-offset: 6px; }
-  .gb-drawer .gb-search { display: flex; width: auto; margin-bottom: 12px; }
 }
 
 /* ============================== TABS ==================================== */

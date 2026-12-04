@@ -170,19 +170,6 @@
     document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeDropdowns(null); });
   }
 
-  /* ---- global search (cross-site: bills, sponsors, candidates, races,
-     hearings) — routes to the dedicated search page ------------------- */
-  document.querySelectorAll("[data-gb-search]").forEach(function (form) {
-    form.addEventListener("submit", function (e) {
-      e.preventDefault();
-      var input = form.querySelector("input");
-      var q = input && input.value ? input.value.trim() : "";
-      if (!q) return;
-      // action="<path>/search.html" comes from the shared header, so it resolves from any page
-      window.location.href = (form.getAttribute("action") || "search.html") + "#q=" + encodeURIComponent(q);
-    });
-  });
-
   /* ---- a clear (×) button in every search box ------------------------- */
   // Desktop browsers draw their own ×; phones (iOS Safari) don't. So one Govbot × replaces it
   // everywhere (govbot.css hides the native one). It's an absolutely placed sibling of the

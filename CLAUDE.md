@@ -961,8 +961,7 @@ published by the automatic `desktop-v<version>` release every merge that changes
 is only a redirect (hash kept) to it, so old links work. The homepage links it from the `#desktop` band (above
 "Built together"), the Projects menu and the footer. The retired `.mcpb` extension (`actions/mcp` bundle) is no longer promoted on the site. Its hero shows the app in a Mac window (`assets/desktop/app-mac-light.webp` / `-dark.webp`, swapped by the site theme like the rest of the page); the cited Claude answer sits under "Connect Claude".
 
-**Global search is cross-site.** The mobile drawer's `.gb-search` box and the top bar's search icon (`.gb-search-btn`, desktop only; the top bar has no search box since Dec 2026) (wired in
-`govbot-shell.js`) route to `search.html#q=<query>` (not `legislation.html` any more). `search.html`
+**Global search is cross-site.** (Dec 2026: the header no longer links it — the drawer's search box, the top bar's search icon and their `govbot-shell.js` handler were removed because search is moving to its own site; `search.html` stays reachable from old links and `legislation.html#q=` until then.) It used to be reached from the mobile drawer's box and the top bar's icon, routing to `search.html#q=<query>`. `search.html`
 shares the standard shell and, on load or `#q=`/`?q=` change, fetches `data.json`, `elections.json`,
 `hearings.json` and `people.json` (all fail-soft) and searches them in-browser, rendering **five
 categorized result groups** — **Bills** (id/title/sponsors/tags → `legislation.html#bill=<key>`),
