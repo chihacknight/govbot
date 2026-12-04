@@ -44,8 +44,8 @@ test("every word must appear, in any field and any order", () => {
 });
 
 test("a bill number matches bill numbers only, the exact one first", () => {
-  assert.deepEqual(parseQuery("HB 304"), { kind: "bill", id: "hb304" });
-  assert.deepEqual(parseQuery("sb813"), { kind: "bill", id: "sb813" });
+  assert.deepEqual(parseQuery("HB 304"), { kind: "bill", id: "hb304", words: ["hb", "304"] });
+  assert.deepEqual(parseQuery("sb813"), { kind: "bill", id: "sb813", words: ["sb813"] });
   assert.equal(parseQuery("harmon housing").kind, "words");
   const many = [
     row({ id: "HB3043", latest_action: "2026-05-01" }),
@@ -59,6 +59,24 @@ test("a bill number matches bill numbers only, the exact one first", () => {
   assert.deepEqual(hit.map((i) => many[i].id), ["HB3043", "HB304"]);
   const ordered = exactFirst(mix, sort(many, hit, DEFAULT_SORT), parseQuery(f.q));
   assert.deepEqual(ordered.map((i) => many[i].id), ["HB304", "HB3043"]);
+});
+
+test("bill numbers ignore leading zeros (Wyoming's HB0001)", () => {
+  const wy = [row({ id: "HB0001" }), row({ id: "HB0010" }), row({ id: "SF0001" })];
+  const wix = index(wy);
+  const find = (q) => filter(wix, { ...NO_FILTERS, q }, today).map((i) => wy[i].id);
+  assert.deepEqual(find("hb 1"), ["HB0001", "HB0010"]);
+  assert.deepEqual(find("HB0001"), ["HB0001", "HB0010"], "a prefix, as typed; the exact one is put first");
+  assert.deepEqual(exactFirst(wix, filter(wix, { ...NO_FILTERS, q: "hb 1" }, today), parseQuery("hb 1")).map((i) => wy[i].id)[0], "HB0001");
+});
+
+test("a bill-shaped word that matches no bill number is searched as words", () => {
+  const r = [row({ id: "HB 5", title: "COVID19 relief" }), row({ id: "SB 9", title: "K12 funding" })];
+  const rix = index(r);
+  assert.deepEqual(filter(rix, { ...NO_FILTERS, q: "covid19" }, today).map((i) => r[i].id), ["HB 5"]);
+  assert.deepEqual(filter(rix, { ...NO_FILTERS, q: "k12" }, today).map((i) => r[i].id), ["SB 9"]);
+  // A real bill number still wins over a title that mentions it.
+  assert.deepEqual(filter(rix, { ...NO_FILTERS, q: "sb 9" }, today).map((i) => r[i].id), ["SB 9"]);
 });
 
 test("session, chamber and topic filters", () => {
@@ -98,6 +116,12 @@ test("topic coverage: says how much was checked, or that it is unknown", () => {
   assert.deepEqual(topicCoverage(topics, ["housing"], ""), { checked: 80, bills: 150, unknown: false });
   assert.equal(topicCoverage(topics, ["housing"], "103rd"), null);
   assert.equal(topicCoverage(topics, ["budget"], "").unknown, true);
+  // Two topics over the same session count its bills once, checked as far as both got.
+  const two = [
+    { topic: "housing", sessions: [{ session: "104th", bills: 100, scored: 30 }] },
+    { topic: "budget", sessions: [{ session: "104th", bills: 100, scored: 100 }] },
+  ];
+  assert.deepEqual(topicCoverage(two, ["housing", "budget"], ""), { checked: 30, bills: 100, unknown: false });
 });
 
 test("formatting and links", () => {

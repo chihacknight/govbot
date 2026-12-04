@@ -9,7 +9,7 @@
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-use super::{app_cli, blocking, command, data_dir, run_checked, valid_code};
+use super::{app_cli, blocking, command, data_dir, valid_code};
 
 /// A bill folder inside `repos_dir`: `<repo>/<path>`. None if a part is empty, `.`/`..`,
 /// ends with a dot, or holds a control character or one of `\ * ? " < > |`. A `:` is allowed
@@ -44,15 +44,21 @@ fn query_bill_inner(state: &str, session: &str, bill: &str) -> Result<String, St
     if !session.is_empty() {
         c.arg(format!("--session={session}"));
     }
-    let text = run_checked(c, "govbot query bill")?;
-    let mut out: Value = serde_json::from_str(&text).map_err(|e| format!("reading govbot's answer: {e}"))?;
+    // stdout is the JSON; stderr can carry warnings (a skipped bad line in a vote log), which
+    // must not be parsed with it, so the two are read apart (as `explorer_catalog` does).
+    let run = c.output().map_err(|e| format!("govbot query bill: {e}"))?;
+    if !run.status.success() {
+        return Err(format!("govbot query bill failed: {}", String::from_utf8_lossy(&run.stderr).trim()));
+    }
+    let mut out: Value = serde_json::from_slice(&run.stdout).map_err(|e| format!("reading govbot's answer: {e}"))?;
     let cite = &out["bill"]["citation"];
     let repo = cite["repo"].as_str().unwrap_or_default();
     let path = cite["path"].as_str().unwrap_or_default();
     // The citation names metadata.json; the folder is its parent.
     let dir = path.rsplit_once('/').map(|(d, _)| d).unwrap_or(path);
     let on_disk = bill_folder_on_disk(&data_dir().join("repos"), repo, dir).filter(|p| p.is_dir());
-    out["folder"] = json!(on_disk.map(|p| p.display().to_string()));
+    // The app's addition: an absolute path (the CLI's `bill.folder` is relative to the repo).
+    out["folder_on_disk"] = json!(on_disk.map(|p| p.display().to_string()));
     Ok(out.to_string())
 }
 

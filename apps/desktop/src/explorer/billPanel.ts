@@ -35,8 +35,8 @@ export type Bill = {
   sources?: Link[];
   citation?: Citation;
 };
-/** `govbot query bill`'s answer, plus `folder` (where the bill is on disk, or null). */
-export type BillDetail = { bill: Bill; votes: Vote[]; folder: string | null };
+/** `govbot query bill`'s answer, plus the app's `folder_on_disk` (absolute, or null). */
+export type BillDetail = { bill: Bill; votes: Vote[]; folder_on_disk: string | null };
 
 export const STAGES = ["Introduced", "Committee", "Passed House", "Senate", "Governor"];
 
@@ -47,8 +47,9 @@ export const STAGES = ["Introduced", "Committee", "Passed House", "Senate", "Gov
  *  rules stay as a fallback for actions without classifications; IL, for one, writes "Third
  *  Reading - Short Debate - Passed" and "Arrive in Senate", which they never matched. Wording
  *  and classifications differ by state, so this is a guide, not a fact. */
-export function stageIndex(actions: Action[] | undefined): number {
-  const list = actions ?? [];
+export function stageIndex(actions: Action[] | undefined, today?: string): number {
+  // A scheduled or future-dated action hasn't happened yet.
+  const list = (actions ?? []).filter((a) => !today || !a.date || a.date.slice(0, 10) <= today);
   const all = list.map((a) => a.description ?? "").join(" | ").toLowerCase();
   const has = (a: Action, ...cs: string[]) => (a.classification ?? []).some((c) => cs.some((k) => c === k || c.startsWith(`${k}-`)));
   const legislative = (c: string | undefined) => c === "lower" || c === "upper";
@@ -74,9 +75,10 @@ export function becameLaw(latestAction: string | undefined): boolean {
 }
 
 /** Newest action: the latest date, and among equal dates the one listed last. */
-export function latestAction(actions: Action[] | undefined): Action | undefined {
+export function latestAction(actions: Action[] | undefined, today?: string): Action | undefined {
   let best: Action | undefined;
   for (const a of actions ?? []) {
+    if (today && a.date && a.date.slice(0, 10) > today) continue;
     if (!best || (a.date ?? "") >= (best.date ?? "")) best = a;
   }
   return best;

@@ -19,6 +19,7 @@
     formatDay,
     isWebUrl,
     thousands,
+    localToday,
     RANGES,
     NO_FILTERS,
     DEFAULT_SORT,
@@ -73,7 +74,8 @@
   let opener: HTMLElement | null = null;
   function openBill(r: BillRef, from: HTMLElement | null) {
     opener = from;
-    selected = { state: r.state, session: r.session, bill: r.bill, id: r.id };
+    const { state, session, bill, id, latest_action, latest_action_desc } = r;
+    selected = { state, session, bill, id, latest_action, latest_action_desc };
   }
   async function closeBill() {
     selected = null;
@@ -99,6 +101,9 @@
   async function load(place: Place | undefined, key: string) {
     const mine = ++call;
     error = "";
+    // A read still running for another jurisdiction no longer owns the spinner.
+    loading = false;
+    slow = false;
     if (!place) {
       loaded = null;
       return;
@@ -144,7 +149,7 @@
     return () => clearTimeout(t);
   });
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localToday();
   const place = $derived(places.find((p) => p.code === code));
   const juris = $derived(loaded?.catalog.jurisdictions[0]);
   const matched = $derived(loaded ? filter(loaded.ix, filters, today) : []);
@@ -180,7 +185,8 @@
   }
 </script>
 
-<div class="explorer">
+<!-- While a bill is open, the page behind the panel can't take focus or clicks. -->
+<div class="explorer" inert={selected !== null}>
   <div class="intro">
     <h1>Explore bills</h1>
     <p class="lede">Search and browse the legislation in your folder. Everything here is read from this computer.</p>

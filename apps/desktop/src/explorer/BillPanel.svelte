@@ -6,7 +6,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
   import { onMount, tick } from "svelte";
-  import { chamberLabel, formatDay } from "./explorer.ts";
+  import { chamberLabel, formatDay, localToday } from "./explorer.ts";
   import type { BillRef } from "./explorer.ts";
   import {
     STAGES,
@@ -58,8 +58,15 @@
 
   const b = $derived(detail?.bill);
   const actions = $derived(newestFirst(b?.actions));
-  const last = $derived(latestAction(b?.actions));
-  const stage = $derived(stageIndex(b?.actions));
+  const today = localToday();
+  // The row's latest action when the panel was opened from one (the table and the panel then
+  // agree); else the newest action up to today. Future-dated actions don't move the stage.
+  const last = $derived(
+    bill.latest_action
+      ? { date: bill.latest_action, description: bill.latest_action_desc }
+      : latestAction(b?.actions, today),
+  );
+  const stage = $derived(stageIndex(b?.actions, today));
   const sponsors = $derived(sponsorGroups(b?.sponsorships));
   const text = $derived([...docLinks(b?.versions), ...docLinks(b?.documents)]);
   const sources = $derived(sourceLinks(b?.sources, b?.citation?.source_url));
@@ -75,7 +82,7 @@
   async function reveal() {
     revealError = "";
     try {
-      if (detail?.folder) await revealItemInDir(detail.folder);
+      if (detail?.folder_on_disk) await revealItemInDir(detail.folder_on_disk);
     } catch (e) {
       revealError = `Couldn't open the folder: ${String(e)}`;
     }
@@ -95,7 +102,8 @@
     const first = items[0];
     const lastItem = items[items.length - 1];
     const active = document.activeElement;
-    if (e.shiftKey && (active === first || !panel.contains(active))) {
+    // The panel itself (focused by a click on its text) counts as the start.
+    if (e.shiftKey && (active === first || active === panel || !panel.contains(active))) {
       e.preventDefault();
       lastItem.focus();
     } else if (!e.shiftKey && (active === lastItem || !panel.contains(active))) {
@@ -216,7 +224,7 @@
           <ul class="links">
             {#each text as t (t.url)}
               <li>
-                <a href={t.url} onclick={(e) => open(e, t.url)}>{t.label}</a>
+                <a href={t.url} target="_blank" rel="noopener noreferrer" onclick={(e) => open(e, t.url)}>{t.label}</a>
                 {#if t.type}<span class="muted small">{t.type}</span>{/if}
               </li>
             {/each}
@@ -229,7 +237,7 @@
           <h3 id="h-sources">Sources</h3>
           <ul class="links">
             {#each sources as s (s.url)}
-              <li><a href={s.url} onclick={(e) => open(e, s.url)}>{s.label}</a></li>
+              <li><a href={s.url} target="_blank" rel="noopener noreferrer" onclick={(e) => open(e, s.url)}>{s.label}</a></li>
             {/each}
           </ul>
         </section>
@@ -238,7 +246,7 @@
       <section aria-labelledby="h-cite">
         <h3 id="h-cite">Where this came from</h3>
         <p class="cite">{cite}</p>
-        {#if detail.folder}
+        {#if detail.folder_on_disk}
           <button class="ghost sm" onclick={reveal}>{revealLabel}</button>
         {:else}
           <p class="muted small">This bill's folder wasn't found on this computer.</p>

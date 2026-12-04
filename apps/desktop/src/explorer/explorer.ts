@@ -75,23 +75,32 @@ export function anyFilter(f: Filters): boolean {
 export type Indexed = { rows: Row[]; hay: string[]; hayN: string[]; ids: string[] };
 
 const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+/** A bill number squashed, without leading zeros in the number: Wyoming's "HB0001" and a
+ *  search for "hb 1" both become "hb1". */
+export const billKey = (s: string) => squash(s).replace(/^([a-z]+)0+(?=\d)/, "$1");
 
 export function index(rows: Row[]): Indexed {
   const hay = rows.map((r) => `${r.id} ${r.title} ${r.sponsors.join(" ")}`.toLowerCase());
-  return { rows, hay, hayN: hay.map(squash), ids: rows.map((r) => squash(r.id)) };
+  return { rows, hay, hayN: hay.map(squash), ids: rows.map((r) => billKey(r.id)) };
 }
 
 /** What the search box asks for. Something shaped like a bill number ("HB 304", "sb813",
- *  "hjr 12") matches bill numbers that start with it; anything else is words, and every
- *  word must appear in the id, title or sponsors (as search.html did), so "harmon housing"
- *  finds Harmon's housing bills. A word also matches ignoring punctuation ("obrien"). */
-export type Query = { kind: "none" } | { kind: "bill"; id: string } | { kind: "words"; words: string[] };
+ *  "hjr 12") matches bill numbers that start with it (leading zeros ignored); anything else
+ *  is words, and every word must appear in the id, title or sponsors (as search.html did), so
+ *  "harmon housing" finds Harmon's housing bills. A word also matches ignoring punctuation
+ *  ("obrien"). A bill-shaped query that matches no bill number is searched as words
+ *  ("covid19", "k12"): `words` carries it for that. */
+export type Query =
+  | { kind: "none" }
+  | { kind: "bill"; id: string; words: string[] }
+  | { kind: "words"; words: string[] };
 
 export function parseQuery(q: string): Query {
   const text = q.trim().toLowerCase();
   if (!text) return { kind: "none" };
-  if (/^[a-z]{1,5}[\s.-]*\d+[a-z]?$/.test(text)) return { kind: "bill", id: squash(text) };
-  return { kind: "words", words: text.split(/\s+/) };
+  const words = text.split(/\s+/);
+  if (/^[a-z]{1,5}[\s.-]*\d+[a-z]?$/.test(text)) return { kind: "bill", id: billKey(text), words };
+  return { kind: "words", words };
 }
 
 function matchesQuery(ix: Indexed, i: number, q: Query): boolean {
@@ -128,6 +137,12 @@ export function dateBounds(f: Filters, today: string): { from: string; to: strin
 /** Indices of the rows that pass every filter, in catalog order (search: see `parseQuery`). */
 export function filter(ix: Indexed, f: Filters, today: string): number[] {
   const q = parseQuery(f.q);
+  const out = filterWith(ix, f, today, q);
+  if (!out.length && q.kind === "bill") return filterWith(ix, f, today, { kind: "words", words: q.words });
+  return out;
+}
+
+function filterWith(ix: Indexed, f: Filters, today: string, q: Query): number[] {
   const { from, to } = dateBounds(f, today);
   const topics = new Set(f.topics);
   const out: number[] = [];
@@ -200,16 +215,25 @@ export function topicCoverage(
   session: string,
 ): { checked: number; bills: number; unknown: boolean } | null {
   if (!chosen.length) return null;
-  let checked = 0;
-  let bills = 0;
-  let unknown = false;
+  // Per session: its bills count once, however many topics are chosen, and a bill counts as
+  // checked only as far as every chosen topic got (the smallest count; a guide, since the
+  // topics may have scored different bills).
+  const per = new Map<string, { bills: number; scored: number | null }>();
   for (const t of topics.filter((t) => chosen.includes(t.topic))) {
     for (const s of t.sessions) {
       if (session && s.session !== session) continue;
-      bills += s.bills;
-      if (s.scored === null) unknown = true;
-      else checked += s.scored;
+      const seen = per.get(s.session);
+      if (!seen) per.set(s.session, { bills: s.bills, scored: s.scored });
+      else seen.scored = seen.scored === null || s.scored === null ? null : Math.min(seen.scored, s.scored);
     }
+  }
+  let checked = 0;
+  let bills = 0;
+  let unknown = false;
+  for (const s of per.values()) {
+    bills += s.bills;
+    if (s.scored === null) unknown = true;
+    else checked += s.scored;
   }
   if (!unknown && checked >= bills) return null;
   return { checked, bills, unknown };
@@ -219,4 +243,19 @@ export const thousands = (n: number) => n.toLocaleString("en-US");
 
 /** One bill, as the bill panel is asked to open it: `state`, `session` and `bill` (the
  *  folder name) are what `govbot query bill` needs; `id` is the identifier for display. */
-export type BillRef = { state: string; session: string; bill: string; id: string };
+export type BillRef = {
+  state: string;
+  session: string;
+  bill: string;
+  id: string;
+  /** The catalog row's latest action, so the panel agrees with the row it was opened from
+   *  (the CLI's rule: newest by full timestamp, never after today). */
+  latest_action?: string;
+  latest_action_desc?: string;
+};
+
+/** Today on this computer's calendar, YYYY-MM-DD (toISOString would give UTC: tomorrow on
+ *  a US evening). */
+export function localToday(now = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}

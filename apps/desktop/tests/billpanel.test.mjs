@@ -45,6 +45,18 @@ test("the status timeline reads classifications and chambers first (real IL HB38
   assert.equal(stageIndex([{ chamber: "executive", classification: ["executive-signature"] }]), 4);
 });
 
+test("future-dated actions don't count yet, for the stage or the latest action", () => {
+  const acts = [
+    { date: "2026-03-01", description: "Passed the House 90-3" },
+    { date: "2026-03-05", description: "Referred to Senate Judiciary" },
+    { date: "2026-09-01", description: "Hearing scheduled; Public Act if signed" },
+  ];
+  assert.equal(stageIndex(acts, "2026-04-01"), 2, "the September action is in the future");
+  assert.equal(stageIndex(acts), 4, "without a today every action counts");
+  assert.equal(latestAction(acts, "2026-04-01").date, "2026-03-05");
+  assert.equal(latestAction([{ description: "undated" }], "2026-04-01").description, "undated");
+});
+
 test("Became law follows the site's wording", () => {
   assert.ok(becameLaw("Public Act 104-0100"));
   assert.ok(becameLaw("Governor Approved"));

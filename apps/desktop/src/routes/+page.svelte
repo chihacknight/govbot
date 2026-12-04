@@ -428,7 +428,7 @@
     </div>
     <nav class="views" aria-label="Views">
       <button aria-current={screen === "home" ? "page" : undefined} onclick={() => (screen = "home")}>Home</button>
-      <button aria-current={screen === "explorer" ? "page" : undefined} onclick={() => (screen = "explorer")}>Explorer</button>
+      <button aria-current={screen === "explorer" ? "page" : undefined} onclick={() => { exploreRequest = null; screen = "explorer"; }}>Explorer</button>
     </nav>
     <div class="glass">
       <button
@@ -712,7 +712,12 @@
     --app-glass-border: color-mix(in srgb, var(--gb-text) 10%, transparent);
     --app-glass-blur: blur(24px) saturate(1.6);
   }
+  /* Native parts (an open dropdown's list, scrollbars) follow the app's theme, not the OS's. */
+  :global(:root[data-theme="light"]) {
+    color-scheme: light;
+  }
   :global(:root[data-theme="dark"]) {
+    color-scheme: dark;
     --app-pane: var(--gb-elevated);
     --app-inset: var(--gb-surface);
     --app-lift: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
