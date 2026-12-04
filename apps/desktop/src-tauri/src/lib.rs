@@ -749,7 +749,41 @@ fn spec(code: &str, part: &str) -> Result<String, String> {
 #[tauri::command]
 async fn download(app: AppHandle, code: String, part: String) -> Result<String, String> {
     let spec = spec(&code, &part)?;
-    blocking(move || run_with_progress(&app, &["clone"], &spec, &spec)).await
+    blocking(move || {
+        let done = run_with_progress(&app, &["clone"], &spec, &spec);
+        if done.is_ok() {
+            warm_catalog(&app, &code);
+        }
+        done
+    })
+    .await
+}
+
+/// Builds the CLI's bill list for a state right after it was downloaded, so the first time
+/// the Explorer opens it the answer is already saved (a big state takes about 15 s to build
+/// and under half a second to read back). Same arguments the Explorer uses, so it fills the
+/// same cache. Best effort: a failure here must not fail the download, and the Explorer
+/// would simply build it itself.
+fn warm_catalog(app: &AppHandle, code: &str) {
+    let _ = app.emit(
+        "govbot-progress",
+        Progress { code: code.to_string(), line: "Preparing the bill list for the Explorer…".into() },
+    );
+    let mut c = command(app_cli());
+    c.args(["query", "catalog", "--jurisdiction"])
+        .arg(code)
+        .arg("--govbot-dir")
+        .arg(data_dir())
+        .arg("--tags-dir")
+        .arg(workspace())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let failed = match c.output() {
+        Ok(out) if out.status.success() => return,
+        Ok(out) => String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        Err(e) => e.to_string(),
+    };
+    connect::log("app", "catalog_warm_failed", json!({ "code": code, "error": failed }));
 }
 
 #[tauri::command]
