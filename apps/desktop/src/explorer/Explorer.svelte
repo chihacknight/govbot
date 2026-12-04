@@ -89,7 +89,9 @@
     opener?.focus();
   }
   // Rosters read for another folder, or before a download or update, are read again.
-  $effect(() => resetRosters(`${folder}|${places.map((p) => `${p.code}:${p.stamp}`).join(",")}`));
+  // `.pre`: before the people list's own effect reads a roster, so a download that just
+  // rewrote the file is read again rather than served from the old cache.
+  $effect.pre(() => resetRosters(`${folder}|${places.map((p) => `${p.code}:${p.stamp}`).join(",")}`));
 
   $effect(() => {
     if (request) code = request.code;

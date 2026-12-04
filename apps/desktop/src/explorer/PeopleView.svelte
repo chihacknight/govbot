@@ -109,7 +109,14 @@
         await loadBills(place, `${place.code}|${place.stamp}`, state.loaded, mine);
       }
     } catch (e) {
-      if (mine === call) error = `The roster couldn't be downloaded: ${String(e)}`;
+      if (mine !== call) return;
+      error = `The roster couldn't be downloaded: ${String(e)}`;
+      // The state's own file can be written even when the federal one failed: show it if so.
+      const state = await loadRoster(rosterCode(place.code)!).catch(() => null);
+      if (mine === call && state?.kind === "ok") {
+        rosterState = state;
+        await loadBills(place, `${place.code}|${place.stamp}`, state.loaded, mine);
+      }
     } finally {
       busy = false;
     }

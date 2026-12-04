@@ -72,6 +72,20 @@ test("a sole match accepts the display name's and other names' first letter, and
   assert.equal(matchSponsor(nick, "Tom Hall"), null, "still a different first name");
 });
 
+test("other names written surname first give the first name's initial, not the surname's", () => {
+  // Published rosters write a third of their other names "Last, F." ("Hall, R.").
+  const sole = indexRoster([{ ...P("Robert", "Hall", "Republican"), other_names: ["Hall, R.", "Hall R", "Hall"] }]);
+  assert.equal(matchSponsor(sole, "Harold Hall"), null, "a former Harold Hall isn't today's Robert");
+  assert.equal(matchSponsor(sole, "R. Hall")?.name, "Robert Hall");
+  const two = indexRoster([
+    { ...P("Sam", "Smith", "Democratic"), other_names: ["Smith, S."] },
+    { ...P("Dana", "Smith", "Republican"), other_names: ["Smith, D.", "Smith, Dee"] },
+  ]);
+  assert.equal(matchSponsor(two, "Sam Smith")?.name, "Sam Smith", "the S of Smith doesn't make Dana a candidate");
+  assert.equal(matchSponsor(two, "S. Smith")?.name, "Sam Smith");
+  assert.equal(matchSponsor(two, "Smith, D")?.name, "Dana Smith");
+});
+
 test("a lone one-word namesake doesn't stop the two-word surname", () => {
   const two = indexRoster([P("Jane", "Bogh", "Democratic"), P("Marcela", "Ochoa Bogh", "Republican")]);
   assert.equal(matchSponsor(two, "Marcela Ochoa Bogh")?.name, "Marcela Ochoa Bogh");

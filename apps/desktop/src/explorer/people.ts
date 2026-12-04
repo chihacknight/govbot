@@ -90,10 +90,11 @@ export function matchSponsor(ix: RosterIndex, name: string | undefined): Person 
     const found = ix.get(key);
     if (!found?.length) continue;
     // The roster's given name can be empty or a legal name where sponsors use another
-    // ("Robert" for "Bob Hall"), so the first word of the display name and of every other
-    // name count too.
+    // ("Robert" for "Bob Hall"), so the first name in the display name and in every other
+    // name count too: after the comma in "Hall, R.", and none from a name that starts with
+    // the surname ("Hall R"), which would only give the surname's own letter.
     const initials = (p: Person) =>
-      [p.given, p.name, ...(p.other_names ?? [])].map((n) => fold(n ?? "").replace(/[^\p{L}]/gu, " ").trim().charAt(0)).filter(Boolean);
+      [fold(p.given ?? "").charAt(0), ...[p.name, ...(p.other_names ?? [])].map((n) => firstInitial(n, p.family))].filter(Boolean);
     const sameInitial = (p: Person) => initials(p).includes(initial);
     if (found.length === 1) {
       // One current legislator with that surname: it is them unless the sponsor's own first
@@ -108,6 +109,18 @@ export function matchSponsor(ix: RosterIndex, name: string | undefined): Person 
     }
   }
   return null;
+}
+
+/** The first name's letter in one of a person's names: "Bob Hall" b, "Hall, R." r; "" for a
+ *  name that starts with the surname ("Hall R", "Hall") or has no letters. */
+function firstInitial(name: string | undefined, family: string | undefined): string {
+  const n = fold(name ?? "");
+  const comma = n.indexOf(",");
+  const words = (t: string) => t.replace(/[^\p{L}]/gu, " ").trim().split(/\s+/).filter(Boolean);
+  if (comma >= 0) return words(n.slice(comma + 1))[0]?.charAt(0) ?? "";
+  const w = words(n);
+  const fam = words(fold(family ?? ""))[0];
+  return w.length && w[0] !== fam ? w[0].charAt(0) : "";
 }
 
 /** "D", "R", "I" for the usual three; the first letter otherwise; "" when unknown. */
