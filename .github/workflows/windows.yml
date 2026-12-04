@@ -167,7 +167,7 @@ jobs:
           if (-not (Get-ChildItem $other -Filter 'govbot.exe.*.old')) { throw "the running copy in $other wasn't replaced" }
           $after = Get-ChildItem $bin | Sort-Object Name | ForEach-Object Name
           if (Compare-Object $before $after) { throw "the copy in $bin changed: $before -> $after" }
-      - name: install-nightly.ps1 fails when govbot.exe doesn't start
+      - name: A download that doesn't start replaces nothing
         shell: pwsh
         run: |
           # A program that exits non-zero on --version stands in for a govbot.exe that can't run.
@@ -177,10 +177,20 @@ jobs:
           Start-Process python -ArgumentList '-m','http.server','8766','--bind','127.0.0.1' -WorkingDirectory $serve -WindowStyle Hidden
           Start-Sleep 3
           $env:GOVBOT_NIGHTLY_URL = 'http://127.0.0.1:8766/govbot.exe'
-          try { ./actions/govbot/scripts/install-nightly.ps1; $ok = $true } catch { $ok = $false; Write-Host "refused as expected: $_" }
+          $bin = Join-Path $HOME '.govbot\bin'
+          $good = (Get-FileHash "$bin\govbot.exe").Hash
+
+          try { ./actions/govbot/scripts/install-nightly.ps1; $ok = $true } catch { $ok = $false; Write-Host "installer refused as expected: $_" }
           if ($ok) { throw "the install said it worked" }
-          # The stand-in's exit code would otherwise fail this step.
-          exit 0
+          if ((Get-FileHash "$bin\govbot.exe").Hash -ne $good) { throw "the installer replaced the working govbot" }
+
+          & "$bin\govbot.exe" update
+          if ($LASTEXITCODE -eq 0) { throw "govbot update said it worked" }
+          if ((Get-FileHash "$bin\govbot.exe").Hash -ne $good) { throw "govbot update replaced the working govbot" }
+          if (Test-Path "$bin\govbot.new.exe") { throw "the staged copy was left behind" }
+          & "$bin\govbot.exe" --version
+          # The last native exit code would otherwise fail this step.
+          exit $LASTEXITCODE
       - name: Stop the stand-in and the server
         if: always()
         shell: pwsh

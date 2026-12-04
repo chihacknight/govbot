@@ -16,12 +16,30 @@ $exe = Join-Path $dir 'govbot.exe'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 
 Write-Host "[govbot install] Downloading $url"
-$staged = "$exe.new"
+# Staged next to it, ending in .exe so it can be run before it replaces anything.
+$staged = Join-Path $dir 'govbot.new.exe'
 Invoke-WebRequest -Uri $url -OutFile $staged -UseBasicParsing
 $head = [System.IO.File]::ReadAllBytes($staged)[0..1]
 if ($head.Count -lt 2 -or $head[0] -ne 0x4D -or $head[1] -ne 0x5A) {
   Remove-Item $staged -Force
   throw "The download from $url is not a Windows program."
+}
+
+# govbot.exe uses the Visual C++ runtime. Without it Windows can't start the program, and
+# may only show a dialog, so look for it first.
+$vcredist = 'https://aka.ms/vs/17/release/vc_redist.x64.exe'
+$missing = 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll' |
+  Where-Object { -not (Test-Path (Join-Path $env:SystemRoot "System32\$_")) }
+if ($missing) {
+  Remove-Item $staged -Force
+  throw "govbot needs the Microsoft Visual C++ Redistributable (x64), which this computer doesn't have ($($missing -join ', ') missing). Install it from $vcredist, then run this again."
+}
+# Only a program that starts replaces the current one.
+& $staged --version | Out-Null
+if ($LASTEXITCODE -ne 0) {
+  $code = $LASTEXITCODE
+  Remove-Item $staged -Force
+  throw "The downloaded govbot didn't start (exit code $code), so nothing was changed. If the Microsoft Visual C++ Redistributable (x64) isn't installed, install it from $vcredist and try again."
 }
 
 # A running govbot.exe can't be overwritten or deleted, but it can be renamed. Copies moved
@@ -48,15 +66,4 @@ if (-not (($path -split ';') -contains $dir)) {
 $key.Close()
 $env:Path = "$dir;$env:Path"
 
-# govbot.exe uses the Visual C++ runtime. Without it Windows can't start the program, and
-# may only show a dialog, so look for it first.
-$vcredist = 'https://aka.ms/vs/17/release/vc_redist.x64.exe'
-$missing = 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll' |
-  Where-Object { -not (Test-Path (Join-Path $env:SystemRoot "System32\$_")) }
-if ($missing) {
-  throw "govbot is installed, but needs the Microsoft Visual C++ Redistributable (x64), which this computer doesn't have ($($missing -join ', ') missing). Install it from $vcredist, then run: govbot --version"
-}
 & $exe --version
-if ($LASTEXITCODE -ne 0) {
-  throw "govbot is installed at $exe, but it didn't start (exit code $LASTEXITCODE). If the Microsoft Visual C++ Redistributable (x64) isn't installed, install it from $vcredist and try again."
-}

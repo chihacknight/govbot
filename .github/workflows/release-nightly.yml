@@ -81,6 +81,13 @@ jobs:
           rustup target add ${{ matrix.target }} || true
           cargo build --release --bin govbot --target ${{ matrix.target }}
 
+      # Nothing else runs the release build before users download it.
+      - name: The release build starts (Windows)
+        if: runner.os == 'Windows'
+        working-directory: actions/govbot
+        shell: bash
+        run: target/${{ matrix.target }}/release/govbot.exe --version
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:

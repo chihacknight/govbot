@@ -23,10 +23,11 @@ pub fn running_exe() -> std::io::Result<PathBuf> {
     std::env::current_exe()
 }
 
-/// Put `new` at `exe`, even while `exe` is running. The current file is renamed to
-/// `<exe>.<stamp>.old`, since a running one can't be deleted. Old copies that are no longer
-/// running are removed on the way.
-pub fn replace_exe(exe: &Path, new: &[u8]) -> io::Result<()> {
+/// Put `new` at `exe`, even while `exe` is running. The new program is staged next to it and
+/// must pass `check` (normally `starts`) before anything moves; if it doesn't, it is deleted
+/// and `exe` stays. The current file is renamed to `<exe>.<stamp>.old`, since a running one
+/// can't be deleted. Old copies that are no longer running are removed on the way.
+pub fn replace_exe(exe: &Path, new: &[u8], check: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
     if !new.starts_with(b"MZ") {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "the download is not a Windows program"));
     }
@@ -35,8 +36,14 @@ pub fn replace_exe(exe: &Path, new: &[u8]) -> io::Result<()> {
     let name = exe.file_name().unwrap_or_default().to_string_lossy().into_owned();
     remove_old_copies(dir, &name);
 
-    let staged = dir.join(format!("{name}.new"));
+    // Windows runs a file as a program only if its name ends in .exe.
+    let stem = name.strip_suffix(".exe").unwrap_or(&name);
+    let staged = dir.join(format!("{stem}.new.exe"));
     fs::write(&staged, new)?;
+    if let Err(e) = check(&staged) {
+        let _ = fs::remove_file(&staged);
+        return Err(e);
+    }
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
@@ -56,6 +63,37 @@ pub fn replace_exe(exe: &Path, new: &[u8]) -> io::Result<()> {
         return Err(e);
     }
     Ok(())
+}
+
+/// Whether the program at `path` starts: `--version` exits 0 within 30 seconds. A program
+/// that can't load (a missing DLL) may show a dialog and wait, so it is stopped after that.
+pub fn starts(path: &Path) -> io::Result<()> {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let mut child = Command::new(path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(io::Error::other(format!(
+                    "the new govbot didn't start ({status}); kept the current one. If the Microsoft Visual C++ Redistributable (x64) isn't installed, install it from https://aka.ms/vs/17/release/vc_redist.x64.exe"
+                )))
+            };
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::other("the new govbot didn't finish starting within 30 seconds; kept the current one"));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 fn remove_old_copies(dir: &Path, name: &str) {
@@ -78,11 +116,11 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let exe = tmp.path().join("bin").join("govbot.exe");
 
-        replace_exe(&exe, b"MZ first").unwrap();
+        replace_exe(&exe, b"MZ first", |_| Ok(())).unwrap();
         assert_eq!(fs::read(&exe).unwrap(), b"MZ first");
 
         fs::write(tmp.path().join("bin").join("govbot.exe.1.old"), "stale").unwrap();
-        replace_exe(&exe, b"MZ second").unwrap();
+        replace_exe(&exe, b"MZ second", |_| Ok(())).unwrap();
         assert_eq!(fs::read(&exe).unwrap(), b"MZ second");
 
         let mut names: Vec<String> = fs::read_dir(exe.parent().unwrap())
@@ -101,8 +139,32 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let exe = tmp.path().join("govbot.exe");
         fs::write(&exe, "MZ current").unwrap();
-        let err = replace_exe(&exe, b"<html>Not Found</html>").unwrap_err();
+        let err = replace_exe(&exe, b"<html>Not Found</html>", |_| Ok(())).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         assert_eq!(fs::read(&exe).unwrap(), b"MZ current");
+    }
+
+    #[test]
+    fn keeps_the_current_program_when_the_new_one_does_not_start() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join("govbot.exe");
+        fs::write(&exe, "MZ current").unwrap();
+        let mut staged_at = None;
+        let err = replace_exe(&exe, b"MZ broken", |p| {
+            staged_at = Some(p.to_path_buf());
+            assert_eq!(fs::read(p).unwrap(), b"MZ broken");
+            Err(io::Error::other("didn't start"))
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), "didn't start");
+        assert_eq!(fs::read(&exe).unwrap(), b"MZ current");
+        assert_eq!(staged_at.unwrap().file_name().unwrap(), "govbot.new.exe");
+        let names: Vec<_> = fs::read_dir(tmp.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("govbot.exe")], "the staged copy is gone");
+    }
+
+    #[test]
+    fn a_program_that_is_not_there_does_not_start() {
+        assert!(starts(Path::new("definitely-not-here/govbot.exe")).is_err());
     }
 }
