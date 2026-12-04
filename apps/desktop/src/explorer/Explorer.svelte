@@ -9,6 +9,7 @@
   import SearchAll from "./SearchAll.svelte";
   import PeopleView from "./PeopleView.svelte";
   import { resetRosters } from "./rosterStore.ts";
+  import RecentStrip from "./RecentStrip.svelte";
   import ExportButton from "./ExportButton.svelte";
   import {
     index,
@@ -235,6 +236,7 @@
       <PeopleView {places} onopen={openBill} />
     </section>
   {:else}
+    <RecentStrip {places} {folder} onopen={openBill} />
     <section class="pane controls" aria-label="Find bills">
       <div class="row">
         <label class="field place">
