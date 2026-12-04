@@ -622,13 +622,25 @@ fn part_label(part: &str, catalog_repos: &[&Value]) -> String {
 /// what's on this computer.
 #[tauri::command]
 async fn library() -> Result<Vec<Jurisdiction>, String> {
-    blocking(library_inner).await
+    blocking(|| library_inner(false)).await
 }
 
-fn library_inner() -> Result<Vec<Jurisdiction>, String> {
+/// The same list with every folder's size. Measuring walks every file of every cloned repo
+/// (30 s or more for big states on a slow disk), so `library` leaves sizes at 0 and the
+/// window asks for them here afterwards.
+#[tauri::command]
+async fn library_sizes() -> Result<Vec<Jurisdiction>, String> {
+    blocking(|| library_inner(true)).await
+}
+
+fn library_inner(sizes: bool) -> Result<Vec<Jurisdiction>, String> {
     let catalog: Value = serde_json::from_str(CATALOG).map_err(|e| e.to_string())?;
     let mut c = command(app_cli());
-    c.args(["clone", "--list", "--json", "--govbot-dir"]).arg(data_dir());
+    c.args(["clone", "--list", "--json"]);
+    if !sizes {
+        c.arg("--no-sizes");
+    }
+    c.arg("--govbot-dir").arg(data_dir());
     let listed: Value = serde_json::from_str(&run_checked(c, "govbot clone --list")?)
         .map_err(|e| format!("reading govbot's list: {e}"))?;
     let repos_dir = PathBuf::from(listed["repos_dir"].as_str().unwrap_or_default());
@@ -847,6 +859,7 @@ pub fn run() {
             log_unhandled,
             log_app_event,
             library,
+            library_sizes,
             download,
             remove,
             explorer_catalog,

@@ -93,6 +93,11 @@ enum Command {
         /// cloned, size) in the repos directory, so other programs (Govbot Desktop) can read it
         #[arg(long)]
         json: bool,
+
+        /// With --list --json: skip measuring folder sizes (`size_bytes` is null). Measuring walks
+        /// every file of every cloned repo, which takes tens of seconds for big ones on a slow disk
+        #[arg(long = "no-sizes")]
+        no_sizes: bool,
     },
 
     /// Compute which bills changed since each index was last built (index builders come later).
@@ -616,6 +621,7 @@ async fn run_clone_command(cmd: Command) -> anyhow::Result<()> {
         verbose,
         list,
         json,
+        no_sizes,
     } = cmd else {
         unreachable!()
     };
@@ -636,14 +642,14 @@ async fn run_clone_command(cmd: Command) -> anyhow::Result<()> {
                             "folder": t.folder,
                             "part": git::part_of(&t.path),
                             "cloned": cloned,
-                            "size_bytes": if cloned { git::get_directory_size(&dir).unwrap_or(0) } else { 0 },
+                            "size_bytes": if no_sizes { serde_json::Value::Null } else if cloned { git::get_directory_size(&dir).unwrap_or(0).into() } else { 0.into() },
                         })
                     })
                     .collect();
                 serde_json::json!({
                     "code": code,
                     "cloned": repos.iter().any(|r| r["cloned"] == true),
-                    "size_bytes": repos.iter().filter_map(|r| r["size_bytes"].as_u64()).sum::<u64>(),
+                    "size_bytes": if no_sizes { serde_json::Value::Null } else { repos.iter().filter_map(|r| r["size_bytes"].as_u64()).sum::<u64>().into() },
                     "repos": repos,
                 })
             })

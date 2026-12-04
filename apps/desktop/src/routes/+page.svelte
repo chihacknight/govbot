@@ -179,12 +179,30 @@
   // Codes that had data when the list last loaded for a folder (see `shown`).
   let firstHad = $state(new Set<string>());
 
+  // Folder sizes arrive after the list: measuring them reads every file and can take 30 s
+  // or more for big states. Until then the page shows the list without sizes.
+  let sizes = $state<Record<string, number>>({});
+  let sizesCall = 0;
+  const sizeOf = (j: Jurisdiction, p: Part) => sizes[key(j, p)];
+
+  async function loadSizes() {
+    const call = ++sizesCall;
+    try {
+      const list = await invoke<Jurisdiction[]>("library_sizes");
+      if (call !== sizesCall) return;
+      sizes = Object.fromEntries(list.flatMap((j) => j.parts.map((p) => [key(j, p), p.size_bytes])));
+    } catch {
+      // The sizes are decoration; the list works without them.
+    }
+  }
+
   async function refreshLibrary(reorder = false) {
     libraryError = "";
     try {
       const list = await invoke<Jurisdiction[]>("library");
       if (reorder) firstHad = new Set(list.filter((j) => j.parts.some((p) => p.cloned)).map((j) => j.code));
       items = list;
+      loadSizes();
     } catch (e) {
       libraryError = String(e);
     }
@@ -361,8 +379,10 @@
     })),
   );
   const totalSize = $derived(
-    (items ?? []).flatMap((j) => j.parts).reduce((n, p) => n + p.size_bytes, 0),
+    (items ?? []).flatMap((j) => j.parts.map((p) => sizeOf(j, p) ?? 0)).reduce((n, b) => n + b, 0),
   );
+  // Sizes are known once measured, or at once when nothing is downloaded.
+  const sizesKnown = $derived(Object.keys(sizes).length > 0 || downloaded.length === 0);
 
   // Light by default; the person can pick dark, or follow the system setting. govbot.css
   // reads data-theme="light" | "dark", and follows the OS when the attribute is absent.
@@ -580,7 +600,7 @@
           <p>
             {#if items}
               {#if downloaded.length}
-                {downloaded.length} {downloaded.length === 1 ? "jurisdiction" : "jurisdictions"} downloaded · {size(totalSize)}
+                {downloaded.length} {downloaded.length === 1 ? "jurisdiction" : "jurisdictions"} downloaded{#if sizesKnown} · {size(totalSize)}{/if}
               {:else}
                 Nothing downloaded in this folder yet. Download a state below.
               {/if}
@@ -675,7 +695,7 @@
         ? `about ${size(confirming[k] ?? 0)}.`
         : "size unknown, may be several GB."}
   {:else if p.cloned}
-    {what} · {size(p.size_bytes)} · {when(p.updated)}
+    {what} · {#if sizeOf(j, p) !== undefined}{size(sizeOf(j, p) ?? 0)} · {/if}{when(p.updated)}
   {:else if isMain}
     {what}
   {:else}
