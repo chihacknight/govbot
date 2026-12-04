@@ -53,6 +53,8 @@ Write `<OUT_DIR>/review.md`, and keep each reviewer's raw output next to it as `
 <!-- govbot-review pr=<n> sha=<HEAD_SHA> -->
 ## Local review of #<n> at <short sha>
 
+> Automated review by govbot's review agents, run locally with `/review-pr`. Not a person's review: the account that posts it is only the messenger.
+
 **Verdict:** ready / ready after fixes / needs work. One sentence on why.
 
 | | Blocker | Should fix | Nit |
@@ -72,7 +74,7 @@ No em dashes. Plain, short sentences. Then report the verdict and the path in tw
 
 ## 6. Posting (only when asked)
 
-Post only if the person running you explicitly asked for it. Post one comment per PR and edit it on later runs, so a PR never collects a pile of reviews:
+Post only if the person running you explicitly asked for it. Post one comment per PR and edit it on later runs, so a PR never collects a pile of reviews. The review must keep its automated-review line at the top:
 
 ```bash
 me=$(gh api user -q .login)
