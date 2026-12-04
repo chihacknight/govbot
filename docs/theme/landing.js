@@ -847,7 +847,7 @@
           t.el = document.createElement("div");
           t.el.className = "gl-crew-note";
           t.el.style.left = (c.x + 12) + "px"; t.el.style.top = (c.y + 46) + "px";   // under the cursor's name tag
-          t.el.innerHTML = '<span></span><small>— @' + PEOPLE[c.who][0] + "</small>";
+          t.el.innerHTML = '<span></span><small>@' + PEOPLE[c.who][0] + "</small>";
           fx.appendChild(t.el);
           requestAnimationFrame(function () { t.el.classList.add("is-on"); });
         }

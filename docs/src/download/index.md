@@ -139,7 +139,7 @@
 <ol class="gl-steps">
 <li class="gl-step"><span class="gl-step-n">1</span><div class="gl-step-b"><span class="gl-step-t">Install</span><p class="gl-p">Use the one-line installer under <a href="#cli">Command line</a>.</p></div></li>
 <li class="gl-step"><span class="gl-step-n">2</span><div class="gl-step-b"><span class="gl-step-t">Run <span class="gl-mono">govbot</span></span><p class="gl-p">A short wizard picks your jurisdictions and topics, then sets up a GitHub Actions workflow.</p></div></li>
-<li class="gl-step"><span class="gl-step-n">3</span><div class="gl-step-b"><span class="gl-step-t">Run it again — or grab one state</span><p class="gl-p">Clones the data, tags bills, publishes RSS. Just want the data?</p><div class="gl-code"><span class="gl-code-t">govbot clone il<br>govbot load</span><button type="button" class="gl-copy" aria-label="Copy clone commands">Copy</button></div></div></li>
+<li class="gl-step"><span class="gl-step-n">3</span><div class="gl-step-b"><span class="gl-step-t">Run it again, or grab one state</span><p class="gl-p">Clones the data, tags bills, publishes RSS. Just want the data?</p><div class="gl-code"><span class="gl-code-t">govbot clone il<br>govbot load</span><button type="button" class="gl-copy" aria-label="Copy clone commands">Copy</button></div></div></li>
 </ol>
 <div class="gl-build-side">
 <div id="ai" class="gl-card">
