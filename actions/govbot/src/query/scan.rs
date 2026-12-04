@@ -742,10 +742,8 @@ fn read_vote_event(value: Value, citation_path: String, bill: &BillRecord) -> Op
 /// A path relative to the repository root, which is what a citation should show.
 fn relative_path(path: &Path, repos_dir: &Path, repo_name: &str) -> String {
     let repo_root = repos_dir.join(repo_name);
-    path.strip_prefix(&repo_root)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .replace('\\', "/")
+    // The repo's own names (`country:us`), so a Windows run cites what GitHub shows.
+    crate::layout::repo_path(&path.strip_prefix(&repo_root).unwrap_or(path).to_string_lossy().replace('\\', "/"))
 }
 
 #[cfg(test)]

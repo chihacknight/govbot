@@ -90,10 +90,16 @@ fn write_tag_file(workspace: &Path, contents: &str) {
     std::fs::write(path, contents).unwrap();
 }
 
-/// Error text with the temp workspace path replaced, so snapshots are stable.
+/// Error text with the temp workspace path replaced, so snapshots are stable. A message
+/// naming a local file gives its path on disk: on Windows that has `\` and the Windows
+/// spelling of the layout folders (`country_us\state_wy`), put back here.
 fn redact(text: &str, workspace: &Path) -> String {
-    text.trim()
-        .replace(&workspace.display().to_string(), "[WORKSPACE]")
+    let text = text.trim().replace(&workspace.display().to_string(), "[WORKSPACE]");
+    if !cfg!(windows) {
+        return text;
+    }
+    let disk = govbot::layout::state_dir("wy").to_string_lossy().replace('\\', "/");
+    text.replace('\\', "/").replace(&disk, "country:us/state:wy")
 }
 
 /// The parts of a response these tests are about. Rows are reduced to their
