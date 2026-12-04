@@ -99,9 +99,10 @@ Each nightly bundle ships as `<version>-nightly.<UTC YYYYMMDDHHMM>` (the workflo
 passes `GOVBOT_MCP_VERSION` to `build-bundle.sh`), so every night's build is newer
 than the last. A local build stays plain `<version>`, which semver ranks above
 that version's nightlies, so it never shows an update notice for them.
-`govbot.cliMin` in `package.json` is the oldest CLI this server works with (it only matters for a `GOVBOT_BIN` CLI; the bundled one always matches). The
-nightly CLI reports the version in `actions/govbot/Cargo.toml`, so raising
-`cliMin` only works together with a bump there.
+The CLI shares this version (see `VERSION` and `scripts/versions.py` at the repo root), so the server
+tells you when a standalone CLI (a `GOVBOT_BIN` one) is older than the server: same release number or
+newer is fine, and pre-release parts (nightly stamps, `+dev`) are ignored. `govbot.cliMin` in
+`package.json` is only the floor the release workflow publishes as `cli_min`; the server no longer reads it.
 
 ## What it will not do
 

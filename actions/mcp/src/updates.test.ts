@@ -94,7 +94,6 @@ test("nightly stamps order by build time, and a local build is never nagged", ()
   const [notice] = updateNotices({
     bundle: "0.1.0-nightly.202610140000",
     cli: null,
-    cliMin: null,
     state: checked("0.1.0-nightly.202610150000"),
   });
   assert.match(notice!, /0\.1\.0-nightly\.202610150000 is out \(this is 0\.1\.0-nightly\.202610140000\)/);
@@ -117,7 +116,7 @@ test("malformed version files are treated as no data", () => {
 
 test("no notice when everything is current", () => {
   assert.deepEqual(
-    updateNotices({ bundle: "0.1.0", cli: "govbot 0.1.0", cliMin: "0.1.0", state: checked("0.1.0", "0.1.0") }),
+    updateNotices({ bundle: "0.1.0", cli: "govbot 0.1.0", state: checked("0.1.0", "0.1.0") }),
     [],
   );
 });
@@ -126,7 +125,6 @@ test("a newer bundle gives the stable download URL and the drag-in step", () => 
   const [notice, ...rest] = updateNotices({
     bundle: "0.1.0",
     cli: "govbot 0.1.0",
-    cliMin: "0.1.0",
     state: checked("0.2.0"),
   });
   assert.equal(rest.length, 0);
@@ -139,7 +137,6 @@ test("a CLI below the published minimum points at the one-line installer", () =>
   const notices = updateNotices({
     bundle: "0.2.0",
     cli: "govbot 0.1.0",
-    cliMin: "0.1.0",
     state: checked("0.2.0", "0.2.0"),
   });
   assert.equal(notices.length, 1);
@@ -147,40 +144,39 @@ test("a CLI below the published minimum points at the one-line installer", () =>
   assert.match(notices[0]!, /0\.1\.0.*0\.2\.0 or newer/);
 });
 
-test("the server's own CLI minimum applies offline, without any fetched data", () => {
+test("a CLI older than the server is flagged offline, without any fetched data", () => {
   for (const status of ["unavailable", "disabled", "pending"] as const) {
-    const notices = updateNotices({ bundle: "0.2.0", cli: "govbot 0.1.0", cliMin: "0.2.0", state: { status } });
+    const notices = updateNotices({ bundle: "0.2.0", cli: "govbot 0.1.0", state: { status } });
     assert.equal(notices.length, 1, status);
     assert.ok(notices[0]!.includes(CLI_INSTALL_COMMAND));
   }
 });
 
 test("a CLI inside the extension gets no update notice of its own", () => {
-  const input = { bundle: "0.2.0", cli: "govbot 0.1.0", cliBundled: true, cliMin: "0.2.0", state: checked("0.2.0", "0.3.0") };
+  const input = { bundle: "0.2.0", cli: "govbot 0.1.0", cliBundled: true, state: checked("0.2.0", "0.3.0") };
   assert.deepEqual(updateNotices(input), []);
   assert.match(versionStatus(input), /command-line tool 0\.1\.0 \(built in\)\./);
 });
 
-test("the higher of the two CLI minimums wins", () => {
+test("a published cli_min above the server's own number wins", () => {
   const notices = updateNotices({
     bundle: "0.1.0",
     cli: "govbot 0.2.0",
-    cliMin: "0.3.0",
-    state: checked("0.1.0", "0.1.0"),
+    state: checked("0.1.0", "0.3.0"),
   });
   assert.match(notices[0]!, /0\.3\.0 or newer/);
 });
 
 test("offline with nothing cached means no notice", () => {
   assert.deepEqual(
-    updateNotices({ bundle: "0.1.0", cli: "govbot 0.1.0", cliMin: "0.1.0", state: { status: "unavailable" } }),
+    updateNotices({ bundle: "0.1.0", cli: "govbot 0.1.0", state: { status: "unavailable" } }),
     [],
   );
 });
 
 test("a missing CLI is left to the existing not-installed message", () => {
   assert.deepEqual(
-    updateNotices({ bundle: "0.1.0", cli: null, cliMin: "0.5.0", state: checked("0.1.0", "0.5.0") }),
+    updateNotices({ bundle: "0.5.0", cli: null, state: checked("0.1.0", "0.5.0") }),
     [],
   );
 });
@@ -334,7 +330,7 @@ test("GOVBOT_NO_UPDATE_CHECK switches it off", () => {
 });
 
 test("the version block always names both installed versions and the check's status", () => {
-  const base = { bundle: "0.1.0", cli: "govbot 0.1.0", cliMin: "0.1.0" };
+  const base = { bundle: "0.1.0", cli: "govbot 0.1.0" };
   const lines = (state: UpdateState) => versionStatus({ ...base, state }).split("\n");
   assert.deepEqual(lines(checked("0.1.0")), [
     "Installed: govbot for Claude Desktop 0.1.0, govbot command-line tool 0.1.0.",
@@ -346,13 +342,22 @@ test("the version block always names both installed versions and the check's sta
 });
 
 test("after a successful check, a notice replaces the none-found line", () => {
-  const text = versionStatus({ bundle: "0.1.0", cli: "govbot 0.1.0", cliMin: "0.1.0", state: checked("0.2.0") });
+  const text = versionStatus({ bundle: "0.1.0", cli: "govbot 0.1.0", state: checked("0.2.0") });
   assert.match(text, /^Installed: .*\n\nUpdate available: /);
   assert.doesNotMatch(text, /none found/);
 });
 
 test("an offline CLI notice still says the bundle check didn't happen", () => {
-  const text = versionStatus({ bundle: "0.2.0", cli: "govbot 0.1.0", cliMin: "0.2.0", state: { status: "unavailable" } });
+  const text = versionStatus({ bundle: "0.2.0", cli: "govbot 0.1.0", state: { status: "unavailable" } });
   assert.match(text, /could not check/);
   assert.match(text, /Update needed: /);
+});
+
+test("the same release is never flagged, whatever its pre-release stamp", () => {
+  const same = (bundle: string, cli: string) => updateNotices({ bundle, cli, state: { status: "unavailable" } });
+  assert.deepEqual(same("0.2.5-nightly.202612051200.abc1234", "govbot 0.2.5-nightly.202612041200.def5678 (def5678, 2026-12-04)"), []);
+  assert.deepEqual(same("0.1.0", "govbot 0.1.0+dev (06cf17d, 2026-12-04)"), [], "an unstamped dev build is not too old");
+  assert.deepEqual(same("0.2.5", "govbot 0.2.7"), [], "a newer CLI is fine");
+  assert.equal(same("0.2.5", "govbot 0.2.4").length, 1, "an older patch is out of step");
+  assert.equal(same("0.2.5-nightly.202612051200.abc1234", "govbot 0.2.4").length, 1);
 });

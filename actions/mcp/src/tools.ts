@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import * as govbot from "./govbot.js";
 import * as updates from "./updates.js";
-import { CLI_MIN, SERVER_VERSION } from "./version.js";
+import { SERVER_VERSION } from "./version.js";
 import * as workspace from "./workspace.js";
 import { formatElapsed, trackClone, trackTag, type SendProgress } from "./progress.js";
 
@@ -46,7 +46,6 @@ function noticeInput(cli: string | null): updates.NoticeInput {
     bundle: SERVER_VERSION,
     cli,
     cliBundled: govbot.usingBundledBinary(),
-    cliMin: CLI_MIN,
     state: updates.currentUpdateState(),
   };
 }

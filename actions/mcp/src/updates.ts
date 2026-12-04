@@ -130,11 +130,16 @@ export function isOlder(a: string | null | undefined, b: string | null | undefin
   return compareVersions(left, right) < 0;
 }
 
-/** Whichever minimum is higher; either may be missing. */
-function higherMinimum(a: string | null | undefined, b: string | null | undefined): string | null {
-  if (!parseVersion(a)) return parseVersion(b) ? b! : null;
-  if (!parseVersion(b)) return a!;
-  return isOlder(a, b) ? b! : a!;
+/**
+ * True when `a`'s major.minor.patch is below `b`'s, ignoring pre-release parts: a nightly
+ * `0.2.5-nightly.X` of the CLI and of the server are the same release, so only a real
+ * difference in the number counts as "older".
+ */
+export function coreOlder(a: string | null | undefined, b: string | null | undefined): boolean {
+  const left = parseVersion(a);
+  const right = parseVersion(b);
+  if (!left || !right) return false;
+  return compareVersions({ ...left, prerelease: [] }, { ...right, prerelease: [] }) < 0;
 }
 
 /** Validate the fetched JSON; anything malformed is treated as no data. */
@@ -156,19 +161,18 @@ export interface NoticeInput {
   cli: string | null;
   /** The CLI is the copy inside the extension, so it has no update of its own. */
   cliBundled?: boolean;
-  /** The oldest CLI this server needs, from package.json. Known offline. */
-  cliMin: string | null;
   state: UpdateState;
 }
 
 /**
  * The plain-language notices to show, if any.
  *
- * The CLI check uses the higher of this server's own minimum (known offline)
- * and the published one. A missing CLI produces no notice here: the tools
- * already say "not installed" with the same installer command. Neither does a
- * bundled CLI: it arrives with the extension, and the installer would not replace
- * it, so the extension's own notice is the only advice that helps.
+ * Govbot ships as one version (the extension, the CLI and Desktop are released together), so a
+ * CLI whose number is below this server's is out of step: it may lack something the server asks
+ * for. Pre-release parts are ignored (see `coreOlder`). A published `cli_min` can raise the bar
+ * further. A missing CLI produces no notice here: the tools already say "not installed" with the
+ * same installer command. Neither does a bundled CLI: it arrives with the extension, and the
+ * installer would not replace it, so the extension's own notice is the only advice that helps.
  */
 export function updateNotices(input: NoticeInput): string[] {
   const notices: string[] = [];
@@ -181,14 +185,19 @@ export function updateNotices(input: NoticeInput): string[] {
     );
   }
 
-  const needed = higherMinimum(input.cliMin, remote?.cli_min);
-  if (!input.cliBundled && input.cli && needed && isOlder(input.cli, needed)) {
+  if (!input.cliBundled && input.cli && parseVersion(input.cli)) {
     const current = parseVersion(input.cli)!.text;
-    notices.push(
-      `Update needed: the govbot command-line tool on this computer is ${current}, but ` +
-        `${needed} or newer is needed. Some answers may fail until it is updated. ` +
-        `To update, run this in Terminal:\n  ${CLI_INSTALL_COMMAND}`,
-    );
+    const behindServer = coreOlder(input.cli, input.bundle);
+    const behindFloor = remote?.cli_min && isOlder(input.cli, remote.cli_min);
+    if (behindServer || behindFloor) {
+      const needed = behindFloor ? remote!.cli_min! : parseVersion(input.bundle)!.core.join(".");
+      notices.push(
+        `Update needed: the govbot command-line tool on this computer is ${current}, but ` +
+          `${needed} or newer is needed (it is released together with this extension). ` +
+          `Some answers may fail until it is updated. ` +
+          `To update, run this in Terminal:\n  ${CLI_INSTALL_COMMAND}`,
+      );
+    }
   }
 
   return notices;
