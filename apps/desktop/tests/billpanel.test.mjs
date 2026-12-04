@@ -66,6 +66,22 @@ test("a Senate bill's timeline names the Senate first (real IL SB8, 104th)", () 
   assert.deepEqual(stageLabels(undefined), STAGES);
 });
 
+test("a bill of Congress ends with the President, and Public Law means it became law", () => {
+  // Congress's last actions, as the usa-legislation repo has them (classified).
+  const acts = [
+    { description: "Introduced in House", classification: ["introduction"], chamber: "lower" },
+    { description: "On passage Passed by voice vote.", classification: ["passage"], chamber: "lower" },
+    { description: "Passed Senate without amendment by Unanimous Consent.", classification: ["passage"], chamber: "upper" },
+    { description: "Presented to President.", classification: ["executive-receipt"] },
+    { description: "Became Public Law No: 119-131.", classification: ["became-law"] },
+  ];
+  assert.equal(stageLabels("lower", "usa")[stageIndex(acts, undefined, "lower")], "President");
+  assert.deepEqual(stageLabels("upper", "usa"), ["Introduced", "Committee", "Passed Senate", "House", "President"]);
+  assert.equal(stageLabels("lower", "il").at(-1), "Governor");
+  assert.deepEqual(STAGES.at(-1), "Governor", "the shared list is not changed");
+  assert.ok(becameLaw("Became Public Law No: 119-131."));
+});
+
 test("future-dated actions don't count yet, for the stage or the latest action", () => {
   const acts = [
     { date: "2026-03-01", description: "Passed the House 90-3" },
