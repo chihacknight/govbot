@@ -45,11 +45,25 @@ fn checked_in(path: &str, settings: &Path) -> Result<PathBuf, String> {
     Ok(p)
 }
 
-fn write(path: &Path, contents: &str) -> Result<(), String> {
+/// Writes the file. `new_file`: the path is one the dialog did not confirm (we added the
+/// `.csv`), so its overwrite prompt never covered it: create it only if nothing is there.
+fn write(path: &Path, contents: &str, new_file: bool) -> Result<(), String> {
     if contents.len() > MAX_BYTES {
         return Err("That export is too large to save.".into());
     }
-    std::fs::write(path, contents).map_err(|e| format!("Couldn't save {}: {e}", path.display()))
+    if !new_file {
+        return std::fs::write(path, contents).map_err(|e| format!("Couldn't save {}: {e}", path.display()));
+    }
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            format!("{name} already exists. Choose another name or type the full name.")
+        } else {
+            format!("Couldn't save {}: {e}", path.display())
+        }
+    })?;
+    f.write_all(contents.as_bytes()).map_err(|e| format!("Couldn't save {}: {e}", path.display()))
 }
 
 /// A name for the dialog and the file: always ends in `.csv` (GTK and portal dialogs don't
@@ -80,8 +94,9 @@ pub async fn export_csv(app: AppHandle, name: String, contents: String) -> Resul
             .blocking_save_file();
         let Some(chosen) = chosen else { return Ok(None) };
         let path = chosen.into_path().map_err(|e| format!("Couldn't read the chosen file: {e}"))?;
-        let p = checked(&with_csv_extension(path).display().to_string())?;
-        write(&p, &contents)?;
+        let named = with_csv_extension(path.clone());
+        let p = checked(&named.display().to_string())?;
+        write(&p, &contents, named != path)?;
         Ok(Some(p.display().to_string()))
     })
     .await
@@ -149,8 +164,27 @@ mod tests {
     fn the_text_is_written_as_given() {
         let d = scratch("write");
         let p = d.join("a.csv");
-        write(&p, "\u{feff}a,b\r\n1,2\r\n").unwrap();
+        write(&p, "\u{feff}a,b\r\n1,2\r\n", false).unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "\u{feff}a,b\r\n1,2\r\n");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_name_we_extended_never_replaces_an_existing_file() {
+        let d = scratch("exists");
+        let p = d.join("bills.csv");
+        std::fs::write(&p, "mine").unwrap();
+        // The dialog confirmed "bills", not "bills.csv": the existing file is not ours to replace.
+        let err = write(&p, "new", true).unwrap_err();
+        assert_eq!(err, "bills.csv already exists. Choose another name or type the full name.");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
+        // A path the dialog confirmed (overwrite prompt answered) is written over.
+        write(&p, "new", false).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "new");
+        // And a name that is free is created.
+        let fresh = d.join("fresh.csv");
+        write(&fresh, "x", true).unwrap();
+        assert_eq!(std::fs::read_to_string(&fresh).unwrap(), "x");
         let _ = std::fs::remove_dir_all(&d);
     }
 }
