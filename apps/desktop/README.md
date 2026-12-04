@@ -91,12 +91,12 @@ and a finished download offers one too.
   a List view of the same. A state opens its bills; one that isn't here opens Data, filtered
   to it. Counts come from `explorer_overview` (`overview.rs`), which reads the same cached
   catalog in Rust and sends the window only the counts; a state that can't be read is
-  named and the others still show. Outlines: `src/explorer/us-states.json`, the site's own
-  file from its Explore Legislation map (#160), kept here after #362 moved that page out
-  (#160 didn't record how it was made). The shapes are derived from the US Census Bureau
-  cartographic boundary files (public domain), reprojected (Albers) with Alaska and Hawaii as
-  insets: the lower 48 match the Census outlines in us-atlas to within a pixel. The exact
-  conversion wasn't recorded.
+  named and the others still show. Outlines: `src/explorer/us-states.json`, rebuilt by `scripts/make-us-states.mjs` from
+  us-atlas 3.0.1 `states-10m.json` (ISC; a redistribution of the US Census Bureau's 2017
+  cartographic boundary files, public domain), projected with d3's Albers USA (Alaska and
+  Hawaii as the usual insets). The exact pinned install and run command is in the script's header. Puerto Rico and the territories are left out.
+  (The first version of this file came from the site's old Explore Legislation map, #160,
+  which didn't record how it was made.)
 - **People** (the Map | Bills | People switch) lists who holds each seat, with party, district
   and the bills they sponsor in your download; a bill opens in the same panel, and the panel
   marks sponsors' party. It reads the roster `govbot roster --state <code>` saves in
