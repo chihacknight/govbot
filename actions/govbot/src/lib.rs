@@ -6,6 +6,8 @@
 pub mod checkout;
 pub mod config;
 pub mod embeddings;
+#[cfg(feature = "embedded-llm")]
+pub mod embedded_llm;
 pub mod error;
 pub mod filter;
 pub mod git;
