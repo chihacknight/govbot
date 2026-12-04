@@ -658,6 +658,29 @@ jobs:
             --rss-feeds-dir docs/src/dashboard/elections \
             || echo "::warning::elections RSS rebuild reported errors"
 
+      # The elections and maps steps above are time-boxed: a step killed at its limit can leave a
+      # half-written file. Check what they write really parses before it is published or cached,
+      # and put the committed copy back (with a warning) for anything that does not. Not
+      # continue-on-error: this step only validates, so it must run to the end.
+      - name: Check the elections and maps files are whole
+        if: steps.gate.outputs.refresh == 'true'
+        run: |
+          set -uo pipefail
+          d=docs/src/dashboard
+          bad() { echo "::warning::$1 is not valid after the build (a step timed out or failed mid-write); restoring the committed copy"; }
+          for f in $d/elections.json $d/maps.json; do
+            python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$f" 2>/dev/null \
+              || { bad "$f"; git checkout -- "$f"; }
+          done
+          # The RSS feeds: elections.xml and elections/*.xml must be well-formed.
+          python3 - 2>/dev/null <<'PY' || { bad "an elections feed"; git checkout -- $d/elections.xml $d/elections; git clean -fdq $d/elections; }
+          import sys, glob, xml.etree.ElementTree as ET
+          for f in ["docs/src/dashboard/elections.xml"] + sorted(glob.glob("docs/src/dashboard/elections/*.xml")):
+              ET.parse(f)
+          PY
+          # Whatever is there now must load: this fails the build rather than publish a broken file.
+          python3 -c 'import json; [json.load(open(f)) for f in ("docs/src/dashboard/elections.json","docs/src/dashboard/maps.json")]'
+
       # Snapshot the freshly-built data (bills + gitignored artifacts) so the next
       # frontend-only push / PR can reuse it instead of re-running the pipeline.
       - name: Save built data for fast frontend-only deploys
