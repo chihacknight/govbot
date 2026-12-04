@@ -222,7 +222,7 @@
               </th>
               <td>{p.party || "—"} {#if partyShort(p.party)}<span class="party" aria-hidden="true">{partyShort(p.party)}</span>{/if}</td>
               <td>{seatLabel(p)}</td>
-              <td class="num">{billsLoading ? "…" : thousands(countFor(p))}</td>
+              <td class="num">{#if billsLoading}<span aria-hidden="true">…</span><span class="sr">Counting</span>{:else}{thousands(countFor(p))}{/if}</td>
             </tr>
             {#if open === p.ocd_person}
               <tr class="bills" id={`bills-${p.ocd_person}`}>

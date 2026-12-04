@@ -87,8 +87,9 @@ and a finished download offers one too.
   all-states search; a state that can't be read is named and the rest still show.
 - **Map** (the first tab, until you pick another) shades every state by how many bills you
   downloaded for it (the website's old heat map: steps from quantiles of the counts, a hatch
-  for what isn't here; `src/explorer/map.ts`), with Congress and the territories as chips and
-  a List view of the same. A state opens its bills; one that isn't here opens Data, filtered
+  for what isn't here; `src/explorer/map.ts`; the legend gives the fewest bills for each
+  shade), with Congress, the territories and DC (too small to click) as chips and a List
+  view of the same. A state opens its bills; one that isn't here opens Data, filtered
   to it. Counts come from `explorer_overview` (`overview.rs`), which reads the same cached
   catalog in Rust and sends the window only the counts; a state that can't be read is
   named and the others still show. Outlines: `src/explorer/us-states.json`, rebuilt by `scripts/make-us-states.mjs` from

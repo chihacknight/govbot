@@ -329,13 +329,6 @@
     align-items: flex-start;
     gap: 12px;
   }
-  .sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-  }
   .link-text {
     user-select: all;
     word-break: break-all;
