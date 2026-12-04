@@ -11,10 +11,17 @@ use std::path::{Path, PathBuf};
 
 use super::{app_cli, blocking, command, data_dir, valid_code};
 
+/// A name from a data repo as it is on disk: a `:` is `_` on Windows (see layout.rs in the CLI,
+/// whose checkout writes it that way) and stays on Mac and Linux.
+fn on_disk(part: &str, windows: bool) -> String {
+    if windows { part.replace(':', "_") } else { part.to_string() }
+}
+
 /// A bill folder inside `repos_dir`: `<repo>/<path>`. None if a part is empty, `.`/`..`,
 /// ends with a dot, or holds a control character or one of `\ * ? " < > |`. A `:` is allowed
 /// inside a part (`country:us`), so Windows drive forms are refused separately: a part
-/// whose second character is `:` is a drive prefix.
+/// whose second character is `:` is a drive prefix. On Windows the folder names are the
+/// checkout's (`country_us`, not `country:us`), so "Show in folder" finds the real folder.
 fn bill_folder_on_disk(repos_dir: &Path, repo: &str, path: &str) -> Option<PathBuf> {
     let mut out = repos_dir.to_path_buf();
     for part in std::iter::once(repo).chain(path.split('/')) {
@@ -29,7 +36,7 @@ fn bill_folder_on_disk(repos_dir: &Path, repo: &str, path: &str) -> Option<PathB
         {
             return None;
         }
-        out.push(part);
+        out.push(on_disk(part, cfg!(windows)));
     }
     Some(out)
 }
@@ -92,6 +99,19 @@ mod tests {
         ] {
             assert!(bill_folder_on_disk(base, repo, path).is_none(), "{repo} {path}");
         }
+    }
+
+    #[test]
+    fn a_colon_is_an_underscore_on_disk_only_on_windows() {
+        assert_eq!(on_disk("country:us", true), "country_us");
+        assert_eq!(on_disk("country:us", false), "country:us");
+        let base = Path::new("repos");
+        let bill = bill_folder_on_disk(base, "wy-legislation", "country:us/state:wy/sessions/2025/bills/HB0001").unwrap();
+        let tail: Vec<_> = bill.components().skip(2).map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        let first = if cfg!(windows) { "country_us" } else { "country:us" };
+        assert_eq!(tail[0], first);
+        // A drive prefix is refused before the mapping could hide it.
+        assert!(bill_folder_on_disk(base, "wy-legislation", "C:/x").is_none());
     }
 
     #[test]

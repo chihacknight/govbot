@@ -1,0 +1,81 @@
+# Install the latest nightly govbot on Windows, in PowerShell:
+#
+#   irm https://raw.githubusercontent.com/chihacknight/govbot/main/actions/govbot/scripts/install-nightly.ps1 | iex
+#
+# Puts govbot.exe, with the Visual C++ runtime DLLs it needs (Microsoft's redistributable
+# files, shipped next to it so nothing has to be installed first), in
+# %USERPROFILE%\.govbot\bin and adds that folder to your PATH.
+# Later, `govbot update` does the same (actions/govbot/src/self_update.rs).
+# GOVBOT_NIGHTLY_URL overrides the download (CI points it at a local build).
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+$url = $env:GOVBOT_NIGHTLY_URL
+if (-not $url) { $url = 'https://github.com/chihacknight/govbot/releases/download/nightly/govbot-windows-x86_64.zip' }
+$dir = Join-Path $HOME '.govbot\bin'
+$exe = Join-Path $dir 'govbot.exe'
+$staged = Join-Path $dir '.govbot-update'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+if (Test-Path $staged) { Remove-Item $staged -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $staged | Out-Null
+
+try {
+  Write-Host "[govbot install] Downloading $url"
+  $zip = "$staged.zip"
+  Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+  try { Expand-Archive -Path $zip -DestinationPath $staged -Force }
+  catch { throw "The download from $url is not a govbot zip: $_" }
+  finally { Remove-Item $zip -Force -ErrorAction SilentlyContinue }
+  if (-not (Test-Path (Join-Path $staged 'govbot.exe'))) { throw "The download from $url has no govbot.exe." }
+
+  # Only a govbot that starts (next to its DLLs, where it is) replaces the current one.
+  & (Join-Path $staged 'govbot.exe') --version | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    throw "The downloaded govbot didn't start (exit code $LASTEXITCODE), so nothing was changed."
+  }
+
+  # A running govbot.exe, or a DLL it has loaded, can't be overwritten or deleted, but it can
+  # be renamed. Copies moved aside earlier are removed once nothing uses them. If a move
+  # fails, what was already moved goes back.
+  $stamp = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  $done = @()
+  try {
+    foreach ($file in Get-ChildItem $staged -File) {
+      $dest = Join-Path $dir $file.Name
+      Get-ChildItem $dir -Filter "$($file.Name).*.old" | Remove-Item -Force -ErrorAction SilentlyContinue
+      $aside = $null
+      if (Test-Path $dest) { $aside = "$dest.$stamp.old"; Move-Item $dest $aside }
+      try { Move-Item $file.FullName $dest }
+      catch { if ($aside) { Move-Item $aside $dest }; throw }
+      $done += ,@($dest, $aside)
+    }
+  } catch {
+    [array]::Reverse($done)
+    foreach ($d in $done) {
+      Remove-Item $d[0] -Force -ErrorAction SilentlyContinue
+      if ($d[1]) { Move-Item $d[1] $d[0] -ErrorAction SilentlyContinue }
+    }
+    throw
+  }
+} finally {
+  Remove-Item $staged -Recurse -Force -ErrorAction SilentlyContinue
+}
+Write-Host "[govbot install] Installed $exe"
+
+# Add the folder to the user PATH, keeping the value's type (often REG_EXPAND_SZ, with
+# %VARIABLES% that [Environment]::SetEnvironmentVariable would flatten).
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+$path = [string]$key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+if (-not (($path -split ';') -contains $dir)) {
+  $kind = if ($path) { $key.GetValueKind('Path') } else { 'ExpandString' }
+  $key.SetValue('Path', ((@($path, $dir) | Where-Object { $_ }) -join ';'), $kind)
+  # Tell open windows (Explorer, so new terminals) that the environment changed.
+  [Environment]::SetEnvironmentVariable('GOVBOT_INSTALL', '1', 'User')
+  [Environment]::SetEnvironmentVariable('GOVBOT_INSTALL', $null, 'User')
+  Write-Host "[govbot install] Added $dir to your PATH. Open a new terminal to use govbot."
+}
+$key.Close()
+$env:Path = "$dir;$env:Path"
+
+& $exe --version

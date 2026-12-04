@@ -228,12 +228,22 @@ pub fn default_repos_dir() -> Result<PathBuf> {
 }
 
 /// Build callbacks for git operations with optional token authentication
+/// Whether a credential request from this URL may be answered with the GitHub token.
+fn sends_token_to(url: &str) -> bool {
+    url.strip_prefix("https://")
+        .and_then(|rest| rest.split('/').next())
+        .map(|host| host.rsplit('@').next().unwrap_or(host))
+        .is_some_and(|host| host.eq_ignore_ascii_case("github.com"))
+}
+
 fn build_callbacks(token: Option<&str>, show_progress: bool) -> RemoteCallbacks<'_> {
     let mut callbacks = RemoteCallbacks::new();
     let token = token.map(|t| t.to_string());
 
-    callbacks.credentials(move |_url, _username, _allowed| {
-        if let Some(ref token) = token {
+    callbacks.credentials(move |url, _username, _allowed| {
+        // The token goes only to github.com: another host (a redirect, a data repo's remote)
+        // must not get it.
+        if let Some(token) = token.as_ref().filter(|_| sends_token_to(url)) {
             // For GitHub, use "x-access-token" as username with token as password
             // This is the standard GitHub PAT authentication method
             git2::Cred::userpass_plaintext("x-access-token", token)
@@ -872,8 +882,10 @@ pub fn get_remote_repo_size_estimate(
     let token = token.map(|t| t.to_string());
 
     let mut callbacks = RemoteCallbacks::new();
-    callbacks.credentials(move |_url, _username, _allowed| {
-        if let Some(ref token) = token {
+    callbacks.credentials(move |url, _username, _allowed| {
+        // The token goes only to github.com: another host (a redirect, a data repo's remote)
+        // must not get it.
+        if let Some(token) = token.as_ref().filter(|_| sends_token_to(url)) {
             git2::Cred::userpass_plaintext("x-access-token", token)
         } else {
             git2::Cred::default()
@@ -1132,6 +1144,23 @@ fn delete_folder(repo_name: &str, repos_dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod part_tests {
     use super::*;
+
+    #[test]
+    fn the_token_goes_only_to_github_com() {
+        assert!(sends_token_to("https://github.com/chihacknight/vi-legislation.git"));
+        assert!(sends_token_to("https://GitHub.com/x/y"));
+        for other in [
+            "http://github.com/x/y",
+            "https://github.com.evil.example/x/y",
+            "https://evil.example/github.com/x/y",
+            "https://github.com@evil.example/x/y",
+            "git@github.com:x/y.git",
+            "ssh://github.com/x/y",
+            "",
+        ] {
+            assert!(!sends_token_to(other), "{other}");
+        }
+    }
 
     #[test]
     fn a_part_suffix_picks_current_or_archive_repos() {

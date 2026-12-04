@@ -17,6 +17,9 @@ jobs:
   build:
     name: Build ${{ matrix.os }} (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
+    # Windows is the newest target: a Windows-only break must not hold back the other
+    # builds or the bundle. Its file is then missing from that night's release (warned below).
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -33,10 +36,24 @@ jobs:
             arch: x86_64
             target: x86_64-apple-darwin
             artifact_name: govbot-macos-x86_64
+          # Tested on windows-latest by windows.yml (#21).
+          - os: windows-latest
+            arch: x86_64
+            target: x86_64-pc-windows-msvc
+            artifact_name: govbot-windows-x86_64.zip
+            # govbot.exe and the Visual C++ runtime DLLs it needs, zipped below.
+            upload: actions/govbot/govbot-windows-x86_64.zip
 
     steps:
       - name: Checkout repository
+        if: runner.os != 'Windows'
         uses: actions/checkout@v4
+
+      # Some test data has ':' in its file names, which Windows can't hold (see windows.yml).
+      - name: Checkout repository (without ':' file names)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -59,16 +76,36 @@ jobs:
 
       - name: Build binary
         working-directory: actions/govbot
+        shell: bash
         run: |
           # Install target if not already installed
           rustup target add ${{ matrix.target }} || true
           cargo build --release --bin govbot --target ${{ matrix.target }}
 
+      # Nothing else runs the release build before users download it.
+      - name: The release build starts (Windows)
+        if: runner.os == 'Windows'
+        working-directory: actions/govbot
+        shell: bash
+        run: target/${{ matrix.target }}/release/govbot.exe --version
+
+      # Ships govbot.exe with the Visual C++ runtime DLLs dumpbin says it needs (Microsoft's
+      # redistributable files, app-local), so it runs on a Windows without them.
+      - name: Zip govbot.exe with its runtime DLLs (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          rm -rf zip && mkdir zip
+          cp actions/govbot/target/${{ matrix.target }}/release/govbot.exe zip/
+          sh scripts/windows-vc-runtime.sh zip zip/govbot.exe
+          (cd zip && pwsh -NoProfile -Command "Compress-Archive -Path * -DestinationPath ../actions/govbot/govbot-windows-x86_64.zip -Force")
+          unzip -l actions/govbot/govbot-windows-x86_64.zip || true
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
-          path: actions/govbot/target/${{ matrix.target }}/release/govbot
+          path: ${{ matrix.upload || format('actions/govbot/target/{0}/release/govbot', matrix.target) }}
           retention-days: 1
 
   # The Claude Desktop bundle, published next to the CLI so its URL is stable:
@@ -203,6 +240,9 @@ jobs:
               done
             fi
           done
+          if [ ! -f release_files/govbot-windows-x86_64.zip ]; then
+            echo "::warning::No Windows CLI this run; install-nightly.ps1 and govbot update fail on Windows until the next good build."
+          fi
           if [ ! -f release_files/govbot.mcpb ]; then
             echo "::warning::No Claude Desktop bundle this run (mcp-bundle: ${{ needs.mcp-bundle.result }}); releasing the CLI only."
           fi

@@ -51,6 +51,14 @@ Point govbot at a topic and it publishes a live feed for it. Two running today:
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/chihacknight/govbot/main/actions/govbot/scripts/install-nightly.sh)"
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/chihacknight/govbot/main/actions/govbot/scripts/install-nightly.ps1 | iex
+```
+
+It installs `govbot.exe` with four DLLs next to it (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`, `msvcp140_1.dll`). They are Microsoft's Visual C++ redistributable files, shipped with govbot so nothing has to be installed first. govbot needs Windows 10 (1903 or later) or Windows 11. It also uses `DirectML.dll`, which every Windows 10/11 desktop has, so Windows Server Core isn't supported.
+
 ### 2. Set up your project
 
 ```bash
