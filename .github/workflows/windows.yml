@@ -104,7 +104,8 @@ jobs:
         run: sh scripts/windows-vc-runtime.sh - apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/govbot-desktop.exe
       # Proof the shipped DLLs are enough: Windows Server Core has no Visual C++ runtime.
       # With the install folder as NSIS lays it out, govbot.exe runs and the app loads; with
-      # the programs alone, both fail with STATUS_DLL_NOT_FOUND (0xC0000135 = -1073741515).
+      # the programs alone, govbot.exe fails with STATUS_DLL_NOT_FOUND (0xC0000135 =
+      # -1073741515) and the app (static C runtime) still loads.
       - name: The installed programs start on a Windows without the Visual C++ runtime
         shell: pwsh
         run: |
@@ -132,10 +133,9 @@ jobs:
           docker pull -q $image
           if ($LASTEXITCODE) { throw "couldn't pull $image" }
 
-          # Server Core lacks some DLLs every Windows 10/11 desktop has. govbot.exe imports two
-          # of them for ONNX Runtime (DirectML.dll since Windows 10 1903, dxcore.dll since
-          # 2004). Copy the host's into both test folders so the check below tests only the
-          # Visual C++ runtime; any other missing import fails the step.
+          # Server Core lacks DirectML.dll, which govbot.exe imports for ONNX Runtime and every
+          # Windows 10/11 desktop has (since 1903). Copy the host's into both test folders so the
+          # check below tests only the Visual C++ runtime; any other missing import fails the step.
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
           $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
           $imports = & $dumpbin.FullName -nologo -dependents "$app\govbot.exe" "$app\govbot-desktop.exe" |
@@ -148,7 +148,7 @@ jobs:
           Write-Host "not in the container's System32: $($missing -join ', ')"
           foreach ($d in $missing) {
             if ($d -in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll') { continue }
-            if ($d -notin 'directml.dll', 'dxcore.dll') { throw "the container lacks $d, which isn't known to be on every Windows desktop" }
+            if ($d -ne 'directml.dll') { throw "the container lacks $d, which isn't known to be on every Windows desktop" }
             Copy-Item "$env:SystemRoot\System32\$d" $with
             Copy-Item "$env:SystemRoot\System32\$d" $without
           }
@@ -170,7 +170,10 @@ jobs:
           if ($r -match "desktop=$notFound") { throw "the app couldn't load with the shipped DLLs: $r" }
           $r = docker run --rm -v "${without}:C:\app" $image powershell -NoProfile -EncodedCommand $encoded | Select-Object -Last 1
           Write-Host "without them: $r"
-          if ($r -notmatch " cli=$notFound " -or $r -notmatch "desktop=$notFound") { throw "expected both to fail to load without the DLLs: $r" }
+          # tauri-build links the app with the static C runtime, so only govbot.exe (and its
+          # copy in ~/.govbot/bin) needs the shipped DLLs.
+          if ($r -notmatch " cli=$notFound ") { throw "expected govbot.exe to fail to load without the DLLs: $r" }
+          if ($r -match "desktop=$notFound") { throw "the app needs a DLL it doesn't ship: $r" }
 
   install:
     name: Install and update govbot
