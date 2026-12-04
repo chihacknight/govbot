@@ -126,10 +126,12 @@ enum Command {
     /// codes: `ocd-jurisdiction/country:us/state:il/government`,
     /// `ocd-division/country:us/state:il/sldl:4`, or simply `il`.
     Query {
-        /// What to ask for: bills | votes | people | coverage | catalog
+        /// What to ask for: bills | votes | people | coverage | catalog | bill
         /// (catalog: every bill as a compact row, uncapped and cached; takes only
-        /// --jurisdiction, --session, --govbot-dir and --tags-dir)
-        #[arg(value_parser = ["bills", "votes", "people", "coverage", "catalog"])]
+        /// --jurisdiction, --session, --govbot-dir and --tags-dir.
+        /// bill: one bill in full with its roll calls; needs one --jurisdiction and
+        /// --identifier, takes --session)
+        #[arg(value_parser = ["bills", "votes", "people", "coverage", "catalog", "bill"])]
         kind: String,
 
         /// Jurisdictions, as OCD ids or locale codes (default: everything cloned)
@@ -1716,6 +1718,33 @@ async fn run_query_command(cmd: Command) -> anyhow::Result<()> {
             govbot::index::catalog::run(&repos_dir, &tags_dir, &resolved, session.as_deref())?;
         // Compact: a large state's catalog is megabytes, and its reader is a program.
         println!("{}", serde_json::to_string(&response)?);
+        return Ok(());
+    }
+
+    if kind == govbot::query::QueryKind::Bill {
+        for (flag, given) in [
+            ("person", person.is_some()),
+            ("tag", tag.is_some()),
+            ("min-score", min_score.is_some()),
+            ("text", text.is_some()),
+            ("subject", subject.is_some()),
+            ("motion", motion.is_some()),
+            ("chamber", chamber.is_some()),
+            ("limit", limit.is_some()),
+        ] {
+            if given {
+                anyhow::bail!("`--{flag}` does not apply to `query bill`, which returns one bill.");
+            }
+        }
+        let (Some(identifier), [jurisdiction]) = (identifier.as_deref(), resolved.as_slice()) else {
+            anyhow::bail!(
+                "`query bill` needs one --jurisdiction and an --identifier, e.g. \
+                 `govbot query bill --jurisdiction il --identifier \"HB 1376\"`."
+            );
+        };
+        let response =
+            govbot::query::bill::run(&repos_dir, jurisdiction, session.as_deref(), identifier)?;
+        println!("{}", serde_json::to_string_pretty(&response)?);
         return Ok(());
     }
 
