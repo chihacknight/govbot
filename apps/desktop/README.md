@@ -25,10 +25,14 @@ The app is a small Tauri window around two programs it ships with:
 
 On every launch the app copies both into `~/.govbot/bin/` (where `install-nightly.sh` puts
 the CLI and where the MCP server already looks for it) and makes the data folder: `~/govbot-workspace`, the
-MCP server's default workspace, until you choose another (below). It only replaces copies it put there itself (recorded in
-`~/.govbot/bin/.govbot-desktop-installed.json`): someone's own install, say a newer nightly CLI,
-is kept and logged as `kept_existing`, and the app runs its bundled CLI for its own Data
-commands either way. Then:
+MCP server's default workspace, until you choose another (below). It replaces copies it put there itself (recorded in
+`~/.govbot/bin/.govbot-desktop-installed.json`) and, for the CLI, someone else's copy when the app's
+release number is higher (`govbot --version`, numbers only; nightly and `+dev` parts are ignored; logged as
+`replaced_older_cli`). An equal or newer one, or one that won't say its version, is kept and logged as
+`kept_existing`; the app runs its bundled CLI for its own Data commands either way. The Home page ends with
+About lines (the `versions` command, `src/aboutVersions.ts`): the app's version, and the `govbot` command's
+version and whether it is the app's own. The app, the CLI and the Claude extension are one version
+(`VERSION`, `scripts/versions.py`). Then:
 
 - **Claude Code:** `claude mcp add govbot --scope user -e GOVBOT_WORKSPACE=… -e GOVBOT_BIN=… -- ~/.govbot/bin/govbot-mcp`.
   Status is `claude mcp get govbot`; Disconnect is `claude mcp remove --scope user govbot`. If replacing an existing entry fails, the old one is put back
@@ -179,7 +183,7 @@ The app keeps itself up to date with Tauri's updater (`src/updates.svelte.ts`,
 
 1. On launch and every 6 hours it fetches
    `https://github.com/chihacknight/govbot/releases/latest/download/latest.json`.
-   The header's "Check for updates · v0.1.0" button checks on demand.
+   The header's "Check for updates · v0.2.0" button checks on demand.
 2. When that names a newer version, the app downloads it in the background. The updater only
    accepts a file signed by the updater key: its public half is in `tauri.conf.json`, so a
    tampered or foreign download is refused ("The signature verification failed").

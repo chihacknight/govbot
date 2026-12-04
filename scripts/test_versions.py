@@ -32,7 +32,7 @@ def test_the_repo_agrees_with_itself():
 def test_set_stamps_every_manifest_and_lock_and_touches_nothing_else(repo):
     before = {p: (repo / p).read_text() for p, *_ in versions.MANIFESTS + versions.LOCKS}
     major_minor = versions.read_major_minor(repo)
-    target = f"{major_minor}.19"
+    target = f"{major_minor}.7919"
     versions.set_version(repo, target)
     assert versions.check(repo, exact=target) == []
     for path, text in before.items():

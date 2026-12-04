@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "govbot",
   "display_name": "govbot — U.S. Legislation",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Ask about your representatives using government data cloned to your own computer.",
   "long_description": "govbot turns every U.S. legislature into a git repository you can clone. This extension lets you ask questions about it in plain language — who represents you, what they have sponsored, and how they have voted — answered from data on your own machine, with a citation back to the exact file for every claim.\n\nNothing you ask leaves your computer. There is no account, no API key, and no server keeping a record of what you looked up. You are never asked for your address.\n\nCoverage is uneven and the extension says so: some states publish every roll-call vote, some publish only totals, and some publish none at all. Where the data cannot answer a question, it tells you that instead of guessing.",
   "author": {
