@@ -243,7 +243,10 @@
 <div class="explorer" inert={selected !== null}>
   <div class="intro">
     <div class="title-row">
-      <h1 bind:this={heading} tabindex="-1">{tab === "people" ? "Explore people" : tab === "map" ? "Explore your downloads" : "Explore bills"}</h1>
+      <!-- Names the state, so focus landing here after one is chosen says which. -->
+      <h1 bind:this={heading} tabindex="-1">
+        {tab === "people" ? "Explore people" : tab === "map" ? "Explore your downloads" : place ? `Explore bills: ${place.name}` : "Explore bills"}
+      </h1>
       {#if places.length}
         <div class="tabs" role="group" aria-label="What to explore">
           <button aria-pressed={tab === "map"} onclick={() => (tab = "map")}>Map</button>
