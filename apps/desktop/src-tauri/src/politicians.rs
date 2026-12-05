@@ -50,7 +50,7 @@ fn valid_tag(t: &str) -> Result<(), String> {
     }
 }
 
-fn audit_args(state: &str, lower: &str, upper: &str, cd: &str, tags: &[String]) -> Result<Vec<String>, String> {
+pub(crate) fn audit_args(state: &str, lower: &str, upper: &str, cd: &str, tags: &[String]) -> Result<Vec<String>, String> {
     if state.len() != 2 {
         return Err(format!("{state:?} isn't a state"));
     }
@@ -79,7 +79,7 @@ fn audit_args(state: &str, lower: &str, upper: &str, cd: &str, tags: &[String]) 
 pub async fn my_audit(state: String, lower: String, upper: String, cd: String, tags: Vec<String>) -> Result<String, String> {
     blocking(move || {
         let args = audit_args(&state, &lower, &upper, &cd, &tags)?;
-        let mut c = command(app_cli());
+        let mut c = command(app_cli()); // govbot-contract: audit
         c.args(&args).current_dir(workspace());
         run_output(c, "govbot audit")
     })
