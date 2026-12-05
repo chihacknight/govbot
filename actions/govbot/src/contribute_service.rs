@@ -5,7 +5,14 @@
 //! with lingering (`sudo loginctl enable-linger $USER`); install says so when it is off.
 //! macOS: a launchd agent (`~/Library/LaunchAgents/org.getgovbot.contribute.plist`), background
 //! process type, low priority IO, logs in the contribute folder.
-//! Windows: not here; the `windows` team owns the scheduled task.
+//! Windows: a Task Scheduler task for the volunteer (`Govbot contribute`), made with `schtasks`, so
+//! no admin. It starts at logon and runs only while they are logged on (Docker Desktop does too;
+//! a task that runs logged off needs a stored password or admin). Task Scheduler's own "restart on
+//! failure" never reruns a program that exits with an error, so the task also tries to start every
+//! 5 minutes from install on (a time trigger; a logon trigger's repeats only begin at the next
+//! logon), which Windows ignores while the daemon still runs. It runs under
+//! `conhost --headless`, so no console window stays open (a plain console program would show one,
+//! in Windows Terminal on Windows 11), at below-normal priority.
 
 use anyhow::{anyhow, bail, Context, Result};
 use std::fs;
@@ -14,6 +21,13 @@ use std::process::Command;
 
 pub const UNIT_NAME: &str = "govbot-contribute.service";
 pub const LAUNCHD_LABEL: &str = "org.getgovbot.contribute";
+/// The task's name for `user` (`DOMAIN\name`): one per account, since every account on the PC
+/// shares Task Scheduler's root folder (a standard user can't make a subfolder there).
+pub fn task_name(user: &str) -> String {
+    format!("Govbot contribute {}", user.replace('\\', "-"))
+}
+/// How often Windows tries to start the task; the same wait as systemd's RestartSec.
+pub const TASK_RETRY: &str = "PT5M";
 
 #[derive(clap::Subcommand, Debug)]
 pub enum ServiceCommand {
@@ -137,24 +151,178 @@ pub fn launchd_plist(args: &[String], home: &Path) -> String {
     )
 }
 
+/// One argument quoted for a Windows command line, the way Rust and the C runtime read it back.
+pub fn windows_quote(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+        return arg.to_string();
+    }
+    let mut out = String::from('"');
+    let mut slashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => slashes += 1,
+            '"' => {
+                out.push_str(&"\\".repeat(slashes * 2 + 1));
+                out.push('"');
+                slashes = 0;
+            }
+            _ => {
+                out.push_str(&"\\".repeat(slashes));
+                out.push(c);
+                slashes = 0;
+            }
+        }
+    }
+    out.push_str(&"\\".repeat(slashes * 2));
+    out.push('"');
+    out
+}
+
+/// The Task Scheduler task for `user` (`DOMAIN\name`): `conhost` runs `args` (the daemon's command
+/// line) with no window, at `user`'s logon and every 5 minutes from `start` (local time,
+/// `YYYY-MM-DDTHH:MM:SS`). Registered with `schtasks /Create /XML`, which needs no admin for a task
+/// that runs as the one who registers it.
+pub fn task_xml(args: &[String], user: &str, conhost: &str, home: &Path, start: &str) -> String {
+    let line = std::iter::once("--headless".to_string()).chain(args.iter().map(|a| windows_quote(a))).collect::<Vec<_>>().join(" ");
+    let name = xml_escape(&task_name(user));
+    let (user, conhost, line, dir) = (xml_escape(user), xml_escape(conhost), xml_escape(&line), xml_escape(&home.display().to_string()));
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Govbot contribute: scrape legislatures for govbot on this computer. Remove with: govbot contribute service uninstall</Description>
+    <URI>\{name}</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{user}</UserId>
+      <Delay>PT1M</Delay>
+    </LogonTrigger>
+    <TimeTrigger>
+      <Enabled>true</Enabled>
+      <StartBoundary>{start}</StartBoundary>
+      <Repetition>
+        <Interval>{TASK_RETRY}</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{user}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{conhost}</Command>
+      <Arguments>{line}</Arguments>
+      <WorkingDirectory>{dir}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"#
+    )
+}
+
+fn windows_user() -> Result<String> {
+    match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
+        (Ok(d), Ok(u)) if !u.is_empty() => Ok(if d.is_empty() { u } else { format!("{d}\\{u}") }),
+        _ => bail!("USERNAME is not set"),
+    }
+}
+
+fn conhost() -> String {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    format!(r"{root}\System32\conhost.exe")
+}
+
+/// Stop the daemon this user's task started. Ending the task stops only its `conhost`, not the
+/// daemon under it, so this also ends the tree of each `conhost --headless` running
+/// `contribute run --daemon` that this user owns (another account's never, even from an admin
+/// shell). Any `--home`: a user has one task, and a reinstall with a new home replaces the old one.
+fn windows_stop_daemon(user: &str) {
+    let _ = Command::new("schtasks").args(["/End", "/TN", &task_name(user)]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+    let find = "Get-CimInstance Win32_Process -Filter \"Name='conhost.exe'\" | \
+        Where-Object { $_.CommandLine -like '*--headless*contribute run --daemon*' } | \
+        Where-Object { $o = Invoke-CimMethod -InputObject $_ -MethodName GetOwner; \"$($o.Domain)\\$($o.User)\" -eq $env:GOVBOT_TASK_USER } | \
+        ForEach-Object { $_.ProcessId }";
+    let Ok(out) = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", find]).env("GOVBOT_TASK_USER", user).output() else { return };
+    for pid in String::from_utf8_lossy(&out.stdout).split_whitespace().filter(|p| p.parse::<u32>().is_ok()) {
+        let _ = Command::new("taskkill").args(["/T", "/F", "/PID", pid]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+    }
+}
+
+/// The task runs this file as the volunteer every 5 minutes, so nobody else may be able to replace
+/// it: only a govbot under the user's own folder (the install script's `.govbot\bin`, Desktop's
+/// per-user install) or under Program Files (admins only).
+pub fn windows_exe_is_private(exe: &Path, profile: &Path, program_files: &[PathBuf]) -> bool {
+    // Compared as text, so the rule is the same (and tested) on every platform.
+    let exe = exe.display().to_string().to_lowercase();
+    std::iter::once(profile).chain(program_files.iter().map(|p| p.as_path())).any(|dir| {
+        let dir = dir.display().to_string().to_lowercase();
+        let dir = dir.trim_end_matches('\\');
+        !dir.is_empty() && exe.starts_with(&format!("{dir}\\"))
+    })
+}
+
+fn windows_check_exe(exe: &Path) -> Result<()> {
+    let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let profile = var("USERPROFILE").ok_or_else(|| anyhow!("USERPROFILE is not set"))?;
+    let pf: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"].iter().filter_map(|k| var(k)).collect();
+    if !windows_exe_is_private(exe, &profile, &pf) {
+        bail!(
+            "{} is outside your user folder and Program Files, where other accounts on this PC may be able to replace it, \
+             and the task would run their file as you. Install govbot with the install script (it goes to {}\\.govbot\\bin) and run that one, or pass --exe with a govbot there.",
+            exe.display(), profile.display()
+        );
+    }
+    Ok(())
+}
+
 fn user_home() -> Result<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| anyhow!("HOME is not set"))
 }
 
 fn service_file() -> Result<PathBuf> {
     let h = user_home()?;
-    if cfg!(target_os = "macos") {
+    if cfg!(windows) {
+        bail!("Windows keeps the task in Task Scheduler, not in a file")
+    } else if cfg!(target_os = "macos") {
         Ok(h.join("Library/LaunchAgents").join(format!("{LAUNCHD_LABEL}.plist")))
     } else if cfg!(target_os = "linux") {
         let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| h.join(".config"));
         Ok(config.join("systemd/user").join(UNIT_NAME))
     } else {
-        bail!("`contribute service` covers Linux (systemd) and macOS (launchd); on Windows use the scheduled task from the Windows setup")
+        bail!("`contribute service` covers Linux (systemd), macOS (launchd) and Windows (Task Scheduler)")
     }
 }
 
+/// The absolute path, without the `\\?\` that `canonicalize` puts on Windows drive paths.
 fn absolute(p: &Path) -> Result<PathBuf> {
-    fs::canonicalize(p).with_context(|| format!("{} does not exist", p.display()))
+    let a = fs::canonicalize(p).with_context(|| format!("{} does not exist", p.display()))?;
+    let s = a.display().to_string();
+    Ok(match s.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC\\") => PathBuf::from(rest),
+        _ => a,
+    })
 }
 
 /// A local path argument made absolute; a URL is left as it is.
@@ -232,14 +400,46 @@ pub fn run(cmd: ServiceCommand) -> Result<()> {
         ServiceCommand::Install { home, work, keyring, intake, every_hours, poll_minutes, exe, print } => {
             let home = absolute(&home).context("run `govbot contribute init` first")?;
             crate::contribute::worker_key(&home)?;
+            let exe = check_service_exe(&exe.map(Ok).unwrap_or_else(std::env::current_exe)?)?;
+            // Windows: the task runs it every 5 minutes, so it must be where only this user (or an
+            // admin) can replace it. (check_service_exe's owner checks are Unix-only.)
+            let exe = if cfg!(windows) {
+                let e = absolute(&exe)?;
+                windows_check_exe(&e)?;
+                e
+            } else {
+                exe
+            };
             let args = daemon_args(
-                &check_service_exe(&exe.map(Ok).unwrap_or_else(std::env::current_exe)?)?, &home, &absolute_or_url(&work)?, &absolute(&keyring)?,
+                &exe, &home, &absolute_or_url(&work)?, &absolute(&keyring)?,
                 &absolute_or_url(&intake)?, every_hours, poll_minutes,
             );
             let mac = cfg!(target_os = "macos");
-            let text = if mac { launchd_plist(&args, &home) } else { systemd_unit(&args)? };
+            let text = if cfg!(windows) {
+                task_xml(&args, &windows_user()?, &conhost(), &home, &chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string())
+            } else if mac {
+                launchd_plist(&args, &home)
+            } else {
+                systemd_unit(&args)?
+            };
             if print {
                 print!("{text}");
+                return Ok(());
+            }
+            if cfg!(windows) {
+                let user = windows_user()?;
+                let name = task_name(&user);
+                windows_stop_daemon(&user); // a daemon from an earlier install would keep the lock
+                let xml = home.join("contribute-task.xml");
+                // schtasks reads the XML as UTF-16, as its declaration says.
+                let utf16: Vec<u8> = [0xFF, 0xFE].into_iter().chain(text.encode_utf16().flat_map(|u| u.to_le_bytes())).collect();
+                fs::write(&xml, utf16)?;
+                let made = sh("schtasks", &["/Create", "/TN", &name, "/XML", &xml.display().to_string(), "/F"]);
+                let _ = fs::remove_file(&xml);
+                made?;
+                sh("schtasks", &["/Run", "/TN", &name])?;
+                println!("added the scheduled task \"{name}\" (Task Scheduler): it starts when you log on, runs while you are logged on, and starts again within 5 minutes if it stops");
+                println!("started; see `govbot contribute status --home {}`", home.display());
                 return Ok(());
             }
             let file = service_file()?;
@@ -268,6 +468,17 @@ pub fn run(cmd: ServiceCommand) -> Result<()> {
             Ok(())
         }
         ServiceCommand::Uninstall => {
+            if cfg!(windows) {
+                let user = windows_user()?;
+                let name = task_name(&user);
+                windows_stop_daemon(&user);
+                let exists = Command::new("schtasks").args(["/Query", "/TN", &name]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success());
+                if exists {
+                    sh("schtasks", &["/Delete", "/TN", &name, "/F"])?;
+                    println!("removed the scheduled task \"{name}\"");
+                }
+                return Ok(());
+            }
             let file = service_file()?;
             if cfg!(target_os = "macos") {
                 let uid = String::from_utf8(Command::new("id").arg("-u").output()?.stdout)?.trim().to_string();
@@ -311,6 +522,46 @@ mod tests {
         for bad in ["/tmp/100%", "/tmp/$HOME", "a\"b", "a\nb", "a\\b"] {
             assert!(systemd_quote(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn windows_quote_round_trips_through_the_c_runtime_rules() {
+        assert_eq!(windows_quote(r"C:\Users\v\contribute"), r"C:\Users\v\contribute");
+        assert_eq!(windows_quote(r"C:\Users\Jane Doe\contribute"), r#""C:\Users\Jane Doe\contribute""#);
+        assert_eq!(windows_quote(r"C:\a b\"), r#""C:\a b\\""#);
+        assert_eq!(windows_quote(r#"say "hi""#), r#""say \"hi\"""#);
+        assert_eq!(windows_quote(""), r#""""#);
+    }
+
+    #[test]
+    fn task_xml_runs_the_daemon_headless_at_logon_and_retries() {
+        let a = daemon_args(
+            Path::new(r"C:\Users\Jane Doe\.govbot\bin\govbot.exe"), Path::new(r"C:\Users\Jane Doe\govbot_data\contribute"),
+            "https://intake.getgovbot.org", Path::new(r"C:\Users\Jane Doe\keyring.json"), "https://intake.getgovbot.org", 24, 15,
+        );
+        let x = task_xml(&a, r"PC\Jane & co", r"C:\Windows\System32\conhost.exe", Path::new(r"C:\Users\Jane Doe\govbot_data\contribute"), "2026-12-05T09:30:00");
+        let want = r#"<Arguments>--headless "C:\Users\Jane Doe\.govbot\bin\govbot.exe" contribute run --daemon --home "C:\Users\Jane Doe\govbot_data\contribute" --work https://intake.getgovbot.org"#;
+        assert!(x.contains(&want.replace('"', "&quot;")), "{x}");
+        assert!(x.contains(r"<Command>C:\Windows\System32\conhost.exe</Command>"));
+        assert_eq!(x.matches(r"<UserId>PC\Jane &amp; co</UserId>").count(), 2); // the trigger is only this user's logon: no admin
+        assert!(x.contains("<LogonType>InteractiveToken</LogonType>") && x.contains("<RunLevel>LeastPrivilege</RunLevel>"));
+        assert!(x.contains(r"<URI>\Govbot contribute PC-Jane &amp; co</URI>"));
+        assert!(x.contains("<StartBoundary>2026-12-05T09:30:00</StartBoundary>"));
+        assert!(x.contains("<Interval>PT5M</Interval>") && x.contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"));
+        assert!(x.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
+    }
+
+    #[test]
+    fn the_task_runs_only_a_govbot_others_cannot_replace() {
+        let pf = [PathBuf::from(r"C:\Program Files"), PathBuf::from(r"C:\Program Files (x86)")];
+        let me = Path::new(r"C:\Users\Jane");
+        for ok in [r"C:\Users\Jane\.govbot\bin\govbot.exe", r"c:\users\jane\AppData\Local\Programs\Govbot\govbot.exe", r"C:\Program Files\Govbot\govbot.exe"] {
+            assert!(windows_exe_is_private(Path::new(ok), me, &pf), "{ok}");
+        }
+        for bad in [r"C:\tools\govbot.exe", r"C:\Users\Janet\govbot.exe", r"C:\Users\Public\govbot.exe", r"D:\a\govbot.exe"] {
+            assert!(!windows_exe_is_private(Path::new(bad), me, &pf), "{bad}");
+        }
+        assert!(!windows_exe_is_private(Path::new(r"C:\x\govbot.exe"), Path::new(""), &[]));
     }
 
     #[test]

@@ -1285,7 +1285,7 @@ pub enum ContributeCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Run the daemon as a background service (systemd user unit on Linux, launchd agent on macOS)
+    /// Run the daemon as a background service (systemd user unit on Linux, launchd agent on macOS, scheduled task on Windows)
     Service {
         #[command(subcommand)]
         cmd: crate::contribute_service::ServiceCommand,
