@@ -22,6 +22,7 @@ Commands:
   build      Build RSS feed and HTML index from govbot.yml configuration Generates a combined RSS feed and HTML index from logs filtered by tags in govbot.yml
   tag        Tag bills using semantic or built-in similarity based on govbot.yml in the current directory. Reads JSON lines from stdin (from `govbot logs`), processes entries with bill identifiers, and writes per-tag files under the directory containing govbot.yml. By default, acts as a filter: only outputs lines that match tags. If a tag name is provided, only processes and outputs lines matching that specific tag
   locate     Turn a street address into legislative district ids, keeping only the ids
+  sign       Signed messages for P2P: make keys, sign, verify, trust a key (see signing.rs)
   roster     Download the per-district legislator roster (who holds which seat) into <govbot-dir>/roster/
   help       Print this message or the help of the given subcommand(s)
 
