@@ -90,8 +90,12 @@ govbot sign verify --keyring keyring.json work.signed.json   # prints the payloa
 ```
 
 A key only verifies for the roles the keyring gives it (`work`, `result`, `head`), so a volunteer's
-`result` key can never sign a job list. Code that reads sequenced messages also calls
-`check_freshness`, which refuses an expired message or one older than the last seen (rollback).
+`result` key can never sign a job list. A work list or head also carries a signed `subject` (a
+dataset id, or `work`), `sequence`, `issued_at` and `expires_at`: `verify` refuses one that has
+expired, and with `--state seen.json --subject us-wy-legislation` it also refuses a rollback (an older
+sequence) or equivocation (the same sequence, different content). The state file fails closed: if it
+is damaged, verify stops instead of starting over. On Windows a secret key must be written under your
+user folder.
 
 ### The legislator roster
 
