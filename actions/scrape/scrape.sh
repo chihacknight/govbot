@@ -184,8 +184,16 @@ exit_code=1
 # fastmode ignores it entirely. Dropping --fastmode for NH restores the
 # framework default of 60 RPM (1 req/sec), which a per-state RPM setting can
 # then actually take effect on top of.
+#
+# AZ: --fastmode also makes scrapelib read its cache (cache_write_only=False),
+# and scrapelib keys a cached GET by URL alone. The AZ scraper GETs
+# https://www.azleg.gov/bills/, POSTs the session to setsession.php, then GETs
+# /bills/ again to check the switch; under fastmode that second GET is the
+# cached first page (the site's default session), so every non-default session
+# fails "Session ID not in bill list" (57th-1st-regular, 58th-1st-regular;
+# found 2026-12-05, same failure from the home runner and through the proxy).
 FASTMODE_FLAG="--fastmode"
-if [ "${STATE}" = "nh" ]; then
+if [ "${STATE}" = "nh" ] || [ "${STATE}" = "az" ]; then
   FASTMODE_FLAG=""
 fi
 
