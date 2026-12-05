@@ -6,10 +6,9 @@
 
 It needs ImageMagick (`convert`) and an installed serif and sans font (Noto, DejaVu or Liberation).
 The colours are the site's dark theme (--gb-bg, --gb-text, --gb-blue-hi in
-docs/src/dashboard/assets/govbot.css); the picture is the site's own mark
-(docs/src/dashboard/assets/govbot-mark.png, the Govbot robot mark that is the header logo on every page,
-added by frankies2727 in #153 as the mark provided to them). Rebuild it when the
-wording or the mark changes, and commit the PNG: the deploy only copies it.
+docs/src/dashboard/assets/govbot.css); the picture is Erin Grumieaux's hand-drawn Govbot (the
+Chicago-star cap robot, cut out by scripts/build_govbot_art.py). Rebuild it when the wording or the
+art changes, and commit the PNG: the deploy only copies it.
 """
 import argparse
 import shutil
@@ -19,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs/src/og.png"
-MARK = ROOT / "docs/src/dashboard/assets/govbot-mark.png"
+ART = ROOT / "docs/src/dashboard/assets/govbot/govbot-chicago.webp"
 SIZE = (1200, 630)
 
 NAME = "Govbot"
@@ -47,26 +46,18 @@ def build(out: Path = OUT) -> None:
         raise SystemExit("ImageMagick (convert) is needed")
     serif, sans = font(SERIF), font(SANS)
     w, h = SIZE
-    tmp = out.with_suffix(".mark.png")
-    try:
-        # The mark at 400 px with rounded corners (a white-on-black mask copied into its alpha).
-        subprocess.run([convert, str(MARK), "-resize", "400x400", "-alpha", "off",
-                        "(", "-size", "400x400", "xc:black", "-fill", "white", "-draw", "roundrectangle 0,0 399,399 44,44", ")",
-                        "-compose", "CopyOpacity", "-composite", str(tmp)], check=True)
-        cmd = [convert,
-               # Dark background with a soft blue glow, flattened so nothing is transparent.
-               "-size", f"{w}x{h}", f"radial-gradient:{BG2}-{BG}", "-alpha", "off", "-gravity", "NorthWest",
-               str(tmp), "-geometry", "+90+115", "-composite",
-               # A thin blue rule, the name, the tagline, the footer.
-               "-fill", BLUE, "-draw", "rectangle 560,140 640,148",
-               "-font", serif, "-fill", TEXT, "-pointsize", "112", "-annotate", "+560+160", NAME,
-               "-font", sans, "-fill", TEXT, "-pointsize", "46", "-annotate", "+560+330", "\n".join(TAGLINE),
-               "-font", sans, "-fill", MUTED, "-pointsize", "26", "-annotate", "+560+500", "An open civic data project\nfrom ChiHackNight",
-               "-gravity", "SouthWest", "-font", sans, "-fill", MUTED, "-pointsize", "24", "-annotate", "+90+36", FOOT.split("  ·  ")[0],
-               "-strip", "-colors", "256", "-define", "png:compression-level=9", f"PNG8:{out}"]
-        subprocess.run(cmd, check=True)
-    finally:
-        tmp.unlink(missing_ok=True)
+    cmd = [convert,
+           # Dark background with a soft blue glow, flattened so nothing is transparent.
+           "-size", f"{w}x{h}", f"radial-gradient:{BG2}-{BG}", "-alpha", "off", "-gravity", "NorthWest",
+           "(", str(ART), "-resize", "x470", ")", "-geometry", "+90+75", "-composite",
+           # A thin blue rule, the name, the tagline, the footer.
+           "-fill", BLUE, "-draw", "rectangle 600,140 680,148",
+           "-font", serif, "-fill", TEXT, "-pointsize", "112", "-annotate", "+600+160", NAME,
+           "-font", sans, "-fill", TEXT, "-pointsize", "46", "-annotate", "+600+330", "\n".join(TAGLINE),
+           "-font", sans, "-fill", MUTED, "-pointsize", "26", "-annotate", "+600+500", "An open civic data project\nfrom ChiHackNight",
+           "-gravity", "SouthWest", "-font", sans, "-fill", MUTED, "-pointsize", "24", "-annotate", "+90+36", FOOT.split("  ·  ")[0],
+           "-strip", "-colors", "256", "-define", "png:compression-level=9", f"PNG8:{out}"]
+    subprocess.run(cmd, check=True)
 
 
 def check(path: Path = OUT) -> int:

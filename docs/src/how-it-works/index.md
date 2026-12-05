@@ -11,7 +11,7 @@
 <div class="gl-finale-head"><h2 class="gl-h2 gl-h2-lg">From the firehose to the point.</h2><p class="gl-finale-sub">Govbot is an open-source infrastructure and data system that turns U.S. government legislative activity into structured, version-controlled, AI-processable data that anyone can build on.</p></div>
 <figure class="stream-figure">
 <canvas id="stream-canvas" role="img" aria-label="Animation: a chaotic stream of raw government records (bills, hearings, votes, ballots, filings) flows in from the left into the Govbot robot, which sorts them into calm, labeled topic lanes on the right: AI and data centers, education, housing, labor rights, transportation, and more."></canvas>
-<div class="stream-bot" aria-hidden="true"><img class="stream-bot-img" src="../dashboard/assets/govbot-bot.webp" alt="" width="124" height="124" loading="lazy" decoding="async"><span class="stream-bot-name">Govbot</span></div>
+<div class="stream-bot" aria-hidden="true"><img class="stream-bot-img" src="../dashboard/assets/govbot/govbot-head.webp" alt="" width="124" height="124" loading="lazy" decoding="async"><span class="stream-bot-name">Govbot</span></div>
 <figcaption class="stream-cap"><span class="stream-cap-l">Raw government activity</span><span class="stream-cap-r">Understandable topics</span></figcaption>
 </figure>
 <div class="gl-btns gl-center"><a class="gl-btn gl-btn-ghost" href="../made-with/">Explore the projects</a><a class="gl-btn gl-btn-ghost" href="../about/#contribute">Contribute</a></div>
