@@ -29,7 +29,7 @@ WORKER_PUB="$(cat worker/worker.pub)"
 NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; EXP="$(date -u -d '+1 day' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v+1d +%Y-%m-%dT%H:%M:%SZ)"
 cat > work.json <<JSON
 {
-  "version": 1, "sequence": 1, "issued_at": "$NOW", "expires_at": "$EXP",
+  "version": 1, "subject": "work", "sequence": 1, "issued_at": "$NOW", "expires_at": "$EXP",
   "jobs": [{
     "id": "$ST-$SESSION", "state": "$ST", "session": "$SESSION", "scrapers": ["bills"],
     "image": "$IMAGE", "platform": "linux/amd64",

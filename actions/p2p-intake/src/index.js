@@ -58,6 +58,7 @@ async function currentWork(e) {
   const obj = await e.BUCKET.get(WORK_KEY);
   if (!obj) throw new Error("no work list published");
   const { payload } = await verifyEnvelope(await obj.json(), TYPE_WORK, JSON.parse(e.PUBLISHER_KEYS));
+  if (payload.subject !== "work") throw new Error("not a work list");
   if (new Date(payload.expires_at) <= new Date()) throw new Error("work list expired");
   return payload;
 }

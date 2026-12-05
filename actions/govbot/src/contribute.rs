@@ -143,7 +143,7 @@ pub fn load_work(path: &Path, keyring: &Keyring, seen_file: &Path) -> Result<Wor
     }
     let v = signing::verify(&env, keyring)?;
     let work: WorkList = serde_json::from_slice(&v.payload).context("work list payload")?;
-    signing::check_freshness(&work.freshness, "work", seen_file, Utc::now())?;
+    signing::check_freshness(&work.freshness, "work", TYPE_WORK, &v.payload, seen_file, Utc::now())?;
     for j in &work.jobs {
         j.validate()?;
     }
@@ -628,7 +628,7 @@ pub fn land(o: &LandOptions) -> Result<LandReport> {
     let m = match signing::verify(&env, &ring) {
         Ok(v) => {
             r.worker_keyid = v.keyid.clone();
-            r.check("signature", true, format!("delegated key {}", &v.keyid[..12]));
+            r.check("signature", true, format!("delegated key {}", signing::short_id(&v.keyid)));
             serde_json::from_slice::<ResultManifest>(&v.payload)?
         }
         Err(e) => {
@@ -641,10 +641,12 @@ pub fn land(o: &LandOptions) -> Result<LandReport> {
     if !r.check("job match", matches, "state, session, scrapers and image are the job's") {
         return Ok(r);
     }
-    validate_safe_name("tarball hash", &m.tarball_sha256)?;
+    if !r.check("hash format", m.tarball_sha256.len() == 64 && m.tarball_sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()), "a lowercase sha256") {
+        return Ok(r);
+    }
     let blob = o.intake.join("blobs").join(format!("{}.tgz", m.tarball_sha256));
     let actual = sha256_file(&blob).unwrap_or_default();
-    if !r.check("tarball hash", actual == m.tarball_sha256, format!("blobs/{}.tgz", &m.tarball_sha256[..12])) {
+    if !r.check("tarball hash", actual == m.tarball_sha256, format!("blobs/{}.tgz", signing::short_id(&m.tarball_sha256))) {
         return Ok(r);
     }
     let files = match read_tarball(&blob, &job.state) {
@@ -793,7 +795,7 @@ pub fn run_cli(cmd: ContributeCommand) -> Result<i32> {
             let today = Utc::now().format("%Y-%m-%d").to_string();
             let job = match job {
                 Some(id) => w.jobs.iter().find(|j| j.id == id && j.delegates.contains(&public)).ok_or_else(|| anyhow!("job {id} is not delegated to this worker"))?,
-                None => pick_job(&w, &public, &keyid, &today).ok_or_else(|| anyhow!("no job in the work list is delegated to this worker ({})", &keyid[..12]))?,
+                None => pick_job(&w, &public, &keyid, &today).ok_or_else(|| anyhow!("no job in the work list is delegated to this worker ({})", signing::short_id(&keyid)))?,
             };
             let run_id = format!("{}-{}", job.id, Utc::now().format("%Y%m%dT%H%M%SZ"));
             let dir = home.join("runs").join(&run_id);
@@ -956,7 +958,7 @@ mod tests {
         let intake = d.path().join("intake");
         let env = signing::sign(TYPE_RESULT, &serde_json::to_vec(&m).unwrap(), &worker);
         let res = submit_local(&intake, &j.id, &t1, &sha, &env).unwrap();
-        let work = WorkList { version: 1, freshness: Freshness { sequence: 1, issued_at: now, expires_at: now }, jobs: vec![j.clone()] };
+        let work = WorkList { version: 1, freshness: Freshness { subject: "work".into(), sequence: 1, issued_at: now, expires_at: now }, jobs: vec![j.clone()] };
         let out = d.path().join("out");
         // Existing data had a third bill: the shrink guard holds.
         let existing = d.path().join("existing");
@@ -993,7 +995,7 @@ mod tests {
         a.delegates = vec!["ed25519:me".into()];
         let mut b = job();
         b.id = "mt-2027".into();
-        let w = WorkList { version: 1, freshness: Freshness { sequence: 1, issued_at: now, expires_at: now }, jobs: vec![a, b] };
+        let w = WorkList { version: 1, freshness: Freshness { subject: "work".into(), sequence: 1, issued_at: now, expires_at: now }, jobs: vec![a, b] };
         assert_eq!(pick_job(&w, "ed25519:me", "id", "2026-12-05").unwrap().id, "wy-2027");
         assert!(pick_job(&w, "ed25519:other", "id", "2026-12-05").is_none());
     }
