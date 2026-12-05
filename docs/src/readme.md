@@ -4,13 +4,18 @@
 <div class="gl-wrap">
 <div class="cl-hero">
 <div>
-<div class="cl-app"><div><h1 class="cl-app-name">Audit Your Government</h1><div class="cl-app-by">By volunteers at ChiHackNight</div></div></div>
-<p class="cl-tag">Download legislation to your computer, then ask Claude about bills, votes and legislators. Answers come from your own data and cite the official record.</p>
+<div class="cl-app"><div><h1 class="cl-app-name">Audit Your Politicians</h1><div class="cl-app-by">By volunteers at ChiHackNight</div></div></div>
+<p class="cl-tag">See how the people who represent you voted on the issues you care about. Every answer links to the official record.</p>
+<ol class="gl-paths">
+<li><b>In Govbot Desktop.</b> Download the app, open <b>My Politicians</b>, and pick your state and districts.</li>
+<li><b>In Claude.</b> With the Govbot connector installed, say <q>Audit my politicians</q>.</li>
+</ol>
 <a class="cl-dl" href="download/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Download / Get Started</span></a>
+<p class="gl-home-privacy">Your districts stay on your computer. Govbot looks up an address only if you ask it to.</p>
 </div>
 <figure class="cl-mac">
-<img class="cl-mac-light" src="dashboard/assets/desktop/app-mac-light.webp" width="1488" height="1152" decoding="async" alt="Govbot Desktop on a Mac: the Data section with Illinois and Wyoming downloaded and Download buttons for California and D.C.">
-<img class="cl-mac-dark" src="dashboard/assets/desktop/app-mac-dark.webp" width="1488" height="1152" decoding="async" alt="Govbot Desktop on a Mac in the dark theme: the Data section with Illinois and Wyoming downloaded and Download buttons for California and D.C.">
+<img class="cl-mac-light" src="dashboard/assets/desktop/app-mp-light.webp" width="1488" height="1152" decoding="async" alt="Govbot Desktop on a Mac, on the My Politicians tab: Illinois House 12 and Senate 6 with housing, schools, transit and immigration, and cards for Margaret Croke and Sara Feigenholtz listing the bills each sponsored and how they voted.">
+<img class="cl-mac-dark" src="dashboard/assets/desktop/app-mp-dark.webp" width="1488" height="1152" decoding="async" alt="Govbot Desktop on a Mac in the dark theme, on the My Politicians tab: Illinois House 12 and Senate 6 with housing, schools, transit and immigration, and cards for Margaret Croke and Sara Feigenholtz listing the bills each sponsored and how they voted.">
 </figure>
 </div>
 </div>
