@@ -648,8 +648,14 @@ states:
     sessions:
     - id: 90R
       schedule: manual
-      # First run on GitHub's runner failed with ConnectionResetError (2026-11-28): try the proxy.
-      runner: proxy
+      # TX's bill text and witness lists come over FTP (ftp.legis.state.tx.us), which doesn't go
+      # through the proxy: GitHub's runner and the proxy runs were reset there (2026-11-28); the
+      # home runner Ida reaches it fine (2026-12-05, 1,855 bills).
+      runner: self-hosted
+      # Bills only until the session opens (2027-01-12): before there are journals, TX's votes
+      # scraper returns nothing and OpenStates fails the whole run ("no objects returned from
+      # TXVoteScraper"). Back to the state's "bills votes" after the first session day.
+      scrapers: bills
     old_repos:
       status: history
       scraper: govbot-history/tx-legislation-scraper
