@@ -108,6 +108,39 @@ pub struct Preset {
 
 pub const THRESHOLD: f64 = 0.72;
 
+/// Procedural House rules are titled with the bills they schedule ("Providing for consideration of the bill ... to amend the Education ..."), so they would carry every topic of those bills.
+const EXCLUDE_EVERY_TOPIC: &[&str] = &["providing for consideration of"];
+
+fn excludes(p: &Preset) -> Vec<&'static str> {
+    p.exclude.iter().copied().chain(EXCLUDE_EVERY_TOPIC.iter().copied()).collect()
+}
+
+/// The descriptions of the first built-in definitions (before the keyword rework). A topic whose
+/// description is still one of these was never edited, so `--add` may replace it.
+const LEGACY_DESCRIPTIONS: &[(&str, &str)] = &[
+    ("housing", "Housing, rent, tenants, landlords, eviction, affordable housing, mortgages, homelessness."),
+    ("schools", "Public schools, K-12 education, teachers, school funding, school meals, students."),
+    ("policing", "Police, public safety, criminal justice, sentencing, prisons, surveillance."),
+    ("climate", "Climate change, clean energy, renewable energy, emissions, environment, pollution."),
+    ("taxes", "Taxes, tax rates, property tax, income tax, tax credits, revenue."),
+    ("health", "Health care, hospitals, insurance, Medicaid, mental health, public health, prescription drugs."),
+    ("transit", "Public transit, buses, trains, roads, transportation funding, bike and pedestrian safety."),
+    ("guns", "Firearms, gun violence, gun safety, background checks, weapons."),
+    ("abortion", "Abortion, reproductive health, contraception, pregnancy, reproductive rights."),
+    ("immigration", "Immigration, immigrants, refugees, visas, border, citizenship, deportation."),
+    ("labor", "Workers, wages, minimum wage, unions, labor rights, workplace safety, employment."),
+    ("voting", "Elections, voting rights, ballots, voter registration, redistricting, campaign finance."),
+];
+
+/// A short fingerprint of the built-in definitions. It changes whenever any of them does, so an app can
+/// keep it with the scores it computed and re-tag when it differs.
+pub fn presets_version() -> String {
+    use sha2::{Digest, Sha256};
+    let text = serde_yaml::to_string(&list_json()).unwrap_or_default();
+    let digest = Sha256::digest(text.as_bytes());
+    digest.iter().take(6).map(|b| format!("{b:02x}")).collect()
+}
+
 pub const PRESETS: &[Preset] = &[
     Preset { slug: "housing", label: "Housing", description: "Housing: rent and rental housing, tenants and landlords, eviction, buying a home and mortgages, zoning and homelessness.", example: "A bill about landlords, tenants and rental housing", keywords: &["rent", "rental", "tenant", "landlord", "eviction", "affordable housing", "mortgage", "homeless*", "housing", "zoning", "security deposit", "homeowner"], exclude: &[] },
     Preset { slug: "schools", label: "Schools", description: "Schools: public and charter K-12 schools, school districts and boards, teachers, students, curriculum and school funding.", example: "A bill about public school districts and teachers", keywords: &["school", "k-12", "teacher", "student", "school district", "school board", "kindergarten", "classroom", "curriculum", "school code", "sch cd", "tuition"], exclude: &["continuing education", "fire marshal", "veterinary", "cosmetology", "school of the americas", "higher ed", "college", "university"] },
@@ -130,7 +163,7 @@ struct Listed {
     description: &'static str,
     examples: Vec<&'static str>,
     include_keywords: &'static [&'static str],
-    exclude_keywords: &'static [&'static str],
+    exclude_keywords: Vec<&'static str>,
     threshold: f64,
 }
 
@@ -138,7 +171,7 @@ struct Listed {
 pub fn list_json() -> Value {
     let rows: Vec<Listed> = PRESETS
         .iter()
-        .map(|p| Listed { slug: p.slug, label: p.label, description: p.description, examples: vec![p.example], include_keywords: p.keywords, exclude_keywords: p.exclude, threshold: THRESHOLD })
+        .map(|p| Listed { slug: p.slug, label: p.label, description: p.description, examples: vec![p.example], include_keywords: p.keywords, exclude_keywords: excludes(p), threshold: THRESHOLD })
         .collect();
     serde_yaml::to_value(rows).unwrap_or(Value::Null)
 }
@@ -148,9 +181,7 @@ fn definition(p: &Preset) -> Value {
     m.insert("description".into(), p.description.into());
     m.insert("examples".into(), Value::Sequence(vec![p.example.into()]));
     m.insert("include_keywords".into(), Value::Sequence(p.keywords.iter().map(|k| Value::from(*k)).collect()));
-    if !p.exclude.is_empty() {
-        m.insert("exclude_keywords".into(), Value::Sequence(p.exclude.iter().map(|k| Value::from(*k)).collect()));
-    }
+    m.insert("exclude_keywords".into(), Value::Sequence(excludes(p).iter().map(|k| Value::from(*k)).collect()));
     m.insert("threshold".into(), Value::from(THRESHOLD));
     Value::Mapping(m)
 }
@@ -158,6 +189,11 @@ fn definition(p: &Preset) -> Value {
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Added {
     pub added: Vec<String>,
+    /// Built-in topics that still had an older built-in definition (never edited) and now have the
+    /// current one. Scores made with the old definition are stale: tag again with `--overwrite`.
+    pub updated: Vec<String>,
+    /// Fingerprint of the built-in definitions (see `presets_version`).
+    pub presets: String,
     /// Already defined in govbot.yml, left as the person wrote them.
     pub existing: Vec<String>,
     /// Not one of the twelve; define these yourself.
@@ -167,30 +203,70 @@ pub struct Added {
 /// Add the named presets to the `tags:` of `yml` (created if missing). Other keys and
 /// every topic already defined are kept.
 pub fn add(yml: &Path, slugs: &[String]) -> Result<Added> {
-    let (text, names) = existing_topics(yml)?;
-    let mut out = Added { added: vec![], existing: vec![], unknown: vec![] };
+    let (mut text, names) = existing_topics(yml)?;
+    let doc: Value = serde_yaml::from_str(&text).unwrap_or(Value::Null);
+    let mut out = Added { added: vec![], updated: vec![], presets: presets_version(), existing: vec![], unknown: vec![] };
     let mut entries: Vec<(String, Mapping)> = Vec::new();
+    let mut replace: Vec<String> = Vec::new();
     for raw in slugs {
         let slug = raw.trim().to_lowercase();
-        if slug.is_empty() || out.added.contains(&slug) || out.existing.contains(&slug) || out.unknown.contains(&slug) {
+        if slug.is_empty() || [&out.added, &out.updated, &out.existing, &out.unknown].iter().any(|l| l.contains(&slug)) {
             continue;
         }
         let Some(p) = PRESETS.iter().find(|p| p.slug == slug) else {
             out.unknown.push(slug);
             continue;
         };
-        if names.contains(&slug) {
-            out.existing.push(slug);
-        } else {
-            let Value::Mapping(def) = definition(p) else { continue };
+        let Value::Mapping(def) = definition(p) else { continue };
+        if !names.contains(&slug) {
             entries.push((slug.clone(), def));
             out.added.push(slug);
+            continue;
         }
+        // Replace only a topic nobody edited: its description is still an older built-in one, or it is
+        // the current one with the current definition's other fields out of date.
+        let have = doc.get("tags").and_then(|t| t.get(slug.as_str()));
+        let desc = have.and_then(|h| h.get("description")).and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let legacy = LEGACY_DESCRIPTIONS.iter().any(|(s, d)| *s == slug && *d == desc);
+        let current_but_stale = desc == p.description && have.map(|h| *h != Value::Mapping(def.clone())).unwrap_or(false);
+        if legacy || current_but_stale {
+            replace.push(slug.clone());
+            entries.push((slug.clone(), def));
+            out.updated.push(slug);
+        } else {
+            out.existing.push(slug);
+        }
+    }
+    for slug in &replace {
+        text = remove_topic(&text, slug);
     }
     if !entries.is_empty() {
         write_atomic(yml, &splice_tags(&text, &entries)?)?;
     }
     Ok(out)
+}
+
+/// Delete one topic's block (its `  name:` line and everything indented under it) from `text`.
+fn remove_topic(text: &str, slug: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let Some(i) = lines.iter().position(|l| {
+        let t = l.trim_end();
+        t == format!("  {slug}:") || t.starts_with(&format!("  {slug}: #"))
+    }) else {
+        return text.to_string();
+    };
+    let mut end = i + 1;
+    while end < lines.len() && (lines[end].trim().is_empty() || lines[end].starts_with("   ")) {
+        end += 1;
+    }
+    while end > i + 1 && lines[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+    let mut out: Vec<&str> = lines[..i].to_vec();
+    out.extend(&lines[end..]);
+    let mut s = out.join("\n");
+    s.push('\n');
+    s
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -278,7 +354,7 @@ mod tests {
     fn tagged(slug: &str, title: &str) -> bool {
         let p = PRESETS.iter().find(|p| p.slug == slug).unwrap();
         let kw: Vec<String> = p.keywords.iter().map(|k| k.to_string()).collect();
-        let ex: Vec<String> = p.exclude.iter().map(|k| k.to_string()).collect();
+        let ex: Vec<String> = excludes(p).iter().map(|k| k.to_string()).collect();
         crate::embeddings::find_matching_keywords(title, &ex).is_empty() && !crate::embeddings::find_matching_keywords(title, &kw).is_empty()
     }
 
@@ -304,7 +380,7 @@ mod tests {
             ("schools", "OSFM-CONTINUING EDUCATION"), ("schools", "Recognizing the significance of equal pay"),
             ("labor", "Credit union act"), ("voting", "Non-voting member of the board"),
             ("transit", "School bus safety"), ("health", "Abortion Provider Appreciation Day"), ("transit", "J. CLAUSSEN MEMORIAL HIGHWAY"), ("policing", "PEN CD-POLICE AND FIRE"),
-            ("schools", "HIGHER ED-MAP-STUDENT VOTER"), ("labor", "VOLUNTEER EMERGENCY WORKER"), ("immigration", "TRIBAL LAW ENFORCEMENT BORDERS"),
+            ("schools", "HIGHER ED-MAP-STUDENT VOTER"), ("schools", "Providing for consideration of the bill (H.R. 4312) to amend the Education Act"), ("labor", "VOLUNTEER EMERGENCY WORKER"), ("immigration", "TRIBAL LAW ENFORCEMENT BORDERS"),
         ] {
             assert!(!tagged(slug, title), "{slug} should not tag {title:?}");
         }
@@ -316,7 +392,8 @@ mod tests {
         let f = d.path().join("govbot.yml");
         std::fs::write(&f, "repos: [il]\ntags:\n  housing:\n    description: mine\n").unwrap();
         let r = add(&f, &["housing".into(), "Schools".into(), "zoning".into(), "schools".into()]).unwrap();
-        assert_eq!(r, Added { added: vec!["schools".into()], existing: vec!["housing".into()], unknown: vec!["zoning".into()] });
+        assert_eq!((r.added, r.existing, r.unknown, r.updated), (vec!["schools".to_string()], vec!["housing".to_string()], vec!["zoning".to_string()], Vec::<String>::new()));
+        assert_eq!(r.presets.len(), 12);
         let text = std::fs::read_to_string(&f).unwrap();
         assert!(text.contains("repos:") && text.contains("description: mine") && text.contains("threshold: 0.72"));
         // The file loads as topic definitions govbot tag can read.
@@ -349,6 +426,25 @@ mod tests {
         }
         assert!(after.find("housing:").unwrap() < after.find("publish:").unwrap(), "added inside tags:\n{after}");
         assert!(crate::embeddings::load_tags_config(&f).unwrap().len() == 2);
+    }
+
+    #[test]
+    fn an_unedited_older_builtin_is_refreshed_and_an_edited_one_is_not() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("govbot.yml");
+        let old = "# keep\ntags:\n  housing:\n    description: Housing, rent, tenants, landlords, eviction, affordable housing, mortgages, homelessness.\n    include_keywords: [rent]\n    threshold: 0.72\n  schools:\n    description: my own idea of schools\n    include_keywords: [school]\n    threshold: 0.72\npublish:\n  x: 1\n";
+        std::fs::write(&f, old).unwrap();
+        let r = add(&f, &["housing".into(), "schools".into()]).unwrap();
+        assert_eq!(r.updated, vec!["housing".to_string()]);
+        assert_eq!(r.existing, vec!["schools".to_string()]);
+        let after = std::fs::read_to_string(&f).unwrap();
+        assert!(after.contains("# keep") && after.contains("my own idea of schools") && after.contains("publish:"), "{after}");
+        assert!(after.contains("affordable housing") && after.contains("security deposit"), "{after}");
+        assert!(!after.contains("homelessness.\n    include_keywords: [rent]"), "{after}");
+        // A second run changes nothing: the topic now equals the current built-in.
+        let again = add(&f, &["housing".into()]).unwrap();
+        assert!(again.updated.is_empty() && again.existing == vec!["housing".to_string()]);
+        assert_eq!(crate::embeddings::load_tags_config(&f).unwrap().len(), 2);
     }
 
     #[test]

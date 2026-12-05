@@ -2139,6 +2139,16 @@ type TagResult = (String, govbot::ScoreBreakdown);
 /// Check if a bill is already tagged in tag file(s) for the given session
 /// If tag_name is Some, only checks that specific tag file
 /// Returns a list of tag names that contain this bill
+/// Write a tag file so a reader (`govbot audit`, running while tagging goes on) sees either the old
+/// file or the new one, never half of one: write beside it, then rename over it.
+fn write_tag_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, text)?;
+    fs::rename(&tmp, path)
+}
+
 fn check_existing_tags(
     tags_dir: &PathBuf,
     bill_id: &str,
@@ -2568,7 +2578,7 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
 
                                 // Write updated TagFile
                                 let json_string = serde_json::to_string_pretty(&tag_file)?;
-                                fs::write(&tag_path, json_string)?;
+                                write_tag_file(&tag_path, &json_string)?;
                             }
                         }
                     }
@@ -2678,7 +2688,7 @@ fn record_scored_bills(
     tag_file.metadata.model = model_name.to_string();
 
     fs::create_dir_all(tags_dir)?;
-    fs::write(&tag_path, serde_json::to_string_pretty(&tag_file)?)?;
+    write_tag_file(&tag_path, &serde_json::to_string_pretty(&tag_file)?)?;
     Ok(())
 }
 

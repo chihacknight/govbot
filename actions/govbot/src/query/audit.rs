@@ -193,7 +193,16 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             }
             let mut scores: Vec<(String, TagScores)> = Vec::new();
             for t in &tags {
-                match TagScores::load_topic(&req.tags_dir, jurisdiction, session, t)? {
+                // A tag file that cannot be read right now (for example one being rewritten by a
+                // tagging run) is treated as not scored yet, with a note, instead of failing the audit.
+                let loaded = match TagScores::load_topic(&req.tags_dir, jurisdiction, session, t) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        notes.push(format!("The scores for \"{t}\" in {} {session} could not be read just now, so they are left out of this view.", place(jurisdiction)));
+                        None
+                    }
+                };
+                match loaded {
                     Some(s) => scores.push((t.clone(), s)),
                     None => {
                         unscored.push(json!({"tag": t, "session": format!("{}/{}", jurisdiction.locale, session)}));

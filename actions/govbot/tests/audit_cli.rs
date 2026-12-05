@@ -197,3 +197,13 @@ fn a_bill_named_twice_in_a_tag_file_is_counted_once() {
     assert_eq!(a["politicians"][0]["missed"]["roll_calls"], 1);
     assert_eq!(a["feed"].as_array().unwrap().iter().filter(|f| f["kind"] == "voted").count(), 1);
 }
+
+#[test]
+fn an_unreadable_tag_file_is_a_note_not_a_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    il_workspace(dir.path(), vec![person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12")], "lower", "2026-05-29", &[("Croke", "yes")]);
+    write(&dir.path().join("ws/country:us/state:il/sessions/104th/tags/housing.tag.json"), "{\"tag_config\": {\"thr");
+    let a = run_audit(dir.path(), &["--state", "il", "--lower", "12", "--tags", "housing"]);
+    assert!(a["coverage"]["notes"].to_string().contains("could not be read"), "{a}");
+    assert_eq!(a["politicians"][0]["votes"].as_array().unwrap().len(), 0);
+}
