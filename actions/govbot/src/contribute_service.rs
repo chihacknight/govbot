@@ -593,14 +593,14 @@ mod tests {
         let exe = base.path().join("govbot");
         fs::write(&exe, "").unwrap();
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
-        let ok = check_service_exe(&exe);
-        if ok.is_ok() {
-            fs::set_permissions(base.path(), fs::Permissions::from_mode(0o757)).unwrap();
-            assert!(check_service_exe(&exe).unwrap_err().to_string().contains("group or others"));
-            fs::set_permissions(base.path(), fs::Permissions::from_mode(0o755)).unwrap();
-        } else {
+        match check_service_exe(&exe) {
+            Ok(_) => {
+                fs::set_permissions(base.path(), fs::Permissions::from_mode(0o757)).unwrap();
+                assert!(check_service_exe(&exe).unwrap_err().to_string().contains("group or others"));
+                fs::set_permissions(base.path(), fs::Permissions::from_mode(0o755)).unwrap();
+            }
             // This checkout itself sits under a folder others can write (a CI runner): still refused.
-            assert!(ok.unwrap_err().to_string().contains("--exe"));
+            Err(e) => assert!(e.to_string().contains("--exe")),
         }
     }
 }
