@@ -245,7 +245,7 @@
     margin: 0;
   }
   .error {
-    color: var(--gb-danger, #c0392b);
+    color: var(--gb-red);
   }
   /* The map keeps the site's fixed dark background in both themes: the heat steps were
      chosen for contrast against it (#353). */

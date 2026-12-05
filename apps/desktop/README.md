@@ -115,6 +115,35 @@ and a finished download offers one too.
   offers to try again if it's missing.
 - `npm test` runs the Explorer's logic tests (`tests/*.test.mjs`, Node 22.18+, no framework).
 
+## My Politicians
+
+The third tab (`src/politicians/`) shows what the person's own legislators did on the issues
+they care about, read from data on this computer.
+
+- **Setup**: state and districts (or an address lookup: the address goes once, on stdin, to
+  `govbot locate --dry-run`, which asks the Census geocoder; only the district numbers are
+  kept), then issues (the 12 built-in chips, or words of the person's own), then the data:
+  - the state's current session and the rosters;
+  - `govbot issues --define/--add` writes the definitions into the workspace's `govbot.yml`;
+  - `govbot logs … | govbot tag --overwrite` scores the state's bills (`my_tag`,
+    `src-tauri/src/politicians.rs`);
+  - the dashboard opens. Congress follows in the background (`congress.svelte.ts`).
+- **Dashboard**: `govbot audit` (`my_audit`) gives a card per politician and a feed, each item
+  with its citation; a bill opens in the Explorer's panel. Each visit first runs
+  `govbot issues --add` (`my_issues`): when the built-in definitions changed (`presets`), the
+  bills are scored again while the last look stays up.
+- **Stored**: localStorage `govbot-my-politicians` (state, districts, issues, the person's own
+  issue words, which setup was scored) and `govbot-my-politicians-audit` (the last audit). No
+  address, ever. Forget me clears both, stops running work (`my_cancel`), and takes
+  the topics this tab added out of `govbot.yml` (`my_forget`, `govbot issues --remove`); topics that
+  were there before stay. The tab remembers which topics it added in `govbot-my-politicians-added`.
+  The tag files stay, and the confirmation says so.
+- **Network**: the address lookup when asked; a roster for the state the person settles on;
+  the downloads "Get the data" starts (on a later visit, Congress waits for its own button);
+  the first `govbot tag` downloads its matching model (about 90 MB).
+- Change and Forget me bump a generation number; audit, re-scoring and the Congress job
+  check it after every await, so work for an older setup never writes or shows.
+
 ## Connect states
 
 Each Claude client is always in exactly one state (`ClientState` in

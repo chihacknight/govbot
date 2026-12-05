@@ -1,0 +1,81 @@
+{
+  "schema": 1,
+  "state": "il",
+  "location": {
+    "method": "districts",
+    "lower": "12",
+    "upper": "6",
+    "congressional": "7",
+    "point": null,
+    "sent_to_census": false
+  },
+  "politicians": [
+    {
+      "id": "ocd-person/adf823d2-7e3e-4a4d-898c-2dd404679012",
+      "name": "Margaret Croke",
+      "party": "Democratic",
+      "office": "state_house",
+      "office_label": "State House",
+      "chamber": "lower",
+      "district": "12",
+      "state": "il",
+      "start": "2021-01-13",
+      "bioguide": null,
+      "photo_url": null
+    },
+    {
+      "id": "ocd-person/6c0069de-c064-412e-ae45-9e87d6ee3dae",
+      "name": "Sara Feigenholtz",
+      "party": "Democratic",
+      "office": "state_senate",
+      "office_label": "State Senate",
+      "chamber": "upper",
+      "district": "6",
+      "state": "il",
+      "start": "2020-01-21",
+      "bioguide": null,
+      "photo_url": null
+    },
+    {
+      "id": "ocd-person/a494987e-6674-5df8-a8b2-de4b5a99de86",
+      "name": "Danny Davis",
+      "party": "Democratic",
+      "office": "us_house",
+      "office_label": "U.S. House",
+      "chamber": "lower",
+      "district": "7",
+      "state": "il",
+      "start": "2025-01-03",
+      "bioguide": "D000096",
+      "photo_url": "https://unitedstates.github.io/images/congress/225x275/D000096.jpg"
+    },
+    {
+      "id": "ocd-person/c02182c1-3275-5f3e-9c66-2f0873cc72c7",
+      "name": "Tammy Duckworth",
+      "party": "Democratic",
+      "office": "us_senate",
+      "office_label": "U.S. Senate",
+      "chamber": "upper",
+      "district": null,
+      "state": "il",
+      "start": "2023-01-03",
+      "bioguide": "D000622",
+      "photo_url": "https://unitedstates.github.io/images/congress/225x275/D000622.jpg"
+    },
+    {
+      "id": "ocd-person/7d0c4665-2bcf-5e53-b450-25461cd13d85",
+      "name": "Dick Durbin",
+      "party": "Democratic",
+      "office": "us_senate",
+      "office_label": "U.S. Senate",
+      "chamber": "upper",
+      "district": null,
+      "state": "il",
+      "start": "2021-01-03",
+      "bioguide": "D000563",
+      "photo_url": "https://unitedstates.github.io/images/congress/225x275/D000563.jpg"
+    }
+  ],
+  "missing": [],
+  "notes": []
+}
