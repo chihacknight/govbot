@@ -412,6 +412,7 @@
           {#if !c.sponsored.length && !c.votes.length}<p class="small">Nothing on your issues in the downloaded data yet.</p>{/if}
           {#if c.missed.roll_calls}<p class="small missed">{missedLine(c.missed)}</p>{/if}
           {#each c.notes as n (n)}<p class="small">{n}</p>{/each}
+          {#each c.unmatched ?? [] as u (u.as_written)}<p class="small">Not counted, written "{u.as_written}": {u.reason}</p>{/each}
           {#if claude}
             <button class="ghost sm" onclick={() => ask(p)}>{copied === p.id ? "Copied: paste it in Claude" : "Ask Claude about this"}</button>
           {/if}
