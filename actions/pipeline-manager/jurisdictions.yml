@@ -223,7 +223,9 @@ states:
   il:
     name: Illinois
     scrape_cron: 0 5 * * *
-    runner: proxy
+    # GitHub's runner again (2026-12-05): the 403s that sent IL to the proxy were ilga.gov refusing
+    # the scraper's default User-Agent, not GitHub's addresses (the home runner got them too).
+    runner: github
     # ilga.gov refuses the scraper's default User-Agent (403 since 2026-09-25); set by hand.
     repo_secrets:
     - USER_AGENT
