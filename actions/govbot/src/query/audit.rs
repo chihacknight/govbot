@@ -161,7 +161,16 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             continue;
         }
         let mut index = NameIndex::new();
+        let state_people = if jurisdiction.is_federal() { None } else { roster::load_roster(&req.data_dir, &req.state).ok() };
         for session in &sessions {
+            // The seated members' full names, per chamber, are what lets a floor vote that
+            // prints only `Croke` be read as Margaret Croke: linked only while exactly one
+            // member of that chamber has the surname (see NameIndex::surname_links).
+            for p in state_people.iter().flat_map(|r| r.people.iter()) {
+                if let Some(scope) = vote_scope(jurisdiction, &p.chamber, session) {
+                    index.insert_in_scope(&p.name, &scope);
+                }
+            }
             sessions_seen.push(format!("{}/{}", jurisdiction.locale, session));
             let mut scores: Vec<(String, TagScores)> = Vec::new();
             for t in &tags {
