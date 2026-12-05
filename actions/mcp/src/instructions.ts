@@ -32,11 +32,7 @@ found in it.
    already know, or a lookup site they can use themselves
    (https://openstates.org/find_your_legislator/ for state legislators and
    https://www.congress.gov/members/find-your-member for Congress), so nothing leaves
-   their computer. Only if they would rather, offer the address lookup: say it sends
-   the address once to the U.S. Census Bureau's free geocoder, which returns district
-   numbers, and that govbot does not save it. Call \`find_my_representatives\` with the
-   address only after they say yes, and set \`person_agreed_to_send_address_to_census\`.
-   Use the district numbers it returns from then on, never the address.
+   their computer. Only if they would rather, offer the address lookup, and say three things before they type it: it goes once to the U.S. Census Bureau's free geocoder, which returns district numbers; govbot does not save it; and because they type it into this chat, it is also in this conversation and may be kept in Claude's history and the app's logs. Offer the safer routes first: Govbot Desktop's My Politicians tab, or running \`govbot locate\` in a terminal (it saves only district numbers). Call \`find_my_representatives\` with the address only after they say yes, and set \`person_agreed_to_send_address_to_census\`. Use the district numbers it returns from then on, never the address.
 3. \`clone_government_data\` for their state and, usually, \`usa\` for Congress.
 4. \`save_my_values\` — turn what they care about into topic definitions.
 5. \`tag_with_local_ai\` — score bills against those topics. It reports how many of

@@ -183,3 +183,17 @@ fn a_congress_sponsorship_needs_the_bioguide_not_just_a_surname() {
     let robin = a["politicians"].as_array().unwrap().iter().find(|p| p["politician"]["name"] == "Robin Kelly").expect("Robin is listed");
     assert_eq!(robin["sponsored"].as_array().unwrap().len(), 0, "Mark Kelly's bill is not Robin's: {a}");
 }
+
+#[test]
+fn a_bill_named_twice_in_a_tag_file_is_counted_once() {
+    let dir = tempfile::tempdir().unwrap();
+    il_workspace(dir.path(), vec![person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12")], "lower", "2026-05-29", &[("Croke", "yes")]);
+    // The same bill under two spellings of its number.
+    let ws = dir.path().join("ws");
+    write(&ws.join("country:us/state:il/sessions/104th/tags/housing.tag.json"),
+        r#"{"tag_config":{"threshold":0.5},"bills":{"HB1":{"score":{"final_score":0.9}},"HB 1":{"score":{"final_score":0.9}}},"scored_bills":["HB1","HB 1"]}"#);
+    let a = run_audit(dir.path(), &["--state", "il", "--lower", "12", "--tags", "housing"]);
+    assert_eq!(a["politicians"][0]["votes"].as_array().unwrap().len(), 1, "{a}");
+    assert_eq!(a["politicians"][0]["missed"]["roll_calls"], 1);
+    assert_eq!(a["feed"].as_array().unwrap().iter().filter(|f| f["kind"] == "voted").count(), 1);
+}

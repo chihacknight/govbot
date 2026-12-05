@@ -85,14 +85,24 @@ interface Audit {
   coverage: { sessions: string[]; bills_scanned: number; bills_tagged: number; tagged_fraction: number | null; notes: string[] };
 }
 
+/** Text from bills and rolls is data: one line, no control characters, so it cannot pose as a line of ours. */
+export function oneLine(text: unknown, max = 200): string {
+  const s = String(text ?? "").replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+function quoted(text: unknown): string {
+  return `"${oneLine(text).replace(/"/g, "'")}"`;
+}
+
 function who(p: Politician): string {
   const seat = p.district ? `${p.office_label} district ${p.district}` : p.office_label;
-  return `${p.name} (${p.party}, ${seat})`;
+  return `${oneLine(p.name, 80)} (${oneLine(p.party, 40)}, ${seat})`;
 }
 
 function cite(c: Cite): string {
-  const place = c.source_url ? `${c.source_url} | ` : "";
-  return `${place}${c.repo}${c.commit ? `@${c.commit.slice(0, 7)}` : ""}:${c.path}`;
+  const web = c.source_url && /^https?:\/\//i.test(c.source_url) ? `${oneLine(c.source_url, 300)} | ` : "";
+  return `${web}${oneLine(c.repo, 80)}${c.commit ? `@${oneLine(c.commit, 40).slice(0, 7)}` : ""}:${oneLine(c.path, 300)}`;
 }
 
 function failure(error: unknown): ToolOutput {
@@ -181,24 +191,24 @@ export function summarizeAudit(audit: Audit): string {
         : `Roll calls on these issues: ${m.roll_calls}; didn't vote in ${m.not_voting} (${Math.round((m.share ?? 0) * 100)}%).`,
     );
     for (const s of e.sponsored) {
-      out.push(`- ${s.role === "primary" ? "Sponsored" : "Co-sponsored"} ${s.bill.identifier} ${s.bill.title} (${s.date ?? "date unknown"}). ${cite(s.citation)}`);
+      out.push(`- ${s.role === "primary" ? "Sponsored" : "Co-sponsored"} ${oneLine(s.bill.identifier, 40)} ${quoted(s.bill.title)} (${oneLine(s.date ?? "date unknown", 40)}). ${cite(s.citation)}`);
     }
     for (const v of e.votes) {
       const conf = v.match.confidence === "exact" || v.match.confidence === "high" ? "" : ` [name match: ${v.match.confidence}]`;
-      out.push(`- ${v.label} on ${v.bill.identifier} ${v.bill.title}, ${v.motion} (${v.date}; the vote ${v.outcome === "unknown" ? "result unknown" : v.outcome === "pass" ? "passed" : "failed"})${conf}. ${cite(v.citation)}`);
+      out.push(`- ${oneLine(v.label, 40)} on ${oneLine(v.bill.identifier, 40)} ${quoted(v.bill.title)}, ${quoted(v.motion)} (${oneLine(v.date, 40)}; the vote ${v.outcome === "unknown" ? "result unknown" : v.outcome === "pass" ? "passed" : "failed"})${conf}. ${cite(v.citation)}`);
     }
-    for (const u of e.unmatched ?? []) out.push(`- Not counted: "${u.as_written}". ${u.reason}`);
-    for (const n of e.notes) out.push(`- ${n}`);
+    for (const u of e.unmatched ?? []) out.push(`- Not counted: ${quoted(u.as_written)}. ${oneLine(u.reason, 300)}`);
+    for (const n of e.notes) out.push(`- ${oneLine(n, 300)}`);
   }
   out.push("", "## Newest first");
-  for (const f of audit.feed.slice(0, 15)) out.push(`- ${f.date}: ${f.text}. ${cite(f.citation)}`);
+  for (const f of audit.feed.slice(0, 15)) out.push(`- ${oneLine(f.date, 40)}: ${oneLine(f.text, 300)}. ${cite(f.citation)}`);
   const c = audit.coverage;
   out.push(
     "",
     "## What this can and cannot see",
-    `Sessions read: ${c.sessions.join(", ") || "none"}. ${c.bills_tagged} of ${c.bills_scanned} bills match these issues` +
+    `Sessions read: ${oneLine(c.sessions.join(", ") || "none", 200)}. ${c.bills_tagged} of ${c.bills_scanned} bills match these issues` +
       (c.tagged_fraction === null ? "." : `; ${Math.round(c.tagged_fraction * 100)}% of bills have been scored at all, so the rest are unknown, not "no".`),
-    ...c.notes.map((n) => `- ${n}`),
+    ...c.notes.map((n) => `- ${oneLine(n, 300)}`),
     "Every claim above has a source: give the person the link, and never state a vote that has no line here.",
   );
   return out.join("\n");

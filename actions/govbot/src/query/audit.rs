@@ -160,6 +160,8 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
     }
 
     let mut kept: Vec<KeptBill> = Vec::new();
+    // A bill can be named twice in a tag file (`SJRES 196` and `SJRES196`); count it once.
+    let mut seen_bills: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut indexes: BTreeMap<String, NameIndex> = BTreeMap::new();
     let mut sessions_seen: Vec<String> = Vec::new();
     let mut unscored: Vec<Value> = Vec::new();
@@ -228,6 +230,9 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             for id in ids {
                 let folder: String = id.chars().filter(|c| !c.is_whitespace()).collect();
                 for bill in scan::find_bill_folder(&repos_dir, jurisdiction, Some(session), &folder) {
+                    if !seen_bills.insert(format!("{}|{}", bill.citation.repo, bill.citation.path)) {
+                        continue;
+                    }
                     let mut mine: Vec<(String, f64)> = Vec::new();
                     for (t, s) in &scores {
                         if s.applies_to(&bill) == Some(true) {

@@ -432,9 +432,13 @@ fn geocode(address: &str, vintage: &str, endpoint: Option<&str>) -> Result<Value
     };
     let net_err =
         |m: &str| LocateError::new(EXIT_NETWORK, format!("{m}; try again, or use --manual"));
+    // The address is in the query string: never follow a redirect with it, and outside tests
+    // (a localhost `--base-url`) only ever speak HTTPS.
     let client = reqwest::blocking::Client::builder()
         .timeout(TIMEOUT)
         .user_agent("govbot-locate")
+        .redirect(reqwest::redirect::Policy::none())
+        .https_only(endpoint.is_none())
         .build()
         .map_err(|_| net_err("could not start an HTTPS client"))?;
     let response = client

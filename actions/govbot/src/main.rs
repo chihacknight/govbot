@@ -3171,6 +3171,9 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Some(Command::Issues { list, add, define, description, keywords, file }) => {
+            if define.is_some() && !add.is_empty() {
+                anyhow::bail!("use --define or --add, not both");
+            }
             if let Some(slug) = define {
                 let path = file.unwrap_or_else(|| PathBuf::from("govbot.yml"));
                 let out = govbot::issues::define(&path, &slug, &description.unwrap_or_default(), &keywords)?;
