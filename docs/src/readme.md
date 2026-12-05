@@ -14,8 +14,8 @@
 <p class="gl-home-privacy">Your districts stay on your computer. Govbot looks up an address only if you ask it to.</p>
 </div>
 <figure class="cl-mac">
-<img class="cl-mac-light" src="dashboard/assets/desktop/app-mp-light.webp" width="1488" height="1152" decoding="async" alt="Govbot Desktop on a Mac, on the My Politicians tab: Illinois House 12 and Senate 6 with housing and schools, and cards for Margaret Croke and Sara Feigenholtz listing the bills each sponsored and how they voted.">
-<img class="cl-mac-dark" src="dashboard/assets/desktop/app-mp-dark.webp" width="1488" height="1152" decoding="async" alt="Govbot Desktop on a Mac in the dark theme, on the My Politicians tab: Illinois House 12 and Senate 6 with housing and schools, and cards for Margaret Croke and Sara Feigenholtz listing the bills each sponsored and how they voted.">
+<img class="cl-mac-light" src="dashboard/assets/desktop/app-mp-light.webp" width="1488" height="1152" decoding="async" alt="Govbot Desktop on a Mac, on the My Politicians tab: Illinois House 12 and Senate 6 with housing, schools, transit and immigration, and cards for Margaret Croke and Sara Feigenholtz listing the bills each sponsored and how they voted.">
+<img class="cl-mac-dark" src="dashboard/assets/desktop/app-mp-dark.webp" width="1488" height="1152" decoding="async" alt="Govbot Desktop on a Mac in the dark theme, on the My Politicians tab: Illinois House 12 and Senate 6 with housing, schools, transit and immigration, and cards for Margaret Croke and Sara Feigenholtz listing the bills each sponsored and how they voted.">
 </figure>
 </div>
 </div>
