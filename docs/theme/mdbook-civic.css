@@ -532,6 +532,14 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 .gl-faq summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 12px;
   min-height: 44px; font-size: 16.5px; font-weight: 600; color: var(--gb-text); }
 .gl-faq summary::-webkit-details-marker { display: none; }
+
+/* About: art gallery. The drawings sit on paper-white cards so the pencil shadow and signature show in both themes. */
+.gl-art { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin: 28px 0 14px; }
+.gl-art-card { margin: 0; background: #fff; border: 1px solid var(--gb-border); border-radius: 16px; padding: 18px 14px 14px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.gl-art-card img { display: block; width: auto; max-width: 100%; height: 260px; object-fit: contain; }
+.gl-art-card figcaption { font-size: 14px; font-weight: 600; color: #1f2937; text-align: center; }
+.gl-art-credit { font-size: 14px; color: var(--gb-text-2); }
+@media (max-width: 700px) { .gl-art { grid-template-columns: 1fr; } }
 .gl-faq summary::after { content: "+"; font-size: 22px; font-weight: 500; color: var(--gb-gold-hi); }
 .gl-faq details[open] summary::after { content: "–"; }
 .gl-faq p { margin-top: 4px; font-size: 15px; color: var(--gb-text-2); }

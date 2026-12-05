@@ -11,7 +11,7 @@ teaches any AI assistant to read the govbot data repos (`govbot-data` per-sessio
 for sessions up to 2026; `catalog.json` is generated from `jurisdictions.yml` by `scripts/build_catalog.py`) directly
 over HTTPS — no CLI, phone-friendly — and `catalog.json` (repo root) is the
 machine-readable directory of every jurisdiction repo plus the bill path pattern. Keep
-both in sync with the real data layout (they are also published at `getgovbot.org/llms.txt` and `/catalog.json`, copied into the build with `sitemap.xml` by `scripts/build_sitemap.py`, which the deploy workflow runs after `mdbook build` and which also finishes each page's `<head>` — a canonical address, social-share tags from the page's own title and description (and, on every page, one shared preview image: `docs/src/og.png`, 1200x630, drawn by `scripts/build_og_image.py` — rebuild it there and commit the PNG; `build_sitemap.py` replaces any other image or card tag), the landing's real title, and FAQ markup generated from the landing's visible questions (so add or edit a question in `docs/src/readme.md` and the markup follows; `test_build_sitemap.py` guards it). The landing's site/organization/dataset JSON-LD is the static `<script>` at the end of `readme.md`; `docs/src/robots.txt` states the crawler policy) (the authoritative per-repo pattern lives in each
+both in sync with the real data layout (they are also published at `getgovbot.org/llms.txt` and `/catalog.json`, copied into the build with `sitemap.xml` by `scripts/build_sitemap.py`, which the deploy workflow runs after `mdbook build` and which also finishes each page's `<head>` — a canonical address, social-share tags from the page's own title and description (and, on every page, one shared preview image: `docs/src/og.png`, 1200x630, drawn by `scripts/build_og_image.py` from Erin Grumieaux's hand-drawn Govbot — rebuild it there and commit the PNG; `build_sitemap.py` replaces any other image or card tag; the robot art itself is `docs/src/dashboard/assets/govbot/`, cut out of the source scan by `scripts/build_govbot_art.py`, and no other Govbot mascot is used on the site), the landing's real title, and FAQ markup generated from the landing's visible questions (so add or edit a question in `docs/src/readme.md` and the markup follows; `test_build_sitemap.py` guards it). The landing's site/organization/dataset JSON-LD is the static `<script>` at the end of `readme.md`; `docs/src/robots.txt` states the crawler policy) (the authoritative per-repo pattern lives in each
 repo's own `data.json`); the README's "Read it from an AI assistant" section links them. CI (`deploy-docs.yml`, on PRs and pushes only, never on the scheduled refresh) fails if `catalog.json` is stale (`python3 scripts/build_catalog.py --check`) and runs `pytest scripts`; the script dependencies are in `scripts/requirements.txt`.
 
 ## Senior Engineering Prompts
@@ -412,7 +412,7 @@ desktop + click, Escape/outside-click to close; the mobile drawer mirrors the sa
 **Homepage** — it is now a redirect to the site root, and the pieces described below (the Liberty hero,
 the live recent-activity / hearings / election cards with sponsor chips, and the firehose animation) were
 ported to the root landing (`docs/src/readme.md` + `docs/theme/landing.js`, see "The site root…" below).
-As originally built it was the landing page (a realistic golden wireframe Lady Liberty raster hero, `assets/liberty-hero.webp`, its background keyed to true transparency — the low-alpha (~10–22) background pixels were zeroed so no faint grey box composites onto the light hero; behind her a soft dark halo `.liberty::before` (deeper in light mode) plus a radial edge-mask on the image keep the gold statue **prominent in light mode** and drop cleanly onto the dark hero; the robot mark `assets/govbot-mark.webp` is the header logo; "What do you want to know?" cards,
+As originally built it was the landing page (a realistic golden wireframe Lady Liberty raster hero, `assets/liberty-hero.webp`, its background keyed to true transparency — the low-alpha (~10–22) background pixels were zeroed so no faint grey box composites onto the light hero; behind her a soft dark halo `.liberty::before` (deeper in light mode) plus a radial edge-mask on the image keep the gold statue **prominent in light mode** and drop cleanly onto the dark hero; the header logo is Erin Grumieaux's robot head (`assets/govbot/govbot-head.webp`); "What do you want to know?" cards,
 live "What's happening now" fetched fail-soft from `data.json`/`hearings.json`/`elections.json`).
 The homepage's **"Recent legislative activity"** card shows **one bill per state** (up to 4) as rich
 `.activity-row.rich` rows — each row's head line carries the **state + bill number** (`.tag`) and
@@ -524,8 +524,8 @@ name, never an abbreviation** (a shared code→name `JURIS` map + `jurisName()` 
 the point.", `#stream`, no sub-copy under the heading) is a self-contained **canvas animation**
 ("chaos becomes understandable"): a
 chaotic stream of raw government records (bills, hearings, votes, ballots, filings — muted, tilted
-scraps) flows in from the left into the **Govbot hub** (the robot mark, keyed transparent as
-`assets/govbot-bot.webp` so it drops onto the dark panel, overlaid as a DOM `.stream-bot` centred on
+scraps) flows in from the left into the **Govbot hub** (Erin's robot head, cut out transparent as
+`assets/govbot/govbot-head.webp` so it drops onto the dark panel, overlaid as a DOM `.stream-bot` centred on
 the canvas hub and captioned with a gold **"Govbot"** wordmark, `.stream-bot-name`, positioned out
 of flow so the robot stays dead-centre on the hub), which emits clean colour-coded packets
 into orderly labeled **topic lanes** on the right (AI + data centers, education, housing, healthcare,
@@ -536,8 +536,7 @@ slower. The **mobile** branch keeps the same desktop framing — chaos on the le
 middle-left (not tucked hard against the edge), the sorted topic lanes with their full labels on the
 right, and **both bottom captions** ("Raw government activity" / "Understandable topics") kept visible
 — on a **taller** figure (440px under 620px) with the lanes stopping higher (laneTop/laneBottom) so
-the captions have room and nothing is cropped. `assets/govbot-bot.webp` is the robot mark with its
-baked beige background flood-filled to transparent (borders → inward, stopping at the robot's outline).
+the captions have room and nothing is cropped. The hub is the same head crop the header uses.
 The "What do you want to know?" section header carries no sub-copy (the "One clear next step…" aside
 was removed).
 Pages migrate to the shared system one at a time; the old per-page "New Design" skins + toggle
@@ -947,9 +946,9 @@ fetches don't lose the place) scrolls to and briefly flashes (`.race-flash`) tha
 
 **Every page now wears the same shell as the Homepage** — the old
 per-page tab bar + brandbar (logo + 3-button light/auto/dark theme pill) have been **retired**.
-All six pages (the five flagships plus the utility `search.html`) share, byte-for-byte, the global-nav header (`.gb-header`: the `assets/govbot-logo.webp`
-mascot logo (the baseball-cap robot from Govbot Desktop, one transparent drawing for both themes; the
-old `govbot-mark.webp` stays only as the social-bots feed avatar) linking to the Homepage — enlarged to 46px with a 28px "Govbot" wordmark that is **Chicago sky blue
+All six pages (the five flagships plus the utility `search.html`) share, byte-for-byte, the global-nav header (`.gb-header`: the `assets/govbot/govbot-head.webp`
+mascot logo (the head and Chicago-star cap of Erin Grumieaux's hand-drawn Govbot, one transparent drawing for both themes; the
+old AI-drawn Capitol robot `govbot-mark.*` is gone everywhere) linking to the Homepage — enlarged to 46px with a 28px "Govbot" wordmark that is **Chicago sky blue
 (`--gb-primary-hi`, via `--gb-brand-word`) in dark mode** and the normal text colour in light mode, the Projects / Data mega-menus + How Govbot Works /
 **GitHub Repo** plain links (the "GitHub Repo ↗" link → the repo, in a new tab; formerly labelled
 "About"), a search icon (`.gb-search-btn` → search.html; no search box in the top bar), and a single `[data-gb-theme-toggle]` icon button), the
@@ -958,7 +957,7 @@ mobile `.gb-drawer` (hamburger → search + the **same nav as desktop**: collaps
 then How Govbot Works / GitHub Repo ↗; no separate "Home" link, the logo goes home; a tap on any link,
 including the spans inside a group item, closes the drawer), the civic `.gb-footer` — **the header, mobile drawer and footer are each one template for the whole site**: `docs/theme/header.html` (header + drawer) and `docs/theme/footer.html` are the single sources, written into `docs/theme/index.hbs` (homepage + doc pages) and every `docs/src/dashboard/*.html` page by `python3 docs/theme/sync_shell.py` (`--check` reports drift); edit the templates, never a page copy. Placeholders: `{ROOT}` site-root folder, `{HOME}` the homepage (`index.html` on mdbook pages, whose `path_to_root` is empty at the top level), `{DASH}` the dashboard folder. The current page's nav/drawer link gets `aria-current` at runtime in `govbot-shell.js` (a same-site path match), not in the markup; search forms carry `action="{DASH}search.html"` so they work from any page. **Header nav:** **Projects ▾** (only things built on Govbot: Legislation, Hearings & Public Comment, **Know Your Ballot ↗** (one item, "Every race, candidate, judge & question on your ballot, by address", with its elections as small pills under it, `.mega-states`, in two groups: **Upcoming** (Chicago · Feb 23, Jacksonville · Mar 9, Denver · Apr 6, Oak Park · Apr 6, Wisconsin spring · Apr 6) and **Past · Nov 2026 midterms** (Illinois, Michigan, Minnesota, Wisconsin), each label with a coloured underline — green upcoming, blue past (`.mega-states-h.is-up` / `.is-past`, `.gb-when` in the footer); the footer's Explore column lists them the same way, `.gb-footer-sub`; add a new guide in all three places) + "All projects" → the homepage carousel) · Data ▾ (the Follow ▾ menu and the homepage's "Follow along" RSS slide were removed; RSS feeds stay linked from each dashboard) · How Govbot Works · GitHub Repo ↗ (the About page is linked from the footer as "Legacy Site/Documentation"). Its headings are `div.gb-footer-h[role=heading]`, not `<h4>`, because mdbook turns every `<h4>` into a self-link; all footer copy is full-contrast `--gb-text` with green headings (a 30%-black
 mix of the page colour in dark mode, the plain `--gb-surface` in light mode so it isn't a grey slab; the
-`assets/govbot-logo.webp` mascot logo + brand blurb + a `.gb-social` row of gold-outline social chips —
+`assets/govbot/govbot-head.webp` mascot logo + brand blurb + a `.gb-social` row of gold-outline social chips —
 Bluesky / Threads / X / Instagram, styled in `govbot.css` off the `--gb-gold` tokens so they adapt
 per theme — plus Explore / Transparency / Community columns), and the floating `.gb-to-top` liquid-glass "Back to Top" pill —
 all wired by the shared `assets/govbot-shell.js` (so every page also loads that script). The active

@@ -410,7 +410,7 @@
     var BOTS_DATA = "https://frankies2727.github.io/CHN-SocialMedia-Govbot-Main/data.json";
     var BSKY_API = "https://public.api.bsky.app/xrpc/app.bsky.feed.";
     var PER_PLATFORM = 5;                       // 4 platforms × 5 = the newest 20 posts
-    var AVATAR = UP + "dashboard/assets/govbot-mark.webp";
+    var AVATAR = UP + "dashboard/assets/govbot/govbot-head.webp";
     // Topic key → [display name, dot colour]; names match the slide's "Topics tracked" chips.
     var TOPICS = {
       ai_data_centers: ["AI, Data Centers & Crypto", "#818CF8"], criminal_justice: ["Criminal Justice", "#94A3B8"],

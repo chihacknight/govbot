@@ -35,6 +35,19 @@
 </div>
 </section>
 
+<section id="art" class="gl-sec gl-band">
+<div class="gl-wrap gl-narrow">
+<h2 class="gl-h2">Art gallery</h2>
+<p class="gl-sub">Govbot is drawn by hand. Erin Grumieaux made these three, one friendly robot in three hats. A lot of human effort goes into Govbot, from the scrapers to the pencil shading. Thank you, Erin.</p>
+<div class="gl-art">
+<figure class="gl-art-card"><picture><source srcset="../dashboard/assets/govbot/govbot-uncle-sam.webp" type="image/webp"><img src="../dashboard/assets/govbot/govbot-uncle-sam.png" width="276" height="374" alt="Govbot, a small hand-drawn robot waving, in a red, white and blue Uncle Sam top hat." loading="lazy" decoding="async"></picture><figcaption>Uncle Sam</figcaption></figure>
+<figure class="gl-art-card"><picture><source srcset="../dashboard/assets/govbot/govbot-chicago.webp" type="image/webp"><img src="../dashboard/assets/govbot/govbot-chicago.png" width="282" height="331" alt="Govbot, a small hand-drawn robot waving, in a baseball cap with a red and blue Chicago-style star." loading="lazy" decoding="async"></picture><figcaption>Chicago star (ChiHackNight)</figcaption></figure>
+<figure class="gl-art-card"><picture><source srcset="../dashboard/assets/govbot/govbot-beanie.webp" type="image/webp"><img src="../dashboard/assets/govbot/govbot-beanie.png" width="270" height="332" alt="Govbot, a small hand-drawn robot waving, in a rainbow beanie with a pompom." loading="lazy" decoding="async"></picture><figcaption>Rainbow beanie</figcaption></figure>
+</div>
+<p class="gl-art-credit">Drawings by Erin Grumieaux (her “EG” signature is on each one).</p>
+</div>
+</section>
+
 <section id="contribute" class="gl-crew" aria-label="Built by the Govbot community">
 <div class="gl-wrap gl-crew-space" id="gl-crew">
 <div class="gl-crew-card gl-crew-term" aria-hidden="true"><div class="gl-crew-bar"><b style="background:#F87171"></b><b style="background:#FBBF24"></b><b style="background:#3FB37F"></b><span>govbot · terminal</span></div><div class="gl-crew-code"><div class="gl-crew-hist" id="gl-crew-hist"><span><i>$</i> govbot init</span><span><i>$</i> govbot clone wy il</span><span><i>$</i> govbot logs | govbot tag</span><span><i>$</i> govbot load --memory-limit 32GB</span><span><i>$</i> govbot build</span></div><span class="gl-crew-in"><i>$</i> <span class="gl-crew-typed" id="gl-crew-typed">duckdb --ui govbot_data/govbot.duckdb</span><b class="gl-crew-caret"></b></span></div></div>
