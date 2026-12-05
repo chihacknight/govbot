@@ -10,7 +10,7 @@
 
 :root {
   --content-max-width: 1000px; /* docs prose: wider than mdBook's 750px, still a comfortable reading line */
-  --gb-header-h: 80px;
+  --gb-header-h: var(--gb-hh, 80px); /* follows the header: 72px on phones */
 
   /* map mdbook vars -> civic tokens (civic tokens auto-switch light/dark) */
   --bg: var(--gb-bg) !important;

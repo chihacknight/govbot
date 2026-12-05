@@ -10,7 +10,7 @@ Outputs, in docs/src/dashboard/assets/govbot/:
         transparent cut-outs, full robot with pencil shadow and Erin's "EG" signature (.webp is 2x of the .png)
     govbot-body.webp (300 px tall) / .png (400 px tall)
         the Chicago-star cap robot alone, full body, trimmed tight, no signature: the site logo (header, footer, hub, feed avatar)
-    govbot-head.png / .webp (256 px), govbot-head-32.png (favicon), govbot-head-180.png (touch icon)
+    govbot-head-32.png (favicon), govbot-head-180.png (touch icon)
         square crop of the Chicago-star cap robot's head and hat, for the favicon and touch icon only (a full body is illegible at 32 px)
 
 How the paper becomes transparent: each robot's ink outline is closed, so everything inside it
@@ -100,7 +100,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args(argv)
-    names = [r[0] for r in ROBOTS] + [HEAD, BODY]
+    names = [r[0] for r in ROBOTS] + [BODY]
     extra = [HEAD + "-32.png", HEAD + "-180.png"]
     if args.check:
         bad = [f"{n}.{e}" for n in names for e in ("png", "webp") if not (ART / f"{n}.{e}").exists()]
@@ -130,11 +130,9 @@ def main(argv=None):
     for height, ext, opts in ((BODY_HEIGHT[0], "webp", {"quality": 90, "method": 6}), (BODY_HEIGHT[1], "png", {"optimize": True})):
         body.resize((round(body.width * height / body.height), height), Image.LANCZOS).save(ART / f"{BODY}.{ext}", **opts)
     head = rgba.crop(HEAD_BOX)
-    for size, name in ((256, HEAD), (32, HEAD + "-32"), (180, HEAD + "-180")):
+    for size, name in ((32, HEAD + "-32"), (180, HEAD + "-180")):
         small = head.resize((size, size), Image.LANCZOS)
         small.save(ART / f"{name}.png", optimize=True)
-        if size == 256:
-            small.save(ART / f"{name}.webp", quality=90, method=6)
     return 0
 
 
