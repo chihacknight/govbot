@@ -6,7 +6,9 @@
 
 It needs ImageMagick (`convert`) and an installed serif and sans font (Noto, DejaVu or Liberation).
 The colours are the site's dark theme (--gb-bg, --gb-text, --gb-blue-hi in
-docs/src/dashboard/assets/govbot.css); the picture is the site's own mark. Rebuild it when the
+docs/src/dashboard/assets/govbot.css); the picture is the site's own mark
+(docs/src/dashboard/assets/govbot-mark.png, the Govbot robot mark that is the header logo on every page,
+added by frankies2727 in #153 as the mark provided to them). Rebuild it when the
 wording or the mark changes, and commit the PNG: the deploy only copies it.
 """
 import argparse
