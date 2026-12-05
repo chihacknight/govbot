@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { definitionsChanged, fromLocate, issueTag, myPeople, ownOf, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress } from "../src/politicians/mine.ts";
+import { definitionsChanged, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress } from "../src/politicians/mine.ts";
 
 const p = (name, chamber, district, extra = {}) => ({ ocd_person: name, name, given: "", family: name, party: "Democratic", chamber, district, ...extra });
 
@@ -10,13 +10,6 @@ test("districts are listed in natural order with who holds them", () => {
   assert.equal(seats(people, "lower")[0].holder, "A (Democratic)");
   const us = [p("X", "lower", "7", { state: "il" }), p("Y", "lower", "7", { state: "in" }), p("Z", "lower", "at-large", { state: "wy" })];
   assert.deepEqual(seats(us, "lower", "il").map((s) => s.holder), ["X (Democratic)"]);
-});
-
-test("my people: state house, state senate, U.S. House and both senators", () => {
-  const state = [p("Rep", "lower", "12"), p("Other", "lower", "13"), p("Sen", "upper", "6")];
-  const us = [p("Cong", "lower", "7", { state: "il" }), p("S1", "upper", null, { state: "il" }), p("S2", "upper", null, { state: "il" }), p("Far", "upper", null, { state: "in" })];
-  const mine = { state: "il", lower: "12", upper: "6", cd: "7", issues: [] };
-  assert.deepEqual(myPeople(mine, state, us).map((x) => x.name), ["Rep", "Sen", "Cong", "S1", "S2"]);
 });
 
 test("saved settings: districts and clean tags only; anything else is ignored", () => {
@@ -43,6 +36,15 @@ test("an address lookup gives district numbers only", () => {
   ] });
   assert.deepEqual(fromLocate(text), { state: "il", lower: "12", upper: "6", cd: "7" });
   assert.equal(fromLocate("nope"), null);
+  // Nothing found is "" (the window keeps the person's own picks and says what's missing).
+  assert.deepEqual(fromLocate(JSON.stringify({ state: "ne", divisions: [{ ocd: "ocd-division/country:us/state:ne/sldu:12", kind: "sldu" }] })), { state: "ne", lower: "", upper: "12", cd: "" });
+  assert.deepEqual(fromLocate(JSON.stringify({ state: "ma", divisions: [] })), { state: "ma", lower: "", upper: "", cd: "" });
+});
+
+test("a found district takes the roster's spelling", () => {
+  const options = [{ district: "65A", holder: "A" }, { district: "65B", holder: "B" }];
+  assert.equal(pickSeat("65b", options), "65B");
+  assert.equal(pickSeat("66", options), "");
 });
 
 test("tag progress reads plainly and drops the noise", () => {

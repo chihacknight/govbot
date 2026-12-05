@@ -12,21 +12,26 @@
 //!   scores every bill with the local model. Its lines stream as "govbot-progress" events
 //!   for `tag:<code>`. A few minutes for a big state. Issues of the person's own are
 //!   defined first from their words (`govbot issues --define`).
+//! - `my_cancel`: stops running `my_tag` work (Change, Forget me), which then answers "stopped".
 //! - `my_issues`: only the definitions step, for a visit to check whether the built-in
 //!   definitions changed (`presets`) and the bills need scoring again.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::process::Stdio;
+use std::process::{Child, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::Value;
 use tauri::{AppHandle, Emitter};
 
 use super::{app_cli, blocking, command, data_dir, run_output, valid_code, workspace, Progress};
 
-/// A district as the roster writes it: "12", "12A", "at-large". Anything else could be a flag.
+/// A district as the roster writes it: "12", "12A", "at-large", "14th Suffolk". It goes to the
+/// CLI as `--lower=<d>`, one argument, so only a leading "-" or a control character is refused.
 fn valid_district(d: &str) -> Result<(), String> {
-    if !d.is_empty() && d.len() <= 12 && d.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && !d.starts_with('-') {
+    if !d.is_empty() && d.chars().count() <= 40 && !d.starts_with('-') && !d.chars().any(char::is_control) {
         Ok(())
     } else {
         Err(format!("{d:?} isn't a district"))
@@ -47,24 +52,23 @@ fn audit_args(state: &str, lower: &str, upper: &str, cd: &str, tags: &[String]) 
         return Err(format!("{state:?} isn't a state"));
     }
     valid_code(state)?;
-    for d in [lower, upper, cd] {
-        valid_district(d)?;
-    }
     if tags.is_empty() {
         return Err("choose at least one issue".into());
     }
     for t in tags {
         valid_tag(t)?;
     }
-    Ok(vec![
-        "audit".into(),
-        format!("--state={state}"),
-        format!("--lower={lower}"),
-        format!("--upper={upper}"),
-        format!("--cd={cd}"),
-        format!("--tags={}", tags.join(",")),
-        format!("--govbot-dir={}", data_dir().display()),
-    ])
+    let mut args = vec!["audit".to_string(), format!("--state={state}")];
+    // A chamber the state doesn't have (Nebraska's one house, DC's council) is left out.
+    for (flag, d) in [("lower", lower), ("upper", upper), ("cd", cd)] {
+        if !d.is_empty() {
+            valid_district(d)?;
+            args.push(format!("--{flag}={d}"));
+        }
+    }
+    args.push(format!("--tags={}", tags.join(",")));
+    args.push(format!("--govbot-dir={}", data_dir().display()));
+    Ok(args)
 }
 
 /// What the person's politicians did on their issues: `govbot audit`'s JSON.
@@ -77,6 +81,14 @@ pub async fn my_audit(state: String, lower: String, upper: String, cd: String, t
         run_output(c, "govbot audit")
     })
     .await
+}
+
+/// Keywords from someone's own words when the CLI can't derive any: the words of three
+/// letters or more, lower case ("Rent" gives "rent"), or every word when all are shorter.
+fn fallback_keywords(words: &str) -> String {
+    let all: Vec<String> = words.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    let long: Vec<String> = all.iter().filter(|w| w.chars().count() >= 3).cloned().collect();
+    if long.is_empty() { all } else { long }.join(",")
 }
 
 /// What someone typed for an issue of their own: one short line of plain text.
@@ -104,9 +116,22 @@ fn define_issues(tags: &[String], own: &HashMap<String, String>) -> Result<Value
     for (t, words) in own {
         let words = own_words(words)?;
         valid_tag(t)?;
-        let mut define = command(app_cli());
-        define.args(["issues", &format!("--define={t}"), &format!("--description={words}")]).current_dir(workspace());
-        run_output(define, "govbot issues --define")?;
+        let define = |keywords: Option<String>| {
+            let mut c = command(app_cli());
+            c.args(["issues", &format!("--define={t}"), &format!("--description={words}")]).current_dir(workspace());
+            if let Some(k) = keywords {
+                c.arg(format!("--keywords={k}"));
+            }
+            run_output(c, "govbot issues --define")
+        };
+        // Short words ("rent", "bus") give the CLI nothing to derive keywords from; then the
+        // person's own words are the keywords.
+        if let Err(e) = define(None) {
+            if !e.contains("--keywords") {
+                return Err(e);
+            }
+            define(Some(fallback_keywords(words))).map_err(|_| format!("Govbot couldn't make an issue of {words:?}: try a few more words"))?;
+        }
     }
     let mut add = command(app_cli());
     add.arg("issues").arg(format!("--add={}", tags.join(","))).current_dir(workspace());
@@ -124,17 +149,31 @@ fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String,
         .current_dir(workspace())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    let started = CANCELS.load(Ordering::SeqCst);
     let mut logs = logs.spawn().map_err(|e| format!("govbot logs: {e}"))?;
-    let bills = logs.stdout.take().ok_or("govbot logs gave no output")?;
+    let Some(bills) = logs.stdout.take() else {
+        let _ = logs.kill();
+        let _ = logs.wait();
+        return Err("govbot logs gave no output".into());
+    };
     let mut tag = command(app_cli());
     tag.args(["tag", "--overwrite"])
         .current_dir(workspace())
         .stdin(Stdio::from(bills))
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    let mut tag = tag.spawn().map_err(|e| format!("govbot tag: {e}"))?;
+    let mut tag = match tag.spawn() {
+        Ok(t) => t,
+        Err(e) => {
+            let _ = logs.kill();
+            let _ = logs.wait();
+            return Err(format!("govbot tag: {e}"));
+        }
+    };
+    let err = tag.stderr.take();
+    let (logs, tag) = (hold(logs), hold(tag));
     let mut last = Vec::new();
-    if let Some(err) = tag.stderr.take() {
+    if let Some(err) = err {
         for line in BufReader::new(err).lines().map_while(Result::ok) {
             let _ = app.emit("govbot-progress", Progress { code: format!("tag:{code}"), line: line.clone() });
             last.push(line);
@@ -143,13 +182,19 @@ fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String,
             }
         }
     }
-    let tagged = tag.wait().map_err(|e| format!("govbot tag: {e}"))?;
-    let listed = logs.wait().map_err(|e| format!("govbot logs: {e}"))?;
-    if !listed.success() {
-        return Err("reading the downloaded bills failed (govbot logs)".into());
+    let tagged = wait_held(&tag);
+    let listed = wait_held(&logs);
+    release(&tag);
+    release(&logs);
+    if CANCELS.load(Ordering::SeqCst) != started {
+        return Err("stopped".into());
     }
-    if !tagged.success() {
+    // tag first: when it stops early, logs fails only because nothing reads its output.
+    if !tagged.map_err(|e| format!("govbot tag: {e}"))?.success() {
         return Err(format!("scoring the bills failed: {}", last.join(" ").trim()));
+    }
+    if !listed.map_err(|e| format!("govbot logs: {e}"))?.success() {
+        return Err("reading the downloaded bills failed (govbot logs)".into());
     }
     Ok(added)
 }
@@ -167,6 +212,42 @@ pub async fn my_issues(tags: Vec<String>, own: HashMap<String, String>) -> Resul
 #[tauri::command]
 pub async fn my_tag(app: AppHandle, code: String, tags: Vec<String>, own: HashMap<String, String>) -> Result<String, String> {
     blocking(move || tag_inner(&app, &code, &tags, &own).map(|v| v.to_string())).await
+}
+
+// The `logs | tag` children of running `my_tag` calls, so `my_cancel` can stop them when the
+// person changes their setup or asks to be forgotten.
+type Held = Arc<Mutex<Child>>;
+static RUNNING: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+static CANCELS: AtomicU64 = AtomicU64::new(0);
+
+fn running() -> std::sync::MutexGuard<'static, Vec<Held>> {
+    RUNNING.lock().unwrap_or_else(|e| e.into_inner())
+}
+fn hold(c: Child) -> Held {
+    let h = Arc::new(Mutex::new(c));
+    running().push(h.clone());
+    h
+}
+fn release(h: &Held) {
+    running().retain(|x| !Arc::ptr_eq(x, h));
+}
+/// Waits without keeping the child locked, so `my_cancel` can kill it meanwhile.
+fn wait_held(h: &Held) -> std::io::Result<ExitStatus> {
+    loop {
+        if let Some(status) = h.lock().unwrap_or_else(|e| e.into_inner()).try_wait()? {
+            return Ok(status);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Stops every running `my_tag` (its `logs` and `tag`); they answer "stopped".
+#[tauri::command]
+pub fn my_cancel() {
+    CANCELS.fetch_add(1, Ordering::SeqCst);
+    for h in running().iter() {
+        let _ = h.lock().unwrap_or_else(|e| e.into_inner()).kill();
+    }
 }
 
 /// What `govbot locate` exits with when the address isn't found, or Census can't be reached.
@@ -225,12 +306,22 @@ mod tests {
         assert_eq!(&a[..6], ["audit", "--state=il", "--lower=12", "--upper=6", "--cd=7", "--tags=housing,renter-protections"]);
         assert!(a[6].starts_with("--govbot-dir="));
         assert!(audit_args("il", "at-large", "6", "12A", &tags).is_ok());
-        for (s, l, u, c) in [("usa", "1", "1", "1"), ("IL", "1", "1", "1"), ("il", "--yes", "1", "1"), ("il", "1", "", "1"), ("il", "1", "1", "1 2")] {
+        // Massachusetts names its districts; Nebraska has no lower house, DC no state houses.
+        assert_eq!(audit_args("ma", "14th Suffolk", "1st Middlesex", "8", &tags).unwrap()[2], "--lower=14th Suffolk");
+        assert_eq!(&audit_args("ne", "", "12", "2", &tags).unwrap()[..4], ["audit", "--state=ne", "--upper=12", "--cd=2"]);
+        for (s, l, u, c) in [("usa", "1", "1", "1"), ("IL", "1", "1", "1"), ("il", "--yes", "1", "1"), ("il", "1", "a\nb", "1"), ("il", "1", "1", &"9".repeat(41))] {
             assert!(audit_args(s, l, u, c, &tags).is_err(), "{s} {l} {u} {c}");
         }
         assert!(audit_args("il", "1", "1", "1", &[]).is_err());
         assert!(audit_args("il", "1", "1", "1", &["Housing".into()]).is_err());
         assert!(audit_args("il", "1", "1", "1", &["-x".into()]).is_err());
+    }
+
+    #[test]
+    fn short_own_words_become_the_keywords() {
+        assert_eq!(fallback_keywords("Rent"), "rent");
+        assert_eq!(fallback_keywords("bus fares, jobs"), "bus,fares,jobs");
+        assert_eq!(fallback_keywords("AI in K-12"), "ai,in,k,12");
     }
 
     #[test]

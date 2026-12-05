@@ -1040,6 +1040,7 @@ pub fn run() {
             politicians::my_audit,
             politicians::my_tag,
             politicians::my_issues,
+            politicians::my_cancel,
         ])
         .setup(|app| {
             register_link_scheme(app);

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { askClaude, billRef, day, byOffice, coverageLine, initials, matchNote, missedLine, readAudit } from "../src/politicians/audit.ts";
+import { askClaude, billRef, day, sourceLine, byOffice, coverageLine, initials, matchNote, missedLine, readAudit } from "../src/politicians/audit.ts";
 
 const text = readFileSync(new URL("./fixtures/audit/audit.il.json", import.meta.url), "utf8");
 
@@ -22,9 +22,9 @@ test("a feed item opens its bill in the panel", () => {
 });
 
 test("plain lines: missed votes, matches, coverage, initials, the question for Claude", () => {
-  assert.equal(missedLine({ roll_calls: 2, not_voting: 1, share: 0.5 }), "Didn't vote on 1 of 2 roll calls (50%)");
-  assert.equal(missedLine({ roll_calls: 0, not_voting: 0, share: null }), "No roll calls on your issues yet");
-  assert.equal(missedLine({ roll_calls: 1, not_voting: 0, share: 0 }), "Voted on the one roll call on your issues");
+  assert.equal(missedLine({ roll_calls: 2, not_voting: 1, share: 0.5 }), "Didn't vote in 1 of 2 recorded votes (50%)");
+  assert.equal(missedLine({ roll_calls: 0, not_voting: 0, share: null }), "No recorded votes on your issues yet");
+  assert.equal(missedLine({ roll_calls: 1, not_voting: 0, share: 0 }), "Voted in the one recorded vote on your issues");
   assert.equal(matchNote({ confidence: "exact", method: "bioguide" }), "");
   assert.equal(matchNote({ confidence: "high", method: "exact_name", as_written: "Margaret Croke" }, "Margaret Croke"), "");
   assert.equal(matchNote({ confidence: "high", method: "reversed_name", as_written: "Croke, Margaret" }, "Margaret Croke"), 'Name matched (written "Croke, Margaret")');
@@ -47,11 +47,13 @@ test("what's missing is said plainly: seats, votes, bills on your issues", async
   const oneSenator = { ...a, politicians: a.politicians.filter((p) => p.politician.name !== "Dick Durbin") };
   assert.match(gaps(oneSenator, "Illinois")[0], /U\.S\. Senate seat in Congress's list/);
   const noVotes = { ...a, politicians: a.politicians.map((p) => ({ ...p, votes: [], missed: { roll_calls: 0, not_voting: 0, share: null } })) };
-  assert.deepEqual(gaps(noVotes, "Illinois"), ["The downloaded data has no roll-call votes on your issues, so the cards show only what was sponsored."]);
+  assert.deepEqual(gaps(noVotes, "Illinois"), ["The downloaded data has no recorded votes on your issues, so the cards show only what was sponsored."]);
   const unscored = { ...a, coverage: { ...a.coverage, bills_tagged: 0, tagged_fraction: null } };
   assert.match(gaps(unscored, "Illinois")[0], /has been checked against your issues yet/);
   const none = { ...a, coverage: { ...a.coverage, bills_tagged: 0, tagged_fraction: 1 } };
   assert.equal(gaps(none, "Illinois")[0], "None of the 33,106 downloaded bills matched your issues.");
+  const partly = { ...a, coverage: { ...a.coverage, bills_tagged: 0, tagged_fraction: 0.4 } };
+  assert.equal(gaps(partly, "Illinois")[0], "None of the bills checked so far matched your issues (40% of the downloaded bills have been checked).");
 });
 
 test("a card lists the bills they led first, then the newest", async () => {
@@ -77,4 +79,10 @@ test("dates read as the day", () => {
   assert.equal(day("2026-06-18T15:01:00+00:00"), "2026-06-18");
   assert.equal(day("2025-02-07"), "2025-02-07");
   assert.equal(day(null), "");
+});
+
+test("a feed item says where it comes from in words", () => {
+  const bill = { jurisdiction: "il" };
+  assert.equal(sourceLine({ bill, citation: { repo: "il-104th", path: "country:us/state:il/sessions/104th/bills/SB1/metadata.json" } }, "Illinois"), "Source: Illinois bill record");
+  assert.equal(sourceLine({ bill, citation: { repo: "il-104th", path: "country:us/state:il/sessions/104th/bills/SB1/vote_event_logs.jsonl#L3" } }, "Illinois"), "Source: Illinois vote record");
 });

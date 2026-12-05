@@ -141,36 +141,31 @@ export function seats(people: Person[], chamber: "lower" | "upper", state?: stri
     .sort((a, b) => byDistrict(a.district, b.district));
 }
 
-/** Everyone the saved districts give: state house and senate, U.S. House and both senators. */
-export function myPeople(mine: Mine, state: Person[], us: Person[]): Person[] {
-  const st = us.filter((p) => p.state === mine.state);
-  return [
-    ...state.filter((p) => p.chamber === "lower" && p.district === mine.lower),
-    ...state.filter((p) => p.chamber === "upper" && p.district === mine.upper),
-    ...st.filter((p) => p.chamber === "lower" && p.district === mine.cd),
-    ...st.filter((p) => p.chamber === "upper"),
-  ];
-}
-
-/** `govbot locate`'s answer as districts: the ids end in `sldl:12`, `sldu:6`, `cd:7`. Census
- *  pads some ("sldl:012"); the roster doesn't, so leading zeros go. */
+/** An address lookup's answer (`govbot locate --dry-run`) as district numbers: "" for a district
+ *  it didn't find. Only the numbers are kept, never the address. */
 export function fromLocate(text: string): Pick<Mine, "state" | "lower" | "upper" | "cd"> | null {
   try {
     const v = JSON.parse(text);
     if (typeof v?.state !== "string" || !Array.isArray(v.divisions)) return null;
     const out = { state: v.state.toLowerCase(), lower: "", upper: "", cd: "" };
+    const field = { sldl: "lower", sldu: "upper", cd: "cd" } as const;
     for (const d of v.divisions) {
-      const m = /\/(sldl|sldu|cd):([^/]+)$/.exec(String(d?.ocd ?? ""));
-      if (!m) continue;
-      const n = m[2].replace(/^0+(?=\w)/, "");
-      if (m[1] === "sldl") out.lower = n;
-      else if (m[1] === "sldu") out.upper = n;
-      else out.cd = n;
+      const ocd = String(d?.ocd ?? "");
+      const kind = typeof d?.kind === "string" ? d.kind : (/\/(sldl|sldu|cd):[^/]+$/.exec(ocd)?.[1] ?? "");
+      if (!(kind in field)) continue;
+      const n = ocd.slice(ocd.lastIndexOf(":") + 1).replace(/^0+(?=\w)/, "");
+      if (n) out[field[kind as keyof typeof field]] = n;
     }
     return out;
   } catch {
     return null;
   }
+}
+
+/** The roster's spelling of a district the lookup found ("65b" is the roster's "65B"), or "". */
+export function pickSeat(found: string, options: Seat[]): string {
+  const f = found.toLowerCase();
+  return options.find((o) => o.district.toLowerCase() === f)?.district ?? "";
 }
 
 /** A `govbot tag` progress line in plain words, or null for lines not worth showing. */

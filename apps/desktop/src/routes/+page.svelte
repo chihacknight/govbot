@@ -87,6 +87,10 @@
   // Home (Connect Claude, Data) or the Explorer. A tile's Explore button opens the Explorer
   // on that jurisdiction; a finished download offers it.
   let screen = $state<"home" | "explorer" | "politicians">("home");
+  let politiciansOpened = $state(false);
+  $effect(() => {
+    if (screen === "politicians") politiciansOpened = true;
+  });
   let exploreRequest = $state<{ code: string; n: number } | null>(null);
   let justDownloaded = $state<{ code: string; name: string } | null>(null);
   function explore(code: string) {
@@ -550,19 +554,23 @@
       <p class="note error" role="alert">Setup didn't finish: {setupError}</p>
     {/if}
 
-    {#if screen === "politicians"}
-      <MyPoliticians
-        jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name, have: j.parts.some((p) => p.part === "current" && p.cloned) }))}
-        download={downloadCurrent}
-        progress={(code) => working[`${code}:current`]}
-        claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
-      />
-    {:else if screen === "explorer"}
+    {#if politiciansOpened}
+      <!-- Kept mounted once opened, so a setup or its downloads survive a look at another tab. -->
+      <div hidden={screen !== "politicians"}>
+        <MyPoliticians
+          jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name, have: j.parts.some((p) => p.part === "current" && p.cloned) }))}
+          download={downloadCurrent}
+          progress={(code) => working[`${code}:current`]}
+          claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
+        />
+      </div>
+    {/if}
+    {#if screen === "explorer"}
       <Explorer {places} reading={items === null && !libraryError} folder={folder?.path ?? ""} request={exploreRequest}
         {goToData}
         jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
       />
-    {:else}
+    {:else if screen === "home"}
     <div class="hero">
       <div>
         <h1>Government data on your computer</h1>
@@ -1201,7 +1209,9 @@
     border-color: var(--gb-red);
     color: var(--gb-red);
   }
-  :global(button:disabled) {
+  /* aria-disabled keeps a busy button focusable (focus doesn't drop to the page) but looks the same. */
+  :global(button:disabled),
+  :global(button[aria-disabled="true"]) {
     opacity: 0.6;
     cursor: default;
   }

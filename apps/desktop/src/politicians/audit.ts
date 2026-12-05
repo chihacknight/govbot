@@ -58,6 +58,8 @@ export type FeedItem = {
   bill: BillRefOut;
   vote?: VoteValue;
   citation: Citation;
+  /** How the person was matched to the record (#421 puts it on every item). */
+  match?: Match;
 };
 export type Audit = {
   schema: 1;
@@ -115,13 +117,18 @@ export function byOffice(a: Audited, b: Audited): number {
   return i(a) - i(b) || a.politician.name.localeCompare(b.politician.name);
 }
 
-/** "Rep. Croke missed 1 of 2 roll calls (50%)", or what to say when there were none. */
+/** "Didn't vote in 1 of 2 recorded votes (50%)", or what to say when there were none. */
 export function missedLine(m: Audited["missed"]): string {
-  if (!m.roll_calls) return "No roll calls on your issues yet";
-  const calls = `${m.roll_calls} roll ${m.roll_calls === 1 ? "call" : "calls"}`;
-  if (!m.not_voting) return m.roll_calls === 1 ? "Voted on the one roll call on your issues" : `Voted on all ${calls} on your issues`;
+  if (!m.roll_calls) return "No recorded votes on your issues yet";
+  const calls = `${m.roll_calls} recorded ${m.roll_calls === 1 ? "vote" : "votes"}`;
+  if (!m.not_voting) return m.roll_calls === 1 ? "Voted in the one recorded vote on your issues" : `Voted in all ${calls} on your issues`;
   const pct = Math.round((m.not_voting / m.roll_calls) * 100);
-  return `Didn't vote on ${m.not_voting} of ${m.roll_calls} roll ${m.roll_calls === 1 ? "call" : "calls"} (${pct}%)`;
+  return `Didn't vote in ${m.not_voting} of ${calls} (${pct}%)`;
+}
+
+/** Where a feed item comes from, in words ("Illinois vote record"); the file is in the bill panel. */
+export function sourceLine(f: Pick<FeedItem, "citation" | "bill">, placeName: string): string {
+  return `Source: ${placeName} ${/vote_event/.test(f.citation.path) ? "vote record" : "bill record"}`;
 }
 
 /** The plain words for a match that isn't certain; "" when it is. */
@@ -149,9 +156,13 @@ export const FEED_LABEL: Record<FeedItem["kind"], string> = {
 };
 
 /** The coverage line: how much of the downloaded data the issues could be checked against. */
+/** A share as people say it: "under 1%", "62%". */
+function coverageShare(f: number): string {
+  const pct = f * 100;
+  return pct > 0 && pct < 1 ? "under 1%" : `${Math.round(pct)}%`;
+}
 export function coverageLine(c: Audit["coverage"]): string {
-  const pct = c.tagged_fraction === null ? null : c.tagged_fraction * 100;
-  const frac = pct === null ? "" : `, ${pct > 0 && pct < 1 ? "under 1%" : `${Math.round(pct)}%`} of them scored for your issues so far`;
+  const frac = c.tagged_fraction === null ? "" : `, ${coverageShare(c.tagged_fraction)} of them scored for your issues so far`;
   return `${c.bills_tagged.toLocaleString("en-US")} bills on your issues, out of ${c.bills_scanned.toLocaleString("en-US")} checked${frac}.`;
 }
 
@@ -188,10 +199,12 @@ export function gaps(a: Audit, stateName: string): string[] {
     out.push(
       a.coverage.tagged_fraction === null || a.coverage.tagged_fraction === 0
         ? "None of the downloaded bills has been checked against your issues yet, so there's nothing to show on them."
-        : `None of the ${a.coverage.bills_scanned.toLocaleString("en-US")} downloaded bills matched your issues.`,
+        : a.coverage.tagged_fraction < 1
+          ? `None of the bills checked so far matched your issues (${coverageShare(a.coverage.tagged_fraction)} of the downloaded bills have been checked).`
+          : `None of the ${a.coverage.bills_scanned.toLocaleString("en-US")} downloaded bills matched your issues.`,
     );
   } else if (a.politicians.length && a.politicians.every((p) => p.missed.roll_calls === 0 && p.votes.length === 0)) {
-    out.push(`The downloaded data has no roll-call votes on your issues, so the cards show only what was sponsored.`);
+    out.push(`The downloaded data has no recorded votes on your issues, so the cards show only what was sponsored.`);
   }
   return out;
 }
