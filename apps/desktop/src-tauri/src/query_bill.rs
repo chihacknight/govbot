@@ -41,6 +41,18 @@ fn bill_folder_on_disk(repos_dir: &Path, repo: &str, path: &str) -> Option<PathB
     Some(out)
 }
 
+/// The CLI's "No bill ..." (which suggests a `govbot clone` command) in the app's words:
+/// the bill isn't in the data on this computer. Anything else is passed on.
+fn query_problem(state: &str, bill: &str, stderr: &str) -> String {
+    if stderr.contains("No bill \"") {
+        let st = state.to_uppercase();
+        return format!(
+            "{bill} isn't in the {st} data on this computer. It may be newer than your download, or {st} may not be downloaded: update or download it on Home, then open the bill again."
+        );
+    }
+    format!("govbot query bill failed: {}", stderr.trim())
+}
+
 fn query_bill_inner(state: &str, session: &str, bill: &str) -> Result<String, String> {
     valid_code(state)?;
     let mut c = command(app_cli());
@@ -57,7 +69,7 @@ fn query_bill_inner(state: &str, session: &str, bill: &str) -> Result<String, St
     // must not be parsed with it, so the two are read apart (as `explorer_catalog` does).
     let run = c.output().map_err(|e| format!("govbot query bill: {e}"))?;
     if !run.status.success() {
-        return Err(format!("govbot query bill failed: {}", String::from_utf8_lossy(&run.stderr).trim()));
+        return Err(query_problem(state, bill, &String::from_utf8_lossy(&run.stderr)));
     }
     let mut out: Value = serde_json::from_slice(&run.stdout).map_err(|e| format!("reading govbot's answer: {e}"))?;
     let cite = &out["bill"]["citation"];
@@ -121,5 +133,13 @@ mod tests {
         for bad in ["", "IL", "il,wy", "../x", "il wy", "--help"] {
             assert!(query_bill_inner(bad, "", "HB1").is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_missing_bill_is_said_plainly() {
+        let m = query_problem("il", "HB9", "Error: No bill \"HB9\" in il session 104th. Check the identifier, or run `govbot clone il` if it is newer than your copy.");
+        assert!(m.starts_with("HB9 isn't in the IL data on this computer."), "{m}");
+        assert!(!m.contains("govbot clone"));
+        assert_eq!(query_problem("il", "HB9", "boom\n"), "govbot query bill failed: boom");
     }
 }

@@ -143,3 +143,38 @@ export function askClaude(p: Politician, tags: string[]): string {
   const issues = tags.map((t) => t.replace(/-/g, " ")).join(", ");
   return `Use Govbot: audit ${p.name} (${p.office_label}${p.district ? `, district ${p.district}` : ""}, ${p.state.toUpperCase()}) on ${issues}. Cite every bill and roll call.`;
 }
+
+/** The seats a person should see: state house, state senate, U.S. House, two senators. */
+const SEATS: { office: string; label: string; count: number }[] = [
+  { office: "state_house", label: "State House", count: 1 },
+  { office: "state_senate", label: "State Senate", count: 1 },
+  { office: "us_house", label: "U.S. House", count: 1 },
+  { office: "us_senate", label: "U.S. Senate", count: 2 },
+];
+
+/** What the dashboard can't show, each in one plain sentence: seats nobody was found for,
+ *  no roll calls at all, and no bills on the person's issues (never scored, or none matched).
+ *  Empty when nothing is missing. */
+export function gaps(a: Audit, stateName: string): string[] {
+  const out: string[] = [];
+  for (const s of SEATS) {
+    const n = a.politicians.filter((p) => p.politician.office === s.office).length;
+    if (n < s.count) {
+      out.push(
+        s.office.startsWith("us_")
+          ? `No one was found for your ${s.label} seat in Congress's list of members, so that card is missing.`
+          : `No one was found for your ${s.label} seat in ${stateName}'s list of legislators, so that card is missing.`,
+      );
+    }
+  }
+  if (a.coverage.bills_tagged === 0) {
+    out.push(
+      a.coverage.tagged_fraction === null || a.coverage.tagged_fraction === 0
+        ? "None of the downloaded bills has been checked against your issues yet, so there's nothing to show on them."
+        : `None of the ${a.coverage.bills_scanned.toLocaleString("en-US")} downloaded bills matched your issues.`,
+    );
+  } else if (a.politicians.length && a.politicians.every((p) => p.missed.roll_calls === 0 && p.votes.length === 0)) {
+    out.push(`The downloaded data has no roll-call votes on your issues, so the cards show only what was sponsored.`);
+  }
+  return out;
+}

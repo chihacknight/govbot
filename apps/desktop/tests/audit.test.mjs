@@ -33,3 +33,19 @@ test("plain lines: missed votes, matches, coverage, initials, the question for C
   const p = readAudit(text).politicians[0].politician;
   assert.match(askClaude(p, ["housing", "renter-protections"]), /^Use Govbot: audit Margaret Croke \(State House, district 12, IL\) on housing, renter protections\./);
 });
+
+test("what's missing is said plainly: seats, votes, bills on your issues", async () => {
+  const { gaps } = await import("../src/politicians/audit.ts");
+  const a = readAudit(text);
+  assert.deepEqual(gaps(a, "Illinois"), [], "the fixture has every seat, votes and tagged bills");
+  const noHouse = { ...a, politicians: a.politicians.filter((p) => p.politician.office !== "state_house") };
+  assert.match(gaps(noHouse, "Illinois")[0], /State House seat in Illinois's list of legislators/);
+  const oneSenator = { ...a, politicians: a.politicians.filter((p) => p.politician.name !== "Dick Durbin") };
+  assert.match(gaps(oneSenator, "Illinois")[0], /U\.S\. Senate seat in Congress's list/);
+  const noVotes = { ...a, politicians: a.politicians.map((p) => ({ ...p, votes: [], missed: { roll_calls: 0, not_voting: 0, share: null } })) };
+  assert.deepEqual(gaps(noVotes, "Illinois"), ["The downloaded data has no roll-call votes on your issues, so the cards show only what was sponsored."]);
+  const unscored = { ...a, coverage: { ...a.coverage, bills_tagged: 0, tagged_fraction: null } };
+  assert.match(gaps(unscored, "Illinois")[0], /has been checked against your issues yet/);
+  const none = { ...a, coverage: { ...a.coverage, bills_tagged: 0, tagged_fraction: 1 } };
+  assert.equal(gaps(none, "Illinois")[0], "None of the 11,200 downloaded bills matched your issues.");
+});

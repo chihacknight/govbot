@@ -8,7 +8,7 @@
   import BillPanel from "../explorer/BillPanel.svelte";
   import type { BillRef } from "../explorer/explorer.ts";
   import type { Person, Roster } from "../explorer/people.ts";
-  import { FEED_LABEL, askClaude, billRef, byOffice, coverageLine, initials, matchNote, missedLine, readAudit, type Audit } from "./audit.ts";
+  import { FEED_LABEL, askClaude, billRef, byOffice, coverageLine, gaps, initials, matchNote, missedLine, readAudit, type Audit } from "./audit.ts";
   import { ISSUES, MINE_KEY, fromLocate, issueTag, readMine, seats, type Mine } from "./mine.ts";
 
   type Props = {
@@ -48,11 +48,13 @@
       let st = await readRoster(code);
       let us = await readRoster("us");
       if (!st || !us) {
-        await invoke("fetch_roster", { code });
+        await invoke("fetch_roster", { code }).catch((e) => {
+          throw new Error(`Couldn't download the list of who holds each seat: ${e}`);
+        });
         st = await readRoster(code);
         us = await readRoster("us");
       }
-      if (!st) throw new Error(`there's no roster for ${nameOf(code)} yet`);
+      if (!st) throw new Error(`Govbot doesn't have a list of ${nameOf(code)}'s legislators yet, so it can't tell who holds each seat. Pick another state, or try again later.`);
       rosters = { ...rosters, [code]: st, us: us ?? [] };
     } catch (e) {
       rosterError = String(e);
@@ -221,7 +223,8 @@
       {#if rosterBusy}
         <p class="note" role="status">Reading who holds each seat in {nameOf(draft.state)}…</p>
       {:else if rosterError}
-        <p class="error" role="alert">Couldn't read {nameOf(draft.state)}'s legislators: {rosterError}</p>
+        <p class="error" role="alert">{rosterError.replace(/^Error: /, "")}</p>
+        <button class="ghost sm" onclick={() => loadRosters(draft.state)}>Try again</button>
       {:else}
         <div class="grid">
           <label class="field">
@@ -322,6 +325,12 @@
     <p class="error" role="alert">Couldn't read what your politicians did: {auditError}</p>
     <button class="ghost sm" onclick={() => mine && runAudit(mine)}>Try again</button>
   {:else if audit}
+    {@const missing = gaps(audit, nameOf(audit.state))}
+    {#if missing.length}
+      <div class="gaps" role="status">
+        {#each missing as g (g)}<p>{g}</p>{/each}
+      </div>
+    {/if}
     <div class="coverage">
       <p>{coverageLine(audit.coverage)}</p>
       {#each audit.coverage.notes as n (n)}<p>{n}</p>{/each}
@@ -578,6 +587,17 @@
     font-size: 13px;
     color: var(--gb-text-muted);
     margin: 0 0 14px;
+  }
+  .gaps {
+    border: 1px solid var(--gb-border-strong);
+    border-left: 4px solid var(--gb-warn, #b7791f);
+    border-radius: var(--gb-radius);
+    background: var(--app-pane);
+    padding: 10px 14px;
+    margin: 0 0 14px;
+  }
+  .gaps p {
+    margin: 0 0 4px;
   }
   .coverage p {
     margin: 0 0 2px;
