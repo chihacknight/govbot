@@ -110,6 +110,75 @@ pub fn add(yml: &Path, slugs: &[String]) -> Result<Added> {
     Ok(out)
 }
 
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Defined {
+    pub slug: String,
+    /// False when `govbot.yml` already had a topic of that name; it is left as written.
+    pub added: bool,
+    pub include_keywords: Vec<String>,
+}
+
+/// A slug is what appears in tag file names and `--tags`: lowercase letters, digits, hyphens.
+pub fn check_slug(slug: &str) -> Result<()> {
+    let ok = !slug.is_empty() && slug.len() <= 40 && !slug.starts_with('-') && slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if ok { Ok(()) } else { bail!("a topic name is lowercase letters, digits and hyphens, up to 40 characters (like renter-protections)") }
+}
+
+/// Keywords from a description when none are given: its distinctive words, because a topic with no
+/// keywords matches almost nothing.
+fn keywords_from(description: &str) -> Vec<String> {
+    const SKIP: &[&str] = &["that", "this", "with", "from", "have", "about", "their", "they", "them", "would", "should", "which", "what", "when", "where", "bills", "bill", "laws", "related", "regarding", "issues", "stuff", "things"];
+    let mut out: Vec<String> = Vec::new();
+    for w in description.split(|c: char| !c.is_alphanumeric()) {
+        let w = w.to_lowercase();
+        if w.len() >= 4 && !SKIP.contains(&w.as_str()) && !out.contains(&w) {
+            out.push(w);
+        }
+        if out.len() == 8 {
+            break;
+        }
+    }
+    out
+}
+
+/// Add one topic of the person's own (threshold 0.72) to `yml`, written the same way as the presets.
+pub fn define(yml: &Path, slug: &str, description: &str, keywords: &[String]) -> Result<Defined> {
+    check_slug(slug)?;
+    let description = description.trim();
+    if description.is_empty() {
+        bail!("give a --description: a sentence about what the topic covers");
+    }
+    let mut kw: Vec<String> = keywords.iter().map(|k| k.trim().to_lowercase()).filter(|k| !k.is_empty()).collect();
+    if kw.is_empty() {
+        kw = keywords_from(description);
+    }
+    if kw.is_empty() {
+        bail!("could not find any keywords in the description; give some with --keywords a,b");
+    }
+    let mut doc: Value = match std::fs::read_to_string(yml) {
+        Ok(text) if !text.trim().is_empty() => serde_yaml::from_str(&text).with_context(|| format!("{} is not valid YAML", yml.display()))?,
+        _ => Value::Mapping(Mapping::new()),
+    };
+    let Value::Mapping(root) = &mut doc else { bail!("{} is not a YAML mapping", yml.display()) };
+    let tags = root.entry("tags".into()).or_insert(Value::Mapping(Mapping::new()));
+    if tags.is_null() {
+        *tags = Value::Mapping(Mapping::new());
+    }
+    let Value::Mapping(tags) = tags else { bail!("`tags:` in {} must map each topic to its definition", yml.display()) };
+    if tags.contains_key(slug) {
+        return Ok(Defined { slug: slug.into(), added: false, include_keywords: vec![] });
+    }
+    let mut m = Mapping::new();
+    m.insert("description".into(), description.into());
+    m.insert("include_keywords".into(), Value::Sequence(kw.iter().map(|k| Value::from(k.as_str())).collect()));
+    m.insert("threshold".into(), Value::from(THRESHOLD));
+    tags.insert(slug.into(), Value::Mapping(m));
+    let tmp = yml.with_extension("yml.tmp");
+    std::fs::write(&tmp, serde_yaml::to_string(&doc)?)?;
+    std::fs::rename(&tmp, yml)?;
+    Ok(Defined { slug: slug.into(), added: true, include_keywords: kw })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +202,18 @@ mod tests {
         assert!(text.contains("repos:") && text.contains("description: mine") && text.contains("threshold: 0.72"));
         // The file loads as topic definitions govbot tag can read.
         assert!(crate::embeddings::load_tags_config(&f).unwrap().iter().any(|t| t.name == "schools" && t.threshold > 0.7));
+    }
+
+    #[test]
+    fn a_free_text_topic_gets_keywords_and_the_working_threshold() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("govbot.yml");
+        let r = define(&f, "renter-protections", "Protections for renters: eviction limits, rent caps, security deposits", &[]).unwrap();
+        assert!(r.added && r.include_keywords.contains(&"eviction".to_string()));
+        let t = crate::embeddings::load_tags_config(&f).unwrap();
+        assert!(t.iter().any(|t| t.name == "renter-protections" && t.threshold > 0.7 && !t.include_keywords.is_empty()));
+        assert!(!define(&f, "renter-protections", "different words entirely", &[]).unwrap().added, "never overwritten");
+        assert!(define(&f, "Bad Name", "d", &[]).is_err());
     }
 
     #[test]

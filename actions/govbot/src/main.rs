@@ -494,6 +494,15 @@ enum Command {
         /// Add these to ./govbot.yml (e.g. housing,schools) and print what was added as JSON
         #[arg(long, num_args = 1.., value_delimiter = ',')]
         add: Vec<String>,
+        /// Add a topic of your own with this name (like renter-protections); needs --description
+        #[arg(long)]
+        define: Option<String>,
+        /// What the topic covers, for --define
+        #[arg(long)]
+        description: Option<String>,
+        /// Distinctive words for --define, comma separated (default: taken from the description)
+        #[arg(long, num_args = 1.., value_delimiter = ',')]
+        keywords: Vec<String>,
         /// The govbot.yml to change (default: ./govbot.yml)
         #[arg(long)]
         file: Option<PathBuf>,
@@ -3161,13 +3170,19 @@ async fn main() -> anyhow::Result<()> {
             }
             Ok(())
         }
-        Some(Command::Issues { list, add, file }) => {
+        Some(Command::Issues { list, add, define, description, keywords, file }) => {
+            if let Some(slug) = define {
+                let path = file.unwrap_or_else(|| PathBuf::from("govbot.yml"));
+                let out = govbot::issues::define(&path, &slug, &description.unwrap_or_default(), &keywords)?;
+                println!("{}", serde_json::to_string_pretty(&out)?);
+                return Ok(());
+            }
             if list {
                 println!("{}", serde_json::to_string_pretty(&govbot::issues::list_json())?);
                 return Ok(());
             }
             if add.is_empty() {
-                anyhow::bail!("use --list, or --add housing,schools");
+                anyhow::bail!("use --list, --add housing,schools, or --define <name> --description <text>");
             }
             let path = file.unwrap_or_else(|| PathBuf::from("govbot.yml"));
             let out = govbot::issues::add(&path, &add)?;
