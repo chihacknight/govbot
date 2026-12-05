@@ -10,7 +10,7 @@
 
 :root {
   --content-max-width: 1000px; /* docs prose: wider than mdBook's 750px, still a comfortable reading line */
-  --gb-header-h: 60px;
+  --gb-header-h: var(--gb-hh, 80px); /* follows the header: 72px on phones */
 
   /* map mdbook vars -> civic tokens (civic tokens auto-switch light/dark) */
   --bg: var(--gb-bg) !important;
@@ -262,7 +262,7 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
   border: 1px solid color-mix(in srgb, var(--pf) 45%, var(--gb-border)); background: var(--gb-surface); transition: border-color .2s ease; }
 .gl-post.is-gold { --pf: var(--gl-fgold); }
 .gl-post:hover { border-color: var(--pf); }
-.gl-post-av { width: 40px; height: 40px; border-radius: 50%; flex: none; object-fit: cover; border: 2px solid var(--tc); box-sizing: border-box; }
+.gl-post-av { width: 40px; height: 40px; border-radius: 50%; flex: none; object-fit: contain; padding: 3px; background: #fff; border: 2px solid var(--tc); box-sizing: border-box; }
 .gl-post-main { display: flex; flex-direction: column; gap: 7px; min-width: 0; flex: 1; }
 .gl-post-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13px; }
 .gl-post-name { font-size: 14px; font-weight: 700; color: var(--gb-text); white-space: nowrap; }

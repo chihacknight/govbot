@@ -177,9 +177,12 @@ h1, h2, h3 { font-family: var(--gb-font-display); font-weight: 500; letter-spaci
 :focus-visible { outline: 2px solid var(--gb-blue-hi); outline-offset: 2px; border-radius: 4px; }
 
 /* ============================== HEADER / NAV ============================= */
+/* The header is tall enough for the full-body robot logo to read. */
+:root { --gb-hh: 80px; }
+@media (max-width: 760px) { :root { --gb-hh: 72px; } .gb-header .gb-brand-mark { width: 48px; height: 57px; } }
 .gb-header {
   position: sticky; top: 0; z-index: 50;
-  height: 66px; display: flex; align-items: center; justify-content: space-between;
+  height: var(--gb-hh); display: flex; align-items: center; justify-content: space-between;
   gap: 20px; padding: 0 24px;
   background: color-mix(in srgb, var(--gb-bg) 88%, transparent);
   backdrop-filter: saturate(140%) blur(10px);
@@ -191,7 +194,7 @@ h1, h2, h3 { font-family: var(--gb-font-display); font-weight: 500; letter-spaci
 /* The global header's logo + wordmark, a bit bigger; the wordmark is Chicago sky blue in dark
    mode (the flag's own blue) and the normal text colour in light mode. */
 .gb-header .gb-brand { gap: 12px; --gb-brand-word: var(--gb-primary-hi); }
-.gb-header .gb-brand-mark { width: 46px; height: 46px; }
+.gb-header .gb-brand-mark { width: 54px; height: 64px; object-fit: contain; }
 .gb-header .gb-brand .gb-brand-name { font-size: 28px; color: var(--gb-brand-word); }
 :root[data-theme="light"] .gb-header .gb-brand { --gb-brand-word: var(--gb-text); }
 @media (prefers-color-scheme: light) { :root:not([data-theme]) .gb-header .gb-brand { --gb-brand-word: var(--gb-text); } }
@@ -261,7 +264,7 @@ input::placeholder, textarea::placeholder { color: var(--gb-placeholder) !import
   .gb-nav { display: none; }
   .gb-menu-btn { display: inline-flex; }
   .gb-drawer {
-    display: block; position: fixed; inset: 66px 0 0 0; z-index: 49;
+    display: block; position: fixed; inset: var(--gb-hh) 0 0 0; z-index: 49;
     background: var(--gb-bg); padding: 20px 24px;
     transform: translateY(-8px); opacity: 0; pointer-events: none;
     /* visibility keeps the closed drawer out of the tab order and the accessibility tree; it flips
@@ -360,7 +363,7 @@ input::placeholder, textarea::placeholder { color: var(--gb-placeholder) !import
 .gb-footer .gb-footer-sub { padding: 0 0 5px 14px; font-size: 14px; }
 .gb-footer .gb-footer-sub a { display: inline; padding: 0; }
 .gb-footer-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-.gb-footer-brand img { border-radius: 7px; display: block; flex: none; }
+.gb-footer-brand img { display: block; flex: none; width: 37px; height: 44px; }
 .gb-footer-blurb { margin: 0; font-size: 14px; line-height: 1.6; color: var(--gb-text); max-width: 320px; }
 .gb-footer-tag { font-size: 12.5px; color: var(--gb-text); margin-top: 10px; }
 .gb-footer-bottom { max-width: var(--gb-page-max); margin: 0 auto; padding: 18px var(--gb-gutter) 40px; font-size: 12.5px; color: var(--gb-text); border-top: 1px solid var(--gb-border); }

@@ -8,8 +8,10 @@ Source (kept in the repo): docs/src/dashboard/assets/govbot/source/erin-grumieau
 Outputs, in docs/src/dashboard/assets/govbot/:
     govbot-uncle-sam.png / .webp, govbot-chicago.png / .webp, govbot-beanie.png / .webp
         transparent cut-outs, full robot with pencil shadow and Erin's "EG" signature (.webp is 2x of the .png)
-    govbot-head.png / .webp (256 px), govbot-head-32.png (favicon), govbot-head-180.png (touch icon)
-        square crop of the Chicago-star cap robot's head and hat, for the header, footer, favicon and the home-page hub
+    govbot-body.webp (300 px tall) / .png (400 px tall)
+        the Chicago-star cap robot alone, full body, trimmed tight, no signature: the site logo (header, footer, hub, feed avatar)
+    govbot-head-32.png (favicon), govbot-head-180.png (touch icon)
+        square crop of the Chicago-star cap robot's head and hat, for the favicon and touch icon only (a full body is illegible at 32 px)
 
 How the paper becomes transparent: each robot's ink outline is closed, so everything inside it
 (the white body, the screen) is kept fully opaque. Outside the outline, white paper becomes
@@ -33,6 +35,9 @@ HEAD_BOX = (835, 395, 1175, 735)  # head and hat of the Chicago robot in the sou
 INK = 205        # darker than this is outline; everything enclosed by outline is the robot
 PAPER = 246      # lighter than this is paper
 PAD = 14
+BODY = "govbot-body"          # the Chicago robot alone, trimmed tight and without the signature: the site logo
+SIGNATURE = (1140, 945, 1235, 1015)  # where Erin signed the Chicago drawing, in source pixels
+BODY_HEIGHT = (300, 400)    # .webp is for the pages (header, footer, hub, feed), .png is for outside sites
 FOOT_GROW = 5    # a foot's blob grows by this much to reach its outline
 SHADOW_Y = 945   # source row below which small gaps are shadow grain, not robot
 
@@ -95,7 +100,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args(argv)
-    names = [r[0] for r in ROBOTS] + [HEAD]
+    names = [r[0] for r in ROBOTS] + [BODY]
     extra = [HEAD + "-32.png", HEAD + "-180.png"]
     if args.check:
         bad = [f"{n}.{e}" for n in names for e in ("png", "webp") if not (ART / f"{n}.{e}").exists()]
@@ -116,12 +121,18 @@ def main(argv=None):
         piece.save(ART / f"{name}.webp", quality=88, method=6)
         piece.resize((piece.width // 2, piece.height // 2), Image.LANCZOS).save(ART / f"{name}.png", optimize=True)
         print(name, piece.size)
+    # The full-body logo: the Chicago robot without the signature, trimmed to its own edges.
+    clean = rgba.copy()
+    clean.paste((0, 0, 0, 0), SIGNATURE)
+    body = clean.crop((740, 0, 1335, clean.height))
+    l, t, r, b = body.getchannel("A").point(lambda v: 255 if v > 30 else 0).getbbox()
+    body = body.crop((max(l - 6, 0), max(t - 6, 0), min(r + 6, body.width), min(b + 6, body.height)))
+    for height, ext, opts in ((BODY_HEIGHT[0], "webp", {"quality": 90, "method": 6}), (BODY_HEIGHT[1], "png", {"optimize": True})):
+        body.resize((round(body.width * height / body.height), height), Image.LANCZOS).save(ART / f"{BODY}.{ext}", **opts)
     head = rgba.crop(HEAD_BOX)
-    for size, name in ((256, HEAD), (32, HEAD + "-32"), (180, HEAD + "-180")):
+    for size, name in ((32, HEAD + "-32"), (180, HEAD + "-180")):
         small = head.resize((size, size), Image.LANCZOS)
         small.save(ART / f"{name}.png", optimize=True)
-        if size == 256:
-            small.save(ART / f"{name}.webp", quality=90, method=6)
     return 0
 
 
