@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { definitionsChanged, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress } from "../src/politicians/mine.ts";
+import { definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress } from "../src/politicians/mine.ts";
 
 const p = (name, chamber, district, extra = {}) => ({ ocd_person: name, name, given: "", family: name, party: "Democratic", chamber, district, ...extra });
 
@@ -76,4 +76,11 @@ test("same state and issues, whatever the order or districts", () => {
   assert.ok(sameIssues({ state: "il", issues: ["schools", "housing"] }, { state: "il", issues: ["housing", "schools"] }));
   assert.ok(!sameIssues({ state: "il", issues: ["housing"] }, { state: "il", issues: ["housing", "transit"] }));
   assert.ok(!sameIssues({ state: "il", issues: ["housing"] }, { state: "oh", issues: ["housing"] }));
+});
+
+test("mergeOurs keeps each topic govbot added once, and survives a bad saved value", () => {
+  assert.deepEqual(mergeOurs(null, { ours: ["housing"] }), ["housing"]);
+  assert.deepEqual(mergeOurs('["housing"]', { ours: ["housing", "rent"] }), ["housing", "rent"]);
+  assert.deepEqual(mergeOurs('["housing"]', { added: ["x"] }), ["housing"]);
+  assert.deepEqual(mergeOurs("not json", { ours: [1, "rent"] }), ["rent"]);
 });

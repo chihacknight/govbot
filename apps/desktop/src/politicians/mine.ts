@@ -179,3 +179,21 @@ export function tagProgress(line: string): string | null {
   if (/Tagging complete/.test(line)) return "done";
   return null;
 }
+
+/** The topics this tab added to govbot.yml (a list of names), so Forget me removes them and
+ *  never one that was there before. Kept apart from the setup: a setup never saved still added them. */
+export const OURS_KEY = "govbot-my-politicians-added";
+
+/** The saved list plus the `ours` of a `my_tag`/`my_issues` answer. */
+export function mergeOurs(saved: string | null, answer: unknown): string[] {
+  let list: unknown = [];
+  try {
+    list = saved ? JSON.parse(saved) : [];
+  } catch {
+    list = [];
+  }
+  const out = Array.isArray(list) ? list.filter((s): s is string => typeof s === "string") : [];
+  const more = (answer as { ours?: unknown } | null)?.ours;
+  for (const s of Array.isArray(more) ? more : []) if (typeof s === "string" && !out.includes(s)) out.push(s);
+  return out;
+}

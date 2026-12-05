@@ -15,6 +15,9 @@
 //! - `my_cancel`: stops running `my_tag` work (Change, Forget me), which then answers "stopped".
 //! - `my_issues`: only the definitions step, for a visit to check whether the built-in
 //!   definitions changed (`presets`) and the bills need scoring again.
+//! - `my_forget`: Forget me's part in govbot.yml: `govbot issues --remove` for the topics this
+//!   tab added (never ones that were there before). Answers carry `ours`, the topics a call
+//!   added, so the window can remember them across restarts.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -104,7 +107,24 @@ fn own_words(words: &str) -> Result<&str, String> {
 /// their words (a topic already there is left alone), then the chips' built-in definitions are
 /// added, or refreshed when they still hold an older built-in. Answers `govbot issues --add`'s
 /// `{added, updated, existing, unknown, presets}`; `presets` changes when the built-ins do.
-fn define_issues(tags: &[String], own: &HashMap<String, String>) -> Result<Value, String> {
+fn define_issues(tags: &[String], own: &HashMap<String, String>, started: u64) -> Result<Value, String> {
+    // One at a time with Forget me, and not at all once it was asked for: what a stopped call
+    // would add after the removal would stay behind.
+    let _defining = DEFINING.lock().unwrap_or_else(|e| e.into_inner());
+    if CANCELS.load(Ordering::SeqCst) != started {
+        return Err("stopped".into());
+    }
+    let mut ours = Vec::new();
+    let result = define_into(tags, own, &mut ours);
+    remember(&ours);
+    let mut answer = result?;
+    if let Some(o) = answer.as_object_mut() {
+        o.insert("ours".into(), ours.into());
+    }
+    Ok(answer)
+}
+
+fn define_into(tags: &[String], own: &HashMap<String, String>, ours: &mut Vec<String>) -> Result<Value, String> {
     if tags.is_empty() {
         return Err("choose at least one issue".into());
     }
@@ -126,21 +146,80 @@ fn define_issues(tags: &[String], own: &HashMap<String, String>) -> Result<Value
         };
         // Short words ("rent", "bus") give the CLI nothing to derive keywords from; then the
         // person's own words are the keywords.
-        if let Err(e) = define(None) {
-            if !e.contains("--keywords") {
-                return Err(e);
+        let defined = match define(None) {
+            Ok(out) => out,
+            Err(e) if e.contains("--keywords") => {
+                define(Some(fallback_keywords(words))).map_err(|_| format!("Govbot couldn't make an issue of {words:?}: try a few more words"))?
             }
-            define(Some(fallback_keywords(words))).map_err(|_| format!("Govbot couldn't make an issue of {words:?}: try a few more words"))?;
+            Err(e) => return Err(e),
+        };
+        // `added` is false when govbot.yml already had that topic: then it isn't ours to remove.
+        if serde_json::from_str::<Value>(&defined).ok().and_then(|v| v["added"].as_bool()) == Some(true) {
+            ours.push(t.clone());
         }
     }
     let mut add = command(app_cli());
     add.arg("issues").arg(format!("--add={}", tags.join(","))).current_dir(workspace());
-    serde_json::from_str(&run_output(add, "govbot issues")?).map_err(|e| format!("reading govbot issues: {e}"))
+    let answer: Value = serde_json::from_str(&run_output(add, "govbot issues")?).map_err(|e| format!("reading govbot issues: {e}"))?;
+    ours.extend(added_by(&answer));
+    Ok(answer)
+}
+
+/// The topics `govbot issues --add` put in (not the ones refreshed or already there).
+fn added_by(answer: &Value) -> Vec<String> {
+    answer["added"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect()
+}
+
+// Topics this run of the app added to govbot.yml, for Forget me even before the window saved them.
+static OURS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static DEFINING: Mutex<()> = Mutex::new(());
+
+fn remember(slugs: &[String]) {
+    let mut o = OURS.lock().unwrap_or_else(|e| e.into_inner());
+    for s in slugs {
+        if !o.contains(s) {
+            o.push(s.clone());
+        }
+    }
+}
+
+/// What to remove: the window's saved list and this run's, once each, valid names only.
+fn to_remove(saved: &[String], session: &[String]) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in saved.iter().chain(session) {
+        valid_tag(s)?;
+        if !out.contains(s) {
+            out.push(s.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// Forget me: take the topics this tab added out of govbot.yml (`govbot issues --remove`).
+/// `saved` is the window's list from earlier runs. The tag files made for them stay.
+/// Answers `{removed, missing}`. Call `my_cancel` first.
+#[tauri::command]
+pub async fn my_forget(saved: Vec<String>) -> Result<String, String> {
+    blocking(move || {
+        let _defining = DEFINING.lock().unwrap_or_else(|e| e.into_inner());
+        let mut session = OURS.lock().unwrap_or_else(|e| e.into_inner());
+        let slugs = to_remove(&saved, &session)?;
+        if slugs.is_empty() {
+            return Ok(r#"{"removed":[],"missing":[]}"#.to_string());
+        }
+        let mut c = command(app_cli());
+        c.arg("issues").arg(format!("--remove={}", slugs.join(","))).current_dir(workspace());
+        let out = run_output(c, "govbot issues --remove")?;
+        session.clear();
+        Ok(out)
+    })
+    .await
 }
 
 fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String, String>) -> Result<Value, String> {
     valid_code(code)?;
-    let added = define_issues(tags, own)?;
+    let started = CANCELS.load(Ordering::SeqCst);
+    let added = define_issues(tags, own, started)?;
 
     let mut logs = command(app_cli());
     logs.args(["logs", "--join=bill", "--filter=none", "--limit=none"])
@@ -149,7 +228,6 @@ fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String,
         .current_dir(workspace())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let started = CANCELS.load(Ordering::SeqCst);
     let mut logs = logs.spawn().map_err(|e| format!("govbot logs: {e}"))?;
     let Some(bills) = logs.stdout.take() else {
         let _ = logs.kill();
@@ -204,7 +282,8 @@ fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String,
 /// scored for, and scores them again when the definitions changed.
 #[tauri::command]
 pub async fn my_issues(tags: Vec<String>, own: HashMap<String, String>) -> Result<String, String> {
-    blocking(move || define_issues(&tags, &own).map(|v| v.to_string())).await
+    let started = CANCELS.load(Ordering::SeqCst);
+    blocking(move || define_issues(&tags, &own, started).map(|v| v.to_string())).await
 }
 
 /// Find a jurisdiction's bills on the person's issues (see the module notes). Returns
@@ -330,6 +409,21 @@ mod tests {
         assert!(own_words("").is_err());
         assert!(own_words("two\nlines").is_err());
         assert!(own_words(&"x".repeat(201)).is_err());
+    }
+
+    #[test]
+    fn only_topics_govbot_added_are_ours() {
+        let answer = serde_json::json!({"added": ["housing"], "updated": ["transit"], "existing": ["schools"], "unknown": []});
+        assert_eq!(added_by(&answer), vec!["housing"]);
+        assert!(added_by(&serde_json::json!({})).is_empty());
+    }
+
+    #[test]
+    fn forget_removes_each_valid_topic_once() {
+        let saved = vec!["housing".to_string(), "rent".to_string()];
+        assert_eq!(to_remove(&saved, &["rent".into(), "transit".into()]).unwrap(), vec!["housing", "rent", "transit"]);
+        assert!(to_remove(&["--all".into()], &[]).is_err());
+        assert!(to_remove(&[], &[]).unwrap().is_empty());
     }
 
     #[test]

@@ -15,7 +15,7 @@
   import type { BillRef } from "../explorer/explorer.ts";
   import type { Person, Roster } from "../explorer/people.ts";
   import { day, FEED_LABEL, askClaude, billRef, byOffice, coverageLine, gaps, initials, matchNote, missedLine, readAudit, sourceLine, sponsoredFirst, type Audit } from "./audit.ts";
-  import { ISSUES, MINE_KEY, definitionsChanged, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress, type Mine } from "./mine.ts";
+  import { ISSUES, MINE_KEY, OURS_KEY, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress, type Mine } from "./mine.ts";
   import { congress, getCongress, resetCongress } from "./congress.svelte.ts";
 
   type Props = {
@@ -184,6 +184,7 @@
     getError = "";
     startedHere = true;
     const g = gen;
+    const f = forgets;
     const code = draft.state;
     if (!haveCode(code)) {
       const problem = await download(code);
@@ -196,6 +197,7 @@
     await loadRosters(code);
     try {
       const answer = JSON.parse(await invoke<string>("my_tag", { code, tags: draft.issues, own: ownOf(draft) }));
+      noteOurs(f, answer);
       if (g !== gen) return;
       draft.presets = presetsOf(answer);
       tagDone = { ...tagDone, [code]: true };
@@ -248,12 +250,15 @@
   });
   async function recheck(m: Mine) {
     const g = gen;
+    const f = forgets;
     checking = true;
     try {
       const answer = JSON.parse(await invoke<string>("my_issues", { tags: m.issues, own: ownOf(m) }));
+      noteOurs(f, answer);
       if (g !== gen || !definitionsChanged(m, answer)) return;
       refreshing = true;
       const got = JSON.parse(await invoke<string>("my_tag", { code: m.state, tags: m.issues, own: ownOf(m) }));
+      noteOurs(f, got);
       if (g !== gen) return;
       const next: Mine = { ...m, presets: presetsOf(got) ?? presetsOf(answer) };
       next.scored = scoredKey(next);
@@ -312,6 +317,7 @@
    *  check can be skipped. */
   function finish(fresh: boolean) {
     stopWork();
+    forgetError = "";
     const m: Mine = { ...draft, lastViewed: new Date().toISOString() };
     localStorage.setItem(MINE_KEY, JSON.stringify(m));
     mine = m;
@@ -328,10 +334,26 @@
     tagLine = {};
     void go("where");
   }
+  // Topics govbot added for this tab, remembered even when the setup changed meanwhile (Change),
+  // but not once Forget me was asked for (`forgets`): that run's topics were removed already.
+  let forgets = 0;
+  function noteOurs(f: number, answer: unknown) {
+    if (f === forgets) localStorage.setItem(OURS_KEY, JSON.stringify(mergeOurs(localStorage.getItem(OURS_KEY), answer)));
+  }
   let confirmForget = $state(false);
+  let forgetError = $state("");
   function forget() {
     stopWork();
+    forgets++;
     confirmForget = false;
+    // The topics this tab added come out of govbot.yml (after the running work stopped; the
+    // app waits for any definitions step still going). Tag files made for them stay.
+    const saved = mergeOurs(localStorage.getItem(OURS_KEY), null);
+    localStorage.removeItem(OURS_KEY);
+    forgetError = "";
+    invoke<string>("my_forget", { saved }).catch((e) => {
+      forgetError = `Your setup is forgotten, but Govbot couldn't take your issues out of govbot.yml: ${e}`;
+    });
     localStorage.removeItem(MINE_KEY);
     localStorage.removeItem(AUDIT_KEY);
     mine = null;
@@ -479,6 +501,7 @@
 </div>
 
 {#if step === "where"}
+  {#if forgetError}<p class="error" role="alert">{forgetError}</p>{/if}
   <section class="pane">
     <p class="lede">Pick your state and districts. This stays on your computer.</p>
     <label class="field">
@@ -608,8 +631,9 @@
     <div class="pane forget" role="group" aria-label="Forget me">
       <p>
         This removes your districts, your issues and your last look from Govbot Desktop, and stops anything still running for them.
-        The issue definitions Govbot added to govbot.yml in your data folder, including the words you typed for issues of your own,
-        stay there, with the lists of matching bills made for them; Claude and anyone using that folder can still see them.
+        It also takes the issues Govbot added for you out of govbot.yml in your data folder, including the words you typed for
+        issues of your own. Issues that were there before stay. The lists of bills that matched them stay in the data folder,
+        under the issue names.
       </p>
       <div class="row">
         <button class="primary sm" onclick={forget}>Forget me</button>

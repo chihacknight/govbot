@@ -134,8 +134,10 @@ they care about, read from data on this computer.
   bills are scored again while the last look stays up.
 - **Stored**: localStorage `govbot-my-politicians` (state, districts, issues, the person's own
   issue words, which setup was scored) and `govbot-my-politicians-audit` (the last audit). No
-  address, ever. Forget me clears both and stops running work (`my_cancel`); the definitions in
-  `govbot.yml` and the tag files stay, and the confirmation says so.
+  address, ever. Forget me clears both, stops running work (`my_cancel`), and takes
+  the topics this tab added out of `govbot.yml` (`my_forget`, `govbot issues --remove`); topics that
+  were there before stay. The tab remembers which topics it added in `govbot-my-politicians-added`.
+  The tag files stay, and the confirmation says so.
 - **Network**: the address lookup when asked; a roster for the state the person settles on;
   the downloads "Get the data" starts (on a later visit, Congress waits for its own button);
   the first `govbot tag` downloads its matching model (about 90 MB).

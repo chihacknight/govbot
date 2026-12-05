@@ -1041,6 +1041,7 @@ pub fn run() {
             politicians::my_tag,
             politicians::my_issues,
             politicians::my_cancel,
+            politicians::my_forget,
         ])
         .setup(|app| {
             register_link_scheme(app);
