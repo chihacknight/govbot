@@ -2065,7 +2065,7 @@ fn download_file(url: &str, path: &std::path::Path) -> anyhow::Result<()> {
 
     // `reqwest::blocking` builds its own tokio runtime and panics when that runtime
     // is dropped inside an async context — which is where every caller here sits,
-    // since the commands are `async fn` under `#[tokio::main]`. Doing the download
+    // since the commands are `async fn`s run with `block_on` on the big-stack thread in `main`. Doing the download
     // on a plain thread keeps the blocking runtime out of the async one.
     //
     // Without this, `govbot tag` panics the first time it runs on any machine that

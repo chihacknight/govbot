@@ -12,6 +12,11 @@ fn person(id: &str, name: &str, family: &str, chamber: &str, district: &str) -> 
         "other_names": [], "party": "Democratic", "chamber": chamber, "district": district, "start": "2021-01-13"})
 }
 
+/// A path as this computer names it on disk (`country:us` is `country_us` on Windows).
+fn d(path: &str) -> String {
+    govbot::layout::on_disk(path)
+}
+
 fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
@@ -35,7 +40,7 @@ fn bill(root: &Path, id: &str, sponsors: &[(&str, bool)]) {
     let m = serde_json::json!({"legislative_session": "104th", "identifier": id, "title": format!("{id} TITLE"),
         "from_organization": "~{\"classification\": \"lower\"}", "classification": ["bill"], "sponsorships": sp,
         "actions": [{"description": "Filed", "date": "2026-02-12", "classification": ["filing"]}]});
-    write(&root.join(format!("il-104th/country:us/state:il/sessions/104th/bills/{id}/metadata.json")), &m.to_string());
+    write(&root.join(d(&format!("il-104th/country:us/state:il/sessions/104th/bills/{id}/metadata.json"))), &m.to_string());
 }
 
 #[test]
@@ -49,14 +54,14 @@ fn audit_lists_cited_sponsorships_and_votes_and_says_what_is_missing() {
         person("ocd-person/o", "Omar Other", "Other", "lower", "99")]}).to_string());
     bill(&repos, "HB1", &[("Margaret Croke", true), ("Omar Other", false)]);
     bill(&repos, "HB2", &[("Margaret Croke", true)]);
-    let b1 = repos.join("il-104th/country:us/state:il/sessions/104th/bills/HB1");
+    let b1 = repos.join(d("il-104th/country:us/state:il/sessions/104th/bills/HB1"));
     write(&b1.join("vote_event_logs.jsonl"), &vote_line("HB1", "2026-05-29", &[("Croke", "yes"), ("Other", "not voting")]));
-    let b2 = repos.join("il-104th/country:us/state:il/sessions/104th/bills/HB2");
+    let b2 = repos.join(d("il-104th/country:us/state:il/sessions/104th/bills/HB2"));
     write(&b2.join("vote_event_logs.jsonl"), &vote_line("HB2", "2026-05-30", &[("Croke", "not voting")]));
     let ws = dir.path().join("ws");
     write(&ws.join("govbot.yml"), "tags:\n  housing:\n    description: rent\n");
     // HB1 is on the topic; HB2 was scored and is not.
-    write(&ws.join("country:us/state:il/sessions/104th/tags/housing.tag.json"),
+    write(&ws.join(d("country:us/state:il/sessions/104th/tags/housing.tag.json")),
         r#"{"tag_config":{"threshold":0.5},"bills":{"HB1":{"score":{"final_score":0.9}},"HB2":{"score":{"final_score":0.1}}},"scored_bills":["HB1","HB2"]}"#);
 
     let out = Command::new(env!("CARGO_BIN_EXE_govbot"))
@@ -128,11 +133,11 @@ fn il_workspace(dir: &Path, roster: Vec<Value>, vote_chamber: &str, vote_date: &
     let repos = data.join("repos");
     write(&data.join("roster/il.json"), &serde_json::json!({"schema": 1, "state": "il", "generated_at": "x", "people": roster}).to_string());
     bill(&repos, "HB1", &[("Margaret Croke", true)]);
-    let b1 = repos.join("il-104th/country:us/state:il/sessions/104th/bills/HB1");
+    let b1 = repos.join(d("il-104th/country:us/state:il/sessions/104th/bills/HB1"));
     write(&b1.join("vote_event_logs.jsonl"), &vote_line_in("HB1", vote_date, vote_chamber, rows));
     let ws = dir.join("ws");
     write(&ws.join("govbot.yml"), "tags:\n  housing:\n    description: rent\n");
-    write(&ws.join("country:us/state:il/sessions/104th/tags/housing.tag.json"),
+    write(&ws.join(d("country:us/state:il/sessions/104th/tags/housing.tag.json")),
         r#"{"tag_config":{"threshold":0.5},"bills":{"HB1":{"score":{"final_score":0.9}}},"scored_bills":["HB1"]}"#);
 }
 
@@ -174,10 +179,10 @@ fn a_congress_sponsorship_needs_the_bioguide_not_just_a_surname() {
     let m = serde_json::json!({"legislative_session": "119", "identifier": "S1", "title": "S1 TITLE", "classification": ["bill"],
         "sponsorships": [{"name": "Mark Kelly", "classification": "primary", "entity_type": "person", "primary": true}],
         "extras": {"sponsor_bioguides": ["K000377"]}, "actions": [{"description": "Introduced", "date": "2026-02-12", "classification": []}]});
-    write(&data.join("repos/usa-legislation/country:us/state:usa/sessions/119/bills/S1/metadata.json"), &m.to_string());
+    write(&data.join(d("repos/usa-legislation/country:us/state:usa/sessions/119/bills/S1/metadata.json")), &m.to_string());
     let ws = dir.path().join("ws");
     write(&ws.join("govbot.yml"), "tags:\n  housing:\n    description: rent\n");
-    write(&ws.join("country:us/state:usa/sessions/119/tags/housing.tag.json"),
+    write(&ws.join(d("country:us/state:usa/sessions/119/tags/housing.tag.json")),
         r#"{"tag_config":{"threshold":0.5},"bills":{"S1":{"score":{"final_score":0.9}}},"scored_bills":["S1"]}"#);
     let a = run_audit(dir.path(), &["--state", "il", "--cd", "2", "--tags", "housing"]);
     let robin = a["politicians"].as_array().unwrap().iter().find(|p| p["politician"]["name"] == "Robin Kelly").expect("Robin is listed");
@@ -190,7 +195,7 @@ fn a_bill_named_twice_in_a_tag_file_is_counted_once() {
     il_workspace(dir.path(), vec![person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12")], "lower", "2026-05-29", &[("Croke", "yes")]);
     // The same bill under two spellings of its number.
     let ws = dir.path().join("ws");
-    write(&ws.join("country:us/state:il/sessions/104th/tags/housing.tag.json"),
+    write(&ws.join(d("country:us/state:il/sessions/104th/tags/housing.tag.json")),
         r#"{"tag_config":{"threshold":0.5},"bills":{"HB1":{"score":{"final_score":0.9}},"HB 1":{"score":{"final_score":0.9}}},"scored_bills":["HB1","HB 1"]}"#);
     let a = run_audit(dir.path(), &["--state", "il", "--lower", "12", "--tags", "housing"]);
     assert_eq!(a["politicians"][0]["votes"].as_array().unwrap().len(), 1, "{a}");
@@ -202,7 +207,7 @@ fn a_bill_named_twice_in_a_tag_file_is_counted_once() {
 fn an_unreadable_tag_file_is_a_note_not_a_failure() {
     let dir = tempfile::tempdir().unwrap();
     il_workspace(dir.path(), vec![person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12")], "lower", "2026-05-29", &[("Croke", "yes")]);
-    write(&dir.path().join("ws/country:us/state:il/sessions/104th/tags/housing.tag.json"), "{\"tag_config\": {\"thr");
+    write(&dir.path().join(d("ws/country:us/state:il/sessions/104th/tags/housing.tag.json")), "{\"tag_config\": {\"thr");
     let a = run_audit(dir.path(), &["--state", "il", "--lower", "12", "--tags", "housing"]);
     assert!(a["coverage"]["notes"].to_string().contains("could not be read"), "{a}");
     assert_eq!(a["politicians"][0]["votes"].as_array().unwrap().len(), 0);
