@@ -35,12 +35,22 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    # Every app change releases; docs and screenshots alone don't.
+    # Every app change releases; docs and screenshots alone don't. So does a change to the
+    # programs the app ships (the govbot CLI and its JSON schemas, the MCP server): the app
+    # calls them, and a release built before a command existed fails on it (My Politicians
+    # shipped in 0.2.3 with a govbot that had no `issues`).
     paths:
       - ".github/workflows/desktop-release.yml"
       - "apps/desktop/**"
       - "!apps/desktop/**/*.md"
       - "!apps/desktop/screenshots/**"
+      - "actions/govbot/**"
+      - "!actions/govbot/**/*.md"
+      - "!actions/govbot/tests/**"
+      - "actions/mcp/**"
+      - "!actions/mcp/**/*.md"
+      - "schemas/**"
+      - "!schemas/**/*.md"
   pull_request:
     paths:
       - ".github/workflows/desktop-release.yml"
@@ -156,6 +166,9 @@ jobs:
         working-directory: apps/desktop
         run: npm test
 
+      # Includes the contract test: the govbot just built above must have every command
+      # and flag the app calls (src/cli_contract.rs). CI is set on GitHub runners, so a
+      # missing bundled govbot fails it instead of skipping.
       - name: Backend tests
         working-directory: apps/desktop/src-tauri
         run: cargo test

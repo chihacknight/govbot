@@ -25,6 +25,8 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use tauri::{AppHandle, Emitter, Manager};
 
+#[cfg(test)]
+mod cli_contract;
 mod connect;
 mod csv_export;
 mod folder;
@@ -862,7 +864,7 @@ fn run_with_progress(app: &AppHandle, args: &[&str], spec: &str, code: &str) -> 
     let text = lines.join("\n");
     // `govbot clone` exits 0 even when a repo fails, and says so in its summary.
     if !status.success() || text.contains("❌") {
-        Err(text)
+        Err(explain_cli_error(&text))
     } else {
         Ok(text)
     }
@@ -913,7 +915,20 @@ fn read_catalog(codes: &[String]) -> Result<String, String> {
     if out.status.success() {
         String::from_utf8(out.stdout).map_err(|e| format!("reading govbot's bill list: {e}"))
     } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        Err(explain_cli_error(String::from_utf8_lossy(&out.stderr).trim()))
+    }
+}
+
+/// The words a person sees when govbot's own answer says it doesn't know the command or
+/// flag the app just used: the govbot that came with this app is older than the app's page
+/// (a release built from a commit before the command existed). Raw clap output ("error:
+/// unrecognized subcommand 'issues' Usage: ...") means nothing to them. Anything else is
+/// passed through as it was.
+fn explain_cli_error(stderr: &str) -> String {
+    if stderr.contains("unrecognized subcommand") || stderr.contains("unexpected argument") {
+        "The govbot that came with this version of Govbot Desktop is too old for this. Update Govbot Desktop to the latest version and try again.".to_string()
+    } else {
+        stderr.to_string()
     }
 }
 
@@ -924,7 +939,10 @@ fn run_output(mut c: Command, what: &str) -> Result<String, String> {
     if out.status.success() {
         String::from_utf8(out.stdout).map_err(|e| format!("{what}: {e}"))
     } else {
-        Err(format!("{what} failed: {}", String::from_utf8_lossy(&out.stderr).trim()))
+        let err = String::from_utf8_lossy(&out.stderr);
+        let plain = explain_cli_error(err.trim());
+        // An unrecognized command is explained whole; any other failure keeps its "what failed".
+        if plain == err.trim() { Err(format!("{what} failed: {plain}")) } else { Err(plain) }
     }
 }
 
@@ -1053,6 +1071,15 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_old_govbot_is_explained_in_plain_words() {
+        let clap = "error: unrecognized subcommand 'issues'\n\nUsage: govbot [COMMAND]";
+        let plain = super::explain_cli_error(clap);
+        assert!(plain.contains("Update Govbot Desktop") && !plain.contains("Usage"), "{plain}");
+        assert!(super::explain_cli_error("error: unexpected argument '--define' found").contains("Update Govbot Desktop"));
+        assert_eq!(super::explain_cli_error("No such repo"), "No such repo");
+    }
+
     #[test]
     fn an_own_dev_build_is_not_replaced_by_an_older_release() {
         assert!(!super::newer_release("0.2.19", "0.2.0+dev"), "same major.minor: the dev build is newer code");
