@@ -616,7 +616,7 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 }
 
 /* ---- site pages below the root (download/, made-with/, about/) and the home teasers ---- */
-/* Home opens with the Govbot Desktop download block, titled "Audit Your Politicians", with the two ways to do it. */
+/* Home opens with the Govbot Desktop download block, titled "Audit your Government", with the two ways to do it. */
 .gl-home-hero { padding-top: 40px; }
 .gb-landing .gl-dl .gl-paths { list-style: none; margin: 0 0 26px; padding: 0; display: grid; gap: 12px; max-width: 34em; counter-reset: gl-path; }
 .gl-paths li { counter-increment: gl-path; position: relative; padding-left: 40px; font-size: 17px; line-height: 1.45; color: var(--gb-text); }
@@ -624,7 +624,6 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
   font-size: 14px; font-weight: 700; background: var(--gb-surface-2); color: var(--gb-text); border: 1px solid var(--gb-border); }
 .gl-paths b { font-weight: 700; }
 .gl-paths q { font-weight: 600; quotes: "“" "”"; }
-.gl-home-privacy { margin: 18px 0 0; font-size: 15px; color: var(--gb-text-2); max-width: 34em; }
 @media (max-width: 760px) { .gl-home-hero { padding-top: 28px; } }
 .gl-pagehead { padding-top: 56px; padding-bottom: 8px; }
 .gl-pagehead .gl-wrap { display: flex; flex-direction: column; gap: 18px; }

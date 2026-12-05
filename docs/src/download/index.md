@@ -13,7 +13,7 @@
 <div class="cl-hero">
 <div>
 <div class="cl-app"><div><h2 class="cl-app-name">Govbot Desktop</h2><div class="cl-app-by">For Macs with Apple Silicon (M1 or newer), Windows and Linux · by ChiHackNight</div></div></div>
-<p class="cl-tag">Download legislation to your computer, then ask Claude about bills, votes and legislators. Answers come from your own data and cite the official record.</p>
+<p class="cl-tag">Download legislation to your computer, then ask Claude about bills, votes and legislators.</p>
 <a class="cl-dl" id="cl-dl" href="https://github.com/chihacknight/govbot/releases/latest/download/Govbot-mac-arm64.dmg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span id="cl-dl-t">Download for Mac<small id="cl-dl-s">Apple Silicon · .dmg</small></span></a>
 <div class="cl-meta">Other downloads: <a href="https://github.com/chihacknight/govbot/releases/latest/download/Govbot-mac-arm64.dmg">Mac (Apple Silicon)</a> · <a href="https://github.com/chihacknight/govbot/releases/latest/download/Govbot-windows-x64-setup.exe">Windows (64-bit)</a> · <a href="https://github.com/chihacknight/govbot/releases/latest/download/Govbot-linux-x64.AppImage">Linux (.AppImage)</a> · <a href="https://github.com/chihacknight/govbot/releases/latest/download/Govbot-linux-x64.deb">Linux (.deb)</a><br>Free and open source · <a href="https://github.com/chihacknight/govbot/releases?q=desktop" target="_blank" rel="noopener">All releases ↗</a> · <a href="https://github.com/chihacknight/govbot/tree/main/apps/desktop" target="_blank" rel="noopener">Source ↗</a></div>
 <p class="cl-open"><b>Opening it the first time.</b> Early builds may be unsigned. <span id="cl-tip"></span></p>
@@ -25,14 +25,11 @@
 </div>
 <h3 class="cl-h2">Before you start</h3>
 <div class="cl-need">
-<div><b>Nothing else to install</b><span>No Node, no terminal. Govbot Desktop carries everything it needs.</span></div>
-<div><b>Your data stays with you</b><span>Bills and votes are saved in a <span class="gl-mono">govbot-workspace</span> folder in your home folder. No account, no API key, nothing about you is sent anywhere.</span></div>
 <div><b>Claude</b><span>To ask questions you need Claude Code or Claude Desktop. <a href="https://claude.ai/download" target="_blank" rel="noopener">Get Claude ↗</a></span></div>
 </div>
 <h3 class="cl-h2" id="steps">How it works</h3>
-<p class="cl-sub">The app is one screen with three sections.</p>
 <ol class="cl-steps">
-<li class="cl-step"><div><h4 class="cl-h4">Connect Claude</h4><p>One click connects govbot to Claude Code and to Claude Desktop. Then ask Claude about bills, votes and legislators. Answers come from the data on your own computer, with a citation for every claim. Restart Claude Desktop after you connect it.</p><figure class="cl-shot"><img src="../dashboard/assets/claude/cited-answer.webp" srcset="../dashboard/assets/claude/cited-answer-700.webp 700w, ../dashboard/assets/claude/cited-answer.webp 1400w" sizes="(min-width: 800px) 760px, 92vw" loading="lazy" width="1400" height="1179" decoding="async" alt="Claude answering “Find one Illinois bill about rent or tenants”. It used Govbot, names HB5528, and lists the repository, commit, file path and a link to the official ILGA bill status page."><figcaption>Every answer says where it came from, down to the file and the official page.</figcaption></figure></div></li>
+<li class="cl-step"><div><h4 class="cl-h4">Connect Claude</h4><p>One click connects govbot to Claude Code and to Claude Desktop. Then ask Claude about bills, votes and legislators. Answers come from the data on your own computer, with a citation for every claim. Restart Claude Desktop after you connect it.</p><figure class="cl-shot"><img src="../dashboard/assets/claude/cited-answer.webp" srcset="../dashboard/assets/claude/cited-answer-700.webp 700w, ../dashboard/assets/claude/cited-answer.webp 1400w" sizes="(min-width: 800px) 760px, 92vw" loading="lazy" width="1400" height="1179" decoding="async" alt="Claude answering “Find one Illinois bill about rent or tenants”. It used Govbot, names HB5528, and lists the repository, commit, file path and a link to the official ILGA bill status page."></figure></div></li>
 <li class="cl-step"><div><h4 class="cl-h4" id="step-data">Data</h4><p>Pick a state and click <b>Download</b> to get its current session. Earlier sessions are under <b>Other versions</b>, and the app asks before it downloads them.</p></div></li>
 <li class="cl-step"><div><h4 class="cl-h4">Contribute your computer <span class="cl-soon">Coming soon</span></h4><p>Lend your home connection to scrapers that cloud servers can't reach.</p></div></li>
 </ol>
@@ -96,7 +93,7 @@
 
 <section id="cli" class="gl-sec">
 <div class="gl-wrap">
-<div class="gl-sec-intro"><h2 class="gl-h2">Command line</h2><p class="gl-sub">Each state's data is a git repo you can clone.</p></div>
+<div class="gl-sec-intro"><h2 class="gl-h2">Command line</h2></div>
 <div class="gl-build">
 <div class="gl-cli-main">
 <h3 class="gl-h3">Install on Mac and Linux</h3>
@@ -147,7 +144,7 @@
 <div class="gl-build-side">
 <div id="ai" class="gl-card">
 <span class="gl-card-t" style="color: var(--gb-link)">No install? Ask an AI.</span>
-<p class="gl-p">Paste this into Claude or ChatGPT, even on your phone. <a href="https://getgovbot.org/llms.txt" target="_blank" rel="noopener">llms.txt ↗</a> is the guide it reads, and <a href="https://getgovbot.org/catalog.json" target="_blank" rel="noopener">catalog.json ↗</a> lists every jurisdiction repo. This works best for specific questions; for big cross-state number-crunching, use the command line and DuckDB.</p>
+<p class="gl-p">Paste this into Claude or ChatGPT, even on your phone. <a href="https://getgovbot.org/llms.txt" target="_blank" rel="noopener">llms.txt ↗</a> is the guide it reads, and <a href="https://getgovbot.org/catalog.json" target="_blank" rel="noopener">catalog.json ↗</a> lists every jurisdiction repo.</p>
 <div class="gl-prompt"><span class="gl-code-t">Read this guide, then follow it to answer my question:<br>https://raw.githubusercontent.com/chihacknight/govbot/main/llms.txt<br><br>Question: What's the status of Wyoming HB0001 in the 2025 session, who sponsored it, and what's the official source link?</span><button type="button" class="gl-copy" aria-label="Copy AI prompt">Copy</button></div>
 </div>
 <div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="https://github.com/chihacknight/govbot/blob/main/catalog.json" target="_blank" rel="noopener">Data catalog ↗</a><a class="gl-btn gl-btn-ghost" href="https://github.com/chihacknight/govbot/blob/main/actions/format/docs/DATA_STRUCTURES.md" target="_blank" rel="noopener">Data structure ↗</a><a class="gl-btn gl-btn-ghost" href="#cli">All commands &amp; SQL</a><a class="gl-btn gl-btn-ghost" href="https://github.com/chihacknight/govbot" target="_blank" rel="noopener">GitHub Repo ↗</a></div>
