@@ -303,7 +303,7 @@ class Tool(unittest.TestCase):
         pairs, _ = tool.load_pairs(NEW)
         seeded = sorted(p["key"] for p in pairs if p["seed_from"])
         # NC 2025E1 isn't in the old NC repo (it never held that session): starts empty
-        self.assertEqual(seeded, ["il-104th", "ma-194th", "nc-2025"])
+        self.assertEqual(seeded, ["il-104th", "ma-194th", "nc-2025", "tx-892"])
         self.assertTrue(all(p["seed_from"].startswith("govbot-history/") for p in pairs if p["seed_from"]))
 
     def test_apply_needs_named_sessions(self):

@@ -648,6 +648,16 @@ states:
     scraper_labels:
     - working
     sessions:
+    - id: 89R
+      schedule: manual
+      # Finished; re-scraped once for its votes (our copies have none: the votes scraper never ran).
+      # On Ida for the FTP reason under 90R.
+      runner: self-hosted
+    - id: '892'
+      schedule: manual
+      # Finished; seeded from the old data repo, then re-scraped once for its votes. On Ida, as 90R.
+      seed: true
+      runner: self-hosted
     - id: 90R
       schedule: manual
       # TX's bill text and witness lists come over FTP (ftp.legis.state.tx.us), which doesn't go
