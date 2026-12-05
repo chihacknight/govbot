@@ -166,6 +166,7 @@ with no definition in `govbot.yml` is skipped and noted. Output shapes: `schemas
 govbot issues --list                        # the twelve topics as JSON
 govbot issues --add housing,schools         # write them into ./govbot.yml (existing topics are kept)
 govbot issues --define renter-protections --description "Eviction limits, rent caps" [--keywords a,b]   # a topic of your own, same threshold; keywords default to the description's words
+govbot issues --remove housing,renter-protections   # take topics out of govbot.yml (comments kept); prints {removed, missing}; tag files already made stay
 ```
 
 The twelve (housing, schools, policing, climate, taxes, health, transit, guns, abortion, immigration, labor, voting)

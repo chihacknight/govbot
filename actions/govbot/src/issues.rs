@@ -187,6 +187,9 @@ fn excludes(p: &Preset) -> Vec<&'static str> {
 /// field was never edited, so `--add` may replace it. Anything else, tuned keywords included, is the
 /// person's and is left alone.
 const OLDER_BUILTINS: &[(&str, &str)] = &[
+    ("housing", "fdb4eb8a65f326ed"), // 31825b5
+    ("schools", "b3294c932d41f75c"), // 31825b5
+    ("transit", "3dd0613141a837a7"), // 31825b5
     ("housing", "6c2cc362c381ac8c"), // 91f1dbc
     ("schools", "6fe85e55606ce9ed"), // 91f1dbc
     ("policing", "ece8e0b27b203b9d"), // 91f1dbc
@@ -265,13 +268,13 @@ pub fn presets_version() -> String {
 }
 
 pub const PRESETS: &[Preset] = &[
-    Preset { slug: "housing", label: "Housing", description: "Housing: rent and rental housing, tenants and landlords, eviction, buying a home and mortgages, zoning and homelessness.", example: "A bill about landlords, tenants and rental housing", keywords: &["rent", "rent control", "rental housing", "rental property", "rental unit", "rental assistance", "tenant", "landlord", "eviction", "affordable housing", "mortgage", "homeless*", "housing", "residential zoning", "zoning reform", "security deposit", "homeowner"], exclude: &["tenants in common", "rental vehicle", "rental car", "car rental", "vehicle rental", "utility zoning"] },
-    Preset { slug: "schools", label: "Schools", description: "Schools: public and charter K-12 schools, school districts and boards, teachers, students, curriculum and school funding.", example: "A bill about public school districts and teachers", keywords: &["school", "k-12", "teacher", "student", "school district", "school board", "kindergarten", "classroom", "curriculum", "school code", "sch cd"], exclude: &["continuing education", "fire marshal", "veterinary", "cosmetology", "school of the americas", "higher ed", "college", "coll", "university", "student loan", "student loans", "driver school", "driving school", "cdl", "degree", "medical school", "nonimmigrant", "exchange visitor", "academic student"] },
+    Preset { slug: "housing", label: "Housing", description: "Housing: rent and rental housing, tenants and landlords, eviction, buying a home and mortgages, zoning and homelessness.", example: "A bill about landlords, tenants and rental housing", keywords: &["rent", "rent control", "rental housing", "rental property", "rental unit", "rental assistance", "tenant", "landlord", "eviction", "affordable housing", "mortgage", "homeless*", "housing", "residential zoning", "zoning reform", "security deposit", "homeowner"], exclude: &["tenants in common", "rental vehicle", "rental car", "car rental", "vehicle rental"] },
+    Preset { slug: "schools", label: "Schools", description: "Schools: public and charter K-12 schools, school districts and boards, teachers, students, curriculum and school funding.", example: "A bill about public school districts and teachers", keywords: &["school", "k-12", "teacher", "student", "school district", "school board", "kindergarten", "classroom", "curriculum", "school code", "sch cd"], exclude: &["continuing education", "fire marshal", "veterinary", "cosmetology", "school of the americas", "higher ed", "college", "university", "student loan", "student loans", "driver school", "driving school", "cdl", "medical school", "nonimmigrant", "exchange visitor", "academic student", "degree program", "coll student"] },
     Preset { slug: "policing", label: "Policing", description: "Policing and criminal justice: police and sheriffs, use of force, sentencing, jails and prisons, bail.", example: "A bill about police, sentencing or prisons", keywords: &["police", "law enforcement", "sentencing", "prison", "correctional", "body camera", "bail", "use of force", "sheriff", "criminal justice", "jail"], exclude: &["pension", "pen cd"] },
     Preset { slug: "climate", label: "Climate", description: "Climate and energy: climate change, emissions, renewable and nuclear energy, natural gas and pipelines, energy costs, pollution.", example: "A bill about emissions, power plants or energy sources", keywords: &["climate change", "climate action", "climate goal", "climate plan", "climate resilience", "climate crisis", "renewable", "emission", "clean energy", "solar", "pollution", "greenhouse", "carbon emission", "carbon dioxide", "carbon capture", "carbon tax", "carbon neutral", "energy efficiency", "nuclear", "natural gas", "gas pipeline", "oil pipeline", "carbon pipeline", "pipeline safety", "energy cost", "electric vehicle"], exclude: &[] },
     Preset { slug: "taxes", label: "Taxes", description: "Taxes: income, sales and property taxes, tax credits and exemptions, tariffs.", example: "A bill that changes a tax or a tax credit", keywords: &["tax", "income tax", "property tax", "sales tax", "tax credit", "tax exemption", "tariff"], exclude: &[] },
     Preset { slug: "health", label: "Health", description: "Health care: hospitals and clinics, health insurance, Medicaid and Medicare, mental health, prescription drugs, public health.", example: "A bill about hospitals, insurance coverage or prescription drugs", keywords: &["health care", "healthcare", "health insurance", "health plan", "medicaid", "medicare", "hospital", "mental health", "prescription", "public health", "nursing home", "patient"], exclude: &[] },
-    Preset { slug: "transit", label: "Transit", description: "Transit and transportation: buses, trains and rail, roads and highways, bike and pedestrian safety, transportation funding.", example: "A bill about buses, trains, roads or transit funding", keywords: &["transit", "bus", "passenger train", "commuter train", "rail", "railroad", "highway funding", "highway safety", "highway construction", "highway improvement", "highway program", "public transportation", "transportation funding", "bicycle lane", "bicycle safety", "bicycle path", "bike lane", "bike path", "bike share", "pedestrian"], exclude: &["school bus", "sch bus", "sm bus", "memorial highway", "off-highway", "non-highway", "commend*", "designate", "designating", "naming", "post office", "memorial", "african"] },
+    Preset { slug: "transit", label: "Transit", description: "Transit and transportation: buses, trains and rail, roads and highways, bike and pedestrian safety, transportation funding.", example: "A bill about buses, trains, roads or transit funding", keywords: &["transit", "bus", "passenger train", "commuter train", "rail", "railroad", "highway funding", "highway safety", "highway construction", "highway improvement", "highway program", "public transportation", "transportation funding", "bicycle lane", "bicycle safety", "bicycle path", "bike lane", "bike path", "bike share", "pedestrian", "road", "work zone", "motor fuel tax", "bicycle", "bike", "e-bike", "state highway", "interstate highway"], exclude: &["school bus", "sch bus", "sm bus", "memorial highway", "off-highway", "non-highway", "post office", "designating the", "designates the", "highway naming", "road to housing", "commend*"] },
     Preset { slug: "guns", label: "Guns", description: "Firearms: gun ownership and carrying, gun violence, firearm licensing and sales, ammunition, weapons.", example: "A bill about firearm ownership, carrying or sales", keywords: &["firearm", "gun", "assault weapon", "concealed carry", "ammunition", "second amendment", "gun owner", "foid"], exclude: &[] },
     Preset { slug: "abortion", label: "Abortion", description: "Abortion and reproductive policy: abortion access and limits, contraception, pregnancy centers, fetal and parental-notice laws.", example: "A bill about abortion, contraception or pregnancy centers", keywords: &["abortion", "reproductive health", "reproductive rights", "contraception", "birth control", "pregnancy center", "unborn", "fetal heartbeat", "fetal tissue", "fetal pain", "heartbeat", "parental notice of abortion", "parental notification of abortion"], exclude: &[] },
     Preset { slug: "immigration", label: "Immigration", description: "Immigration: immigrants and refugees, visas, asylum, citizenship, the border, deportation, sanctuary policies, E-Verify.", example: "A bill about immigrants, visas, asylum or the border", keywords: &["immigra*", "refugee", "visa", "citizenship", "deportation", "asylum", "illegal alien", "alien registration", "border security", "southern border", "border wall", "sanctuary city", "sanctuary cities", "sanctuary state", "e-verify", "naturalization"], exclude: &[] },
@@ -366,6 +369,32 @@ pub fn add(yml: &Path, slugs: &[String]) -> Result<Added> {
     Ok(out)
 }
 
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Removed {
+    /// Topics taken out of `tags:`.
+    pub removed: Vec<String>,
+    /// Names that were not in `tags:`.
+    pub missing: Vec<String>,
+}
+
+/// Take the named topics (built-in or the person's own) out of `tags:` in `yml`. Comments and every
+/// other key stay; a file with nothing to remove is not written. Tag files already made are not touched.
+pub fn remove(yml: &Path, slugs: &[String]) -> Result<Removed> {
+    let (text, names) = existing_topics(yml)?;
+    let mut out = Removed { removed: vec![], missing: vec![] };
+    for raw in slugs {
+        let slug = raw.trim().to_lowercase();
+        if slug.is_empty() || out.removed.contains(&slug) || out.missing.contains(&slug) {
+            continue;
+        }
+        if names.contains(&slug) { out.removed.push(slug) } else { out.missing.push(slug) }
+    }
+    if !out.removed.is_empty() {
+        write_atomic(yml, &edit_tags(&text, &[], &out.removed)?)?;
+    }
+    Ok(out)
+}
+
 /// Delete one topic's block (its `name:` line and everything indented deeper) from `text`,
 /// whatever the file indents topics by. Left as it was when no such line is there.
 fn remove_topic(text: &str, slug: &str) -> String {
@@ -414,18 +443,19 @@ pub fn check_slug(slug: &str) -> Result<()> {
 fn keywords_from(description: &str) -> Vec<String> {
     // Words that describe a policy in general, not an issue: they would tag unrelated bills.
     const SKIP: &[&str] = &[
-        "about", "bills", "caps", "changes", "cover", "covers", "federal", "issues", "laws", "limit", "limits", "policies", "policy", "program", "programs",
+        "about", "access", "change", "right", "bills", "caps", "changes", "cover", "covers", "federal", "issues", "laws", "limit", "limits", "policies", "policy", "program", "programs",
         "protect", "protection", "protections", "public", "regarding", "related", "requirements", "rights", "rules", "security", "state", "stuff", "things",
         "their", "these", "those", "which", "would", "should", "where", "other", "include", "including",
     ];
     let mut out: Vec<String> = Vec::new();
     for w in description.split(|c: char| !c.is_alphanumeric()) {
-        let mut w = w.to_lowercase();
+        let raw = w.to_lowercase();
+        let mut w = raw.clone();
         // A plural is matched by its singular, so keep the singular.
         if w.len() > 5 && w.ends_with('s') && !w.ends_with("ss") {
             w.pop();
         }
-        if w.len() >= 5 && !SKIP.contains(&w.as_str()) && !out.contains(&w) {
+        if w.len() >= 5 && !SKIP.contains(&w.as_str()) && !SKIP.contains(&raw.as_str()) && !out.contains(&w) {
             out.push(w);
         }
         if out.len() == 8 {
@@ -464,6 +494,41 @@ pub fn define(yml: &Path, slug: &str, description: &str, keywords: &[String]) ->
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn remove_takes_out_named_topics_and_keeps_comments_and_other_keys() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("govbot.yml");
+        std::fs::write(&f, "# mine\nrepos: [il]\ntags:\n    mine:\n        description: x\n        include_keywords: [x]\n        threshold: 0.72\n    # about housing\n    housing:\n        description: y\n        threshold: 0.72\npublish:\n  a: 1\n").unwrap();
+        let r = remove(&f, &["housing".into(), "nope".into(), "Housing".into()]).unwrap();
+        assert_eq!((r.removed, r.missing), (vec!["housing".to_string()], vec!["nope".to_string()]));
+        let after = std::fs::read_to_string(&f).unwrap();
+        let doc: Value = serde_yaml::from_str(&after).unwrap();
+        assert!(doc["tags"].get("mine").is_some() && doc["tags"].get("housing").is_none() && doc.get("publish").is_some() && doc.get("repos").is_some(), "{after}");
+        assert!(after.contains("# mine"), "{after}");
+        // Nothing left to remove: the file is not rewritten.
+        let again = remove(&f, &["housing".into()]).unwrap();
+        assert!(again.removed.is_empty());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), after);
+        // Taking out the last topic leaves a file that still loads.
+        remove(&f, &["mine".into()]).unwrap();
+        assert!(serde_yaml::from_str::<Value>(&std::fs::read_to_string(&f).unwrap()).is_ok());
+    }
+
+    #[test]
+    fn define_skips_general_words_in_their_plural_and_singular_form() {
+        let kw = keywords_from("Voting rights and ballot access changes");
+        assert_eq!(kw, vec!["voting".to_string(), "ballot".to_string()]);
+    }
+
+    /// Changing a preset must fail here until the old definition's fingerprint is added to
+    /// OLDER_BUILTINS (so `--add` can still refresh unedited copies) and the new one is pinned below.
+    #[test]
+    fn current_presets_are_pinned() {
+        let got: Vec<String> = PRESETS.iter().map(|p| format!("{}:{}", p.slug, fingerprint(&definition(p)))).collect();
+        assert_eq!(got.join(" "), PINNED, "pin the new fingerprints, and list the old ones in OLDER_BUILTINS");
+    }
+    const PINNED: &str = "housing:a8074c8fc1dc1c5d schools:cbdd3e5fea30fdce policing:c766e11b4da8ba06 climate:1a0ac343d91f3ec4 taxes:49c79db6e1478dea health:196906ea9fd187ad transit:8d6b15a8c2429a4e guns:6ee312dccd169c00 abortion:23310e61936e2ba4 immigration:a688cbe5059bedcf labor:128bbe626d4932d9 voting:aedabf43da17df2f";
+
     use super::*;
 
     #[test]
@@ -490,7 +555,7 @@ mod tests {
             ("climate", "Emissions standards"), ("climate", "Greenhouse gas emission"), ("climate", "Solar panels"),
             ("taxes", "Property taxes"), ("taxes", "INCOME TAX-CREDIT"),
             ("health", "Hospitals and insurance: health insurance"), ("health", "Prescription drug prices"),
-            ("transit", "Passenger train service"), ("transit", "Bus fares"), ("transit", "Pedestrian safety"),
+            ("transit", "Passenger train service"), ("transit", "Bus fares"), ("transit", "Pedestrian safety"), ("transit", "WORK ZONE SAFETY"), ("transit", "MOTOR FUEL TAX-ROADS"), ("transit", "E-BIKE REGULATION"), ("transit", "Designates a bus rapid transit corridor"), ("schools", "SCH CD-SCH PSYCHOLOGIST-DEGREE"),
             ("guns", "Firearms and guns"), ("guns", "FIREARM-OWNERS"),
             ("abortion", "Abortions and contraception"), ("abortion", "Fetal heartbeat"),
             ("immigration", "Immigration reform"), ("immigration", "Immigrants and refugees"), ("immigration", "Alien registration"),
@@ -500,7 +565,7 @@ mod tests {
             assert!(tagged(slug, title), "{slug} should tag {title:?}");
         }
         for (slug, title) in [
-            ("schools", "OSFM-CONTINUING EDUCATION"), ("housing", "INS-RENTAL VEHICLE COVERAGE"), ("housing", "CIV PRO-TENANTS IN COMMON"), ("housing", "LOC GOVT-UTILITY ZONING"), ("transit", "US MARINE CORPS HIGHWAY HJR19"), ("transit", "HIGHWAY SIGNAGE NAMING"), ("transit", "Designating Northwest Highway post office"), ("transit", "Bicycles for Rural African Transport Act"), ("schools", "STUDENT LOAN SERVICING RIGHTS"), ("schools", "COLL STUDENT IMMUNIZATION"), ("schools", "VEH CD-CDL DRIVER SCHOOL"), ("climate", "SCHOOL-TO-PRISON PIPELINE"), ("labor", "CITY UNION STATION PARKING"), ("immigration", "ALIEN SPECIES SANCTUARY"), ("schools", "Recognizing the significance of equal pay"),
+            ("schools", "OSFM-CONTINUING EDUCATION"), ("housing", "INS-RENTAL VEHICLE COVERAGE"), ("housing", "CIV PRO-TENANTS IN COMMON"), ("housing", "LOC GOVT-UTILITY ZONING"), ("transit", "US MARINE CORPS HIGHWAY HJR19"), ("transit", "HIGHWAY SIGNAGE NAMING"), ("transit", "Designating the Northwest Highway post office"), ("transit", "A bill designating the Joe Smith Memorial Highway"), ("schools", "STUDENT LOAN SERVICING RIGHTS"), ("schools", "COLL STUDENT IMMUNIZATION"), ("schools", "VEH CD-CDL DRIVER SCHOOL"), ("climate", "SCHOOL-TO-PRISON PIPELINE"), ("labor", "CITY UNION STATION PARKING"), ("immigration", "ALIEN SPECIES SANCTUARY"), ("schools", "Recognizing the significance of equal pay"),
             ("labor", "Credit union act"), ("voting", "Non-voting member of the board"),
             ("transit", "School bus safety"), ("transit", "SCH BUS-SEAT SAFETY BELTS"), ("transit", "SM BUS FINANCING TRANSPARENCY"), ("health", "Abortion Provider Appreciation Day"), ("transit", "J. CLAUSSEN MEMORIAL HIGHWAY"), ("policing", "PEN CD-POLICE AND FIRE"),
             ("schools", "HIGHER ED-MAP-STUDENT VOTER"), ("schools", "Providing for consideration of the bill (H.R. 4312) to amend the Education Act"), ("labor", "VOLUNTEER EMERGENCY WORKER"), ("immigration", "TRIBAL LAW ENFORCEMENT BORDERS"),

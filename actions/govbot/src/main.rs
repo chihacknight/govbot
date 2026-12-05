@@ -497,6 +497,9 @@ enum Command {
         /// Add a topic of your own with this name (like renter-protections); needs --description
         #[arg(long)]
         define: Option<String>,
+        /// Take these topics out of ./govbot.yml (built-in or your own) and print what was removed as JSON
+        #[arg(long, num_args = 1.., value_delimiter = ',')]
+        remove: Vec<String>,
         /// What the topic covers, for --define
         #[arg(long)]
         description: Option<String>,
@@ -3197,9 +3200,15 @@ async fn main() -> anyhow::Result<()> {
             }
             Ok(())
         }
-        Some(Command::Issues { list, add, define, description, keywords, file }) => {
-            if define.is_some() && !add.is_empty() {
-                anyhow::bail!("use --define or --add, not both");
+        Some(Command::Issues { list, add, remove, define, description, keywords, file }) => {
+            if (define.is_some() as u8) + (!add.is_empty() as u8) + (!remove.is_empty() as u8) > 1 {
+                anyhow::bail!("use one of --define, --add or --remove");
+            }
+            if !remove.is_empty() {
+                let path = file.unwrap_or_else(|| PathBuf::from("govbot.yml"));
+                let out = govbot::issues::remove(&path, &remove)?;
+                println!("{}", serde_json::to_string_pretty(&out)?);
+                return Ok(());
             }
             if let Some(slug) = define {
                 let path = file.unwrap_or_else(|| PathBuf::from("govbot.yml"));
@@ -3212,7 +3221,7 @@ async fn main() -> anyhow::Result<()> {
                 return Ok(());
             }
             if add.is_empty() {
-                anyhow::bail!("use --list, --add housing,schools, or --define <name> --description <text>");
+                anyhow::bail!("use --list, --add housing,schools, --remove <names>, or --define <name> --description <text>");
             }
             let path = file.unwrap_or_else(|| PathBuf::from("govbot.yml"));
             let out = govbot::issues::add(&path, &add)?;
