@@ -119,7 +119,7 @@ pub fn lookup(data_dir: &Path, state: &str, location: Location) -> anyhow::Resul
                 out.missing.push(Missing {
                     office,
                     district: Some(wanted.into()),
-                    reason: format!("No {} roster is downloaded. Run `govbot roster --state {state}`.", state.to_uppercase()),
+                    reason: format!("The {} roster is not downloaded yet.", state.to_uppercase()),
                 });
             }
             Ok(r) => {
@@ -145,8 +145,8 @@ pub fn lookup(data_dir: &Path, state: &str, location: Location) -> anyhow::Resul
 
     match &us_roster {
         Err(_) => {
-            out.missing.push(Missing { office: "us_house", district: location.congressional.clone(), reason: "No U.S. roster is downloaded. Run `govbot roster --state us`.".into() });
-            out.missing.push(Missing { office: "us_senate", district: None, reason: "No U.S. roster is downloaded. Run `govbot roster --state us`.".into() });
+            out.missing.push(Missing { office: "us_house", district: location.congressional.clone(), reason: "The U.S. roster is not downloaded yet.".into() });
+            out.missing.push(Missing { office: "us_senate", district: None, reason: "The U.S. roster is not downloaded yet.".into() });
         }
         Ok(r) => federal(r, state, &location, &mut out),
     }
@@ -242,7 +242,7 @@ mod tests {
         let r = lookup(d.path(), "il", loc("12", "6", Some("7"))).unwrap();
         assert!(r.politicians.is_empty());
         assert_eq!(r.missing.len(), 4);
-        assert!(r.missing[0].reason.contains("govbot roster --state il"));
+        assert!(r.missing[0].reason.contains("roster is not downloaded"));
     }
 
     #[test]

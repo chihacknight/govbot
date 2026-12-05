@@ -93,6 +93,25 @@
           "items": {
             "type": "string"
           }
+        },
+        "unscored": {
+          "type": "array",
+          "description": "Issue and session pairs with no scores yet (machine-readable twin of the plain notes).",
+          "items": {
+            "type": "object",
+            "required": [
+              "tag",
+              "session"
+            ],
+            "properties": {
+              "tag": {
+                "type": "string"
+              },
+              "session": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     }

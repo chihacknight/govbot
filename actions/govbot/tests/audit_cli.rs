@@ -73,6 +73,8 @@ fn audit_lists_cited_sponsorships_and_votes_and_says_what_is_missing() {
     assert_eq!(croke["votes"][0]["vote"], "yes");
     assert_eq!(croke["votes"][0]["label"], "Voted yes");
     assert_eq!(croke["votes"][0]["match"]["as_written"], "Croke");
+    assert_eq!(croke["votes"][0]["match"]["confidence"], "high", "one Croke seated in the House");
+    assert_eq!(croke["votes"][0]["match"]["method"], "unique_surname_in_chamber");
     assert!(croke["votes"][0]["citation"]["path"].as_str().unwrap().contains("HB1"));
     assert_eq!(croke["missed"]["roll_calls"], 1);
     assert_eq!(croke["by_tag"]["housing"]["sponsored"], 1);

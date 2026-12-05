@@ -8,7 +8,7 @@
 
 use super::names::{Confidence, NameIndex, NameMatch};
 use super::ocd::Jurisdiction;
-use super::scan::{self, BillRecord, ControlFlow, Citation, VoteEventRecord};
+use super::scan::{self, Citation, VoteEventRecord};
 use super::{defined_topics, normalize_chamber, vote_scope, TagScores};
 use crate::reps::{self, Location, Politician};
 use crate::roster;
@@ -137,9 +137,18 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
 
     // Other spellings from the roster help a name find its rows.
     let mut aliases: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // Seated state members sharing a surname within a chamber: a bare surname in a floor vote
+    // is only a safe read of one person when the count is 1.
+    let mut families: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut family_of: BTreeMap<String, String> = BTreeMap::new();
     for code in [req.state.as_str(), "us"] {
         if let Ok(r) = roster::load_roster(&req.data_dir, code) {
             for p in r.people {
+                if code != "us" {
+                    let fam = p.family.to_lowercase();
+                    *families.entry((p.chamber.clone(), fam.clone())).or_default() += 1;
+                    family_of.insert(p.ocd_person.clone(), fam);
+                }
                 aliases.insert(p.ocd_person, p.other_names);
             }
         }
@@ -148,6 +157,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
     let mut kept: Vec<KeptBill> = Vec::new();
     let mut indexes: BTreeMap<String, NameIndex> = BTreeMap::new();
     let mut sessions_seen: Vec<String> = Vec::new();
+    let mut unscored: Vec<Value> = Vec::new();
     let (mut scanned, mut tagged_n, mut scored_n, mut scored_scope) = (0usize, 0usize, 0usize, 0usize);
     let need_federal = reps.politicians.iter().any(|p| p.office.starts_with("us_"));
     let mut jurisdictions = vec![Jurisdiction::new(&req.state)];
@@ -157,83 +167,99 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
     for jurisdiction in &jurisdictions {
         let sessions = scan::sessions(&repos_dir, jurisdiction);
         if sessions.is_empty() {
-            notes.push(format!("No {} bills are downloaded, so nothing from there is counted.", jurisdiction.locale.to_uppercase()));
+            notes.push(format!("No {} bills are downloaded yet, so nothing from there is counted.", place(jurisdiction)));
             continue;
         }
         let mut index = NameIndex::new();
         let state_people = if jurisdiction.is_federal() { None } else { roster::load_roster(&req.data_dir, &req.state).ok() };
         for session in &sessions {
-            // The seated members' full names, per chamber, are what lets a floor vote that
-            // prints only `Croke` be read as Margaret Croke: linked only while exactly one
-            // member of that chamber has the surname (see NameIndex::surname_links).
+            // The seated members' names (and the spellings records use for them), per chamber,
+            // are what lets a floor vote that prints only `Croke` be read as Margaret Croke:
+            // linked only while exactly one member of that chamber has the surname.
             for p in state_people.iter().flat_map(|r| r.people.iter()) {
                 if let Some(scope) = vote_scope(jurisdiction, &p.chamber, session) {
                     index.insert_in_scope(&p.name, &scope);
+                    for other in &p.other_names {
+                        index.insert_in_scope(other, &scope);
+                    }
                 }
             }
-            sessions_seen.push(format!("{}/{}", jurisdiction.locale, session));
             let mut scores: Vec<(String, TagScores)> = Vec::new();
             for t in &tags {
                 match TagScores::load_topic(&req.tags_dir, jurisdiction, session, t)? {
                     Some(s) => scores.push((t.clone(), s)),
-                    None => notes.push(format!("\"{t}\" has not been scored for {}/{session} (run `govbot tag`), so nothing there is counted for it.", jurisdiction.locale)),
+                    None => {
+                        unscored.push(json!({"tag": t, "session": format!("{}/{}", jurisdiction.locale, session)}));
+                        notes.push(format!("\"{t}\" has not been scored for {} {session} yet, so nothing there is counted for it.", place(jurisdiction)));
+                    }
                 }
             }
-            let has_scores = !scores.is_empty();
-            scan::for_each_bill(&repos_dir, jurisdiction, Some(session), |bill: BillRecord| {
-                scanned += 1;
-                if has_scores {
-                    scored_scope += 1;
+            if scores.is_empty() {
+                continue;
+            }
+            sessions_seen.push(format!("{}/{}", jurisdiction.locale, session));
+            // Only bills a tag file names can matter, so only those are opened.
+            let mut ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+            let mut scored_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+            for (_, s) in &scores {
+                ids.extend(s.by_bill.keys().cloned());
+                scored_ids.extend(s.by_bill.keys().cloned());
+                if let Some(set) = &s.scored {
+                    scored_ids.extend(set.iter().cloned());
                 }
-                for s in bill.sponsorships() {
-                    if s.is_person() {
-                        index.insert(&s.name);
+            }
+            scanned += std::fs::read_dir(
+                scan::jurisdiction_root(&repos_dir, jurisdiction).map(|r| r.join(session).join("bills")).unwrap_or_default(),
+            )
+            .map(|d| d.count())
+            .unwrap_or(0);
+            scored_scope += scored_ids.len();
+            scored_n += scored_ids.len();
+            for id in ids {
+                let folder: String = id.chars().filter(|c| !c.is_whitespace()).collect();
+                for bill in scan::find_bill_folder(&repos_dir, jurisdiction, Some(session), &folder) {
+                    let mut mine: Vec<(String, f64)> = Vec::new();
+                    for (t, s) in &scores {
+                        if s.applies_to(&bill) == Some(true) {
+                            let score = s.score_for(&bill).and_then(|v| v.get("final_score")).and_then(Value::as_f64).unwrap_or(0.0);
+                            mine.push((t.clone(), score));
+                        }
                     }
-                }
-                for (id, s) in bill.sponsorships_by_id() {
-                    index.insert_identifier(&id, &s.name);
-                }
-                let mut mine: Vec<(String, f64)> = Vec::new();
-                let mut any_scored = false;
-                for (t, s) in &scores {
-                    if s.was_scored(&bill) == Some(true) || s.score_for(&bill).is_some() {
-                        any_scored = true;
+                    if mine.is_empty() {
+                        continue;
                     }
-                    if s.applies_to(&bill) == Some(true) {
-                        let score = s.score_for(&bill).and_then(|v| v.get("final_score")).and_then(Value::as_f64).unwrap_or(0.0);
-                        mine.push((t.clone(), score));
+                    for sp in bill.sponsorships() {
+                        if sp.is_person() {
+                            index.insert(&sp.name);
+                        }
                     }
-                }
-                if any_scored {
-                    scored_n += 1;
-                }
-                let events = scan::vote_events(&bill, &repos_dir);
-                for e in &events {
-                    let scope = vote_scope(jurisdiction, &e.chamber, session);
-                    for v in &e.votes {
-                        index.insert_vote(&v.voter_name, scope.as_deref(), &v.note);
+                    for (bid, sp) in bill.sponsorships_by_id() {
+                        index.insert_identifier(&bid, &sp.name);
                     }
+                    let events = scan::vote_events(&bill, &repos_dir);
+                    for e in &events {
+                        let scope = vote_scope(jurisdiction, &e.chamber, session);
+                        for v in &e.votes {
+                            index.insert_vote(&v.voter_name, scope.as_deref(), &v.note);
+                        }
+                    }
+                    tagged_n += 1;
+                    kept.push(KeptBill {
+                        jurisdiction: jurisdiction.locale.clone(),
+                        session: session.clone(),
+                        identifier: bill.identifier.clone(),
+                        title: bill.title().to_string(),
+                        tags: mine,
+                        latest: bill.latest_action().map(|(d, a)| (d, clean_action(&a))),
+                        introduced: earliest(&bill.metadata),
+                        signed: signed(&bill.metadata).map(|(d, a)| (d, clean_action(&a))),
+                        sponsorships: bill.sponsorships(),
+                        by_id: bill.sponsorships_by_id(),
+                        events: events.into_iter().map(|e| { let sc = vote_scope(jurisdiction, &e.chamber, session); (e, sc) }).collect(),
+                        citation: bill.citation.clone(),
+                    });
                 }
-                if mine.is_empty() {
-                    return Ok(ControlFlow::Continue);
-                }
-                tagged_n += 1;
-                kept.push(KeptBill {
-                    jurisdiction: jurisdiction.locale.clone(),
-                    session: session.clone(),
-                    identifier: bill.identifier.clone(),
-                    title: bill.title().to_string(),
-                    tags: mine,
-                    latest: bill.latest_action(),
-                    introduced: earliest(&bill.metadata),
-                    signed: signed(&bill.metadata),
-                    sponsorships: bill.sponsorships(),
-                    by_id: bill.sponsorships_by_id(),
-                    events: events.into_iter().map(|e| { let s = vote_scope(jurisdiction, &e.chamber, session); (e, s) }).collect(),
-                    citation: bill.citation.clone(),
-                });
-                Ok(ControlFlow::Continue)
-            })?;
+            }
         }
         indexes.insert(jurisdiction.locale.clone(), index);
     }
@@ -297,7 +323,17 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                         continue;
                     }
                     let Some(row) = e.votes.iter().find(|row| r.confidence_for_row(row, scope.as_deref()).is_some_and(|c| c > Confidence::None)) else { continue };
-                    let c = r.confidence_for_row(row, scope.as_deref()).unwrap_or(Confidence::Medium);
+                    let mut c = r.confidence_for_row(row, scope.as_deref()).unwrap_or(Confidence::Medium);
+                    let mut method = method_name(&r.for_spelling(&row.voter_name));
+                    // A bare surname is a high-confidence read when the roster shows exactly one
+                    // member of this chamber with it and they were seated by the vote date.
+                    if method == "surname_only_spelling" && !pol.office.starts_with("us_") {
+                        let unique = family_of.get(&pol.id).is_some_and(|f| families.get(&(pol.chamber.clone(), f.clone())) == Some(&1));
+                        if unique && !pol.start.is_empty() && pol.start.as_str() <= e.start_date.as_str() {
+                            c = Confidence::High;
+                            method = "unique_surname_in_chamber".to_string();
+                        }
+                    }
                     let kind = vote_kind(&row.option);
                     rolls += 1;
                     if kind == "not_voting" {
@@ -310,7 +346,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                     let outcome = match e.result.as_str() { "pass" => "pass", "fail" => "fail", _ => "unknown" };
                     let who = format!("{} ({})", pol.name, pol.office_label);
                     let text = format!("{who} {} on {} ({}), {}", label(kind, &row.option).to_lowercase(), b.identifier, b.title, e.motion_text.to_lowercase());
-                    let item_match = json!({"confidence": conf_name(c), "method": method_name(&r.for_spelling(&row.voter_name)), "as_written": row.voter_name});
+                    let item_match = json!({"confidence": conf_name(c), "method": method, "as_written": row.voter_name});
                     feed.push((e.start_date.clone(), json!({"date": &e.start_date, "kind": "voted", "politician_id": pol.id, "text": text,
                         "bill": bill_ref(b), "vote": kind, "citation": cit(&e.citation)})));
                     votes.push(json!({"bill": bill_ref(b), "vote": kind, "label": label(kind, &row.option), "date": e.start_date, "motion": e.motion_text,
@@ -346,7 +382,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
     Ok(json!({
         "schema": 1, "generated_at": chrono::Utc::now().to_rfc3339(), "state": req.state, "tags": tags, "since": since,
         "politicians": audited, "feed": feed.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
-        "coverage": {"sessions": sessions_seen, "bills_scanned": scanned, "bills_tagged": tagged_n,
+        "coverage": {"sessions": sessions_seen, "unscored": unscored, "bills_scanned": scanned, "bills_tagged": tagged_n,
             "tagged_fraction": if tags.is_empty() || scored_scope == 0 { Value::Null } else { json!(scored_n as f64 / scored_scope.max(1) as f64) },
             "notes": notes},
     }))
@@ -393,4 +429,13 @@ mod tests {
         assert_eq!(vote_kind("present"), "other");
         assert_eq!(label("not_voting", "not voting"), "Didn't vote");
     }
+}
+
+fn place(j: &Jurisdiction) -> String {
+    if j.is_federal() { "Congress".to_string() } else { j.locale.to_uppercase() }
+}
+
+/// Illinois pads some actions with dot leaders ("Public Act . . . . 104-0459").
+fn clean_action(text: &str) -> String {
+    text.split_whitespace().filter(|w| !w.chars().all(|c| c == '.')).collect::<Vec<_>>().join(" ")
 }
