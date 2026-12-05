@@ -2628,7 +2628,14 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
     };
     for (tags_dir, bill_ids) in &scored_this_run {
         for tag_def in &evaluated_topics {
-            record_scored_bills(tags_dir, tag_def, bill_ids, &model_name)?;
+            // A bill scored again that no longer matches this topic must lose its old match
+            // (an older run's keywords may have matched it): the file reflects this run's definition.
+            let stale: std::collections::BTreeSet<String> = bill_ids
+                .iter()
+                .filter(|b| !seen_bills.get(&(tags_dir.clone(), (*b).clone())).is_some_and(|m| m.contains(&tag_def.name)))
+                .cloned()
+                .collect();
+            record_scored_bills(tags_dir, tag_def, bill_ids, &stale, &model_name)?;
         }
     }
 
@@ -2652,6 +2659,7 @@ fn record_scored_bills(
     tags_dir: &std::path::Path,
     tag_def: &govbot::TagDefinition,
     bill_ids: &std::collections::BTreeSet<String>,
+    no_longer_matching: &std::collections::BTreeSet<String>,
     model_name: &str,
 ) -> anyhow::Result<()> {
     let tag_path = tags_dir.join(format!("{}.tag.json", tag_def.name));
@@ -2680,6 +2688,15 @@ fn record_scored_bills(
         }
     };
 
+    for b in no_longer_matching {
+        tag_file.bills.remove(b);
+    }
+    // Every bill in `bills` was scored with the definition now in the file.
+    let hash = hash_text(&serde_json::to_string(tag_def)?);
+    if hash != tag_file.metadata.tag_config_hash {
+        tag_file.tag_config = tag_def.clone();
+        tag_file.metadata.tag_config_hash = hash;
+    }
     let mut scored = tag_file.scored_bills.take().unwrap_or_default();
     scored.extend(tag_file.bills.keys().cloned());
     scored.extend(bill_ids.iter().cloned());

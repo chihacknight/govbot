@@ -5,13 +5,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-try:
-    import jsonschema
-except ImportError:  # CI images without it skip rather than fail
-    jsonschema = None
+import jsonschema  # in scripts/requirements.txt: a missing package fails, it does not skip
 
 
-@unittest.skipIf(jsonschema is None, "jsonschema not installed")
 class AuditFixtures(unittest.TestCase):
     def check(self, name):
         schema = json.loads((ROOT / "schemas" / f"govbot.{name}.schema.json").read_text())

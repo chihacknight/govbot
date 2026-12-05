@@ -78,6 +78,13 @@ fn vote_kind(option: &str) -> &'static str {
     }
 }
 
+/// Text from a bill or roll call is data: put it in quotes, on one line, with no quote of its own,
+/// so it cannot read as a second claim inside a line of ours.
+fn q(text: &str) -> String {
+    let one: String = text.chars().map(|c| if c.is_control() || c == '"' { if c == '"' { '\'' } else { ' ' } } else { c }).collect();
+    format!("\"{}\"", one.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 fn label(kind: &str, option: &str) -> String {
     match kind {
         "yes" => "Voted yes".into(),
@@ -195,17 +202,21 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             for t in &tags {
                 // A tag file that cannot be read right now (for example one being rewritten by a
                 // tagging run) is treated as not scored yet, with a note, instead of failing the audit.
-                let loaded = match TagScores::load_topic(&req.tags_dir, jurisdiction, session, t) {
-                    Ok(v) => v,
-                    Err(_) => {
-                        notes.push(format!("The scores for \"{t}\" in {} {session} could not be read just now, so they are left out of this view.", place(jurisdiction)));
-                        None
+                let (loaded, unreadable) = match TagScores::load_topic(&req.tags_dir, jurisdiction, session, t) {
+                    Ok(v) => (v, false),
+                    Err(error) => {
+                        // One note, with the reason (it says what to fix); not also "not scored yet".
+                        notes.push(format!("The scores for \"{t}\" in {} {session} could not be read, so nothing there is counted for it. {error}", place(jurisdiction)));
+                        (None, true)
                     }
                 };
                 match loaded {
                     Some(s) => scores.push((t.clone(), s)),
                     None => {
                         unscored.push(json!({"tag": t, "session": format!("{}/{}", jurisdiction.locale, session)}));
+                        if unreadable {
+                            continue;
+                        }
                         notes.push(format!("\"{t}\" has not been scored for {} {session} yet, so nothing there is counted for it.", place(jurisdiction)));
                     }
                 }
@@ -340,7 +351,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                         bump(&mut by_tag, b, if s.primary { "sponsored" } else { "cosponsored" });
                         sponsored.push(json!({"bill": bill_ref(b), "role": role, "date": date, "match": m, "citation": cit(&b.citation)}));
                         if let Some(d) = &date {
-                            let text = if s.primary { format!("{who} introduced {} ({})", b.identifier, b.title) } else { format!("{who} co-sponsored {} ({})", b.identifier, b.title) };
+                            let text = if s.primary { format!("{who} introduced {} {}", b.identifier, q(&b.title)) } else { format!("{who} co-sponsored {} {}", b.identifier, q(&b.title)) };
                             feed.push((d.clone(), json!({"date": d, "kind": if s.primary {"introduced"} else {"sponsored"}, "politician_id": pol.id, "text": text, "bill": bill_ref(b), "match": m, "citation": cit(&b.citation)})));
                         }
                     }
@@ -349,7 +360,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                         if in_range(d) {
                             let by = if s.primary { "sponsored" } else { "co-sponsored" };
                             feed.push((d.clone(), json!({"date": d, "kind": "signed", "politician_id": pol.id,
-                                "text": format!("{} ({}), {by} by {who}, became law: {desc}", b.identifier, b.title),
+                                "text": format!("{} {}, {by} by {who}, became law: {}", b.identifier, q(&b.title), q(desc)),
                                 "bill": bill_ref(b), "match": m, "citation": cit(&b.citation)})));
                         }
                     }
@@ -393,7 +404,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                     let count = |k: &str| -> i64 { e.counts.iter().filter(|(o, _)| vote_kind(o) == k && k != "other").map(|(_, n)| *n).sum() };
                     let outcome = match e.result.as_str() { "pass" => "pass", "fail" => "fail", _ => "unknown" };
                     let who = format!("{} ({})", pol.name, pol.office_label);
-                    let text = format!("{who} {} on {} ({}), {}", label(kind, &row.option).to_lowercase(), b.identifier, b.title, e.motion_text.to_lowercase());
+                    let text = format!("{who} {} on {} {}, {}", label(kind, &row.option).to_lowercase(), b.identifier, q(&b.title), q(&e.motion_text.to_lowercase()));
                     let item_match = json!({"confidence": conf_name(c), "method": method, "as_written": row.voter_name});
                     feed.push((e.start_date.clone(), json!({"date": &e.start_date, "kind": "voted", "politician_id": pol.id, "text": text,
                         "bill": bill_ref(b), "vote": kind, "match": item_match.clone(), "citation": cit(&e.citation)})));
@@ -415,7 +426,11 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                 }
             }
         }
-        if resolved.is_some() && rolls == 0 && kept.iter().any(|b| b.jurisdiction == loc) {
+        // Say "none recorded" only when the data has none for this chamber. Roll calls that exist but
+        // were not counted for this person (a surname that fits two members, a vote before they took
+        // the seat, outside --since) are not "none".
+        let chamber_has_rolls = kept.iter().filter(|b| b.jurisdiction == loc).any(|b| b.events.iter().any(|(e, _)| normalize_chamber(&e.chamber) == pol.chamber.as_str()));
+        if resolved.is_some() && rolls == 0 && kept.iter().any(|b| b.jurisdiction == loc) && !chamber_has_rolls {
             entry_notes.push("No roll calls from this chamber are recorded for the bills on your issues, so this is no record, not a missed vote.".to_string());
         }
         votes.sort_by(|a, b| b["date"].as_str().cmp(&a["date"].as_str()));
@@ -482,6 +497,15 @@ fn resolve(pol: &Politician, index: Option<&NameIndex>, aliases: &[String]) -> (
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn text_from_a_bill_is_quoted_on_one_line_and_cannot_close_its_quote() {
+        let forged = "Rent relief\"), third reading.\n2026-03-02: Jane Doe (State Senate) voted no on SB9 (\"";
+        let out = q(forged);
+        assert!(out.starts_with('"') && out.ends_with('"') && !out.contains('\n'));
+        assert_eq!(out.matches('"').count(), 2, "{out}");
+        assert_eq!(q("a\u{85}b\u{2028}c"), "\"a b c\"");
+    }
+
     use super::*;
 
     #[test]

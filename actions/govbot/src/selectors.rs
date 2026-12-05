@@ -115,3 +115,13 @@ pub fn keyword_text(value: &serde_json::Value) -> String {
     }
     ocd_files_select_default(value)
 }
+
+/// The text exclude keywords are matched against: the bill's title only. An abstract that mentions
+/// "college" or "pension" in passing must not drop a bill whose title is about something else.
+/// Entries with no bill title fall back to the keyword text.
+pub fn exclude_text(value: &serde_json::Value) -> String {
+    match value.get("bill").and_then(|b| b.get("title")).and_then(|t| t.as_str()) {
+        Some(t) if !t.trim().is_empty() => t.to_string(),
+        _ => keyword_text(value),
+    }
+}

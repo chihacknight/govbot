@@ -10,7 +10,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::selectors::{keyword_text, ocd_files_select_default};
+use crate::selectors::{exclude_text, keyword_text, ocd_files_select_default};
 
 /// Breakdown of scoring components for a tag match
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -361,6 +361,7 @@ impl TagMatcher {
         &self,
         log_embedding: &Array1<f32>,
         log_text: &str,
+        exclude_text: &str,
         tag_name: &str,
         tag_def: &TagDefinition,
         embeddings: &mut EmbeddingService,
@@ -368,7 +369,7 @@ impl TagMatcher {
         // 4. Exclude keywords: zero out if exclude keywords match (check first).
         // We don't currently expose which exclude keyword matched; we just block the tag.
         if !tag_def.exclude_keywords.is_empty() {
-            let exclude_matches = find_matching_keywords(log_text, &tag_def.exclude_keywords);
+            let exclude_matches = find_matching_keywords(exclude_text, &tag_def.exclude_keywords);
             if !exclude_matches.is_empty() {
                 return ScoreBreakdown {
                     final_score: 0.0,
@@ -474,6 +475,7 @@ impl TagMatcher {
     ) -> anyhow::Result<Vec<(String, ScoreBreakdown)>> {
         let text = ocd_files_select_default(value);
         let kw_text = keyword_text(value);
+        let ex_text = exclude_text(value);
         let mut embeddings = self.embeddings.lock().unwrap();
         let log_embedding = embeddings.embed(&text)?;
 
@@ -482,6 +484,7 @@ impl TagMatcher {
             let score_breakdown = self.calculate_composite_score(
                 &log_embedding,
                 &kw_text,
+                &ex_text,
                 name,
                 tag_def,
                 &mut *embeddings,
@@ -514,13 +517,14 @@ pub fn match_tags_keywords(
 ) -> Vec<(String, ScoreBreakdown)> {
     let text = keyword_text(json_entry);
     let text_lower = text.to_lowercase();
+    let exclude_lower = exclude_text(json_entry).to_lowercase();
 
     let mut results = Vec::new();
 
     for tag_def in tag_defs {
         // Check exclude_keywords first - if any match, skip this tag
         if !tag_def.exclude_keywords.is_empty() {
-            let exclude_matches = find_matching_keywords(&text_lower, &tag_def.exclude_keywords);
+            let exclude_matches = find_matching_keywords(&exclude_lower, &tag_def.exclude_keywords);
             if !exclude_matches.is_empty() {
                 continue;
             }

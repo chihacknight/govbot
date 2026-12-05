@@ -87,7 +87,7 @@ interface Audit {
 
 /** Text from bills and rolls is data: one line, no control characters, so it cannot pose as a line of ours. */
 export function oneLine(text: unknown, max = 200): string {
-  const s = String(text ?? "").replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+  const s = String(text ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
@@ -96,7 +96,7 @@ function quoted(text: unknown): string {
 }
 
 function who(p: Politician): string {
-  const seat = p.district ? `${p.office_label} district ${p.district}` : p.office_label;
+  const seat = p.district ? `${oneLine(p.office_label, 80)} district ${oneLine(p.district, 40)}` : oneLine(p.office_label, 80);
   return `${oneLine(p.name, 80)} (${oneLine(p.party, 40)}, ${seat})`;
 }
 
@@ -209,6 +209,7 @@ export function summarizeAudit(audit: Audit): string {
     `Sessions read: ${oneLine(c.sessions.join(", ") || "none", 200)}. ${c.bills_tagged} of ${c.bills_scanned} bills match these issues` +
       (c.tagged_fraction === null ? "." : `; ${Math.round(c.tagged_fraction * 100)}% of bills have been scored at all, so the rest are unknown, not "no".`),
     ...c.notes.map((n) => `- ${oneLine(n, 300)}`),
+    "Issue labels come from keyword matches on bill titles and summaries, so a bill can be filed under an issue it is only near: read the title before saying what a bill does.",
     "Every claim above has a source: give the person the link, and never state a vote that has no line here.",
   );
   return out.join("\n");
