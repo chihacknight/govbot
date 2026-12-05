@@ -1,0 +1,13 @@
+name = "govbot-p2p-intake"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "govbot-p2p-intake"
+
+[vars]
+# JSON array of the publisher's work-role public keys ("ed25519:<base64>", from `govbot sign keygen`).
+PUBLISHER_KEYS = "[]"
+MAX_BLOB_BYTES = "100000000"
+# Secret (not here): LAND_TOKEN, set with `wrangler secret put LAND_TOKEN`.

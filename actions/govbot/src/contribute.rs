@@ -336,6 +336,49 @@ pub fn submit_local(intake: &Path, job_id: &str, tarball: &Path, sha: &str, env:
     Ok(p)
 }
 
+fn is_url(s: &str) -> bool {
+    s.starts_with("https://") || s.starts_with("http://")
+}
+
+/// Submit to the intake service (actions/p2p-intake): POST the signed result, then PUT the
+/// tarball where it says. The service stores a blob only for a result a delegated key signed.
+pub fn submit_http(base: &str, tarball: &Path, env: &Envelope) -> Result<String> {
+    let base = base.trim_end_matches('/');
+    let c = reqwest::blocking::Client::builder().timeout(Duration::from_secs(600)).build()?;
+    let r = c
+        .post(format!("{base}/v1/results"))
+        .header("content-type", "application/json")
+        .body(serde_json::to_vec(env)?)
+        .send()?;
+    let status = r.status();
+    let body: serde_json::Value = serde_json::from_slice(&r.bytes().unwrap_or_default()).unwrap_or_default();
+    if !status.is_success() {
+        bail!("intake refused the result ({status}): {}", body["error"]);
+    }
+    let upload = body["upload"].as_str().ok_or_else(|| anyhow!("intake gave no upload path"))?;
+    let bytes = fs::read(tarball)?;
+    let r = c.put(format!("{base}{upload}")).body(bytes).send()?;
+    if !r.status().is_success() {
+        bail!("intake refused the tarball ({}): {}", r.status(), r.text().unwrap_or_default());
+    }
+    Ok(body["stored"].as_str().unwrap_or_default().to_string())
+}
+
+/// The work list from a file, or from the intake's `GET /v1/work` (saved into `home`).
+fn fetch_work(work: &str, home: &Path) -> Result<PathBuf> {
+    if !is_url(work) {
+        return Ok(PathBuf::from(work));
+    }
+    let url = if work.ends_with("/v1/work") { work.to_string() } else { format!("{}/v1/work", work.trim_end_matches('/')) };
+    let r = reqwest::blocking::Client::builder().timeout(Duration::from_secs(60)).build()?.get(&url).send()?;
+    if !r.status().is_success() {
+        bail!("fetching the work list from {url}: {}", r.status());
+    }
+    let p = home.join("work.signed.json");
+    fs::write(&p, r.bytes()?)?;
+    Ok(p)
+}
+
 // ---------- land: the publisher's checks ----------
 
 #[derive(Debug, Default, Serialize)]
@@ -690,15 +733,15 @@ pub enum ContributeCommand {
         once: bool,
         #[arg(long, default_value = "govbot_data/contribute")]
         home: PathBuf,
-        /// The signed work list
+        /// The signed work list: a file, or the intake service's URL (GET /v1/work)
         #[arg(long)]
-        work: PathBuf,
+        work: String,
         /// Keyring with the publisher's key (role work)
         #[arg(long)]
         keyring: PathBuf,
-        /// Where results go: a local folder standing in for the intake service
+        /// Where results go: the intake service's https:// URL, or a local folder (same layout)
         #[arg(long)]
-        intake: PathBuf,
+        intake: String,
         /// Run this job instead of the one picked for this worker today
         #[arg(long)]
         job: Option<String>,
@@ -745,6 +788,7 @@ pub fn run_cli(cmd: ContributeCommand) -> Result<i32> {
             let key = worker_key(&home)?;
             let public = signing::public_key_string(&key.verifying_key());
             let keyid = signing::key_id(&key.verifying_key());
+            let work = fetch_work(&work, &home)?;
             let w = load_work(&work, &Keyring::load(&keyring)?, &home.join("seen.json"))?;
             let today = Utc::now().format("%Y-%m-%d").to_string();
             let job = match job {
@@ -784,7 +828,11 @@ pub fn run_cli(cmd: ContributeCommand) -> Result<i32> {
             };
             let payload = serde_json::to_vec_pretty(&m)?;
             let env = signing::sign(TYPE_RESULT, &payload, &key);
-            let submitted = submit_local(&intake, &job.id, &tgz, &sha, &env)?;
+            let submitted = if is_url(&intake) {
+                format!("{intake} {}", submit_http(&intake, &tgz, &env)?)
+            } else {
+                submit_local(Path::new(&intake), &job.id, &tgz, &sha, &env)?.display().to_string()
+            };
             // The volunteer keeps the log and the result; the scrape's work dir and cache go.
             fs::remove_dir_all(dir.join("work"))?;
             println!("{}", serde_json::json!({
