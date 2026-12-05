@@ -105,6 +105,10 @@ Volunteers run OpenStates scrapes on their own machine instead of GitHub Actions
 govbot contribute init                     # makes the worker key; send us the public key it prints
 govbot contribute run --once --keyring keyring.json --work https://intake.example --intake https://intake.example
 govbot contribute submit <run dir> --intake <dir or url>   # resend a run that failed to send
+govbot contribute run --daemon --keyring keyring.json --work <url> --intake <url>  # keep going: each job once a day
+govbot contribute status                   # running or not, last runs, bytes used, results waiting to send
+govbot contribute service install --keyring keyring.json --work <url> --intake <url>  # systemd (Linux) or launchd (macOS)
+govbot contribute service uninstall
 govbot contribute land <result.json> --intake <dir> --work work.signed.json --keyring keyring.json \
   --existing <scraper repo>/_data/ar --out land        # publisher side; or --first-scrape
 ```
@@ -115,6 +119,14 @@ time limits, a polite request rate), signs the result and sends it. The containe
 your local network until there is an egress policy. `land` checks the signature,
 the tarball, the file shapes, the change against our data and a spot check of bill pages on the
 state's own hosts. Exit 0 land, 2 hold, 1 reject, 3 could not check. Docker is required.
+
+The daemon checks the work list every `--poll-minutes` (15), runs each job delegated to it at most
+once every `--every-hours` (24), waits an hour after a failed run, resends finished results that
+did not reach the intake (up to 72 hours old), keeps the last 5 run folders per job (never one still
+waiting to be sent) and writes every step to `<home>/events.jsonl`. One daemon or `run --once` at a
+time per `--home`. `service install` runs this govbot binary (or `--exe`), and refuses one in a temp
+folder, a Homebrew Cellar path or a folder other users can write. A service on Linux stops at logout unless
+lingering is on (`sudo loginctl enable-linger $USER`, for servers). Windows: a scheduled task, later.
 
 ### The legislator roster
 
