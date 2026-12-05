@@ -947,7 +947,7 @@ fetches don't lose the place) scrolls to and briefly flashes (`.race-flash`) tha
 **Every page now wears the same shell as the Homepage** — the old
 per-page tab bar + brandbar (logo + 3-button light/auto/dark theme pill) have been **retired**.
 All six pages (the five flagships plus the utility `search.html`) share, byte-for-byte, the global-nav header (`.gb-header`: the `assets/govbot/govbot-body.webp`
-mascot logo (the full-body Chicago-star cap robot from Erin Grumieaux's hand-drawing, one transparent drawing for both themes, 54x64 in the 80px header; the square head crop `govbot-head-*` is only for the favicon and touch icon, since a full body is illegible at 32px; the
+mascot logo (the full-body Chicago-star cap robot from Erin Grumieaux's hand-drawing, one transparent drawing for both themes, 54x64 in the 80px header; the square head crop `govbot-head-32.png` is only the favicon, since a full body is illegible at 32px; the touch icon `govbot-touch-180.png` is the full body on white (iOS paints transparency black); the
 old AI-drawn Capitol robot `govbot-mark.*` is gone everywhere) linking to the Homepage — enlarged to 64px tall with a 28px "Govbot" wordmark that is **Chicago sky blue
 (`--gb-primary-hi`, via `--gb-brand-word`) in dark mode** and the normal text colour in light mode, the Projects / Data mega-menus + How Govbot Works /
 **GitHub Repo** plain links (the "GitHub Repo ↗" link → the repo, in a new tab; formerly labelled
