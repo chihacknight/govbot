@@ -1,622 +1,1968 @@
 {
-  "schema": 1,
+  "coverage": {
+    "bills_scanned": 33106,
+    "bills_tagged": 1509,
+    "notes": [
+      "Fixture: a trimmed copy of real `govbot audit` output on Illinois 104th and Congress 119."
+    ],
+    "sessions": [
+      "il/104th",
+      "usa/119"
+    ],
+    "tagged_fraction": 1.0,
+    "unscored": []
+  },
+  "feed": [
+    {
+      "bill": {
+        "deep_link": "govbot://bill/usa/119/SJRES213",
+        "identifier": "SJRES 213",
+        "jurisdiction": "usa",
+        "latest_action": "Motion to proceed to consideration of measure rejected in Senate by Yea-Nay Vote. 46 - 52. Record Vote Number: 285.",
+        "latest_action_date": "2026-12-02T05:00:00+00:00",
+        "session": "119",
+        "tags": [
+          {
+            "score": 0.7200000286102295,
+            "tag": "schools"
+          }
+        ],
+        "title": "A joint resolution providing for congressional disapproval under chapter 8 of title 5, United States Code, of the rule submitted by U.S. Immigration and Customs Enforcement of the Department of Homeland Security relating to \"Establishing a Fixed Time Period of Admission and an Extension of Stay Procedure for Nonimmigrant Academic Students, Exchange Visitors, and Representatives of Foreign Information Media\"."
+      },
+      "citation": {
+        "commit": "6416d66",
+        "path": "country:us/state:usa/sessions/119/bills/SJRES213/vote_event_logs.jsonl#L1",
+        "repo": "usa-legislation",
+        "source_url": "https://www.senate.gov/legislative/LIS/roll_call_votes/vote1192/vote_119_2_00285.htm"
+      },
+      "date": "2026-12-02T19:00:00+00:00",
+      "kind": "voted",
+      "match": {
+        "as_written": "Duckworth (D-IL)",
+        "confidence": "high",
+        "method": "exact_name"
+      },
+      "politician_id": "ocd-person/c02182c1-3275-5f3e-9c66-2f0873cc72c7",
+      "text": "Tammy Duckworth (U.S. Senate) voted yes on SJRES 213 (A joint resolution providing for congressional disapproval under chapter 8 of title 5, United States Code, of the rule submitted by U.S. Immigration and Customs Enforcement of the Department of Homeland Security relating to \"Establishing a Fixed Time Period of Admission and an Extension of Stay Procedure for Nonimmigrant Academic Students, Exchange Visitors, and Representatives of Foreign Information Media\".), on the motion to proceed s.j.res. 213",
+      "vote": "yes"
+    },
+    {
+      "bill": {
+        "deep_link": "govbot://bill/usa/119/SJRES213",
+        "identifier": "SJRES 213",
+        "jurisdiction": "usa",
+        "latest_action": "Motion to proceed to consideration of measure rejected in Senate by Yea-Nay Vote. 46 - 52. Record Vote Number: 285.",
+        "latest_action_date": "2026-12-02T05:00:00+00:00",
+        "session": "119",
+        "tags": [
+          {
+            "score": 0.7200000286102295,
+            "tag": "schools"
+          }
+        ],
+        "title": "A joint resolution providing for congressional disapproval under chapter 8 of title 5, United States Code, of the rule submitted by U.S. Immigration and Customs Enforcement of the Department of Homeland Security relating to \"Establishing a Fixed Time Period of Admission and an Extension of Stay Procedure for Nonimmigrant Academic Students, Exchange Visitors, and Representatives of Foreign Information Media\"."
+      },
+      "citation": {
+        "commit": "6416d66",
+        "path": "country:us/state:usa/sessions/119/bills/SJRES213/vote_event_logs.jsonl#L1",
+        "repo": "usa-legislation",
+        "source_url": "https://www.senate.gov/legislative/LIS/roll_call_votes/vote1192/vote_119_2_00285.htm"
+      },
+      "date": "2026-12-02T19:00:00+00:00",
+      "kind": "voted",
+      "match": {
+        "as_written": "Durbin (D-IL)",
+        "confidence": "high",
+        "method": "exact_name"
+      },
+      "politician_id": "ocd-person/7d0c4665-2bcf-5e53-b450-25461cd13d85",
+      "text": "Dick Durbin (U.S. Senate) voted yes on SJRES 213 (A joint resolution providing for congressional disapproval under chapter 8 of title 5, United States Code, of the rule submitted by U.S. Immigration and Customs Enforcement of the Department of Homeland Security relating to \"Establishing a Fixed Time Period of Admission and an Extension of Stay Procedure for Nonimmigrant Academic Students, Exchange Visitors, and Representatives of Foreign Information Media\".), on the motion to proceed s.j.res. 213",
+      "vote": "yes"
+    },
+    {
+      "bill": {
+        "deep_link": "govbot://bill/usa/119/S5767",
+        "identifier": "S 5767",
+        "jurisdiction": "usa",
+        "latest_action": "Read twice and referred to the Committee on Health, Education, Labor, and Pensions. (text: CR S5761-5771)",
+        "latest_action_date": "2026-11-18T05:00:00+00:00",
+        "session": "119",
+        "tags": [
+          {
+            "score": 0.7200000286102295,
+            "tag": "schools"
+          }
+        ],
+        "title": "Student Loan Borrower Bill of Rights"
+      },
+      "citation": {
+        "commit": "6416d66",
+        "path": "country:us/state:usa/sessions/119/bills/S5767/metadata.json",
+        "repo": "usa-legislation",
+        "source_url": "https://congress.gov/bill/119th-congress/senate-bill/5767"
+      },
+      "date": "2026-11-18",
+      "kind": "sponsored",
+      "match": {
+        "as_written": "Tammy Duckworth",
+        "confidence": "exact",
+        "method": "bioguide"
+      },
+      "politician_id": "ocd-person/c02182c1-3275-5f3e-9c66-2f0873cc72c7",
+      "text": "Tammy Duckworth (U.S. Senate) co-sponsored S 5767 (Student Loan Borrower Bill of Rights)"
+    },
+    {
+      "bill": {
+        "deep_link": "govbot://bill/usa/119/S5767",
+        "identifier": "S 5767",
+        "jurisdiction": "usa",
+        "latest_action": "Read twice and referred to the Committee on Health, Education, Labor, and Pensions. (text: CR S5761-5771)",
+        "latest_action_date": "2026-11-18T05:00:00+00:00",
+        "session": "119",
+        "tags": [
+          {
+            "score": 0.7200000286102295,
+            "tag": "schools"
+          }
+        ],
+        "title": "Student Loan Borrower Bill of Rights"
+      },
+      "citation": {
+        "commit": "6416d66",
+        "path": "country:us/state:usa/sessions/119/bills/S5767/metadata.json",
+        "repo": "usa-legislation",
+        "source_url": "https://congress.gov/bill/119th-congress/senate-bill/5767"
+      },
+      "date": "2026-11-18",
+      "kind": "introduced",
+      "match": {
+        "as_written": "Richard J. Durbin",
+        "confidence": "exact",
+        "method": "bioguide"
+      },
+      "politician_id": "ocd-person/7d0c4665-2bcf-5e53-b450-25461cd13d85",
+      "text": "Dick Durbin (U.S. Senate) introduced S 5767 (Student Loan Borrower Bill of Rights)"
+    },
+    {
+      "bill": {
+        "deep_link": "govbot://bill/usa/119/S5722",
+        "identifier": "S 5722",
+        "jurisdiction": "usa",
+        "latest_action": "Read twice and referred to the Committee on Health, Education, Labor, and Pensions.",
+        "latest_action_date": "2026-11-16T05:00:00+00:00",
+        "session": "119",
+        "tags": [
+          {
+            "score": 0.7200000286102295,
+            "tag": "schools"
+          }
+        ],
+        "title": "Professional Student Degree Act"
+      },
+      "citation": {
+        "commit": "6416d66",
+        "path": "country:us/state:usa/sessions/119/bills/S5722/metadata.json",
+        "repo": "usa-legislation",
+        "source_url": "https://congress.gov/bill/119th-congress/senate-bill/5722"
+      },
+      "date": "2026-11-16",
+      "kind": "sponsored",
+      "match": {
+        "as_written": "Tammy Duckworth",
+        "confidence": "exact",
+        "method": "bioguide"
+      },
+      "politician_id": "ocd-person/c02182c1-3275-5f3e-9c66-2f0873cc72c7",
+      "text": "Tammy Duckworth (U.S. Senate) co-sponsored S 5722 (Professional Student Degree Act)"
+    },
+    {
+      "bill": {
+        "deep_link": "govbot://bill/usa/119/S5722",
+        "identifier": "S 5722",
+        "jurisdiction": "usa",
+        "latest_action": "Read twice and referred to the Committee on Health, Education, Labor, and Pensions.",
+        "latest_action_date": "2026-11-16T05:00:00+00:00",
+        "session": "119",
+        "tags": [
+          {
+            "score": 0.7200000286102295,
+            "tag": "schools"
+          }
+        ],
+        "title": "Professional Student Degree Act"
+      },
+      "citation": {
+        "commit": "6416d66",
+        "path": "country:us/state:usa/sessions/119/bills/S5722/metadata.json",
+        "repo": "usa-legislation",
+        "source_url": "https://congress.gov/bill/119th-congress/senate-bill/5722"
+      },
+      "date": "2026-11-16",
+      "kind": "sponsored",
+      "match": {
+        "as_written": "Richard J. Durbin",
+        "confidence": "exact",
+        "method": "bioguide"
+      },
+      "politician_id": "ocd-person/7d0c4665-2bcf-5e53-b450-25461cd13d85",
+      "text": "Dick Durbin (U.S. Senate) co-sponsored S 5722 (Professional Student Degree Act)"
+    },
+    {
+      "bill": {
+        "deep_link": "govbot://bill/usa/119/S5568",
+        "identifier": "S 5568",
+        "jurisdiction": "usa",
+        "latest_action": "Read twice and referred to the Committee on Health, Education, Labor, and Pensions.",
+        "latest_action_date": "2026-09-28T04:00:00+00:00",
+        "session": "119",
+        "tags": [
+          {
+            "score": 0.7200000286102295,
+            "tag": "schools"
+          }
+        ],
+        "title": "Smaller Class Sizes for Students and Educators Act of 2026"
+      },
+      "citation": {
+        "commit": "6416d66",
+        "path": "country:us/state:usa/sessions/119/bills/S5568/metadata.json",
+        "repo": "usa-legislation",
+        "source_url": "https://congress.gov/bill/119th-congress/senate-bill/5568"
+      },
+      "date": "2026-09-28",
+      "kind": "sponsored",
+      "match": {
+        "as_written": "Richard J. Durbin",
+        "confidence": "exact",
+        "method": "bioguide"
+      },
+      "politician_id": "ocd-person/7d0c4665-2bcf-5e53-b450-25461cd13d85",
+      "text": "Dick Durbin (U.S. Senate) co-sponsored S 5568 (Smaller Class Sizes for Students and Educators Act of 2026)"
+    },
+    {
+      "bill": {
+        "deep_link": "govbot://bill/usa/119/S5470",
+        "identifier": "S 5470",
+        "jurisdiction": "usa",
+        "latest_action": "Read twice and referred to the Committee on Health, Education, Labor, and Pensions.",
+        "latest_action_date": "2026-09-23T04:00:00+00:00",
+        "session": "119",
+        "tags": [
+          {
+            "score": 0.7200000286102295,
+            "tag": "schools"
+          }
+        ],
+        "title": "Protecting our Students in Schools Act of 2026"
+      },
+      "citation": {
+        "commit": "6416d66",
+        "path": "country:us/state:usa/sessions/119/bills/S5470/metadata.json",
+        "repo": "usa-legislation",
+        "source_url": "https://congress.gov/bill/119th-congress/senate-bill/5470"
+      },
+      "date": "2026-09-23",
+      "kind": "sponsored",
+      "match": {
+        "as_written": "Richard J. Durbin",
+        "confidence": "exact",
+        "method": "bioguide"
+      },
+      "politician_id": "ocd-person/7d0c4665-2bcf-5e53-b450-25461cd13d85",
+      "text": "Dick Durbin (U.S. Senate) co-sponsored S 5470 (Protecting our Students in Schools Act of 2026)"
+    },
+    {
+      "bill": {
+        "deep_link": "govbot://bill/usa/119/S5455",
+        "identifier": "S 5455",
+        "jurisdiction": "usa",
+        "latest_action": "Read twice and referred to the Committee on Banking, Housing, and Urban Affairs. (text: CR S4861)",
+        "latest_action_date": "2026-09-22T04:00:00+00:00",
+        "session": "119",
+        "tags": [
+          {
+            "score": 0.7200000286102295,
+            "tag": "housing"
+          }
+        ],
+        "title": "Lead-Safe Housing for Kids Act of 2026"
+      },
+      "citation": {
+        "commit": "6416d66",
+        "path": "country:us/state:usa/sessions/119/bills/S5455/metadata.json",
+        "repo": "usa-legislation",
+        "source_url": "https://congress.gov/bill/119th-congress/senate-bill/5455"
+      },
+      "date": "2026-09-22",
+      "kind": "introduced",
+      "match": {
+        "as_written": "Richard J. Durbin",
+        "confidence": "exact",
+        "method": "bioguide"
+      },
+      "politician_id": "ocd-person/7d0c4665-2bcf-5e53-b450-25461cd13d85",
+      "text": "Dick Durbin (U.S. Senate) introduced S 5455 (Lead-Safe Housing for Kids Act of 2026)"
+    },
+    {
+      "bill": {
+        "deep_link": "govbot://bill/usa/119/HJRES215",
+        "identifier": "HJRES 215",
+        "jurisdiction": "usa",
+        "latest_action": "Referred to the House Committee on the Judiciary.",
+        "latest_action_date": "2026-09-14T04:00:00+00:00",
+        "session": "119",
+        "tags": [
+          {
+            "score": 0.7200000286102295,
+            "tag": "schools"
+          }
+        ],
+        "title": "Providing for congressional disapproval under chapter 8 of title 5, United States Code, of the rule submitted by U.S. Immigration and Customs Enforcement of the Department of Homeland Security relating to \"Establishing a Fixed Time Period of Admission and an Extension of Stay Procedure for Nonimmigrant Academic Students, Exchange Visitors, and Representatives of Foreign Information Media\"."
+      },
+      "citation": {
+        "commit": "6416d66",
+        "path": "country:us/state:usa/sessions/119/bills/HJRES215/metadata.json",
+        "repo": "usa-legislation",
+        "source_url": "https://congress.gov/bill/119th-congress/house-joint-resolution/215"
+      },
+      "date": "2026-09-14",
+      "kind": "sponsored",
+      "match": {
+        "as_written": "Danny K. Davis",
+        "confidence": "exact",
+        "method": "bioguide"
+      },
+      "politician_id": "ocd-person/a494987e-6674-5df8-a8b2-de4b5a99de86",
+      "text": "Danny Davis (U.S. House) co-sponsored HJRES 215 (Providing for congressional disapproval under chapter 8 of title 5, United States Code, of the rule submitted by U.S. Immigration and Customs Enforcement of the Department of Homeland Security relating to \"Establishing a Fixed Time Period of Admission and an Extension of Stay Procedure for Nonimmigrant Academic Students, Exchange Visitors, and Representatives of Foreign Information Media\".)"
+    },
+    {
+      "bill": {
+        "deep_link": "govbot://bill/usa/119/SJRES213",
+        "identifier": "SJRES 213",
+        "jurisdiction": "usa",
+        "latest_action": "Motion to proceed to consideration of measure rejected in Senate by Yea-Nay Vote. 46 - 52. Record Vote Number: 285.",
+        "latest_action_date": "2026-12-02T05:00:00+00:00",
+        "session": "119",
+        "tags": [
+          {
+            "score": 0.7200000286102295,
+            "tag": "schools"
+          }
+        ],
+        "title": "A joint resolution providing for congressional disapproval under chapter 8 of title 5, United States Code, of the rule submitted by U.S. Immigration and Customs Enforcement of the Department of Homeland Security relating to \"Establishing a Fixed Time Period of Admission and an Extension of Stay Procedure for Nonimmigrant Academic Students, Exchange Visitors, and Representatives of Foreign Information Media\"."
+      },
+      "citation": {
+        "commit": "6416d66",
+        "path": "country:us/state:usa/sessions/119/bills/SJRES213/metadata.json",
+        "repo": "usa-legislation",
+        "source_url": "https://congress.gov/bill/119th-congress/senate-joint-resolution/213"
+      },
+      "date": "2026-09-14",
+      "kind": "introduced",
+      "match": {
+        "as_written": "Richard J. Durbin",
+        "confidence": "exact",
+        "method": "bioguide"
+      },
+      "politician_id": "ocd-person/7d0c4665-2bcf-5e53-b450-25461cd13d85",
+      "text": "Dick Durbin (U.S. Senate) introduced SJRES 213 (A joint resolution providing for congressional disapproval under chapter 8 of title 5, United States Code, of the rule submitted by U.S. Immigration and Customs Enforcement of the Department of Homeland Security relating to \"Establishing a Fixed Time Period of Admission and an Extension of Stay Procedure for Nonimmigrant Academic Students, Exchange Visitors, and Representatives of Foreign Information Media\".)"
+    },
+    {
+      "bill": {
+        "deep_link": "govbot://bill/usa/119/SRES851",
+        "identifier": "SRES 851",
+        "jurisdiction": "usa",
+        "latest_action": "Referred to the Committee on the Judiciary. (text: CR S4675)",
+        "latest_action_date": "2026-09-14T04:00:00+00:00",
+        "session": "119",
+        "tags": [
+          {
+            "score": 0.7200000286102295,
+            "tag": "schools"
+          }
+        ],
+        "title": "A resolution designating the week of September 13 through September 19, 2026, as \"Community School Coordinators Appreciation Week\"."
+      },
+      "citation": {
+        "commit": "6416d66",
+        "path": "country:us/state:usa/sessions/119/bills/SRES851/metadata.json",
+        "repo": "usa-legislation",
+        "source_url": "https://congress.gov/bill/119th-congress/senate-resolution/851"
+      },
+      "date": "2026-09-14",
+      "kind": "sponsored",
+      "match": {
+        "as_written": "Richard J. Durbin",
+        "confidence": "exact",
+        "method": "bioguide"
+      },
+      "politician_id": "ocd-person/7d0c4665-2bcf-5e53-b450-25461cd13d85",
+      "text": "Dick Durbin (U.S. Senate) co-sponsored SRES 851 (A resolution designating the week of September 13 through September 19, 2026, as \"Community School Coordinators Appreciation Week\".)"
+    },
+    {
+      "bill": {
+        "deep_link": "govbot://bill/usa/119/HR10236",
+        "identifier": "HR 10236",
+        "jurisdiction": "usa",
+        "latest_action": "Referred to the House Committee on Ways and Means.",
+        "latest_action_date": "2026-09-02T04:00:00+00:00",
+        "session": "119",
+        "tags": [
+          {
+            "score": 0.7200000286102295,
+            "tag": "schools"
+          }
+        ],
+        "title": "Protecting Student Athletes from Unexpected Tax Liability Act"
+      },
+      "citation": {
+        "commit": "6416d66",
+        "path": "country:us/state:usa/sessions/119/bills/HR10236/metadata.json",
+        "repo": "usa-legislation",
+        "source_url": "https://congress.gov/bill/119th-congress/house-bill/10236"
+      },
+      "date": "2026-09-02",
+      "kind": "sponsored",
+      "match": {
+        "as_written": "Danny K. Davis",
+        "confidence": "exact",
+        "method": "bioguide"
+      },
+      "politician_id": "ocd-person/a494987e-6674-5df8-a8b2-de4b5a99de86",
+      "text": "Danny Davis (U.S. House) co-sponsored HR 10236 (Protecting Student Athletes from Unexpected Tax Liability Act)"
+    },
+    {
+      "bill": {
+        "deep_link": "govbot://bill/usa/119/HR10216",
+        "identifier": "HR 10216",
+        "jurisdiction": "usa",
+        "latest_action": "Referred to the House Committee on Transportation and Infrastructure.",
+        "latest_action_date": "2026-09-01T04:00:00+00:00",
+        "session": "119",
+        "tags": [
+          {
+            "score": 0.7200000286102295,
+            "tag": "transit"
+          }
+        ],
+        "title": "Public Transit Mental Health Awareness Act"
+      },
+      "citation": {
+        "commit": "6416d66",
+        "path": "country:us/state:usa/sessions/119/bills/HR10216/metadata.json",
+        "repo": "usa-legislation",
+        "source_url": "https://congress.gov/bill/119th-congress/house-bill/10216"
+      },
+      "date": "2026-09-01",
+      "kind": "sponsored",
+      "match": {
+        "as_written": "Danny K. Davis",
+        "confidence": "exact",
+        "method": "bioguide"
+      },
+      "politician_id": "ocd-person/a494987e-6674-5df8-a8b2-de4b5a99de86",
+      "text": "Danny Davis (U.S. House) co-sponsored HR 10216 (Public Transit Mental Health Awareness Act)"
+    }
+  ],
   "generated_at": "2026-12-05T18:00:00Z",
+  "politicians": [
+    {
+      "by_tag": {
+        "housing": {
+          "cosponsored": 3,
+          "no": 0,
+          "not_voting": 2,
+          "sponsored": 0,
+          "yes": 29
+        },
+        "schools": {
+          "cosponsored": 14,
+          "no": 0,
+          "not_voting": 0,
+          "sponsored": 0,
+          "yes": 126
+        },
+        "transit": {
+          "cosponsored": 1,
+          "no": 0,
+          "not_voting": 0,
+          "sponsored": 0,
+          "yes": 24
+        }
+      },
+      "missed": {
+        "not_voting": 2,
+        "roll_calls": 182,
+        "share": 0.01098901098901099
+      },
+      "notes": [],
+      "politician": {
+        "bioguide": null,
+        "chamber": "lower",
+        "district": "12",
+        "id": "ocd-person/adf823d2-7e3e-4a4d-898c-2dd404679012",
+        "name": "Margaret Croke",
+        "office": "state_house",
+        "office_label": "State House",
+        "party": "Democratic",
+        "photo_url": null,
+        "start": "2021-01-13",
+        "state": "il"
+      },
+      "sponsored": [
+        {
+          "bill": {
+            "deep_link": "govbot://bill/il/104th/HB5097",
+            "identifier": "HB5097",
+            "jurisdiction": "il",
+            "latest_action": "Rule 19(a) / Re-referred to Rules Committee",
+            "latest_action_date": "2026-04-17",
+            "session": "104th",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "SCH CD-CHARTER SCH-ADMIN FEES"
+          },
+          "citation": {
+            "commit": "1d446ba",
+            "path": "country:us/state:il/sessions/104th/bills/HB5097/metadata.json",
+            "repo": "il-104th",
+            "source_url": "https://ilga.gov/Legislation/BillStatus?DocNum=5097&GAID=18&DocTypeID=HB&LegId=166641&SessionID=114"
+          },
+          "date": "2026-02-05",
+          "match": {
+            "as_written": "Margaret Croke",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "role": "cosponsor"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/il/104th/HB4788",
+            "identifier": "HB4788",
+            "jurisdiction": "il",
+            "latest_action": "Public Act 104-0678",
+            "latest_action_date": "2026-07-31",
+            "session": "104th",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "SCH CD-CPR-FEMALE MANIKINS"
+          },
+          "citation": {
+            "commit": "1d446ba",
+            "path": "country:us/state:il/sessions/104th/bills/HB4788/metadata.json",
+            "repo": "il-104th",
+            "source_url": "https://ilga.gov/Legislation/BillStatus?DocNum=4788&GAID=18&DocTypeID=HB&LegId=165943&SessionID=114"
+          },
+          "date": "2026-02-02",
+          "match": {
+            "as_written": "Margaret Croke",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "role": "cosponsor"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/il/104th/HB4339",
+            "identifier": "HB4339",
+            "jurisdiction": "il",
+            "latest_action": "Added as Alternate Chief Co-Sponsor Sen. Adriane Johnson",
+            "latest_action_date": "2026-07-20",
+            "session": "104th",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "SCH CD-HIGH SCH-REGISTER VOTER"
+          },
+          "citation": {
+            "commit": "1d446ba",
+            "path": "country:us/state:il/sessions/104th/bills/HB4339/metadata.json",
+            "repo": "il-104th",
+            "source_url": "https://ilga.gov/Legislation/BillStatus?DocNum=4339&GAID=18&DocTypeID=HB&LegId=164865&SessionID=114"
+          },
+          "date": "2026-01-08",
+          "match": {
+            "as_written": "Margaret Croke",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "role": "cosponsor"
+        }
+      ],
+      "votes": [
+        {
+          "bill": {
+            "deep_link": "govbot://bill/il/104th/SB3398",
+            "identifier": "SB3398",
+            "jurisdiction": "il",
+            "latest_action": "Public Act 104-0820",
+            "latest_action_date": "2026-08-07",
+            "session": "104th",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "housing"
+              }
+            ],
+            "title": "CIV PRO-TENANTS IN COMMON"
+          },
+          "chamber": "lower",
+          "citation": {
+            "commit": "1d446ba",
+            "path": "country:us/state:il/sessions/104th/bills/SB3398/vote_event_logs.jsonl#L3",
+            "repo": "il-104th",
+            "source_url": "https://ilga.gov/Documents/legislation/votehistory/104/house/10400SB3398_05312026_002000T.pdf"
+          },
+          "counts": {
+            "no": 0,
+            "not_voting": 1,
+            "other": 1,
+            "yes": 116
+          },
+          "date": "2026-05-31",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Croke",
+            "confidence": "high",
+            "method": "unique_surname_in_chamber"
+          },
+          "motion": "Third Reading",
+          "outcome": "pass",
+          "vote": "yes"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/il/104th/HB3772",
+            "identifier": "HB3772",
+            "jurisdiction": "il",
+            "latest_action": "Public Act 104-0546",
+            "latest_action_date": "2026-07-10",
+            "session": "104th",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "SCH CD-SUSPENSION/EXPULSION"
+          },
+          "chamber": "lower",
+          "citation": {
+            "commit": "1d446ba",
+            "path": "country:us/state:il/sessions/104th/bills/HB3772/vote_event_logs.jsonl#L8",
+            "repo": "il-104th",
+            "source_url": "https://ilga.gov/Documents/legislation/votehistory/104/house/10400HB3772sam002_05302026_011000C.pdf"
+          },
+          "counts": {
+            "no": 40,
+            "not_voting": 4,
+            "other": 2,
+            "yes": 72
+          },
+          "date": "2026-05-30",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Croke",
+            "confidence": "high",
+            "method": "unique_surname_in_chamber"
+          },
+          "motion": "Concurrence",
+          "outcome": "pass",
+          "vote": "yes"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/il/104th/HB3772",
+            "identifier": "HB3772",
+            "jurisdiction": "il",
+            "latest_action": "Public Act 104-0546",
+            "latest_action_date": "2026-07-10",
+            "session": "104th",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "SCH CD-SUSPENSION/EXPULSION"
+          },
+          "chamber": "lower",
+          "citation": {
+            "commit": "1d446ba",
+            "path": "country:us/state:il/sessions/104th/bills/HB3772/vote_event_logs.jsonl#L9",
+            "repo": "il-104th",
+            "source_url": "https://ilga.gov/Documents/legislation/votehistory/104/house/10400HB3772sam004_05302026_011001C.pdf"
+          },
+          "counts": {
+            "no": 40,
+            "not_voting": 4,
+            "other": 2,
+            "yes": 72
+          },
+          "date": "2026-05-30",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Croke",
+            "confidence": "high",
+            "method": "unique_surname_in_chamber"
+          },
+          "motion": "Concurrence, Amendment 4",
+          "outcome": "pass",
+          "vote": "yes"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/il/104th/HB5321",
+            "identifier": "HB5321",
+            "jurisdiction": "il",
+            "latest_action": "Public Act 104-0795",
+            "latest_action_date": "2026-08-07",
+            "session": "104th",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "SCH CD-TEACHER SALARY-CONT ED"
+          },
+          "chamber": "lower",
+          "citation": {
+            "commit": "1d446ba",
+            "path": "country:us/state:il/sessions/104th/bills/HB5321/vote_event_logs.jsonl#L1",
+            "repo": "il-104th",
+            "source_url": "https://ilga.gov/Documents/legislation/votehistory/104/house/10400HB5321sam001_05282026_015000C.pdf"
+          },
+          "counts": {
+            "no": 0,
+            "not_voting": 1,
+            "other": 5,
+            "yes": 112
+          },
+          "date": "2026-05-28",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Croke",
+            "confidence": "high",
+            "method": "unique_surname_in_chamber"
+          },
+          "motion": "Concurrence, Amendment 1",
+          "outcome": "pass",
+          "vote": "yes"
+        }
+      ]
+    },
+    {
+      "by_tag": {
+        "housing": {
+          "cosponsored": 5,
+          "no": 0,
+          "not_voting": 2,
+          "sponsored": 1,
+          "yes": 21
+        },
+        "schools": {
+          "cosponsored": 10,
+          "no": 0,
+          "not_voting": 0,
+          "sponsored": 2,
+          "yes": 91
+        },
+        "transit": {
+          "cosponsored": 2,
+          "no": 0,
+          "not_voting": 0,
+          "sponsored": 1,
+          "yes": 15
+        }
+      },
+      "missed": {
+        "not_voting": 2,
+        "roll_calls": 127,
+        "share": 0.015748031496062992
+      },
+      "notes": [],
+      "politician": {
+        "bioguide": null,
+        "chamber": "upper",
+        "district": "6",
+        "id": "ocd-person/6c0069de-c064-412e-ae45-9e87d6ee3dae",
+        "name": "Sara Feigenholtz",
+        "office": "state_senate",
+        "office_label": "State Senate",
+        "party": "Democratic",
+        "photo_url": null,
+        "start": "2020-01-21",
+        "state": "il"
+      },
+      "sponsored": [
+        {
+          "bill": {
+            "deep_link": "govbot://bill/il/104th/SB4209",
+            "identifier": "SB4209",
+            "jurisdiction": "il",
+            "latest_action": "Referred to Assignments",
+            "latest_action_date": "2026-05-25",
+            "session": "104th",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "housing"
+              }
+            ],
+            "title": "LOC GOVT-UTILITY ZONING"
+          },
+          "citation": {
+            "commit": "1d446ba",
+            "path": "country:us/state:il/sessions/104th/bills/SB4209/metadata.json",
+            "repo": "il-104th",
+            "source_url": "https://ilga.gov/Legislation/BillStatus?DocNum=4209&GAID=18&DocTypeID=SB&LegId=168628&SessionID=114"
+          },
+          "date": "2026-05-25",
+          "match": {
+            "as_written": "Sara Feigenholtz",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "role": "primary"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/il/104th/SB4060",
+            "identifier": "SB4060",
+            "jurisdiction": "il",
+            "latest_action": "Added as Co-Sponsor Sen. Sara Feigenholtz",
+            "latest_action_date": "2026-03-05",
+            "session": "104th",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "housing"
+              }
+            ],
+            "title": "MUNI CD-MIDDLE HOUSING"
+          },
+          "citation": {
+            "commit": "1d446ba",
+            "path": "country:us/state:il/sessions/104th/bills/SB4060/metadata.json",
+            "repo": "il-104th",
+            "source_url": "https://ilga.gov/Legislation/BillStatus?DocNum=4060&GAID=18&DocTypeID=SB&LegId=167733&SessionID=114"
+          },
+          "date": "2026-02-19",
+          "match": {
+            "as_written": "Sara Feigenholtz",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "role": "cosponsor"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/il/104th/SB3701",
+            "identifier": "SB3701",
+            "jurisdiction": "il",
+            "latest_action": "Rule 3-9(a) / Re-referred to Assignments",
+            "latest_action_date": "2026-05-22",
+            "session": "104th",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "SCH CD-FULL FUNDING LEVELS"
+          },
+          "citation": {
+            "commit": "1d446ba",
+            "path": "country:us/state:il/sessions/104th/bills/SB3701/metadata.json",
+            "repo": "il-104th",
+            "source_url": "https://ilga.gov/Legislation/BillStatus?DocNum=3701&GAID=18&DocTypeID=SB&LegId=166918&SessionID=114"
+          },
+          "date": "2026-02-05",
+          "match": {
+            "as_written": "Sara Feigenholtz",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "role": "cosponsor"
+        }
+      ],
+      "votes": [
+        {
+          "bill": {
+            "deep_link": "govbot://bill/il/104th/HB4571",
+            "identifier": "HB4571",
+            "jurisdiction": "il",
+            "latest_action": "Public Act 104-0554",
+            "latest_action_date": "2026-07-10",
+            "session": "104th",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "housing"
+              }
+            ],
+            "title": "COUNTIES CD-AFFORDABLE HOUSING"
+          },
+          "chamber": "upper",
+          "citation": {
+            "commit": "1d446ba",
+            "path": "country:us/state:il/sessions/104th/bills/HB4571/vote_event_logs.jsonl#L1",
+            "repo": "il-104th",
+            "source_url": "https://ilga.gov/Documents/legislation/votehistory/104/senate/10400HB4571_05312026_002000T.pdf"
+          },
+          "counts": {
+            "no": 14,
+            "not_voting": 1,
+            "other": 0,
+            "yes": 44
+          },
+          "date": "2026-05-31",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Feigenholtz",
+            "confidence": "high",
+            "method": "unique_surname_in_chamber"
+          },
+          "motion": "Third Reading",
+          "outcome": "pass",
+          "vote": "yes"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/il/104th/SB2427",
+            "identifier": "SB2427",
+            "jurisdiction": "il",
+            "latest_action": "Public Act 104-0657",
+            "latest_action_date": "2026-07-28",
+            "session": "104th",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "SCH CD-WIRELESS COMM DEVICE"
+          },
+          "chamber": "upper",
+          "citation": {
+            "commit": "1d446ba",
+            "path": "country:us/state:il/sessions/104th/bills/SB2427/vote_event_logs.jsonl#L4",
+            "repo": "il-104th",
+            "source_url": "https://ilga.gov/Documents/legislation/votehistory/104/senate/10400SB2427ham001_05312026_007000C.pdf"
+          },
+          "counts": {
+            "no": 2,
+            "not_voting": 2,
+            "other": 0,
+            "yes": 55
+          },
+          "date": "2026-05-31",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Feigenholtz",
+            "confidence": "high",
+            "method": "unique_surname_in_chamber"
+          },
+          "motion": "Concurrence",
+          "outcome": "pass",
+          "vote": "yes"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/il/104th/SB2427",
+            "identifier": "SB2427",
+            "jurisdiction": "il",
+            "latest_action": "Public Act 104-0657",
+            "latest_action_date": "2026-07-28",
+            "session": "104th",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "SCH CD-WIRELESS COMM DEVICE"
+          },
+          "chamber": "upper",
+          "citation": {
+            "commit": "1d446ba",
+            "path": "country:us/state:il/sessions/104th/bills/SB2427/vote_event_logs.jsonl#L5",
+            "repo": "il-104th",
+            "source_url": "https://ilga.gov/Documents/legislation/votehistory/104/senate/10400SB2427ham004_05312026_007001C.pdf"
+          },
+          "counts": {
+            "no": 2,
+            "not_voting": 2,
+            "other": 0,
+            "yes": 55
+          },
+          "date": "2026-05-31",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Feigenholtz",
+            "confidence": "high",
+            "method": "unique_surname_in_chamber"
+          },
+          "motion": "Concurrence, Amendment 4",
+          "outcome": "pass",
+          "vote": "yes"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/il/104th/SB2951",
+            "identifier": "SB2951",
+            "jurisdiction": "il",
+            "latest_action": "Public Act 104-0842",
+            "latest_action_date": "2026-08-21",
+            "session": "104th",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "housing"
+              }
+            ],
+            "title": "MORTGAGE FORECLOSURE TIME"
+          },
+          "chamber": "upper",
+          "citation": {
+            "commit": "1d446ba",
+            "path": "country:us/state:il/sessions/104th/bills/SB2951/vote_event_logs.jsonl#L1",
+            "repo": "il-104th",
+            "source_url": "https://ilga.gov/Documents/legislation/votehistory/104/senate/10400SB2951ham001_05312026_011000C.pdf"
+          },
+          "counts": {
+            "no": 0,
+            "not_voting": 1,
+            "other": 0,
+            "yes": 58
+          },
+          "date": "2026-05-31",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Feigenholtz",
+            "confidence": "high",
+            "method": "unique_surname_in_chamber"
+          },
+          "motion": "Concurrence",
+          "outcome": "pass",
+          "vote": "yes"
+        }
+      ]
+    },
+    {
+      "by_tag": {
+        "housing": {
+          "cosponsored": 8,
+          "no": 1,
+          "not_voting": 0,
+          "sponsored": 0,
+          "yes": 3
+        },
+        "schools": {
+          "cosponsored": 30,
+          "no": 3,
+          "not_voting": 1,
+          "sponsored": 2,
+          "yes": 1
+        },
+        "transit": {
+          "cosponsored": 5,
+          "no": 0,
+          "not_voting": 0,
+          "sponsored": 0,
+          "yes": 0
+        }
+      },
+      "missed": {
+        "not_voting": 1,
+        "roll_calls": 9,
+        "share": 0.1111111111111111
+      },
+      "notes": [],
+      "politician": {
+        "bioguide": "D000096",
+        "chamber": "lower",
+        "district": "7",
+        "id": "ocd-person/a494987e-6674-5df8-a8b2-de4b5a99de86",
+        "name": "Danny Davis",
+        "office": "us_house",
+        "office_label": "U.S. House",
+        "party": "Democratic",
+        "photo_url": "https://unitedstates.github.io/images/congress/225x275/D000096.jpg",
+        "start": "2025-01-03",
+        "state": "il"
+      },
+      "sponsored": [
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/HJRES215",
+            "identifier": "HJRES 215",
+            "jurisdiction": "usa",
+            "latest_action": "Referred to the House Committee on the Judiciary.",
+            "latest_action_date": "2026-09-14T04:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "Providing for congressional disapproval under chapter 8 of title 5, United States Code, of the rule submitted by U.S. Immigration and Customs Enforcement of the Department of Homeland Security relating to \"Establishing a Fixed Time Period of Admission and an Extension of Stay Procedure for Nonimmigrant Academic Students, Exchange Visitors, and Representatives of Foreign Information Media\"."
+          },
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/HJRES215/metadata.json",
+            "repo": "usa-legislation",
+            "source_url": "https://congress.gov/bill/119th-congress/house-joint-resolution/215"
+          },
+          "date": "2026-09-14",
+          "match": {
+            "as_written": "Danny K. Davis",
+            "confidence": "exact",
+            "method": "bioguide"
+          },
+          "role": "cosponsor"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/HR10236",
+            "identifier": "HR 10236",
+            "jurisdiction": "usa",
+            "latest_action": "Referred to the House Committee on Ways and Means.",
+            "latest_action_date": "2026-09-02T04:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "Protecting Student Athletes from Unexpected Tax Liability Act"
+          },
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/HR10236/metadata.json",
+            "repo": "usa-legislation",
+            "source_url": "https://congress.gov/bill/119th-congress/house-bill/10236"
+          },
+          "date": "2026-09-02",
+          "match": {
+            "as_written": "Danny K. Davis",
+            "confidence": "exact",
+            "method": "bioguide"
+          },
+          "role": "cosponsor"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/HR10216",
+            "identifier": "HR 10216",
+            "jurisdiction": "usa",
+            "latest_action": "Referred to the House Committee on Transportation and Infrastructure.",
+            "latest_action_date": "2026-09-01T04:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "transit"
+              }
+            ],
+            "title": "Public Transit Mental Health Awareness Act"
+          },
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/HR10216/metadata.json",
+            "repo": "usa-legislation",
+            "source_url": "https://congress.gov/bill/119th-congress/house-bill/10216"
+          },
+          "date": "2026-09-01",
+          "match": {
+            "as_written": "Danny K. Davis",
+            "confidence": "exact",
+            "method": "bioguide"
+          },
+          "role": "cosponsor"
+        }
+      ],
+      "votes": [
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/HR6644",
+            "identifier": "HR 6644",
+            "jurisdiction": "usa",
+            "latest_action": "Became Public Law No: 119-101.",
+            "latest_action_date": "2026-07-11T04:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "housing"
+              }
+            ],
+            "title": "21st Century ROAD to Housing Act"
+          },
+          "chamber": "lower",
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/HR6644/vote_event_logs.jsonl#L1",
+            "repo": "usa-legislation",
+            "source_url": "https://clerk.house.gov/Votes/2026224"
+          },
+          "counts": {
+            "no": 32,
+            "not_voting": 41,
+            "other": 0,
+            "yes": 358
+          },
+          "date": "2026-06-23T23:25:00+00:00",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Davis (IL)",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "motion": "On Motion to Suspend the Rules and Concur in Senate Adt to House Adt to Senate Adt",
+          "outcome": "pass",
+          "vote": "yes"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/HR7892",
+            "identifier": "HR 7892",
+            "jurisdiction": "usa",
+            "latest_action": "Received in the Senate and Read twice and referred to the Committee on Health, Education, Labor, and Pensions.",
+            "latest_action_date": "2026-06-11T04:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "No Aid for Ghost Students Act of 2026"
+          },
+          "chamber": "lower",
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/HR7892/vote_event_logs.jsonl#L1",
+            "repo": "usa-legislation",
+            "source_url": "https://clerk.house.gov/Votes/2026217"
+          },
+          "counts": {
+            "no": 172,
+            "not_voting": 10,
+            "other": 0,
+            "yes": 249
+          },
+          "date": "2026-06-10T20:09:00+00:00",
+          "label": "Voted no",
+          "match": {
+            "as_written": "Davis (IL)",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "motion": "On Passage",
+          "outcome": "pass",
+          "vote": "no"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/HR4758",
+            "identifier": "HR 4758",
+            "jurisdiction": "usa",
+            "latest_action": "Motion to reconsider laid on the table Agreed to without objection.",
+            "latest_action_date": "2026-02-25T15:40:41+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "housing"
+              }
+            ],
+            "title": "Homeowner Energy Freedom Act"
+          },
+          "chamber": "lower",
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/HR4758/vote_event_logs.jsonl#L1",
+            "repo": "usa-legislation",
+            "source_url": "https://clerk.house.gov/Votes/202678"
+          },
+          "counts": {
+            "no": 199,
+            "not_voting": 22,
+            "other": 1,
+            "yes": 210
+          },
+          "date": "2026-02-25T15:40:00+00:00",
+          "label": "Voted no",
+          "match": {
+            "as_written": "Davis (IL)",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "motion": "On Passage",
+          "outcome": "pass",
+          "vote": "no"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/HR4758",
+            "identifier": "HR 4758",
+            "jurisdiction": "usa",
+            "latest_action": "Motion to reconsider laid on the table Agreed to without objection.",
+            "latest_action_date": "2026-02-25T15:40:41+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "housing"
+              }
+            ],
+            "title": "Homeowner Energy Freedom Act"
+          },
+          "chamber": "lower",
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/HR4758/vote_event_logs.jsonl#L2",
+            "repo": "usa-legislation",
+            "source_url": "https://clerk.house.gov/Votes/202677"
+          },
+          "counts": {
+            "no": 208,
+            "not_voting": 26,
+            "other": 0,
+            "yes": 198
+          },
+          "date": "2026-02-25T15:28:00+00:00",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Davis (IL)",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "motion": "On Motion to Recommit",
+          "outcome": "fail",
+          "vote": "yes"
+        }
+      ]
+    },
+    {
+      "by_tag": {
+        "housing": {
+          "cosponsored": 4,
+          "no": 0,
+          "not_voting": 1,
+          "sponsored": 0,
+          "yes": 10
+        },
+        "schools": {
+          "cosponsored": 17,
+          "no": 2,
+          "not_voting": 0,
+          "sponsored": 1,
+          "yes": 2
+        },
+        "transit": {
+          "cosponsored": 3,
+          "no": 5,
+          "not_voting": 0,
+          "sponsored": 1,
+          "yes": 1
+        }
+      },
+      "missed": {
+        "not_voting": 1,
+        "roll_calls": 21,
+        "share": 0.047619047619047616
+      },
+      "notes": [],
+      "politician": {
+        "bioguide": "D000622",
+        "chamber": "upper",
+        "district": null,
+        "id": "ocd-person/c02182c1-3275-5f3e-9c66-2f0873cc72c7",
+        "name": "Tammy Duckworth",
+        "office": "us_senate",
+        "office_label": "U.S. Senate",
+        "party": "Democratic",
+        "photo_url": "https://unitedstates.github.io/images/congress/225x275/D000622.jpg",
+        "start": "2023-01-03",
+        "state": "il"
+      },
+      "sponsored": [
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/S5767",
+            "identifier": "S 5767",
+            "jurisdiction": "usa",
+            "latest_action": "Read twice and referred to the Committee on Health, Education, Labor, and Pensions. (text: CR S5761-5771)",
+            "latest_action_date": "2026-11-18T05:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "Student Loan Borrower Bill of Rights"
+          },
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/S5767/metadata.json",
+            "repo": "usa-legislation",
+            "source_url": "https://congress.gov/bill/119th-congress/senate-bill/5767"
+          },
+          "date": "2026-11-18",
+          "match": {
+            "as_written": "Tammy Duckworth",
+            "confidence": "exact",
+            "method": "bioguide"
+          },
+          "role": "cosponsor"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/S5722",
+            "identifier": "S 5722",
+            "jurisdiction": "usa",
+            "latest_action": "Read twice and referred to the Committee on Health, Education, Labor, and Pensions.",
+            "latest_action_date": "2026-11-16T05:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "Professional Student Degree Act"
+          },
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/S5722/metadata.json",
+            "repo": "usa-legislation",
+            "source_url": "https://congress.gov/bill/119th-congress/senate-bill/5722"
+          },
+          "date": "2026-11-16",
+          "match": {
+            "as_written": "Tammy Duckworth",
+            "confidence": "exact",
+            "method": "bioguide"
+          },
+          "role": "cosponsor"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/S4515",
+            "identifier": "S 4515",
+            "jurisdiction": "usa",
+            "latest_action": "Read twice and referred to the Committee on Banking, Housing, and Urban Affairs. (text: CR S2280-2281)",
+            "latest_action_date": "2026-05-13T04:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "housing"
+              }
+            ],
+            "title": "Flood Mapping Modernization and Homeowner Empowerment Pilot Program Act of 2026"
+          },
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/S4515/metadata.json",
+            "repo": "usa-legislation",
+            "source_url": "https://congress.gov/bill/119th-congress/senate-bill/4515"
+          },
+          "date": "2026-05-13",
+          "match": {
+            "as_written": "Tammy Duckworth",
+            "confidence": "exact",
+            "method": "bioguide"
+          },
+          "role": "cosponsor"
+        }
+      ],
+      "votes": [
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/SJRES213",
+            "identifier": "SJRES 213",
+            "jurisdiction": "usa",
+            "latest_action": "Motion to proceed to consideration of measure rejected in Senate by Yea-Nay Vote. 46 - 52. Record Vote Number: 285.",
+            "latest_action_date": "2026-12-02T05:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "A joint resolution providing for congressional disapproval under chapter 8 of title 5, United States Code, of the rule submitted by U.S. Immigration and Customs Enforcement of the Department of Homeland Security relating to \"Establishing a Fixed Time Period of Admission and an Extension of Stay Procedure for Nonimmigrant Academic Students, Exchange Visitors, and Representatives of Foreign Information Media\"."
+          },
+          "chamber": "upper",
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/SJRES213/vote_event_logs.jsonl#L1",
+            "repo": "usa-legislation",
+            "source_url": "https://www.senate.gov/legislative/LIS/roll_call_votes/vote1192/vote_119_2_00285.htm"
+          },
+          "counts": {
+            "no": 52,
+            "not_voting": 2,
+            "other": 0,
+            "yes": 46
+          },
+          "date": "2026-12-02T19:00:00+00:00",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Duckworth (D-IL)",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "motion": "On the Motion to Proceed S.J.Res. 213",
+          "outcome": "fail",
+          "vote": "yes"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/SJRES196",
+            "identifier": "SJRES 196",
+            "jurisdiction": "usa",
+            "latest_action": "Motion to proceed to consideration of measure rejected in Senate by Yea-Nay Vote. 45 - 52. Record Vote Number: 190. (CR S3193)",
+            "latest_action_date": "2026-06-24T04:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "A joint resolution providing for congressional disapproval under chapter 8 of title 5, United States Code, of the rule submitted by the Department of Education relating to \"Reimagining and Improving Student Education-Federal Student Loan Program Final Regulations\"."
+          },
+          "chamber": "upper",
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/SJRES196/vote_event_logs.jsonl#L1",
+            "repo": "usa-legislation",
+            "source_url": "https://www.senate.gov/legislative/LIS/roll_call_votes/vote1192/vote_119_2_00190.htm"
+          },
+          "counts": {
+            "no": 52,
+            "not_voting": 3,
+            "other": 0,
+            "yes": 45
+          },
+          "date": "2026-06-24T13:16:00+00:00",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Duckworth (D-IL)",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "motion": "On the Motion to Proceed S.J.Res. 196",
+          "outcome": "fail",
+          "vote": "yes"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/HR6644",
+            "identifier": "HR 6644",
+            "jurisdiction": "usa",
+            "latest_action": "Became Public Law No: 119-101.",
+            "latest_action_date": "2026-07-11T04:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "housing"
+              }
+            ],
+            "title": "21st Century ROAD to Housing Act"
+          },
+          "chamber": "upper",
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/HR6644/vote_event_logs.jsonl#L13",
+            "repo": "usa-legislation",
+            "source_url": "https://www.senate.gov/legislative/LIS/roll_call_votes/vote1192/vote_119_2_00182.htm"
+          },
+          "counts": {
+            "no": 5,
+            "not_voting": 10,
+            "other": 0,
+            "yes": 85
+          },
+          "date": "2026-06-22T21:40:00+00:00",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Duckworth (D-IL)",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "motion": "On the Motion (Motion to Concur in the House Amendment to the Senate Amendment to H.R. 6644 with an Amendment (SA 5823))",
+          "outcome": "pass",
+          "vote": "yes"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/HR6644",
+            "identifier": "HR 6644",
+            "jurisdiction": "usa",
+            "latest_action": "Became Public Law No: 119-101.",
+            "latest_action_date": "2026-07-11T04:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "housing"
+              }
+            ],
+            "title": "21st Century ROAD to Housing Act"
+          },
+          "chamber": "upper",
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/HR6644/vote_event_logs.jsonl#L2",
+            "repo": "usa-legislation",
+            "source_url": "https://www.senate.gov/legislative/LIS/roll_call_votes/vote1192/vote_119_2_00182.htm"
+          },
+          "counts": {
+            "no": 5,
+            "not_voting": 10,
+            "other": 0,
+            "yes": 85
+          },
+          "date": "2026-06-22T09:40:00+00:00",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Duckworth (D-IL)",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "motion": "On the Motion (Motion to Concur in the House Amendment to the Senate Amendment to H.R. 6644 with an Amendment (SA 5823))",
+          "outcome": "pass",
+          "vote": "yes"
+        }
+      ]
+    },
+    {
+      "by_tag": {
+        "housing": {
+          "cosponsored": 2,
+          "no": 0,
+          "not_voting": 1,
+          "sponsored": 3,
+          "yes": 10
+        },
+        "schools": {
+          "cosponsored": 27,
+          "no": 2,
+          "not_voting": 0,
+          "sponsored": 11,
+          "yes": 2
+        },
+        "transit": {
+          "cosponsored": 0,
+          "no": 5,
+          "not_voting": 0,
+          "sponsored": 2,
+          "yes": 1
+        }
+      },
+      "missed": {
+        "not_voting": 1,
+        "roll_calls": 21,
+        "share": 0.047619047619047616
+      },
+      "notes": [],
+      "politician": {
+        "bioguide": "D000563",
+        "chamber": "upper",
+        "district": null,
+        "id": "ocd-person/7d0c4665-2bcf-5e53-b450-25461cd13d85",
+        "name": "Dick Durbin",
+        "office": "us_senate",
+        "office_label": "U.S. Senate",
+        "party": "Democratic",
+        "photo_url": "https://unitedstates.github.io/images/congress/225x275/D000563.jpg",
+        "start": "2021-01-03",
+        "state": "il"
+      },
+      "sponsored": [
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/S5767",
+            "identifier": "S 5767",
+            "jurisdiction": "usa",
+            "latest_action": "Read twice and referred to the Committee on Health, Education, Labor, and Pensions. (text: CR S5761-5771)",
+            "latest_action_date": "2026-11-18T05:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "Student Loan Borrower Bill of Rights"
+          },
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/S5767/metadata.json",
+            "repo": "usa-legislation",
+            "source_url": "https://congress.gov/bill/119th-congress/senate-bill/5767"
+          },
+          "date": "2026-11-18",
+          "match": {
+            "as_written": "Richard J. Durbin",
+            "confidence": "exact",
+            "method": "bioguide"
+          },
+          "role": "primary"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/S5722",
+            "identifier": "S 5722",
+            "jurisdiction": "usa",
+            "latest_action": "Read twice and referred to the Committee on Health, Education, Labor, and Pensions.",
+            "latest_action_date": "2026-11-16T05:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "Professional Student Degree Act"
+          },
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/S5722/metadata.json",
+            "repo": "usa-legislation",
+            "source_url": "https://congress.gov/bill/119th-congress/senate-bill/5722"
+          },
+          "date": "2026-11-16",
+          "match": {
+            "as_written": "Richard J. Durbin",
+            "confidence": "exact",
+            "method": "bioguide"
+          },
+          "role": "cosponsor"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/S5568",
+            "identifier": "S 5568",
+            "jurisdiction": "usa",
+            "latest_action": "Read twice and referred to the Committee on Health, Education, Labor, and Pensions.",
+            "latest_action_date": "2026-09-28T04:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "Smaller Class Sizes for Students and Educators Act of 2026"
+          },
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/S5568/metadata.json",
+            "repo": "usa-legislation",
+            "source_url": "https://congress.gov/bill/119th-congress/senate-bill/5568"
+          },
+          "date": "2026-09-28",
+          "match": {
+            "as_written": "Richard J. Durbin",
+            "confidence": "exact",
+            "method": "bioguide"
+          },
+          "role": "cosponsor"
+        }
+      ],
+      "votes": [
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/SJRES213",
+            "identifier": "SJRES 213",
+            "jurisdiction": "usa",
+            "latest_action": "Motion to proceed to consideration of measure rejected in Senate by Yea-Nay Vote. 46 - 52. Record Vote Number: 285.",
+            "latest_action_date": "2026-12-02T05:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "A joint resolution providing for congressional disapproval under chapter 8 of title 5, United States Code, of the rule submitted by U.S. Immigration and Customs Enforcement of the Department of Homeland Security relating to \"Establishing a Fixed Time Period of Admission and an Extension of Stay Procedure for Nonimmigrant Academic Students, Exchange Visitors, and Representatives of Foreign Information Media\"."
+          },
+          "chamber": "upper",
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/SJRES213/vote_event_logs.jsonl#L1",
+            "repo": "usa-legislation",
+            "source_url": "https://www.senate.gov/legislative/LIS/roll_call_votes/vote1192/vote_119_2_00285.htm"
+          },
+          "counts": {
+            "no": 52,
+            "not_voting": 2,
+            "other": 0,
+            "yes": 46
+          },
+          "date": "2026-12-02T19:00:00+00:00",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Durbin (D-IL)",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "motion": "On the Motion to Proceed S.J.Res. 213",
+          "outcome": "fail",
+          "vote": "yes"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/SJRES196",
+            "identifier": "SJRES 196",
+            "jurisdiction": "usa",
+            "latest_action": "Motion to proceed to consideration of measure rejected in Senate by Yea-Nay Vote. 45 - 52. Record Vote Number: 190. (CR S3193)",
+            "latest_action_date": "2026-06-24T04:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "schools"
+              }
+            ],
+            "title": "A joint resolution providing for congressional disapproval under chapter 8 of title 5, United States Code, of the rule submitted by the Department of Education relating to \"Reimagining and Improving Student Education-Federal Student Loan Program Final Regulations\"."
+          },
+          "chamber": "upper",
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/SJRES196/vote_event_logs.jsonl#L1",
+            "repo": "usa-legislation",
+            "source_url": "https://www.senate.gov/legislative/LIS/roll_call_votes/vote1192/vote_119_2_00190.htm"
+          },
+          "counts": {
+            "no": 52,
+            "not_voting": 3,
+            "other": 0,
+            "yes": 45
+          },
+          "date": "2026-06-24T13:16:00+00:00",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Durbin (D-IL)",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "motion": "On the Motion to Proceed S.J.Res. 196",
+          "outcome": "fail",
+          "vote": "yes"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/HR6644",
+            "identifier": "HR 6644",
+            "jurisdiction": "usa",
+            "latest_action": "Became Public Law No: 119-101.",
+            "latest_action_date": "2026-07-11T04:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "housing"
+              }
+            ],
+            "title": "21st Century ROAD to Housing Act"
+          },
+          "chamber": "upper",
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/HR6644/vote_event_logs.jsonl#L13",
+            "repo": "usa-legislation",
+            "source_url": "https://www.senate.gov/legislative/LIS/roll_call_votes/vote1192/vote_119_2_00182.htm"
+          },
+          "counts": {
+            "no": 5,
+            "not_voting": 10,
+            "other": 0,
+            "yes": 85
+          },
+          "date": "2026-06-22T21:40:00+00:00",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Durbin (D-IL)",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "motion": "On the Motion (Motion to Concur in the House Amendment to the Senate Amendment to H.R. 6644 with an Amendment (SA 5823))",
+          "outcome": "pass",
+          "vote": "yes"
+        },
+        {
+          "bill": {
+            "deep_link": "govbot://bill/usa/119/HR6644",
+            "identifier": "HR 6644",
+            "jurisdiction": "usa",
+            "latest_action": "Became Public Law No: 119-101.",
+            "latest_action_date": "2026-07-11T04:00:00+00:00",
+            "session": "119",
+            "tags": [
+              {
+                "score": 0.7200000286102295,
+                "tag": "housing"
+              }
+            ],
+            "title": "21st Century ROAD to Housing Act"
+          },
+          "chamber": "upper",
+          "citation": {
+            "commit": "6416d66",
+            "path": "country:us/state:usa/sessions/119/bills/HR6644/vote_event_logs.jsonl#L2",
+            "repo": "usa-legislation",
+            "source_url": "https://www.senate.gov/legislative/LIS/roll_call_votes/vote1192/vote_119_2_00182.htm"
+          },
+          "counts": {
+            "no": 5,
+            "not_voting": 10,
+            "other": 0,
+            "yes": 85
+          },
+          "date": "2026-06-22T09:40:00+00:00",
+          "label": "Voted yes",
+          "match": {
+            "as_written": "Durbin (D-IL)",
+            "confidence": "high",
+            "method": "exact_name"
+          },
+          "motion": "On the Motion (Motion to Concur in the House Amendment to the Senate Amendment to H.R. 6644 with an Amendment (SA 5823))",
+          "outcome": "pass",
+          "vote": "yes"
+        }
+      ]
+    }
+  ],
+  "schema": 1,
+  "since": null,
   "state": "il",
   "tags": [
     "housing",
     "schools",
     "transit"
-  ],
-  "since": null,
-  "politicians": [
-    {
-      "politician": {
-        "id": "ocd-person/adf823d2-7e3e-4a4d-898c-2dd404679012",
-        "name": "Margaret Croke",
-        "party": "Democratic",
-        "office": "state_house",
-        "office_label": "State House",
-        "chamber": "lower",
-        "district": "12",
-        "state": "il",
-        "start": "2021-01-13",
-        "bioguide": null,
-        "photo_url": null
-      },
-      "sponsored": [
-        {
-          "bill": {
-            "jurisdiction": "il",
-            "session": "104th",
-            "identifier": "HB3400",
-            "title": "RENT-SECURITY DEPOSIT LIMITS",
-            "deep_link": "govbot://bill/il/104th/HB3400",
-            "tags": [
-              {
-                "tag": "housing",
-                "score": 0.91
-              }
-            ],
-            "latest_action": "Passed Both Houses",
-            "latest_action_date": "2026-05-30"
-          },
-          "role": "primary",
-          "date": "2026-02-12",
-          "match": {
-            "confidence": "high",
-            "method": "exact_name",
-            "as_written": "Croke, Margaret"
-          },
-          "citation": {
-            "repo": "il-104th",
-            "commit": "3f9c2a1",
-            "path": "country:us/state:il/sessions/104th/bills/HB3400/metadata.json",
-            "source_url": "https://www.ilga.gov/legislation/BillStatus.asp"
-          }
-        }
-      ],
-      "votes": [
-        {
-          "bill": {
-            "jurisdiction": "il",
-            "session": "104th",
-            "identifier": "HB2210",
-            "title": "TRANSIT-REGIONAL FUNDING",
-            "deep_link": "govbot://bill/il/104th/HB2210",
-            "tags": [
-              {
-                "tag": "transit",
-                "score": 0.84
-              },
-              {
-                "tag": "taxes",
-                "score": 0.5
-              }
-            ],
-            "latest_action": "Passed Both Houses",
-            "latest_action_date": "2026-05-31"
-          },
-          "vote": "yes",
-          "label": "Voted yes",
-          "date": "2026-05-31",
-          "motion": "Third Reading",
-          "chamber": "lower",
-          "outcome": "pass",
-          "counts": {
-            "yes": 71,
-            "no": 38,
-            "not_voting": 8,
-            "other": 1
-          },
-          "match": {
-            "confidence": "high",
-            "method": "reversed_name",
-            "as_written": "Croke, Margaret"
-          },
-          "citation": {
-            "repo": "il-104th",
-            "commit": "3f9c2a1",
-            "path": "country:us/state:il/sessions/104th/bills/HB2210/logs/vote_event.json",
-            "source_url": "https://www.ilga.gov/legislation/votehistory.asp"
-          }
-        },
-        {
-          "bill": {
-            "jurisdiction": "il",
-            "session": "104th",
-            "identifier": "HB3400",
-            "title": "RENT-SECURITY DEPOSIT LIMITS",
-            "deep_link": "govbot://bill/il/104th/HB3400",
-            "tags": [
-              {
-                "tag": "housing",
-                "score": 0.91
-              }
-            ],
-            "latest_action": "Passed Both Houses",
-            "latest_action_date": "2026-05-30"
-          },
-          "vote": "not_voting",
-          "label": "Didn't vote",
-          "date": "2026-05-29",
-          "motion": "Third Reading",
-          "chamber": "lower",
-          "outcome": "pass",
-          "counts": {
-            "yes": 74,
-            "no": 35,
-            "not_voting": 8,
-            "other": 0
-          },
-          "match": {
-            "confidence": "high",
-            "method": "reversed_name",
-            "as_written": "Croke, Margaret"
-          },
-          "citation": {
-            "repo": "il-104th",
-            "commit": "3f9c2a1",
-            "path": "country:us/state:il/sessions/104th/bills/HB3400/logs/vote_event.json",
-            "source_url": "https://www.ilga.gov/legislation/votehistory.asp"
-          }
-        }
-      ],
-      "missed": {
-        "roll_calls": 2,
-        "not_voting": 1,
-        "share": 0.5
-      },
-      "by_tag": {
-        "housing": {
-          "sponsored": 1,
-          "cosponsored": 0,
-          "yes": 0,
-          "no": 0,
-          "not_voting": 1
-        },
-        "transit": {
-          "sponsored": 0,
-          "cosponsored": 0,
-          "yes": 1,
-          "no": 0,
-          "not_voting": 0
-        },
-        "schools": {
-          "sponsored": 0,
-          "cosponsored": 0,
-          "yes": 0,
-          "no": 0,
-          "not_voting": 0
-        }
-      },
-      "notes": []
-    },
-    {
-      "politician": {
-        "id": "ocd-person/6c0069de-c064-412e-ae45-9e87d6ee3dae",
-        "name": "Sara Feigenholtz",
-        "party": "Democratic",
-        "office": "state_senate",
-        "office_label": "State Senate",
-        "chamber": "upper",
-        "district": "6",
-        "state": "il",
-        "start": "2020-01-21",
-        "bioguide": null,
-        "photo_url": null
-      },
-      "sponsored": [
-        {
-          "bill": {
-            "jurisdiction": "il",
-            "session": "104th",
-            "identifier": "SB1980",
-            "title": "SCHOOLS-FREE MEALS",
-            "deep_link": "govbot://bill/il/104th/SB1980",
-            "tags": [
-              {
-                "tag": "schools",
-                "score": 0.88
-              }
-            ],
-            "latest_action": "Public Act 104-0201",
-            "latest_action_date": "2026-08-09"
-          },
-          "role": "cosponsor",
-          "date": "2026-03-02",
-          "match": {
-            "confidence": "exact",
-            "method": "bioguide",
-            "as_written": "Feigenholtz"
-          },
-          "citation": {
-            "repo": "il-104th",
-            "commit": "3f9c2a1",
-            "path": "country:us/state:il/sessions/104th/bills/SB1980/metadata.json",
-            "source_url": "https://www.ilga.gov/legislation/BillStatus.asp"
-          }
-        }
-      ],
-      "votes": [
-        {
-          "bill": {
-            "jurisdiction": "il",
-            "session": "104th",
-            "identifier": "SB1980",
-            "title": "SCHOOLS-FREE MEALS",
-            "deep_link": "govbot://bill/il/104th/SB1980",
-            "tags": [
-              {
-                "tag": "schools",
-                "score": 0.88
-              }
-            ],
-            "latest_action": "Public Act 104-0201",
-            "latest_action_date": "2026-08-09"
-          },
-          "vote": "yes",
-          "label": "Voted yes",
-          "date": "2026-04-22",
-          "motion": "Third Reading",
-          "chamber": "upper",
-          "outcome": "pass",
-          "counts": {
-            "yes": 45,
-            "no": 10,
-            "not_voting": 4,
-            "other": 0
-          },
-          "match": {
-            "confidence": "medium",
-            "method": "surname_initial",
-            "as_written": "Feigenholtz, S."
-          },
-          "citation": {
-            "repo": "il-104th",
-            "commit": "3f9c2a1",
-            "path": "country:us/state:il/sessions/104th/bills/SB1980/logs/vote_event.json",
-            "source_url": "https://www.ilga.gov/legislation/votehistory.asp"
-          }
-        }
-      ],
-      "missed": {
-        "roll_calls": 1,
-        "not_voting": 0,
-        "share": 0.0
-      },
-      "by_tag": {
-        "housing": {
-          "sponsored": 0,
-          "cosponsored": 0,
-          "yes": 0,
-          "no": 0,
-          "not_voting": 0
-        },
-        "transit": {
-          "sponsored": 0,
-          "cosponsored": 0,
-          "yes": 0,
-          "no": 0,
-          "not_voting": 0
-        },
-        "schools": {
-          "sponsored": 0,
-          "cosponsored": 1,
-          "yes": 1,
-          "no": 0,
-          "not_voting": 0
-        }
-      },
-      "unmatched": [
-        {
-          "as_written": "Feigenholtz",
-          "reason": "One roll call wrote only the surname; two senators could match, so it was not counted."
-        }
-      ],
-      "notes": []
-    },
-    {
-      "politician": {
-        "id": "ocd-person/a494987e-6674-5df8-a8b2-de4b5a99de86",
-        "name": "Danny Davis",
-        "party": "Democratic",
-        "office": "us_house",
-        "office_label": "U.S. House",
-        "chamber": "lower",
-        "district": "7",
-        "state": "il",
-        "start": "2025-01-03",
-        "bioguide": "D000096",
-        "photo_url": "https://unitedstates.github.io/images/congress/225x275/D000096.jpg"
-      },
-      "sponsored": [],
-      "votes": [],
-      "missed": {
-        "roll_calls": 0,
-        "not_voting": 0,
-        "share": null
-      },
-      "by_tag": {
-        "housing": {
-          "sponsored": 0,
-          "cosponsored": 0,
-          "yes": 0,
-          "no": 0,
-          "not_voting": 0
-        },
-        "transit": {
-          "sponsored": 0,
-          "cosponsored": 0,
-          "yes": 0,
-          "no": 0,
-          "not_voting": 0
-        },
-        "schools": {
-          "sponsored": 0,
-          "cosponsored": 0,
-          "yes": 0,
-          "no": 0,
-          "not_voting": 0
-        }
-      },
-      "notes": [
-        "No roll calls on bills tagged with these issues in the downloaded Congress data."
-      ]
-    },
-    {
-      "politician": {
-        "id": "ocd-person/c02182c1-3275-5f3e-9c66-2f0873cc72c7",
-        "name": "Tammy Duckworth",
-        "party": "Democratic",
-        "office": "us_senate",
-        "office_label": "U.S. Senate",
-        "chamber": "upper",
-        "district": null,
-        "state": "il",
-        "start": "2023-01-03",
-        "bioguide": "D000622",
-        "photo_url": "https://unitedstates.github.io/images/congress/225x275/D000622.jpg"
-      },
-      "sponsored": [],
-      "votes": [],
-      "missed": {
-        "roll_calls": 0,
-        "not_voting": 0,
-        "share": null
-      },
-      "by_tag": {
-        "housing": {
-          "sponsored": 0,
-          "cosponsored": 0,
-          "yes": 0,
-          "no": 0,
-          "not_voting": 0
-        },
-        "transit": {
-          "sponsored": 0,
-          "cosponsored": 0,
-          "yes": 0,
-          "no": 0,
-          "not_voting": 0
-        },
-        "schools": {
-          "sponsored": 0,
-          "cosponsored": 0,
-          "yes": 0,
-          "no": 0,
-          "not_voting": 0
-        }
-      },
-      "notes": [
-        "No roll calls on bills tagged with these issues in the downloaded Congress data."
-      ]
-    },
-    {
-      "politician": {
-        "id": "ocd-person/7d0c4665-2bcf-5e53-b450-25461cd13d85",
-        "name": "Dick Durbin",
-        "party": "Democratic",
-        "office": "us_senate",
-        "office_label": "U.S. Senate",
-        "chamber": "upper",
-        "district": null,
-        "state": "il",
-        "start": "2021-01-03",
-        "bioguide": "D000563",
-        "photo_url": "https://unitedstates.github.io/images/congress/225x275/D000563.jpg"
-      },
-      "sponsored": [],
-      "votes": [],
-      "missed": {
-        "roll_calls": 0,
-        "not_voting": 0,
-        "share": null
-      },
-      "by_tag": {
-        "housing": {
-          "sponsored": 0,
-          "cosponsored": 0,
-          "yes": 0,
-          "no": 0,
-          "not_voting": 0
-        },
-        "transit": {
-          "sponsored": 0,
-          "cosponsored": 0,
-          "yes": 0,
-          "no": 0,
-          "not_voting": 0
-        },
-        "schools": {
-          "sponsored": 0,
-          "cosponsored": 0,
-          "yes": 0,
-          "no": 0,
-          "not_voting": 0
-        }
-      },
-      "notes": [
-        "No roll calls on bills tagged with these issues in the downloaded Congress data."
-      ]
-    }
-  ],
-  "feed": [
-    {
-      "date": "2026-08-09",
-      "kind": "signed",
-      "politician_id": "ocd-person/6c0069de-c064-412e-ae45-9e87d6ee3dae",
-      "text": "SB1980 (school meals), which Sen. Sara Feigenholtz co-sponsored, was signed: Public Act 104-0201",
-      "bill": {
-        "jurisdiction": "il",
-        "session": "104th",
-        "identifier": "SB1980",
-        "title": "SCHOOLS-FREE MEALS",
-        "deep_link": "govbot://bill/il/104th/SB1980",
-        "tags": [
-          {
-            "tag": "schools",
-            "score": 0.88
-          }
-        ],
-        "latest_action": "Public Act 104-0201",
-        "latest_action_date": "2026-08-09"
-      },
-      "citation": {
-        "repo": "il-104th",
-        "commit": "3f9c2a1",
-        "path": "country:us/state:il/sessions/104th/bills/SB1980/metadata.json",
-        "source_url": "https://www.ilga.gov/legislation/BillStatus.asp"
-      }
-    },
-    {
-      "date": "2026-05-31",
-      "kind": "voted",
-      "politician_id": "ocd-person/adf823d2-7e3e-4a4d-898c-2dd404679012",
-      "text": "Rep. Margaret Croke voted yes on HB2210 (transit funding), third reading",
-      "bill": {
-        "jurisdiction": "il",
-        "session": "104th",
-        "identifier": "HB2210",
-        "title": "TRANSIT-REGIONAL FUNDING",
-        "deep_link": "govbot://bill/il/104th/HB2210",
-        "tags": [
-          {
-            "tag": "transit",
-            "score": 0.84
-          },
-          {
-            "tag": "taxes",
-            "score": 0.5
-          }
-        ],
-        "latest_action": "Passed Both Houses",
-        "latest_action_date": "2026-05-31"
-      },
-      "vote": "yes",
-      "citation": {
-        "repo": "il-104th",
-        "commit": "3f9c2a1",
-        "path": "country:us/state:il/sessions/104th/bills/HB2210/logs/vote_event.json"
-      }
-    },
-    {
-      "date": "2026-05-29",
-      "kind": "voted",
-      "politician_id": "ocd-person/adf823d2-7e3e-4a4d-898c-2dd404679012",
-      "text": "Rep. Margaret Croke didn't vote on HB3400 (rent deposits), third reading",
-      "bill": {
-        "jurisdiction": "il",
-        "session": "104th",
-        "identifier": "HB3400",
-        "title": "RENT-SECURITY DEPOSIT LIMITS",
-        "deep_link": "govbot://bill/il/104th/HB3400",
-        "tags": [
-          {
-            "tag": "housing",
-            "score": 0.91
-          }
-        ],
-        "latest_action": "Passed Both Houses",
-        "latest_action_date": "2026-05-30"
-      },
-      "vote": "not_voting",
-      "citation": {
-        "repo": "il-104th",
-        "commit": "3f9c2a1",
-        "path": "country:us/state:il/sessions/104th/bills/HB3400/logs/vote_event.json"
-      }
-    },
-    {
-      "date": "2026-04-22",
-      "kind": "voted",
-      "politician_id": "ocd-person/6c0069de-c064-412e-ae45-9e87d6ee3dae",
-      "text": "Sen. Sara Feigenholtz voted yes on SB1980 (school meals), third reading",
-      "bill": {
-        "jurisdiction": "il",
-        "session": "104th",
-        "identifier": "SB1980",
-        "title": "SCHOOLS-FREE MEALS",
-        "deep_link": "govbot://bill/il/104th/SB1980",
-        "tags": [
-          {
-            "tag": "schools",
-            "score": 0.88
-          }
-        ],
-        "latest_action": "Public Act 104-0201",
-        "latest_action_date": "2026-08-09"
-      },
-      "vote": "yes",
-      "citation": {
-        "repo": "il-104th",
-        "commit": "3f9c2a1",
-        "path": "country:us/state:il/sessions/104th/bills/SB1980/logs/vote_event.json"
-      }
-    },
-    {
-      "date": "2026-03-02",
-      "kind": "sponsored",
-      "politician_id": "ocd-person/6c0069de-c064-412e-ae45-9e87d6ee3dae",
-      "text": "Sen. Sara Feigenholtz co-sponsored SB1980 (school meals)",
-      "bill": {
-        "jurisdiction": "il",
-        "session": "104th",
-        "identifier": "SB1980",
-        "title": "SCHOOLS-FREE MEALS",
-        "deep_link": "govbot://bill/il/104th/SB1980",
-        "tags": [
-          {
-            "tag": "schools",
-            "score": 0.88
-          }
-        ],
-        "latest_action": "Public Act 104-0201",
-        "latest_action_date": "2026-08-09"
-      },
-      "citation": {
-        "repo": "il-104th",
-        "commit": "3f9c2a1",
-        "path": "country:us/state:il/sessions/104th/bills/SB1980/metadata.json"
-      }
-    },
-    {
-      "date": "2026-02-12",
-      "kind": "introduced",
-      "politician_id": "ocd-person/adf823d2-7e3e-4a4d-898c-2dd404679012",
-      "text": "Rep. Margaret Croke introduced HB3400 (rent deposits)",
-      "bill": {
-        "jurisdiction": "il",
-        "session": "104th",
-        "identifier": "HB3400",
-        "title": "RENT-SECURITY DEPOSIT LIMITS",
-        "deep_link": "govbot://bill/il/104th/HB3400",
-        "tags": [
-          {
-            "tag": "housing",
-            "score": 0.91
-          }
-        ],
-        "latest_action": "Passed Both Houses",
-        "latest_action_date": "2026-05-30"
-      },
-      "citation": {
-        "repo": "il-104th",
-        "commit": "3f9c2a1",
-        "path": "country:us/state:il/sessions/104th/bills/HB3400/metadata.json"
-      }
-    }
-  ],
-  "coverage": {
-    "sessions": [
-      "il/104th",
-      "usa/119"
-    ],
-    "bills_scanned": 11200,
-    "bills_tagged": 142,
-    "tagged_fraction": 0.62,
-    "notes": [
-      "This is sample data for building the screen, not real votes.",
-      "Illinois publishes floor roll calls only; committee votes are not counted."
-    ]
-  }
+  ]
 }
