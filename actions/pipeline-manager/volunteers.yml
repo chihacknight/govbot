@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=./volunteers.schema.json
+# P2P scraping: who may scrape which session pair on their own machine, and with what limits.
+# `work_list.py build` turns this plus jurisdictions.yml into the work list that govbot signs
+# (`govbot sign sign --type work`) and publishes to the intake. Design: the "P2P:" PRs (#418, #419).
+#
+#   image          the OpenStates image, pinned by digest (volunteers never run a tag)
+#   job_defaults   limits for every job: timeout_minutes, cpus, memory_mb, max_disk_mb, rpm
+#                  (requests per minute to the legislature's site; volunteers never use --fastmode)
+#   jobs           optional per-pair overrides of job_defaults, keyed by pair key (e.g. ar-2027)
+#   volunteers     invite-only: name, key (from `govbot contribute init`), the pairs delegated
+#                  to them. A pair with no volunteer is not in the work list.
+image: openstates/scrapers@sha256:b192aca2dea6fb7f9de0317cb45a7e3bacd558f841a42ed6069b29fc8a6c3b27
+platform: linux/amd64
+validity_hours: 48
+job_defaults:
+  timeout_minutes: 120
+  cpus: 1
+  memory_mb: 2048
+  max_disk_mb: 4000
+  rpm: 60
+jobs: {}
+volunteers: []

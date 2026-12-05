@@ -21,7 +21,8 @@ Per state:
   mi mp nj oh pa usa vi).
 
 Readers: the govbot CLI (`just generate` builds its state and repo list from this file), the site
-build (`scripts/data_repos.py`, `scripts/build_catalog.py`), the fleet monitor and the audits.
+build (`scripts/data_repos.py`, `scripts/build_catalog.py`), the fleet monitor, the audits and the P2P
+work list (`work_list.py`).
 
 ## jurisdictions.py
 
@@ -50,12 +51,29 @@ Give the session `schedule: manual` (or remove its schedule) and re-run `jurisdi
 for it. Moving a finished pair to `govbot-archive` and archiving it is a separate, by-hand step;
 the pattern is in the repo-reorg notes (`govbot-archive/wy-2026`).
 
+## volunteers.yml and work_list.py (P2P scraping)
+
+Volunteers can run a session pair's scrape on their own machine with `govbot contribute run`
+(design: the "P2P:" PRs). `volunteers.yml` (schema: `volunteers.schema.json`) holds the
+OpenStates image pinned by digest, the job limits (`job_defaults`, per-pair overrides in `jobs`;
+`rpm` is the request rate, volunteers never use `--fastmode`), and the invite-only volunteers:
+a name, the public key from `govbot contribute init`, and the pairs delegated to them.
+
+```bash
+python3 work_list.py build -o work.json     # one job per pair that has a volunteer
+govbot sign sign --key publisher.key --type work work.json > work.signed.json
+```
+
+The output's shape is `schemas/govbot.p2p.work.schema.json`. The sequence is the issue time in
+Unix seconds, so each build is higher than the last. A pair on a custom `docker_image`, or CA
+(it needs MySQL), is refused rather than offered to volunteers.
+
 ## Tests
 
 ```bash
-python3 test_jurisdictions.py   # the file against its schema, and the tool (offline)
+python3 test_jurisdictions.py   # the file against its schema, the tool and work_list.py (offline)
 python3 test_moved.py           # the redirect guard (offline)
-./render-snapshots.sh           # every pair into __snapshots__/jurisdictions/
+./render-snapshots.sh           # every pair into __snapshots__/jurisdictions/, work lists into __snapshots__/work/
 ```
 
 ## Other scripts

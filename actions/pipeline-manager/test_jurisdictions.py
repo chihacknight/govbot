@@ -311,5 +311,86 @@ class Tool(unittest.TestCase):
             tool.main(["apply"])
 
 
+class WorkList(unittest.TestCase):
+    """work_list.py: the P2P work list from jurisdictions.yml + volunteers.yml."""
+
+    work = load("work_list")
+    NOW = __import__("datetime").datetime(2026, 12, 5, tzinfo=__import__("datetime").timezone.utc)
+    KEY_A = "ed25519:GEDVbtEw3UMWchy9u1fTrttj+61cd6SzUVllTebAA3I="
+    KEY_B = "ed25519:" + "B" * 42 + "A="
+
+    def vol(self, **over):
+        v = yaml.safe_load((HERE / "volunteers.example.yml").read_text())
+        v.update(over)
+        return v
+
+    def schema(self, name):
+        import json
+        return json.loads((HERE / name).read_text())
+
+    def test_volunteer_files_match_their_schema(self):
+        from jsonschema import validate
+        for name in ("volunteers.yml", "volunteers.example.yml"):
+            validate(yaml.safe_load((HERE / name).read_text()), self.schema("volunteers.schema.json"))
+
+    def test_output_matches_the_work_schema(self):
+        from jsonschema import validate
+        out = self.work.build(NEW, self.vol(), self.NOW)
+        validate(out, self.schema("../../schemas/govbot.p2p.work.schema.json"))
+        self.assertEqual([j["id"] for j in out["jobs"]], ["ar-2027", "mt-2027"])
+        ar = out["jobs"][0]
+        self.assertEqual((ar["state"], ar["session"], ar["scrapers"], ar["rpm"]), ("ar", "2027", ["bills"], 30))
+        self.assertEqual(out["jobs"][1]["rpm"], 60)  # the default where there is no override
+        self.assertEqual((out["subject"], out["issued_at"], out["expires_at"]),
+                         ("work", "2026-12-05T00:00:00Z", "2026-12-07T00:00:00Z"))
+
+    def test_only_delegated_pairs_and_sorted_unique_keys(self):
+        v = self.vol(volunteers=[
+            {"name": "b", "key": self.KEY_B, "jobs": ["ar-2027"]},
+            {"name": "a", "key": self.KEY_A, "jobs": ["ar-2027"]},
+        ])
+        out = self.work.build(NEW, v, self.NOW)
+        self.assertEqual([j["id"] for j in out["jobs"]], ["ar-2027"])
+        self.assertEqual(out["jobs"][0]["delegates"], sorted([self.KEY_A, self.KEY_B]))
+        self.assertEqual(self.work.build(NEW, self.vol(volunteers=[]), self.NOW)["jobs"], [])
+
+    def test_scrapers_come_from_jurisdictions_yml(self):
+        tx = self.work.build(NEW, self.vol(jobs={}, volunteers=[{"name": "a", "key": self.KEY_A, "jobs": ["tx-90r"]}]), self.NOW)
+        self.assertEqual(tx["jobs"][0]["scrapers"], ["bills", "votes"])
+
+    def test_sequence_grows_with_time(self):
+        later = self.NOW + __import__("datetime").timedelta(minutes=1)
+        self.assertGreater(self.work.build(NEW, self.vol(), later)["sequence"], self.work.build(NEW, self.vol(), self.NOW)["sequence"])
+        self.assertEqual(self.work.build(NEW, self.vol(), self.NOW, sequence=7)["sequence"], 7)
+
+    def test_bad_inputs_are_refused(self):
+        cases = {
+            "not a session pair": self.vol(volunteers=[{"name": "a", "key": self.KEY_A, "jobs": ["zz-1999"]}]),
+            "pinned by digest": self.vol(image="openstates/scrapers:latest"),
+            "validity_hours": self.vol(validity_hours=200),
+            "ed25519:<base64": self.vol(volunteers=[{"name": "a", "key": "ed25519:short=", "jobs": []}]),
+            "listed twice": self.vol(volunteers=[{"name": "a", "key": self.KEY_A, "jobs": []},
+                                                 {"name": "b", "key": self.KEY_A, "jobs": []}]),
+            "unknown fields": self.vol(jobs={"ar-2027": {"fastmode": True}}),
+            "jobs: zz-1": self.vol(jobs={"zz-1": {"rpm": 1}}),
+            "job_defaults needs": self.vol(job_defaults={"rpm": 60}),
+        }
+        for want, v in cases.items():
+            with self.subTest(want):
+                with self.assertRaises(SystemExit) as e:
+                    self.work.build(NEW, v, self.NOW)
+                self.assertIn(want, str(e.exception))
+
+    def test_a_pair_on_a_custom_image_is_not_offered(self):
+        import copy
+        cfg = copy.deepcopy(NEW)
+        for sess in cfg["states"]["ar"]["sessions"]:
+            if str(sess["id"]) == "2027":
+                sess["docker_image"] = "ghcr.io/x/openstates:test"
+        with self.assertRaises(SystemExit) as e:
+            self.work.build(cfg, self.vol(), self.NOW)
+        self.assertIn("not the pinned", str(e.exception))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
