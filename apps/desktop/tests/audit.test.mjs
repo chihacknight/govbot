@@ -25,9 +25,12 @@ test("plain lines: missed votes, matches, coverage, initials, the question for C
   assert.equal(missedLine({ roll_calls: 0, not_voting: 0, share: null }), "No roll calls on your issues yet");
   assert.equal(missedLine({ roll_calls: 1, not_voting: 0, share: 0 }), "Voted on the one roll call on your issues");
   assert.equal(matchNote({ confidence: "exact", method: "bioguide" }), "");
+  assert.equal(matchNote({ confidence: "high", method: "exact_name", as_written: "Margaret Croke" }, "Margaret Croke"), "");
+  assert.equal(matchNote({ confidence: "high", method: "reversed_name", as_written: "Croke, Margaret" }, "Margaret Croke"), 'Name matched (written "Croke, Margaret")');
   assert.equal(matchNote({ confidence: "medium", method: "unique_surname", as_written: "Croke" }), 'Likely match (written "Croke"), check the record');
   assert.equal(coverageLine({ sessions: [], bills_scanned: 11200, bills_tagged: 142, tagged_fraction: 0.62, notes: [] }),
     "142 bills on your issues, out of 11,200 checked, 62% of them scored for your issues so far.");
+  assert.match(coverageLine({ sessions: [], bills_scanned: 33106, bills_tagged: 60, tagged_fraction: 0.0047, notes: [] }), /under 1% of them scored/);
   assert.equal(initials("Margaret Croke"), "MC");
   assert.equal(initials("Dick Durbin Jr."), "DJ");
   const p = readAudit(text).politicians[0].politician;
@@ -48,4 +51,10 @@ test("what's missing is said plainly: seats, votes, bills on your issues", async
   assert.match(gaps(unscored, "Illinois")[0], /has been checked against your issues yet/);
   const none = { ...a, coverage: { ...a.coverage, bills_tagged: 0, tagged_fraction: 1 } };
   assert.equal(gaps(none, "Illinois")[0], "None of the 11,200 downloaded bills matched your issues.");
+});
+
+test("a card lists the bills they led first, then the newest", async () => {
+  const { sponsoredFirst } = await import("../src/politicians/audit.ts");
+  const s = (role, date, id) => ({ role, date, bill: { identifier: id } });
+  assert.deepEqual(sponsoredFirst([s("cosponsor", "2026-03-01", "A"), s("primary", "2025-01-01", "B"), s("cosponsor", "2026-05-01", "C"), s("primary", "2026-01-01", "D")]).map((x) => x.bill.identifier), ["D", "B", "C", "A"]);
 });

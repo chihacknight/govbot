@@ -5,8 +5,7 @@
 //!   argument) once to the U.S. Census geocoder and prints only the district ids. Nothing
 //!   is written: the window keeps the district numbers, never the address.
 //! - `my_audit`: `govbot audit` for the saved districts and issues, read from this computer
-//!   (schemas/govbot.audit.schema.json). Until that command ships, `GOVBOT_AUDIT_FIXTURE`
-//!   names a file to answer with instead, for building the screen.
+//!   (schemas/govbot.audit.schema.json).
 
 use std::io::Write;
 use std::process::Stdio;
@@ -61,9 +60,6 @@ fn audit_args(state: &str, lower: &str, upper: &str, cd: &str, tags: &[String]) 
 pub async fn my_audit(state: String, lower: String, upper: String, cd: String, tags: Vec<String>) -> Result<String, String> {
     blocking(move || {
         let args = audit_args(&state, &lower, &upper, &cd, &tags)?;
-        if let Ok(file) = std::env::var("GOVBOT_AUDIT_FIXTURE") {
-            return std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"));
-        }
         let mut c = command(app_cli());
         c.args(&args).current_dir(workspace());
         run_output(c, "govbot audit")

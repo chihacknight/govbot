@@ -8,7 +8,7 @@
   import BillPanel from "../explorer/BillPanel.svelte";
   import type { BillRef } from "../explorer/explorer.ts";
   import type { Person, Roster } from "../explorer/people.ts";
-  import { FEED_LABEL, askClaude, billRef, byOffice, coverageLine, gaps, initials, matchNote, missedLine, readAudit, type Audit } from "./audit.ts";
+  import { FEED_LABEL, askClaude, billRef, byOffice, coverageLine, gaps, initials, matchNote, missedLine, readAudit, sponsoredFirst, type Audit } from "./audit.ts";
   import { ISSUES, MINE_KEY, fromLocate, issueTag, readMine, seats, type Mine } from "./mine.ts";
 
   type Props = {
@@ -145,6 +145,7 @@
   }
   function forget() {
     localStorage.removeItem(MINE_KEY);
+    localStorage.removeItem(AUDIT_KEY);
     mine = null;
     audit = null;
     draft = { state: "", lower: "", upper: "", cd: "", issues: [] };
@@ -155,11 +156,28 @@
   let audit = $state.raw<Audit | null>(null);
   let auditError = $state("");
   let auditing = $state(false);
+  // `govbot audit` reads every downloaded bill, which can take a minute, so the last answer
+  // for the same districts and issues is kept and shown at once while a fresh one is read.
+  const AUDIT_KEY = "govbot-my-politicians-audit";
+  const auditKey = (m: Mine) => JSON.stringify([m.state, m.lower, m.upper, m.cd, m.issues]);
   async function runAudit(m: Mine) {
     auditing = true;
     auditError = "";
+    const key = auditKey(m);
     try {
-      audit = readAudit(await invoke<string>("my_audit", { state: m.state, lower: m.lower, upper: m.upper, cd: m.cd, tags: m.issues }));
+      const kept = JSON.parse(localStorage.getItem(AUDIT_KEY) ?? "null");
+      if (kept?.key === key && !audit) audit = readAudit(kept.text);
+    } catch {
+      localStorage.removeItem(AUDIT_KEY);
+    }
+    try {
+      const text = await invoke<string>("my_audit", { state: m.state, lower: m.lower, upper: m.upper, cd: m.cd, tags: m.issues });
+      audit = readAudit(text);
+      try {
+        localStorage.setItem(AUDIT_KEY, JSON.stringify({ key, text }));
+      } catch {
+        // Too big to keep: the next visit reads it again.
+      }
     } catch (e) {
       auditError = String(e);
     } finally {
@@ -194,6 +212,16 @@
     setTimeout(() => copied === p.id && (copied = ""), 2500);
   }
   const tagWords = (t: string) => t.replace(/-/g, " ");
+  // Each card shows its newest few of each list; "Show all" opens the rest.
+  const FEW = 4;
+  let feedShown = $state(20);
+  let all = $state(new Set<string>());
+  function more(k: string) {
+    const next = new Set(all);
+    if (next.has(k)) next.delete(k);
+    else next.add(k);
+    all = next;
+  }
 </script>
 
 <div class="intro">
@@ -320,8 +348,11 @@
     </div>
   </div>
   {#if auditing}
-    <p class="note" role="status">Checking what your politicians did on your issues…</p>
-  {:else if auditError}
+    <p class="note" role="status">
+      {audit ? "Showing your last look; checking the data on this computer for anything new…" : "Checking what your politicians did on your issues. The first look can take a minute or two."}
+    </p>
+  {/if}
+  {#if auditError}
     <p class="error" role="alert">Couldn't read what your politicians did: {auditError}</p>
     <button class="ghost sm" onclick={() => mine && runAudit(mine)}>Try again</button>
   {:else if audit}
@@ -357,24 +388,26 @@
           {#if c.sponsored.length}
             <h3>Sponsored</h3>
             <ul class="items">
-              {#each c.sponsored as sp (sp.bill.deep_link)}
+              {#each all.has(`s${p.id}`) ? sponsoredFirst(c.sponsored) : sponsoredFirst(c.sponsored).slice(0, FEW) as sp (sp.bill.deep_link)}
                 <li>
                   <button class="bill-id" onclick={(e) => openBill(sp.bill, e.currentTarget)} aria-label={`Open ${sp.bill.identifier}, ${sp.bill.title}`}>{sp.bill.identifier}</button>
-                  <span class="what">{sp.bill.title}<span class="sub">{sp.role === "primary" ? "Sponsored" : "Co-sponsored"}{sp.date ? `, ${sp.date}` : ""}{matchNote(sp.match) ? ` · ${matchNote(sp.match)}` : ""}</span></span>
+                  <span class="what">{sp.bill.title}<span class="sub">{sp.role === "primary" ? "Sponsored" : "Co-sponsored"}{sp.date ? `, ${sp.date}` : ""}{matchNote(sp.match, p.name) ? ` · ${matchNote(sp.match, p.name)}` : ""}</span></span>
                 </li>
               {/each}
             </ul>
+            {#if c.sponsored.length > FEW}<button class="link" onclick={() => more(`s${p.id}`)}>{all.has(`s${p.id}`) ? "Show fewer" : `Show all ${c.sponsored.length}`}</button>{/if}
           {/if}
           {#if c.votes.length}
             <h3>Votes</h3>
             <ul class="items">
-              {#each c.votes as v (v.citation.path + v.date + v.motion)}
+              {#each all.has(`v${p.id}`) ? c.votes : c.votes.slice(0, FEW) as v (v.citation.path + v.date + v.motion)}
                 <li>
                   <button class="bill-id" onclick={(e) => openBill(v.bill, e.currentTarget)} aria-label={`Open ${v.bill.identifier}, ${v.bill.title}`}>{v.bill.identifier}</button>
-                  <span class="what"><span><span class={`vote ${VOTE_CLASS[v.vote]}`}>{v.label}</span> {v.bill.title}</span><span class="sub">{v.motion}, {v.date} · {v.outcome === "pass" ? "Passed" : v.outcome === "fail" ? "Failed" : v.outcome}{v.counts ? ` ${v.counts.yes}-${v.counts.no}` : ""}{matchNote(v.match) ? ` · ${matchNote(v.match)}` : ""}</span></span>
+                  <span class="what"><span><span class={`vote ${VOTE_CLASS[v.vote]}`}>{v.label}</span> {v.bill.title}</span><span class="sub">{v.motion}, {v.date} · {v.outcome === "pass" ? "Passed" : v.outcome === "fail" ? "Failed" : v.outcome}{v.counts ? ` ${v.counts.yes}-${v.counts.no}` : ""}{matchNote(v.match, p.name) ? ` · ${matchNote(v.match, p.name)}` : ""}</span></span>
                 </li>
               {/each}
             </ul>
+            {#if c.votes.length > FEW}<button class="link" onclick={() => more(`v${p.id}`)}>{all.has(`v${p.id}`) ? "Show fewer" : `Show all ${c.votes.length}`}</button>{/if}
           {/if}
           {#if !c.sponsored.length && !c.votes.length}<p class="small">Nothing on your issues in the downloaded data yet.</p>{/if}
           {#if c.missed.roll_calls}<p class="small missed">{missedLine(c.missed)}</p>{/if}
@@ -390,7 +423,7 @@
       <h2 id="feed-h">What they did on your issues</h2>
       {#if audit.feed.length}
         <ol>
-          {#each audit.feed as f, i (i)}
+          {#each audit.feed.slice(0, feedShown) as f, i (i)}
             <li>
               <span class="when">{f.date}</span>
               <span class={`kind ${f.kind}`}>{FEED_LABEL[f.kind]}</span>
@@ -399,6 +432,10 @@
             </li>
           {/each}
         </ol>
+        {#if audit.feed.length > feedShown}
+          <button class="ghost sm" onclick={() => (feedShown += 20)}>Show {Math.min(20, audit.feed.length - feedShown)} more</button>
+          <span class="small">Showing {feedShown} of {audit.feed.length}</span>
+        {/if}
       {:else}
         <p class="small">Nothing yet on your issues in the downloaded data.</p>
       {/if}
@@ -691,6 +728,16 @@
   }
   .vote.nv {
     color: var(--gb-text-muted);
+  }
+  .link {
+    font: inherit;
+    font-size: 13px;
+    background: none;
+    border: none;
+    padding: 4px 0;
+    color: var(--gb-link, var(--gb-primary));
+    text-decoration: underline;
+    cursor: pointer;
   }
   .missed {
     margin: 12px 0 8px;

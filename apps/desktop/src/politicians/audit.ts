@@ -111,8 +111,10 @@ export function missedLine(m: Audited["missed"]): string {
 }
 
 /** The plain words for a match that isn't certain; "" when it is. */
-export function matchNote(m: Match): string {
+export function matchNote(m: Match, name = ""): string {
   if (m.confidence === "exact") return "";
+  // Written exactly as the person's own name: nothing to flag.
+  if (m.confidence === "high" && m.as_written && m.as_written.trim().toLowerCase() === name.trim().toLowerCase()) return "";
   const how = m.as_written ? ` (written "${m.as_written}")` : "";
   return m.confidence === "high" ? `Name matched${how}` : `Likely match${how}, check the record`;
 }
@@ -134,7 +136,8 @@ export const FEED_LABEL: Record<FeedItem["kind"], string> = {
 
 /** The coverage line: how much of the downloaded data the issues could be checked against. */
 export function coverageLine(c: Audit["coverage"]): string {
-  const frac = c.tagged_fraction === null ? "" : `, ${Math.round(c.tagged_fraction * 100)}% of them scored for your issues so far`;
+  const pct = c.tagged_fraction === null ? null : c.tagged_fraction * 100;
+  const frac = pct === null ? "" : `, ${pct > 0 && pct < 1 ? "under 1%" : `${Math.round(pct)}%`} of them scored for your issues so far`;
   return `${c.bills_tagged.toLocaleString("en-US")} bills on your issues, out of ${c.bills_scanned.toLocaleString("en-US")} checked${frac}.`;
 }
 
@@ -177,4 +180,9 @@ export function gaps(a: Audit, stateName: string): string[] {
     out.push(`The downloaded data has no roll-call votes on your issues, so the cards show only what was sponsored.`);
   }
   return out;
+}
+
+/** A card's sponsored bills: the ones they led first, then the newest. */
+export function sponsoredFirst(list: Sponsorship[]): Sponsorship[] {
+  return [...list].sort((a, b) => Number(b.role === "primary") - Number(a.role === "primary") || (b.date ?? "").localeCompare(a.date ?? ""));
 }
