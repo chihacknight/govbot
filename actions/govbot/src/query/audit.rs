@@ -179,9 +179,6 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             for p in state_people.iter().flat_map(|r| r.people.iter()) {
                 if let Some(scope) = vote_scope(jurisdiction, &p.chamber, session) {
                     index.insert_in_scope(&p.name, &scope);
-                    for other in &p.other_names {
-                        index.insert_in_scope(other, &scope);
-                    }
                 }
             }
             let mut scores: Vec<(String, TagScores)> = Vec::new();
@@ -208,13 +205,14 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                     scored_ids.extend(set.iter().cloned());
                 }
             }
-            scanned += std::fs::read_dir(
+            let total_bills = std::fs::read_dir(
                 scan::jurisdiction_root(&repos_dir, jurisdiction).map(|r| r.join(session).join("bills")).unwrap_or_default(),
             )
             .map(|d| d.count())
             .unwrap_or(0);
-            scored_scope += scored_ids.len();
-            scored_n += scored_ids.len();
+            scanned += total_bills;
+            scored_scope += total_bills;
+            scored_n += scored_ids.len().min(total_bills);
             for id in ids {
                 let folder: String = id.chars().filter(|c| !c.is_whitespace()).collect();
                 for bill in scan::find_bill_folder(&repos_dir, jurisdiction, Some(session), &folder) {
@@ -322,17 +320,22 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                     if normalize_chamber(&e.chamber) != chamber || !in_range(&e.start_date) {
                         continue;
                     }
-                    let Some(row) = e.votes.iter().find(|row| r.confidence_for_row(row, scope.as_deref()).is_some_and(|c| c > Confidence::None)) else { continue };
+                    // The seated-and-unique check: the roster shows exactly one member of this
+                    // chamber with the surname, and they were seated by the vote date.
+                    let unique_seated = |name: &str| -> bool {
+                        !pol.office.starts_with("us_")
+                            && family_of.get(&pol.id).is_some_and(|f| f.eq_ignore_ascii_case(name.trim()) && families.get(&(pol.chamber.clone(), f.clone())) == Some(&1))
+                            && !pol.start.is_empty()
+                            && pol.start.as_str() <= e.start_date.as_str()
+                    };
+                    let Some(row) = e.votes.iter().find(|row| r.confidence_for_row(row, scope.as_deref()).is_some_and(|c| c > Confidence::None) || unique_seated(&row.voter_name)) else { continue };
                     let mut c = r.confidence_for_row(row, scope.as_deref()).unwrap_or(Confidence::Medium);
                     let mut method = method_name(&r.for_spelling(&row.voter_name));
                     // A bare surname is a high-confidence read when the roster shows exactly one
                     // member of this chamber with it and they were seated by the vote date.
-                    if method == "surname_only_spelling" && !pol.office.starts_with("us_") {
-                        let unique = family_of.get(&pol.id).is_some_and(|f| families.get(&(pol.chamber.clone(), f.clone())) == Some(&1));
-                        if unique && !pol.start.is_empty() && pol.start.as_str() <= e.start_date.as_str() {
-                            c = Confidence::High;
-                            method = "unique_surname_in_chamber".to_string();
-                        }
+                    if (method == "surname_only_spelling" || r.confidence_for_row(row, scope.as_deref()).is_none()) && unique_seated(&row.voter_name) {
+                        c = Confidence::High;
+                        method = "unique_surname_in_chamber".to_string();
                     }
                     let kind = vote_kind(&row.option);
                     rolls += 1;
@@ -357,6 +360,9 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                 // A bare surname we could not link is left out; say so.
                 if !r.unlinked_surname_only_spellings.is_empty() {
                     for s in &r.unlinked_surname_only_spellings {
+                        if family_of.get(&pol.id).is_some_and(|f| f.eq_ignore_ascii_case(s.trim()) && families.get(&(pol.chamber.clone(), f.clone())) == Some(&1)) {
+                            continue;
+                        }
                         if !unmatched.iter().any(|u: &Value| u["as_written"] == json!(s)) {
                             unmatched.push(json!({"as_written": s, "reason": "Some roll calls wrote only this surname and more than one member could match, so they were not counted."}));
                         }
@@ -383,7 +389,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
         "schema": 1, "generated_at": chrono::Utc::now().to_rfc3339(), "state": req.state, "tags": tags, "since": since,
         "politicians": audited, "feed": feed.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
         "coverage": {"sessions": sessions_seen, "unscored": unscored, "bills_scanned": scanned, "bills_tagged": tagged_n,
-            "tagged_fraction": if tags.is_empty() || scored_scope == 0 { Value::Null } else { json!(scored_n as f64 / scored_scope.max(1) as f64) },
+            "tagged_fraction": if tags.is_empty() || scored_scope == 0 || !unscored.is_empty() { Value::Null } else { json!(scored_n as f64 / scored_scope.max(1) as f64) },
             "notes": notes},
     }))
 }

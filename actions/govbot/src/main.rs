@@ -2271,6 +2271,8 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
     // `query bills --tag` can tell how much of a session has been scored.
     let mut scored_this_run: std::collections::BTreeMap<PathBuf, std::collections::BTreeSet<String>> =
         std::collections::BTreeMap::new();
+    // Bills already scored in this run, with the topics they matched.
+    let mut seen_bills: std::collections::HashMap<(PathBuf, String), Vec<String>> = std::collections::HashMap::new();
     
     eprintln!("Reading JSON lines from stdin...");
     
@@ -2339,7 +2341,13 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
                     let mut matched_tags: Vec<String> = Vec::new();
                     let mut should_run_tagging = overwrite;
                     
-                    if !overwrite {
+                    // A bill has a log entry per action, so one run sees it many times. Score it
+                    // once: later entries reuse the first result instead of re-reading every tag
+                    // file and re-running the model (this was most of a state's tagging time).
+                    if let Some(previous) = seen_bills.get(&(tags_dir.clone(), bill_id.clone())) {
+                        matched_tags = previous.clone();
+                        should_run_tagging = false;
+                    } else if !overwrite {
                         match check_existing_tags(&tags_dir, &bill_id, tag_name.as_deref()) {
                             Ok(existing_tags) => {
                                 if !existing_tags.is_empty() {
@@ -2389,6 +2397,7 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
                         
                         // Extract tag names from results
                         matched_tags = tags.iter().map(|(tag_name, _)| tag_name.clone()).collect();
+                        seen_bills.insert((tags_dir.clone(), bill_id.clone()), matched_tags.clone());
                         
                         // Save tags to files if we found matches
                         if !tags.is_empty() {
