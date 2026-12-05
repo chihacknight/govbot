@@ -351,7 +351,10 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2025s1'
+      schedule: manual
+      # Finished; re-scraped once for its votes (OpenStates collects MN votes since 2026-09/10).
     old_repos:
       status: history
       scraper: govbot-history/mn-legislation-scraper
@@ -671,7 +674,13 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2025'
+      schedule: manual
+      # Finished; re-scraped once for its votes (OpenStates collects UT votes since #5695, 2026-06-16).
+    - id: '2025S1'
+      schedule: manual
+      # Finished; re-scraped once for its votes (OpenStates collects UT votes since #5695, 2026-06-16).
     old_repos:
       status: history
       scraper: govbot-history/ut-legislation-scraper
