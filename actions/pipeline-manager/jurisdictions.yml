@@ -224,6 +224,9 @@ states:
     name: Illinois
     scrape_cron: 0 5 * * *
     runner: proxy
+    # ilga.gov refuses the scraper's default User-Agent (403 since 2026-09-25); set by hand.
+    repo_secrets:
+    - USER_AGENT
     labels:
     - working
     scraper_labels:
