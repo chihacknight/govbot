@@ -10,7 +10,8 @@
   import type { BillRef } from "../explorer/explorer.ts";
   import type { Person, Roster } from "../explorer/people.ts";
   import { day, FEED_LABEL, askClaude, billRef, byOffice, coverageLine, gaps, initials, matchNote, missedLine, readAudit, sponsoredFirst, type Audit } from "./audit.ts";
-  import { ISSUES, MINE_KEY, fromLocate, issueTag, readMine, seats, tagProgress, type Mine } from "./mine.ts";
+  import { ISSUES, MINE_KEY, definitionsChanged, fromLocate, issueTag, ownOf, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress, type Mine } from "./mine.ts";
+  import { congress, getCongress } from "./congress.svelte.ts";
 
   type Props = {
     /** Everything Govbot can download, and whether its current session is here. */
@@ -42,6 +43,14 @@
     const text = await invoke<string | null>("people_roster", { code });
     return text ? (JSON.parse(text) as Roster).people : null;
   }
+  // One roster download at a time: each also writes Congress's list, and two at once (typing
+  // "Illinois" passes through Idaho) trip over each other's files.
+  let fetching: Promise<unknown> = Promise.resolve();
+  function fetchRoster(code: string): Promise<unknown> {
+    const next = fetching.then(() => invoke("fetch_roster", { code }));
+    fetching = next.catch(() => {});
+    return next;
+  }
   async function loadRosters(code: string) {
     rosterError = "";
     rosterBusy = true;
@@ -49,7 +58,7 @@
       let st = await readRoster(code);
       let us = await readRoster("us");
       if (!st || !us) {
-        await invoke("fetch_roster", { code }).catch((e) => {
+        await fetchRoster(code).catch((e) => {
           throw new Error(`Couldn't download the list of who holds each seat: ${e}`);
         });
         st = await readRoster(code);
@@ -58,7 +67,8 @@
       if (!st) throw new Error(`Govbot doesn't have a list of ${nameOf(code)}'s legislators yet, so it can't tell who holds each seat. Pick another state, or try again later.`);
       rosters = { ...rosters, [code]: st, us: us ?? [] };
     } catch (e) {
-      rosterError = String(e);
+      // A state passed through on the way to another one doesn't get to show an error.
+      if (code === draft.state) rosterError = String(e);
     } finally {
       rosterBusy = false;
     }
@@ -108,7 +118,9 @@
     other = "";
   }
 
-  // Getting the data: the state's current session and Congress, then the rosters.
+  // Getting the data: the state's current session, the rosters, then the state's bills scored
+  // for the issues. Congress follows on the dashboard (congress.svelte.ts), so the state's
+  // cards show in a few minutes instead of waiting for both.
   const needed = $derived(draft.state ? [draft.state, "usa"] : []);
   let getError = $state("");
   let getting = $state(false);
@@ -124,13 +136,12 @@
     });
     return () => void off.then((f) => f());
   });
-  /** The setup that was last scored, so a return visit with the same issues doesn't wait again. */
-  const scoredKey = (m: Pick<Mine, "state" | "issues">) => JSON.stringify([m.state, [...m.issues].sort()]);
+  const haveCode = (code: string) => !!jurisdictions.find((j) => j.code === code)?.have;
   async function getData() {
     getting = true;
     getError = "";
-    for (const code of needed) {
-      if (jurisdictions.find((j) => j.code === code)?.have) continue;
+    const code = draft.state;
+    if (!haveCode(code)) {
       const problem = await download(code);
       if (problem) {
         getError = `${nameOf(code)}: ${problem}`;
@@ -138,23 +149,22 @@
         return;
       }
     }
-    await loadRosters(draft.state);
-    for (const code of needed) {
-      try {
-        const own = Object.fromEntries(Object.entries(draft.own ?? {}).filter(([t]) => draft.issues.includes(t)));
-        await invoke("my_tag", { code, tags: draft.issues, own });
-        tagDone = { ...tagDone, [code]: true };
-      } catch (e) {
-        getError = `Finding ${code === "usa" ? "Congress's" : `${nameOf(code)}'s`} bills on your issues: ${e}`;
-        getting = false;
-        return;
-      }
+    await loadRosters(code);
+    try {
+      const answer = JSON.parse(await invoke<string>("my_tag", { code, tags: draft.issues, own: ownOf(draft) }));
+      draft.presets = presetsOf(answer);
+      tagDone = { ...tagDone, [code]: true };
+    } catch (e) {
+      getError = `Finding ${nameOf(code)}'s bills on your issues: ${e}`;
+      getting = false;
+      return;
     }
     draft.scored = scoredKey(draft);
     getting = false;
     finish();
   }
   function rowText(code: string, have: boolean): string {
+    if (code === "usa") return congress.phase === "done" && congress.key === scoredKey(draft) ? "Ready" : `Next, while you look at ${nameOf(draft.state)}'s politicians`;
     if (tagDone[code]) return "Ready";
     if (tagLine[code]) return `Finding bills on your issues: ${tagLine[code]}`;
     if (!have) return progress(code) ?? (getting ? "Waiting to download…" : "To download");
@@ -162,8 +172,68 @@
   }
   $effect(() => {
     // A returning person whose data is all here goes straight to the dashboard.
-    if (step === "get" && mine && !getting && mine.scored === scoredKey(draft) && needed.every((c) => jurisdictions.find((j) => j.code === c)?.have)) finish();
+    // Same state and issues as last scored: the definitions check on the dashboard decides
+    // whether anything needs scoring again (govbot's built-ins may have improved meanwhile).
+    if (step === "get" && mine?.scored && !getting && sameIssues(mine, draft) && haveCode(draft.state)) finish();
   });
+
+  // Congress, once the state's cards are up; it keeps going on other tabs, and a visit that
+  // finds it unfinished starts it again.
+  const congressPending = $derived(!!mine && mine.congress !== scoredKey(mine));
+  function startCongress(m: Mine) {
+    getCongress({ key: scoredKey(m), tags: m.issues, own: ownOf(m) }, () => haveCode("usa"), download);
+  }
+  $effect(() => {
+    if (step === "done" && mine && checked && !refreshing && congressPending && congress.phase !== "error") startCongress(mine);
+  });
+
+  // Once a visit, before Congress starts (both write govbot.yml): bring the issue definitions
+  // up to date. When govbot's built-in definitions changed since the bills were scored, the
+  // last look stays on screen while the state is scored again; Congress then follows, as its
+  // scored setup no longer matches.
+  const REFRESHING = "Govbot's definitions of your issues were improved, so it is finding the bills on them again (a few minutes). This is your last look until then.";
+  let checked = $state(false);
+  let checking = false;
+  let refreshing = $state(false);
+  $effect(() => {
+    if (step === "done" && mine && !checked && !checking) void recheck(mine);
+  });
+  async function recheck(m: Mine) {
+    checking = true;
+    try {
+      const answer = JSON.parse(await invoke<string>("my_issues", { tags: m.issues, own: ownOf(m) }));
+      if (!definitionsChanged(m, answer)) return;
+      refreshing = true;
+      const got = JSON.parse(await invoke<string>("my_tag", { code: m.state, tags: m.issues, own: ownOf(m) }));
+      const next: Mine = { ...m, presets: presetsOf(got) ?? presetsOf(answer) };
+      next.scored = scoredKey(next);
+      localStorage.setItem(MINE_KEY, JSON.stringify(next));
+      mine = next;
+      void runAudit(next);
+    } catch {
+      // The last look stays; the next visit tries again.
+    } finally {
+      refreshing = false;
+      checking = false;
+      checked = true;
+    }
+  }
+  $effect(() => {
+    // Done: the cards fill in from a fresh audit.
+    if (mine && congressPending && congress.phase === "done" && congress.key === scoredKey(mine)) {
+      mine = { ...mine, congress: congress.key };
+      void runAudit(mine);
+    }
+  });
+  const congressLine = $derived(
+    congress.phase === "error"
+      ? `Couldn't get Congress data: ${congress.error}`
+      : congress.phase === "downloading"
+        ? "Getting Congress data… downloading its bills (a few minutes)"
+        : congress.phase === "tagging"
+          ? `Getting Congress data… finding its bills on your issues${congress.line ? ` (${congress.line})` : ""}`
+          : "Getting Congress data…",
+  );
 
   let heading: HTMLElement | null = $state(null);
   async function go(to: Step) {
@@ -196,7 +266,9 @@
   // for the same districts and issues is kept and shown at once while a fresh one is read.
   const AUDIT_KEY = "govbot-my-politicians-audit";
   const auditKey = (m: Mine) => JSON.stringify([m.state, m.lower, m.upper, m.cd, m.issues]);
+  let auditRun = 0;
   async function runAudit(m: Mine) {
+    const run = ++auditRun;
     auditing = true;
     auditError = "";
     const key = auditKey(m);
@@ -208,6 +280,7 @@
     }
     try {
       const text = await invoke<string>("my_audit", { state: m.state, lower: m.lower, upper: m.upper, cd: m.cd, tags: m.issues });
+      if (run !== auditRun) return; // a newer look (Congress just arrived) replaces this one
       audit = readAudit(text);
       try {
         localStorage.setItem(AUDIT_KEY, JSON.stringify({ key, text }));
@@ -215,9 +288,9 @@
         // Too big to keep: the next visit reads it again.
       }
     } catch (e) {
-      auditError = String(e);
+      if (run === auditRun) auditError = String(e);
     } finally {
-      auditing = false;
+      if (run === auditRun) auditing = false;
     }
   }
   $effect(() => {
@@ -357,8 +430,8 @@
 {:else if step === "get"}
   <section class="pane">
     <p class="lede">
-      Govbot downloads what it needs ({nameOf(draft.state)}'s current session, Congress, and who holds each seat), then finds the
-      bills on your issues. That takes a few minutes, all on this computer.
+      Govbot downloads {nameOf(draft.state)}'s current session and who holds each seat, then finds the bills on your issues: a few
+      minutes, all on this computer. Congress follows while you look at your state's politicians.
     </p>
     <ul class="getting">
       {#each needed as code (code)}
@@ -386,7 +459,9 @@
       <button class="ghost sm" onclick={forget}>Forget me</button>
     </div>
   </div>
-  {#if auditing}
+  {#if refreshing}
+    <p class="note" role="status">{REFRESHING}</p>
+  {:else if auditing}
     <p class="note" role="status">
       {audit ? "Showing your last look; checking the data on this computer for anything new…" : "Checking what your politicians did on your issues. The first look can take a minute or two."}
     </p>
@@ -403,7 +478,7 @@
     {/if}
     <div class="coverage">
       <p>{coverageLine(audit.coverage)}</p>
-      {#each audit.coverage.notes as n (n)}<p>{n}</p>{/each}
+      {#each audit.coverage.notes.filter((n) => !(congressPending && /Congress/.test(n))) as n (n)}<p>{n}</p>{/each}
     </div>
     <div class="cards">
       {#each cards as c (c.politician.id)}
@@ -416,6 +491,10 @@
               <p class="small">{p.party} · {p.office_label}{p.district ? `, district ${p.district}` : ""}</p>
             </div>
           </header>
+          {#if congressPending && p.office.startsWith("us_")}
+            <p class="small pending">{congressLine}</p>
+            {#if congress.phase === "error"}<button class="ghost sm" onclick={() => mine && startCongress(mine)}>Try again</button>{/if}
+          {:else}
           <ul class="tags">
             {#each Object.entries(c.by_tag) as [t, n] (t)}
               <li>
@@ -454,6 +533,7 @@
           {#each c.unmatched ?? [] as u (u.as_written)}<p class="small">Not counted, written "{u.as_written}": {u.reason}</p>{/each}
           {#if claude}
             <button class="ghost sm" onclick={() => ask(p)}>{copied === p.id ? "Copied: paste it in Claude" : "Ask Claude about this"}</button>
+          {/if}
           {/if}
         </article>
       {/each}
@@ -752,6 +832,9 @@
     -webkit-line-clamp: 3;
     line-clamp: 3;
     overflow: hidden;
+  }
+  .pending {
+    margin: 4px 0 0;
   }
   .what {
     display: flex;

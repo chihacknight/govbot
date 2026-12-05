@@ -15,8 +15,9 @@ test("the IL fixture reads, cards in office order", () => {
 test("a feed item opens its bill in the panel", () => {
   const a = readAudit(text);
   assert.deepEqual(billRef(a.feed[0].bill), {
-    state: "il", session: "104th", bill: "SB1980", id: "SB1980",
-    latest_action: "2026-08-09", latest_action_desc: "Public Act 104-0201",
+    state: "usa", session: "119", bill: "SJRES 213", id: "SJRES 213",
+    latest_action: "2026-12-02T05:00:00+00:00",
+    latest_action_desc: "Motion to proceed to consideration of measure rejected in Senate by Yea-Nay Vote. 46 - 52. Record Vote Number: 285.",
   });
 });
 
@@ -50,7 +51,7 @@ test("what's missing is said plainly: seats, votes, bills on your issues", async
   const unscored = { ...a, coverage: { ...a.coverage, bills_tagged: 0, tagged_fraction: null } };
   assert.match(gaps(unscored, "Illinois")[0], /has been checked against your issues yet/);
   const none = { ...a, coverage: { ...a.coverage, bills_tagged: 0, tagged_fraction: 1 } };
-  assert.equal(gaps(none, "Illinois")[0], "None of the 11,200 downloaded bills matched your issues.");
+  assert.equal(gaps(none, "Illinois")[0], "None of the 33,106 downloaded bills matched your issues.");
 });
 
 test("a card lists the bills they led first, then the newest", async () => {

@@ -12,6 +12,8 @@
 //!   scores every bill with the local model. Its lines stream as "govbot-progress" events
 //!   for `tag:<code>`. A few minutes for a big state. Issues of the person's own are
 //!   defined first from their words (`govbot issues --define`).
+//! - `my_issues`: only the definitions step, for a visit to check whether the built-in
+//!   definitions changed (`presets`) and the bills need scoring again.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -86,8 +88,11 @@ fn own_words(words: &str) -> Result<&str, String> {
     Ok(words)
 }
 
-fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String, String>) -> Result<Value, String> {
-    valid_code(code)?;
+/// The person's issues into the workspace's govbot.yml: issues of their own are defined from
+/// their words (a topic already there is left alone), then the chips' built-in definitions are
+/// added, or refreshed when they still hold an older built-in. Answers `govbot issues --add`'s
+/// `{added, updated, existing, unknown, presets}`; `presets` changes when the built-ins do.
+fn define_issues(tags: &[String], own: &HashMap<String, String>) -> Result<Value, String> {
     if tags.is_empty() {
         return Err("choose at least one issue".into());
     }
@@ -105,7 +110,12 @@ fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String,
     }
     let mut add = command(app_cli());
     add.arg("issues").arg(format!("--add={}", tags.join(","))).current_dir(workspace());
-    let added: Value = serde_json::from_str(&run_output(add, "govbot issues")?).map_err(|e| format!("reading govbot issues: {e}"))?;
+    serde_json::from_str(&run_output(add, "govbot issues")?).map_err(|e| format!("reading govbot issues: {e}"))
+}
+
+fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String, String>) -> Result<Value, String> {
+    valid_code(code)?;
+    let added = define_issues(tags, own)?;
 
     let mut logs = command(app_cli());
     logs.args(["logs", "--join=bill", "--filter=none", "--limit=none"])
@@ -142,6 +152,14 @@ fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String,
         return Err(format!("scoring the bills failed: {}", last.join(" ").trim()));
     }
     Ok(added)
+}
+
+/// Bring the workspace's definitions of the person's issues up to date, without scoring
+/// anything (quick). Desktop compares `presets` and `updated` with what the bills were last
+/// scored for, and scores them again when the definitions changed.
+#[tauri::command]
+pub async fn my_issues(tags: Vec<String>, own: HashMap<String, String>) -> Result<String, String> {
+    blocking(move || define_issues(&tags, &own).map(|v| v.to_string())).await
 }
 
 /// Find a jurisdiction's bills on the person's issues (see the module notes). Returns

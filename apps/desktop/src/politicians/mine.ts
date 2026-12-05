@@ -19,6 +19,10 @@ export type Mine = {
   scored?: string;
   /** What the person typed for each issue of their own (tag name to their words), to define it. */
   own?: Record<string, string>;
+  /** The `scored` value Congress was last scored for; it follows the state, in the background. */
+  congress?: string;
+  /** The fingerprint of govbot's built-in issue definitions the bills were scored with. */
+  presets?: string;
 };
 
 export const MINE_KEY = "govbot-my-politicians";
@@ -60,6 +64,33 @@ function ownWords(v: unknown, issues: string[]): Record<string, string> | undefi
   return Object.keys(out).length ? out : undefined;
 }
 
+/** The setup bills are scored for (state and issues), to tell when scoring must run again. */
+export function scoredKey(m: Pick<Mine, "state" | "issues" | "presets">): string {
+  return JSON.stringify([m.state, [...m.issues].sort(), m.presets ?? ""]);
+}
+
+/** Whether two setups ask about the same state and issues (districts aside). */
+export function sameIssues(a: Pick<Mine, "state" | "issues">, b: Pick<Mine, "state" | "issues">): boolean {
+  return a.state === b.state && [...a.issues].sort().join() === [...b.issues].sort().join();
+}
+
+/** The `presets` fingerprint in an answer from `govbot issues --add` (via my_tag / my_issues). */
+export function presetsOf(answer: unknown): string | undefined {
+  const p = (answer as { presets?: unknown } | null)?.presets;
+  return typeof p === "string" ? p : undefined;
+}
+
+/** Whether the definitions changed since the bills were scored, so they must be scored again. */
+export function definitionsChanged(m: Pick<Mine, "presets">, answer: unknown): boolean {
+  const updated = (answer as { updated?: unknown } | null)?.updated;
+  return presetsOf(answer) !== m.presets || (Array.isArray(updated) && updated.length > 0);
+}
+
+/** The words for the issues of one's own that are still chosen. */
+export function ownOf(m: Pick<Mine, "issues" | "own">): Record<string, string> {
+  return Object.fromEntries(Object.entries(m.own ?? {}).filter(([t]) => m.issues.includes(t)));
+}
+
 /** The saved settings, or null when there are none or they can't be used. */
 export function readMine(text: string | null): Mine | null {
   if (!text) return null;
@@ -77,6 +108,8 @@ export function readMine(text: string | null): Mine | null {
       lastViewed: typeof v.lastViewed === "string" ? v.lastViewed : undefined,
       scored: typeof v.scored === "string" ? v.scored : undefined,
       own: ownWords(v.own, issues),
+      congress: typeof v.congress === "string" ? v.congress : undefined,
+      presets: typeof v.presets === "string" ? v.presets : undefined,
     };
   } catch {
     return null;

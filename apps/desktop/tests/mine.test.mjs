@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fromLocate, issueTag, myPeople, readMine, seats, tagProgress } from "../src/politicians/mine.ts";
+import { definitionsChanged, fromLocate, issueTag, myPeople, ownOf, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress } from "../src/politicians/mine.ts";
 
 const p = (name, chamber, district, extra = {}) => ({ ocd_person: name, name, given: "", family: name, party: "Democratic", chamber, district, ...extra });
 
@@ -24,7 +24,7 @@ test("saved settings: districts and clean tags only; anything else is ignored", 
   assert.equal(readMine("not json"), null);
   assert.equal(readMine(JSON.stringify({ state: "../x" })), null);
   const m = readMine(JSON.stringify({ state: "il", lower: "12", upper: "6", cd: 7, issues: ["housing", "Bad Tag", "renter-protections"], address: "1 Main St" }));
-  assert.deepEqual(m, { state: "il", lower: "12", upper: "6", cd: "", issues: ["housing", "renter-protections"], lastViewed: undefined, scored: undefined, own: undefined });
+  assert.deepEqual(m, { state: "il", lower: "12", upper: "6", cd: "", issues: ["housing", "renter-protections"], lastViewed: undefined, scored: undefined, own: undefined, congress: undefined, presets: undefined });
   assert.ok(!("address" in m), "an address is never carried");
   const own = readMine(JSON.stringify({ state: "il", issues: ["housing", "renter-protections"], own: { "renter-protections": " Renter protections ", housing: "x", gone: "y", bad: 3 } }));
   assert.deepEqual(own.own, { "renter-protections": "Renter protections" }, "words kept only for chosen issues of one's own");
@@ -51,4 +51,27 @@ test("tag progress reads plainly and drops the noise", () => {
   assert.match(tagProgress("Embedding files not found. Downloading all-MiniLM-L6-v2 (ONNX) to /x..."), /model/);
   assert.equal(tagProgress("✅ Tagging complete!"), "done");
   assert.equal(tagProgress("  Tags config: /x/govbot.yml"), null);
+});
+
+test("the scored setup ignores issue order; own words only for chosen issues", () => {
+  assert.equal(scoredKey({ state: "il", issues: ["schools", "housing"] }), scoredKey({ state: "il", issues: ["housing", "schools"] }));
+  assert.notEqual(scoredKey({ state: "il", issues: ["housing"] }), scoredKey({ state: "il", issues: ["housing", "transit"] }));
+  assert.deepEqual(ownOf({ issues: ["a-b"], own: { "a-b": "A b", gone: "x" } }), { "a-b": "A b" });
+  assert.equal(readMine(JSON.stringify({ state: "il", issues: [], congress: "k" })).congress, "k");
+});
+
+test("new built-in definitions mean scoring again", () => {
+  const answer = { added: [], updated: [], existing: ["housing"], unknown: [], presets: "abc123def456" };
+  assert.equal(presetsOf(answer), "abc123def456");
+  assert.equal(definitionsChanged({ presets: "abc123def456" }, answer), false);
+  assert.equal(definitionsChanged({ presets: "000000000000" }, answer), true, "the fingerprint moved");
+  assert.equal(definitionsChanged({}, answer), true, "scored before fingerprints existed");
+  assert.equal(definitionsChanged({ presets: "abc123def456" }, { ...answer, updated: ["housing"] }), true);
+  assert.notEqual(scoredKey({ state: "il", issues: ["housing"], presets: "a" }), scoredKey({ state: "il", issues: ["housing"], presets: "b" }));
+});
+
+test("same state and issues, whatever the order or districts", () => {
+  assert.ok(sameIssues({ state: "il", issues: ["schools", "housing"] }, { state: "il", issues: ["housing", "schools"] }));
+  assert.ok(!sameIssues({ state: "il", issues: ["housing"] }, { state: "il", issues: ["housing", "transit"] }));
+  assert.ok(!sameIssues({ state: "il", issues: ["housing"] }, { state: "oh", issues: ["housing"] }));
 });
