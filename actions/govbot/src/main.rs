@@ -483,6 +483,21 @@ enum Command {
         #[arg(long = "tags-dir")]
         tags_dir: Option<String>,
     },
+    /// The twelve built-in issue topics (housing, schools, ...): list them or add them to govbot.yml
+    ///
+    /// Each comes with the keywords and 0.72 threshold that make `govbot tag` find bills; a topic
+    /// of your own with neither matches almost nothing. Topics already in govbot.yml are kept.
+    Issues {
+        /// Print the built-in topics as JSON
+        #[arg(long)]
+        list: bool,
+        /// Add these to ./govbot.yml (e.g. housing,schools) and print what was added as JSON
+        #[arg(long, num_args = 1.., value_delimiter = ',')]
+        add: Vec<String>,
+        /// The govbot.yml to change (default: ./govbot.yml)
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
     /// Download the per-district legislator roster (who holds which seat) into <govbot-dir>/roster/
     Roster {
         /// Jurisdiction codes to fetch (e.g. mn wy). The federal roster (us) is always fetched too.
@@ -3144,6 +3159,19 @@ async fn main() -> anyhow::Result<()> {
             if code != 0 {
                 std::process::exit(code);
             }
+            Ok(())
+        }
+        Some(Command::Issues { list, add, file }) => {
+            if list {
+                println!("{}", serde_json::to_string_pretty(&govbot::issues::list_json())?);
+                return Ok(());
+            }
+            if add.is_empty() {
+                anyhow::bail!("use --list, or --add housing,schools");
+            }
+            let path = file.unwrap_or_else(|| PathBuf::from("govbot.yml"));
+            let out = govbot::issues::add(&path, &add)?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
             Ok(())
         }
         Some(Command::Audit { state, lower, upper, cd, tags, since, govbot_dir, tags_dir }) => {

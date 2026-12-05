@@ -444,6 +444,12 @@ const tagSchema = z.object({
 });
 
 export const saveValuesSchema = {
+  presets: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Built-in topics to save as they are, by name: housing, schools, policing, climate, taxes, health, transit, guns, abortion, immigration, labor, voting. They are the same definitions Govbot Desktop's issue chips use, with the keywords that make them find bills. Use these for those twelve and `topics` for anything else.",
+    ),
   topics: z.array(tagSchema).optional().describe("The topics to save."),
   remove: z
     .array(z.string())
@@ -454,15 +460,17 @@ export const saveValuesSchema = {
 };
 
 export async function saveValues(args: {
+  presets?: string[];
   topics?: z.infer<typeof tagSchema>[];
   remove?: string[];
 }): Promise<ToolOutput> {
   const topics = args.topics ?? [];
   const remove = args.remove ?? [];
-  if (!topics.length && !remove.length) {
+  const presets = args.presets ?? [];
+  if (!topics.length && !remove.length && !presets.length) {
     return {
       isError: true,
-      text: "Nothing to do: give `topics` to save, `remove` to delete saved topics, or both.",
+      text: "Nothing to do: give `presets` or `topics` to save, `remove` to delete saved topics, or any of them.",
     };
   }
   // A name in both lists is ambiguous (save it, or drop it?), so ask rather than guess.
@@ -477,6 +485,22 @@ export async function saveValues(args: {
 
   const tags: Record<string, workspace.TagDefinition> = {};
   const warnings: string[] = [];
+
+  // The twelve built-in topics are written by the CLI, so Desktop and Claude save the same text.
+  let presetResult: { added: string[]; existing: string[]; unknown: string[] } | undefined;
+  if (presets.length) {
+    try {
+      presetResult = await govbot.runJson(["issues", "--add", presets.join(",")], { cwd: workspace.workspacePath(), timeoutMs: 30_000 });
+    } catch (error) {
+      if (error instanceof govbot.GovbotError) {
+        return { isError: true, text: [error.message, error.detail ?? ""].filter(Boolean).join("\n\n") };
+      }
+      throw error;
+    }
+    if (presetResult?.unknown.length) {
+      warnings.push(`Not built-in topics: ${presetResult.unknown.join(", ")}. Define them with \`topics\`.`);
+    }
+  }
 
   for (const topic of topics) {
     const { name, ...definition } = topic;
@@ -511,7 +535,9 @@ export async function saveValues(args: {
     if (remove.length) removal = await workspace.removeTags(remove);
     saved = Object.keys(tags).length
       ? await workspace.saveTags(tags)
-      : (removal?.remaining ?? []);
+      : removal
+        ? removal.remaining
+        : Object.keys((await workspace.readConfig()).tags);
   } catch (error) {
     if (!(error instanceof workspace.ConfigError)) throw error;
     return {
@@ -521,6 +547,12 @@ export async function saveValues(args: {
   }
 
   const lines: string[] = [];
+  if (presetResult?.added.length) {
+    lines.push(`Saved built-in topic(s) ${presetResult.added.join(", ")} to ${workspace.configPath()}.`);
+  }
+  if (presetResult?.existing.length) {
+    lines.push(`Already defined, left as written: ${presetResult.existing.join(", ")}.`);
+  }
   if (Object.keys(tags).length) {
     lines.push(`Saved ${Object.keys(tags).length} topic(s) to ${workspace.configPath()}.`);
   }
@@ -540,7 +572,7 @@ export async function saveValues(args: {
       ...lines,
       "",
       ...(warnings.length ? ["Worth flagging:", ...warnings.map((w) => `  - ${w}`), ""] : []),
-      ...(Object.keys(tags).length ? ["Run tag_with_local_ai next to score bills against these.", ""] : []),
+      ...(Object.keys(tags).length || presetResult?.added.length ? ["Run tag_with_local_ai next to score bills against these.", ""] : []),
       "This file is plain YAML the person can open and edit. Show them what you changed.",
     ].join("\n"),
     data: {

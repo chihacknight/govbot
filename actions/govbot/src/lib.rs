@@ -13,6 +13,7 @@ pub mod error;
 pub mod filter;
 pub mod git;
 pub mod index;
+pub mod issues;
 pub mod layout;
 pub mod locale_generated;
 pub mod locate;

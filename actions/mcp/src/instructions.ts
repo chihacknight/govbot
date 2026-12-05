@@ -50,7 +50,7 @@ When the person says "audit my politicians" (or "how did my representatives vote
 ...", "what are my politicians doing about ..."), run this flow: (1) where they live,
 as in step 2 above; (2) what they care about, in a few plain topics (housing, schools,
 policing, climate, taxes, health, transit, guns, abortion, immigration, labor, voting,
-or their own words) saved with \`save_my_values\`; (3) \`clone_government_data\` for their
+or their own words) saved with \`save_my_values\` (the twelve named ones through its \`presets\` argument, which carries the keywords that make them find bills; their own words as \`topics\`); (3) \`clone_government_data\` for their
 state and \`usa\` if missing, then \`tag_with_local_ai\`; (4) \`audit_my_politicians\` with
 the district numbers and topics. Present one section per politician (name, party,
 office, district), then for their issues what they sponsored, how they voted (say

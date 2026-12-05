@@ -160,6 +160,17 @@ confidence; names that cannot be matched safely are listed under `unmatched`, ne
 with no definition in `govbot.yml` is skipped and noted. Output shapes: `schemas/govbot.reps.schema.json`,
 `schemas/govbot.audit.schema.json`.
 
+### Built-in issue topics: `govbot issues`
+
+```bash
+govbot issues --list                        # the twelve topics as JSON
+govbot issues --add housing,schools         # write them into ./govbot.yml (existing topics are kept)
+```
+
+The twelve (housing, schools, policing, climate, taxes, health, transit, guns, abortion, immigration, labor, voting)
+carry `include_keywords` and a 0.72 threshold; without keywords a topic matches almost nothing. Desktop's issue
+chips and the MCP's `save_my_values` (`presets`) both use this one list (`src/issues.rs`).
+
 ### Find your districts: `govbot locate`
 
 ```bash
