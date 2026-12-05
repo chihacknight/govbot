@@ -429,9 +429,9 @@ enum Command {
     /// Give district numbers (nothing leaves the computer), or a point or address once those
     /// lookups are available. Needs the rosters (`govbot roster --state il`).
     Reps {
-        /// Two-letter state code
+        /// Two-letter state code (not needed with --address-stdin: the answer names the state)
         #[arg(long)]
-        state: String,
+        state: Option<String>,
         /// State house district
         #[arg(long)]
         lower: Option<String>,
@@ -441,9 +441,47 @@ enum Command {
         /// U.S. House district ("at-large" for a single-district state)
         #[arg(long = "cd")]
         cd: Option<String>,
+        /// Read a street address from stdin and look the districts up at the U.S. Census
+        /// geocoder (one request over HTTPS; the address is never saved or printed). Needs --yes-send-to-census.
+        #[arg(long = "address-stdin")]
+        address_stdin: bool,
+        /// Agree that the address is sent to the U.S. Census Bureau
+        #[arg(long = "yes-send-to-census")]
+        yes_send_to_census: bool,
         /// Govbot directory (default: $CWD/govbot_data, or GOVBOT_DIR env var)
         #[arg(long = "govbot-dir")]
         govbot_dir: Option<String>,
+        /// Test hook: a localhost URL to use instead of the Census geocoder
+        #[arg(long, hide = true)]
+        base_url: Option<String>,
+    },
+    /// What a place's politicians did on your issues: sponsorships, roll-call votes, missed votes and a feed, as JSON
+    ///
+    /// Every item carries its citation. Names are matched with the same never-guess rules as
+    /// `govbot query`. Needs the rosters, the state's (and Congress's) bills, and `govbot tag`
+    /// output for each issue. An issue with no definition in govbot.yml is skipped and noted.
+    Audit {
+        /// Two-letter state code
+        #[arg(long)]
+        state: String,
+        #[arg(long)]
+        lower: Option<String>,
+        #[arg(long)]
+        upper: Option<String>,
+        /// U.S. House district
+        #[arg(long = "cd")]
+        cd: Option<String>,
+        /// Issues (govbot tags), comma separated
+        #[arg(long, num_args = 1.., value_delimiter = ',', required = true)]
+        tags: Vec<String>,
+        /// Only items newer than this: 90d or 2026-01-01
+        #[arg(long)]
+        since: Option<String>,
+        #[arg(long = "govbot-dir")]
+        govbot_dir: Option<String>,
+        /// Directory `govbot tag` wrote to (default: current directory)
+        #[arg(long = "tags-dir")]
+        tags_dir: Option<String>,
     },
     /// Download the per-district legislator roster (who holds which seat) into <govbot-dir>/roster/
     Roster {
@@ -3099,20 +3137,46 @@ async fn main() -> anyhow::Result<()> {
             }
             Ok(())
         }
-        Some(Command::Reps { state, lower, upper, cd, govbot_dir }) => {
+        Some(Command::Audit { state, lower, upper, cd, tags, since, govbot_dir, tags_dir }) => {
             let data_dir = get_govbot_dir(govbot_dir)?
                 .parent()
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("govbot_data"));
-            let location = govbot::reps::Location {
-                method: "districts",
-                lower,
-                upper,
-                congressional: cd,
-                point: None,
-                sent_to_census: false,
+            let req = govbot::query::audit::AuditRequest {
+                data_dir,
+                tags_dir: tags_dir.map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")),
+                state: state.to_lowercase(),
+                location: govbot::reps::Location { method: "districts", lower, upper, congressional: cd, point: None, sent_to_census: false },
+                tags,
+                since,
             };
-            let reps = govbot::reps::lookup(&data_dir, &state.to_lowercase(), location)?;
+            let out = govbot::query::audit::run(&req, chrono::Utc::now().date_naive())?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+            Ok(())
+        }
+        Some(Command::Reps { state, lower, upper, cd, address_stdin, yes_send_to_census, govbot_dir, base_url }) => {
+            let data_dir = get_govbot_dir(govbot_dir)?
+                .parent()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("govbot_data"));
+            let (state, location) = if address_stdin {
+                if !yes_send_to_census {
+                    anyhow::bail!("--address-stdin sends the address to the U.S. Census Bureau's geocoder. Add --yes-send-to-census to agree, or give district numbers instead (--lower, --upper, --cd).");
+                }
+                let opts = govbot::locate::Options { vintage: "auto".into(), manual: vec![], fixture: None, dry_run: true, base_url };
+                let home = govbot::locate::resolve(&opts, chrono::Utc::now()).map_err(|e| anyhow::anyhow!("{}", e.message))?;
+                if let Some(s) = &state {
+                    if s.to_lowercase() != home.state {
+                        anyhow::bail!("that address is in {}, not {}", home.state.to_uppercase(), s.to_uppercase());
+                    }
+                }
+                let loc = govbot::reps::location_from_home(&home);
+                (home.state.clone(), loc)
+            } else {
+                let state = state.ok_or_else(|| anyhow::anyhow!("give --state, or --address-stdin"))?.to_lowercase();
+                (state, govbot::reps::Location { method: "districts", lower, upper, congressional: cd, point: None, sent_to_census: false })
+            };
+            let reps = govbot::reps::lookup(&data_dir, &state, location)?;
             println!("{}", serde_json::to_string_pretty(&reps)?);
             Ok(())
         }

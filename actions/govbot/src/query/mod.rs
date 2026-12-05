@@ -13,6 +13,7 @@
 //! The vocabulary is Open Civic Data, because the data already speaks it: every
 //! `metadata.json` carries `jurisdiction: {id, name, classification, division_id}`.
 
+pub mod audit;
 pub mod bill;
 pub mod names;
 pub mod ocd;

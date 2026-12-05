@@ -261,3 +261,21 @@ mod tests {
         assert!(lookup(d.path(), "../x", loc("1", "1", None)).is_err());
     }
 }
+
+/// District numbers out of a `govbot locate` result (`sldl:12`, `sldu:6`, `cd:7`).
+pub fn location_from_home(home: &crate::locate::Home) -> Location {
+    let pick = |kind: &str| {
+        home.divisions
+            .iter()
+            .find(|d| d.kind == kind)
+            .and_then(|d| d.ocd.rsplit(':').next().map(String::from))
+    };
+    Location {
+        method: "address",
+        lower: pick("sldl"),
+        upper: pick("sldu"),
+        congressional: pick("cd"),
+        point: None,
+        sent_to_census: true,
+    }
+}

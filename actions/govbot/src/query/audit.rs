@@ -1,0 +1,387 @@
+//! `govbot audit`: what a place's politicians did on the issues a person cares about.
+//!
+//! One pass over each jurisdiction's bills. Every bill is used to learn names (so a
+//! surname can be told unique from ambiguous); bills carrying one of the asked tags are
+//! kept, and each politician is then matched by the same rules `query` uses, never by
+//! guess. Output matches `schemas/govbot.audit.schema.json`; every item carries the
+//! citation of the bill or roll-call file it came from.
+
+use super::names::{Confidence, NameIndex, NameMatch};
+use super::ocd::Jurisdiction;
+use super::scan::{self, BillRecord, ControlFlow, Citation, VoteEventRecord};
+use super::{defined_topics, normalize_chamber, vote_scope, TagScores};
+use crate::reps::{self, Location, Politician};
+use crate::roster;
+use anyhow::Result;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+pub struct AuditRequest {
+    /// `<govbot_data>`, which holds `repos/` and `roster/`.
+    pub data_dir: PathBuf,
+    pub tags_dir: PathBuf,
+    pub state: String,
+    pub location: Location,
+    pub tags: Vec<String>,
+    /// `90d` or `YYYY-MM-DD`.
+    pub since: Option<String>,
+}
+
+/// Turn `90d` or `2026-01-01` into a `YYYY-MM-DD` cutoff.
+pub fn parse_since(text: &str, today: chrono::NaiveDate) -> Result<String> {
+    let text = text.trim();
+    if let Some(days) = text.strip_suffix('d') {
+        let n: i64 = days.parse().map_err(|_| anyhow::anyhow!("--since: use a number of days like 90d, or a date like 2026-01-01"))?;
+        return Ok((today - chrono::Duration::days(n)).format("%Y-%m-%d").to_string());
+    }
+    chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .map_err(|_| anyhow::anyhow!("--since: use a number of days like 90d, or a date like 2026-01-01"))
+}
+
+struct KeptBill {
+    jurisdiction: String,
+    session: String,
+    identifier: String,
+    title: String,
+    tags: Vec<(String, f64)>,
+    latest: Option<(String, String)>,
+    introduced: Option<String>,
+    signed: Option<(String, String)>,
+    sponsorships: Vec<scan::Sponsorship>,
+    by_id: Vec<(String, scan::Sponsorship)>,
+    events: Vec<(VoteEventRecord, Option<String>)>,
+    citation: Citation,
+}
+
+fn cit(c: &Citation) -> Value {
+    json!({"repo": c.repo, "commit": c.commit, "path": c.path, "source_url": c.source_url})
+}
+
+fn bill_ref(b: &KeptBill) -> Value {
+    json!({
+        "jurisdiction": b.jurisdiction, "session": b.session, "identifier": b.identifier, "title": b.title,
+        "deep_link": format!("govbot://bill/{}/{}/{}", b.jurisdiction, b.session, b.identifier),
+        "tags": b.tags.iter().map(|(t, s)| json!({"tag": t, "score": s})).collect::<Vec<_>>(),
+        "latest_action": b.latest.as_ref().map(|l| l.1.clone()),
+        "latest_action_date": b.latest.as_ref().map(|l| l.0.clone()),
+    })
+}
+
+fn vote_kind(option: &str) -> &'static str {
+    match option.trim().to_lowercase().as_str() {
+        "yes" | "yea" | "aye" => "yes",
+        "no" | "nay" => "no",
+        "not voting" | "not_voting" | "absent" | "excused" | "nv" | "did not vote" => "not_voting",
+        _ => "other",
+    }
+}
+
+fn label(kind: &str, option: &str) -> String {
+    match kind {
+        "yes" => "Voted yes".into(),
+        "no" => "Voted no".into(),
+        "not_voting" => "Didn't vote".into(),
+        _ => format!("Voted {}", option.trim().to_lowercase()),
+    }
+}
+
+fn method_name(m: &NameMatch) -> String {
+    serde_json::to_value(m.method).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()
+}
+
+fn conf_name(c: Confidence) -> &'static str {
+    match c {
+        Confidence::Exact => "exact",
+        Confidence::High => "high",
+        _ => "medium",
+    }
+}
+
+fn earliest(metadata: &Value) -> Option<String> {
+    metadata.get("actions")?.as_array()?.iter().filter_map(|a| a.get("date")?.as_str()).min().map(|d| d[..d.len().min(10)].to_string())
+}
+
+fn signed(metadata: &Value) -> Option<(String, String)> {
+    metadata.get("actions")?.as_array()?.iter().filter(|a| {
+        a.get("classification").and_then(Value::as_array).is_some_and(|c| c.iter().any(|x| matches!(x.as_str(), Some("executive-signature") | Some("became-law"))))
+    }).filter_map(|a| Some((a.get("date")?.as_str()?.chars().take(10).collect::<String>(), a.get("description")?.as_str()?.to_string()))).max()
+}
+
+pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
+    let repos_dir = req.data_dir.join("repos");
+    let reps = reps::lookup(&req.data_dir, &req.state, req.location.clone())?;
+    let mut notes: Vec<String> = reps.notes.clone();
+    for m in &reps.missing {
+        notes.push(m.reason.clone());
+    }
+    let since = match &req.since {
+        Some(s) => Some(parse_since(s, today)?),
+        None => None,
+    };
+
+    // Free-text tags are fine; one with no definition is skipped and said so.
+    let defined = defined_topics(&req.tags_dir)?;
+    let mut tags: Vec<String> = Vec::new();
+    for t in &req.tags {
+        let t = t.trim().to_string();
+        if t.is_empty() || tags.contains(&t) {
+            continue;
+        }
+        match &defined {
+            Some(d) if !d.contains(&t) => notes.push(format!("No definition for the issue \"{t}\" in govbot.yml yet, so it was not scored or counted.")),
+            _ => tags.push(t),
+        }
+    }
+
+    // Other spellings from the roster help a name find its rows.
+    let mut aliases: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for code in [req.state.as_str(), "us"] {
+        if let Ok(r) = roster::load_roster(&req.data_dir, code) {
+            for p in r.people {
+                aliases.insert(p.ocd_person, p.other_names);
+            }
+        }
+    }
+
+    let mut kept: Vec<KeptBill> = Vec::new();
+    let mut indexes: BTreeMap<String, NameIndex> = BTreeMap::new();
+    let mut sessions_seen: Vec<String> = Vec::new();
+    let (mut scanned, mut tagged_n, mut scored_n, mut scored_scope) = (0usize, 0usize, 0usize, 0usize);
+    let need_federal = reps.politicians.iter().any(|p| p.office.starts_with("us_"));
+    let mut jurisdictions = vec![Jurisdiction::new(&req.state)];
+    if need_federal {
+        jurisdictions.push(Jurisdiction::new("usa"));
+    }
+    for jurisdiction in &jurisdictions {
+        let sessions = scan::sessions(&repos_dir, jurisdiction);
+        if sessions.is_empty() {
+            notes.push(format!("No {} bills are downloaded, so nothing from there is counted.", jurisdiction.locale.to_uppercase()));
+            continue;
+        }
+        let mut index = NameIndex::new();
+        for session in &sessions {
+            sessions_seen.push(format!("{}/{}", jurisdiction.locale, session));
+            let mut scores: Vec<(String, TagScores)> = Vec::new();
+            for t in &tags {
+                match TagScores::load_topic(&req.tags_dir, jurisdiction, session, t)? {
+                    Some(s) => scores.push((t.clone(), s)),
+                    None => notes.push(format!("\"{t}\" has not been scored for {}/{session} (run `govbot tag`), so nothing there is counted for it.", jurisdiction.locale)),
+                }
+            }
+            let has_scores = !scores.is_empty();
+            scan::for_each_bill(&repos_dir, jurisdiction, Some(session), |bill: BillRecord| {
+                scanned += 1;
+                if has_scores {
+                    scored_scope += 1;
+                }
+                for s in bill.sponsorships() {
+                    if s.is_person() {
+                        index.insert(&s.name);
+                    }
+                }
+                for (id, s) in bill.sponsorships_by_id() {
+                    index.insert_identifier(&id, &s.name);
+                }
+                let mut mine: Vec<(String, f64)> = Vec::new();
+                let mut any_scored = false;
+                for (t, s) in &scores {
+                    if s.was_scored(&bill) == Some(true) || s.score_for(&bill).is_some() {
+                        any_scored = true;
+                    }
+                    if s.applies_to(&bill) == Some(true) {
+                        let score = s.score_for(&bill).and_then(|v| v.get("final_score")).and_then(Value::as_f64).unwrap_or(0.0);
+                        mine.push((t.clone(), score));
+                    }
+                }
+                if any_scored {
+                    scored_n += 1;
+                }
+                let events = scan::vote_events(&bill, &repos_dir);
+                for e in &events {
+                    let scope = vote_scope(jurisdiction, &e.chamber, session);
+                    for v in &e.votes {
+                        index.insert_vote(&v.voter_name, scope.as_deref(), &v.note);
+                    }
+                }
+                if mine.is_empty() {
+                    return Ok(ControlFlow::Continue);
+                }
+                tagged_n += 1;
+                kept.push(KeptBill {
+                    jurisdiction: jurisdiction.locale.clone(),
+                    session: session.clone(),
+                    identifier: bill.identifier.clone(),
+                    title: bill.title().to_string(),
+                    tags: mine,
+                    latest: bill.latest_action(),
+                    introduced: earliest(&bill.metadata),
+                    signed: signed(&bill.metadata),
+                    sponsorships: bill.sponsorships(),
+                    by_id: bill.sponsorships_by_id(),
+                    events: events.into_iter().map(|e| { let s = vote_scope(jurisdiction, &e.chamber, session); (e, s) }).collect(),
+                    citation: bill.citation.clone(),
+                });
+                Ok(ControlFlow::Continue)
+            })?;
+        }
+        indexes.insert(jurisdiction.locale.clone(), index);
+    }
+
+    let in_range = |d: &str| since.as_ref().map_or(true, |s| d.get(..10).unwrap_or(d) >= s.as_str());
+    let mut audited = Vec::new();
+    let mut feed: Vec<(String, Value)> = Vec::new();
+
+    for pol in &reps.politicians {
+        let loc = if pol.office.starts_with("us_") { "usa" } else { req.state.as_str() };
+        let (resolved, unmatched_note) = resolve(pol, indexes.get(loc), aliases.get(&pol.id));
+        let mut entry_notes: Vec<String> = Vec::new();
+        let mut unmatched: Vec<Value> = Vec::new();
+        if let Some(n) = unmatched_note {
+            entry_notes.push(n);
+        }
+        let mut sponsored = Vec::new();
+        let mut votes = Vec::new();
+        let mut by_tag: BTreeMap<String, Value> = BTreeMap::new();
+        for t in &tags {
+            by_tag.insert(t.clone(), json!({"sponsored":0,"cosponsored":0,"yes":0,"no":0,"not_voting":0}));
+        }
+        let bump = |m: &mut BTreeMap<String, Value>, b: &KeptBill, key: &str| {
+            for (t, _) in &b.tags {
+                if let Some(v) = m.get_mut(t) {
+                    v[key] = json!(v[key].as_u64().unwrap_or(0) + 1);
+                }
+            }
+        };
+        let (mut rolls, mut not_voting) = (0u64, 0u64);
+        if let Some(r) = &resolved {
+            let chamber = pol.chamber.as_str();
+            let jur = if pol.office.starts_with("us_") { "usa" } else { req.state.as_str() };
+            for b in kept.iter().filter(|b| b.jurisdiction == jur) {
+                // Sponsorship: a bioguide id decides for Congress; otherwise the matched spellings.
+                let found = pol.bioguide.as_ref().and_then(|g| b.by_id.iter().find(|(id, _)| id.eq_ignore_ascii_case(g)).map(|(_, s)| (s.clone(), "bioguide".to_string(), "exact")))
+                    .or_else(|| b.sponsorships.iter().find(|s| s.is_person() && r.candidates.contains(&s.name)).map(|s| (s.clone(), method_name(r), conf_name(r.confidence))));
+                if let Some((s, method, conf)) = found {
+                    let date = b.introduced.clone();
+                    if date.as_deref().map_or(true, in_range) {
+                        let role = if s.primary { "primary" } else { "cosponsor" };
+                        bump(&mut by_tag, b, if s.primary { "sponsored" } else { "cosponsored" });
+                        sponsored.push(json!({"bill": bill_ref(b), "role": role, "date": date,
+                            "match": {"confidence": conf, "method": method, "as_written": s.name}, "citation": cit(&b.citation)}));
+                        if let Some(d) = &date {
+                            let who = format!("{} ({})", pol.name, pol.office_label);
+                            let text = if s.primary { format!("{who} introduced {} ({})", b.identifier, b.title) } else { format!("{who} co-sponsored {} ({})", b.identifier, b.title) };
+                            feed.push((d.clone(), json!({"date": d, "kind": if s.primary {"introduced"} else {"sponsored"}, "politician_id": pol.id, "text": text, "bill": bill_ref(b), "citation": cit(&b.citation)})));
+                        }
+                        if let Some((d, desc)) = &b.signed {
+                            if in_range(d) {
+                                feed.push((d.clone(), json!({"date": d, "kind": "signed", "politician_id": pol.id,
+                                    "text": format!("{} ({}), sponsored by {} ({}), became law: {desc}", b.identifier, b.title, pol.name, pol.office_label),
+                                    "bill": bill_ref(b), "citation": cit(&b.citation)})));
+                            }
+                        }
+                    }
+                }
+                for (e, scope) in &b.events {
+                    if normalize_chamber(&e.chamber) != chamber || !in_range(&e.start_date) {
+                        continue;
+                    }
+                    let Some(row) = e.votes.iter().find(|row| r.confidence_for_row(row, scope.as_deref()).is_some_and(|c| c > Confidence::None)) else { continue };
+                    let c = r.confidence_for_row(row, scope.as_deref()).unwrap_or(Confidence::Medium);
+                    let kind = vote_kind(&row.option);
+                    rolls += 1;
+                    if kind == "not_voting" {
+                        not_voting += 1;
+                    }
+                    if kind != "other" {
+                        bump(&mut by_tag, b, kind);
+                    }
+                    let count = |k: &str| -> i64 { e.counts.iter().filter(|(o, _)| vote_kind(o) == k && k != "other").map(|(_, n)| *n).sum() };
+                    let outcome = match e.result.as_str() { "pass" => "pass", "fail" => "fail", _ => "unknown" };
+                    let who = format!("{} ({})", pol.name, pol.office_label);
+                    let text = format!("{who} {} on {} ({}), {}", label(kind, &row.option).to_lowercase(), b.identifier, b.title, e.motion_text.to_lowercase());
+                    let item_match = json!({"confidence": conf_name(c), "method": method_name(&r.for_spelling(&row.voter_name)), "as_written": row.voter_name});
+                    feed.push((e.start_date.clone(), json!({"date": &e.start_date, "kind": "voted", "politician_id": pol.id, "text": text,
+                        "bill": bill_ref(b), "vote": kind, "citation": cit(&e.citation)})));
+                    votes.push(json!({"bill": bill_ref(b), "vote": kind, "label": label(kind, &row.option), "date": e.start_date, "motion": e.motion_text,
+                        "chamber": chamber, "outcome": outcome,
+                        "counts": {"yes": count("yes"), "no": count("no"), "not_voting": count("not_voting"), "other": e.counts.iter().filter(|(o, _)| vote_kind(o) == "other").map(|(_, n)| *n).sum::<i64>()},
+                        "match": item_match, "citation": cit(&e.citation)}));
+                }
+                // A bare surname we could not link is left out; say so.
+                if !r.unlinked_surname_only_spellings.is_empty() {
+                    for s in &r.unlinked_surname_only_spellings {
+                        if !unmatched.iter().any(|u: &Value| u["as_written"] == json!(s)) {
+                            unmatched.push(json!({"as_written": s, "reason": "Some roll calls wrote only this surname and more than one member could match, so they were not counted."}));
+                        }
+                    }
+                }
+            }
+        }
+        votes.sort_by(|a, b| b["date"].as_str().cmp(&a["date"].as_str()));
+        sponsored.sort_by(|a, b| b["date"].as_str().cmp(&a["date"].as_str()));
+        let mut entry = json!({
+            "politician": pol, "sponsored": sponsored, "votes": votes,
+            "missed": {"roll_calls": rolls, "not_voting": not_voting, "share": if rolls == 0 { Value::Null } else { json!(not_voting as f64 / rolls as f64) }},
+            "by_tag": by_tag, "notes": entry_notes,
+        });
+        if !unmatched.is_empty() {
+            entry["unmatched"] = json!(unmatched);
+        }
+        audited.push(entry);
+    }
+
+    feed.sort_by(|a, b| b.0.cmp(&a.0));
+    notes.dedup();
+    Ok(json!({
+        "schema": 1, "generated_at": chrono::Utc::now().to_rfc3339(), "state": req.state, "tags": tags, "since": since,
+        "politicians": audited, "feed": feed.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
+        "coverage": {"sessions": sessions_seen, "bills_scanned": scanned, "bills_tagged": tagged_n,
+            "tagged_fraction": if tags.is_empty() || scored_scope == 0 { Value::Null } else { json!(scored_n as f64 / scored_scope.max(1) as f64) },
+            "notes": notes},
+    }))
+}
+
+fn resolve(pol: &Politician, index: Option<&NameIndex>, aliases: Option<&Vec<String>>) -> (Option<NameMatch>, Option<String>) {
+    let Some(index) = index else { return (None, Some("No bill data for this office is downloaded.".into())) };
+    let mut names = vec![pol.name.clone()];
+    names.extend(aliases.cloned().unwrap_or_default());
+    let mut ambiguous = false;
+    for n in &names {
+        let m = index.resolve(n);
+        if m.is_attributable(Confidence::Medium) {
+            return (Some(m), None);
+        }
+        if m.candidates.len() > 1 {
+            ambiguous = true;
+        }
+    }
+    let why = if ambiguous {
+        format!("{} could be more than one person in the records, so nothing was attributed.", pol.name)
+    } else {
+        format!("{} does not appear by name in the downloaded bills or roll calls.", pol.name)
+    };
+    (None, Some(why))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn since_takes_days_or_a_date() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
+        assert_eq!(parse_since("90d", today).unwrap(), "2026-09-06");
+        assert_eq!(parse_since("2026-01-01", today).unwrap(), "2026-01-01");
+        assert!(parse_since("soon", today).is_err());
+    }
+
+    #[test]
+    fn options_read_as_votes() {
+        assert_eq!(vote_kind("Yes"), "yes");
+        assert_eq!(vote_kind("not voting"), "not_voting");
+        assert_eq!(vote_kind("present"), "other");
+        assert_eq!(label("not_voting", "not voting"), "Didn't vote");
+    }
+}
