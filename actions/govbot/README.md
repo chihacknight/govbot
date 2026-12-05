@@ -97,6 +97,25 @@ sequence) or equivocation (the same sequence, different content). The state file
 is damaged, verify stops instead of starting over. On Windows a secret key must be written under your
 user folder.
 
+### Contribute a computer: `govbot contribute` (proof of concept)
+
+Volunteers run OpenStates scrapes on their own machine instead of GitHub Actions. `src/contribute.rs`.
+
+```bash
+govbot contribute init                     # makes the worker key; send us the public key it prints
+govbot contribute run --once --keyring keyring.json --work https://intake.example --intake https://intake.example
+govbot contribute submit <run dir> --intake <dir or url>   # resend a run that failed to send
+govbot contribute land <result.json> --intake <dir> --work work.signed.json --keyring keyring.json \
+  --existing <scraper repo>/_data/ar --out land        # publisher side; or --first-scrape
+```
+
+`run` takes a job from the publisher's signed job list that names this machine's key, scrapes it in
+Docker (digest-pinned image, your own user, all caps dropped, read-only root, CPU, memory, disk and
+time limits, a polite request rate), signs the result and sends it. The container can still reach
+your local network until there is an egress policy. `land` checks the signature,
+the tarball, the file shapes, the change against our data and a spot check of bill pages on the
+state's own hosts. Exit 0 land, 2 hold, 1 reject, 3 could not check. Docker is required.
+
 ### The legislator roster
 
 `govbot roster --state mn` saves the current legislators of Minnesota, plus Congress (`us`), to

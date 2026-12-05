@@ -1,25 +1,32 @@
 //! `govbot contribute`: P2P scraping on a volunteer's machine, and the publisher's land check.
 //!
-//! Flow (design: `/mnt/ops/reports/p2p/design.md` on the team VM):
+//! Flow (design: the "P2P:" PRs, #418 onwards):
 //!
 //! 1. The publisher signs a work list (`work` role): jobs = state, session, scrapers, the pinned
-//!    image digest, limits, and the volunteer keys delegated to each job (TUF-style delegation:
-//!    the publisher vouches for who may scrape what, so no voting is needed).
+//!    image digest, limits, the legislature hosts a spot check may fetch, and the volunteer keys
+//!    delegated to each job (TUF-style delegation: the publisher vouches for who may scrape what,
+//!    so no voting is needed).
 //! 2. `contribute run --once` (volunteer): verify the work list, pick a job, run the OpenStates
-//!    image in Docker with CPU, memory, disk and time limits, package `_data/<st>/` as a
-//!    deterministic tarball, sign a result manifest with the worker key, and put both in the
-//!    intake (a local folder for now; later the Cloudflare Worker + R2, then Iroh to seed nodes).
+//!    image in Docker with CPU, memory, disk and time limits and a read-only root, package the
+//!    plain files of `_data/<st>/` as a deterministic tarball, sign a result manifest with the
+//!    worker key, keep both in the run folder, and send them to the intake (a local folder, or
+//!    the Cloudflare Worker in actions/p2p-intake; later Iroh to seed nodes). A scrape that did
+//!    not finish is never sent.
 //! 3. `contribute land` (publisher): verify the result against the work list's delegation, check
-//!    the tarball (hash, safe paths, sizes), check every file's shape, refuse a shrink against
-//!    the data we have, spot-check a few bills' source URLs, then write a ready-to-commit
-//!    `_data/<st>/` tree plus a land report. Nothing here pushes anywhere.
+//!    the scrape finished and is newer than our data, the tarball (hash, safe paths, bounded
+//!    sizes), every file's shape, no bills lost and few edited against the data we have, and
+//!    spot-check a random sample of bills on their legislature's own pages, then write a
+//!    ready-to-commit `_data/<st>/` tree plus a land report. Nothing here pushes anywhere.
+//!
+//! The container can reach the volunteer's network (LAN included) until there is an egress
+//! policy; it gets no host folder but its own work dir.
 
 use crate::signing::{self, Envelope, Freshness, Keyring, TYPE_RESULT, TYPE_WORK};
 use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -44,7 +51,7 @@ pub struct Job {
     pub session: String,
     #[serde(default = "default_scrapers")]
     pub scrapers: Vec<String>,
-    /// Pinned by digest: `openstates/scrapers@sha256:...`
+    /// Pinned by digest: `openstates/scrapers@sha256:...` (only that image is allowed)
     pub image: String,
     #[serde(default = "default_platform")]
     pub platform: String,
@@ -58,6 +65,10 @@ pub struct Job {
     /// Volunteer public keys (`ed25519:...`) delegated to this job. Only their results land.
     #[serde(default)]
     pub delegates: Vec<String>,
+    /// The legislature's hosts (e.g. www.arkleg.state.ar.us): the only places land's spot check
+    /// fetches, whatever URLs a result names.
+    #[serde(default)]
+    pub source_hosts: Vec<String>,
 }
 
 fn default_scrapers() -> Vec<String> {
@@ -94,29 +105,49 @@ pub struct ResultManifest {
 
 fn validate_safe_name(what: &str, s: &str) -> Result<()> {
     if s.is_empty() || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) || s.starts_with('.') {
-        bail!("{what} '{s}' may only contain letters, digits, '.', '_' and '-'");
+        bail!("{what} {s:?} may only contain letters, digits, '.', '_' and '-'");
     }
     Ok(())
+}
+
+/// The only image volunteers run: OpenStates' own, pinned by digest.
+fn image_allowed(image: &str) -> bool {
+    regex::Regex::new(r"^(docker\.io/)?openstates/scrapers@sha256:[0-9a-f]{64}$").unwrap().is_match(image)
+}
+
+fn host_ok(h: &str) -> bool {
+    !h.is_empty() && h.len() <= 253 && h.contains('.') && h.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
 }
 
 impl Job {
     fn validate(&self) -> Result<()> {
         validate_safe_name("job id", &self.id)?;
         validate_safe_name("session", &self.session)?;
-        if self.state.len() > 4 || !self.state.bytes().all(|b| b.is_ascii_lowercase()) {
-            bail!("state '{}' must be a short lowercase code", self.state);
+        if !(2..=4).contains(&self.state.len()) || !self.state.bytes().all(|b| b.is_ascii_lowercase()) {
+            bail!("state {:?} must be 2-4 lowercase letters", self.state);
         }
         for s in &self.scrapers {
             if s.is_empty() || !s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
-                bail!("scraper '{s}' must be a lowercase name");
+                bail!("scraper {s:?} must be a lowercase name");
             }
         }
-        // Only a digest-pinned image runs: a tag could be moved under the volunteer.
-        if !self.image.contains("@sha256:") || self.image.starts_with('-') {
-            bail!("image must be pinned by digest (name@sha256:...), got {}", self.image);
+        if !image_allowed(&self.image) {
+            bail!("image must be openstates/scrapers pinned by digest, got {:?}", self.image);
         }
-        if self.cpus <= 0.0 || self.memory_mb < 256 || self.max_disk_mb == 0 || self.timeout_minutes == 0 {
+        if !["linux/amd64", "linux/arm64"].contains(&self.platform.as_str()) {
+            bail!("platform {:?} must be linux/amd64 or linux/arm64", self.platform);
+        }
+        if !(self.cpus > 0.0 && self.cpus <= 64.0)
+            || !(256..=65536).contains(&self.memory_mb)
+            || !(1..=1_000_000).contains(&self.max_disk_mb)
+            || !(1..=2880).contains(&self.timeout_minutes)
+        {
             bail!("job {} has no usable limits", self.id);
+        }
+        for h in &self.source_hosts {
+            if !host_ok(h) {
+                bail!("source host {h:?} must be a lowercase host name");
+            }
         }
         Ok(())
     }
@@ -135,18 +166,35 @@ impl Job {
     }
 }
 
-/// Verify a signed work list against the publisher keyring, with rollback/expiry protection.
-pub fn load_work(path: &Path, keyring: &Keyring, seen_file: &Path) -> Result<WorkList> {
+fn read_work_envelope(path: &Path, keyring: &Keyring) -> Result<(WorkList, Vec<u8>)> {
     let env: Envelope = serde_json::from_slice(&fs::read(path).with_context(|| format!("reading {}", path.display()))?)?;
     if env.payload_type != TYPE_WORK {
         bail!("{} is not a work list", path.display());
     }
     let v = signing::verify(&env, keyring)?;
     let work: WorkList = serde_json::from_slice(&v.payload).context("work list payload")?;
-    signing::check_freshness(&work.freshness, "work", TYPE_WORK, &v.payload, seen_file, Utc::now())?;
     for j in &work.jobs {
         j.validate()?;
     }
+    Ok((work, v.payload))
+}
+
+/// Volunteer side: verify a signed work list, with rollback, equivocation and expiry protection
+/// against what this worker has seen before (`seen_file`).
+pub fn load_work(path: &Path, keyring: &Keyring, seen_file: &Path) -> Result<WorkList> {
+    let (work, payload) = read_work_envelope(path, keyring)?;
+    signing::check_freshness(&work.freshness, "work", TYPE_WORK, &payload, seen_file, Utc::now())?;
+    Ok(work)
+}
+
+/// Publisher side: the same, minus the stored state (land re-reads its own list; a re-signed
+/// list with the same sequence is fine there).
+pub fn load_work_for_land(path: &Path, keyring: &Keyring) -> Result<WorkList> {
+    let (work, _) = read_work_envelope(path, keyring)?;
+    if work.freshness.subject != "work" {
+        bail!("not a work list (subject {:?})", work.freshness.subject);
+    }
+    signing::check_times(&work.freshness, TYPE_WORK, Utc::now())?;
     Ok(work)
 }
 
@@ -208,39 +256,48 @@ pub struct RunOutcome {
     pub net_tx_bytes: u64,
 }
 
-/// Run as the volunteer's own user (the owner of the work dir), not root: with every capability
-/// dropped root could not write the mount anyway, and the files it leaves belong to the volunteer.
+/// Run as the volunteer's own user (the owner of the work dir), never root: with every
+/// capability dropped root could not write the mount anyway, and the files it leaves belong to
+/// the volunteer. If the owner can't be read, the job does not start.
 #[cfg(unix)]
-fn user_args(dir: &Path) -> Vec<String> {
+fn user_args(dir: &Path) -> Result<Vec<String>> {
     use std::os::unix::fs::MetadataExt;
-    match fs::metadata(dir) {
-        Ok(m) => vec!["--user".into(), format!("{}:{}", m.uid(), m.gid()), "-e".into(), "HOME=/tmp".into()],
-        Err(_) => vec![],
-    }
+    let m = fs::metadata(dir).with_context(|| format!("reading the owner of {}", dir.display()))?;
+    Ok(vec!["--user".into(), format!("{}:{}", m.uid(), m.gid()), "-e".into(), "HOME=/tmp".into()])
 }
 
 #[cfg(not(unix))]
-fn user_args(_dir: &Path) -> Vec<String> {
-    vec![]
+fn user_args(_dir: &Path) -> Result<Vec<String>> {
+    Ok(vec!["-e".into(), "HOME=/tmp".into()])
 }
 
-/// Run the job's container with limits; stop it on timeout or disk limit.
+/// An absolute host path Docker accepts in `-v`: on Windows `canonicalize` gives `\\?\C:\...`,
+/// which `docker run` refuses, so the verbatim prefix is dropped for drive paths.
+fn host_path(p: &Path) -> Result<String> {
+    let s = fs::canonicalize(p)?.display().to_string();
+    Ok(match s.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC\\") => rest.to_string(),
+        _ => s,
+    })
+}
+
+/// Run the job's container with limits; stop it on timeout or disk limit. The root filesystem
+/// is read-only and `/tmp` is a small tmpfs, so the scraper can only write its two work folders
+/// (which the disk limit watches) and memory (which the memory limit caps).
 pub fn run_container(job: &Job, work_dir: &Path, name: &str, log: &Path) -> Result<RunOutcome> {
     let data = work_dir.join("_data");
     let cache = work_dir.join("_cache");
     fs::create_dir_all(&data)?;
     fs::create_dir_all(&cache)?;
-    let mount = |host: &Path, inside: &str| -> Result<String> {
-        Ok(format!("{}:{}", fs::canonicalize(host)?.display(), inside))
-    };
     let logf = fs::File::create(log)?;
     let mut cmd = Command::new("docker");
     cmd.args(["run", "--rm", "--name", name, "--platform", &job.platform])
         .args(["--cpus", &job.cpus.to_string(), "--memory", &format!("{}m", job.memory_mb)])
         .args(["--pids-limit", "512", "--security-opt", "no-new-privileges", "--cap-drop", "ALL"])
-        .args(user_args(&data))
-        .args(["-v", &mount(&data, "/opt/openstates/openstates/_data")?])
-        .args(["-v", &mount(&cache, "/opt/openstates/openstates/_cache")?])
+        .args(["--read-only", "--tmpfs", "/tmp:rw,size=256m"])
+        .args(user_args(&data)?)
+        .args(["-v", &format!("{}:/opt/openstates/openstates/_data", host_path(&data)?)])
+        .args(["-v", &format!("{}:/opt/openstates/openstates/_cache", host_path(&cache)?)])
         .arg(&job.image)
         .args(job.scraper_args())
         .stdin(Stdio::null())
@@ -248,7 +305,8 @@ pub fn run_container(job: &Job, work_dir: &Path, name: &str, log: &Path) -> Resu
         .stderr(logf);
     let mut child = cmd.spawn().context("starting docker (is Docker installed and running?)")?;
     let start = Instant::now();
-    let limit_bytes = job.max_disk_mb * 1_000_000;
+    let limit_bytes = job.max_disk_mb.saturating_mul(1_000_000);
+    let timeout = Duration::from_secs(job.timeout_minutes.saturating_mul(60));
     let mut out = RunOutcome { exit_code: -1, stopped: None, peak_disk_bytes: 0, net_rx_bytes: 0, net_tx_bytes: 0 };
     let mut last_stats = Instant::now() - Duration::from_secs(60);
     loop {
@@ -261,12 +319,13 @@ pub fn run_container(job: &Job, work_dir: &Path, name: &str, log: &Path) -> Resu
         if out.stopped.is_none() {
             if size > limit_bytes {
                 out.stopped = Some(format!("disk limit {} MB", job.max_disk_mb));
-            } else if start.elapsed() > Duration::from_secs(job.timeout_minutes * 60) {
+            } else if start.elapsed() > timeout {
                 out.stopped = Some(format!("timeout {} min", job.timeout_minutes));
             }
-            if out.stopped.is_some() {
-                let _ = Command::new("docker").args(["kill", name]).stdout(Stdio::null()).stderr(Stdio::null()).status();
-            }
+        }
+        // Kill again on every pass until it is gone: one failed `docker kill` must not leave it running.
+        if out.stopped.is_some() {
+            let _ = Command::new("docker").args(["kill", name]).stdout(Stdio::null()).stderr(Stdio::null()).status();
         }
         if last_stats.elapsed() > Duration::from_secs(5) {
             if let Some((rx, tx)) = docker_net_io(name) {
@@ -281,18 +340,54 @@ pub fn run_container(job: &Job, work_dir: &Path, name: &str, log: &Path) -> Resu
     Ok(out)
 }
 
+/// The file names a result may hold (and land accepts): `<kind>_<id>.json`.
+fn result_file_name_ok(name: &str) -> bool {
+    !name.starts_with('.') && name.ends_with(".json") && name.len() <= 200
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-:".contains(&b))
+}
+
 /// A deterministic .tgz of `<data>/<state>/` (sorted names, zero mtimes and owners), so the
 /// same files always give the same hash. Paths inside are `<state>/<file>`.
+///
+/// The container wrote that folder, so nothing in it is trusted: the folder must be a real
+/// folder inside `data_dir` (not a link out of it), and every entry a plain file with one link
+/// and a plain name. Anything else (a symlink, a hard link, a subfolder, a device) refuses the
+/// whole package rather than skipping it. The container has exited by now, so nothing can swap
+/// a file between the check and the read.
 pub fn package(data_dir: &Path, state: &str, out: &Path) -> Result<u64> {
     let src = data_dir.join(state);
-    let mut names: Vec<String> = match fs::read_dir(&src) {
-        Ok(rd) => rd
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect(),
-        Err(_) => vec![],
-    };
+    let mut names: Vec<String> = vec![];
+    match fs::symlink_metadata(&src) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+        Ok(m) => {
+            if !m.file_type().is_dir() {
+                bail!("{} is not a plain folder (a link?); not packaging it", src.display());
+            }
+            if !fs::canonicalize(&src)?.starts_with(fs::canonicalize(data_dir)?) {
+                bail!("{} resolves outside the work dir; not packaging it", src.display());
+            }
+            for e in fs::read_dir(&src)? {
+                let e = e?;
+                let name = e.file_name().to_string_lossy().into_owned();
+                let m = fs::symlink_metadata(e.path())?;
+                if !m.file_type().is_file() {
+                    bail!("{name:?} in the scrape output is not a plain file; not packaging it");
+                }
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    if m.nlink() != 1 {
+                        bail!("{name:?} in the scrape output is a hard link; not packaging it");
+                    }
+                }
+                if !result_file_name_ok(&name) {
+                    bail!("{name:?} in the scrape output has an unexpected name");
+                }
+                names.push(name);
+            }
+        }
+    }
     names.sort();
     let gz = flate2::write::GzEncoder::new(fs::File::create(out)?, flate2::Compression::default());
     let mut tar = tar::Builder::new(gz);
@@ -325,14 +420,21 @@ pub fn sha256_file(path: &Path) -> Result<String> {
     Ok(signing::hex(&h.finalize()))
 }
 
-/// The local stand-in for the intake (later: Cloudflare Worker + R2, then Iroh to seed nodes).
-/// Layout: `blobs/<sha256>.tgz` (content-addressed) and `results/<job>/<sha256>.json` (envelope).
-pub fn submit_local(intake: &Path, job_id: &str, tarball: &Path, sha: &str, env: &Envelope) -> Result<PathBuf> {
+/// The local stand-in for the intake, in the Worker's layout: `blobs/<sha256>.tgz`
+/// (content-addressed) and `results/<job>/<keyid>/<sha256>.json` (one per signer, never
+/// overwritten, so two volunteers' identical results both stay).
+pub fn submit_local(intake: &Path, job_id: &str, keyid: &str, tarball: &Path, sha: &str, env: &Envelope) -> Result<PathBuf> {
+    let dir = intake.join("results").join(job_id).join(keyid);
     fs::create_dir_all(intake.join("blobs"))?;
-    fs::create_dir_all(intake.join("results").join(job_id))?;
-    fs::copy(tarball, intake.join("blobs").join(format!("{sha}.tgz")))?;
-    let p = intake.join("results").join(job_id).join(format!("{sha}.json"));
-    fs::write(&p, serde_json::to_string_pretty(env)?)?;
+    fs::create_dir_all(&dir)?;
+    let blob = intake.join("blobs").join(format!("{sha}.tgz"));
+    if !blob.exists() {
+        fs::copy(tarball, &blob)?;
+    }
+    let p = dir.join(format!("{sha}.json"));
+    if !p.exists() {
+        fs::write(&p, serde_json::to_string_pretty(env)?)?;
+    }
     Ok(p)
 }
 
@@ -340,9 +442,20 @@ fn is_url(s: &str) -> bool {
     s.starts_with("https://") || s.starts_with("http://")
 }
 
+/// An intake or work-list URL: https, or plain http only to this machine (local testing).
+fn check_service_url(s: &str) -> Result<reqwest::Url> {
+    let u = reqwest::Url::parse(s).with_context(|| format!("{s:?} is not a URL"))?;
+    let local = matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
+    if u.scheme() != "https" && !(u.scheme() == "http" && local) {
+        bail!("{s:?}: use https (plain http only to localhost)");
+    }
+    Ok(u)
+}
+
 /// Submit to the intake service (actions/p2p-intake): POST the signed result, then PUT the
 /// tarball where it says. The service stores a blob only for a result a delegated key signed.
 pub fn submit_http(base: &str, tarball: &Path, env: &Envelope) -> Result<String> {
+    check_service_url(base)?;
     let base = base.trim_end_matches('/');
     let c = reqwest::blocking::Client::builder().timeout(Duration::from_secs(600)).build()?;
     let r = c
@@ -353,13 +466,17 @@ pub fn submit_http(base: &str, tarball: &Path, env: &Envelope) -> Result<String>
     let status = r.status();
     let body: serde_json::Value = serde_json::from_slice(&r.bytes().unwrap_or_default()).unwrap_or_default();
     if !status.is_success() {
-        bail!("intake refused the result ({status}): {}", body["error"]);
+        bail!("intake refused the result ({status}): {:?}", body["error"].as_str().unwrap_or_default());
     }
-    let upload = body["upload"].as_str().ok_or_else(|| anyhow!("intake gave no upload path"))?;
+    let upload = body["upload"].as_str().unwrap_or_default();
+    // Only ever a blob path on the same intake: never let the answer change the host.
+    if !regex::Regex::new(r"^/v1/blobs/[0-9a-f]{64}$").unwrap().is_match(upload) {
+        bail!("intake gave an unexpected upload path {upload:?}");
+    }
     let bytes = fs::read(tarball)?;
     let r = c.put(format!("{base}{upload}")).body(bytes).send()?;
     if !r.status().is_success() {
-        bail!("intake refused the tarball ({}): {}", r.status(), r.text().unwrap_or_default());
+        bail!("intake refused the tarball ({})", r.status());
     }
     Ok(body["stored"].as_str().unwrap_or_default().to_string())
 }
@@ -369,6 +486,7 @@ fn fetch_work(work: &str, home: &Path) -> Result<PathBuf> {
     if !is_url(work) {
         return Ok(PathBuf::from(work));
     }
+    check_service_url(work)?;
     let url = if work.ends_with("/v1/work") { work.to_string() } else { format!("{}/v1/work", work.trim_end_matches('/')) };
     let r = reqwest::blocking::Client::builder().timeout(Duration::from_secs(60)).build()?.get(&url).send()?;
     if !r.status().is_success() {
@@ -392,7 +510,8 @@ pub struct Check {
 pub struct SpotCheck {
     pub identifier: String,
     pub url: String,
-    /// pass (page names the bill), mismatch (page does not), unreachable (error or blocked)
+    /// pass (page names the bill and its title), mismatch (it does not), unreachable (error,
+    /// blocked, or a URL the check may not fetch)
     pub outcome: String,
     pub detail: String,
 }
@@ -404,10 +523,13 @@ pub struct LandReport {
     pub result: Option<ResultManifest>,
     pub worker_keyid: String,
     pub checks: Vec<Check>,
+    /// The random seed that chose the spot-checked bills (drawn at land time, not by the volunteer).
+    pub spot_seed: String,
     pub spot_checks: Vec<SpotCheck>,
     pub bills: usize,
     pub added: Vec<String>,
     pub removed: Vec<String>,
+    pub edited: Vec<String>,
     pub out_dir: Option<PathBuf>,
 }
 
@@ -419,36 +541,43 @@ impl LandReport {
 }
 
 const MAX_FILE_BYTES: u64 = 20_000_000;
-const MAX_TOTAL_BYTES: u64 = 2_000_000_000;
+/// All files of one result, unpacked (held in memory by land).
+const MAX_TOTAL_BYTES: u64 = 1_500_000_000;
+const MAX_ENTRIES: usize = 200_000;
+/// A result older than this is not landed (an old scrape replayed).
+const MAX_RESULT_AGE_HOURS: i64 = 72;
 
 /// Read and check every entry of a result tarball: regular files only, at `<state>/<name>.json`,
-/// size-capped. Returns (name, bytes).
+/// size- and count-capped. The decompressed stream itself is capped, so tar headers and
+/// long-name or PAX records can't claim unbounded memory either. Returns (name, bytes).
 fn read_tarball(path: &Path, state: &str) -> Result<Vec<(String, Vec<u8>)>> {
-    let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(fs::File::open(path)?));
+    let stream = flate2::read::GzDecoder::new(fs::File::open(path)?).take(MAX_TOTAL_BYTES + 64 * 1024 * 1024);
+    let mut ar = tar::Archive::new(stream);
     let mut out = vec![];
     let mut total = 0u64;
     for e in ar.entries()? {
         let mut e = e?;
+        if out.len() >= MAX_ENTRIES {
+            bail!("tarball has more than {MAX_ENTRIES} files");
+        }
         if e.header().entry_type() != tar::EntryType::Regular {
             bail!("tarball holds a non-regular entry");
         }
         let p = e.path()?.to_string_lossy().into_owned();
         let name = p
             .strip_prefix(&format!("{state}/"))
-            .ok_or_else(|| anyhow!("entry {p} is outside {state}/"))?
+            .ok_or_else(|| anyhow!("entry {p:?} is outside {state}/"))?
             .to_string();
-        if name.contains('/') || name.starts_with('.') || !name.ends_with(".json")
-            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-:".contains(&b))
-        {
-            bail!("unexpected file name {p}");
+        if name.contains('/') || !result_file_name_ok(&name) {
+            bail!("unexpected file name {p:?}");
         }
         let size = e.header().size()?;
         total += size;
         if size > MAX_FILE_BYTES || total > MAX_TOTAL_BYTES {
-            bail!("tarball too large at {p}");
+            bail!("tarball too large at {p:?}");
         }
         let mut b = Vec::with_capacity(size as usize);
-        e.read_to_end(&mut b)?;
+        (&mut e).take(size).read_to_end(&mut b)?;
         out.push((name, b));
     }
     Ok(out)
@@ -456,6 +585,12 @@ fn read_tarball(path: &Path, state: &str) -> Result<Vec<(String, Vec<u8>)>> {
 
 fn is_http_url(v: &serde_json::Value) -> bool {
     v.as_str().map(|s| s.starts_with("https://") || s.starts_with("http://")).unwrap_or(false)
+}
+
+/// Bill identifiers as OpenStates writes them ("HB 1", "SJR 2", "HB 1001-A"): printed in
+/// reports and logs, so nothing else gets through.
+fn identifier_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b" .-".contains(&b))
 }
 
 /// The shape OpenStates writes for each kind of file (the parts later stages rely on). Full JSON
@@ -467,11 +602,11 @@ fn check_shape(name: &str, v: &serde_json::Value, job: &Job) -> std::result::Res
     let arr = |k: &str| obj.get(k).map(|x| x.is_array()).unwrap_or(false);
     let sources_ok = obj.get("sources").and_then(|x| x.as_array()).map(|a| !a.is_empty() && a.iter().all(|s| is_http_url(&s["url"]))).unwrap_or(false);
     if name.starts_with("bill_") {
-        if s("identifier").map(str::is_empty).unwrap_or(true) || s("title").is_none() {
-            return Err("bill without identifier or title".into());
+        if !s("identifier").is_some_and(identifier_ok) || s("title").is_none() {
+            return Err("bill without a plain identifier, or without a title".into());
         }
         if s("legislative_session") != Some(job.session.as_str()) {
-            return Err(format!("bill session {:?}, job session {}", s("legislative_session"), job.session));
+            return Err(format!("bill session {:?}, job session {:?}", s("legislative_session"), job.session));
         }
         if obj.get("jurisdiction").and_then(|j| j.get("id")).and_then(|x| x.as_str()) != Some(juris.as_str()) {
             return Err("bill from another jurisdiction".into());
@@ -497,21 +632,37 @@ fn check_shape(name: &str, v: &serde_json::Value, job: &Job) -> std::result::Res
     Ok(())
 }
 
-fn bill_identifiers_in_dir(dir: &Path) -> BTreeSet<String> {
-    let mut ids = BTreeSet::new();
-    if let Ok(rd) = fs::read_dir(dir) {
-        for e in rd.filter_map(|e| e.ok()) {
-            let n = e.file_name().to_string_lossy().into_owned();
-            if n.starts_with("bill_") && n.ends_with(".json") {
-                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&fs::read(e.path()).unwrap_or_default()) {
-                    if let Some(id) = v["identifier"].as_str() {
-                        ids.insert(id.to_string());
-                    }
-                }
+/// What land needs from the data we already have: each bill's title by identifier, the hosts
+/// its sources name, and the newest `scraped_at`.
+#[derive(Default)]
+struct Existing {
+    titles: BTreeMap<String, String>,
+    hosts: BTreeSet<String>,
+    newest: Option<DateTime<Utc>>,
+}
+
+fn read_existing(dir: &Path) -> Result<Existing> {
+    let mut ex = Existing::default();
+    for e in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))?.filter_map(|e| e.ok()) {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if !(n.starts_with("bill_") && n.ends_with(".json")) {
+            continue;
+        }
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&fs::read(e.path())?) else { continue };
+        if let Some(id) = v["identifier"].as_str() {
+            ex.titles.insert(id.to_string(), v["title"].as_str().unwrap_or_default().to_string());
+        }
+        for s in v["sources"].as_array().into_iter().flatten() {
+            if let Some(h) = s["url"].as_str().and_then(|u| reqwest::Url::parse(u).ok()).and_then(|u| u.host_str().map(str::to_lowercase)) {
+                ex.hosts.insert(h);
             }
         }
+        if let Some(t) = v["scraped_at"].as_str().and_then(|t| DateTime::parse_from_rfc3339(t).ok()) {
+            let t = t.with_timezone(&Utc);
+            ex.newest = Some(ex.newest.map_or(t, |n| n.max(t)));
+        }
     }
-    ids
+    Ok(ex)
 }
 
 /// A regex that finds a bill identifier on its source page in the usual spellings:
@@ -544,31 +695,77 @@ pub fn title_share(title: &str, page: &str) -> f64 {
     tw.iter().filter(|w| pw.contains(*w)).count() as f64 / tw.len() as f64
 }
 
-fn spot_check(bills: &[(String, serde_json::Value)], n: usize, seed: &str) -> Vec<SpotCheck> {
+/// May the spot check fetch this URL for this bill? Only https, only an allowed legislature
+/// host, and the URL itself must name the bill (so a volunteer can't point one bill at a page
+/// about another, such as a list of every bill).
+pub fn spot_url_ok(url: &str, identifier: &str, hosts: &BTreeSet<String>) -> std::result::Result<reqwest::Url, String> {
+    let u = reqwest::Url::parse(url).map_err(|_| "not a URL".to_string())?;
+    if u.scheme() != "https" {
+        return Err("not https".into());
+    }
+    let host = u.host_str().unwrap_or_default().to_lowercase();
+    if !hosts.contains(&host) {
+        return Err(format!("host {host:?} is not one of the state's legislature hosts"));
+    }
+    let pat = identifier_pattern(identifier).ok_or("identifier has no letters+number form")?;
+    let decoded = url.replace("%20", " ").replace('+', " ");
+    if !pat.is_match(&decoded) {
+        return Err("the URL does not name the bill".into());
+    }
+    Ok(u)
+}
+
+/// Refuse hosts that resolve to private, loopback or link-local addresses (an allowlisted name
+/// pointed inward must not turn the land host into a proxy for its own network).
+fn resolves_public(host: &str) -> bool {
+    use std::net::{IpAddr, ToSocketAddrs};
+    let Ok(addrs) = (host, 443).to_socket_addrs() else { return false };
+    let addrs: Vec<_> = addrs.collect();
+    !addrs.is_empty()
+        && addrs.iter().all(|a| match a.ip() {
+            IpAddr::V4(ip) => !(ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() || ip.is_broadcast() || ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])),
+            IpAddr::V6(ip) => !(ip.is_loopback() || ip.is_unspecified() || (ip.segments()[0] & 0xfe00) == 0xfc00 || (ip.segments()[0] & 0xffc0) == 0xfe80),
+        })
+}
+
+fn spot_check(bills: &[(String, serde_json::Value)], n: usize, seed: &str, hosts: &BTreeSet<String>) -> Vec<SpotCheck> {
     let mut ranked: Vec<&(String, serde_json::Value)> = bills.iter().collect();
     ranked.sort_by_key(|(id, _)| signing::hex(&Sha256::digest(format!("{seed}|{id}"))));
+    // Redirects only within the same host, at most 3.
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(30))
         .user_agent(concat!("govbot-land/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::custom(|a| {
+            let same = a.previous().first().and_then(|u| u.host_str()) == a.url().host_str();
+            if a.previous().len() > 3 || !same || a.url().scheme() != "https" { a.stop() } else { a.follow() }
+        }))
         .build();
     let mut out = vec![];
     for (id, v) in ranked.into_iter().take(n) {
         let url = v["sources"][0]["url"].as_str().unwrap_or_default().to_string();
         let mut sc = SpotCheck { identifier: id.clone(), url: url.clone(), ..Default::default() };
-        let Some(pat) = identifier_pattern(id) else {
-            sc.outcome = "unreachable".into();
-            sc.detail = "identifier has no letters+number form".into();
-            out.push(sc);
-            continue;
+        let checked = spot_url_ok(&url, id, hosts).and_then(|u| {
+            if resolves_public(u.host_str().unwrap_or_default()) { Ok(u) } else { Err("host does not resolve to a public address".into()) }
+        });
+        let u = match checked {
+            Ok(u) => u,
+            Err(e) => {
+                sc.outcome = "unreachable".into();
+                sc.detail = e;
+                out.push(sc);
+                continue;
+            }
         };
-        match client.as_ref().map_err(|e| anyhow!("{e}")).and_then(|c| Ok(c.get(&url).send()?)) {
+        let pat = identifier_pattern(id).expect("checked by spot_url_ok");
+        match client.as_ref().map_err(|e| anyhow!("{e}")).and_then(|c| Ok(c.get(u).send()?)) {
             Ok(r) if r.status().is_success() => {
-                let body = r.text().unwrap_or_default();
+                let mut body = String::new();
+                let _ = r.take(5_000_000).read_to_string(&mut body);
                 let title = v["title"].as_str().unwrap_or_default();
                 let share = title_share(title, &body);
                 if !pat.is_match(&body) {
                     sc.outcome = "mismatch".into();
-                    sc.detail = format!("page ({} bytes) does not name {id}", body.len());
+                    sc.detail = format!("page ({} bytes) does not name the bill", body.len());
                 } else if share < 0.7 {
                     sc.outcome = "mismatch".into();
                     sc.detail = format!("only {:.0}% of the title's words are on the page", share * 100.0);
@@ -595,12 +792,17 @@ pub struct LandOptions<'a> {
     pub result_env: &'a Path,
     pub intake: &'a Path,
     pub work: &'a WorkList,
+    /// The scraper repo's current `_data/<st>/`. None only for a session's first scrape.
     pub existing: Option<&'a Path>,
     pub out: &'a Path,
     pub spot_checks: usize,
 }
 
-/// Run every land check on one result. Writes `<out>/_data/<st>/` only when the verdict is land.
+/// More edited titles than this (and more than 10% of the bills) holds a result for a person.
+const MAX_EDITED: usize = 3;
+
+/// Run every land check on one result. `<out>/_data/<st>/` is cleared first and written only
+/// when the verdict is land, so it never shows an older result.
 pub fn land(o: &LandOptions) -> Result<LandReport> {
     let mut r = LandReport { verdict: "reject".into(), ..Default::default() };
     let env: Envelope = serde_json::from_slice(&fs::read(o.result_env)?)?;
@@ -617,9 +819,13 @@ pub fn land(o: &LandOptions) -> Result<LandReport> {
         }
     };
     let Some(job) = o.work.jobs.iter().find(|j| j.id == claimed.job_id) else {
-        r.check("job", false, format!("job {} is not in the work list", claimed.job_id));
+        r.check("job", false, format!("job {:?} is not in the work list", claimed.job_id));
         return Ok(r);
     };
+    let dest = o.out.join("_data").join(&job.state);
+    if dest.exists() {
+        fs::remove_dir_all(&dest)?;
+    }
     // Delegation: the keys the publisher-signed work list names for this job, role result.
     let mut ring = Keyring::default();
     for d in &job.delegates {
@@ -637,15 +843,36 @@ pub fn land(o: &LandOptions) -> Result<LandReport> {
         }
     };
     r.result = Some(m.clone());
-    let matches = m.state == job.state && m.session == job.session && m.image == job.image && m.scrapers == job.scrapers;
-    if !r.check("job match", matches, "state, session, scrapers and image are the job's") {
+    let named_key = signing::parse_public_key(&m.worker_key).map(|k| signing::key_id(&k)).unwrap_or_default();
+    let matches = m.job_id == job.id && m.state == job.state && m.session == job.session && m.image == job.image
+        && m.scrapers == job.scrapers && named_key == r.worker_keyid;
+    if !r.check("job match", matches, "job, state, session, scrapers, image and signer are the job's") {
         return Ok(r);
     }
     if !r.check("hash format", m.tarball_sha256.len() == 64 && m.tarball_sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()), "a lowercase sha256") {
         return Ok(r);
     }
+
+    // From here a failure is something a person should look at, not proof of tampering.
+    r.verdict = "hold".into();
+    if !r.check("finished", m.exit_code == 0 && m.stopped.is_none(), format!("exit {}, stopped {:?}", m.exit_code, m.stopped)) {
+        return Ok(r);
+    }
+    let now = Utc::now();
+    let age_ok = m.started_at <= m.finished_at
+        && m.finished_at <= now + chrono::Duration::minutes(5)
+        && now - m.started_at <= chrono::Duration::hours(MAX_RESULT_AGE_HOURS)
+        && m.work_sequence <= o.work.freshness.sequence;
+    if !r.check("recent", age_ok, format!("started {}, work list {} (current {})", m.started_at, m.work_sequence, o.work.freshness.sequence)) {
+        return Ok(r);
+    }
     let blob = o.intake.join("blobs").join(format!("{}.tgz", m.tarball_sha256));
-    let actual = sha256_file(&blob).unwrap_or_default();
+    if !blob.exists() {
+        r.check("tarball", false, "not uploaded yet");
+        return Ok(r);
+    }
+    r.verdict = "reject".into();
+    let actual = sha256_file(&blob)?;
     if !r.check("tarball hash", actual == m.tarball_sha256, format!("blobs/{}.tgz", signing::short_id(&m.tarball_sha256))) {
         return Ok(r);
     }
@@ -656,7 +883,9 @@ pub fn land(o: &LandOptions) -> Result<LandReport> {
             return Ok(r);
         }
     };
-    r.check("tarball contents", files.len() as u64 == m.files, format!("{} files, safe names and sizes", files.len()));
+    if !r.check("tarball contents", files.len() as u64 == m.files, format!("{} files ({} declared), safe names and sizes", files.len(), m.files)) {
+        return Ok(r);
+    }
 
     let mut bad = vec![];
     let mut bills = vec![];
@@ -680,36 +909,47 @@ pub fn land(o: &LandOptions) -> Result<LandReport> {
         return Ok(r);
     }
 
-    // Shrink guard (as scrape.sh): fewer distinct bills than the data we have = hold.
-    let fresh: BTreeSet<String> = bills.iter().map(|(id, _)| id.clone()).collect();
+    // Against the data we have: no bill may disappear, few titles may change, and the scrape
+    // must be newer than what we hold (an old scrape replayed would roll actions back).
     r.verdict = "hold".into();
-    if let Some(existing) = o.existing {
-        let old = bill_identifiers_in_dir(existing);
-        r.added = fresh.difference(&old).cloned().collect();
-        r.removed = old.difference(&fresh).cloned().collect();
-        let ok = fresh.len() >= old.len();
-        r.check("shrink guard", ok, format!("{} bills now, {} before, +{} -{}", fresh.len(), old.len(), r.added.len(), r.removed.len()));
-        if !ok {
-            return Ok(r);
+    let mut hosts: BTreeSet<String> = job.source_hosts.iter().cloned().collect();
+    match o.existing {
+        Some(dir) => {
+            let ex = read_existing(dir)?;
+            let fresh: BTreeMap<&str, &str> = bills.iter().map(|(id, v)| (id.as_str(), v["title"].as_str().unwrap_or_default())).collect();
+            r.added = fresh.keys().filter(|id| !ex.titles.contains_key(**id)).map(|s| s.to_string()).collect();
+            r.removed = ex.titles.keys().filter(|id| !fresh.contains_key(id.as_str())).cloned().collect();
+            r.edited = ex.titles.iter().filter(|(id, t)| fresh.get(id.as_str()).is_some_and(|f| f != t)).map(|(id, _)| id.clone()).collect();
+            let edit_limit = MAX_EDITED.max(bills.len() / 10);
+            let ok = r.removed.is_empty() && r.edited.len() <= edit_limit;
+            if !r.check("against our data", ok, format!("{} bills now, {} before: +{} -{}, {} titles changed (limit {edit_limit})", fresh.len(), ex.titles.len(), r.added.len(), r.removed.len(), r.edited.len())) {
+                return Ok(r);
+            }
+            if let Some(newest) = ex.newest {
+                if !r.check("newer than our data", m.started_at > newest, format!("started {}, our newest scrape {newest}", m.started_at)) {
+                    return Ok(r);
+                }
+            }
+            hosts.extend(ex.hosts);
         }
-    } else {
-        r.check("shrink guard", true, "no existing data given (first scrape)");
+        None => {
+            r.check("against our data", true, "first scrape of this session (--first-scrape)");
+        }
     }
 
-    r.spot_checks = spot_check(&bills, o.spot_checks, &m.tarball_sha256);
+    let mut seed = [0u8; 16];
+    getrandom::getrandom(&mut seed).map_err(|e| anyhow!("no OS randomness: {e}"))?;
+    r.spot_seed = signing::hex(&seed);
+    r.spot_checks = spot_check(&bills, o.spot_checks, &r.spot_seed, &hosts);
     let pass = r.spot_checks.iter().filter(|s| s.outcome == "pass").count();
     let mismatch = r.spot_checks.iter().filter(|s| s.outcome == "mismatch").count();
     let spot_ok = o.spot_checks == 0 || (pass > 0 && mismatch == 0);
-    r.check("spot check", spot_ok, format!("{pass} pass, {mismatch} mismatch, {} unreachable", r.spot_checks.len() - pass - mismatch));
+    r.check("spot check", spot_ok, format!("{pass} pass, {mismatch} mismatch, {} unreachable; hosts {hosts:?}", r.spot_checks.len() - pass - mismatch));
     if !spot_ok {
         return Ok(r);
     }
 
     // Land: write the ready-to-commit tree (replaces the state's folder, as scrape.sh does).
-    let dest = o.out.join("_data").join(&job.state);
-    if dest.exists() {
-        fs::remove_dir_all(&dest)?;
-    }
     fs::create_dir_all(&dest)?;
     for (name, bytes) in &files {
         fs::write(dest.join(name), bytes)?;
@@ -717,6 +957,119 @@ pub fn land(o: &LandOptions) -> Result<LandReport> {
     r.out_dir = Some(dest);
     r.verdict = "land".into();
     Ok(r)
+}
+
+// ---------- one job, start to finish (used by run --once, and by the daemon later) ----------
+
+/// Where a worker keeps its key and runs, and where it gets work and sends results.
+#[derive(Debug, Clone)]
+pub struct WorkerConfig {
+    pub home: PathBuf,
+    /// A signed work list file, or the intake's URL
+    pub work: String,
+    pub keyring: PathBuf,
+    /// The intake's URL, or a local folder
+    pub intake: String,
+}
+
+/// The worker's key and a verified, fresh work list.
+pub struct Loaded {
+    pub key: ed25519_dalek::SigningKey,
+    pub public: String,
+    pub keyid: String,
+    pub work: WorkList,
+}
+
+impl WorkerConfig {
+    pub fn load(&self) -> Result<Loaded> {
+        let key = worker_key(&self.home)?;
+        let public = signing::public_key_string(&key.verifying_key());
+        let keyid = signing::key_id(&key.verifying_key());
+        let file = fetch_work(&self.work, &self.home)?;
+        let work = load_work(&file, &Keyring::load(&self.keyring)?, &self.home.join("seen.json"))?;
+        Ok(Loaded { key, public, keyid, work })
+    }
+}
+
+/// Send a run's signed result (`result.json` + `result.tgz` in its run folder) to the intake.
+pub fn submit_run(run_dir: &Path, intake: &str) -> Result<String> {
+    let env: Envelope = serde_json::from_slice(&fs::read(run_dir.join("result.json")).context("no result.json in the run folder")?)?;
+    let m: ResultManifest = serde_json::from_slice(&signing::decode_payload(&env)?)?;
+    let tgz = run_dir.join("result.tgz");
+    if is_url(intake) {
+        Ok(format!("{intake} {}", submit_http(intake, &tgz, &env)?))
+    } else {
+        let keyid = signing::key_id(&signing::parse_public_key(&m.worker_key)?);
+        Ok(submit_local(Path::new(intake), &m.job_id, &keyid, &tgz, &m.tarball_sha256, &env)?.display().to_string())
+    }
+}
+
+/// Scrape one job, package, sign, submit. The work dir (scraped files and HTTP cache) is always
+/// deleted, whatever happened, and before anything is sent. The run folder keeps `scrape.log`,
+/// and for a finished scrape `result.tgz` and the signed `result.json`, so a failed send can be
+/// retried with `contribute submit` without scraping again. Returns the summary.
+pub fn run_job(cfg: &WorkerConfig, w: &Loaded, job: &Job) -> Result<serde_json::Value> {
+    let run_id = format!("{}-{}", job.id, Utc::now().format("%Y%m%dT%H%M%SZ"));
+    let dir = cfg.home.join("runs").join(&run_id);
+    fs::create_dir_all(&dir)?;
+    eprintln!("contribute: job {} ({} {} {}), image {}", job.id, job.state, job.session, job.scrapers.join(" "), job.image);
+    let started_at = Utc::now();
+    let t0 = Instant::now();
+    let scraped = run_container(job, &dir.join("work"), &format!("govbot-contrib-{run_id}").to_lowercase(), &dir.join("scrape.log"))
+        .and_then(|outcome| {
+            let finished = outcome.exit_code == 0 && outcome.stopped.is_none();
+            let files = if finished { package(&dir.join("work").join("_data"), &job.state, &dir.join("result.tgz"))? } else { 0 };
+            Ok((outcome, finished, files))
+        });
+    let _ = fs::remove_dir_all(dir.join("work"));
+    let (outcome, finished, files) = scraped?;
+    let finished_at = Utc::now();
+    let mut summary = serde_json::json!({
+        "job": job.id, "started_at": started_at, "finished_at": finished_at,
+        "exit_code": outcome.exit_code, "stopped": outcome.stopped, "files": files,
+        "peak_disk_bytes": outcome.peak_disk_bytes, "net_rx_bytes": outcome.net_rx_bytes, "net_tx_bytes": outcome.net_tx_bytes,
+        "wall_seconds": t0.elapsed().as_secs(), "log": dir.join("scrape.log"),
+    });
+    // A scrape that did not finish, or found nothing, is never sent: there is nothing to land.
+    let sent = if !finished {
+        Err(format!("not sent: the scrape did not finish (exit {}, stopped {:?})", outcome.exit_code, outcome.stopped))
+    } else if files == 0 {
+        Err("not sent: no files".to_string())
+    } else {
+        let tgz = dir.join("result.tgz");
+        let sha = sha256_file(&tgz)?;
+        let m = ResultManifest {
+            version: 1,
+            job_id: job.id.clone(),
+            work_sequence: w.work.freshness.sequence,
+            worker_key: w.public.clone(),
+            state: job.state.clone(),
+            session: job.session.clone(),
+            scrapers: job.scrapers.clone(),
+            image: job.image.clone(),
+            started_at,
+            finished_at,
+            exit_code: outcome.exit_code,
+            stopped: outcome.stopped.clone(),
+            files,
+            tarball_sha256: sha,
+            tarball_bytes: fs::metadata(&tgz)?.len(),
+            peak_disk_bytes: outcome.peak_disk_bytes,
+            net_rx_bytes: outcome.net_rx_bytes,
+            net_tx_bytes: outcome.net_tx_bytes,
+        };
+        summary["tarball_bytes"] = m.tarball_bytes.into();
+        let env = signing::sign(TYPE_RESULT, &serde_json::to_vec_pretty(&m)?, &w.key);
+        fs::write(dir.join("result.json"), serde_json::to_vec_pretty(&env)?)?;
+        submit_run(&dir, &cfg.intake).map_err(|e| format!("not sent: {e:#}; retry with `govbot contribute submit {} --intake ...`", dir.display()))
+    };
+    summary["sent"] = sent.is_ok().into();
+    summary["submitted"] = match sent {
+        Ok(s) => s.into(),
+        Err(e) => e.into(),
+    };
+    fs::write(dir.join("summary.json"), serde_json::to_vec_pretty(&summary)?)?;
+    Ok(summary)
 }
 
 // ---------- CLI ----------
@@ -748,10 +1101,18 @@ pub enum ContributeCommand {
         #[arg(long)]
         job: Option<String>,
     },
+    /// Send a finished run's signed result again (after a failed upload), without scraping again
+    Submit {
+        /// The run folder (<home>/runs/<job>-<time>)
+        run: PathBuf,
+        #[arg(long)]
+        intake: String,
+    },
     /// Publisher side: check a submitted result and, if it passes, write a ready-to-commit _data/<st>/.
-    /// Exit 0 land, 2 hold (a person looks), 1 reject.
+    /// Exit 0 land, 2 hold (a person looks), 1 reject, 3 could not check (e.g. expired work list).
+    #[command(group(clap::ArgGroup::new("baseline").required(true).args(["existing", "first_scrape"])))]
     Land {
-        /// The result envelope (intake/results/<job>/<sha>.json)
+        /// The result envelope (intake/results/<job>/<keyid>/<sha>.json)
         result: PathBuf,
         #[arg(long)]
         intake: PathBuf,
@@ -759,18 +1120,21 @@ pub enum ContributeCommand {
         work: PathBuf,
         #[arg(long)]
         keyring: PathBuf,
-        /// The scraper repo's current _data/<st>/ (for the shrink guard and diff)
+        /// The scraper repo's current _data/<st>/ (lost bills, edited titles, replays, source hosts)
         #[arg(long)]
         existing: Option<PathBuf>,
+        /// There is no data for this session yet: skip the comparison with it
+        #[arg(long)]
+        first_scrape: bool,
         #[arg(long)]
         out: PathBuf,
-        /// How many bills' source pages to fetch and check
+        /// How many bills' source pages to fetch and check (chosen at random)
         #[arg(long, default_value_t = 5)]
         spot_checks: usize,
     },
 }
 
-fn worker_key(home: &Path) -> Result<ed25519_dalek::SigningKey> {
+pub fn worker_key(home: &Path) -> Result<ed25519_dalek::SigningKey> {
     signing::read_signing_key(&home.join("worker.key")).context("no worker key: run `govbot contribute init` first")
 }
 
@@ -787,77 +1151,42 @@ pub fn run_cli(cmd: ContributeCommand) -> Result<i32> {
             Ok(0)
         }
         ContributeCommand::Run { once: _, home, work, keyring, intake, job } => {
-            let key = worker_key(&home)?;
-            let public = signing::public_key_string(&key.verifying_key());
-            let keyid = signing::key_id(&key.verifying_key());
-            let work = fetch_work(&work, &home)?;
-            let w = load_work(&work, &Keyring::load(&keyring)?, &home.join("seen.json"))?;
+            let cfg = WorkerConfig { home, work, keyring, intake };
+            let w = cfg.load()?;
             let today = Utc::now().format("%Y-%m-%d").to_string();
             let job = match job {
-                Some(id) => w.jobs.iter().find(|j| j.id == id && j.delegates.contains(&public)).ok_or_else(|| anyhow!("job {id} is not delegated to this worker"))?,
-                None => pick_job(&w, &public, &keyid, &today).ok_or_else(|| anyhow!("no job in the work list is delegated to this worker ({})", signing::short_id(&keyid)))?,
+                Some(id) => w.work.jobs.iter().find(|j| j.id == id && j.delegates.contains(&w.public)).ok_or_else(|| anyhow!("job {id:?} is not delegated to this worker"))?,
+                None => pick_job(&w.work, &w.public, &w.keyid, &today).ok_or_else(|| anyhow!("no job in the work list is delegated to this worker ({})", signing::short_id(&w.keyid)))?,
             };
-            let run_id = format!("{}-{}", job.id, Utc::now().format("%Y%m%dT%H%M%SZ"));
-            let dir = home.join("runs").join(&run_id);
-            fs::create_dir_all(&dir)?;
-            eprintln!("contribute: job {} ({} {} {}), image {}", job.id, job.state, job.session, job.scrapers.join(" "), job.image);
-            let started_at = Utc::now();
-            let t0 = Instant::now();
-            let outcome = run_container(job, &dir.join("work"), &format!("govbot-contrib-{run_id}").to_lowercase(), &dir.join("scrape.log"))?;
-            let finished_at = Utc::now();
-            let tgz = dir.join("result.tgz");
-            let files = package(&dir.join("work").join("_data"), &job.state, &tgz)?;
-            let sha = sha256_file(&tgz)?;
-            let m = ResultManifest {
-                version: 1,
-                job_id: job.id.clone(),
-                work_sequence: w.freshness.sequence,
-                worker_key: public,
-                state: job.state.clone(),
-                session: job.session.clone(),
-                scrapers: job.scrapers.clone(),
-                image: job.image.clone(),
-                started_at,
-                finished_at,
-                exit_code: outcome.exit_code,
-                stopped: outcome.stopped,
-                files,
-                tarball_sha256: sha.clone(),
-                tarball_bytes: fs::metadata(&tgz)?.len(),
-                peak_disk_bytes: outcome.peak_disk_bytes,
-                net_rx_bytes: outcome.net_rx_bytes,
-                net_tx_bytes: outcome.net_tx_bytes,
-            };
-            let payload = serde_json::to_vec_pretty(&m)?;
-            let env = signing::sign(TYPE_RESULT, &payload, &key);
-            let submitted = if is_url(&intake) {
-                format!("{intake} {}", submit_http(&intake, &tgz, &env)?)
-            } else {
-                submit_local(Path::new(&intake), &job.id, &tgz, &sha, &env)?.display().to_string()
-            };
-            // The volunteer keeps the log and the result; the scrape's work dir and cache go.
-            fs::remove_dir_all(dir.join("work"))?;
-            println!("{}", serde_json::json!({
-                "job": job.id, "exit_code": m.exit_code, "stopped": m.stopped, "files": m.files,
-                "tarball_bytes": m.tarball_bytes, "peak_disk_bytes": m.peak_disk_bytes,
-                "net_rx_bytes": m.net_rx_bytes, "net_tx_bytes": m.net_tx_bytes,
-                "wall_seconds": t0.elapsed().as_secs(), "submitted": submitted, "log": dir.join("scrape.log"),
-            }));
-            Ok(if m.exit_code == 0 && files > 0 { 0 } else { 1 })
+            let summary = run_job(&cfg, &w, job)?;
+            println!("{summary}");
+            Ok(if summary["sent"] == true { 0 } else { 1 })
         }
-        ContributeCommand::Land { result, intake, work, keyring, existing, out, spot_checks } => {
-            // The publisher re-reads its own work list; no rollback state on this side.
-            let w = load_work(&work, &Keyring::load(&keyring)?, &out.join(".land-seen.json"))?;
-            let report = land(&LandOptions { result_env: &result, intake: &intake, work: &w, existing: existing.as_deref(), out: &out, spot_checks })?;
+        ContributeCommand::Submit { run, intake } => {
+            println!("{}", serde_json::json!({ "submitted": submit_run(&run, &intake)? }));
+            Ok(0)
+        }
+        ContributeCommand::Land { result, intake, work, keyring, existing, first_scrape: _, out, spot_checks } => {
+            let checked = load_work_for_land(&work, &Keyring::load(&keyring)?).and_then(|w| {
+                land(&LandOptions { result_env: &result, intake: &intake, work: &w, existing: existing.as_deref(), out: &out, spot_checks })
+            });
+            let report = match checked {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("could not check {:?}: {e:#}", result.display().to_string());
+                    return Ok(3);
+                }
+            };
             fs::create_dir_all(&out)?;
             fs::write(out.join("land-report.json"), serde_json::to_string_pretty(&report)?)?;
+            // Volunteer text is printed quoted ({:?}): no terminal escapes or workflow commands.
             for c in &report.checks {
-                eprintln!("{} {:<16} {}", if c.ok { "ok  " } else { "FAIL" }, c.name, c.detail);
+                eprintln!("{} {:<20} {:?}", if c.ok { "ok  " } else { "FAIL" }, c.name, c.detail);
             }
             for s in &report.spot_checks {
-                eprintln!("     spot {:<11} {} {} {}", s.outcome, s.identifier, s.url, s.detail);
+                eprintln!("     spot {:<11} {:?} {:?} {:?}", s.outcome, s.identifier, s.url, s.detail);
             }
-            println!("{}", serde_json::json!({ "verdict": report.verdict, "bills": report.bills, "added": report.added.len(), "removed": report.removed.len(), "out": report.out_dir, "report": out.join("land-report.json") }));
+            println!("{}", serde_json::json!({ "verdict": report.verdict, "bills": report.bills, "added": report.added.len(), "removed": report.removed.len(), "edited": report.edited.len(), "out": report.out_dir, "report": out.join("land-report.json") }));
             Ok(match report.verdict.as_str() { "land" => 0, "hold" => 2, _ => 1 })
         }
     }
@@ -870,8 +1199,9 @@ mod tests {
     fn job() -> Job {
         Job {
             id: "wy-2027".into(), state: "wy".into(), session: "2027".into(), scrapers: vec!["bills".into()],
-            image: "openstates/scrapers@sha256:abc".into(), platform: "linux/amd64".into(), timeout_minutes: 60,
+            image: "openstates/scrapers@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(), platform: "linux/amd64".into(), timeout_minutes: 60,
             cpus: 1.0, memory_mb: 2048, max_disk_mb: 1000, rpm: 30, delegates: vec![],
+            source_hosts: vec!["wyoleg.gov".into()],
         }
     }
 
@@ -879,7 +1209,7 @@ mod tests {
         serde_json::json!({
             "identifier": id, "title": "t", "legislative_session": "2027",
             "jurisdiction": {"id": "ocd-jurisdiction/country:us/state:wy/government"},
-            "actions": [], "sponsorships": [], "sources": [{"url": "https://wyoleg.gov/x"}],
+            "actions": [], "sponsorships": [], "sources": [{"url": "https://wyoleg.gov/Legislation/2027/x"}],
         })
     }
 
@@ -893,6 +1223,21 @@ mod tests {
     fn job_validation_rejects_unpinned_image_and_bad_names() {
         let mut j = job();
         j.image = "openstates/scrapers:latest".into();
+        assert!(j.validate().is_err());
+        let mut j = job();
+        j.image = format!("ghcr.io/evil/scrapers@sha256:{}", "b".repeat(64));
+        assert!(j.validate().is_err());
+        let mut j = job();
+        j.state = "".into();
+        assert!(j.validate().is_err());
+        let mut j = job();
+        j.platform = "linux/s390x".into();
+        assert!(j.validate().is_err());
+        let mut j = job();
+        j.max_disk_mb = u64::MAX;
+        assert!(j.validate().is_err());
+        let mut j = job();
+        j.source_hosts = vec!["Evil Host".into()];
         assert!(j.validate().is_err());
         let mut j = job();
         j.session = "2027; rm -rf /".into();
@@ -931,61 +1276,233 @@ mod tests {
         assert!(identifier_pattern("HB 304").unwrap().is_match("House Bill HB304"));
     }
 
+    /// A delegated worker's signed result for two bills, in a local intake.
+    type Tamper = Box<dyn Fn(&mut Fixture)>;
+
+    struct Fixture {
+        _d: tempfile::TempDir,
+        root: PathBuf,
+        worker: ed25519_dalek::SigningKey,
+        work: WorkList,
+        m: ResultManifest,
+        intake: PathBuf,
+        res: PathBuf,
+        out: PathBuf,
+        existing: PathBuf,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let d = tempfile::tempdir().unwrap();
+            let root = d.path().to_path_buf();
+            let data = root.join("data");
+            fs::create_dir_all(data.join("wy")).unwrap();
+            fs::write(data.join("wy/bill_b.json"), serde_json::to_vec(&bill("HB 2")).unwrap()).unwrap();
+            fs::write(data.join("wy/bill_a.json"), serde_json::to_vec(&bill("HB 1")).unwrap()).unwrap();
+            let tgz = root.join("1.tgz");
+            assert_eq!(package(&data, "wy", &tgz).unwrap(), 2);
+            let worker = signing::generate_key().unwrap();
+            let mut j = job();
+            j.delegates = vec![signing::public_key_string(&worker.verifying_key())];
+            let now = Utc::now();
+            let m = ResultManifest {
+                version: 1, job_id: j.id.clone(), work_sequence: 1, worker_key: j.delegates[0].clone(),
+                state: "wy".into(), session: "2027".into(), scrapers: j.scrapers.clone(), image: j.image.clone(),
+                started_at: now, finished_at: now, exit_code: 0, stopped: None, files: 2, tarball_sha256: sha256_file(&tgz).unwrap(),
+                tarball_bytes: 0, peak_disk_bytes: 0, net_rx_bytes: 0, net_tx_bytes: 0,
+            };
+            let intake = root.join("intake");
+            fs::create_dir_all(intake.join("blobs")).unwrap();
+            fs::copy(&tgz, intake.join("blobs").join(format!("{}.tgz", m.tarball_sha256))).unwrap();
+            let work = WorkList { version: 1, freshness: Freshness { subject: "work".into(), sequence: 1, issued_at: now, expires_at: now }, jobs: vec![j] };
+            let existing = root.join("existing");
+            fs::create_dir_all(&existing).unwrap();
+            for (n, id) in [("bill_1.json", "HB 1"), ("bill_2.json", "HB 2")] {
+                fs::write(existing.join(n), serde_json::to_vec(&bill(id)).unwrap()).unwrap();
+            }
+            let mut f = Fixture { res: root.join("res.json"), out: root.join("out"), _d: d, root, worker, work, m, intake, existing };
+            f.sign();
+            f
+        }
+
+        /// (Re-)sign the manifest with the worker key.
+        fn sign(&mut self) {
+            let env = signing::sign(TYPE_RESULT, &serde_json::to_vec(&self.m).unwrap(), &self.worker);
+            fs::write(&self.res, serde_json::to_vec(&env).unwrap()).unwrap();
+        }
+
+        fn land(&self, existing: bool) -> LandReport {
+            land(&LandOptions {
+                result_env: &self.res, intake: &self.intake, work: &self.work,
+                existing: existing.then_some(self.existing.as_path()), out: &self.out, spot_checks: 0,
+            })
+            .unwrap()
+        }
+    }
+
     #[test]
-    fn package_is_deterministic_and_land_checks_it() {
-        let d = tempfile::tempdir().unwrap();
-        let data = d.path().join("data");
-        fs::create_dir_all(data.join("wy")).unwrap();
-        fs::write(data.join("wy/bill_b.json"), serde_json::to_vec(&bill("HB 2")).unwrap()).unwrap();
-        fs::write(data.join("wy/bill_a.json"), serde_json::to_vec(&bill("HB 1")).unwrap()).unwrap();
-        let (t1, t2) = (d.path().join("1.tgz"), d.path().join("2.tgz"));
-        assert_eq!(package(&data, "wy", &t1).unwrap(), 2);
+    fn package_is_deterministic() {
+        let f = Fixture::new();
+        let data = f.root.join("data");
+        let t2 = f.root.join("2.tgz");
         package(&data, "wy", &t2).unwrap();
-        assert_eq!(sha256_file(&t1).unwrap(), sha256_file(&t2).unwrap());
+        assert_eq!(sha256_file(&t2).unwrap(), f.m.tarball_sha256);
+    }
 
-        // A signed result from a delegated worker lands (no spot checks offline).
-        let worker = signing::generate_key().unwrap();
-        let mut j = job();
-        j.delegates = vec![signing::public_key_string(&worker.verifying_key())];
-        let sha = sha256_file(&t1).unwrap();
-        let now = Utc::now();
-        let m = ResultManifest {
-            version: 1, job_id: j.id.clone(), work_sequence: 1, worker_key: j.delegates[0].clone(),
-            state: "wy".into(), session: "2027".into(), scrapers: j.scrapers.clone(), image: j.image.clone(),
-            started_at: now, finished_at: now, exit_code: 0, stopped: None, files: 2, tarball_sha256: sha.clone(),
-            tarball_bytes: 0, peak_disk_bytes: 0, net_rx_bytes: 0, net_tx_bytes: 0,
-        };
-        let intake = d.path().join("intake");
-        let env = signing::sign(TYPE_RESULT, &serde_json::to_vec(&m).unwrap(), &worker);
-        let res = submit_local(&intake, &j.id, &t1, &sha, &env).unwrap();
-        let work = WorkList { version: 1, freshness: Freshness { subject: "work".into(), sequence: 1, issued_at: now, expires_at: now }, jobs: vec![j.clone()] };
-        let out = d.path().join("out");
-        // Existing data had a third bill: the shrink guard holds.
-        let existing = d.path().join("existing");
-        fs::create_dir_all(&existing).unwrap();
-        for (n, id) in [("bill_1.json", "HB 1"), ("bill_2.json", "HB 2"), ("bill_3.json", "HB 3")] {
-            fs::write(existing.join(n), serde_json::to_vec(&bill(id)).unwrap()).unwrap();
+    #[cfg(unix)]
+    #[test]
+    fn package_refuses_links_out_of_the_work_dir() {
+        let d = tempfile::tempdir().unwrap();
+        let secret = d.path().join("home-ssh");
+        fs::create_dir_all(&secret).unwrap();
+        fs::write(secret.join("id_ed25519.json"), b"SECRET").unwrap();
+        let data = d.path().join("data");
+        fs::create_dir_all(&data).unwrap();
+        // The folder itself a link to a host folder.
+        std::os::unix::fs::symlink(&secret, data.join("ar")).unwrap();
+        let e = package(&data, "ar", &d.path().join("x.tgz")).unwrap_err().to_string();
+        assert!(e.contains("not a plain folder"), "{e}");
+        // A file link, and a hard link, inside a real folder.
+        fs::create_dir_all(data.join("wy")).unwrap();
+        std::os::unix::fs::symlink(secret.join("id_ed25519.json"), data.join("wy/bill_x.json")).unwrap();
+        assert!(package(&data, "wy", &d.path().join("x.tgz")).unwrap_err().to_string().contains("not a plain file"));
+        fs::remove_file(data.join("wy/bill_x.json")).unwrap();
+        fs::hard_link(secret.join("id_ed25519.json"), data.join("wy/bill_x.json")).unwrap();
+        assert!(package(&data, "wy", &d.path().join("x.tgz")).unwrap_err().to_string().contains("hard link"));
+        fs::remove_file(data.join("wy/bill_x.json")).unwrap();
+        fs::create_dir_all(data.join("wy/sub")).unwrap();
+        assert!(package(&data, "wy", &d.path().join("x.tgz")).unwrap_err().to_string().contains("not a plain file"));
+    }
+
+    #[test]
+    fn a_delegated_finished_result_lands() {
+        let f = Fixture::new();
+        let r = f.land(true);
+        assert_eq!(r.verdict, "land", "{:?}", r.checks);
+        assert!(f.out.join("_data/wy/bill_a.json").exists());
+        let first = f.land(false);
+        assert_eq!(first.verdict, "land", "{:?}", first.checks);
+    }
+
+    #[test]
+    fn unfinished_old_or_unuploaded_results_are_held() {
+        let cases: Vec<(&str, Tamper)> = vec![
+            ("finished", Box::new(|f| f.m.exit_code = 1)),
+            ("finished", Box::new(|f| f.m.stopped = Some("timeout 60 min".into()))),
+            ("recent", Box::new(|f| f.m.started_at = Utc::now() - chrono::Duration::hours(100))),
+            ("recent", Box::new(|f| f.m.work_sequence = 2)),
+            ("tarball", Box::new(|f| fs::remove_file(f.intake.join("blobs").join(format!("{}.tgz", f.m.tarball_sha256))).unwrap())),
+        ];
+        for (check, change) in cases {
+            let mut f = Fixture::new();
+            change(&mut f);
+            f.sign();
+            let r = f.land(true);
+            assert_eq!(r.verdict, "hold", "{check}: {:?}", r.checks);
+            assert_eq!(r.checks.last().unwrap().name, check);
+            assert!(!f.out.join("_data/wy").exists(), "a held result leaves no tree");
         }
-        fn o<'a>(res: &'a Path, intake: &'a Path, work: &'a WorkList, ex: Option<&'a Path>, out: &'a Path) -> LandOptions<'a> {
-            LandOptions { result_env: res, intake, work, existing: ex, out, spot_checks: 0 }
+    }
+
+    #[test]
+    fn lost_bills_many_edits_and_replays_are_held() {
+        // A bill we have is missing from the result.
+        let f = Fixture::new();
+        fs::write(f.existing.join("bill_3.json"), serde_json::to_vec(&bill("HB 3")).unwrap()).unwrap();
+        let r = f.land(true);
+        assert_eq!((r.verdict.as_str(), r.removed.clone()), ("hold", vec!["HB 3".to_string()]));
+        // Titles rewritten: within the limit is fine; past it holds.
+        let f = Fixture::new();
+        for (i, n) in ["bill_1.json", "bill_2.json"].iter().enumerate() {
+            let mut b = bill(&format!("HB {}", i + 1));
+            b["title"] = "old title".into();
+            fs::write(f.existing.join(n), serde_json::to_vec(&b).unwrap()).unwrap();
         }
-        let held = land(&o(&res, &intake, &work, Some(&existing), &out)).unwrap();
-        assert_eq!(held.verdict, "hold");
-        assert_eq!(held.removed, ["HB 3"]);
-        let landed = land(&o(&res, &intake, &work, None, &out)).unwrap();
-        assert_eq!(landed.verdict, "land", "{:?}", landed.checks);
-        assert!(out.join("_data/wy/bill_a.json").exists());
+        assert_eq!(f.land(true).verdict, "land"); // 2 edits <= 3
+        for i in 3..=6 {
+            let mut b = bill(&format!("HB {i}"));
+            b["title"] = "x".into();
+            fs::write(f.existing.join(format!("bill_{i}.json")), serde_json::to_vec(&b).unwrap()).unwrap();
+        }
+        assert_eq!(f.land(true).verdict, "hold");
+        // Our data is newer than the result: an old scrape replayed.
+        let f = Fixture::new();
+        let mut b = bill("HB 1");
+        b["scraped_at"] = (Utc::now() + chrono::Duration::minutes(1)).to_rfc3339().into();
+        fs::write(f.existing.join("bill_1.json"), serde_json::to_vec(&b).unwrap()).unwrap();
+        let r = f.land(true);
+        assert_eq!((r.verdict.as_str(), r.checks.last().unwrap().name.as_str()), ("hold", "newer than our data"));
+    }
 
-        // A key that is not delegated is rejected, even with a valid signature.
-        let stranger = signing::generate_key().unwrap();
-        let env2 = signing::sign(TYPE_RESULT, &serde_json::to_vec(&m).unwrap(), &stranger);
-        fs::write(&res, serde_json::to_vec(&env2).unwrap()).unwrap();
-        assert_eq!(land(&o(&res, &intake, &work, None, &out)).unwrap().verdict, "reject");
+    #[test]
+    fn wrong_signer_tampering_and_miscounts_are_rejected() {
+        // A key that is not delegated, even with a valid signature.
+        let mut f = Fixture::new();
+        f.worker = signing::generate_key().unwrap();
+        f.sign();
+        assert_eq!(f.land(true).verdict, "reject");
+        // A delegate naming another key as the worker.
+        let mut f = Fixture::new();
+        f.m.worker_key = signing::public_key_string(&signing::generate_key().unwrap().verifying_key());
+        f.sign();
+        assert_eq!(f.land(true).verdict, "reject");
+        // A declared file count that doesn't match.
+        let mut f = Fixture::new();
+        f.m.files = 3;
+        f.sign();
+        assert_eq!(f.land(true).verdict, "reject");
+        // A tarball that no longer matches its hash.
+        let f = Fixture::new();
+        fs::write(f.intake.join("blobs").join(format!("{}.tgz", f.m.tarball_sha256)), b"not the same").unwrap();
+        assert_eq!(f.land(true).verdict, "reject");
+    }
 
-        // A tampered tarball (hash no longer matches) is rejected.
-        fs::write(&res, serde_json::to_vec(&env).unwrap()).unwrap();
-        fs::write(intake.join("blobs").join(format!("{sha}.tgz")), b"not the same").unwrap();
-        assert_eq!(land(&o(&res, &intake, &work, None, &out)).unwrap().verdict, "reject");
+    #[test]
+    fn local_intake_keeps_one_result_per_signer() {
+        let f = Fixture::new();
+        let env: Envelope = serde_json::from_slice(&fs::read(&f.res).unwrap()).unwrap();
+        let tgz = f.intake.join("blobs").join(format!("{}.tgz", f.m.tarball_sha256));
+        let a = submit_local(&f.intake, "wy-2027", "aaaa", &tgz, &f.m.tarball_sha256, &env).unwrap();
+        let b = submit_local(&f.intake, "wy-2027", "bbbb", &tgz, &f.m.tarball_sha256, &env).unwrap();
+        assert_ne!(a, b);
+        assert!(a.exists() && b.exists());
+    }
+
+    #[test]
+    fn spot_check_only_fetches_allowed_hosts_and_urls_that_name_the_bill() {
+        let hosts: BTreeSet<String> = ["wyoleg.gov".to_string()].into();
+        assert!(spot_url_ok("https://wyoleg.gov/Legislation/2027/SF0001", "SF0001", &hosts).is_ok());
+        assert!(spot_url_ok("https://wyoleg.gov/Legislation/2027/SF0001", "SF 1", &hosts).is_ok());
+        let bad = [
+            ("https://evil.example/SF0001", "not one of"),
+            ("http://wyoleg.gov/Legislation/2027/SF0001", "not https"),
+            ("https://169.254.169.254/latest/meta-data/SF0001", "not one of"),
+            ("https://wyoleg.gov/Legislation/2027/AllBills", "does not name"),
+            ("https://wyoleg.gov/Legislation/2027/SF0011", "does not name"),
+            ("https://wyoleg.gov@evil.example/SF0001", "not one of"),
+        ];
+        for (url, why) in bad {
+            let e = spot_url_ok(url, "SF0001", &hosts).unwrap_err();
+            assert!(e.contains(why), "{url}: {e}");
+        }
+        assert!(!resolves_public("localhost"));
+    }
+
+    #[test]
+    fn service_urls_need_https_except_localhost() {
+        assert!(check_service_url("https://intake.getgovbot.org").is_ok());
+        assert!(check_service_url("http://127.0.0.1:8787").is_ok());
+        assert!(check_service_url("http://intake.getgovbot.org").is_err());
+    }
+
+    #[test]
+    fn identifiers_are_plain() {
+        for ok in ["HB 1", "SJR 2", "HB 1001-A", "SF0001"] {
+            assert!(identifier_ok(ok), "{ok}");
+        }
+        for bad in ["HB 1\n::add-mask::x", "HB\u{1b}[31m1", "", "HB/1"] {
+            assert!(!identifier_ok(bad), "{bad:?}");
+        }
     }
 
     #[test]

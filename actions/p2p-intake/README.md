@@ -19,7 +19,7 @@ What the Worker accepts (`src/index.js`):
 ## Run it locally (no account)
 
 ```bash
-npm install
+npm ci
 echo 'LAND_TOKEN=devtoken' > .dev.vars
 echo "PUBLISHER_KEYS=[\"$(cat publisher.pub)\"]" >> .dev.vars      # from govbot sign keygen
 npx wrangler r2 object put govbot-p2p-intake/work/work.signed.json --file work.signed.json --local
@@ -29,7 +29,7 @@ npx wrangler dev --port 8787
 
 ## Set it up on the getgovbot.org Cloudflare account
 
-1. `npm install && npx wrangler login` (the getgovbot.org account).
+1. `npm ci && npx wrangler login` (the getgovbot.org account).
 2. `npx wrangler r2 bucket create govbot-p2p-intake`
 3. Expire leftovers: `npx wrangler r2 bucket lifecycle add govbot-p2p-intake pending pending/ --expire-days 2`
    and `npx wrangler r2 bucket lifecycle add govbot-p2p-intake old-blobs blobs/ --expire-days 90`.

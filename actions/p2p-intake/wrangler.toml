@@ -10,4 +10,5 @@ bucket_name = "govbot-p2p-intake"
 # JSON array of the publisher's work-role public keys ("ed25519:<base64>", from `govbot sign keygen`).
 PUBLISHER_KEYS = "[]"
 MAX_BLOB_BYTES = "100000000"
+RESULTS_PER_KEY = "20"
 # Secret (not here): LAND_TOKEN, set with `wrangler secret put LAND_TOKEN`.

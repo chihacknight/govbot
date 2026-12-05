@@ -6,8 +6,10 @@
 #
 # Usage: p2p-poc.sh [ROOT] [EXISTING_DATA_DIR]
 #   ROOT               scratch folder (default /srv/p2p/poc); wiped first
-#   EXISTING_DATA_DIR  the scraper repo's current _data/ar/ (optional: enables the shrink guard)
+#   EXISTING_DATA_DIR  the scraper repo's current _data/<st>/ (lost bills, edits, replays, source
+#                      hosts); without it land runs with --first-scrape
 # Env: GOVBOT (binary, default govbot), JOB_STATE/JOB_SESSION (default ar 2027), RPM (default 60),
+#      SOURCE_HOSTS (legislature hosts the spot check may fetch, default www.arkleg.state.ar.us),
 #      SPOT_CHECKS (default 5). Needs Docker. Linux: also reports bytes through docker0.
 set -euo pipefail
 ROOT="${1:-/srv/p2p/poc}"
@@ -34,7 +36,8 @@ cat > work.json <<JSON
     "id": "$ST-$SESSION", "state": "$ST", "session": "$SESSION", "scrapers": ["bills"],
     "image": "$IMAGE", "platform": "linux/amd64",
     "timeout_minutes": 60, "cpus": 1, "memory_mb": 2048, "max_disk_mb": 2000, "rpm": ${RPM:-60},
-    "delegates": ["$WORKER_PUB"]
+    "delegates": ["$WORKER_PUB"],
+    "source_hosts": [$(printf '"%s",' ${SOURCE_HOSTS:-www.arkleg.state.ar.us} | sed 's/,$//')]
   }]
 }
 JSON
@@ -49,12 +52,14 @@ T1=$(date +%s)
 echo "docker0: $(( $(cat /sys/class/net/docker0/statistics/tx_bytes 2>/dev/null || echo 0) - NET0 )) bytes into containers, $(( $(cat /sys/class/net/docker0/statistics/rx_bytes 2>/dev/null || echo 0) - NET1 )) out; wall $((T1-T0)) s" | tee net.txt
 
 echo "== publisher: contribute land"
-RESULT="$(ls intake/results/*/*.json | head -1)"
+RESULT="$(ls intake/results/*/*/*.json | head -1)"
+BASELINE=(--first-scrape)
+[ -n "$EXISTING" ] && BASELINE=(--existing "$EXISTING")
 set +e
 "$G" contribute land "$RESULT" --intake intake --work work.signed.json --keyring keyring.json \
-  ${EXISTING:+--existing "$EXISTING"} --out land --spot-checks "${SPOT_CHECKS:-5}"
+  "${BASELINE[@]}" --out land --spot-checks "${SPOT_CHECKS:-5}"
 CODE=$?
 set -e
-echo "land exit $CODE (0 land, 2 hold, 1 reject); tree: $ROOT/land/_data/$ST"
+echo "land exit $CODE (0 land, 2 hold, 1 reject, 3 could not check); tree: $ROOT/land/_data/$ST"
 du -sh worker intake land 2>/dev/null
 exit $CODE
