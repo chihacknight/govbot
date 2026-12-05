@@ -284,6 +284,9 @@ fn host_path(p: &Path) -> Result<String> {
 /// Run the job's container with limits; stop it on timeout or disk limit. The root filesystem
 /// is read-only and `/tmp` is a small tmpfs, so the scraper can only write its two work folders
 /// (which the disk limit watches) and memory (which the memory limit caps).
+/// A scrape whose output passes this is stopped (scrape.log sits outside the disk-limited work dir).
+const MAX_LOG_BYTES: u64 = 50_000_000;
+
 pub fn run_container(job: &Job, work_dir: &Path, name: &str, log: &Path) -> Result<RunOutcome> {
     let data = work_dir.join("_data");
     let cache = work_dir.join("_cache");
@@ -319,9 +322,12 @@ pub fn run_container(job: &Job, work_dir: &Path, name: &str, log: &Path) -> Resu
         }
         let size = dir_size(work_dir);
         out.peak_disk_bytes = out.peak_disk_bytes.max(size);
+        let log_bytes = fs::metadata(log).map(|m| m.len()).unwrap_or(0);
         if out.stopped.is_none() {
             if size > limit_bytes {
                 out.stopped = Some(format!("disk limit {} MB", job.max_disk_mb));
+            } else if log_bytes > MAX_LOG_BYTES {
+                out.stopped = Some(format!("log over {} MB", MAX_LOG_BYTES / 1_000_000));
             } else if start.elapsed() > timeout {
                 out.stopped = Some(format!("timeout {} min", job.timeout_minutes));
             }
@@ -789,11 +795,25 @@ fn public_addrs(host: &str) -> std::result::Result<Vec<std::net::SocketAddr>, St
     Ok(addrs)
 }
 
-fn spot_check(bills: &[(String, serde_json::Value)], n: usize, seed: &str, hosts: &BTreeSet<String>) -> Vec<SpotCheck> {
+/// Added and edited bills spot-checked before the random sample, at most this many.
+pub const MAX_PRIORITY_CHECKS: usize = 30;
+
+/// The bills to fetch: every bill in `first` (added or edited, against our data) up to
+/// MAX_PRIORITY_CHECKS, then a random `n` of the rest. Random by `seed`, chosen at land time.
+fn spot_sample<'a>(bills: &'a [(String, serde_json::Value)], n: usize, seed: &str, first: &BTreeSet<String>) -> Vec<&'a (String, serde_json::Value)> {
     let mut ranked: Vec<&(String, serde_json::Value)> = bills.iter().collect();
     ranked.sort_by_key(|(id, _)| signing::hex(&Sha256::digest(format!("{seed}|{id}"))));
+    let (mut pick, rest): (Vec<_>, Vec<_>) = ranked.into_iter().partition(|(id, _)| first.contains(id));
+    pick.truncate(MAX_PRIORITY_CHECKS);
+    pick.extend(rest.into_iter().take(n));
+    pick
+}
+
+/// Fetch each sampled bill's page. `added` are bills we don't have yet: for them a 404 or 410 on
+/// the state's own site is a mismatch (the bill may not exist), not an unreachable page.
+fn spot_check(sample: &[&(String, serde_json::Value)], added: &BTreeSet<String>, hosts: &BTreeSet<String>) -> Vec<SpotCheck> {
     let mut out = vec![];
-    for (id, v) in ranked.into_iter().take(n) {
+    for (id, v) in sample.iter().map(|b| (&b.0, &b.1)) {
         let mut sc = SpotCheck { identifier: id.clone(), ..Default::default() };
         // A source the policy refuses counts against the result: a bill we can't check is not
         // neutral. (check_shape already requires one, so this is a second line.)
@@ -846,6 +866,10 @@ fn spot_check(bills: &[(String, serde_json::Value)], n: usize, seed: &str, hosts
                     sc.outcome = "pass".into();
                     sc.detail = format!("title {:.0}% on page", share * 100.0);
                 }
+            }
+            Ok(r) if added.contains(id) && matches!(r.status().as_u16(), 404 | 410) => {
+                sc.outcome = "mismatch".into();
+                sc.detail = format!("HTTP {} for a bill we don't have yet", r.status());
             }
             Ok(r) => {
                 sc.outcome = "unreachable".into();
@@ -1019,14 +1043,18 @@ pub fn land(o: &LandOptions) -> Result<LandReport> {
             }
         }
         None => {
-            r.check("against our data", true, "first scrape of this session (--first-scrape)");
+            r.check("against our data", true, "first scrape of this session (--first-scrape): nothing to compare, an even sample only; a person reviews it");
         }
     }
 
     let mut seed = [0u8; 16];
     getrandom::getrandom(&mut seed).map_err(|e| anyhow!("no OS randomness: {e}"))?;
     r.spot_seed = signing::hex(&seed);
-    r.spot_checks = spot_check(&bills, o.spot_checks, &r.spot_seed, &hosts);
+    // Under --existing, every added and edited bill is checked first (up to a cap), then the
+    // usual random sample: invented bills can't hide among real ones.
+    let added: BTreeSet<String> = r.added.iter().cloned().collect();
+    let first: BTreeSet<String> = added.iter().chain(r.edited.iter()).cloned().collect();
+    r.spot_checks = if o.spot_checks == 0 { vec![] } else { spot_check(&spot_sample(&bills, o.spot_checks, &r.spot_seed, &first), &added, &hosts) };
     let pass = r.spot_checks.iter().filter(|s| s.outcome == "pass").count();
     let mismatch = r.spot_checks.iter().filter(|s| s.outcome == "mismatch").count();
     // No mismatch, and at least half the sample confirmed: unreachable pages are not a pass.
@@ -1601,7 +1629,8 @@ mod tests {
         // A sampled bill with no checkable source is a mismatch, never neutral (no fetch made).
         let mut b = bill("HB 1");
         b["sources"] = serde_json::json!([{"url": "https://example.com/HB1"}]);
-        let sc = spot_check(&[("HB 1".into(), b)], 5, "seed", &hosts);
+        let bills = [("HB 1".to_string(), b)];
+        let sc = spot_check(&spot_sample(&bills, 5, "seed", &BTreeSet::new()), &BTreeSet::new(), &hosts);
         assert_eq!(sc[0].outcome, "mismatch");
     }
 
@@ -1627,6 +1656,19 @@ mod tests {
         let mut f = Fixture::new();
         f.work.jobs[0].source_hosts.clear();
         assert_eq!(f.land(false).verdict, "hold");
+    }
+
+    #[test]
+    fn added_and_edited_bills_are_sampled_first() {
+        let bills: Vec<(String, serde_json::Value)> = (1..=200).map(|i| (format!("HB {i}"), bill(&format!("HB {i}")))).collect();
+        let first: BTreeSet<String> = (190..=200).map(|i| format!("HB {i}")).collect();
+        let s = spot_sample(&bills, 5, "seed", &first);
+        assert_eq!(s.len(), 16);
+        assert!(s[..11].iter().all(|(id, _)| first.contains(id)));
+        assert!(s[11..].iter().all(|(id, _)| !first.contains(id)));
+        // Past the cap: the cap, then the random 5.
+        let many: BTreeSet<String> = (1..=100).map(|i| format!("HB {i}")).collect();
+        assert_eq!(spot_sample(&bills, 5, "seed", &many).len(), MAX_PRIORITY_CHECKS + 5);
     }
 
     #[test]
