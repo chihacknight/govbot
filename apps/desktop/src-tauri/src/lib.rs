@@ -831,7 +831,7 @@ struct Progress {
 /// Run a govbot data command for one part of a jurisdiction (`spec`, e.g. `il:current`),
 /// streaming its output lines to the window as `govbot-progress` events tagged `code`.
 fn run_with_progress(app: &AppHandle, args: &[&str], spec: &str, code: &str) -> Result<String, String> {
-    let mut c = command(app_cli());
+    let mut c = command(app_cli()); // govbot-contract: callers
     c.args(args)
         .arg(spec)
         .arg("--govbot-dir")

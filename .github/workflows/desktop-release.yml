@@ -36,7 +36,7 @@ on:
   push:
     branches: [main]
     # Every app change releases; docs and screenshots alone don't. So does a change to the
-    # programs the app ships (the govbot CLI and its JSON schemas, the MCP server): the app
+    # programs the app ships (the govbot CLI and the MCP server; the schemas are not built into either): the app
     # calls them, and a release built before a command existed fails on it (My Politicians
     # shipped in 0.2.3 with a govbot that had no `issues`).
     paths:
@@ -47,10 +47,12 @@ on:
       - "actions/govbot/**"
       - "!actions/govbot/**/*.md"
       - "!actions/govbot/tests/**"
+      - "!actions/govbot/{mocks,tapes,examples,scripts}/**"
+      - "!actions/govbot/action.yml"
+      - "!actions/govbot/justfile"
       - "actions/mcp/**"
       - "!actions/mcp/**/*.md"
-      - "schemas/**"
-      - "!schemas/**/*.md"
+      - "!actions/mcp/{scenarios,__snapshots__,scripts}/**"
   pull_request:
     paths:
       - ".github/workflows/desktop-release.yml"
