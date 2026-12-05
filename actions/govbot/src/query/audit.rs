@@ -62,7 +62,7 @@ fn cit(c: &Citation) -> Value {
 fn bill_ref(b: &KeptBill) -> Value {
     json!({
         "jurisdiction": b.jurisdiction, "session": b.session, "identifier": b.identifier, "title": b.title,
-        "deep_link": format!("govbot://bill/{}/{}/{}", b.jurisdiction, b.session, b.identifier),
+        "deep_link": format!("govbot://bill/{}/{}/{}", b.jurisdiction, b.session, b.identifier.split_whitespace().collect::<String>()),
         "tags": b.tags.iter().map(|(t, s)| json!({"tag": t, "score": s})).collect::<Vec<_>>(),
         "latest_action": b.latest.as_ref().map(|l| l.1.clone()),
         "latest_action_date": b.latest.as_ref().map(|l| l.0.clone()),
@@ -141,6 +141,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
     // is only a safe read of one person when the count is 1.
     let mut families: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut family_of: BTreeMap<String, String> = BTreeMap::new();
+    let mut congress_spellings: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for code in [req.state.as_str(), "us"] {
         if let Ok(r) = roster::load_roster(&req.data_dir, code) {
             for p in r.people {
@@ -148,6 +149,9 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                     let fam = p.family.to_lowercase();
                     *families.entry((p.chamber.clone(), fam.clone())).or_default() += 1;
                     family_of.insert(p.ocd_person.clone(), fam);
+                } else if let Some(st) = &p.state {
+                    // Congress's roll calls write `Davis (IL)` (House) or `Durbin (D-IL)` (Senate).
+                    congress_spellings.insert(p.ocd_person.clone(), vec![format!("{} ({})", p.family, st.to_uppercase()), format!("{} ({}-{})", p.family, p.party.chars().next().unwrap_or('?'), st.to_uppercase())]);
                 }
                 aliases.insert(p.ocd_person, p.other_names);
             }
@@ -274,7 +278,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             let who = if loc == "usa" { "Congress".to_string() } else { req.state.to_uppercase() };
             (None, Some(format!("{who} hasn't been checked against your issues yet, so nothing is shown for {}.", pol.name)))
         } else {
-            resolve(pol, indexes.get(loc), aliases.get(&pol.id))
+            resolve(pol, indexes.get(loc), congress_spellings.get(&pol.id).into_iter().chain(aliases.get(&pol.id)).flatten().cloned().collect::<Vec<String>>().as_slice())
         };
         let mut entry_notes: Vec<String> = Vec::new();
         let mut unmatched: Vec<Value> = Vec::new();
@@ -401,10 +405,12 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
     }))
 }
 
-fn resolve(pol: &Politician, index: Option<&NameIndex>, aliases: Option<&Vec<String>>) -> (Option<NameMatch>, Option<String>) {
+fn resolve(pol: &Politician, index: Option<&NameIndex>, aliases: &[String]) -> (Option<NameMatch>, Option<String>) {
     let Some(index) = index else { return (None, Some("No bill data for this office is downloaded.".into())) };
-    let mut names = vec![pol.name.clone()];
-    names.extend(aliases.cloned().unwrap_or_default());
+    // Congress's own spellings first: they carry the state, so they are what its roll calls say.
+    let mut names: Vec<String> = aliases.iter().filter(|a| a.contains('(')).cloned().collect();
+    names.push(pol.name.clone());
+    names.extend(aliases.iter().filter(|a| !a.contains('(')).cloned());
     let mut ambiguous = false;
     for n in &names {
         let m = index.resolve(n);
