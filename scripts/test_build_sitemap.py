@@ -62,7 +62,7 @@ def run():
         write(book, "index.html", '<html><head><title>Home - govbot</title><meta name="description" content="A &amp; B"></head><body>' + faq + '</body></html>')
         write(book, "about/index.html", f'<html><head><title>About - govbot</title><meta name="description" content="About it"></head><body>{faq}</body></html>')
         write(book, "download/index.html", '<html><head><title>Download - govbot</title></head></html>')
-        write(book, "dashboard/hearings.html", '<html><head><title>Govbot — Hearings &amp; Comment</title><meta property="og:title" content="Have your say"><link rel="canonical" href="https://example.test/own"></head></html>')
+        write(book, "dashboard/hearings.html", '<html><head><title>Govbot — Hearings &amp; Comment</title><meta property="og:title" content="Have your say"><meta property="og:image" content="https://example.test/own.png"><meta name="twitter:image" content="https://example.test/own.png"><meta name="twitter:card" content="summary"><link rel="canonical" href="https://example.test/own"></head></html>')
         write(book, "dashboard/illinois-elections.html", '<html><head><title>x</title><link rel="canonical" href="https://other.test/il"><meta http-equiv="refresh" content="0"></head></html>')
         write(book, "dashboard/illinois-elections-v1.html", '<html><head><title>old</title><meta name="robots" content="noindex"></head></html>')
         assert m.main(["--book", str(book), "--root", str(root)]) == 0
@@ -82,12 +82,35 @@ def run():
         assert hear.count("canonical") == 1 and hear.count("og:title") == 1 and "example.test/own" in hear
         for name in ("illinois-elections.html", "illinois-elections-v1.html"):
             assert "govbot/dashboard" not in (book / "dashboard" / name).read_text(encoding="utf-8")
+        # One shared preview image on every page, redirect pages included; a page's own image or card is replaced.
+        tags = ['property="og:image" content="https://getgovbot.org/og.png"', 'property="og:image:width" content="1200"',
+                'property="og:image:height" content="630"', 'property="og:image:alt"', 'name="twitter:card" content="summary_large_image"',
+                'name="twitter:image" content="https://getgovbot.org/og.png"', 'name="twitter:image:alt"']
+        for p in book.rglob("*.html"):
+            text = p.read_text(encoding="utf-8")
+            if p.name in ("print.html", "toc.html"):
+                assert "og:image" not in text
+                continue
+            for tag in tags:
+                assert text.count(tag) == 1, (p.name, tag)
+            assert text.count("og:image\"") == 1 and text.count("twitter:image\"") == 1 and text.count("twitter:card") == 1, p.name
+            assert "example.test/own.png" not in text and 'content="summary"' not in text, p.name
+        assert "example.test/own" in hear, "the page's own canonical is kept"
         before = {p.name: p.read_text(encoding="utf-8") for p in book.rglob("*.html")}
         assert m.main(["--book", str(book), "--root", str(root)]) == 0
         assert before == {p.name: p.read_text(encoding="utf-8") for p in book.rglob("*.html")}, "running twice must change nothing"
     assert m.page_url(Path("a/b/index.html")) == "https://getgovbot.org/a/b/"
     assert m.sitemap_xml(["https://x/?a=1&b=2"]).count("&amp;") == 1
     print("ok")
+
+
+def test_build_sitemap():
+    run()
+
+
+def test_og_image_is_the_size_the_tags_say():
+    import build_og_image as og
+    assert og.check() == 0, "docs/src/og.png must be a 1200x630 PNG under 300 KB (python3 scripts/build_og_image.py)"
 
 
 if __name__ == "__main__":

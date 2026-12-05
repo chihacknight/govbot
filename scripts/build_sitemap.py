@@ -4,6 +4,8 @@ write sitemap.xml, copy in llms.txt and catalog.json (kept at the repo root so G
 see them too), and finish each page's <head>: a canonical address, social-share tags built from
 the page's own title and description, a real title on the landing page, and FAQ markup made from
 the About page's visible questions (so the markup can never say anything the page doesn't).
+Every page, redirect pages included, ends up with exactly one social preview image (og.png, drawn
+by scripts/build_og_image.py): any image or card tag a page brought is replaced by the one set.
 
     python3 scripts/build_sitemap.py --book docs/book
 
@@ -32,6 +34,18 @@ FAQ_PAGE = "about/index.html"  # the page whose visible questions become FAQPage
 LANDING_TITLE = "Govbot: every U.S. legislature as open data you can clone"
 TITLE = re.compile(r"<title>(.*?)</title>", re.S)
 DESCRIPTION = re.compile(r'<meta name="description" content="([^"]*)"', re.I)
+# The one social preview image every page shares (docs/src/og.png, 1200x630; see build_og_image.py).
+OG_IMAGE = SITE + "og.png"
+OG_ALT = "Govbot: legislative data you can download and explore"
+OG_TAGS = (f'<meta property="og:image" content="{OG_IMAGE}">\n'
+           '<meta property="og:image:width" content="1200">\n'
+           '<meta property="og:image:height" content="630">\n'
+           f'<meta property="og:image:alt" content="{OG_ALT}">\n'
+           '<meta name="twitter:card" content="summary_large_image">\n'
+           f'<meta name="twitter:image" content="{OG_IMAGE}">\n'
+           f'<meta name="twitter:image:alt" content="{OG_ALT}">')
+# Any image or card tag a page already has, so the shared set is the only one.
+OLD_IMAGE_TAGS = re.compile(r'<meta\b[^>]*?\b(?:property|name)=["\'](?:og:image[^"\']*|twitter:(?:image[^"\']*|card))["\'][^>]*>[ \t]*\n?', re.I)
 FAQ_ITEM = re.compile(r"<details[^>]*>\s*<summary>(.*?)</summary>\s*<p>(.*?)</p>\s*</details>", re.S)
 FAQ_BLOCK = re.compile(r'<div class="gl-faq">(.*?)</div>', re.S)
 
@@ -81,12 +95,18 @@ def enrich(rel: Path, text: str) -> str:
                 f'<meta property="og:title" content="{html.escape(html.unescape(title.group(1)), quote=True)}">', f'<meta property="og:url" content="{url}">']
         if desc:
             add.append(f'<meta property="og:description" content="{desc.group(1)}">')
-        add.append('<meta name="twitter:card" content="summary">')
     if rel.as_posix() == FAQ_PAGE and 'application/ld+json">{"@context":"https://schema.org","@type":"FAQPage"' not in text:
         ld = faq_json_ld(text)
         if ld:
             add.append(ld)
     return text.replace("</head>", "\n".join(add) + "\n</head>", 1) if add else text
+
+
+def social_image(text: str) -> str:
+    """The page with exactly one set of social preview image tags: the shared one. Running it twice changes nothing."""
+    if "</head>" not in text:
+        return text
+    return OLD_IMAGE_TAGS.sub("", text).replace("</head>", OG_TAGS + "\n</head>", 1)
 
 
 def build(book: Path) -> list[str]:
@@ -119,6 +139,14 @@ def main(argv=None) -> int:
             done = enrich(page.relative_to(book), text)
             if done != text:
                 page.write_text(done, encoding="utf-8")
+    # Then the shared preview image on every page, including redirect pages (print and toc are mdBook's own helpers).
+    for page in book.rglob("*.html"):
+        if page.name in ("print.html", "toc.html"):
+            continue
+        text = page.read_text(encoding="utf-8", errors="replace")
+        done = social_image(text)
+        if done != text:
+            page.write_text(done, encoding="utf-8")
     urls = build(book)
     (book / "sitemap.xml").write_text(sitemap_xml(urls), encoding="utf-8")
     for name in ROOT_FILES:
