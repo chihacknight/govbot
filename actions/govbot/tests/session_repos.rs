@@ -30,7 +30,7 @@ fn bill_in(repos: &Path, folder: &str, state: &str, session: &str, id: &str) {
 }
 
 #[test]
-fn texas_has_its_history_repo_and_the_90r_pair() {
+fn texas_has_its_history_repo_and_its_session_pairs() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     std::env::remove_var("GOVBOT_REPO_URL_TEMPLATE");
     let targets = git::repo_targets("tx");
@@ -42,6 +42,8 @@ fn texas_has_its_history_repo_and_the_90r_pair() {
         got,
         vec![
             ("https://github.com/govbot-history/tx-legislation-data.git", "tx-legislation", false),
+            ("https://github.com/govbot-data/tx-89r.git", "tx-89r", true),
+            ("https://github.com/govbot-data/tx-892.git", "tx-892", true),
             ("https://github.com/govbot-data/tx-90r.git", "tx-90r", true),
         ]
     );

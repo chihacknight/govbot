@@ -864,6 +864,24 @@
           "data_json": "https://raw.githubusercontent.com/govbot-history/tx-legislation-data/HEAD/data.json"
         },
         {
+          "repo": "govbot-data/tx-89r",
+          "status": "session",
+          "sessions": [
+            "89R"
+          ],
+          "browse": "https://github.com/govbot-data/tx-89r",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/tx-89r/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/tx-892",
+          "status": "session",
+          "sessions": [
+            "892"
+          ],
+          "browse": "https://github.com/govbot-data/tx-892",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/tx-892/HEAD/data.json"
+        },
+        {
           "repo": "govbot-data/tx-90r",
           "status": "session",
           "sessions": [
