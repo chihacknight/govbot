@@ -122,8 +122,10 @@ state's own hosts. Exit 0 land, 2 hold, 1 reject, 3 could not check. Docker is r
 
 The daemon checks the work list every `--poll-minutes` (15), runs each job delegated to it at most
 once every `--every-hours` (24), waits an hour after a failed run, resends finished results that
-did not reach the intake (up to 72 hours old), keeps the last 5 run folders per job and writes every
-step to `<home>/events.jsonl`. One daemon per `--home`. A service on Linux stops at logout unless
+did not reach the intake (up to 72 hours old), keeps the last 5 run folders per job (never one still
+waiting to be sent) and writes every step to `<home>/events.jsonl`. One daemon or `run --once` at a
+time per `--home`. `service install` runs this govbot binary (or `--exe`), and refuses one in a temp
+folder, a Homebrew Cellar path or a folder other users can write. A service on Linux stops at logout unless
 lingering is on (`sudo loginctl enable-linger $USER`, for servers). Windows: a scheduled task, later.
 
 ### The legislator roster

@@ -33,6 +33,10 @@ pub enum ServiceCommand {
         every_hours: u64,
         #[arg(long, default_value_t = 15)]
         poll_minutes: u64,
+        /// The govbot the service runs (default: this one). It must stay put and be writable only
+        /// by you or root, e.g. /usr/local/bin/govbot or /opt/homebrew/bin/govbot
+        #[arg(long)]
+        exe: Option<PathBuf>,
         /// Print the service file instead of writing and starting it
         #[arg(long)]
         print: bool,
@@ -162,6 +166,59 @@ fn absolute_or_url(s: &str) -> Result<String> {
     }
 }
 
+/// The program the service will run on every boot, as the volunteer, with their worker key and
+/// Docker access: refuse one that may vanish or be swapped. Not under a temp folder (cleanup
+/// removes it and another user can put a file there), not a versioned Homebrew Cellar path (gone
+/// after an upgrade), and on Unix the file and every folder above it owned by you or root and not
+/// writable by group or others.
+pub fn check_service_exe(exe: &Path) -> Result<PathBuf> {
+    let hint = "pass --exe with a lasting path, such as /usr/local/bin/govbot";
+    if exe.components().any(|c| c.as_os_str() == "Cellar") {
+        bail!("{} is a versioned Homebrew path that goes away on upgrade; {hint} (e.g. /opt/homebrew/bin/govbot)", exe.display());
+    }
+    let real = fs::canonicalize(exe).with_context(|| format!("{} does not exist", exe.display()))?;
+    let temps: Vec<PathBuf> = [std::env::temp_dir(), "/tmp".into(), "/var/tmp".into(), "/private/tmp".into(), "/private/var/folders".into()]
+        .into_iter()
+        .map(|t| fs::canonicalize(&t).unwrap_or(t))
+        .collect();
+    for p in [exe, real.as_path()] {
+        if temps.iter().any(|t| p.starts_with(t)) {
+            bail!("{} is in a temp folder, which a service can't safely run from; {hint}", p.display());
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let me = fs::metadata(user_home()?).map(|m| m.uid()).unwrap_or(u32::MAX);
+        for p in real.ancestors().chain(exe.ancestors()).filter(|p| !p.as_os_str().is_empty()) {
+            let m = fs::metadata(p)?;
+            if m.uid() != 0 && m.uid() != me {
+                bail!("{} is owned by another user, who could replace {}; {hint}", p.display(), real.display());
+            }
+            let group_ok = m.mode() & 0o020 == 0 || own_private_group(m.gid());
+            if m.mode() & 0o002 != 0 || !group_ok {
+                bail!("{} can be written by group or others, who could replace {}; {hint}", p.display(), real.display());
+            }
+        }
+    }
+    // Keep the path as given when it is a lasting link (e.g. /opt/homebrew/bin/govbot), so an
+    // upgrade that moves the link's target is followed.
+    Ok(if exe.is_absolute() { exe.to_path_buf() } else { real })
+}
+
+/// Is `gid` the volunteer's own group (Debian and Ubuntu give each user one, named after them, and a
+/// umask of 002, so group-writable files there are still only theirs)? Read from /etc/group: the
+/// name must be the user's and no one else may be listed in it.
+#[cfg(unix)]
+fn own_private_group(gid: u32) -> bool {
+    let Ok(user) = std::env::var("USER") else { return false };
+    let Ok(text) = fs::read_to_string("/etc/group") else { return false };
+    text.lines().any(|l| {
+        let f: Vec<&str> = l.split(':').collect();
+        f.len() == 4 && f[0] == user && f[2] == gid.to_string() && f[3].split(',').all(|m| m.is_empty() || m == user)
+    })
+}
+
 fn sh(cmd: &str, args: &[&str]) -> Result<()> {
     let st = Command::new(cmd).args(args).status().with_context(|| format!("running {cmd}"))?;
     if !st.success() {
@@ -172,11 +229,11 @@ fn sh(cmd: &str, args: &[&str]) -> Result<()> {
 
 pub fn run(cmd: ServiceCommand) -> Result<()> {
     match cmd {
-        ServiceCommand::Install { home, work, keyring, intake, every_hours, poll_minutes, print } => {
+        ServiceCommand::Install { home, work, keyring, intake, every_hours, poll_minutes, exe, print } => {
             let home = absolute(&home).context("run `govbot contribute init` first")?;
             crate::contribute::worker_key(&home)?;
             let args = daemon_args(
-                &std::env::current_exe()?, &home, &absolute_or_url(&work)?, &absolute(&keyring)?,
+                &check_service_exe(&exe.map(Ok).unwrap_or_else(std::env::current_exe)?)?, &home, &absolute_or_url(&work)?, &absolute(&keyring)?,
                 &absolute_or_url(&intake)?, every_hours, poll_minutes,
             );
             let mac = cfg!(target_os = "macos");
@@ -195,7 +252,9 @@ pub fn run(cmd: ServiceCommand) -> Result<()> {
                 sh("launchctl", &["bootstrap", &format!("gui/{uid}"), &file.display().to_string()])?;
             } else {
                 sh("systemctl", &["--user", "daemon-reload"])?;
-                sh("systemctl", &["--user", "enable", "--now", UNIT_NAME])?;
+                // restart, not `enable --now`: a running unit must pick up the new settings.
+                sh("systemctl", &["--user", "enable", UNIT_NAME])?;
+                sh("systemctl", &["--user", "restart", UNIT_NAME])?;
                 let linger = Command::new("loginctl")
                     .args(["show-user", &std::env::var("USER").unwrap_or_default(), "-p", "Linger"])
                     .output()
@@ -261,7 +320,36 @@ mod tests {
         let p = launchd_plist(&a, Path::new("/Users/v/contribute"));
         assert!(p.contains("<string>--daemon</string>"));
         assert!(p.contains("<string>&lt;&amp;&gt;</string>"));
-        assert!(p.contains("<string>/Users/v/contribute/daemon.log</string>"));
+        let log = Path::new("/Users/v/contribute").join("daemon.log"); // `\daemon.log` when the tests run on Windows
+        assert!(p.contains(&format!("<string>{}</string>", log.display())));
         assert!(p.contains("<string>org.getgovbot.contribute</string>"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn service_exe_must_be_lasting_and_only_ours() {
+        use std::os::unix::fs::PermissionsExt;
+        // A temp folder: refused.
+        let t = tempfile::tempdir().unwrap();
+        let exe = t.path().join("govbot");
+        fs::write(&exe, "").unwrap();
+        assert!(check_service_exe(&exe).unwrap_err().to_string().contains("temp folder"));
+        // A Homebrew Cellar path: refused.
+        assert!(check_service_exe(Path::new("/opt/homebrew/Cellar/govbot/1.0/bin/govbot")).unwrap_err().to_string().contains("Homebrew"));
+        // Under the volunteer's own folder: fine, unless a folder above it is group-writable.
+        let base = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        fs::set_permissions(base.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        let exe = base.path().join("govbot");
+        fs::write(&exe, "").unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+        let ok = check_service_exe(&exe);
+        if ok.is_ok() {
+            fs::set_permissions(base.path(), fs::Permissions::from_mode(0o757)).unwrap();
+            assert!(check_service_exe(&exe).unwrap_err().to_string().contains("group or others"));
+            fs::set_permissions(base.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        } else {
+            // This checkout itself sits under a folder others can write (a CI runner): still refused.
+            assert!(ok.unwrap_err().to_string().contains("--exe"));
+        }
     }
 }

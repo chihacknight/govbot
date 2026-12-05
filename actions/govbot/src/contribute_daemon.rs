@@ -6,19 +6,21 @@
 //! is retried after an hour. Everything it does goes to `<home>/events.jsonl`, which `status`
 //! reads, so a volunteer can see what ran on their machine.
 //!
-//! Files in `<home>`: `daemon.lock` (one daemon per home), `daemon-state.json` (last run and
-//! last attempt per job, replaced atomically), `events.jsonl`, `runs/<job>-<time>/` (the last
-//! `KEEP_RUNS` per job: `scrape.log`, `result.tgz`, `summary.json`).
+//! Files in `<home>`: `daemon.lock` (held by the daemon and by `run --once`, so only one of them
+//! runs per home), `daemon-state.json` (last run and last attempt per job, replaced atomically;
+//! a damaged one is moved aside and the daemon starts fresh), `events.jsonl`,
+//! `runs/<job>-<time>/` (the last `KEEP_RUNS` per job: `scrape.log`, `result.tgz`, `summary.json`;
+//! a result still waiting to be sent is never pruned).
 //!
 //! Stopping: SIGTERM ends the process at once. That is safe: the state file is only ever
 //! replaced whole, a half-finished run is just not recorded, and the next start removes a
-//! leftover `govbot-contrib-<home>-*` container.
+//! leftover `govbot-contrib-<home>-*` container and any `runs/*/work/` scrape folder.
 
 use crate::contribute::{pick_job, run_job, submit_run, WorkerConfig};
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -66,19 +68,55 @@ impl DaemonState {
         }
     }
 
+    /// The daemon's load: a damaged file (say, emptied by a power loss) is moved aside to
+    /// `daemon-state.json.damaged` and logged, and the daemon starts fresh. It is only scheduling
+    /// state, so failing closed would protect nothing and the service would restart forever.
+    pub fn load_or_reset(home: &Path) -> Self {
+        match Self::load(home) {
+            Ok(s) => s,
+            Err(e) => {
+                let aside = home.join("daemon-state.json.damaged");
+                let moved = fs::rename(Self::path(home), &aside);
+                event(home, "error", serde_json::json!({
+                    "stage": "state", "error": format!("{e:#}"),
+                    "moved_to": moved.is_ok().then(|| aside.display().to_string()),
+                }));
+                Self::default()
+            }
+        }
+    }
+
+    /// Replace the file whole: write, fsync, rename (and fsync the folder where that exists).
     pub fn save(&self, home: &Path) -> Result<()> {
         let tmp = home.join(".daemon-state.json.tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(&serde_json::to_vec_pretty(self)?)?;
+        f.sync_all()?;
+        drop(f);
         fs::rename(&tmp, Self::path(home))?;
+        #[cfg(unix)]
+        if let Ok(d) = fs::File::open(home) {
+            let _ = d.sync_all();
+        }
         Ok(())
+    }
+
+    /// Save, logging a failure (a full disk, say) as an event instead of ending the daemon.
+    fn save_logged(&self, home: &Path) {
+        if let Err(e) = self.save(home) {
+            event(home, "error", serde_json::json!({ "stage": "save state", "error": format!("{e:#}") }));
+        }
     }
 }
 
 /// Is this job due? Never run: yes. Last attempt failed: after `retry_after`. Else after `every`.
+/// A time in the future (the clock was ahead when it was recorded: a restored VM snapshot, a bad
+/// clock before NTP) counts as long ago, so a job is never stopped until real time catches up.
 pub fn is_due(s: Option<&JobState>, every: ChronoDuration, now: DateTime<Utc>) -> bool {
     let Some(s) = s else { return true };
-    let ok_due = s.last_ok.map(|t| now - t >= every).unwrap_or(true);
-    let retry_due = s.last_attempt.map(|t| now - t >= retry_after()).unwrap_or(true);
+    let waited = |t: DateTime<Utc>, d: ChronoDuration| t > now || now - t >= d;
+    let ok_due = s.last_ok.map(|t| waited(t, every)).unwrap_or(true);
+    let retry_due = s.last_attempt.map(|t| waited(t, retry_after())).unwrap_or(true);
     // A job that ran fine recently is not due; one that failed waits out the retry delay.
     ok_due && (s.last_attempt <= s.last_ok || retry_due)
 }
@@ -107,21 +145,27 @@ pub fn event(home: &Path, kind: &str, fields: serde_json::Value) {
 /// events.jsonl moves to events.jsonl.1 (replacing the older one) past this size.
 pub const EVENTS_MAX_BYTES: u64 = 5_000_000;
 
-/// Remove run folders beyond the newest `keep` for each job. Folder names are `<job>-<UTC time>`,
-/// so name order is time order within a job.
-pub fn prune_runs(runs: &Path, keep: usize) -> Result<usize> {
+/// Remove run folders beyond the newest `keep` for each job, and every folder of a job that is no
+/// longer in the work list (`live`). A result still waiting to be sent (`unsent_runs`) is never
+/// removed and does not count towards `keep`, so failed retries can't push it out before its
+/// resend window ends. Folder names are `<job>-<UTC time>`, so name order is time order in a job.
+pub fn prune_runs(runs: &Path, keep: usize, live: &BTreeSet<String>, now: DateTime<Utc>) -> Result<usize> {
+    let unsent: BTreeSet<_> = unsent_runs(runs, now).into_iter().collect();
     let mut by_job: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let Ok(rd) = fs::read_dir(runs) else { return Ok(0) };
     for e in rd.filter_map(|e| e.ok()) {
         let name = e.file_name().to_string_lossy().into_owned();
+        if unsent.contains(&runs.join(&name)) {
+            continue;
+        }
         if let Some((job, _time)) = name.rsplit_once('-') {
             by_job.entry(job.to_string()).or_default().push(name);
         }
     }
     let mut removed = 0;
-    for names in by_job.values_mut() {
+    for (job, names) in by_job.iter_mut() {
         names.sort();
-        let extra = names.len().saturating_sub(keep);
+        let extra = if live.contains(job) { names.len().saturating_sub(keep) } else { names.len() };
         for n in names.iter().take(extra) {
             fs::remove_dir_all(runs.join(n))?;
             removed += 1;
@@ -134,6 +178,7 @@ pub fn prune_runs(runs: &Path, keep: usize) -> Result<usize> {
 pub const RESEND_HOURS: i64 = 72;
 
 /// Run folders holding a finished, signed result that never reached the intake, oldest first.
+/// The window counts from `started_at`, as land does.
 pub fn unsent_runs(runs: &Path, now: DateTime<Utc>) -> Vec<std::path::PathBuf> {
     let Ok(rd) = fs::read_dir(runs) else { return vec![] };
     let mut out: Vec<_> = rd
@@ -143,7 +188,7 @@ pub fn unsent_runs(runs: &Path, now: DateTime<Utc>) -> Vec<std::path::PathBuf> {
         .filter(|d| {
             let Ok(b) = fs::read(d.join("summary.json")) else { return false };
             let Ok(v) = serde_json::from_slice::<serde_json::Value>(&b) else { return false };
-            let recent = v["finished_at"].as_str().and_then(|t| t.parse::<DateTime<Utc>>().ok()).is_some_and(|t| now - t < ChronoDuration::hours(RESEND_HOURS));
+            let recent = v["started_at"].as_str().and_then(|t| t.parse::<DateTime<Utc>>().ok()).is_some_and(|t| now - t < ChronoDuration::hours(RESEND_HOURS));
             v["sent"] == false && recent
         })
         .collect();
@@ -160,7 +205,7 @@ fn resend_unsent(cfg: &WorkerConfig, now: DateTime<Utc>) {
                 if let Ok(mut v) = fs::read(&path).map_err(anyhow::Error::from).and_then(|b| Ok(serde_json::from_slice::<serde_json::Value>(&b)?)) {
                     v["sent"] = true.into();
                     v["submitted"] = to.clone().into();
-                    let _ = fs::write(&path, serde_json::to_vec_pretty(&v).unwrap_or_default());
+                    let _ = crate::contribute::write_atomic(&path, &serde_json::to_vec_pretty(&v).unwrap_or_default());
                 }
                 event(&cfg.home, "resent", serde_json::json!({ "run": dir.file_name().map(|n| n.to_string_lossy().into_owned()), "submitted": to }));
             }
@@ -184,25 +229,51 @@ fn clean_leftover_containers(home: &Path) {
     }
 }
 
-/// Hold `<home>/daemon.lock` for the life of the daemon; fails if another daemon holds it.
-fn take_lock(home: &Path) -> Result<fs::File> {
+/// Remove scrape folders (`runs/*/work/`) a killed run left behind. Only called with the lock
+/// held, so no run of this home is using one.
+fn clean_leftover_work(home: &Path) {
+    let Ok(rd) = fs::read_dir(home.join("runs")) else { return };
+    for e in rd.filter_map(|e| e.ok()) {
+        let work = e.path().join("work");
+        if fs::symlink_metadata(&work).is_ok() {
+            let removed = fs::remove_dir_all(&work).or_else(|_| fs::remove_file(&work));
+            event(home, "cleanup", serde_json::json!({ "work_dir": work, "removed": removed.is_ok() }));
+        }
+    }
+}
+
+/// Hold `<home>/daemon.lock` while a daemon or `run --once` works in this home; fails if one
+/// already holds it. Containers and work folders are only cleaned up under it.
+pub fn take_lock(home: &Path) -> Result<fs::File> {
     let f = fs::OpenOptions::new().create(true).truncate(false).write(true).open(home.join("daemon.lock"))?;
     match f.try_lock() {
         Ok(()) => Ok(f),
-        Err(fs::TryLockError::WouldBlock) => bail!("a contribute daemon is already running for {}", home.display()),
+        Err(fs::TryLockError::WouldBlock) => bail!("a contribute daemon or run is already running for {}", home.display()),
         Err(fs::TryLockError::Error(e)) => Err(e.into()),
     }
 }
 
+/// `take_lock`, tried a few times: `status` holds the lock for an instant to see if it is free.
+fn take_lock_patiently(home: &Path) -> Result<fs::File> {
+    for _ in 0..4 {
+        if let Ok(f) = take_lock(home) {
+            return Ok(f);
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    take_lock(home)
+}
+
 pub fn run_daemon(cfg: &WorkerConfig, sched: &Schedule) -> Result<()> {
     fs::create_dir_all(&cfg.home)?;
-    let _lock = take_lock(&cfg.home)?;
+    let _lock = take_lock_patiently(&cfg.home)?;
     crate::contribute::worker_key(&cfg.home)?; // fail at once, not every poll, if there is no key
     event(&cfg.home, "start", serde_json::json!({
         "pid": std::process::id(), "work": cfg.work, "intake": cfg.intake,
         "every_hours": sched.every.num_hours(), "poll_minutes": sched.poll.as_secs() / 60,
     }));
     clean_leftover_containers(&cfg.home);
+    clean_leftover_work(&cfg.home);
     let mut runs = 0u64;
     loop {
         let now = Utc::now();
@@ -210,7 +281,7 @@ pub fn run_daemon(cfg: &WorkerConfig, sched: &Schedule) -> Result<()> {
         match cfg.load() {
             Err(e) => event(&cfg.home, "error", serde_json::json!({ "stage": "work list", "error": format!("{e:#}") })),
             Ok(w) => {
-                let mut state = DaemonState::load(&cfg.home)?;
+                let mut state = DaemonState::load_or_reset(&cfg.home);
                 // The delegated jobs, in this worker's own order for today; the first that is due runs.
                 let today = now.format("%Y-%m-%d").to_string();
                 let mut mine: Vec<_> = w.work.jobs.iter().filter(|j| j.delegates.contains(&w.public)).collect();
@@ -221,19 +292,23 @@ pub fn run_daemon(cfg: &WorkerConfig, sched: &Schedule) -> Result<()> {
                     Some(job) => {
                         let entry = state.jobs.entry(job.id.clone()).or_default();
                         entry.last_attempt = Some(now);
-                        state.save(&cfg.home)?;
+                        state.save_logged(&cfg.home);
                         match run_job(cfg, &w, job) {
                             Ok(summary) => {
-                                // Finished and signed counts as done even if the send failed: the
-                                // result is resent on the next polls, not scraped again.
-                                let ok = summary["exit_code"] == 0 && summary["stopped"].is_null() && summary["files"].as_u64().unwrap_or(0) > 0;
+                                // Finished counts as done even if the send failed (the result is
+                                // resent on the next polls, not scraped again) and even with no
+                                // files (a session with no bills yet): rerunning it hourly would
+                                // only load the state's site with the same empty scrape.
+                                let ok = summary["exit_code"] == 0 && summary["stopped"].is_null();
+                                let files = summary["files"].as_u64().unwrap_or(0);
                                 if ok {
                                     state.jobs.entry(job.id.clone()).or_default().last_ok = Some(now);
-                                    state.save(&cfg.home)?;
+                                    state.save_logged(&cfg.home);
                                 }
-                                let kind = match (ok, summary["sent"] == true) {
-                                    (true, true) => "run",
-                                    (true, false) => "run-unsent",
+                                let kind = match (ok, files > 0, summary["sent"] == true) {
+                                    (true, false, _) => "run-empty",
+                                    (true, true, true) => "run",
+                                    (true, true, false) => "run-unsent",
                                     _ => "run-failed",
                                 };
                                 event(&cfg.home, kind, summary);
@@ -241,7 +316,8 @@ pub fn run_daemon(cfg: &WorkerConfig, sched: &Schedule) -> Result<()> {
                             Err(e) => event(&cfg.home, "error", serde_json::json!({ "stage": "run", "job": job.id, "error": format!("{e:#}") })),
                         }
                         runs += 1;
-                        if let Ok(n) = prune_runs(&cfg.home.join("runs"), KEEP_RUNS) {
+                        let live: BTreeSet<String> = w.work.jobs.iter().map(|j| j.id.clone()).collect();
+                        if let Ok(n) = prune_runs(&cfg.home.join("runs"), KEEP_RUNS, &live, Utc::now()) {
                             if n > 0 {
                                 event(&cfg.home, "prune", serde_json::json!({ "removed_runs": n }));
                             }
@@ -262,7 +338,7 @@ pub fn run_daemon(cfg: &WorkerConfig, sched: &Schedule) -> Result<()> {
 // ---------- status ----------
 
 fn dir_bytes(p: &Path) -> u64 {
-    jwalk::WalkDir::new(p).into_iter().filter_map(|e| e.ok()).filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
+    jwalk::WalkDir::new(p).skip_hidden(false).into_iter().filter_map(|e| e.ok()).filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
 }
 
 /// Is a daemon running for this home? (Its lock is held.)
@@ -274,7 +350,11 @@ pub fn daemon_running(home: &Path) -> bool {
 }
 
 pub fn status(home: &Path) -> Result<serde_json::Value> {
-    let state = DaemonState::load(home)?;
+    // A damaged state file is reported, not fatal: the daemon moves it aside on its next poll.
+    let (state, state_error) = match DaemonState::load(home) {
+        Ok(s) => (s, None),
+        Err(e) => (DaemonState::default(), Some(format!("{e:#}"))),
+    };
     let mut last_runs: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     if let Ok(rd) = fs::read_dir(home.join("runs")) {
         let mut names: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -299,7 +379,7 @@ pub fn status(home: &Path) -> Result<serde_json::Value> {
         let at = v["at"].as_str().and_then(|s| s.parse::<DateTime<Utc>>().ok());
         if at.is_some_and(|t| t >= since) {
             match v["event"].as_str() {
-                Some("run") | Some("run-unsent") => runs += 1,
+                Some("run") | Some("run-unsent") | Some("run-empty") => runs += 1,
                 Some("run-failed") => failed += 1,
                 Some("error") => errors += 1,
                 _ => {}
@@ -312,6 +392,7 @@ pub fn status(home: &Path) -> Result<serde_json::Value> {
     Ok(serde_json::json!({
         "home": home,
         "daemon_running": daemon_running(home),
+        "state_error": state_error,
         "jobs": state.jobs.iter().map(|(id, s)| (id.clone(), serde_json::json!({
             "last_ok": s.last_ok, "last_attempt": s.last_attempt, "last_run": last_runs.get(id),
         }))).collect::<serde_json::Map<_, _>>(),
@@ -328,6 +409,22 @@ fn human_bytes(b: u64) -> String {
         b if b >= 1_000_000 => format!("{:.1} MB", b as f64 / 1e6),
         b if b >= 1_000 => format!("{:.0} KB", b as f64 / 1e3),
         b => format!("{b} B"),
+    }
+}
+
+/// Text that came from files the daemon wrote, some of it from the intake's answers, made safe for
+/// a terminal: control characters (escape sequences that could move the cursor, set the title or
+/// write the clipboard) become `?`.
+fn plain(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() { '?' } else { c }).collect()
+}
+
+/// A JSON value for a status line: a string as itself (made plain), null as `-`.
+fn shown(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::Null => "-".into(),
+        serde_json::Value::String(s) => plain(s),
+        v => plain(&v.to_string()),
     }
 }
 
@@ -348,19 +445,23 @@ pub fn print_status(home: &Path, json: bool) -> Result<()> {
     if s["unsent"].as_u64().unwrap_or(0) > 0 {
         println!("Waiting to send: {} result(s); the daemon retries each poll", s["unsent"]);
     }
+    if let Some(e) = s["state_error"].as_str() {
+        println!("Schedule file damaged ({}); the daemon starts it fresh", plain(e));
+    }
     if let Some(jobs) = s["jobs"].as_object() {
         for (id, j) in jobs {
             let r = &j["last_run"];
             println!(
-                "  {id}: last ok {}, last tried {}; last run {} files, {} s, sent: {}",
-                j["last_ok"].as_str().unwrap_or("never"),
-                j["last_attempt"].as_str().unwrap_or("never"),
-                r["files"], r["wall_seconds"], r["submitted"].as_str().unwrap_or("-"),
+                "  {}: last ok {}, last tried {}; last run {} files, {} s, sent: {}",
+                plain(id),
+                j["last_ok"].as_str().map(plain).unwrap_or("never".into()),
+                j["last_attempt"].as_str().map(plain).unwrap_or("never".into()),
+                shown(&r["files"]), shown(&r["wall_seconds"]), shown(&r["submitted"]),
             );
         }
     }
     if !s["last_event"].is_null() {
-        println!("Last event: {}", s["last_event"]);
+        println!("Last event: {}", plain(&s["last_event"].to_string()));
     }
     println!("Everything it did: {}", home.join("events.jsonl").display());
     Ok(())
@@ -390,6 +491,39 @@ mod tests {
     }
 
     #[test]
+    fn a_time_in_the_future_never_stops_a_job() {
+        let now = Utc::now();
+        let ahead = JobState { last_ok: Some(now + ChronoDuration::days(90)), last_attempt: Some(now + ChronoDuration::days(90)) };
+        assert!(is_due(Some(&ahead), ChronoDuration::hours(24), now));
+        let failed_ahead = JobState { last_ok: None, last_attempt: Some(now + ChronoDuration::days(90)) };
+        assert!(is_due(Some(&failed_ahead), ChronoDuration::hours(24), now));
+    }
+
+    #[test]
+    fn a_damaged_state_file_is_moved_aside_and_logged() {
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("daemon-state.json"), b"").unwrap();
+        assert!(status(d.path()).unwrap()["state_error"].is_string());
+        assert_eq!(DaemonState::load_or_reset(d.path()), DaemonState::default());
+        assert!(d.path().join("daemon-state.json.damaged").exists());
+        assert!(!d.path().join("daemon-state.json").exists());
+        assert!(fs::read_to_string(d.path().join("events.jsonl")).unwrap().contains("\"stage\":\"state\""));
+        assert!(status(d.path()).unwrap()["state_error"].is_null());
+    }
+
+    #[test]
+    fn leftover_work_folders_are_removed() {
+        let d = tempfile::tempdir().unwrap();
+        let run = d.path().join("runs/ar-2027-20261201T000000Z");
+        fs::create_dir_all(run.join("work/_data/ar")).unwrap();
+        fs::write(run.join("work/_data/ar/bill_x.json"), "{}").unwrap();
+        fs::write(run.join("scrape.log"), "log").unwrap();
+        clean_leftover_work(d.path());
+        assert!(!run.join("work").exists());
+        assert!(run.join("scrape.log").exists());
+    }
+
+    #[test]
     fn state_round_trips_and_a_damaged_file_is_an_error() {
         let d = tempfile::tempdir().unwrap();
         assert_eq!(DaemonState::load(d.path()).unwrap(), DaemonState::default());
@@ -404,13 +538,44 @@ mod tests {
     #[test]
     fn prune_keeps_the_newest_runs_per_job() {
         let d = tempfile::tempdir().unwrap();
-        for n in ["ar-2027-20261201T000000Z", "ar-2027-20261202T000000Z", "ar-2027-20261203T000000Z", "mt-2027-20261201T000000Z"] {
+        for n in ["ar-2027-20261201T000000Z", "ar-2027-20261202T000000Z", "ar-2027-20261203T000000Z", "mt-2027-20261201T000000Z", "wy-2027-20261201T000000Z"] {
             fs::create_dir_all(d.path().join(n)).unwrap();
         }
-        assert_eq!(prune_runs(d.path(), 2).unwrap(), 1);
+        let live: BTreeSet<String> = ["ar-2027".to_string(), "mt-2027".to_string()].into();
+        assert_eq!(prune_runs(d.path(), 2, &live, Utc::now()).unwrap(), 2);
         assert!(!d.path().join("ar-2027-20261201T000000Z").exists());
         assert!(d.path().join("ar-2027-20261203T000000Z").exists());
         assert!(d.path().join("mt-2027-20261201T000000Z").exists());
+        assert!(!d.path().join("wy-2027-20261201T000000Z").exists(), "a job no longer in the list");
+    }
+
+    #[test]
+    fn prune_never_removes_a_result_waiting_to_be_sent() {
+        let d = tempfile::tempdir().unwrap();
+        let now = Utc::now();
+        // A good scrape the intake never got, then five failed retries.
+        let unsent = d.path().join("ar-2027-20261201T000000Z");
+        fs::create_dir_all(&unsent).unwrap();
+        fs::write(unsent.join("result.json"), "{}").unwrap();
+        fs::write(unsent.join("summary.json"), serde_json::json!({ "sent": false, "started_at": now - ChronoDuration::hours(30) }).to_string()).unwrap();
+        for h in 2..=6 {
+            fs::create_dir_all(d.path().join(format!("ar-2027-2026120{h}T000000Z"))).unwrap();
+        }
+        let live: BTreeSet<String> = ["ar-2027".to_string()].into();
+        assert_eq!(prune_runs(d.path(), 5, &live, now).unwrap(), 0, "the unsent one does not count");
+        fs::create_dir_all(d.path().join("ar-2027-20261207T000000Z")).unwrap();
+        assert_eq!(prune_runs(d.path(), 5, &live, now).unwrap(), 1);
+        assert!(unsent.exists());
+        assert!(!d.path().join("ar-2027-20261202T000000Z").exists());
+        // Gone from the list: still kept until it is sent or too old to land.
+        assert_eq!(prune_runs(d.path(), 5, &BTreeSet::new(), now).unwrap(), 5);
+        assert!(unsent.exists());
+    }
+
+    #[test]
+    fn status_text_is_safe_for_a_terminal() {
+        assert_eq!(plain("intake \u{1b}]52;c;aGk=\u{7}x"), "intake ?]52;c;aGk=?x");
+        assert_eq!(shown(&serde_json::Value::Null), "-");
     }
 
     #[test]
@@ -420,7 +585,7 @@ mod tests {
         let run = |name: &str, sent: bool, signed: bool, age_h: i64| {
             let p = d.path().join(name);
             fs::create_dir_all(&p).unwrap();
-            let v = serde_json::json!({ "sent": sent, "finished_at": now - ChronoDuration::hours(age_h) });
+            let v = serde_json::json!({ "sent": sent, "started_at": now - ChronoDuration::hours(age_h) });
             fs::write(p.join("summary.json"), v.to_string()).unwrap();
             if signed {
                 fs::write(p.join("result.json"), "{}").unwrap();

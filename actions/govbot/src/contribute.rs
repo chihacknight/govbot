@@ -487,7 +487,22 @@ pub fn submit_http(base: &str, tarball: &Path, env: &Envelope) -> Result<String>
     if !r.status().is_success() {
         bail!("intake refused the tarball ({})", r.status());
     }
-    Ok(body["stored"].as_str().unwrap_or_default().to_string())
+    // Shown to the volunteer by `status`: only a plain path, never text that could hold escapes.
+    let stored = body["stored"].as_str().unwrap_or_default();
+    if !regex::Regex::new(r"^[A-Za-z0-9/._:-]{1,200}$").unwrap().is_match(stored) {
+        bail!("intake gave an unexpected stored path {stored:?}");
+    }
+    Ok(stored.to_string())
+}
+
+/// Replace a file whole (write a temp file next to it, then rename), so a reader or a crash never
+/// sees half of it.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let name = path.file_name().ok_or_else(|| anyhow!("{} has no file name", path.display()))?;
+    let tmp = path.with_file_name(format!(".{}.tmp", name.to_string_lossy()));
+    fs::write(&tmp, bytes)?;
+    fs::rename(&tmp, path)?;
+    Ok(())
 }
 
 /// The work list from a file, or from the intake's `GET /v1/work` (saved into `home`).
@@ -502,7 +517,7 @@ fn fetch_work(work: &str, home: &Path) -> Result<PathBuf> {
         bail!("fetching the work list from {url}: {}", r.status());
     }
     let p = home.join("work.signed.json");
-    fs::write(&p, r.bytes()?)?;
+    write_atomic(&p, &r.bytes()?)?;
     Ok(p)
 }
 
@@ -1192,7 +1207,7 @@ pub fn run_job(cfg: &WorkerConfig, w: &Loaded, job: &Job) -> Result<serde_json::
         Ok(s) => s.into(),
         Err(e) => e.into(),
     };
-    fs::write(dir.join("summary.json"), serde_json::to_vec_pretty(&summary)?)?;
+    write_atomic(&dir.join("summary.json"), &serde_json::to_vec_pretty(&summary)?)?;
     Ok(summary)
 }
 
@@ -1309,6 +1324,10 @@ pub fn run_cli(cmd: ContributeCommand) -> Result<i32> {
                 })
                 .map(|_| 0);
             }
+            // The daemon's lock too: a daemon starting now would otherwise remove this run's
+            // container as a leftover.
+            fs::create_dir_all(&cfg.home)?;
+            let _lock = crate::contribute_daemon::take_lock(&cfg.home)?;
             let w = cfg.load()?;
             let today = Utc::now().format("%Y-%m-%d").to_string();
             let job = match job {
