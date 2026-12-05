@@ -3157,8 +3157,23 @@ async fn run_update_command(nightly: bool, check: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+/// Every command's future lives in `real_main`'s state machine, which grows with each subcommand. A
+/// debug build on Windows (1 MB main-thread stack, big MSVC frames) overflowed before parsing arguments,
+/// so run it on a thread with room instead.
+fn main() -> anyhow::Result<()> {
+    let worker = std::thread::Builder::new()
+        .name("govbot-main".into())
+        .stack_size(16 << 20)
+        .spawn(|| -> anyhow::Result<()> {
+            tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(real_main())
+        })?;
+    match worker.join() {
+        Ok(result) => result,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+async fn real_main() -> anyhow::Result<()> {
     let args = Args::parse();
 
     match args.command {
