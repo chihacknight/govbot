@@ -26,12 +26,12 @@ env:
   # See the active (non-paused) template for the full explanation -- same
   # logic here, just no schedule trigger, since "paused" means dispatch-only
   # by design.
-  USE_PROXY: ${{ 'self-hosted' == 'self-hosted' && 'false' != 'true' && !(github.event_name == 'workflow_dispatch' && inputs.use-self-hosted) }}
+  USE_PROXY: ${{ 'ubuntu-latest' == 'self-hosted' && 'false' != 'true' && !(github.event_name == 'workflow_dispatch' && inputs.use-self-hosted) }}
 
 jobs:
   scrape:
     name: "🕷️ Scrape Data"
-    runs-on: ${{ ('false' == 'true' || (github.event_name == 'workflow_dispatch' && inputs.use-self-hosted)) && 'self-hosted' || ('self-hosted' == 'self-hosted' && 'ubuntu-latest' || 'self-hosted') }}
+    runs-on: ${{ ('false' == 'true' || (github.event_name == 'workflow_dispatch' && inputs.use-self-hosted)) && 'self-hosted' || ('ubuntu-latest' == 'self-hosted' && 'ubuntu-latest' || 'ubuntu-latest') }}
     # Same runner, timeout and image settings as the scheduled template: a manual-only
     # session's first runs are real scrapes (FL needs the home runner and > 12 h).
     timeout-minutes: 720
