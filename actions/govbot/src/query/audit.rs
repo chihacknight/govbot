@@ -158,6 +158,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
     let mut indexes: BTreeMap<String, NameIndex> = BTreeMap::new();
     let mut sessions_seen: Vec<String> = Vec::new();
     let mut unscored: Vec<Value> = Vec::new();
+    let mut checked: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let (mut scanned, mut tagged_n, mut scored_n, mut scored_scope) = (0usize, 0usize, 0usize, 0usize);
     let need_federal = reps.politicians.iter().any(|p| p.office.starts_with("us_"));
     let mut jurisdictions = vec![Jurisdiction::new(&req.state)];
@@ -195,6 +196,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                 continue;
             }
             sessions_seen.push(format!("{}/{}", jurisdiction.locale, session));
+            checked.insert(jurisdiction.locale.clone());
             // Only bills a tag file names can matter, so only those are opened.
             let mut ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
             let mut scored_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -268,7 +270,12 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
 
     for pol in &reps.politicians {
         let loc = if pol.office.starts_with("us_") { "usa" } else { req.state.as_str() };
-        let (resolved, unmatched_note) = resolve(pol, indexes.get(loc), aliases.get(&pol.id));
+        let (resolved, unmatched_note) = if !checked.contains(loc) {
+            let who = if loc == "usa" { "Congress".to_string() } else { req.state.to_uppercase() };
+            (None, Some(format!("{who} hasn't been checked against your issues yet, so nothing is shown for {}.", pol.name)))
+        } else {
+            resolve(pol, indexes.get(loc), aliases.get(&pol.id))
+        };
         let mut entry_notes: Vec<String> = Vec::new();
         let mut unmatched: Vec<Value> = Vec::new();
         if let Some(n) = unmatched_note {
