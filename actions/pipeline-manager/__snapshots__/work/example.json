@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "subject": "work",
+  "sequence": 1796428800,
+  "issued_at": "2026-12-05T00:00:00Z",
+  "expires_at": "2026-12-07T00:00:00Z",
+  "jobs": [
+    {
+      "id": "ar-2027",
+      "state": "ar",
+      "session": "2027",
+      "scrapers": [
+        "bills"
+      ],
+      "image": "openstates/scrapers@sha256:b192aca2dea6fb7f9de0317cb45a7e3bacd558f841a42ed6069b29fc8a6c3b27",
+      "platform": "linux/amd64",
+      "timeout_minutes": 120,
+      "cpus": 1,
+      "memory_mb": 2048,
+      "max_disk_mb": 4000,
+      "rpm": 30,
+      "delegates": [
+        "ed25519:GEDVbtEw3UMWchy9u1fTrttj+61cd6SzUVllTebAA3I="
+      ],
+      "source_hosts": [
+        "www.arkleg.state.ar.us"
+      ]
+    },
+    {
+      "id": "mt-2027",
+      "state": "mt",
+      "session": "2027",
+      "scrapers": [
+        "bills"
+      ],
+      "image": "openstates/scrapers@sha256:b192aca2dea6fb7f9de0317cb45a7e3bacd558f841a42ed6069b29fc8a6c3b27",
+      "platform": "linux/amd64",
+      "timeout_minutes": 120,
+      "cpus": 1,
+      "memory_mb": 2048,
+      "max_disk_mb": 4000,
+      "rpm": 60,
+      "delegates": [
+        "ed25519:GEDVbtEw3UMWchy9u1fTrttj+61cd6SzUVllTebAA3I="
+      ],
+      "source_hosts": [
+        "bills.legmt.gov"
+      ]
+    }
+  ]
+}

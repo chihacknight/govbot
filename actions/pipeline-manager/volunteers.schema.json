@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/chihacknight/govbot/actions/pipeline-manager/volunteers.schema.json",
+  "title": "volunteers.yml",
+  "description": "P2P scraping: the pinned image, job limits and the invite-only volunteer keys delegated to each session pair. work_list.py builds the signed work list from it and jurisdictions.yml.",
+  "type": "object",
+  "required": ["image", "platform", "validity_hours", "job_defaults", "volunteers"],
+  "additionalProperties": false,
+  "$defs": {
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeout_minutes": {"type": "integer", "minimum": 1, "maximum": 1440},
+        "cpus": {"type": "number", "exclusiveMinimum": 0, "maximum": 8},
+        "memory_mb": {"type": "integer", "minimum": 256, "maximum": 16384},
+        "max_disk_mb": {"type": "integer", "minimum": 1, "maximum": 50000},
+        "rpm": {"type": "integer", "minimum": 1, "maximum": 600}
+      }
+    },
+    "pair": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"}
+  },
+  "properties": {
+    "image": {"type": "string", "pattern": "^(docker\\.io/)?openstates/scrapers@sha256:[0-9a-f]{64}$", "description": "openstates/scrapers pinned by digest: the only image govbot runs."},
+    "platform": {"type": "string", "pattern": "^linux/(amd64|arm64)$"},
+    "validity_hours": {"type": "integer", "minimum": 1, "maximum": 168},
+    "job_defaults": {
+      "allOf": [{"$ref": "#/$defs/limits"}],
+      "required": ["timeout_minutes", "cpus", "memory_mb", "max_disk_mb", "rpm"]
+    },
+    "jobs": {"type": "object", "propertyNames": {"$ref": "#/$defs/pair"}, "additionalProperties": {"$ref": "#/$defs/limits"}},
+    "source_hosts": {"type": "object", "description": "Per state, the legislature's own hosts: the only ones land spot-checks bill pages on. Required for every state with a delegated pair.", "propertyNames": {"pattern": "^[a-z]{2,4}$"}, "additionalProperties": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "maxLength": 253, "pattern": "^[a-z0-9.-]*\\.[a-z0-9.-]*$"}}},
+    "volunteers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "key", "jobs"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "key": {"type": "string", "pattern": "^ed25519:[A-Za-z0-9+/]{43}=$"},
+          "jobs": {"type": "array", "items": {"$ref": "#/$defs/pair"}, "uniqueItems": true}
+        }
+      }
+    }
+  }
+}
