@@ -466,7 +466,6 @@
             "introduced",
             "sponsored",
             "voted",
-            "passed",
             "signed"
           ]
         },
@@ -491,6 +490,10 @@
         },
         "citation": {
           "$ref": "#/definitions/citation"
+        },
+        "match": {
+          "$ref": "#/definitions/match",
+          "description": "How the name was matched, same as on the sponsorship or vote the item comes from."
         }
       }
     },

@@ -10,7 +10,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::selectors::ocd_files_select_default;
+use crate::selectors::{keyword_text, ocd_files_select_default};
 
 /// Breakdown of scoring components for a tag match
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -258,26 +258,27 @@ impl EmbeddingService {
     }
 }
 
-/// Return all keywords from the list that appear in the text
-/// (case-insensitive, word-boundary aware).
-fn find_matching_keywords(text: &str, keywords: &[String]) -> Vec<String> {
+/// Return all keywords from the list that appear in the text (case-insensitive).
+///
+/// - A phrase (has a space) matches as written.
+/// - A single word matches whole, with an optional plural ending: `tenant` finds "tenants",
+///   `bus` finds "buses", `lgbtq` finds "lgbtq+".
+/// - A word ending in `*` is a prefix: `immigra*` finds "immigration" and "immigrants".
+pub(crate) fn find_matching_keywords(text: &str, keywords: &[String]) -> Vec<String> {
     let text_lower = text.to_lowercase();
     let mut matches = Vec::new();
 
     for keyword in keywords {
         let keyword_lower = keyword.to_lowercase();
-        // Check for exact word match or phrase match
-        // For multi-word keywords, use contains
-        // For single-word keywords, check word boundaries
         let is_match = if keyword_lower.contains(' ') {
-            // Multi-word phrase: use contains
             text_lower.contains(&keyword_lower)
+        } else if let Some(stem) = keyword_lower.strip_suffix('*') {
+            Regex::new(&format!(r"\b{}", regex::escape(stem)))
+                .map(|re| re.is_match(&text_lower))
+                .unwrap_or_else(|_| text_lower.contains(stem))
         } else {
-            // Single word: check word boundaries to avoid partial matches
-            // e.g., "trans" should not match "transport" or "transfer"
-            // But "lgbtq" should match "lgbtq+" (with punctuation)
             let escaped = regex::escape(&keyword_lower);
-            let pattern = format!(r"\b{}(?:\+|\b)", escaped);
+            let pattern = format!(r"\b{}(?:e?s)?(?:\+|\b)", escaped);
             Regex::new(&pattern)
                 .map(|re| re.is_match(&text_lower))
                 .unwrap_or_else(|_| text_lower.contains(&keyword_lower))
@@ -472,6 +473,7 @@ impl TagMatcher {
         value: &serde_json::Value,
     ) -> anyhow::Result<Vec<(String, ScoreBreakdown)>> {
         let text = ocd_files_select_default(value);
+        let kw_text = keyword_text(value);
         let mut embeddings = self.embeddings.lock().unwrap();
         let log_embedding = embeddings.embed(&text)?;
 
@@ -479,7 +481,7 @@ impl TagMatcher {
         for (name, tag_def) in &self.tags {
             let score_breakdown = self.calculate_composite_score(
                 &log_embedding,
-                &text,
+                &kw_text,
                 name,
                 tag_def,
                 &mut *embeddings,
@@ -510,7 +512,7 @@ pub fn match_tags_keywords(
     tag_defs: &[TagDefinition],
     json_entry: &serde_json::Value,
 ) -> Vec<(String, ScoreBreakdown)> {
-    let text = ocd_files_select_default(json_entry);
+    let text = keyword_text(json_entry);
     let text_lower = text.to_lowercase();
 
     let mut results = Vec::new();

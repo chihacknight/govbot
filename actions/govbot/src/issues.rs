@@ -16,23 +16,24 @@ pub struct Preset {
     pub description: &'static str,
     pub example: &'static str,
     pub keywords: &'static [&'static str],
+    pub exclude: &'static [&'static str],
 }
 
 pub const THRESHOLD: f64 = 0.72;
 
 pub const PRESETS: &[Preset] = &[
-    Preset { slug: "housing", label: "Housing", description: "Housing, rent, tenants, landlords, eviction, affordable housing, mortgages, homelessness.", example: "Limits security deposits and rent increases for tenants", keywords: &["rent", "tenant", "landlord", "eviction", "affordable housing", "mortgage", "homeless", "housing"] },
-    Preset { slug: "schools", label: "Schools", description: "Public schools, K-12 education, teachers, school funding, school meals, students.", example: "Funds free school meals for public school students", keywords: &["school", "teacher", "student", "education", "school district", "classroom"] },
-    Preset { slug: "policing", label: "Policing", description: "Police, public safety, criminal justice, sentencing, prisons, surveillance.", example: "Requires body cameras and limits use of force by police", keywords: &["police", "law enforcement", "sentencing", "prison", "corrections", "body camera", "bail"] },
-    Preset { slug: "climate", label: "Climate", description: "Climate change, clean energy, renewable energy, emissions, environment, pollution.", example: "Sets targets for clean energy and cuts greenhouse gas emissions", keywords: &["climate", "renewable", "emission", "clean energy", "solar", "pollution", "greenhouse"] },
-    Preset { slug: "taxes", label: "Taxes", description: "Taxes, tax rates, property tax, income tax, tax credits, revenue.", example: "Creates a property tax credit for homeowners", keywords: &["tax", "taxes", "tax credit", "property tax", "income tax", "revenue"] },
-    Preset { slug: "health", label: "Health", description: "Health care, hospitals, insurance, Medicaid, mental health, public health, prescription drugs.", example: "Caps insulin copays and regulates health insurance networks", keywords: &["health", "medicaid", "hospital", "insurance", "mental health", "prescription", "medical"] },
-    Preset { slug: "transit", label: "Transit", description: "Public transit, buses, trains, roads, transportation funding, bike and pedestrian safety.", example: "Funds regional public transit and bus service", keywords: &["transit", "bus", "train", "rail", "transportation", "pedestrian", "bicycle"] },
-    Preset { slug: "guns", label: "Guns", description: "Firearms, gun violence, gun safety, background checks, weapons.", example: "Requires background checks for firearm purchases", keywords: &["firearm", "gun", "weapon", "ammunition", "background check", "concealed carry"] },
-    Preset { slug: "abortion", label: "Abortion", description: "Abortion, reproductive health, contraception, pregnancy, reproductive rights.", example: "Protects access to reproductive health care and contraception", keywords: &["abortion", "reproductive", "contraception", "pregnancy", "birth control"] },
-    Preset { slug: "immigration", label: "Immigration", description: "Immigration, immigrants, refugees, visas, border, citizenship, deportation.", example: "Limits cooperation with federal immigration enforcement", keywords: &["immigra", "refugee", "visa", "citizenship", "deportation", "asylum"] },
-    Preset { slug: "labor", label: "Labor", description: "Workers, wages, minimum wage, unions, labor rights, workplace safety, employment.", example: "Raises the minimum wage and protects workers organizing unions", keywords: &["wage", "union", "worker", "labor", "employee", "employer", "workplace"] },
-    Preset { slug: "voting", label: "Voting", description: "Elections, voting rights, ballots, voter registration, redistricting, campaign finance.", example: "Expands vote by mail and automatic voter registration", keywords: &["election", "voter", "ballot", "voting", "redistrict", "campaign finance"] },
+    Preset { slug: "housing", label: "Housing", description: "Housing: rent and rental housing, tenants and landlords, eviction, buying a home and mortgages, zoning and homelessness.", example: "A bill about landlords, tenants and rental housing", keywords: &["rent", "rental", "tenant", "landlord", "eviction", "affordable housing", "mortgage", "homeless*", "housing", "zoning", "security deposit", "homeowner"], exclude: &[] },
+    Preset { slug: "schools", label: "Schools", description: "Schools: public and charter K-12 schools, school districts and boards, teachers, students, curriculum and school funding.", example: "A bill about public school districts and teachers", keywords: &["school", "k-12", "teacher", "student", "school district", "school board", "kindergarten", "classroom", "curriculum", "school code", "sch cd", "tuition"], exclude: &["continuing education", "fire marshal", "veterinary", "cosmetology", "school of the americas"] },
+    Preset { slug: "policing", label: "Policing", description: "Policing and criminal justice: police and sheriffs, use of force, sentencing, jails and prisons, bail.", example: "A bill about police, sentencing or prisons", keywords: &["police", "law enforcement", "sentencing", "prison", "correctional", "body camera", "bail", "use of force", "sheriff", "criminal justice", "jail"], exclude: &[] },
+    Preset { slug: "climate", label: "Climate", description: "Climate and energy: climate change, emissions, renewable and nuclear energy, natural gas and pipelines, energy costs, pollution.", example: "A bill about emissions, power plants or energy sources", keywords: &["climate", "renewable", "emission", "clean energy", "solar", "pollution", "greenhouse", "carbon", "energy efficiency", "nuclear", "natural gas", "pipeline", "energy cost", "electric vehicle"], exclude: &[] },
+    Preset { slug: "taxes", label: "Taxes", description: "Taxes: income, sales and property taxes, tax credits and exemptions, tariffs.", example: "A bill that changes a tax or a tax credit", keywords: &["tax", "income tax", "property tax", "sales tax", "tax credit", "tax exemption", "tariff"], exclude: &[] },
+    Preset { slug: "health", label: "Health", description: "Health care: hospitals and clinics, health insurance, Medicaid and Medicare, mental health, prescription drugs, public health.", example: "A bill about hospitals, insurance coverage or prescription drugs", keywords: &["health care", "healthcare", "health insurance", "health plan", "medicaid", "medicare", "hospital", "mental health", "prescription", "public health", "nursing home", "patient"], exclude: &[] },
+    Preset { slug: "transit", label: "Transit", description: "Transit and transportation: buses, trains and rail, roads and highways, bike and pedestrian safety, transportation funding.", example: "A bill about buses, trains, roads or transit funding", keywords: &["transit", "bus", "train", "rail", "railroad", "highway", "public transportation", "transportation funding", "bicycle", "bike", "pedestrian"], exclude: &["school bus"] },
+    Preset { slug: "guns", label: "Guns", description: "Firearms: gun ownership and carrying, gun violence, firearm licensing and sales, ammunition, weapons.", example: "A bill about firearm ownership, carrying or sales", keywords: &["firearm", "gun", "assault weapon", "concealed carry", "ammunition", "second amendment", "gun owner", "foid"], exclude: &[] },
+    Preset { slug: "abortion", label: "Abortion", description: "Abortion and reproductive policy: abortion access and limits, contraception, pregnancy centers, fetal and parental-notice laws.", example: "A bill about abortion, contraception or pregnancy centers", keywords: &["abortion", "reproductive health", "reproductive rights", "contraception", "birth control", "pregnancy center", "unborn", "fetal", "heartbeat", "parental notification"], exclude: &[] },
+    Preset { slug: "immigration", label: "Immigration", description: "Immigration: immigrants and refugees, visas, asylum, citizenship, the border, deportation, sanctuary policies, E-Verify.", example: "A bill about immigrants, visas, asylum or the border", keywords: &["immigra*", "refugee", "visa", "citizenship", "deportation", "asylum", "alien", "border", "sanctuary", "e-verify", "naturalization"], exclude: &[] },
+    Preset { slug: "labor", label: "Labor", description: "Labor and work: wages and minimum wage, unions and collective bargaining, overtime, paid leave, unemployment, workplace safety.", example: "A bill about wages, unions or workplace rules", keywords: &["minimum wage", "wage", "union", "collective bargaining", "overtime", "paid leave", "unemployment insurance", "workplace safety", "workers compensation", "worker", "employer"], exclude: &["credit union", "social worker"] },
+    Preset { slug: "voting", label: "Voting", description: "Elections and voting: voter registration and ID, ballots and vote by mail, polling places, redistricting, campaign finance.", example: "A bill about elections, voters or ballots", keywords: &["election", "voter", "ballot", "voting", "redistrict*", "campaign finance", "polling place", "vote by mail"], exclude: &["non-voting member", "nonvoting member", "non-voting delegate"] },
 ];
 
 #[derive(Serialize)]
@@ -42,6 +43,7 @@ struct Listed {
     description: &'static str,
     examples: Vec<&'static str>,
     include_keywords: &'static [&'static str],
+    exclude_keywords: &'static [&'static str],
     threshold: f64,
 }
 
@@ -49,7 +51,7 @@ struct Listed {
 pub fn list_json() -> Value {
     let rows: Vec<Listed> = PRESETS
         .iter()
-        .map(|p| Listed { slug: p.slug, label: p.label, description: p.description, examples: vec![p.example], include_keywords: p.keywords, threshold: THRESHOLD })
+        .map(|p| Listed { slug: p.slug, label: p.label, description: p.description, examples: vec![p.example], include_keywords: p.keywords, exclude_keywords: p.exclude, threshold: THRESHOLD })
         .collect();
     serde_yaml::to_value(rows).unwrap_or(Value::Null)
 }
@@ -59,6 +61,9 @@ fn definition(p: &Preset) -> Value {
     m.insert("description".into(), p.description.into());
     m.insert("examples".into(), Value::Sequence(vec![p.example.into()]));
     m.insert("include_keywords".into(), Value::Sequence(p.keywords.iter().map(|k| Value::from(*k)).collect()));
+    if !p.exclude.is_empty() {
+        m.insert("exclude_keywords".into(), Value::Sequence(p.exclude.iter().map(|k| Value::from(*k)).collect()));
+    }
     m.insert("threshold".into(), Value::from(THRESHOLD));
     Value::Mapping(m)
 }
@@ -188,6 +193,40 @@ mod tests {
         assert_eq!(PRESETS.len(), 12);
         for p in PRESETS {
             assert!(p.keywords.len() >= 5, "{}", p.slug);
+        }
+    }
+
+    fn tagged(slug: &str, title: &str) -> bool {
+        let p = PRESETS.iter().find(|p| p.slug == slug).unwrap();
+        let kw: Vec<String> = p.keywords.iter().map(|k| k.to_string()).collect();
+        let ex: Vec<String> = p.exclude.iter().map(|k| k.to_string()).collect();
+        crate::embeddings::find_matching_keywords(title, &ex).is_empty() && !crate::embeddings::find_matching_keywords(title, &kw).is_empty()
+    }
+
+    #[test]
+    fn each_topic_finds_singular_and_plural_titles_and_skips_the_known_false_hits() {
+        for (slug, title) in [
+            ("housing", "Tenants and landlords"), ("housing", "RENT-SECURITY DEPOSIT"), ("housing", "Rental assistance"),
+            ("schools", "Teachers retirement"), ("schools", "SCH CD-ATTENDANCE"), ("schools", "Students and school districts"),
+            ("policing", "Prisons and jails"), ("policing", "POLICE TRAINING"),
+            ("climate", "Emissions standards"), ("climate", "Greenhouse gas emission"), ("climate", "Solar panels"),
+            ("taxes", "Property taxes"), ("taxes", "INCOME TAX-CREDIT"),
+            ("health", "Hospitals and insurance: health insurance"), ("health", "Prescription drug prices"),
+            ("transit", "Buses and trains"), ("transit", "Bus fares"), ("transit", "Pedestrian safety"),
+            ("guns", "Firearms and guns"), ("guns", "FIREARM-OWNERS"),
+            ("abortion", "Abortions and contraception"), ("abortion", "Fetal heartbeat"),
+            ("immigration", "Immigration reform"), ("immigration", "Immigrants and refugees"), ("immigration", "Alien registration"),
+            ("labor", "Unions and workers"), ("labor", "Minimum wage increase"),
+            ("voting", "Voters and ballots"), ("voting", "Redistricting commission"), ("voting", "ELECTION CODE"),
+        ] {
+            assert!(tagged(slug, title), "{slug} should tag {title:?}");
+        }
+        for (slug, title) in [
+            ("schools", "OSFM-CONTINUING EDUCATION"), ("schools", "Recognizing the significance of equal pay"),
+            ("labor", "Credit union act"), ("voting", "Non-voting member of the board"),
+            ("transit", "School bus safety"), ("health", "Abortion Provider Appreciation Day"),
+        ] {
+            assert!(!tagged(slug, title), "{slug} should not tag {title:?}");
         }
     }
 

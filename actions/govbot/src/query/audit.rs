@@ -6,7 +6,7 @@
 //! guess. Output matches `schemas/govbot.audit.schema.json`; every item carries the
 //! citation of the bill or roll-call file it came from.
 
-use super::names::{Confidence, NameIndex, NameMatch};
+use super::names::{self, Confidence, NameIndex, NameMatch};
 use super::ocd::Jurisdiction;
 use super::scan::{self, Citation, VoteEventRecord};
 use super::{defined_topics, normalize_chamber, vote_scope, TagScores};
@@ -73,7 +73,7 @@ fn vote_kind(option: &str) -> &'static str {
     match option.trim().to_lowercase().as_str() {
         "yes" | "yea" | "aye" => "yes",
         "no" | "nay" => "no",
-        "not voting" | "not_voting" | "absent" | "excused" | "nv" | "did not vote" => "not_voting",
+        "not voting" | "not_voting" | "absent" | "nv" | "did not vote" => "not_voting",
         _ => "other",
     }
 }
@@ -83,6 +83,7 @@ fn label(kind: &str, option: &str) -> String {
         "yes" => "Voted yes".into(),
         "no" => "Voted no".into(),
         "not_voting" => "Didn't vote".into(),
+        _ if option.trim().eq_ignore_ascii_case("excused") => "Excused".into(),
         _ => format!("Voted {}", option.trim().to_lowercase()),
     }
 }
@@ -163,7 +164,9 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
     let mut sessions_seen: Vec<String> = Vec::new();
     let mut unscored: Vec<Value> = Vec::new();
     let mut checked: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    let (mut scanned, mut tagged_n, mut scored_n, mut scored_scope) = (0usize, 0usize, 0usize, 0usize);
+    // Per issue: bills scored for it, and bills there were, over every session read.
+    let mut per_tag: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let (mut scanned, mut tagged_n) = (0usize, 0usize);
     let need_federal = reps.politicians.iter().any(|p| p.office.starts_with("us_"));
     let mut jurisdictions = vec![Jurisdiction::new(&req.state)];
     if need_federal {
@@ -203,13 +206,9 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             checked.insert(jurisdiction.locale.clone());
             // Only bills a tag file names can matter, so only those are opened.
             let mut ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-            let mut scored_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+            
             for (_, s) in &scores {
                 ids.extend(s.by_bill.keys().cloned());
-                scored_ids.extend(s.by_bill.keys().cloned());
-                if let Some(set) = &s.scored {
-                    scored_ids.extend(set.iter().cloned());
-                }
             }
             let total_bills = std::fs::read_dir(
                 scan::jurisdiction_root(&repos_dir, jurisdiction).map(|r| r.join(session).join("bills")).unwrap_or_default(),
@@ -217,8 +216,15 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             .map(|d| d.count())
             .unwrap_or(0);
             scanned += total_bills;
-            scored_scope += total_bills;
-            scored_n += scored_ids.len().min(total_bills);
+            for (t, s) in &scores {
+                let mut mine: std::collections::HashSet<&String> = s.by_bill.keys().collect();
+                if let Some(set) = &s.scored {
+                    mine.extend(set.iter());
+                }
+                let e = per_tag.entry(t.clone()).or_default();
+                e.0 += mine.len().min(total_bills);
+                e.1 += total_bills;
+            }
             for id in ids {
                 let folder: String = id.chars().filter(|c| !c.is_whitespace()).collect();
                 for bill in scan::find_bill_folder(&repos_dir, jurisdiction, Some(session), &folder) {
@@ -303,27 +309,34 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             let chamber = pol.chamber.as_str();
             let jur = if pol.office.starts_with("us_") { "usa" } else { req.state.as_str() };
             for b in kept.iter().filter(|b| b.jurisdiction == jur) {
-                // Sponsorship: a bioguide id decides for Congress; otherwise the matched spellings.
-                let found = pol.bioguide.as_ref().and_then(|g| b.by_id.iter().find(|(id, _)| id.eq_ignore_ascii_case(g)).map(|(_, s)| (s.clone(), "bioguide".to_string(), "exact")))
-                    .or_else(|| b.sponsorships.iter().find(|s| s.is_person() && r.candidates.contains(&s.name)).map(|s| (s.clone(), method_name(r), conf_name(r.confidence))));
+                // Sponsorship: for Congress a bioguide id decides (a surname alone could be another
+                // member's); for a state seat, the matched spellings.
+                let found = if pol.office.starts_with("us_") {
+                    pol.bioguide.as_ref().and_then(|g| b.by_id.iter().find(|(id, _)| id.eq_ignore_ascii_case(g)).map(|(_, s)| (s.clone(), "bioguide".to_string(), "exact")))
+                } else {
+                    b.sponsorships.iter().find(|s| s.is_person() && r.candidates.contains(&s.name)).map(|s| (s.clone(), method_name(r), conf_name(r.confidence)))
+                };
                 if let Some((s, method, conf)) = found {
                     let date = b.introduced.clone();
-                    if date.as_deref().map_or(true, in_range) {
+                    let who = format!("{} ({})", pol.name, pol.office_label);
+                    let m = json!({"confidence": conf, "method": method, "as_written": s.name});
+                    // No date, no way to say it fell inside a window.
+                    if date.as_deref().map_or(since.is_none(), in_range) {
                         let role = if s.primary { "primary" } else { "cosponsor" };
                         bump(&mut by_tag, b, if s.primary { "sponsored" } else { "cosponsored" });
-                        sponsored.push(json!({"bill": bill_ref(b), "role": role, "date": date,
-                            "match": {"confidence": conf, "method": method, "as_written": s.name}, "citation": cit(&b.citation)}));
+                        sponsored.push(json!({"bill": bill_ref(b), "role": role, "date": date, "match": m, "citation": cit(&b.citation)}));
                         if let Some(d) = &date {
-                            let who = format!("{} ({})", pol.name, pol.office_label);
                             let text = if s.primary { format!("{who} introduced {} ({})", b.identifier, b.title) } else { format!("{who} co-sponsored {} ({})", b.identifier, b.title) };
-                            feed.push((d.clone(), json!({"date": d, "kind": if s.primary {"introduced"} else {"sponsored"}, "politician_id": pol.id, "text": text, "bill": bill_ref(b), "citation": cit(&b.citation)})));
+                            feed.push((d.clone(), json!({"date": d, "kind": if s.primary {"introduced"} else {"sponsored"}, "politician_id": pol.id, "text": text, "bill": bill_ref(b), "match": m, "citation": cit(&b.citation)})));
                         }
-                        if let Some((d, desc)) = &b.signed {
-                            if in_range(d) {
-                                feed.push((d.clone(), json!({"date": d, "kind": "signed", "politician_id": pol.id,
-                                    "text": format!("{} ({}), sponsored by {} ({}), became law: {desc}", b.identifier, b.title, pol.name, pol.office_label),
-                                    "bill": bill_ref(b), "citation": cit(&b.citation)})));
-                            }
+                    }
+                    // A bill signed inside the window counts even if it was filed before it.
+                    if let Some((d, desc)) = &b.signed {
+                        if in_range(d) {
+                            let by = if s.primary { "sponsored" } else { "co-sponsored" };
+                            feed.push((d.clone(), json!({"date": d, "kind": "signed", "politician_id": pol.id,
+                                "text": format!("{} ({}), {by} by {who}, became law: {desc}", b.identifier, b.title),
+                                "bill": bill_ref(b), "match": m, "citation": cit(&b.citation)})));
                         }
                     }
                 }
@@ -331,20 +344,27 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                     if normalize_chamber(&e.chamber) != chamber || !in_range(&e.start_date) {
                         continue;
                     }
-                    // The seated-and-unique check: the roster shows exactly one member of this
-                    // chamber with the surname, and they were seated by the vote date.
-                    let unique_seated = |name: &str| -> bool {
-                        !pol.office.starts_with("us_")
-                            && family_of.get(&pol.id).is_some_and(|f| f.eq_ignore_ascii_case(name.trim()) && families.get(&(pol.chamber.clone(), f.clone())) == Some(&1))
-                            && !pol.start.is_empty()
-                            && pol.start.as_str() <= e.start_date.as_str()
+                    // Seated by the vote date, by the roster's own start date. Today's roster says nothing
+                    // about who held the seat earlier, so before that date only an exact full name counts.
+                    let seated = !pol.start.is_empty() && pol.start.as_str() <= e.start_date.as_str();
+                    let unique_seated = |row: &names::RawVoteRow| -> bool {
+                        seated
+                            && !pol.office.starts_with("us_")
+                            && !r.unlinked_surname_only_spellings.contains(&row.voter_name)
+                            && family_of.get(&pol.id).is_some_and(|f| f.eq_ignore_ascii_case(row.voter_name.trim()) && families.get(&(pol.chamber.clone(), f.clone())) == Some(&1))
                     };
-                    let Some(row) = e.votes.iter().find(|row| r.confidence_for_row(row, scope.as_deref()).is_some_and(|c| c > Confidence::None) || unique_seated(&row.voter_name)) else { continue };
+                    let usable = |row: &names::RawVoteRow| -> bool {
+                        let by_index = r.confidence_for_row(row, scope.as_deref()).is_some_and(|c| c > Confidence::None);
+                        // A spelling linked only by surname must also be a member seated by then.
+                        let exact = r.candidates.contains(&row.voter_name);
+                        (by_index && (exact || seated)) || unique_seated(row)
+                    };
+                    let Some(row) = e.votes.iter().find(|row| usable(row)) else { continue };
                     let mut c = r.confidence_for_row(row, scope.as_deref()).unwrap_or(Confidence::Medium);
                     let mut method = method_name(&r.for_spelling(&row.voter_name));
                     // A bare surname is a high-confidence read when the roster shows exactly one
                     // member of this chamber with it and they were seated by the vote date.
-                    if (method == "surname_only_spelling" || r.confidence_for_row(row, scope.as_deref()).is_none()) && unique_seated(&row.voter_name) {
+                    if (method == "surname_only_spelling" || r.confidence_for_row(row, scope.as_deref()).is_none()) && unique_seated(row) {
                         c = Confidence::High;
                         method = "unique_surname_in_chamber".to_string();
                     }
@@ -362,7 +382,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                     let text = format!("{who} {} on {} ({}), {}", label(kind, &row.option).to_lowercase(), b.identifier, b.title, e.motion_text.to_lowercase());
                     let item_match = json!({"confidence": conf_name(c), "method": method, "as_written": row.voter_name});
                     feed.push((e.start_date.clone(), json!({"date": &e.start_date, "kind": "voted", "politician_id": pol.id, "text": text,
-                        "bill": bill_ref(b), "vote": kind, "citation": cit(&e.citation)})));
+                        "bill": bill_ref(b), "vote": kind, "match": item_match.clone(), "citation": cit(&e.citation)})));
                     votes.push(json!({"bill": bill_ref(b), "vote": kind, "label": label(kind, &row.option), "date": e.start_date, "motion": e.motion_text,
                         "chamber": chamber, "outcome": outcome,
                         "counts": {"yes": count("yes"), "no": count("no"), "not_voting": count("not_voting"), "other": e.counts.iter().filter(|(o, _)| vote_kind(o) == "other").map(|(_, n)| *n).sum::<i64>()},
@@ -381,6 +401,9 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                 }
             }
         }
+        if resolved.is_some() && rolls == 0 && kept.iter().any(|b| b.jurisdiction == loc) {
+            entry_notes.push("No roll calls from this chamber are recorded for the bills on your issues, so this is no record, not a missed vote.".to_string());
+        }
         votes.sort_by(|a, b| b["date"].as_str().cmp(&a["date"].as_str()));
         sponsored.sort_by(|a, b| b["date"].as_str().cmp(&a["date"].as_str()));
         let mut entry = json!({
@@ -394,13 +417,27 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
         audited.push(entry);
     }
 
+    // The least-scored issue decides: one fully scored issue must not make the rest look done.
+    let tagged_fraction = if tags.is_empty() || !unscored.is_empty() || tags.iter().any(|t| per_tag.get(t).map_or(true, |e| e.1 == 0)) {
+        Value::Null
+    } else {
+        json!(tags.iter().map(|t| { let e = per_tag[t]; e.0 as f64 / e.1 as f64 }).fold(1.0f64, f64::min))
+    };
+    // Bills with no roll call at all say nothing about how anyone voted.
+    for (loc, label_) in [(req.state.as_str(), req.state.to_uppercase()), ("usa", "Congress".to_string())] {
+        let on_topic = kept.iter().filter(|b| b.jurisdiction == loc).count();
+        let with_votes = kept.iter().filter(|b| b.jurisdiction == loc && b.events.iter().any(|(e, _)| e.has_member_votes())).count();
+        if on_topic > 0 && with_votes == 0 {
+            notes.push(format!("No roll-call votes by member are recorded for the {on_topic} {label_} bills on your issues, so \"no votes\" there means no record, not that anyone skipped a vote."));
+        }
+    }
     feed.sort_by(|a, b| b.0.cmp(&a.0));
     notes.dedup();
     Ok(json!({
         "schema": 1, "generated_at": chrono::Utc::now().to_rfc3339(), "state": req.state, "tags": tags, "since": since,
         "politicians": audited, "feed": feed.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
         "coverage": {"sessions": sessions_seen, "unscored": unscored, "bills_scanned": scanned, "bills_tagged": tagged_n,
-            "tagged_fraction": if tags.is_empty() || scored_scope == 0 || !unscored.is_empty() { Value::Null } else { json!(scored_n as f64 / scored_scope.max(1) as f64) },
+            "tagged_fraction": tagged_fraction,
             "notes": notes},
     }))
 }

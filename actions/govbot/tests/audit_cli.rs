@@ -18,9 +18,13 @@ fn write(path: &Path, text: &str) {
 }
 
 fn vote_line(identifier: &str, date: &str, rows: &[(&str, &str)]) -> String {
+    vote_line_in(identifier, date, "lower", rows)
+}
+
+fn vote_line_in(identifier: &str, date: &str, chamber: &str, rows: &[(&str, &str)]) -> String {
     let votes: Vec<Value> = rows.iter().map(|(n, o)| serde_json::json!({"option": o, "voter_name": n, "note": ""})).collect();
-    serde_json::json!({"id": format!("{date}.vote_event.pass.lower"), "chamber": "lower", "vote_event": {
-        "motion_text": "Third Reading", "start_date": date, "result": "pass", "organization": "~{\"classification\": \"lower\"}",
+    serde_json::json!({"id": format!("{date}.vote_event.pass.{chamber}"), "chamber": chamber, "vote_event": {
+        "motion_text": "Third Reading", "start_date": date, "result": "pass", "organization": format!("~{{\"classification\": \"{chamber}\"}}"),
         "bill_identifier": identifier, "counts": [{"option": "yes", "value": 1}, {"option": "not voting", "value": 1}], "votes": votes}})
     .to_string()
         + "\n"
@@ -86,7 +90,7 @@ fn audit_lists_cited_sponsorships_and_votes_and_says_what_is_missing() {
     let notes = a["coverage"]["notes"].to_string();
     assert!(notes.contains("renter-protections"), "{notes}");
     assert_eq!(a["tags"], serde_json::json!(["housing"]));
-    assert!(notes.contains("No U.S. roster") || notes.contains("U.S."), "{notes}");
+    assert!(notes.contains("The U.S. roster is not downloaded yet"), "{notes}");
 }
 
 #[test]
@@ -102,4 +106,80 @@ fn audit_without_a_roster_says_so_instead_of_returning_nobody() {
     let a: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(a["politicians"].as_array().unwrap().is_empty());
     assert!(a["coverage"]["notes"].to_string().contains("roster"));
+}
+
+/// Runs audit in a fresh workspace and returns the JSON.
+fn run_audit(dir: &Path, args: &[&str]) -> Value {
+    let ws = dir.join("ws");
+    let out = Command::new(env!("CARGO_BIN_EXE_govbot"))
+        .current_dir(&ws)
+        .args(["audit"])
+        .args(args)
+        .arg("--govbot-dir")
+        .arg(dir.join("govbot_data"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn il_workspace(dir: &Path, roster: Vec<Value>, vote_chamber: &str, vote_date: &str, rows: &[(&str, &str)]) {
+    let data = dir.join("govbot_data");
+    let repos = data.join("repos");
+    write(&data.join("roster/il.json"), &serde_json::json!({"schema": 1, "state": "il", "generated_at": "x", "people": roster}).to_string());
+    bill(&repos, "HB1", &[("Margaret Croke", true)]);
+    let b1 = repos.join("il-104th/country:us/state:il/sessions/104th/bills/HB1");
+    write(&b1.join("vote_event_logs.jsonl"), &vote_line_in("HB1", vote_date, vote_chamber, rows));
+    let ws = dir.join("ws");
+    write(&ws.join("govbot.yml"), "tags:\n  housing:\n    description: rent\n");
+    write(&ws.join("country:us/state:il/sessions/104th/tags/housing.tag.json"),
+        r#"{"tag_config":{"threshold":0.5},"bills":{"HB1":{"score":{"final_score":0.9}}},"scored_bills":["HB1"]}"#);
+}
+
+#[test]
+fn two_seated_members_with_one_surname_are_never_told_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    il_workspace(dir.path(), vec![person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12"), person("ocd-person/h2", "Zoe Croke", "Croke", "lower", "40")],
+        "lower", "2026-05-29", &[("Croke", "yes")]);
+    let a = run_audit(dir.path(), &["--state", "il", "--lower", "12", "--tags", "housing"]);
+    assert_eq!(a["politicians"][0]["votes"].as_array().unwrap().len(), 0, "{a}");
+}
+
+#[test]
+fn a_bare_surname_before_the_member_was_seated_is_not_theirs() {
+    let dir = tempfile::tempdir().unwrap();
+    il_workspace(dir.path(), vec![person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12")], "lower", "2020-05-29", &[("Croke", "yes")]);
+    let a = run_audit(dir.path(), &["--state", "il", "--lower", "12", "--tags", "housing"]);
+    assert_eq!(a["politicians"][0]["votes"].as_array().unwrap().len(), 0, "start is 2021-01-13: {a}");
+}
+
+#[test]
+fn a_vote_in_the_other_chamber_is_not_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    il_workspace(dir.path(), vec![person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12")], "upper", "2026-05-29", &[("Croke", "yes")]);
+    let a = run_audit(dir.path(), &["--state", "il", "--lower", "12", "--tags", "housing"]);
+    assert_eq!(a["politicians"][0]["votes"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn a_congress_sponsorship_needs_the_bioguide_not_just_a_surname() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("govbot_data");
+    let mut kelly = person("ocd-person/k", "Robin Kelly", "Kelly", "lower", "2");
+    kelly["state"] = "il".into();
+    kelly["bioguide"] = "K000385".into();
+    write(&data.join("roster/il.json"), &serde_json::json!({"schema": 1, "state": "il", "generated_at": "x", "people": []}).to_string());
+    write(&data.join("roster/us.json"), &serde_json::json!({"schema": 1, "state": "us", "generated_at": "x", "people": [kelly]}).to_string());
+    // Mark Kelly's bill: sponsor "Mark Kelly", with his id, not Robin's.
+    let m = serde_json::json!({"legislative_session": "119", "identifier": "S1", "title": "S1 TITLE", "classification": ["bill"],
+        "sponsorships": [{"name": "Mark Kelly", "classification": "primary", "entity_type": "person", "primary": true}],
+        "extras": {"sponsor_bioguides": ["K000377"]}, "actions": [{"description": "Introduced", "date": "2026-02-12", "classification": []}]});
+    write(&data.join("repos/usa-legislation/country:us/state:usa/sessions/119/bills/S1/metadata.json"), &m.to_string());
+    let ws = dir.path().join("ws");
+    write(&ws.join("govbot.yml"), "tags:\n  housing:\n    description: rent\n");
+    write(&ws.join("country:us/state:usa/sessions/119/tags/housing.tag.json"),
+        r#"{"tag_config":{"threshold":0.5},"bills":{"S1":{"score":{"final_score":0.9}}},"scored_bills":["S1"]}"#);
+    let a = run_audit(dir.path(), &["--state", "il", "--cd", "2", "--tags", "housing"]);
+    let robin = a["politicians"].as_array().unwrap().iter().find(|p| p["politician"]["name"] == "Robin Kelly").expect("Robin is listed");
+    assert_eq!(robin["sponsored"].as_array().unwrap().len(), 0, "Mark Kelly's bill is not Robin's: {a}");
 }
