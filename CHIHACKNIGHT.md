@@ -1,6 +1,6 @@
 ---
 name: Govbot
-logo: https://getgovbot.org/dashboard/assets/govbot/govbot-head.png
+logo: https://getgovbot.org/dashboard/assets/govbot/govbot-body.png
 description: Every U.S. legislature's activity as open data you can clone, query and build on.
 tags: [Decentralized Data, Scrapers, Social Media, AI]
 needs:
