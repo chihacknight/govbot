@@ -424,6 +424,27 @@ enum Command {
         #[command(subcommand)]
         cmd: govbot::signing::SignCommand,
     },
+    /// Who represents one place: state house, state senate, U.S. House and both U.S. senators, as JSON
+    ///
+    /// Give district numbers (nothing leaves the computer), or a point or address once those
+    /// lookups are available. Needs the rosters (`govbot roster --state il`).
+    Reps {
+        /// Two-letter state code
+        #[arg(long)]
+        state: String,
+        /// State house district
+        #[arg(long)]
+        lower: Option<String>,
+        /// State senate district
+        #[arg(long)]
+        upper: Option<String>,
+        /// U.S. House district ("at-large" for a single-district state)
+        #[arg(long = "cd")]
+        cd: Option<String>,
+        /// Govbot directory (default: $CWD/govbot_data, or GOVBOT_DIR env var)
+        #[arg(long = "govbot-dir")]
+        govbot_dir: Option<String>,
+    },
     /// Download the per-district legislator roster (who holds which seat) into <govbot-dir>/roster/
     Roster {
         /// Jurisdiction codes to fetch (e.g. mn wy). The federal roster (us) is always fetched too.
@@ -3076,6 +3097,23 @@ async fn main() -> anyhow::Result<()> {
             if code != 0 {
                 std::process::exit(code);
             }
+            Ok(())
+        }
+        Some(Command::Reps { state, lower, upper, cd, govbot_dir }) => {
+            let data_dir = get_govbot_dir(govbot_dir)?
+                .parent()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("govbot_data"));
+            let location = govbot::reps::Location {
+                method: "districts",
+                lower,
+                upper,
+                congressional: cd,
+                point: None,
+                sent_to_census: false,
+            };
+            let reps = govbot::reps::lookup(&data_dir, &state.to_lowercase(), location)?;
+            println!("{}", serde_json::to_string_pretty(&reps)?);
             Ok(())
         }
         Some(Command::Update { nightly, check }) => {

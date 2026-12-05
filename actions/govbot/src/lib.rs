@@ -21,6 +21,7 @@ pub mod pipeline;
 pub mod processor;
 pub mod publish;
 pub mod query;
+pub mod reps;
 pub mod roster;
 pub mod rss;
 pub mod selectors;
