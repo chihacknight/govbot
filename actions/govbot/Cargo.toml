@@ -62,6 +62,10 @@ sha2 = "0.10"
 chrono = { version = "0.4", features = ["serde"] }
 # RSS feed generation
 rss = "2.0"
+# P2P signed messages (signing.rs)
+ed25519-dalek = "2"
+getrandom = "0.2"
+base64 = "0.22"
 
 [[bin]]
 name = "govbot"

@@ -414,6 +414,11 @@ enum Command {
         #[arg(long, hide = true)]
         base_url: Option<String>,
     },
+    /// Signed messages for P2P: make keys, sign, verify, trust a key (see signing.rs)
+    Sign {
+        #[command(subcommand)]
+        cmd: govbot::signing::SignCommand,
+    },
     /// Download the per-district legislator roster (who holds which seat) into <govbot-dir>/roster/
     Roster {
         /// Jurisdiction codes to fetch (e.g. mn wy). The federal roster (us) is always fetched too.
@@ -3055,6 +3060,7 @@ async fn main() -> anyhow::Result<()> {
             run_load_command(cmd).await
         }
         Some(cmd @ Command::Roster { .. }) => run_roster_command(cmd),
+        Some(Command::Sign { cmd }) => govbot::signing::run_cli(cmd),
         Some(Command::Update { nightly, check }) => {
             run_update_command(nightly, check).await
         }

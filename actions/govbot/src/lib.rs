@@ -21,6 +21,7 @@ pub mod query;
 pub mod roster;
 pub mod rss;
 pub mod selectors;
+pub mod signing;
 pub mod self_update;
 pub mod update_check;
 pub mod summarize;

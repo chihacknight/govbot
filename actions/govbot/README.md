@@ -57,6 +57,7 @@ govbot index bills         # show which bills changed since the index was built 
 govbot query catalog --jurisdiction il   # every bill as one compact JSON row (cached; for the Desktop Explorer)
 govbot query bill --jurisdiction il --identifier "HB 304"   # one bill in full, with its roll calls
 govbot roster --state wy   # download who holds each seat (wy + federal) into govbot_data/roster/
+govbot sign verify --keyring keyring.json msg.json   # check a P2P signed message
 govbot locate              # address (on stdin) to your district numbers
 govbot delete all          # remove all downloaded data
 govbot update              # update govbot to latest version
@@ -75,6 +76,22 @@ model changed (`--force` overrides, `--dry-run` shows what would run). Progress 
 line per bill on stderr, totals on stdout. `govbot query bill` and `query bills` return the
 summary labelled "AI summary", and Desktop shows it the same way. **Only `--backend fake` exists
 so far**: it repeats the bill's first sentence, to exercise everything else without a model.
+
+### Signed messages: `govbot sign`
+
+The first piece of P2P scraping and distribution: an ed25519 signed envelope (DSSE) that the
+job list, a volunteer's result and a dataset's signed head all use. `src/signing.rs`.
+
+```bash
+govbot sign keygen --dir keys --name publisher          # keys/publisher.key (secret) + .pub
+govbot sign trust --keyring keyring.json --public keys/publisher.pub --role work --note "govbot publisher"
+govbot sign sign --key keys/publisher.key --type work work.json > work.signed.json
+govbot sign verify --keyring keyring.json work.signed.json   # prints the payload; exit 1 if not trusted
+```
+
+A key only verifies for the roles the keyring gives it (`work`, `result`, `head`), so a volunteer's
+`result` key can never sign a job list. Code that reads sequenced messages also calls
+`check_freshness`, which refuses an expired message or one older than the last seen (rollback).
 
 ### The legislator roster
 
