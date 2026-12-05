@@ -1,0 +1,704 @@
+//! The twelve issue chips ("housing", "schools", ...) as built-in topic definitions.
+//!
+//! One place for Govbot Desktop's chips and the MCP's `save_my_values`: a definition
+//! needs `include_keywords` and a 0.72 threshold, or it matches no bills (bill titles are too
+//! terse for the embedding alone). `govbot issues --add housing,schools` writes them into
+//! `govbot.yml`; a topic the person already defined is left alone.
+
+use anyhow::{bail, Context, Result};
+use serde::Serialize;
+use serde_yaml::{Mapping, Value};
+use std::path::Path;
+
+/// Put `entries` (topic name, definition) under `tags:` in `text`, leaving every other line,
+/// comments included, as written. The new entries use the indentation the file's own topics use.
+/// Returns None when the text has no plain `tags:` block to put them in (flow style).
+fn splice_tags(text: &str, entries: &[(String, Mapping)]) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let tags_at = lines.iter().position(|l| {
+        let t = l.trim_end();
+        t == "tags:" || (t.starts_with("tags:") && t[5..].trim_start().starts_with('#'))
+    });
+    let mut out = String::new();
+    match tags_at {
+        None if lines.iter().any(|l| l.starts_with("tags:")) => return None,
+        None => {
+            out.push_str(text);
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            out.push_str("tags:\n");
+            out.push_str(&block(entries, 2));
+        }
+        Some(i) => {
+            // The block runs until the next line that starts at column 0 and is not a comment.
+            let mut end = lines.len();
+            for (j, l) in lines.iter().enumerate().skip(i + 1) {
+                if !l.is_empty() && !l.starts_with(' ') && !l.starts_with('\t') && !l.starts_with('#') {
+                    end = j;
+                    break;
+                }
+            }
+            // Use the indentation of the topics already there.
+            let indent = lines[i + 1..end]
+                .iter()
+                .find(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+                .map(|l| l.len() - l.trim_start().len())
+                .filter(|n| *n > 0 && !lines[i + 1..end].iter().any(|l| l.starts_with('\t')))
+                .unwrap_or(2);
+            while end > i + 1 && lines[end - 1].trim().is_empty() {
+                end -= 1;
+            }
+            for l in &lines[..end] {
+                out.push_str(l);
+                out.push('\n');
+            }
+            out.push_str(&block(entries, indent));
+            for l in &lines[end..] {
+                out.push_str(l);
+                out.push('\n');
+            }
+        }
+    }
+    Some(out)
+}
+
+fn block(entries: &[(String, Mapping)], indent: usize) -> String {
+    let pad = " ".repeat(indent);
+    let mut block = String::new();
+    for (name, def) in entries {
+        block.push_str(&format!("{pad}{name}:\n"));
+        for line in serde_yaml::to_string(def).unwrap_or_default().lines() {
+            block.push_str(&format!("{pad}  {line}\n"));
+        }
+    }
+    block
+}
+
+/// Rewrite through the YAML value (comments are lost): drop `remove`, then set `entries`.
+fn rewrite_tags(text: &str, entries: &[(String, Mapping)], remove: &[String]) -> Result<String> {
+    let mut doc: Value = if text.trim().is_empty() { Value::Mapping(Mapping::new()) } else { serde_yaml::from_str(text)? };
+    let Value::Mapping(root) = &mut doc else { bail!("govbot.yml is not a YAML mapping") };
+    let tags = root.entry("tags".into()).or_insert(Value::Mapping(Mapping::new()));
+    if tags.is_null() {
+        *tags = Value::Mapping(Mapping::new());
+    }
+    let Value::Mapping(tags) = tags else { bail!("`tags:` must map each topic to its definition") };
+    for r in remove {
+        tags.remove(r.as_str());
+    }
+    for (name, def) in entries {
+        tags.insert(name.as_str().into(), Value::Mapping(def.clone()));
+    }
+    Ok(serde_yaml::to_string(&doc)?)
+}
+
+fn topic_names(text: &str) -> Option<Vec<String>> {
+    let doc: Value = serde_yaml::from_str(text).ok()?;
+    match doc.get("tags") {
+        None | Some(Value::Null) => Some(vec![]),
+        Some(Value::Mapping(m)) => Some(m.keys().filter_map(|k| k.as_str().map(String::from)).collect()),
+        _ => None,
+    }
+}
+
+/// Edit `text` so `remove` topics are gone and `entries` are in, keeping comments when the
+/// edit can be made in place and the result checks out; otherwise through the YAML value.
+fn edit_tags(text: &str, entries: &[(String, Mapping)], remove: &[String]) -> Result<String> {
+    let mut edited = text.to_string();
+    for r in remove {
+        edited = remove_topic(&edited, r);
+    }
+    if let Some(spliced) = splice_tags(&edited, entries) {
+        // Trust it only if it still parses and has exactly the topics it should: the old ones, minus
+        // the removed, plus the new.
+        let mut want: Vec<String> = topic_names(text).unwrap_or_default().into_iter().filter(|n| !remove.contains(n)).collect();
+        want.extend(entries.iter().map(|(n, _)| n.clone()));
+        want.sort();
+        let got = topic_names(&spliced).map(|mut g| {
+            g.sort();
+            g
+        });
+        let whole = serde_yaml::from_str::<Value>(&spliced).ok();
+        let before = serde_yaml::from_str::<Value>(text).ok();
+        let others_kept = match (&before, &whole) {
+            (Some(Value::Mapping(b)), Some(Value::Mapping(w))) => b.iter().all(|(k, v)| k.as_str() == Some("tags") || w.get(k) == Some(v)),
+            (None, Some(_)) => true,
+            (Some(Value::Null), Some(_)) => true,
+            _ => false,
+        };
+        if got.as_ref() == Some(&want) && others_kept {
+            return Ok(spliced);
+        }
+    }
+    rewrite_tags(text, entries, remove)
+}
+
+fn write_atomic(yml: &Path, text: &str) -> Result<()> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = yml.with_extension(format!("yml.{}.{}.tmp", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, yml).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })?;
+    Ok(())
+}
+
+/// The file's text and its topic names. A missing file is empty; any other read error stops the
+/// command, so a file that cannot be read is never replaced by a fresh one.
+fn existing_topics(yml: &Path) -> Result<(String, Vec<String>)> {
+    let text = match std::fs::read_to_string(yml) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("could not read {}", yml.display())),
+    };
+    if text.trim().is_empty() {
+        return Ok((text, vec![]));
+    }
+    let doc: Value = serde_yaml::from_str(&text).with_context(|| format!("{} is not valid YAML", yml.display()))?;
+    let names = match doc.get("tags") {
+        None | Some(Value::Null) => vec![],
+        Some(Value::Mapping(m)) => m.keys().filter_map(|k| k.as_str().map(String::from)).collect(),
+        Some(_) => bail!("`tags:` in {} must map each topic to its definition", yml.display()),
+    };
+    Ok((text, names))
+}
+
+pub struct Preset {
+    pub slug: &'static str,
+    pub label: &'static str,
+    pub description: &'static str,
+    pub example: &'static str,
+    pub keywords: &'static [&'static str],
+    pub exclude: &'static [&'static str],
+}
+
+pub const THRESHOLD: f64 = 0.72;
+
+/// Procedural House rules are titled with the bills they schedule ("Providing for consideration of the bill ... to amend the Education ..."), so they would carry every topic of those bills.
+const EXCLUDE_EVERY_TOPIC: &[&str] = &["providing for consideration of"];
+
+/// Foreign aid and overseas programs are not these issues, even when a word fits ("Bicycles for Rural
+/// African Transport"). Topics where the world is the point (immigration, climate, health, taxes and
+/// tariffs) do not get them.
+const EXCLUDE_ABROAD: &[&str] = &["africa*", "foreign assistance", "foreign aid", "developing countr*", "international development", "foreign operations"];
+const DOMESTIC: &[&str] = &["housing", "schools", "policing", "transit", "guns", "labor", "voting"];
+
+fn excludes(p: &Preset) -> Vec<&'static str> {
+    let abroad = if DOMESTIC.contains(&p.slug) { EXCLUDE_ABROAD } else { &[] };
+    p.exclude.iter().copied().chain(abroad.iter().copied()).chain(EXCLUDE_EVERY_TOPIC.iter().copied()).collect()
+}
+
+/// Fingerprints of every earlier built-in definition (slug, first 16 hex of the sha256 of its
+/// sorted compact JSON; see `fingerprint`). A topic in `govbot.yml` that equals one of these in every
+/// field was never edited, so `--add` may replace it. Anything else, tuned keywords included, is the
+/// person's and is left alone.
+const OLDER_BUILTINS: &[(&str, &str)] = &[
+    ("housing", "a8074c8fc1dc1c5d"), // fc44a11
+    ("schools", "cbdd3e5fea30fdce"), // fc44a11
+    ("policing", "c766e11b4da8ba06"), // fc44a11
+    ("transit", "8d6b15a8c2429a4e"), // fc44a11
+    ("guns", "6ee312dccd169c00"), // fc44a11
+    ("labor", "128bbe626d4932d9"), // fc44a11
+    ("voting", "aedabf43da17df2f"), // fc44a11
+    ("housing", "fdb4eb8a65f326ed"), // 31825b5
+    ("schools", "b3294c932d41f75c"), // 31825b5
+    ("transit", "3dd0613141a837a7"), // 31825b5
+    ("housing", "6c2cc362c381ac8c"), // 91f1dbc
+    ("schools", "6fe85e55606ce9ed"), // 91f1dbc
+    ("policing", "ece8e0b27b203b9d"), // 91f1dbc
+    ("climate", "12e15e613cfbf15e"), // 91f1dbc
+    ("taxes", "af0800c9dc795053"), // 91f1dbc
+    ("health", "2f9a6843dbd2c3bc"), // 91f1dbc
+    ("transit", "309858f5a51fbb30"), // 91f1dbc
+    ("guns", "0cc2de6187cc710d"), // 91f1dbc
+    ("abortion", "ff44a5fa1b42dc57"), // 91f1dbc
+    ("immigration", "0011011a0763caca"), // 91f1dbc
+    ("labor", "ead69341610151f8"), // 91f1dbc
+    ("voting", "fe75b0ee7cf7acad"), // 91f1dbc
+    ("housing", "6c2cc362c381ac8c"), // ec12ba9
+    ("schools", "2411e76793761dfb"), // ec12ba9
+    ("policing", "a01e3defeb703a74"), // ec12ba9
+    ("climate", "12e15e613cfbf15e"), // ec12ba9
+    ("taxes", "af0800c9dc795053"), // ec12ba9
+    ("health", "2f9a6843dbd2c3bc"), // ec12ba9
+    ("transit", "d327f6910b6aa7c1"), // ec12ba9
+    ("guns", "0cc2de6187cc710d"), // ec12ba9
+    ("abortion", "ff44a5fa1b42dc57"), // ec12ba9
+    ("immigration", "a74a0c251879830e"), // ec12ba9
+    ("labor", "2e38b75b9a1b95e2"), // ec12ba9
+    ("voting", "fe75b0ee7cf7acad"), // ec12ba9
+    ("housing", "14bca5e60c412fe9"), // a91bf9d
+    ("schools", "1ee09e7f2a2499a2"), // a91bf9d
+    ("policing", "c766e11b4da8ba06"), // a91bf9d
+    ("climate", "56ea1487a4ae605c"), // a91bf9d
+    ("taxes", "49c79db6e1478dea"), // a91bf9d
+    ("health", "196906ea9fd187ad"), // a91bf9d
+    ("transit", "f3267624e6793b82"), // a91bf9d
+    ("guns", "6ee312dccd169c00"), // a91bf9d
+    ("abortion", "e7dc853b8fdd187e"), // a91bf9d
+    ("immigration", "d48e663f0be33bf2"), // a91bf9d
+    ("labor", "3bc2ac8f6c66063b"), // a91bf9d
+    ("voting", "aedabf43da17df2f"), // a91bf9d
+    ("housing", "699e1234d18ff2e8"), // 2d01814
+    ("schools", "be67f36f1a424ff3"), // 2d01814
+    ("policing", "bc8fae988529a2be"), // 2d01814
+    ("climate", "10cb5977a4020ff0"), // 2d01814
+    ("taxes", "0c6b55f37708f547"), // 2d01814
+    ("health", "f627be010500605e"), // 2d01814
+    ("transit", "857559f98af85488"), // 2d01814
+    ("guns", "e1dd1009408015db"), // 2d01814
+    ("abortion", "dbecbf4d674180de"), // 2d01814
+    ("immigration", "8ad42784a2044576"), // 2d01814
+    ("labor", "18f67ec602f8ae2b"), // 2d01814
+    ("voting", "9b587e88dd9e5cd4"), // 2d01814
+];
+
+/// Fingerprint of a whole topic definition: its fields in sorted order as compact JSON.
+fn fingerprint(def: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    fn sorted(v: &Value) -> serde_json::Value {
+        match v {
+            Value::Mapping(m) => {
+                let mut pairs: Vec<(String, serde_json::Value)> = m.iter().map(|(k, v)| (k.as_str().unwrap_or("").to_string(), sorted(v))).collect();
+                pairs.sort_by(|a, b| a.0.cmp(&b.0));
+                serde_json::Value::Object(pairs.into_iter().collect())
+            }
+            Value::Sequence(s) => serde_json::Value::Array(s.iter().map(sorted).collect()),
+            other => serde_yaml::from_value(other.clone()).unwrap_or(serde_json::Value::Null),
+        }
+    }
+    let text = serde_json::to_string(&sorted(def)).unwrap_or_default();
+    Sha256::digest(text.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+/// A short fingerprint of the built-in definitions. It changes whenever any of them does, so an app can
+/// keep it with the scores it computed and re-tag when it differs.
+pub fn presets_version() -> String {
+    use sha2::{Digest, Sha256};
+    let text = serde_yaml::to_string(&list_json()).unwrap_or_default();
+    let digest = Sha256::digest(text.as_bytes());
+    digest.iter().take(6).map(|b| format!("{b:02x}")).collect()
+}
+
+pub const PRESETS: &[Preset] = &[
+    Preset { slug: "housing", label: "Housing", description: "Housing: rent and rental housing, tenants and landlords, eviction, buying a home and mortgages, zoning and homelessness.", example: "A bill about landlords, tenants and rental housing", keywords: &["rent", "rent control", "rental housing", "rental property", "rental unit", "rental assistance", "tenant", "landlord", "eviction", "affordable housing", "mortgage", "homeless*", "housing", "residential zoning", "zoning reform", "security deposit", "homeowner"], exclude: &["tenants in common", "rental vehicle", "rental car", "car rental", "vehicle rental"] },
+    Preset { slug: "schools", label: "Schools", description: "Schools: public and charter K-12 schools, school districts and boards, teachers, students, curriculum and school funding.", example: "A bill about public school districts and teachers", keywords: &["school", "k-12", "teacher", "student", "school district", "school board", "kindergarten", "classroom", "curriculum", "school code", "sch cd"], exclude: &["continuing education", "fire marshal", "veterinary", "cosmetology", "school of the americas", "higher ed", "college", "university", "student loan", "student loans", "driver school", "driving school", "cdl", "medical school", "nonimmigrant", "exchange visitor", "academic student", "degree program", "professional degree", "student degree", "worthless degree", "graduate degree", "associate degree", "bachelor", "loan forgiveness", "coll student", "foreign medical"] },
+    Preset { slug: "policing", label: "Policing", description: "Policing and criminal justice: police and sheriffs, use of force, sentencing, jails and prisons, bail.", example: "A bill about police, sentencing or prisons", keywords: &["police", "law enforcement", "sentencing", "prison", "correctional", "body camera", "bail", "use of force", "sheriff", "criminal justice", "jail"], exclude: &["pension", "pen cd"] },
+    Preset { slug: "climate", label: "Climate", description: "Climate and energy: climate change, emissions, renewable and nuclear energy, natural gas and pipelines, energy costs, pollution.", example: "A bill about emissions, power plants or energy sources", keywords: &["climate change", "climate action", "climate goal", "climate plan", "climate resilience", "climate crisis", "renewable", "emission", "clean energy", "solar", "pollution", "greenhouse", "carbon emission", "carbon dioxide", "carbon capture", "carbon tax", "carbon neutral", "energy efficiency", "nuclear", "natural gas", "gas pipeline", "oil pipeline", "carbon pipeline", "pipeline safety", "energy cost", "electric vehicle"], exclude: &[] },
+    Preset { slug: "taxes", label: "Taxes", description: "Taxes: income, sales and property taxes, tax credits and exemptions, tariffs.", example: "A bill that changes a tax or a tax credit", keywords: &["tax", "income tax", "property tax", "sales tax", "tax credit", "tax exemption", "tariff"], exclude: &[] },
+    Preset { slug: "health", label: "Health", description: "Health care: hospitals and clinics, health insurance, Medicaid and Medicare, mental health, prescription drugs, public health.", example: "A bill about hospitals, insurance coverage or prescription drugs", keywords: &["health care", "healthcare", "health insurance", "health plan", "medicaid", "medicare", "hospital", "mental health", "prescription", "public health", "nursing home", "patient"], exclude: &[] },
+    Preset { slug: "transit", label: "Transit", description: "Transit and transportation: buses, trains and rail, roads and highways, bike and pedestrian safety, transportation funding.", example: "A bill about buses, trains, roads or transit funding", keywords: &["transit", "bus", "passenger train", "commuter train", "rail", "railroad", "highway funding", "highway safety", "highway construction", "highway improvement", "highway program", "public transportation", "transportation funding", "bicycle lane", "bicycle safety", "bicycle path", "bike lane", "bike path", "bike share", "pedestrian", "road", "work zone", "motor fuel tax", "bicycle", "bike", "e-bike", "state highway", "interstate highway"], exclude: &["school bus", "sch bus", "sm bus", "memorial highway", "off-highway", "non-highway", "post office", "designating the", "designates the", "highway naming", "road to housing", "commend*"] },
+    Preset { slug: "guns", label: "Guns", description: "Firearms: gun ownership and carrying, gun violence, firearm licensing and sales, ammunition, weapons.", example: "A bill about firearm ownership, carrying or sales", keywords: &["firearm", "gun", "assault weapon", "concealed carry", "ammunition", "second amendment", "gun owner", "foid"], exclude: &[] },
+    Preset { slug: "abortion", label: "Abortion", description: "Abortion and reproductive policy: abortion access and limits, contraception, pregnancy centers, fetal and parental-notice laws.", example: "A bill about abortion, contraception or pregnancy centers", keywords: &["abortion", "reproductive health", "reproductive rights", "contraception", "birth control", "pregnancy center", "unborn", "fetal heartbeat", "fetal tissue", "fetal pain", "heartbeat", "parental notice of abortion", "parental notification of abortion"], exclude: &[] },
+    Preset { slug: "immigration", label: "Immigration", description: "Immigration: immigrants and refugees, visas, asylum, citizenship, the border, deportation, sanctuary policies, E-Verify.", example: "A bill about immigrants, visas, asylum or the border", keywords: &["immigra*", "refugee", "visa", "citizenship", "deportation", "asylum", "illegal alien", "alien registration", "border security", "southern border", "border wall", "sanctuary city", "sanctuary cities", "sanctuary state", "e-verify", "naturalization"], exclude: &[] },
+    Preset { slug: "labor", label: "Labor", description: "Labor and work: wages and minimum wage, unions and collective bargaining, overtime, paid leave, unemployment, workplace safety.", example: "A bill about wages, unions or workplace rules", keywords: &["minimum wage", "wage", "labor union", "trade union", "union organizing", "union membership", "collective bargaining", "overtime", "paid leave", "unemployment insurance", "workplace safety", "workers compensation", "workers' compensation", "workers rights", "workers' rights", "worker protect", "warehouse worker", "gig worker"], exclude: &["credit union", "social worker"] },
+    Preset { slug: "voting", label: "Voting", description: "Elections and voting: voter registration and ID, ballots and vote by mail, polling places, redistricting, campaign finance.", example: "A bill about elections, voters or ballots", keywords: &["election", "voter", "ballot", "voting", "redistrict*", "campaign finance", "polling place", "vote by mail"], exclude: &["non-voting member", "nonvoting member", "non-voting delegate"] },
+];
+
+#[derive(Serialize)]
+struct Listed {
+    slug: &'static str,
+    label: &'static str,
+    description: &'static str,
+    examples: Vec<&'static str>,
+    include_keywords: &'static [&'static str],
+    exclude_keywords: Vec<&'static str>,
+    threshold: f64,
+}
+
+/// The presets as JSON, for apps that want to show them.
+pub fn list_json() -> Value {
+    let rows: Vec<Listed> = PRESETS
+        .iter()
+        .map(|p| Listed { slug: p.slug, label: p.label, description: p.description, examples: vec![p.example], include_keywords: p.keywords, exclude_keywords: excludes(p), threshold: THRESHOLD })
+        .collect();
+    serde_yaml::to_value(rows).unwrap_or(Value::Null)
+}
+
+fn definition(p: &Preset) -> Value {
+    let mut m = Mapping::new();
+    m.insert("description".into(), p.description.into());
+    m.insert("examples".into(), Value::Sequence(vec![p.example.into()]));
+    m.insert("include_keywords".into(), Value::Sequence(p.keywords.iter().map(|k| Value::from(*k)).collect()));
+    m.insert("exclude_keywords".into(), Value::Sequence(excludes(p).iter().map(|k| Value::from(*k)).collect()));
+    m.insert("threshold".into(), Value::from(THRESHOLD));
+    Value::Mapping(m)
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Added {
+    pub added: Vec<String>,
+    /// Built-in topics that still had an older built-in definition (never edited) and now have the
+    /// current one. Scores made with the old definition are stale: tag again with `--overwrite`.
+    pub updated: Vec<String>,
+    /// Fingerprint of the built-in definitions (see `presets_version`).
+    pub presets: String,
+    /// Already defined in govbot.yml, left as the person wrote them.
+    pub existing: Vec<String>,
+    /// Not one of the twelve; define these yourself.
+    pub unknown: Vec<String>,
+}
+
+/// Add the named presets to the `tags:` of `yml` (created if missing). Other keys and
+/// every topic already defined are kept.
+pub fn add(yml: &Path, slugs: &[String]) -> Result<Added> {
+    let (text, names) = existing_topics(yml)?;
+    let doc: Value = serde_yaml::from_str(&text).unwrap_or(Value::Null);
+    let mut out = Added { added: vec![], updated: vec![], presets: presets_version(), existing: vec![], unknown: vec![] };
+    let mut entries: Vec<(String, Mapping)> = Vec::new();
+    let mut replace: Vec<String> = Vec::new();
+    for raw in slugs {
+        let slug = raw.trim().to_lowercase();
+        if slug.is_empty() || [&out.added, &out.updated, &out.existing, &out.unknown].iter().any(|l| l.contains(&slug)) {
+            continue;
+        }
+        let Some(p) = PRESETS.iter().find(|p| p.slug == slug) else {
+            out.unknown.push(slug);
+            continue;
+        };
+        let Value::Mapping(def) = definition(p) else { continue };
+        if !names.contains(&slug) {
+            entries.push((slug.clone(), def));
+            out.added.push(slug);
+            continue;
+        }
+        // Replace a topic only when it is, in every field, an older built-in one: nobody edited it.
+        let have = doc.get("tags").and_then(|t| t.get(slug.as_str()));
+        let unedited_older = have.is_some_and(|h| {
+            let f = fingerprint(h);
+            f != fingerprint(&Value::Mapping(def.clone())) && OLDER_BUILTINS.iter().any(|(s, fp)| *s == slug && *fp == f)
+        });
+        if unedited_older {
+            replace.push(slug.clone());
+            entries.push((slug.clone(), def));
+            out.updated.push(slug);
+        } else {
+            out.existing.push(slug);
+        }
+    }
+    if !entries.is_empty() {
+        write_atomic(yml, &edit_tags(&text, &entries, &replace)?)?;
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Removed {
+    /// Topics taken out of `tags:`.
+    pub removed: Vec<String>,
+    /// Names that were not in `tags:`.
+    pub missing: Vec<String>,
+}
+
+/// Take the named topics (built-in or the person's own) out of `tags:` in `yml`. Comments and every
+/// other key stay; a file with nothing to remove is not written. Tag files already made are not touched.
+pub fn remove(yml: &Path, slugs: &[String]) -> Result<Removed> {
+    let (text, names) = existing_topics(yml)?;
+    let mut out = Removed { removed: vec![], missing: vec![] };
+    for raw in slugs {
+        let slug = raw.trim().to_lowercase();
+        if slug.is_empty() || out.removed.contains(&slug) || out.missing.contains(&slug) {
+            continue;
+        }
+        if names.contains(&slug) { out.removed.push(slug) } else { out.missing.push(slug) }
+    }
+    if !out.removed.is_empty() {
+        write_atomic(yml, &edit_tags(&text, &[], &out.removed)?)?;
+    }
+    Ok(out)
+}
+
+/// Delete one topic's block (its `name:` line and everything indented deeper) from `text`,
+/// whatever the file indents topics by. Left as it was when no such line is there.
+fn remove_topic(text: &str, slug: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let Some(i) = lines.iter().position(|l| {
+        let t = l.trim_start();
+        indent(l) > 0 && (t.trim_end() == format!("{slug}:") || t.starts_with(&format!("{slug}: #")))
+    }) else {
+        return text.to_string();
+    };
+    let at = indent(lines[i]);
+    let mut end = i + 1;
+    while end < lines.len() && (lines[end].trim().is_empty() || indent(lines[end]) > at) {
+        end += 1;
+    }
+    while end > i + 1 && lines[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+    let mut out: Vec<&str> = lines[..i].to_vec();
+    out.extend(&lines[end..]);
+    let mut s = out.join("\n");
+    s.push('\n');
+    s
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Defined {
+    pub slug: String,
+    /// False when `govbot.yml` already had a topic of that name; it is left as written.
+    pub added: bool,
+    pub include_keywords: Vec<String>,
+    /// True when the keywords were taken from the description, not given. They decide what is
+    /// tagged, so a person should read them.
+    pub derived: bool,
+}
+
+/// A slug is what appears in tag file names and `--tags`: lowercase letters, digits, hyphens.
+pub fn check_slug(slug: &str) -> Result<()> {
+    let ok = !slug.is_empty() && slug.len() <= 40 && !slug.starts_with('-') && slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if ok { Ok(()) } else { bail!("a topic name is lowercase letters, digits and hyphens, up to 40 characters (like renter-protections)") }
+}
+
+/// Keywords from a description when none are given: its distinctive words, because a topic with no
+/// keywords matches almost nothing.
+fn keywords_from(description: &str) -> Vec<String> {
+    // Words that describe a policy in general, not an issue: they would tag unrelated bills.
+    const SKIP: &[&str] = &[
+        "about", "access", "change", "right", "bills", "caps", "changes", "cover", "covers", "federal", "issues", "laws", "limit", "limits", "policies", "policy", "program", "programs",
+        "protect", "protection", "protections", "public", "regarding", "related", "requirements", "rights", "rules", "security", "state", "stuff", "things",
+        "their", "these", "those", "which", "would", "should", "where", "other", "include", "including",
+    ];
+    let mut out: Vec<String> = Vec::new();
+    for w in description.split(|c: char| !c.is_alphanumeric()) {
+        let raw = w.to_lowercase();
+        let mut w = raw.clone();
+        // A plural is matched by its singular, so keep the singular.
+        if w.len() > 5 && w.ends_with('s') && !w.ends_with("ss") {
+            w.pop();
+        }
+        if w.len() >= 5 && !SKIP.contains(&w.as_str()) && !SKIP.contains(&raw.as_str()) && !out.contains(&w) {
+            out.push(w);
+        }
+        if out.len() == 8 {
+            break;
+        }
+    }
+    out
+}
+
+/// Add one topic of the person's own (threshold 0.72) to `yml`, written the same way as the presets.
+pub fn define(yml: &Path, slug: &str, description: &str, keywords: &[String]) -> Result<Defined> {
+    check_slug(slug)?;
+    let description = description.trim();
+    if description.is_empty() {
+        bail!("give a --description: a sentence about what the topic covers");
+    }
+    let mut kw: Vec<String> = keywords.iter().map(|k| k.trim().to_lowercase()).filter(|k| !k.is_empty()).collect();
+    let derived = kw.is_empty();
+    if derived {
+        kw = keywords_from(description);
+    }
+    if kw.is_empty() {
+        bail!("could not find any keywords in the description; give some with --keywords a,b");
+    }
+    let (text, names) = existing_topics(yml)?;
+    if names.iter().any(|n| n == slug) {
+        return Ok(Defined { slug: slug.into(), added: false, include_keywords: vec![], derived: false });
+    }
+    let mut m = Mapping::new();
+    m.insert("description".into(), description.into());
+    m.insert("include_keywords".into(), Value::Sequence(kw.iter().map(|k| Value::from(k.as_str())).collect()));
+    m.insert("threshold".into(), Value::from(THRESHOLD));
+    write_atomic(yml, &edit_tags(&text, &[(slug.to_string(), m)], &[])?)?;
+    Ok(Defined { slug: slug.into(), added: true, include_keywords: kw, derived })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn remove_takes_out_named_topics_and_keeps_comments_and_other_keys() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("govbot.yml");
+        std::fs::write(&f, "# mine\nrepos: [il]\ntags:\n    mine:\n        description: x\n        include_keywords: [x]\n        threshold: 0.72\n    # about housing\n    housing:\n        description: y\n        threshold: 0.72\npublish:\n  a: 1\n").unwrap();
+        let r = remove(&f, &["housing".into(), "nope".into(), "Housing".into()]).unwrap();
+        assert_eq!((r.removed, r.missing), (vec!["housing".to_string()], vec!["nope".to_string()]));
+        let after = std::fs::read_to_string(&f).unwrap();
+        let doc: Value = serde_yaml::from_str(&after).unwrap();
+        assert!(doc["tags"].get("mine").is_some() && doc["tags"].get("housing").is_none() && doc.get("publish").is_some() && doc.get("repos").is_some(), "{after}");
+        assert!(after.contains("# mine"), "{after}");
+        // Nothing left to remove: the file is not rewritten.
+        let again = remove(&f, &["housing".into()]).unwrap();
+        assert!(again.removed.is_empty());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), after);
+        // Taking out the last topic leaves a file that still loads.
+        remove(&f, &["mine".into()]).unwrap();
+        assert!(serde_yaml::from_str::<Value>(&std::fs::read_to_string(&f).unwrap()).is_ok());
+    }
+
+    #[test]
+    fn define_skips_general_words_in_their_plural_and_singular_form() {
+        let kw = keywords_from("Voting rights and ballot access changes");
+        assert_eq!(kw, vec!["voting".to_string(), "ballot".to_string()]);
+    }
+
+    /// Changing a preset must fail here until the old definition's fingerprint is added to
+    /// OLDER_BUILTINS (so `--add` can still refresh unedited copies) and the new one is pinned below.
+    #[test]
+    fn current_presets_are_pinned() {
+        let got: Vec<String> = PRESETS.iter().map(|p| format!("{}:{}", p.slug, fingerprint(&definition(p)))).collect();
+        assert_eq!(got.join(" "), PINNED, "pin the new fingerprints, and list the old ones in OLDER_BUILTINS");
+    }
+    const PINNED: &str = "housing:464c4a3dd6a4da1f schools:4d4f7cd524b9beea policing:62a784c14794c539 climate:1a0ac343d91f3ec4 taxes:49c79db6e1478dea health:196906ea9fd187ad transit:e3b40008d354f26c guns:9e9d768f3247247f abortion:23310e61936e2ba4 immigration:a688cbe5059bedcf labor:02c0db777a185a04 voting:155944b778ecbe4f";
+
+    use super::*;
+
+    #[test]
+    fn every_preset_has_keywords_and_the_working_threshold() {
+        assert_eq!(PRESETS.len(), 12);
+        for p in PRESETS {
+            assert!(p.keywords.len() >= 5, "{}", p.slug);
+        }
+    }
+
+    fn tagged(slug: &str, title: &str) -> bool {
+        let p = PRESETS.iter().find(|p| p.slug == slug).unwrap();
+        let kw: Vec<String> = p.keywords.iter().map(|k| k.to_string()).collect();
+        let ex: Vec<String> = excludes(p).iter().map(|k| k.to_string()).collect();
+        crate::embeddings::find_matching_keywords(title, &ex).is_empty() && !crate::embeddings::find_matching_keywords(title, &kw).is_empty()
+    }
+
+    #[test]
+    fn each_topic_finds_singular_and_plural_titles_and_skips_the_known_false_hits() {
+        for (slug, title) in [
+            ("housing", "Tenants and landlords"), ("housing", "RENTAL HOUSING LICENSE"), ("schools", "SCH CD-STUDENT DISCIPLINE"), ("labor", "LABOR UNION ELECTIONS"), ("climate", "CARBON EMISSIONS REPORT"), ("transit", "BIKE LANE SAFETY"), ("immigration", "ILLEGAL ALIEN TRANSPORT"), ("housing", "RENT-SECURITY DEPOSIT"), ("housing", "Rental assistance"),
+            ("schools", "Teachers retirement"), ("schools", "SCH CD-ATTENDANCE"), ("schools", "Students and school districts"),
+            ("policing", "Prisons and jails"), ("policing", "POLICE TRAINING"),
+            ("climate", "Emissions standards"), ("climate", "Greenhouse gas emission"), ("climate", "Solar panels"),
+            ("taxes", "Property taxes"), ("taxes", "INCOME TAX-CREDIT"),
+            ("health", "Hospitals and insurance: health insurance"), ("health", "Prescription drug prices"),
+            ("transit", "Passenger train service"), ("transit", "Bus fares"), ("transit", "Pedestrian safety"), ("transit", "WORK ZONE SAFETY"), ("transit", "MOTOR FUEL TAX-ROADS"), ("transit", "E-BIKE REGULATION"), ("immigration", "Africa refugee resettlement"), ("transit", "Designates a bus rapid transit corridor"), ("schools", "SCH CD-SCH PSYCHOLOGIST-DEGREE"),
+            ("guns", "Firearms and guns"), ("guns", "FIREARM-OWNERS"),
+            ("abortion", "Abortions and contraception"), ("abortion", "Fetal heartbeat"),
+            ("immigration", "Immigration reform"), ("immigration", "Immigrants and refugees"), ("immigration", "Alien registration"),
+            ("labor", "Unions and workers rights"), ("labor", "Minimum wage increase"),
+            ("voting", "Voters and ballots"), ("voting", "Redistricting commission"), ("voting", "ELECTION CODE"),
+        ] {
+            assert!(tagged(slug, title), "{slug} should tag {title:?}");
+        }
+        for (slug, title) in [
+            ("schools", "OSFM-CONTINUING EDUCATION"), ("transit", "Bicycles for Rural African Transport Act"), ("housing", "Foreign assistance for housing abroad"), ("schools", "Protecting Students from Worthless Degrees Act"), ("schools", "Professional Student Degree Act"), ("housing", "INS-RENTAL VEHICLE COVERAGE"), ("housing", "CIV PRO-TENANTS IN COMMON"), ("housing", "LOC GOVT-UTILITY ZONING"), ("transit", "US MARINE CORPS HIGHWAY HJR19"), ("transit", "HIGHWAY SIGNAGE NAMING"), ("transit", "Designating the Northwest Highway post office"), ("transit", "A bill designating the Joe Smith Memorial Highway"), ("schools", "STUDENT LOAN SERVICING RIGHTS"), ("schools", "COLL STUDENT IMMUNIZATION"), ("schools", "VEH CD-CDL DRIVER SCHOOL"), ("climate", "SCHOOL-TO-PRISON PIPELINE"), ("labor", "CITY UNION STATION PARKING"), ("immigration", "ALIEN SPECIES SANCTUARY"), ("schools", "Recognizing the significance of equal pay"),
+            ("labor", "Credit union act"), ("voting", "Non-voting member of the board"),
+            ("transit", "School bus safety"), ("transit", "SCH BUS-SEAT SAFETY BELTS"), ("transit", "SM BUS FINANCING TRANSPARENCY"), ("health", "Abortion Provider Appreciation Day"), ("transit", "J. CLAUSSEN MEMORIAL HIGHWAY"), ("policing", "PEN CD-POLICE AND FIRE"),
+            ("schools", "HIGHER ED-MAP-STUDENT VOTER"), ("schools", "Providing for consideration of the bill (H.R. 4312) to amend the Education Act"), ("labor", "VOLUNTEER EMERGENCY WORKER"), ("immigration", "TRIBAL LAW ENFORCEMENT BORDERS"),
+        ] {
+            assert!(!tagged(slug, title), "{slug} should not tag {title:?}");
+        }
+    }
+
+    #[test]
+    fn add_keeps_what_is_there_and_never_overwrites() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("govbot.yml");
+        std::fs::write(&f, "repos: [il]\ntags:\n  housing:\n    description: mine\n").unwrap();
+        let r = add(&f, &["housing".into(), "Schools".into(), "zoning".into(), "schools".into()]).unwrap();
+        assert_eq!((r.added, r.existing, r.unknown, r.updated), (vec!["schools".to_string()], vec!["housing".to_string()], vec!["zoning".to_string()], Vec::<String>::new()));
+        assert_eq!(r.presets.len(), 12);
+        let text = std::fs::read_to_string(&f).unwrap();
+        assert!(text.contains("repos:") && text.contains("description: mine") && text.contains("threshold: 0.72"));
+        // The file loads as topic definitions govbot tag can read.
+        assert!(crate::embeddings::load_tags_config(&f).unwrap().iter().any(|t| t.name == "schools" && t.threshold > 0.7));
+    }
+
+    #[test]
+    fn a_free_text_topic_gets_keywords_and_the_working_threshold() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("govbot.yml");
+        let r = define(&f, "renter-protections", "Protections for renters: eviction limits, rent caps, security deposits", &[]).unwrap();
+        assert!(r.added && r.derived && r.include_keywords.contains(&"eviction".to_string()) && r.include_keywords.contains(&"renter".to_string()));
+        assert!(!r.include_keywords.iter().any(|k| k == "security" || k == "limits" || k == "protections"), "{:?}", r.include_keywords);
+        let t = crate::embeddings::load_tags_config(&f).unwrap();
+        assert!(t.iter().any(|t| t.name == "renter-protections" && t.threshold > 0.7 && !t.include_keywords.is_empty()));
+        assert!(!define(&f, "renter-protections", "different words entirely", &[]).unwrap().added, "never overwritten");
+        assert!(define(&f, "Bad Name", "d", &[]).is_err());
+    }
+
+    #[test]
+    fn comments_and_other_keys_survive_an_add() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("govbot.yml");
+        let before = "# my workspace\nrepos: [il]  # just Illinois\n\ntags:\n  # my own topic\n  zoning:\n    description: x\n    include_keywords: [zoning]\n\npublish:\n  base_url: \"https://x\"\n";
+        std::fs::write(&f, before).unwrap();
+        add(&f, &["housing".into()]).unwrap();
+        let after = std::fs::read_to_string(&f).unwrap();
+        for kept in ["# my workspace", "# just Illinois", "# my own topic", "publish:", "base_url"] {
+            assert!(after.contains(kept), "{kept} lost:\n{after}");
+        }
+        assert!(after.find("housing:").unwrap() < after.find("publish:").unwrap(), "added inside tags:\n{after}");
+        assert!(crate::embeddings::load_tags_config(&f).unwrap().len() == 2);
+    }
+
+    const OLD_HOUSING: &str = "description: Housing, rent, tenants, landlords, eviction, affordable housing, mortgages, homelessness.\nexamples:\n- Limits security deposits and rent increases for tenants\ninclude_keywords:\n- rent\n- tenant\n- landlord\n- eviction\n- affordable housing\n- mortgage\n- homeless\n- housing\nthreshold: 0.72\n";
+
+    fn indented(body: &str, n: usize) -> String {
+        body.lines().map(|l| format!("{}{l}\n", " ".repeat(n))).collect()
+    }
+
+    #[test]
+    fn an_unedited_older_builtin_is_refreshed_and_an_edited_one_is_not() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("govbot.yml");
+        let old = format!("# keep\ntags:\n  housing:\n{}  schools:\n    description: my own idea of schools\n    include_keywords: [school]\n    threshold: 0.72\npublish:\n  x: 1\n", indented(OLD_HOUSING, 4));
+        std::fs::write(&f, old).unwrap();
+        let r = add(&f, &["housing".into(), "schools".into()]).unwrap();
+        assert_eq!(r.updated, vec!["housing".to_string()]);
+        assert_eq!(r.existing, vec!["schools".to_string()]);
+        let after = std::fs::read_to_string(&f).unwrap();
+        assert!(after.contains("# keep") && after.contains("my own idea of schools") && after.contains("publish:"), "{after}");
+        assert!(after.contains("rental housing") && after.contains("security deposit"), "{after}");
+        assert!(!after.contains("homelessness.\n"), "{after}");
+        // A second run changes nothing: the topic now equals the current built-in.
+        let again = add(&f, &["housing".into()]).unwrap();
+        assert!(again.updated.is_empty() && again.existing == vec!["housing".to_string()]);
+        assert_eq!(crate::embeddings::load_tags_config(&f).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_built_in_with_a_tuned_field_is_the_persons_and_stays() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("govbot.yml");
+        // The current wording with a threshold the person changed, and an old one with one more keyword.
+        let tuned = OLD_HOUSING.replace("threshold: 0.72", "threshold: 0.8");
+        let extra = OLD_HOUSING.replace("- housing\n", "- housing\n- eminent domain\n");
+        std::fs::write(&f, format!("tags:\n  housing:\n{}  schools:\n{}", indented(&tuned, 4), indented(&extra.replace("Housing, rent", "Public schools, K-12 education, teachers, school funding, school meals, students.\nx: Housing, rent"), 4))).unwrap();
+        let before = std::fs::read_to_string(&f).unwrap();
+        let r = add(&f, &["housing".into(), "schools".into()]).unwrap();
+        assert!(r.updated.is_empty(), "{r:?}");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), before);
+    }
+
+    #[test]
+    fn topics_indented_four_spaces_stay_valid_and_a_refresh_leaves_no_duplicate() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("govbot.yml");
+        std::fs::write(&f, format!("repos: [il]\ntags:\n    mine:\n        description: x\n        include_keywords: [x]\n        threshold: 0.72\n    housing:\n{}", indented(OLD_HOUSING, 8))).unwrap();
+        add(&f, &["voting".into(), "housing".into()]).unwrap();
+        let after = std::fs::read_to_string(&f).unwrap();
+        let doc: Value = serde_yaml::from_str(&after).unwrap_or_else(|e| panic!("{e}\n{after}"));
+        let mut names: Vec<String> = doc["tags"].as_mapping().unwrap().keys().map(|k| k.as_str().unwrap().to_string()).collect();
+        names.sort();
+        assert_eq!(names, vec!["housing", "mine", "voting"]);
+        assert!(doc.get("repos").is_some());
+        assert!(after.contains("rental housing"));
+    }
+
+    #[test]
+    fn an_unreadable_file_is_never_replaced() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("govbot.yml");
+        let bytes = b"repos: [il]\nhome: \xff\xfe\n".to_vec();
+        std::fs::write(&f, &bytes).unwrap();
+        assert!(add(&f, &["voting".into()]).is_err());
+        assert_eq!(std::fs::read(&f).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_missing_file_is_created() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("govbot.yml");
+        add(&f, &["voting".into()]).unwrap();
+        assert!(std::fs::read_to_string(&f).unwrap().contains("voting:"));
+    }
+}

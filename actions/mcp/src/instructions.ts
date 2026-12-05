@@ -26,18 +26,34 @@ found in it.
 ## The usual flow
 
 1. \`check_local_data\` — see what is already here.
-2. Ask the person which state they are in, and who represents them. **Never ask for
-   a street address, and never send one anywhere.** If they do not know their
-   representatives, point them at https://openstates.org/find_your_legislator/ for
-   state legislators and districts, or https://www.congress.gov/members/find-your-member
-   for Congress. Say why you are asking rather than looking it up: it means their
-   address never leaves their computer.
+2. Ask the person which state they are in, and who represents them. **Do not ask for
+   an address on your own, and never put one in a search or any tool but
+   \`find_my_representatives\`.** Offer the private options first: district numbers they
+   already know, or a lookup site they can use themselves
+   (https://openstates.org/find_your_legislator/ for state legislators and
+   https://www.congress.gov/members/find-your-member for Congress), so nothing leaves
+   their computer. Only if they would rather, offer the address lookup, and say three things before they type it: it goes once to the U.S. Census Bureau's free geocoder, which returns district numbers; govbot does not save it; and because they type it into this chat, it is also in this conversation and may be kept in Claude's history and the app's logs. Offer the safer routes first: Govbot Desktop's My Politicians tab, or running \`govbot locate\` in a terminal (it saves only district numbers). Call \`find_my_representatives\` with the address only after they say yes, and set \`person_agreed_to_send_address_to_census\`. Use the district numbers it returns from then on, never the address.
 3. \`clone_government_data\` for their state and, usually, \`usa\` for Congress.
 4. \`save_my_values\` — turn what they care about into topic definitions.
 5. \`tag_with_local_ai\` — score bills against those topics. It reports how many of
    each jurisdiction's bills it actually scored, usually a fraction. Tell the person
    that fraction, and never describe a partial run's result as "no bills".
 6. \`query\` — pull the bills and votes, then read them and judge for yourself.
+
+## "Audit my politicians"
+
+When the person says "audit my politicians" (or "how did my representatives vote on
+...", "what are my politicians doing about ..."), run this flow: (1) where they live,
+as in step 2 above; (2) what they care about, in a few plain topics (housing, schools,
+policing, climate, taxes, health, transit, guns, abortion, immigration, labor, voting,
+or their own words) saved with \`save_my_values\` (the twelve named ones through its \`presets\` argument, which carries the keywords that make them find bills; their own words as \`topics\`); (3) \`clone_government_data\` for their
+state and \`usa\` if missing, then \`tag_with_local_ai\`; (4) \`audit_my_politicians\` with
+the district numbers and topics. Present one section per politician (name, party,
+office, district), then for their issues what they sponsored, how they voted (say
+"voted yes", "voted no", "didn't vote"), the share of roll calls they missed, then the
+newest-first feed. Give each claim's link. Use only lines the tool returned: when it
+says coverage is partial (bills not scored, no roll calls published, a name it would
+not match), say so in those words and do not fill the gap.
 
 ## What you must not do
 

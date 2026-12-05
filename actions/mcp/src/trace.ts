@@ -32,6 +32,16 @@ export interface TraceRecord {
   preview: string;
 }
 
+/** Argument names whose values must never reach the trace file. */
+const PRIVATE_ARGS = new Set(["address"]);
+
+export function redactArgs(args: unknown): unknown {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return args ?? {};
+  return Object.fromEntries(
+    Object.entries(args as Record<string, unknown>).map(([k, v]) => [k, PRIVATE_ARGS.has(k) ? "[not recorded]" : v]),
+  );
+}
+
 export function traceRecord(
   tool: string,
   args: unknown,
@@ -42,7 +52,7 @@ export function traceRecord(
   return {
     at: new Date().toISOString(),
     tool,
-    args: args ?? {},
+    args: redactArgs(args),
     ms: Math.round(ms),
     isError: result.isError === true,
     chars: text.length,

@@ -424,6 +424,92 @@ enum Command {
         #[command(subcommand)]
         cmd: govbot::signing::SignCommand,
     },
+    /// Who represents one place: state house, state senate, U.S. House and both U.S. senators, as JSON
+    ///
+    /// Give district numbers (nothing leaves the computer), or a point or address once those
+    /// lookups are available. Needs the rosters (`govbot roster --state il`).
+    Reps {
+        /// Two-letter state code (not needed with --address-stdin: the answer names the state)
+        #[arg(long)]
+        state: Option<String>,
+        /// State house district
+        #[arg(long)]
+        lower: Option<String>,
+        /// State senate district
+        #[arg(long)]
+        upper: Option<String>,
+        /// U.S. House district ("at-large" for a single-district state)
+        #[arg(long = "cd")]
+        cd: Option<String>,
+        /// Read a street address from stdin and look the districts up at the U.S. Census
+        /// geocoder (one request over HTTPS; the address is never saved or printed). Needs --yes-send-to-census.
+        #[arg(long = "address-stdin")]
+        address_stdin: bool,
+        /// Agree that the address is sent to the U.S. Census Bureau
+        #[arg(long = "yes-send-to-census")]
+        yes_send_to_census: bool,
+        /// Govbot directory (default: $CWD/govbot_data, or GOVBOT_DIR env var)
+        #[arg(long = "govbot-dir")]
+        govbot_dir: Option<String>,
+        /// Test hook: a localhost URL to use instead of the Census geocoder
+        #[arg(long, hide = true)]
+        base_url: Option<String>,
+    },
+    /// What a place's politicians did on your issues: sponsorships, roll-call votes, missed votes and a feed, as JSON
+    ///
+    /// Every item carries its citation. Names are matched with the same never-guess rules as
+    /// `govbot query`. Needs the rosters, the state's (and Congress's) bills, and `govbot tag`
+    /// output for each issue. An issue with no definition in govbot.yml is skipped and noted.
+    Audit {
+        /// Two-letter state code
+        #[arg(long)]
+        state: String,
+        #[arg(long)]
+        lower: Option<String>,
+        #[arg(long)]
+        upper: Option<String>,
+        /// U.S. House district
+        #[arg(long = "cd")]
+        cd: Option<String>,
+        /// Issues (govbot tags), comma separated
+        #[arg(long, num_args = 1.., value_delimiter = ',', required = true)]
+        tags: Vec<String>,
+        /// Only items newer than this: 90d or 2026-01-01
+        #[arg(long)]
+        since: Option<String>,
+        #[arg(long = "govbot-dir")]
+        govbot_dir: Option<String>,
+        /// Directory `govbot tag` wrote to (default: current directory)
+        #[arg(long = "tags-dir")]
+        tags_dir: Option<String>,
+    },
+    /// The twelve built-in issue topics (housing, schools, ...): list them or add them to govbot.yml
+    ///
+    /// Each comes with the keywords and 0.72 threshold that make `govbot tag` find bills; a topic
+    /// of your own with neither matches almost nothing. Topics already in govbot.yml are kept.
+    Issues {
+        /// Print the built-in topics as JSON
+        #[arg(long)]
+        list: bool,
+        /// Add these to ./govbot.yml (e.g. housing,schools) and print what was added as JSON
+        #[arg(long, num_args = 1.., value_delimiter = ',')]
+        add: Vec<String>,
+        /// Add a topic of your own with this name (like renter-protections); needs --description
+        #[arg(long)]
+        define: Option<String>,
+        /// Take these topics out of ./govbot.yml (built-in or your own) and print what was removed as JSON
+        #[arg(long, num_args = 1.., value_delimiter = ',')]
+        remove: Vec<String>,
+        /// What the topic covers, for --define
+        #[arg(long)]
+        description: Option<String>,
+        /// Distinctive words for --define, comma separated (default: taken from the description)
+        #[arg(long, num_args = 1.., value_delimiter = ',')]
+        keywords: Vec<String>,
+        /// The govbot.yml to change (default: ./govbot.yml)
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
     /// Download the per-district legislator roster (who holds which seat) into <govbot-dir>/roster/
     Roster {
         /// Jurisdiction codes to fetch (e.g. mn wy). The federal roster (us) is always fetched too.
@@ -1979,7 +2065,7 @@ fn download_file(url: &str, path: &std::path::Path) -> anyhow::Result<()> {
 
     // `reqwest::blocking` builds its own tokio runtime and panics when that runtime
     // is dropped inside an async context — which is where every caller here sits,
-    // since the commands are `async fn` under `#[tokio::main]`. Doing the download
+    // since the commands are `async fn`s run with `block_on` on the big-stack thread in `main`. Doing the download
     // on a plain thread keeps the blocking runtime out of the async one.
     //
     // Without this, `govbot tag` panics the first time it runs on any machine that
@@ -2056,6 +2142,16 @@ type TagResult = (String, govbot::ScoreBreakdown);
 /// Check if a bill is already tagged in tag file(s) for the given session
 /// If tag_name is Some, only checks that specific tag file
 /// Returns a list of tag names that contain this bill
+/// Write a tag file so a reader (`govbot audit`, running while tagging goes on) sees either the old
+/// file or the new one, never half of one: write beside it, then rename over it.
+fn write_tag_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, text)?;
+    fs::rename(&tmp, path)
+}
+
 fn check_existing_tags(
     tags_dir: &PathBuf,
     bill_id: &str,
@@ -2212,6 +2308,8 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
     // `query bills --tag` can tell how much of a session has been scored.
     let mut scored_this_run: std::collections::BTreeMap<PathBuf, std::collections::BTreeSet<String>> =
         std::collections::BTreeMap::new();
+    // Bills already scored in this run, with the topics they matched.
+    let mut seen_bills: std::collections::HashMap<(PathBuf, String), Vec<String>> = std::collections::HashMap::new();
     
     eprintln!("Reading JSON lines from stdin...");
     
@@ -2280,7 +2378,13 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
                     let mut matched_tags: Vec<String> = Vec::new();
                     let mut should_run_tagging = overwrite;
                     
-                    if !overwrite {
+                    // A bill has a log entry per action, so one run sees it many times. Score it
+                    // once: later entries reuse the first result instead of re-reading every tag
+                    // file and re-running the model (this was most of a state's tagging time).
+                    if let Some(previous) = seen_bills.get(&(tags_dir.clone(), bill_id.clone())) {
+                        matched_tags = previous.clone();
+                        should_run_tagging = false;
+                    } else if !overwrite {
                         match check_existing_tags(&tags_dir, &bill_id, tag_name.as_deref()) {
                             Ok(existing_tags) => {
                                 if !existing_tags.is_empty() {
@@ -2330,6 +2434,7 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
                         
                         // Extract tag names from results
                         matched_tags = tags.iter().map(|(tag_name, _)| tag_name.clone()).collect();
+                        seen_bills.insert((tags_dir.clone(), bill_id.clone()), matched_tags.clone());
                         
                         // Save tags to files if we found matches
                         if !tags.is_empty() {
@@ -2476,7 +2581,7 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
 
                                 // Write updated TagFile
                                 let json_string = serde_json::to_string_pretty(&tag_file)?;
-                                fs::write(&tag_path, json_string)?;
+                                write_tag_file(&tag_path, &json_string)?;
                             }
                         }
                     }
@@ -2526,7 +2631,14 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
     };
     for (tags_dir, bill_ids) in &scored_this_run {
         for tag_def in &evaluated_topics {
-            record_scored_bills(tags_dir, tag_def, bill_ids, &model_name)?;
+            // A bill scored again that no longer matches this topic must lose its old match
+            // (an older run's keywords may have matched it): the file reflects this run's definition.
+            let stale: std::collections::BTreeSet<String> = bill_ids
+                .iter()
+                .filter(|b| !seen_bills.get(&(tags_dir.clone(), (*b).clone())).is_some_and(|m| m.contains(&tag_def.name)))
+                .cloned()
+                .collect();
+            record_scored_bills(tags_dir, tag_def, bill_ids, &stale, &model_name)?;
         }
     }
 
@@ -2550,6 +2662,7 @@ fn record_scored_bills(
     tags_dir: &std::path::Path,
     tag_def: &govbot::TagDefinition,
     bill_ids: &std::collections::BTreeSet<String>,
+    no_longer_matching: &std::collections::BTreeSet<String>,
     model_name: &str,
 ) -> anyhow::Result<()> {
     let tag_path = tags_dir.join(format!("{}.tag.json", tag_def.name));
@@ -2578,6 +2691,15 @@ fn record_scored_bills(
         }
     };
 
+    for b in no_longer_matching {
+        tag_file.bills.remove(b);
+    }
+    // Every bill in `bills` was scored with the definition now in the file.
+    let hash = hash_text(&serde_json::to_string(tag_def)?);
+    if hash != tag_file.metadata.tag_config_hash {
+        tag_file.tag_config = tag_def.clone();
+        tag_file.metadata.tag_config_hash = hash;
+    }
     let mut scored = tag_file.scored_bills.take().unwrap_or_default();
     scored.extend(tag_file.bills.keys().cloned());
     scored.extend(bill_ids.iter().cloned());
@@ -2586,7 +2708,7 @@ fn record_scored_bills(
     tag_file.metadata.model = model_name.to_string();
 
     fs::create_dir_all(tags_dir)?;
-    fs::write(&tag_path, serde_json::to_string_pretty(&tag_file)?)?;
+    write_tag_file(&tag_path, &serde_json::to_string_pretty(&tag_file)?)?;
     Ok(())
 }
 
@@ -3035,8 +3157,23 @@ async fn run_update_command(nightly: bool, check: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+/// Every command's future lives in `real_main`'s state machine, which grows with each subcommand. A
+/// debug build on Windows (1 MB main-thread stack, big MSVC frames) overflowed before parsing arguments,
+/// so run it on a thread with room instead.
+fn main() -> anyhow::Result<()> {
+    let worker = std::thread::Builder::new()
+        .name("govbot-main".into())
+        .stack_size(16 << 20)
+        .spawn(|| -> anyhow::Result<()> {
+            tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(real_main())
+        })?;
+    match worker.join() {
+        Ok(result) => result,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+async fn real_main() -> anyhow::Result<()> {
     let args = Args::parse();
 
     match args.command {
@@ -3076,6 +3213,77 @@ async fn main() -> anyhow::Result<()> {
             if code != 0 {
                 std::process::exit(code);
             }
+            Ok(())
+        }
+        Some(Command::Issues { list, add, remove, define, description, keywords, file }) => {
+            if (define.is_some() as u8) + (!add.is_empty() as u8) + (!remove.is_empty() as u8) > 1 {
+                anyhow::bail!("use one of --define, --add or --remove");
+            }
+            if !remove.is_empty() {
+                let path = file.unwrap_or_else(|| PathBuf::from("govbot.yml"));
+                let out = govbot::issues::remove(&path, &remove)?;
+                println!("{}", serde_json::to_string_pretty(&out)?);
+                return Ok(());
+            }
+            if let Some(slug) = define {
+                let path = file.unwrap_or_else(|| PathBuf::from("govbot.yml"));
+                let out = govbot::issues::define(&path, &slug, &description.unwrap_or_default(), &keywords)?;
+                println!("{}", serde_json::to_string_pretty(&out)?);
+                return Ok(());
+            }
+            if list {
+                println!("{}", serde_json::to_string_pretty(&govbot::issues::list_json())?);
+                return Ok(());
+            }
+            if add.is_empty() {
+                anyhow::bail!("use --list, --add housing,schools, --remove <names>, or --define <name> --description <text>");
+            }
+            let path = file.unwrap_or_else(|| PathBuf::from("govbot.yml"));
+            let out = govbot::issues::add(&path, &add)?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+            Ok(())
+        }
+        Some(Command::Audit { state, lower, upper, cd, tags, since, govbot_dir, tags_dir }) => {
+            let data_dir = get_govbot_dir(govbot_dir)?
+                .parent()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("govbot_data"));
+            let req = govbot::query::audit::AuditRequest {
+                data_dir,
+                tags_dir: tags_dir.map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")),
+                state: state.to_lowercase(),
+                location: govbot::reps::Location { method: "districts", lower, upper, congressional: cd, point: None, sent_to_census: false },
+                tags,
+                since,
+            };
+            let out = govbot::query::audit::run(&req, chrono::Utc::now().date_naive())?;
+            println!("{}", serde_json::to_string_pretty(&out)?);
+            Ok(())
+        }
+        Some(Command::Reps { state, lower, upper, cd, address_stdin, yes_send_to_census, govbot_dir, base_url }) => {
+            let data_dir = get_govbot_dir(govbot_dir)?
+                .parent()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("govbot_data"));
+            let (state, location) = if address_stdin {
+                if !yes_send_to_census {
+                    anyhow::bail!("--address-stdin sends the address to the U.S. Census Bureau's geocoder. Add --yes-send-to-census to agree, or give district numbers instead (--lower, --upper, --cd).");
+                }
+                let opts = govbot::locate::Options { vintage: "auto".into(), manual: vec![], fixture: None, dry_run: true, base_url };
+                let home = govbot::locate::resolve(&opts, chrono::Utc::now()).map_err(|e| anyhow::anyhow!("{}", e.message))?;
+                if let Some(s) = &state {
+                    if s.to_lowercase() != home.state {
+                        anyhow::bail!("that address is in {}, not {}", home.state.to_uppercase(), s.to_uppercase());
+                    }
+                }
+                let loc = govbot::reps::location_from_home(&home);
+                (home.state.clone(), loc)
+            } else {
+                let state = state.ok_or_else(|| anyhow::anyhow!("give --state, or --address-stdin"))?.to_lowercase();
+                (state, govbot::reps::Location { method: "districts", lower, upper, congressional: cd, point: None, sent_to_census: false })
+            };
+            let reps = govbot::reps::lookup(&data_dir, &state, location)?;
+            println!("{}", serde_json::to_string_pretty(&reps)?);
             Ok(())
         }
         Some(Command::Update { nightly, check }) => {

@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { withTrace } from "./trace.js";
+import { traceRecord, withTrace } from "./trace.js";
 
 const answer = async (args: { text: string }) => ({
   content: [{ type: "text", text: `found ${args.text}` }],
@@ -62,4 +62,15 @@ test("no trace file is written unless GOVBOT_MCP_TRACE is set", async () => {
   delete process.env.GOVBOT_MCP_TRACE;
   await withTrace("query", answer)({ text: "rent" });
   assert.equal(existsSync(file), false);
+});
+
+test("an address is never written to the trace", () => {
+  const record = traceRecord(
+    "find_my_representatives",
+    { state: "il", address: "123 Main St, Chicago", person_agreed_to_send_address_to_census: true },
+    5,
+    { content: [{ type: "text", text: "ok" }] },
+  );
+  assert.equal((record.args as Record<string, unknown>).address, "[not recorded]");
+  assert.ok(!JSON.stringify(record).includes("Main St"));
 });

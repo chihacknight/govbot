@@ -1,0 +1,71 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/chihacknight/govbot/schemas/govbot.reps.schema.json",
+  "title": "govbot reps",
+  "description": "Output of `govbot reps`: the people who represent one location, from the downloaded rosters (state house, state senate, U.S. House, two U.S. senators). The location is resolved on the person's own computer from district numbers or a point; only `--address ... --yes-send-to-census` sends anything off the computer (one request to the U.S. Census geocoder). The address is never stored or echoed. A missing roster or district is reported in `notes` and `missing`, never guessed.",
+  "type": "object",
+  "required": ["schema", "state", "location", "politicians", "missing", "notes"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": 1 },
+    "state": { "type": "string", "pattern": "^[a-z]{2}$", "description": "Lowercase state code." },
+    "location": {
+      "type": "object",
+      "required": ["method", "lower", "upper", "congressional", "sent_to_census"],
+      "additionalProperties": false,
+      "properties": {
+        "method": { "enum": ["districts", "point", "address"] },
+        "lower": { "type": ["string", "null"], "description": "State house district as the roster writes it (\"12\")." },
+        "upper": { "type": ["string", "null"], "description": "State senate district (\"6\")." },
+        "congressional": { "type": ["string", "null"], "description": "U.S. House district (\"7\"), \"at-large\", or null if unknown." },
+        "point": {
+          "type": ["object", "null"],
+          "description": "Only for method=point; kept so the app can draw the pin. Never present for address lookups.",
+          "properties": { "lat": { "type": "number" }, "lon": { "type": "number" } },
+          "required": ["lat", "lon"]
+        },
+        "sent_to_census": { "type": "boolean", "description": "True only when an address was sent to the Census geocoder this run." }
+      }
+    },
+    "politicians": {
+      "type": "array",
+      "description": "Order: state house, state senate, U.S. House, U.S. senators.",
+      "items": { "$ref": "#/definitions/politician" }
+    },
+    "missing": {
+      "type": "array",
+      "description": "Offices we could not fill, with a reason a person can read.",
+      "items": {
+        "type": "object",
+        "required": ["office", "reason"],
+        "properties": {
+          "office": { "$ref": "#/definitions/office" },
+          "district": { "type": ["string", "null"] },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "notes": { "type": "array", "items": { "type": "string" }, "description": "Plain-language caveats, e.g. a roster that is not downloaded." }
+  },
+  "definitions": {
+    "office": { "enum": ["state_house", "state_senate", "us_house", "us_senate"] },
+    "politician": {
+      "type": "object",
+      "required": ["id", "name", "party", "office", "office_label", "chamber", "district", "state"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "description": "Open States person id (ocd-person/...). Stable key used by `govbot audit`." },
+        "name": { "type": "string" },
+        "party": { "type": "string" },
+        "office": { "$ref": "#/definitions/office" },
+        "office_label": { "type": "string", "description": "Plain label: \"State House\", \"State Senate\", \"U.S. House\", \"U.S. Senate\"." },
+        "chamber": { "enum": ["lower", "upper"] },
+        "district": { "type": ["string", "null"], "description": "null for a U.S. senator." },
+        "state": { "type": "string", "pattern": "^[a-z]{2}$" },
+        "start": { "type": "string" },
+        "bioguide": { "type": ["string", "null"] },
+        "photo_url": { "type": ["string", "null"], "description": "Official photo if known (bioguide for Congress); null otherwise. Never fetched by govbot." }
+      }
+    }
+  }
+}

@@ -17,6 +17,7 @@ import { z } from "zod";
 import { GovbotError } from "./govbot.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import type { SendProgress } from "./progress.js";
+import * as audit from "./audit.js";
 import * as tools from "./tools.js";
 import { withTrace } from "./trace.js";
 import { startUpdateCheck } from "./updates.js";
@@ -124,6 +125,48 @@ server.registerTool(
   withTrace("check_local_data", async (args) => {
     try {
       return respond(await tools.checkLocalData(args));
+    } catch (error) {
+      return failure(error);
+    }
+  }),
+);
+
+server.registerTool(
+  "find_my_representatives",
+  {
+    title: "Find who represents you",
+    description:
+      "List the state house, state senate, U.S. House and U.S. Senate members for a place, from " +
+      "district numbers (these never leave this computer) or, only if the person agrees, one " +
+      "street-address lookup at the U.S. Census Bureau. The address is not saved. Needs the " +
+      "rosters, which Govbot downloads with the state's data.",
+    inputSchema: audit.repsSchema,
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  withTrace("find_my_representatives", async (args) => {
+    try {
+      return respond(await audit.findMyRepresentatives(args));
+    } catch (error) {
+      return failure(error);
+    }
+  }),
+);
+
+server.registerTool(
+  "audit_my_politicians",
+  {
+    title: "Audit your politicians on your issues",
+    description:
+      "For one person's representatives, list the bills they sponsored or co-sponsored and how " +
+      "they voted on roll calls, limited to bills scored on the person's issues, with the share of " +
+      "votes missed and a newest-first feed. Every line cites the bill or roll call. Run after " +
+      "find_my_representatives, save_my_values and tag_with_local_ai.",
+    inputSchema: audit.auditSchema,
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  withTrace("audit_my_politicians", async (args) => {
+    try {
+      return respond(await audit.auditMyPoliticians(args));
     } catch (error) {
       return failure(error);
     }
@@ -329,6 +372,41 @@ server.registerPrompt(
             "Please start by checking what data is already on this computer, then ask me for",
             "anything you need. Don't ask for my address — point me at a lookup site instead.",
             "Tell me plainly where the data can't answer a question rather than guessing.",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+        },
+      },
+    ],
+  }),
+);
+
+server.registerPrompt(
+  "audit_my_politicians",
+  {
+    title: "Audit my politicians",
+    description:
+      "Find who represents you, then see what they sponsored and how they voted on the issues you care about, with sources.",
+    argsSchema: {
+      state: z.string().optional().describe("Your state, e.g. Illinois (optional)."),
+      issues: z.string().optional().describe("What you care about, in your own words (optional)."),
+    },
+  },
+  ({ state, issues }) => ({
+    messages: [
+      {
+        role: "user" as const,
+        content: {
+          type: "text" as const,
+          text: [
+            "Audit my politicians.",
+            state ? `I live in ${state}.` : "",
+            issues ? `What I care about: ${issues}` : "",
+            "",
+            "Follow the 'Audit my politicians' flow in your govbot instructions: ask where I live, offering the",
+            "private options first (district numbers I know or can look up, which never leave my computer) and an",
+            "address lookup through the U.S. Census only if I say yes. Then ask what I care about, get the data,",
+            "and show me a dashboard of what each politician did on those issues, citing every bill and roll call.",
           ]
             .filter(Boolean)
             .join("\n"),
