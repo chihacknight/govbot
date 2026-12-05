@@ -208,6 +208,12 @@ pub fn short_id(keyid: &str) -> &str {
     keyid.get(..12).unwrap_or(keyid)
 }
 
+/// The payload bytes without checking any signature: only for routing (e.g. reading which job a
+/// result claims, to find who may sign it). Never trust what this returns.
+pub fn decode_payload(env: &Envelope) -> Result<Vec<u8>> {
+    B64.decode(&env.payload).context("payload is not base64")
+}
+
 /// A verified envelope: the payload bytes and the key that vouched for them.
 #[derive(Debug)]
 pub struct Verified {

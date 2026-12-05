@@ -5,6 +5,7 @@
 
 pub mod checkout;
 pub mod config;
+pub mod contribute;
 pub mod embeddings;
 pub mod error;
 pub mod filter;

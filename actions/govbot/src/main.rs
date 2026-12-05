@@ -414,6 +414,11 @@ enum Command {
         #[arg(long, hide = true)]
         base_url: Option<String>,
     },
+    /// Scrape on this machine for govbot (P2P): init a worker key, run a job, or (publisher) land a result
+    Contribute {
+        #[command(subcommand)]
+        cmd: govbot::contribute::ContributeCommand,
+    },
     /// Signed messages for P2P: make keys, sign, verify, trust a key (see signing.rs)
     Sign {
         #[command(subcommand)]
@@ -3065,6 +3070,14 @@ async fn main() -> anyhow::Result<()> {
         }
         Some(cmd @ Command::Roster { .. }) => run_roster_command(cmd),
         Some(Command::Sign { cmd }) => govbot::signing::run_cli(cmd),
+        Some(Command::Contribute { cmd }) => {
+            // Docker and the spot checks are blocking; keep them off the async runtime's threads.
+            let code = tokio::task::spawn_blocking(move || govbot::contribute::run_cli(cmd)).await??;
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
+        }
         Some(Command::Update { nightly, check }) => {
             run_update_command(nightly, check).await
         }
