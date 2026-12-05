@@ -401,6 +401,8 @@ jobs:
       # place (the script only writes when it fetched a basemap).
       - name: Build district maps
         if: steps.gate.outputs.refresh == 'true'
+        timeout-minutes: 10
+        continue-on-error: true
         run: |
           set -uo pipefail
           python3 actions/scrape-maps/main.py --output docs/src/dashboard/maps.json \
@@ -418,6 +420,8 @@ jobs:
       # keeps the last-good curated sample rather than blanking everything.
       - name: Build Illinois & Chicago elections feed
         if: steps.gate.outputs.refresh == 'true'
+        timeout-minutes: 15
+        continue-on-error: true
         run: |
           set -uo pipefail
           rm -rf ${{ runner.temp }}/elections_feeds
@@ -451,6 +455,8 @@ jobs:
       # are written. Fully fail-soft: an unreachable/edited page contributes nothing.
       - name: Populate 2026 general-election nominees (Wikipedia)
         if: steps.gate.outputs.refresh == 'true'
+        timeout-minutes: 10
+        continue-on-error: true
         run: |
           set -uo pipefail
           python3 actions/scrape-elections/main.py \
@@ -465,6 +471,8 @@ jobs:
       # councils have no published roster.)
       - name: Populate current incumbents (Chicago aldermen)
         if: steps.gate.outputs.refresh == 'true'
+        timeout-minutes: 10
+        continue-on-error: true
         run: |
           set -uo pipefail
           python3 actions/scrape-elections/main.py \
@@ -478,6 +486,8 @@ jobs:
       # so a bad day never writes a wrong party).
       - name: Fill party from Wikidata (nonpartisan Chicago races)
         if: steps.gate.outputs.refresh == 'true'
+        timeout-minutes: 10
+        continue-on-error: true
         run: |
           set -uo pipefail
           python3 actions/scrape-elections/main.py \
@@ -520,6 +530,8 @@ jobs:
       # candidates exist yet, and fully fail-soft: sources down leaves the lists empty.
       - name: Enrich races with news-sourced potential candidates
         if: steps.gate.outputs.refresh == 'true'
+        timeout-minutes: 10
+        continue-on-error: true
         run: |
           set -uo pipefail
           python3 actions/scrape-elections/main.py \
@@ -544,6 +556,8 @@ jobs:
           key: sbe-money-${{ github.run_id }}
           restore-keys: sbe-money-
       - name: Enrich candidates with campaign money (SBE + FEC)
+        timeout-minutes: 15
+        continue-on-error: true
         id: money
         if: steps.gate.outputs.refresh == 'true'
         run: |
@@ -610,6 +624,8 @@ jobs:
       # fully fail-soft.
       - name: Attach election results
         if: steps.gate.outputs.refresh == 'true'
+        timeout-minutes: 10
+        continue-on-error: true
         env:
           ELECTION_RESULTS_URL: ${{ vars.ELECTION_RESULTS_URL || secrets.ELECTION_RESULTS_URL }}
           ELECTION_RESULTS_PAGE: ${{ vars.ELECTION_RESULTS_PAGE }}
@@ -632,6 +648,8 @@ jobs:
       # items and the per-candidate money figures. Fail-soft.
       - name: Rebuild elections RSS feeds from enriched data
         if: steps.gate.outputs.refresh == 'true'
+        timeout-minutes: 10
+        continue-on-error: true
         run: |
           set -uo pipefail
           python3 actions/scrape-elections/main.py \
@@ -639,6 +657,29 @@ jobs:
             --rss docs/src/dashboard/elections.xml \
             --rss-feeds-dir docs/src/dashboard/elections \
             || echo "::warning::elections RSS rebuild reported errors"
+
+      # The elections and maps steps above are time-boxed: a step killed at its limit can leave a
+      # half-written file. Check what they write really parses before it is published or cached,
+      # and put the committed copy back (with a warning) for anything that does not. Not
+      # continue-on-error: this step only validates, so it must run to the end.
+      - name: Check the elections and maps files are whole
+        if: steps.gate.outputs.refresh == 'true'
+        run: |
+          set -uo pipefail
+          d=docs/src/dashboard
+          bad() { echo "::warning::$1 is not valid after the build (a step timed out or failed mid-write); restoring the committed copy"; }
+          for f in $d/elections.json $d/maps.json; do
+            python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$f" 2>/dev/null \
+              || { bad "$f"; git checkout -- "$f"; }
+          done
+          # The RSS feeds: elections.xml and elections/*.xml must be well-formed.
+          python3 - 2>/dev/null <<'PY' || { bad "an elections feed"; git checkout -- $d/elections.xml $d/elections; git clean -fdq $d/elections; }
+          import sys, glob, xml.etree.ElementTree as ET
+          for f in ["docs/src/dashboard/elections.xml"] + sorted(glob.glob("docs/src/dashboard/elections/*.xml")):
+              ET.parse(f)
+          PY
+          # Whatever is there now must load: this fails the build rather than publish a broken file.
+          python3 -c 'import json; [json.load(open(f)) for f in ("docs/src/dashboard/elections.json","docs/src/dashboard/maps.json")]'
 
       # Snapshot the freshly-built data (bills + gitignored artifacts) so the next
       # frontend-only push / PR can reuse it instead of re-running the pipeline.
