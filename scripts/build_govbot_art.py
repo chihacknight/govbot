@@ -16,6 +16,8 @@ How the paper becomes transparent: each robot's ink outline is closed, so everyt
 transparent in proportion to how white it is ("colour to alpha"), so the pencil shadow and the
 signature keep their grain, edges stay soft, and no white halo is left on a dark background.
 
+The three old logo addresses (COMPAT) get a copy of the head so outside links keep working.
+
 Needs numpy, scipy and Pillow (pip install numpy scipy pillow); not part of the deploy, the PNG/WebP
 files are committed.
 """
@@ -33,6 +35,7 @@ HEAD_BOX = (835, 395, 1175, 735)  # head and hat of the Chicago robot in the sou
 INK = 205        # darker than this is outline; everything enclosed by outline is the robot
 PAPER = 246      # lighter than this is paper
 PAD = 14
+COMPAT = ["docs/src/dashboard/assets/govbot-mark.png", "docs/src/dashboard/assets/govbot-mark.webp", "docs/src/dashboard/govbot-logo.png"]
 FOOT_GROW = 5    # a foot's blob grows by this much to reach its outline
 SHADOW_Y = 945   # source row below which small gaps are shadow grain, not robot
 
@@ -100,6 +103,7 @@ def main(argv=None):
     if args.check:
         bad = [f"{n}.{e}" for n in names for e in ("png", "webp") if not (ART / f"{n}.{e}").exists()]
         bad += [e for e in extra if not (ART / e).exists()]
+        bad += [c for c in COMPAT if not (ROOT / c).exists()]
         if not SOURCE.exists():
             bad.append(str(SOURCE.relative_to(ROOT)))
         print("missing: " + ", ".join(bad) if bad else "ok")
@@ -117,6 +121,9 @@ def main(argv=None):
         piece.resize((piece.width // 2, piece.height // 2), Image.LANCZOS).save(ART / f"{name}.png", optimize=True)
         print(name, piece.size)
     head = rgba.crop(HEAD_BOX)
+    # Outside sites may still hotlink the old logo addresses (an avatar, an old project index): serve the new head there.
+    for old in COMPAT:
+        head.resize((256, 256), Image.LANCZOS).save(ROOT / old, **({"quality": 90, "method": 6} if old.endswith("webp") else {"optimize": True}))
     for size, name in ((256, HEAD), (32, HEAD + "-32"), (180, HEAD + "-180")):
         small = head.resize((size, size), Image.LANCZOS)
         small.save(ART / f"{name}.png", optimize=True)
