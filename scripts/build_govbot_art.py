@@ -36,7 +36,7 @@ HEAD_BOX = (835, 395, 1175, 735)  # head and hat of the Chicago robot in the sou
 INK = 205        # darker than this is outline; everything enclosed by outline is the robot
 PAPER = 246      # lighter than this is paper
 PAD = 14
-BODY = "govbot-body"          # the Chicago robot alone, trimmed tight and without the signature: the site logo
+BODY = "govbot-body"          # the Chicago robot alone, trimmed tight, with its shadow and the EG signature (light halo for dark pages): the site logo
 SIGNATURE = (1140, 945, 1235, 1015)  # where Erin signed the Chicago drawing, in source pixels
 BODY_HEIGHT = (300, 400)    # .webp is for the pages (header, footer, hub, feed), .png is for outside sites
 FOOT_GROW = 5    # a foot's blob grows by this much to reach its outline
@@ -122,10 +122,18 @@ def main(argv=None):
         piece.save(ART / f"{name}.webp", quality=88, method=6)
         piece.resize((piece.width // 2, piece.height // 2), Image.LANCZOS).save(ART / f"{name}.png", optimize=True)
         print(name, piece.size)
-    # The full-body logo: the Chicago robot without the signature, trimmed to its own edges.
-    clean = rgba.copy()
-    clean.paste((0, 0, 0, 0), SIGNATURE)
-    body = clean.crop((740, 0, 1335, clean.height))
+    # The full-body logo: the Chicago robot with its shadow and Erin's "EG" signature, trimmed to its own edges.
+    # The signature is black pencil and would vanish on a dark page, so it gets a soft light halo under it
+    # (invisible on a light page).
+    from PIL import ImageFilter
+    sig = rgba.crop(SIGNATURE)
+    ink = sig.getchannel("A").point(lambda v: 255 if v > 40 else 0).filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(3))
+    halo = Image.new("RGBA", sig.size, (255, 255, 255, 0))
+    halo.putalpha(ink.point(lambda v: min(255, v * 2)))
+    layer = Image.new("RGBA", rgba.size, (0, 0, 0, 0))
+    layer.paste(halo, SIGNATURE[:2])
+    haloed = Image.alpha_composite(layer, rgba)
+    body = haloed.crop((740, 0, 1335, haloed.height))
     l, t, r, b = body.getchannel("A").point(lambda v: 255 if v > 30 else 0).getbbox()
     body = body.crop((max(l - 6, 0), max(t - 6, 0), min(r + 6, body.width), min(b + 6, body.height)))
     for height, ext, opts in ((BODY_HEIGHT[0], "webp", {"quality": 90, "method": 6}), (BODY_HEIGHT[1], "png", {"optimize": True})):
