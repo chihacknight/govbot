@@ -107,7 +107,7 @@ govbot contribute run --once --keyring keyring.json --work https://intake.exampl
 govbot contribute submit <run dir> --intake <dir or url>   # resend a run that failed to send
 govbot contribute run --daemon --keyring keyring.json --work <url> --intake <url>  # keep going: each job once a day
 govbot contribute status                   # running or not, last runs, bytes used, results waiting to send
-govbot contribute service install --keyring keyring.json --work <url> --intake <url>  # systemd (Linux) or launchd (macOS)
+govbot contribute service install --keyring keyring.json --work <url> --intake <url>  # systemd (Linux), launchd (macOS), a scheduled task (Windows)
 govbot contribute service uninstall
 govbot contribute land <result.json> --intake <dir> --work work.signed.json --keyring keyring.json \
   --existing <scraper repo>/_data/ar --out land        # publisher side; or --first-scrape
@@ -126,7 +126,10 @@ did not reach the intake (up to 72 hours old), keeps the last 5 run folders per 
 waiting to be sent) and writes every step to `<home>/events.jsonl`. One daemon or `run --once` at a
 time per `--home`. `service install` runs this govbot binary (or `--exe`), and refuses one in a temp
 folder, a Homebrew Cellar path or a folder other users can write. A service on Linux stops at logout unless
-lingering is on (`sudo loginctl enable-linger $USER`, for servers). Windows: a scheduled task, later.
+lingering is on (`sudo loginctl enable-linger $USER`, for servers). On Windows it is a Task
+Scheduler task for you alone (no admin): it starts at logon, runs while you are logged on (as Docker
+Desktop does), with no window and at below-normal priority, and starts again within 5 minutes if it
+stops. There the govbot it runs must be under your user folder or Program Files.
 
 ### The legislator roster
 

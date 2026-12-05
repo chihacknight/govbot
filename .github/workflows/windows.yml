@@ -86,6 +86,97 @@ jobs:
           test "$(grep -c '1 file(s) of vi-legislation' note.txt)" = 1
           if grep -q 'file(s) of' logs.txt; then echo 'the note reached stdout'; exit 1; fi
           rm $repo/.git/govbot-skipped
+      # The runner is logged on (console session), so the task runs here as it would for a
+      # volunteer. The work list is a stand-in: the daemon logs that it can't read it and goes on.
+      - name: contribute service install makes a scheduled task that runs the daemon and restarts it; uninstall removes it
+        shell: pwsh
+        timeout-minutes: 30
+        working-directory: ${{ runner.temp }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $built = "$env:GITHUB_WORKSPACE\actions\govbot\target\debug\govbot.exe"
+          # A key must live under the user's folder; a space on purpose.
+          $h = "$env:USERPROFILE\contribute home"
+          New-Item -ItemType Directory $h, "$env:RUNNER_TEMP\intake" | Out-Null
+          '{}' | Set-Content work.json; '{}' | Set-Content keyring.json
+          $task = "Govbot contribute $env:USERDOMAIN-$env:USERNAME"
+          # The task runs the exe every 5 minutes: one that other accounts may replace is refused.
+          & $built contribute init --home $h; if ($LASTEXITCODE) { exit 1 }
+          & $built contribute service install --home $h --work work.json --keyring keyring.json --intake "$env:RUNNER_TEMP\intake" 2>&1 | Tee-Object -Variable refused
+          if ($LASTEXITCODE -eq 0 -or "$refused" -notlike '*outside your user folder*') { throw 'a govbot outside the user folder was not refused' }
+          New-Item -ItemType Directory "$env:USERPROFILE\.govbot\bin" -Force | Out-Null
+          $govbot = "$env:USERPROFILE\.govbot\bin\govbot.exe"
+          Copy-Item $built $govbot
+          $flags = @('--home', $h, '--work', 'work.json', '--keyring', 'keyring.json', '--intake', "$env:RUNNER_TEMP\intake")
+          function Daemons { @(Get-CimInstance Win32_Process -Filter "Name='govbot.exe'" | Where-Object CommandLine -like '*contribute run --daemon*') }
+          function WaitFor($what, $secs, $cond) {
+            $t = [Diagnostics.Stopwatch]::StartNew()
+            while (-not (& $cond)) { if ($t.Elapsed.TotalSeconds -gt $secs) { throw "timed out: $what" }; Start-Sleep 2 }
+            "ok: $what ($([int]$t.Elapsed.TotalSeconds) s)"
+          }
+          function Running { (& $govbot contribute status --home $h --json | ConvertFrom-Json).daemon_running }
+
+          # A standard user (no admin) can register the same task for themselves.
+          $pw = 'Vol-' + [guid]::NewGuid().ToString('N').Substring(0, 16) + '!a'
+          $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+          New-LocalUser -Name govvol -Password $sec -PasswordNeverExpires | Out-Null
+          $cred = [pscredential]::new("$env:COMPUTERNAME\govvol", $sec)
+          $v = 'C:\govvol'
+          New-Item -ItemType Directory $v, "$v\intake" | Out-Null
+          Copy-Item $built, work.json, keyring.json $v
+          icacls $v /grant 'govvol:(OI)(CI)M' /T | Out-Null
+          # As govvol: a key in their own folder, then the task's XML for them.
+          Set-Content "$v\vol.ps1" @'
+          # Start-Process -Credential passes on the caller's environment: set this user's own.
+          $env:USERNAME = 'govvol'; $env:USERDOMAIN = $env:COMPUTERNAME
+          $env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
+          $g = "$env:USERPROFILE\govbot.exe"
+          Copy-Item C:\govvol\govbot.exe $g
+          $h = "$env:USERPROFILE\contribute"
+          "$(whoami), profile $env:USERPROFILE"
+          & $g contribute init --home $h; if ($LASTEXITCODE) { exit 1 }
+          & $g contribute service install --print --home $h --work C:\govvol\work.json --keyring C:\govvol\keyring.json --intake C:\govvol\intake > C:\govvol\task.xml
+          "print exit $LASTEXITCODE"; exit $LASTEXITCODE
+          '@
+          $p = Start-Process powershell -Credential $cred -Wait -PassThru -NoNewWindow -WorkingDirectory $v -RedirectStandardOutput "$v\vol.out" -RedirectStandardError "$v\vol.err" `
+            -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File $v\vol.ps1"
+          Get-Content "$v\vol.out", "$v\vol.err"
+          if ($p.ExitCode) { throw "init or print as govvol failed ($($p.ExitCode))" }
+          # schtasks reads the file as the UTF-16 its declaration names.
+          # (Windows PowerShell's > already writes UTF-16; read it whatever it is, write UTF-16.)
+          [IO.File]::WriteAllText("$v\task16.xml", (Get-Content -Raw "$v\task.xml"), [Text.Encoding]::Unicode)
+          $p = Start-Process schtasks -Credential $cred -Wait -PassThru -NoNewWindow -WorkingDirectory $v -RedirectStandardOutput "$v\create.out" -RedirectStandardError "$v\create.err" `
+            -ArgumentList "/Create /TN `"Govbot contribute $env:COMPUTERNAME-govvol`" /XML $v\task16.xml /F"
+          Get-Content "$v\create.out", "$v\create.err"
+          if ($p.ExitCode) { throw 'a standard user could not register the task' }
+          schtasks /Query /TN "Govbot contribute $env:COMPUTERNAME-govvol" /V /FO LIST | Select-String 'TaskName|Run As User|Logon Mode'
+          schtasks /Delete /TN "Govbot contribute $env:COMPUTERNAME-govvol" /F | Out-Null
+
+          & $govbot contribute service install @flags; if ($LASTEXITCODE) { exit 1 }
+          WaitFor 'the task starts the daemon' 60 { (Daemons).Count -eq 1 }
+          WaitFor 'status says it runs' 30 { Running }
+          $d = (Daemons)[0]
+          $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($d.ParentProcessId)"
+          if ($parent.Name -ne 'conhost.exe' -or $parent.CommandLine -notlike '*--headless*') { throw "not under conhost --headless: $($parent.CommandLine)" }
+          schtasks /Query /TN $task /V /FO LIST | Select-String 'TaskName|Status|Logon Mode|Run As User|Repeat: Every'
+
+          # Installing again replaces the task and the daemon; still one.
+          & $govbot contribute service install @flags; if ($LASTEXITCODE) { exit 1 }
+          WaitFor 'one daemon after a second install' 60 { (Daemons).Count -eq 1 -and (Running) }
+
+          # A daemon that dies is started again by the 5-minute retry.
+          Stop-Process -Id (Daemons)[0].ProcessId -Force
+          WaitFor 'the daemon is gone' 30 { (Daemons).Count -eq 0 }
+          WaitFor 'the task starts it again' 330 { (Daemons).Count -eq 1 }
+          WaitFor 'status says it runs again' 30 { Running }
+          if (@(Select-String '"event":"start"' "$h\events.jsonl").Count -lt 3) { throw 'expected three start events' }
+
+          & $govbot contribute service uninstall; if ($LASTEXITCODE) { exit 1 }
+          WaitFor 'uninstall stops the daemon' 30 { (Daemons).Count -eq 0 -and -not (Running) }
+          schtasks /Query /TN $task 2>$null; if ($LASTEXITCODE -eq 0) { throw 'the task is still there' }
+          & $govbot contribute service uninstall; if ($LASTEXITCODE) { throw 'a second uninstall should do nothing' }
+
+          exit 0
 
   mcp:
     name: "Windows: MCP server tests"

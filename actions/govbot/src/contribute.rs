@@ -266,9 +266,11 @@ fn user_args(dir: &Path) -> Result<Vec<String>> {
     Ok(vec!["--user".into(), format!("{}:{}", m.uid(), m.gid()), "-e".into(), "HOME=/tmp".into()])
 }
 
+/// Docker Desktop (Windows) shows a mounted Windows folder as owned by root, mode 777, so any user
+/// can write it: run as an ordinary user rather than the image's default (root).
 #[cfg(not(unix))]
 fn user_args(_dir: &Path) -> Result<Vec<String>> {
-    Ok(vec!["-e".into(), "HOME=/tmp".into()])
+    Ok(vec!["--user".into(), "1000:1000".into(), "-e".into(), "HOME=/tmp".into()])
 }
 
 /// An absolute host path Docker accepts in `-v`: on Windows `canonicalize` gives `\\?\C:\...`,
@@ -349,6 +351,21 @@ pub fn run_container(job: &Job, work_dir: &Path, name: &str, log: &Path) -> Resu
     Ok(out)
 }
 
+/// A scraped file's real name. On Windows, Docker Desktop's mounts (WSL) store characters NTFS
+/// can't hold, such as the ':' in `jurisdiction_ocd-jurisdiction-country:us-state:ar-government.json`,
+/// as U+F000 plus the character; this maps them back so the tarball has the name the scraper wrote.
+fn name_from_disk(name: &str, windows: bool) -> String {
+    if !windows {
+        return name.to_string();
+    }
+    name.chars()
+        .map(|c| match c as u32 {
+            n @ 0xF001..=0xF07F => char::from_u32(n - 0xF000).unwrap_or(c),
+            _ => c,
+        })
+        .collect()
+}
+
 /// The file names a result may hold (and land accepts): `<kind>_<id>.json`.
 fn result_file_name_ok(name: &str) -> bool {
     !name.starts_with('.') && name.ends_with(".json") && name.len() <= 200
@@ -365,7 +382,8 @@ fn result_file_name_ok(name: &str) -> bool {
 /// a file between the check and the read.
 pub fn package(data_dir: &Path, state: &str, out: &Path) -> Result<u64> {
     let src = data_dir.join(state);
-    let mut names: Vec<String> = vec![];
+    // (name in the tarball, name on disk)
+    let mut names: Vec<(String, String)> = vec![];
     match fs::symlink_metadata(&src) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
@@ -378,7 +396,8 @@ pub fn package(data_dir: &Path, state: &str, out: &Path) -> Result<u64> {
             }
             for e in fs::read_dir(&src)? {
                 let e = e?;
-                let name = e.file_name().to_string_lossy().into_owned();
+                let on_disk = e.file_name().to_string_lossy().into_owned();
+                let name = name_from_disk(&on_disk, cfg!(windows));
                 let m = fs::symlink_metadata(e.path())?;
                 if !m.file_type().is_file() {
                     bail!("{name:?} in the scrape output is not a plain file; not packaging it");
@@ -390,18 +409,24 @@ pub fn package(data_dir: &Path, state: &str, out: &Path) -> Result<u64> {
                         bail!("{name:?} in the scrape output is a hard link; not packaging it");
                     }
                 }
+                // No link count on Windows in stable Rust. Not the boundary anyway: the container sees
+                // only this job's _data and _cache (its image is another device), so a hard link it
+                // makes can only point at another file of the same job.
                 if !result_file_name_ok(&name) {
                     bail!("{name:?} in the scrape output has an unexpected name");
                 }
-                names.push(name);
+                names.push((name, on_disk));
             }
         }
     }
     names.sort();
+    if names.windows(2).any(|w| w[0].0 == w[1].0) {
+        bail!("two files in the scrape output have the same name; not packaging it");
+    }
     let gz = flate2::write::GzEncoder::new(fs::File::create(out)?, flate2::Compression::default());
     let mut tar = tar::Builder::new(gz);
-    for n in &names {
-        let bytes = fs::read(src.join(n))?;
+    for (n, on_disk) in &names {
+        let bytes = fs::read(src.join(on_disk))?;
         let mut h = tar::Header::new_gnu();
         h.set_size(bytes.len() as u64);
         h.set_mode(0o644);
@@ -1260,7 +1285,7 @@ pub enum ContributeCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Run the daemon as a background service (systemd user unit on Linux, launchd agent on macOS)
+    /// Run the daemon as a background service (systemd user unit on Linux, launchd agent on macOS, scheduled task on Windows)
     Service {
         #[command(subcommand)]
         cmd: crate::contribute_service::ServiceCommand,
@@ -1389,6 +1414,15 @@ mod tests {
             "jurisdiction": {"id": "ocd-jurisdiction/country:us/state:wy/government"},
             "actions": [], "sponsorships": [], "sources": [{"url": format!("https://wyoleg.gov/Legislation/2027/{}", id.replace(' ', ""))}],
         })
+    }
+
+    #[test]
+    fn windows_names_map_back_to_the_scrapers() {
+        let disk = "jurisdiction_ocd-jurisdiction-country\u{f03a}us-state\u{f03a}ar-government.json";
+        assert_eq!(name_from_disk(disk, true), "jurisdiction_ocd-jurisdiction-country:us-state:ar-government.json");
+        assert_eq!(name_from_disk(disk, false), disk);
+        assert!(!result_file_name_ok(&name_from_disk(disk, false)));
+        assert_eq!(name_from_disk("bill_\u{f02a}.json", true), "bill_*.json"); // then refused by the name check
     }
 
     #[test]
