@@ -485,6 +485,22 @@ pub fn identifier_pattern(identifier: &str) -> Option<regex::Regex> {
     regex::Regex::new(&format!(r"(?i)(^|[^A-Z]){}[\s.]*0*{}($|\D)", spaced.join(r"[\s.]*"), num)).ok()
 }
 
+/// Words (4+ letters or digits) of a text, upper-cased.
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 4).map(|w| w.to_uppercase()).collect()
+}
+
+/// The share of the title's words that appear on the page: a made-up or edited title fails even
+/// when the bill number is real. A title with fewer than 3 such words counts as 1.0.
+pub fn title_share(title: &str, page: &str) -> f64 {
+    let tw = words(title);
+    if tw.len() < 3 {
+        return 1.0;
+    }
+    let pw: BTreeSet<String> = words(page).into_iter().collect();
+    tw.iter().filter(|w| pw.contains(*w)).count() as f64 / tw.len() as f64
+}
+
 fn spot_check(bills: &[(String, serde_json::Value)], n: usize, seed: &str) -> Vec<SpotCheck> {
     let mut ranked: Vec<&(String, serde_json::Value)> = bills.iter().collect();
     ranked.sort_by_key(|(id, _)| signing::hex(&Sha256::digest(format!("{seed}|{id}"))));
@@ -505,11 +521,17 @@ fn spot_check(bills: &[(String, serde_json::Value)], n: usize, seed: &str) -> Ve
         match client.as_ref().map_err(|e| anyhow!("{e}")).and_then(|c| Ok(c.get(&url).send()?)) {
             Ok(r) if r.status().is_success() => {
                 let body = r.text().unwrap_or_default();
-                if pat.is_match(&body) {
-                    sc.outcome = "pass".into();
-                } else {
+                let title = v["title"].as_str().unwrap_or_default();
+                let share = title_share(title, &body);
+                if !pat.is_match(&body) {
                     sc.outcome = "mismatch".into();
                     sc.detail = format!("page ({} bytes) does not name {id}", body.len());
+                } else if share < 0.7 {
+                    sc.outcome = "mismatch".into();
+                    sc.detail = format!("only {:.0}% of the title's words are on the page", share * 100.0);
+                } else {
+                    sc.outcome = "pass".into();
+                    sc.detail = format!("title {:.0}% on page", share * 100.0);
                 }
             }
             Ok(r) => {
@@ -926,6 +948,14 @@ mod tests {
         let w = WorkList { version: 1, freshness: Freshness { sequence: 1, issued_at: now, expires_at: now }, jobs: vec![a, b] };
         assert_eq!(pick_job(&w, "ed25519:me", "id", "2026-12-05").unwrap().id, "wy-2027");
         assert!(pick_job(&w, "ed25519:other", "id", "2026-12-05").is_none());
+    }
+
+    #[test]
+    fn title_share_catches_an_edited_title() {
+        let page = "<td>SB 8</td><td>TO PROVIDE THAT BOARDS CHARGED WITH THE MANAGEMENT OF PENAL OR CORRECTIONAL INSTITUTIONS</td>";
+        assert!(title_share("To provide that boards charged with the management of penal or correctional institutions", page) > 0.99);
+        assert!(title_share("To abolish the state income tax and repeal all property taxes", page) < 0.3);
+        assert_eq!(title_share("Budget", page), 1.0);
     }
 
     #[test]
