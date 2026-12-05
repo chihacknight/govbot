@@ -180,14 +180,29 @@ const SEATS: { office: string; label: string; count: number }[] = [
   { office: "us_senate", label: "U.S. Senate", count: 2 },
 ];
 
+/** Which of the person's seats were given at setup (a state with one chamber, or none, leaves
+ *  some out). Left out means "given". */
+export type Given = { state_house?: boolean; state_senate?: boolean; us_house?: boolean };
+/** Places in Congress's list with no U.S. Senators. */
+const NO_SENATORS = new Set(["dc", "pr", "gu", "vi", "as", "mp"]);
+
 /** What the dashboard can't show, each in one plain sentence: seats nobody was found for,
  *  no roll calls at all, and no bills on the person's issues (never scored, or none matched).
  *  Empty when nothing is missing. */
-export function gaps(a: Audit, stateName: string): string[] {
+export function gaps(a: Audit, stateName: string, given: Given = {}): string[] {
   const out: string[] = [];
+  const none: Record<string, string> = {
+    state_house: `${stateName} has no State House, so there's no State House card.`,
+    state_senate: `${stateName} has no State Senate, so there's no State Senate card.`,
+    us_house: `No U.S. House district was given for ${stateName}, so there's no U.S. House card.`,
+    us_senate: `${stateName} has no U.S. Senators, so there are no U.S. Senate cards.`,
+  };
   for (const s of SEATS) {
     const n = a.politicians.filter((p) => p.politician.office === s.office).length;
-    if (n < s.count) {
+    if (given[s.office as keyof Given] === false || (s.office === "us_senate" && NO_SENATORS.has(a.state))) {
+      // A seat the place doesn't have: said plainly, once, unless someone holds it anyway.
+      if (n === 0) out.push(none[s.office]);
+    } else if (n < s.count) {
       out.push(
         s.office.startsWith("us_")
           ? `No one was found for your ${s.label} seat in Congress's list of members, so that card is missing.`

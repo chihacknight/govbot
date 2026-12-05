@@ -87,11 +87,22 @@ pub async fn my_audit(state: String, lower: String, upper: String, cd: String, t
 }
 
 /// Keywords from someone's own words when the CLI can't derive any: the words of three
-/// letters or more, lower case ("Rent" gives "rent"), or every word when all are shorter.
-fn fallback_keywords(words: &str) -> String {
-    let all: Vec<String> = words.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
-    let long: Vec<String> = all.iter().filter(|w| w.chars().count() >= 3).cloned().collect();
-    if long.is_empty() { all } else { long }.join(",")
+/// letters or more that say something, lower case ("Rent" gives "rent"). One keyword is enough
+/// to file a bill under the issue, so "and" or "the" would file nearly every bill: None when
+/// nothing is left, and the person is asked for a few more words.
+fn fallback_keywords(words: &str) -> Option<String> {
+    const SKIP: &[&str] = &[
+        "and", "the", "for", "are", "but", "not", "you", "all", "any", "can", "her", "his", "its", "our", "out", "own", "who", "why", "how", "too", "was", "has", "had",
+        "with", "from", "this", "that", "they", "them", "their", "what", "when", "more", "less", "about", "into", "over", "than", "then", "also", "just", "very", "my", "your",
+        "bill", "bills", "law", "laws", "state", "issue", "issues", "stuff", "things", "people", "new",
+    ];
+    let mut out: Vec<String> = Vec::new();
+    for w in words.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase) {
+        if w.chars().count() >= 3 && !SKIP.contains(&w.as_str()) && !out.contains(&w) {
+            out.push(w);
+        }
+    }
+    (!out.is_empty()).then(|| out.join(","))
 }
 
 /// What someone typed for an issue of their own: one short line of plain text.
@@ -149,7 +160,8 @@ fn define_into(tags: &[String], own: &HashMap<String, String>, ours: &mut Vec<St
         let defined = match define(None) {
             Ok(out) => out,
             Err(e) if e.contains("--keywords") => {
-                define(Some(fallback_keywords(words))).map_err(|_| format!("Govbot couldn't make an issue of {words:?}: try a few more words"))?
+                let more = || format!("Govbot couldn't make an issue of {words:?}: try a few more words");
+                define(Some(fallback_keywords(words).ok_or_else(more)?)).map_err(|_| more())?
             }
             Err(e) => return Err(e),
         };
@@ -216,10 +228,14 @@ pub async fn my_forget(saved: Vec<String>) -> Result<String, String> {
     .await
 }
 
-fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String, String>) -> Result<Value, String> {
+/// `started`: CANCELS when the command was called, so a cancel at any point stops it.
+fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String, String>, started: u64) -> Result<Value, String> {
     valid_code(code)?;
-    let started = CANCELS.load(Ordering::SeqCst);
+    let stopped = || CANCELS.load(Ordering::SeqCst) != started;
     let added = define_issues(tags, own, started)?;
+    if stopped() {
+        return Err("stopped".into());
+    }
 
     let mut logs = command(app_cli());
     logs.args(["logs", "--join=bill", "--filter=none", "--limit=none"])
@@ -250,6 +266,12 @@ fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String,
     };
     let err = tag.stderr.take();
     let (logs, tag) = (hold(logs), hold(tag));
+    // A cancel between the check above and `hold` found nothing to kill.
+    if stopped() {
+        for h in [&tag, &logs] {
+            let _ = h.lock().unwrap_or_else(|e| e.into_inner()).kill();
+        }
+    }
     let mut last = Vec::new();
     if let Some(err) = err {
         for line in BufReader::new(err).lines().map_while(Result::ok) {
@@ -264,7 +286,7 @@ fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String,
     let listed = wait_held(&logs);
     release(&tag);
     release(&logs);
-    if CANCELS.load(Ordering::SeqCst) != started {
+    if stopped() {
         return Err("stopped".into());
     }
     // tag first: when it stops early, logs fails only because nothing reads its output.
@@ -290,7 +312,8 @@ pub async fn my_issues(tags: Vec<String>, own: HashMap<String, String>) -> Resul
 /// `govbot issues --add`'s answer: `{added, existing, unknown}`.
 #[tauri::command]
 pub async fn my_tag(app: AppHandle, code: String, tags: Vec<String>, own: HashMap<String, String>) -> Result<String, String> {
-    blocking(move || tag_inner(&app, &code, &tags, &own).map(|v| v.to_string())).await
+    let started = CANCELS.load(Ordering::SeqCst);
+    blocking(move || tag_inner(&app, &code, &tags, &own, started).map(|v| v.to_string())).await
 }
 
 // The `logs | tag` children of running `my_tag` calls, so `my_cancel` can stop them when the
@@ -398,9 +421,12 @@ mod tests {
 
     #[test]
     fn short_own_words_become_the_keywords() {
-        assert_eq!(fallback_keywords("Rent"), "rent");
-        assert_eq!(fallback_keywords("bus fares, jobs"), "bus,fares,jobs");
-        assert_eq!(fallback_keywords("AI in K-12"), "ai,in,k,12");
+        assert_eq!(fallback_keywords("Rent").as_deref(), Some("rent"));
+        assert_eq!(fallback_keywords("bus fares, jobs").as_deref(), Some("bus,fares,jobs"));
+        assert_eq!(fallback_keywords("rent and jobs").as_deref(), Some("rent,jobs"));
+        assert_eq!(fallback_keywords("The rent, the RENT").as_deref(), Some("rent"));
+        assert_eq!(fallback_keywords("AI in K-12"), None);
+        assert_eq!(fallback_keywords("and the"), None);
     }
 
     #[test]

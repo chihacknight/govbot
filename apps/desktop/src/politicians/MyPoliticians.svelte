@@ -469,7 +469,11 @@
   const placeName = (code: string) => (code === "usa" ? "Congress" : nameOf(code));
 
   // One live region for what's happening, always on the page, so screen readers hear changes.
+  // The seats the person gave at setup: a state without a chamber leaves one out, and the
+  // dashboard then says so plainly rather than calling the card missing.
+  const seatsGiven = $derived(mine ? { state_house: !!mine.lower, state_senate: !!mine.upper, us_house: !!mine.cd } : {});
   const announce = $derived.by(() => {
+    if (step === "where" && draft.state && rosterBusy) return `Reading who holds each seat in ${nameOf(draft.state)}.`;
     if (step === "get" && getting) {
       const st = nameOf(draft.state);
       return tagLine[draft.state] ? `Finding ${st}'s bills on your issues. This takes a few minutes.` : `Downloading ${st}'s bills.`;
@@ -481,6 +485,8 @@
     if (congressPending && congress.phase === "downloading") return "Getting Congress data: downloading its bills.";
     if (congressPending && congress.phase === "tagging") return "Getting Congress data: finding its bills on your issues.";
     if (congress.phase === "done") return "Congress data is ready; the Congress cards are filled in.";
+    // What the cards can't show, said once when the look arrives.
+    if (audit) return gaps(audit, nameOf(audit.state), seatsGiven).join(" ");
     return "";
   });
 </script>
@@ -652,7 +658,7 @@
     <p class="error" role="alert">Couldn't read what your politicians did: {auditError}</p>
     <button class="ghost sm" onclick={() => mine && runAudit(mine)}>Try again</button>
   {:else if audit}
-    {@const missing = gaps(audit, nameOf(audit.state))}
+    {@const missing = gaps(audit, nameOf(audit.state), seatsGiven)}
     {#if missing.length}
       <div class="gaps">
         {#each missing as g (g)}<p>{g}</p>{/each}

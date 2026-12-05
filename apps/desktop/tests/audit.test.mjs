@@ -86,3 +86,18 @@ test("a feed item says where it comes from in words", () => {
   assert.equal(sourceLine({ bill, citation: { repo: "il-104th", path: "country:us/state:il/sessions/104th/bills/SB1/metadata.json" } }, "Illinois"), "Source: Illinois bill record");
   assert.equal(sourceLine({ bill, citation: { repo: "il-104th", path: "country:us/state:il/sessions/104th/bills/SB1/vote_event_logs.jsonl#L3" } }, "Illinois"), "Source: Illinois vote record");
 });
+
+test("gaps explain seats a place doesn't have instead of calling the card missing", async () => {
+  const { gaps } = await import("../src/politicians/audit.ts");
+  const a = readAudit(readFileSync(new URL("./fixtures/audit/audit.il.json", import.meta.url), "utf8"));
+  const ne = { ...a, state: "ne", politicians: a.politicians.filter((p) => p.politician.office !== "state_house") };
+  assert.deepEqual(gaps(ne, "Nebraska", { state_house: false }), ["Nebraska has no State House, so there's no State House card."]);
+  const dc = { ...a, state: "dc", politicians: a.politicians.filter((p) => p.politician.office === "us_house") };
+  assert.deepEqual(gaps(dc, "District of Columbia", { state_house: false, state_senate: false }), [
+    "District of Columbia has no State House, so there's no State House card.",
+    "District of Columbia has no State Senate, so there's no State Senate card.",
+    "District of Columbia has no U.S. Senators, so there are no U.S. Senate cards.",
+  ]);
+  const illinoisNoHouse = { ...a, politicians: a.politicians.filter((p) => p.politician.office !== "state_house") };
+  assert.match(gaps(illinoisNoHouse, "Illinois", { state_house: true })[0], /card is missing/);
+});
