@@ -1,0 +1,44 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { fromLocate, issueTag, myPeople, readMine, seats } from "../src/politicians/mine.ts";
+
+const p = (name, chamber, district, extra = {}) => ({ ocd_person: name, name, given: "", family: name, party: "Democratic", chamber, district, ...extra });
+
+test("districts are listed in natural order with who holds them", () => {
+  const people = [p("B", "lower", "10"), p("A", "lower", "2"), p("C", "lower", "12A"), p("D", "upper", "1")];
+  assert.deepEqual(seats(people, "lower").map((s) => s.district), ["2", "10", "12A"]);
+  assert.equal(seats(people, "lower")[0].holder, "A (Democratic)");
+  const us = [p("X", "lower", "7", { state: "il" }), p("Y", "lower", "7", { state: "in" }), p("Z", "lower", "at-large", { state: "wy" })];
+  assert.deepEqual(seats(us, "lower", "il").map((s) => s.holder), ["X (Democratic)"]);
+});
+
+test("my people: state house, state senate, U.S. House and both senators", () => {
+  const state = [p("Rep", "lower", "12"), p("Other", "lower", "13"), p("Sen", "upper", "6")];
+  const us = [p("Cong", "lower", "7", { state: "il" }), p("S1", "upper", null, { state: "il" }), p("S2", "upper", null, { state: "il" }), p("Far", "upper", null, { state: "in" })];
+  const mine = { state: "il", lower: "12", upper: "6", cd: "7", issues: [] };
+  assert.deepEqual(myPeople(mine, state, us).map((x) => x.name), ["Rep", "Sen", "Cong", "S1", "S2"]);
+});
+
+test("saved settings: districts and clean tags only; anything else is ignored", () => {
+  assert.equal(readMine(null), null);
+  assert.equal(readMine("not json"), null);
+  assert.equal(readMine(JSON.stringify({ state: "../x" })), null);
+  const m = readMine(JSON.stringify({ state: "il", lower: "12", upper: "6", cd: 7, issues: ["housing", "Bad Tag", "renter-protections"], address: "1 Main St" }));
+  assert.deepEqual(m, { state: "il", lower: "12", upper: "6", cd: "", issues: ["housing", "renter-protections"], lastViewed: undefined });
+  assert.ok(!("address" in m), "an address is never carried");
+});
+
+test("free text becomes a tag name", () => {
+  assert.equal(issueTag("  Renter protections! "), "renter-protections");
+  assert.equal(issueTag("Peña's bill"), "pena-s-bill");
+});
+
+test("an address lookup gives district numbers only", () => {
+  const text = JSON.stringify({ state: "il", resolved_at: "2026-12-05T00:00:00Z", divisions: [
+    { ocd: "ocd-division/country:us/state:il/sldl:012", kind: "sldl" },
+    { ocd: "ocd-division/country:us/state:il/sldu:6", kind: "sldu" },
+    { ocd: "ocd-division/country:us/state:il/cd:7", kind: "cd" },
+  ] });
+  assert.deepEqual(fromLocate(text), { state: "il", lower: "12", upper: "6", cd: "7" });
+  assert.equal(fromLocate("nope"), null);
+});

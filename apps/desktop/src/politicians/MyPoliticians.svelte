@@ -1,0 +1,712 @@
+<script lang="ts">
+  // My Politicians: where you live (districts, never an address), what you care about, the
+  // data for it, then a card per politician and a feed of what they did on your issues.
+  // Everything is read from this computer; the one network call is the address lookup, and
+  // only when the person asks for it (src-tauri/src/politicians.rs).
+  import { invoke } from "@tauri-apps/api/core";
+  import { tick } from "svelte";
+  import BillPanel from "../explorer/BillPanel.svelte";
+  import type { BillRef } from "../explorer/explorer.ts";
+  import type { Person, Roster } from "../explorer/people.ts";
+  import { FEED_LABEL, askClaude, billRef, byOffice, coverageLine, initials, matchNote, missedLine, readAudit, type Audit } from "./audit.ts";
+  import { ISSUES, MINE_KEY, fromLocate, issueTag, readMine, seats, type Mine } from "./mine.ts";
+
+  type Props = {
+    /** Everything Govbot can download, and whether its current session is here. */
+    jurisdictions: { code: string; name: string; have: boolean }[];
+    /** Download (or update) a jurisdiction's current session; "" when it worked. */
+    download: (code: string) => Promise<string>;
+    /** The latest progress line of a running download. */
+    progress: (code: string) => string | undefined;
+    /** Govbot is connected to Claude Desktop or Claude Code, so "Ask Claude" can be offered. */
+    claude: boolean;
+  };
+  let { jurisdictions, download, progress, claude }: Props = $props();
+
+  const saved = readMine(localStorage.getItem(MINE_KEY));
+  let mine = $state<Mine | null>(saved);
+  type Step = "where" | "issues" | "get" | "done";
+  let step = $state<Step>(saved ? "get" : "where");
+  // The setup being filled in; saved only when it's finished.
+  let draft = $state<Mine>(saved ? { ...saved } : { state: "", lower: "", upper: "", cd: "", issues: [] });
+
+  const states = $derived(jurisdictions.filter((j) => /^[a-z]{2}$/.test(j.code)).sort((a, b) => a.name.localeCompare(b.name)));
+  const nameOf = (code: string) => jurisdictions.find((j) => j.code === code)?.name ?? code.toUpperCase();
+
+  // Rosters: the state's and Congress's, read from this computer, downloaded once if missing.
+  let rosters = $state.raw<Record<string, Person[]>>({});
+  let rosterError = $state("");
+  let rosterBusy = $state(false);
+  async function readRoster(code: string): Promise<Person[] | null> {
+    const text = await invoke<string | null>("people_roster", { code });
+    return text ? (JSON.parse(text) as Roster).people : null;
+  }
+  async function loadRosters(code: string) {
+    rosterError = "";
+    rosterBusy = true;
+    try {
+      let st = await readRoster(code);
+      let us = await readRoster("us");
+      if (!st || !us) {
+        await invoke("fetch_roster", { code });
+        st = await readRoster(code);
+        us = await readRoster("us");
+      }
+      if (!st) throw new Error(`there's no roster for ${nameOf(code)} yet`);
+      rosters = { ...rosters, [code]: st, us: us ?? [] };
+    } catch (e) {
+      rosterError = String(e);
+    } finally {
+      rosterBusy = false;
+    }
+  }
+  $effect(() => {
+    if (step === "where" && draft.state && !rosters[draft.state]) void loadRosters(draft.state);
+  });
+
+  const lowerSeats = $derived(rosters[draft.state] ? seats(rosters[draft.state], "lower") : []);
+  const upperSeats = $derived(rosters[draft.state] ? seats(rosters[draft.state], "upper") : []);
+  const cdSeats = $derived(rosters.us ? seats(rosters.us, "lower", draft.state) : []);
+  const whereDone = $derived(!!draft.state && !!draft.lower && !!draft.upper && !!draft.cd);
+
+  // The address lookup: shown only when asked for; the text is dropped once it's answered.
+  let addressOpen = $state(false);
+  let address = $state("");
+  let looking = $state(false);
+  let lookupError = $state("");
+  async function lookUp() {
+    looking = true;
+    lookupError = "";
+    try {
+      const got = fromLocate(await invoke<string>("locate_address", { address }));
+      if (!got) throw new Error("the lookup's answer couldn't be read");
+      if (!states.some((s) => s.code === got.state)) throw new Error(`Govbot doesn't have ${got.state.toUpperCase()} yet`);
+      draft = { ...draft, ...got };
+      address = "";
+      addressOpen = false;
+    } catch (e) {
+      lookupError = String(e).replace(/^Error: /, "");
+    } finally {
+      looking = false;
+    }
+  }
+
+  // Issues: chips plus free text, each a tag name.
+  let other = $state("");
+  function toggle(tag: string) {
+    draft.issues = draft.issues.includes(tag) ? draft.issues.filter((t) => t !== tag) : [...draft.issues, tag];
+  }
+  function addOther() {
+    const t = issueTag(other);
+    if (t && !draft.issues.includes(t)) draft.issues = [...draft.issues, t];
+    other = "";
+  }
+
+  // Getting the data: the state's current session and Congress, then the rosters.
+  const needed = $derived(draft.state ? [draft.state, "usa"] : []);
+  let getError = $state("");
+  let getting = $state(false);
+  async function getData() {
+    getting = true;
+    getError = "";
+    for (const code of needed) {
+      if (jurisdictions.find((j) => j.code === code)?.have) continue;
+      const problem = await download(code);
+      if (problem) {
+        getError = `${nameOf(code)}: ${problem}`;
+        getting = false;
+        return;
+      }
+    }
+    await loadRosters(draft.state);
+    getting = false;
+    finish();
+  }
+  $effect(() => {
+    // A returning person whose data is all here goes straight to the dashboard.
+    if (step === "get" && mine && !getting && needed.every((c) => jurisdictions.find((j) => j.code === c)?.have)) finish();
+  });
+
+  let heading: HTMLElement | null = $state(null);
+  async function go(to: Step) {
+    step = to;
+    await tick();
+    heading?.focus();
+  }
+  function finish() {
+    const m: Mine = { ...draft, lastViewed: new Date().toISOString() };
+    localStorage.setItem(MINE_KEY, JSON.stringify(m));
+    mine = m;
+    audit = null;
+    auditError = "";
+    void go("done");
+  }
+  function forget() {
+    localStorage.removeItem(MINE_KEY);
+    mine = null;
+    audit = null;
+    draft = { state: "", lower: "", upper: "", cd: "", issues: [] };
+    void go("where");
+  }
+
+  // The dashboard: one `govbot audit` per visit, read from this computer.
+  let audit = $state.raw<Audit | null>(null);
+  let auditError = $state("");
+  let auditing = $state(false);
+  async function runAudit(m: Mine) {
+    auditing = true;
+    auditError = "";
+    try {
+      audit = readAudit(await invoke<string>("my_audit", { state: m.state, lower: m.lower, upper: m.upper, cd: m.cd, tags: m.issues }));
+    } catch (e) {
+      auditError = String(e);
+    } finally {
+      auditing = false;
+    }
+  }
+  $effect(() => {
+    if (step === "done" && mine && !audit && !auditing && !auditError) void runAudit(mine);
+  });
+  const cards = $derived(audit ? [...audit.politicians].sort(byOffice) : []);
+  const nameById = $derived(new Map(cards.map((c) => [c.politician.id, c.politician.name])));
+  const VOTE_CLASS: Record<string, string> = { yes: "yes", no: "no", not_voting: "nv", other: "nv" };
+
+  // The bill panel, and the button that opened it (focus goes back there).
+  let open = $state<BillRef | null>(null);
+  let opener: HTMLElement | null = null;
+  function openBill(b: Parameters<typeof billRef>[0], from: HTMLElement) {
+    opener = from;
+    open = billRef(b);
+  }
+  async function closeBill() {
+    open = null;
+    await tick();
+    opener?.focus();
+  }
+
+  // "Ask Claude": the question goes on the clipboard, to paste in Claude.
+  let copied = $state("");
+  async function ask(p: Audit["politicians"][number]["politician"]) {
+    await navigator.clipboard.writeText(askClaude(p, mine?.issues ?? []));
+    copied = p.id;
+    setTimeout(() => copied === p.id && (copied = ""), 2500);
+  }
+  const tagWords = (t: string) => t.replace(/-/g, " ");
+</script>
+
+<div class="intro">
+  <h1 bind:this={heading} tabindex="-1">
+    {step === "done" ? "Your politicians" : step === "where" ? "Where do you live?" : step === "issues" ? "What do you care about?" : "Getting the data"}
+  </h1>
+  {#if step !== "done"}
+    <ol class="steps" aria-label="Setup">
+      {#each [["where", "Where you live"], ["issues", "Your issues"], ["get", "The data"]] as [s, label], i (s)}
+        <li aria-current={step === s ? "step" : undefined}><span class="n">{i + 1}</span>{label}</li>
+      {/each}
+    </ol>
+  {/if}
+</div>
+
+{#if step === "where"}
+  <section class="pane">
+    <p class="lede">Pick your state and districts. This stays on your computer.</p>
+    <label class="field">
+      <span>State</span>
+      <select bind:value={draft.state} onchange={() => { draft.lower = draft.upper = draft.cd = ""; }}>
+        <option value="" disabled>Choose a state</option>
+        {#each states as s (s.code)}<option value={s.code}>{s.name}</option>{/each}
+      </select>
+    </label>
+    {#if draft.state}
+      {#if rosterBusy}
+        <p class="note" role="status">Reading who holds each seat in {nameOf(draft.state)}…</p>
+      {:else if rosterError}
+        <p class="error" role="alert">Couldn't read {nameOf(draft.state)}'s legislators: {rosterError}</p>
+      {:else}
+        <div class="grid">
+          <label class="field">
+            <span>State House district</span>
+            <select bind:value={draft.lower}>
+              <option value="" disabled>Choose</option>
+              {#each lowerSeats as s (s.district)}<option value={s.district}>{s.district} · {s.holder}</option>{/each}
+            </select>
+          </label>
+          <label class="field">
+            <span>State Senate district</span>
+            <select bind:value={draft.upper}>
+              <option value="" disabled>Choose</option>
+              {#each upperSeats as s (s.district)}<option value={s.district}>{s.district} · {s.holder}</option>{/each}
+            </select>
+          </label>
+          <label class="field">
+            <span>U.S. House district</span>
+            <select bind:value={draft.cd}>
+              <option value="" disabled>Choose</option>
+              {#each cdSeats as s (s.district)}<option value={s.district}>{s.district} · {s.holder}</option>{/each}
+            </select>
+          </label>
+        </div>
+      {/if}
+    {/if}
+
+    <details class="address" bind:open={addressOpen}>
+      <summary>Don't know your districts? Look up your address</summary>
+      <p class="notice">
+        This sends the address you type, once, to the U.S. Census Bureau's geocoder
+        (geocoding.geo.census.gov) to find its districts. Govbot keeps only the district numbers,
+        never the address.
+      </p>
+      <form class="row" onsubmit={(e) => { e.preventDefault(); void lookUp(); }}>
+        <input type="text" bind:value={address} placeholder="Street, city, state, ZIP" aria-label="Your address" autocomplete="street-address" />
+        <button class="primary sm" disabled={looking || !address.trim()}>{looking ? "Looking up…" : "Look up"}</button>
+      </form>
+      {#if lookupError}<p class="error" role="alert">{lookupError}</p>{/if}
+    </details>
+
+    <div class="actions">
+      <button class="primary" disabled={!whereDone} onclick={() => go("issues")}>Next: your issues</button>
+    </div>
+  </section>
+{:else if step === "issues"}
+  <section class="pane">
+    <p class="lede">Choose a few. Govbot finds the bills about them on your computer.</p>
+    <div class="chips" role="group" aria-label="Issues">
+      {#each ISSUES as t (t)}
+        <button class="chip" aria-pressed={draft.issues.includes(t)} onclick={() => toggle(t)}>{t}</button>
+      {/each}
+      {#each draft.issues.filter((t) => !(ISSUES as readonly string[]).includes(t)) as t (t)}
+        <button class="chip" aria-pressed="true" onclick={() => toggle(t)}>{t.replace(/-/g, " ")}</button>
+      {/each}
+    </div>
+    <form class="row" onsubmit={(e) => { e.preventDefault(); addOther(); }}>
+      <input type="text" bind:value={other} placeholder="Something else, e.g. renter protections" aria-label="Another issue" />
+      <button class="ghost sm" disabled={!issueTag(other)}>Add</button>
+    </form>
+    <div class="actions">
+      <button class="ghost" onclick={() => go("where")}>Back</button>
+      <button class="primary" disabled={!draft.issues.length} onclick={() => go("get")}>Next: get the data</button>
+    </div>
+  </section>
+{:else if step === "get"}
+  <section class="pane">
+    <p class="lede">Govbot downloads what it needs: {nameOf(draft.state)}'s current session, Congress, and who holds each seat.</p>
+    <ul class="getting">
+      {#each needed as code (code)}
+        {@const j = jurisdictions.find((x) => x.code === code)}
+        <li>
+          <b>{code === "usa" ? "Congress" : nameOf(code)}</b>
+          <span class="small">{j?.have ? "On this computer" : (progress(code) ?? (getting ? "Waiting…" : "To download"))}</span>
+        </li>
+      {/each}
+    </ul>
+    {#if getError}<p class="error" role="alert">Download didn't finish: {getError}</p>{/if}
+    <div class="actions">
+      <button class="ghost" onclick={() => go("issues")} disabled={getting}>Back</button>
+      <button class="primary" onclick={getData} disabled={getting}>{getting ? "Downloading…" : "Download and show my politicians"}</button>
+    </div>
+  </section>
+{:else if mine}
+  <div class="bar">
+    <p class="lede">
+      {nameOf(mine.state)} · House {mine.lower} · Senate {mine.upper} · U.S. House {mine.cd} ·
+      {mine.issues.map((t) => t.replace(/-/g, " ")).join(", ")}
+    </p>
+    <div class="row">
+      <button class="ghost sm" onclick={() => { draft = { ...mine! }; void go("where"); }}>Change</button>
+      <button class="ghost sm" onclick={forget}>Forget me</button>
+    </div>
+  </div>
+  {#if auditing}
+    <p class="note" role="status">Checking what your politicians did on your issues…</p>
+  {:else if auditError}
+    <p class="error" role="alert">Couldn't read what your politicians did: {auditError}</p>
+    <button class="ghost sm" onclick={() => mine && runAudit(mine)}>Try again</button>
+  {:else if audit}
+    <div class="coverage">
+      <p>{coverageLine(audit.coverage)}</p>
+      {#each audit.coverage.notes as n (n)}<p>{n}</p>{/each}
+    </div>
+    <div class="cards">
+      {#each cards as c (c.politician.id)}
+        {@const p = c.politician}
+        <article class="card" aria-labelledby={`p-${p.id}`}>
+          <header>
+            <span class="badge" aria-hidden="true">{initials(p.name)}</span>
+            <div>
+              <h2 id={`p-${p.id}`}>{p.name}</h2>
+              <p class="small">{p.party} · {p.office_label}{p.district ? `, district ${p.district}` : ""}</p>
+            </div>
+          </header>
+          <ul class="tags">
+            {#each Object.entries(c.by_tag) as [t, n] (t)}
+              <li>
+                <b>{tagWords(t)}</b>
+                <span>{n.sponsored + n.cosponsored} sponsored · {n.yes} yes · {n.no} no{n.not_voting ? ` · ${n.not_voting} didn't vote` : ""}</span>
+              </li>
+            {/each}
+          </ul>
+          {#if c.sponsored.length}
+            <h3>Sponsored</h3>
+            <ul class="items">
+              {#each c.sponsored as sp (sp.bill.deep_link)}
+                <li>
+                  <button class="bill-id" onclick={(e) => openBill(sp.bill, e.currentTarget)} aria-label={`Open ${sp.bill.identifier}, ${sp.bill.title}`}>{sp.bill.identifier}</button>
+                  <span class="what">{sp.bill.title}<span class="sub">{sp.role === "primary" ? "Sponsored" : "Co-sponsored"}{sp.date ? `, ${sp.date}` : ""}{matchNote(sp.match) ? ` · ${matchNote(sp.match)}` : ""}</span></span>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          {#if c.votes.length}
+            <h3>Votes</h3>
+            <ul class="items">
+              {#each c.votes as v (v.citation.path + v.date + v.motion)}
+                <li>
+                  <button class="bill-id" onclick={(e) => openBill(v.bill, e.currentTarget)} aria-label={`Open ${v.bill.identifier}, ${v.bill.title}`}>{v.bill.identifier}</button>
+                  <span class="what"><span><span class={`vote ${VOTE_CLASS[v.vote]}`}>{v.label}</span> {v.bill.title}</span><span class="sub">{v.motion}, {v.date} · {v.outcome === "pass" ? "Passed" : v.outcome === "fail" ? "Failed" : v.outcome}{v.counts ? ` ${v.counts.yes}-${v.counts.no}` : ""}{matchNote(v.match) ? ` · ${matchNote(v.match)}` : ""}</span></span>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          {#if !c.sponsored.length && !c.votes.length}<p class="small">Nothing on your issues in the downloaded data yet.</p>{/if}
+          {#if c.missed.roll_calls}<p class="small missed">{missedLine(c.missed)}</p>{/if}
+          {#each c.notes as n (n)}<p class="small">{n}</p>{/each}
+          {#if claude}
+            <button class="ghost sm" onclick={() => ask(p)}>{copied === p.id ? "Copied: paste it in Claude" : "Ask Claude about this"}</button>
+          {/if}
+        </article>
+      {/each}
+    </div>
+
+    <section class="feed" aria-labelledby="feed-h">
+      <h2 id="feed-h">What they did on your issues</h2>
+      {#if audit.feed.length}
+        <ol>
+          {#each audit.feed as f, i (i)}
+            <li>
+              <span class="when">{f.date}</span>
+              <span class={`kind ${f.kind}`}>{FEED_LABEL[f.kind]}</span>
+              <span class="what">{f.text}<span class="sub">{nameById.get(f.politician_id) ?? ""} · {f.citation.repo}/{f.citation.path}</span></span>
+              <button class="ghost sm" onclick={(e) => openBill(f.bill, e.currentTarget)} aria-label={`Open ${f.bill.identifier}`}>Open {f.bill.identifier}</button>
+            </li>
+          {/each}
+        </ol>
+      {:else}
+        <p class="small">Nothing yet on your issues in the downloaded data.</p>
+      {/if}
+    </section>
+  {/if}
+{/if}
+
+{#if open}
+  <BillPanel bill={open} onclose={closeBill} />
+{/if}
+
+<style>
+  .intro {
+    margin: 8px 0 18px;
+  }
+  .intro h1 {
+    margin: 0 0 10px;
+  }
+  .intro h1:focus {
+    outline: none;
+  }
+  .steps {
+    display: flex;
+    gap: 18px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    color: var(--gb-text-muted);
+    font-size: 14px;
+  }
+  .steps li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .steps li[aria-current="step"] {
+    color: var(--gb-text);
+    font-weight: 600;
+  }
+  .steps .n {
+    display: inline-grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 1px solid var(--gb-border-strong);
+    font-size: 12px;
+  }
+  .steps li[aria-current="step"] .n {
+    background: var(--gb-primary);
+    border-color: var(--gb-primary);
+    color: var(--gb-on-primary, #fff);
+  }
+  .pane {
+    background: var(--app-pane);
+    border: 1px solid var(--app-pane-border);
+    border-radius: var(--gb-radius-lg, 16px);
+    box-shadow: var(--app-lift);
+    padding: 20px 22px;
+    margin: 0 0 16px;
+  }
+  .lede {
+    margin: 0 0 14px;
+    color: var(--gb-text-muted);
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-weight: 600;
+    font-size: 14px;
+    margin-bottom: 14px;
+  }
+  /* The Explorer's filter fields (Explorer.svelte), so the two screens look alike. */
+  select,
+  input[type="text"] {
+    font: inherit;
+    font-size: 15px;
+    font-weight: 400;
+    color: var(--gb-text);
+    background-color: var(--app-inset);
+    border: 1px solid var(--gb-border-strong);
+    border-radius: var(--gb-radius);
+    padding: 0 10px;
+    height: 42px;
+    box-sizing: border-box;
+    max-width: 100%;
+  }
+  .field select {
+    max-width: 420px;
+  }
+  .grid .field select {
+    max-width: 100%;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .address {
+    margin: 6px 0 4px;
+  }
+  .address summary {
+    cursor: pointer;
+    color: var(--gb-link, var(--gb-primary));
+  }
+  .notice {
+    font-size: 13px;
+    color: var(--gb-text-muted);
+    margin: 10px 0;
+  }
+  .row {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  .row input {
+    flex: 1;
+  }
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 18px;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .chip {
+    font: inherit;
+    text-transform: capitalize;
+    padding: 6px 14px;
+    border-radius: var(--gb-radius-pill);
+    border: 1px solid var(--gb-border-strong);
+    background: none;
+    color: var(--gb-text);
+    cursor: pointer;
+  }
+  .chip[aria-pressed="true"] {
+    background: var(--gb-primary);
+    border-color: var(--gb-primary);
+    color: var(--gb-on-primary, #fff);
+  }
+  .getting {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .getting li {
+    display: flex;
+    justify-content: space-between;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--gb-border);
+  }
+  .bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .bar .lede {
+    margin: 0;
+    text-transform: none;
+  }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 14px;
+  }
+  .card {
+    background: var(--app-pane);
+    border: 1px solid var(--app-pane-border);
+    border-radius: var(--gb-radius-lg, 16px);
+    box-shadow: var(--app-lift);
+    padding: 16px 18px;
+  }
+  .card h2 {
+    margin: 0 0 4px;
+    font-size: 20px;
+  }
+  .coverage {
+    font-size: 13px;
+    color: var(--gb-text-muted);
+    margin: 0 0 14px;
+  }
+  .coverage p {
+    margin: 0 0 2px;
+  }
+  .card header {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    margin-bottom: 10px;
+  }
+  .card header .small {
+    margin: 0;
+  }
+  .badge {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: var(--app-inset);
+    border: 1px solid var(--gb-border);
+    font-weight: 700;
+    flex: none;
+  }
+  .card h3 {
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--gb-text-muted);
+    margin: 14px 0 6px;
+  }
+  .tags,
+  .items,
+  .feed ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .tags li {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 14px;
+    padding: 4px 0;
+    border-bottom: 1px solid var(--gb-border);
+  }
+  .tags b {
+    text-transform: capitalize;
+  }
+  .tags span {
+    color: var(--gb-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .items li,
+  .feed li {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    padding: 6px 0;
+  }
+  .bill-id {
+    font: inherit;
+    font-weight: 700;
+    background: none;
+    border: none;
+    padding: 0;
+    color: var(--gb-link, var(--gb-primary));
+    text-decoration: underline;
+    cursor: pointer;
+    flex: none;
+  }
+  .what {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+  }
+  .sub {
+    font-size: 12px;
+    color: var(--gb-text-muted);
+    overflow-wrap: anywhere;
+  }
+  .vote {
+    font-weight: 700;
+  }
+  .vote.yes {
+    color: var(--gb-success, #1e8e3e);
+  }
+  .vote.no {
+    color: var(--gb-danger, #c0392b);
+  }
+  .vote.nv {
+    color: var(--gb-text-muted);
+  }
+  .missed {
+    margin: 12px 0 8px;
+  }
+  .feed {
+    background: var(--app-pane);
+    border: 1px solid var(--app-pane-border);
+    border-radius: var(--gb-radius-lg, 16px);
+    box-shadow: var(--app-lift);
+    padding: 18px 20px;
+    margin: 16px 0;
+  }
+  .feed h2 {
+    margin: 0 0 8px;
+  }
+  .feed li {
+    border-bottom: 1px solid var(--gb-border);
+  }
+  .when {
+    font-variant-numeric: tabular-nums;
+    color: var(--gb-text-muted);
+    font-size: 13px;
+    flex: none;
+    width: 88px;
+  }
+  .kind {
+    flex: none;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: var(--gb-radius-pill);
+    background: var(--app-inset);
+    width: 82px;
+    text-align: center;
+  }
+  .error {
+    color: var(--gb-danger, #c0392b);
+  }
+</style>

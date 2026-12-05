@@ -1,0 +1,144 @@
+//! "My Politicians": the commands behind the tab of that name.
+//!
+//! - `locate_address`: the one network call the tab can make, and only when the person
+//!   asks: `govbot locate --dry-run`, which sends the address (on stdin, never an
+//!   argument) once to the U.S. Census geocoder and prints only the district ids. Nothing
+//!   is written: the window keeps the district numbers, never the address.
+//! - `my_audit`: `govbot audit` for the saved districts and issues, read from this computer
+//!   (schemas/govbot.audit.schema.json). Until that command ships, `GOVBOT_AUDIT_FIXTURE`
+//!   names a file to answer with instead, for building the screen.
+
+use std::io::Write;
+use std::process::Stdio;
+
+use super::{app_cli, blocking, command, data_dir, run_output, valid_code, workspace};
+
+/// A district as the roster writes it: "12", "12A", "at-large". Anything else could be a flag.
+fn valid_district(d: &str) -> Result<(), String> {
+    if !d.is_empty() && d.len() <= 12 && d.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') && !d.starts_with('-') {
+        Ok(())
+    } else {
+        Err(format!("{d:?} isn't a district"))
+    }
+}
+
+/// A tag name as the window makes it (`issueTag` in mine.ts): lower case, digits and "-".
+fn valid_tag(t: &str) -> Result<(), String> {
+    if !t.is_empty() && t.len() <= 40 && t.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && !t.starts_with('-') {
+        Ok(())
+    } else {
+        Err(format!("{t:?} isn't an issue name"))
+    }
+}
+
+fn audit_args(state: &str, lower: &str, upper: &str, cd: &str, tags: &[String]) -> Result<Vec<String>, String> {
+    if state.len() != 2 {
+        return Err(format!("{state:?} isn't a state"));
+    }
+    valid_code(state)?;
+    for d in [lower, upper, cd] {
+        valid_district(d)?;
+    }
+    if tags.is_empty() {
+        return Err("choose at least one issue".into());
+    }
+    for t in tags {
+        valid_tag(t)?;
+    }
+    Ok(vec![
+        "audit".into(),
+        format!("--state={state}"),
+        format!("--lower={lower}"),
+        format!("--upper={upper}"),
+        format!("--cd={cd}"),
+        format!("--tags={}", tags.join(",")),
+        format!("--govbot-dir={}", data_dir().display()),
+    ])
+}
+
+/// What the person's politicians did on their issues: `govbot audit`'s JSON.
+#[tauri::command]
+pub async fn my_audit(state: String, lower: String, upper: String, cd: String, tags: Vec<String>) -> Result<String, String> {
+    blocking(move || {
+        let args = audit_args(&state, &lower, &upper, &cd, &tags)?;
+        if let Ok(file) = std::env::var("GOVBOT_AUDIT_FIXTURE") {
+            return std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"));
+        }
+        let mut c = command(app_cli());
+        c.args(&args).current_dir(workspace());
+        run_output(c, "govbot audit")
+    })
+    .await
+}
+
+/// What `govbot locate` exits with when the address isn't found, or Census can't be reached.
+fn locate_problem(code: Option<i32>, stderr: &str) -> String {
+    match code {
+        Some(3) => "The Census geocoder didn't find that address. Check the street and ZIP code, or pick your districts instead.".into(),
+        Some(4) => "Couldn't reach the Census geocoder. Check your connection, or pick your districts instead.".into(),
+        _ => format!("The address lookup failed: {}", stderr.trim()),
+    }
+}
+
+fn locate_inner(address: &str) -> Result<String, String> {
+    let address = address.trim();
+    if address.is_empty() || address.len() > 300 || address.contains('\n') {
+        return Err("Type one address on one line.".into());
+    }
+    let mut c = command(app_cli());
+    c.args(["locate", "--dry-run"])
+        .current_dir(workspace())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = c.spawn().map_err(|e| format!("govbot: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        writeln!(stdin, "{address}").map_err(|e| format!("govbot: {e}"))?;
+    }
+    let out = child.wait_with_output().map_err(|e| format!("govbot: {e}"))?;
+    if out.status.success() {
+        String::from_utf8(out.stdout).map_err(|e| format!("reading the districts: {e}"))
+    } else {
+        Err(locate_problem(out.status.code(), &String::from_utf8_lossy(&out.stderr)))
+    }
+}
+
+/// The districts for an address: `govbot locate`'s JSON (`{state, divisions: [{ocd, kind}]}`).
+#[tauri::command]
+pub async fn locate_address(address: String) -> Result<String, String> {
+    blocking(move || locate_inner(&address)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_is_one_short_line() {
+        assert!(locate_inner("").is_err());
+        assert!(locate_inner("1 Main St\n--manual il").is_err());
+        assert!(locate_inner(&"x".repeat(301)).is_err());
+    }
+
+    #[test]
+    fn audit_arguments_are_checked_before_they_reach_the_cli() {
+        let tags = vec!["housing".to_string(), "renter-protections".to_string()];
+        let a = audit_args("il", "12", "6", "7", &tags).unwrap();
+        assert_eq!(&a[..6], ["audit", "--state=il", "--lower=12", "--upper=6", "--cd=7", "--tags=housing,renter-protections"]);
+        assert!(a[6].starts_with("--govbot-dir="));
+        assert!(audit_args("il", "at-large", "6", "12A", &tags).is_ok());
+        for (s, l, u, c) in [("usa", "1", "1", "1"), ("IL", "1", "1", "1"), ("il", "--yes", "1", "1"), ("il", "1", "", "1"), ("il", "1", "1", "1 2")] {
+            assert!(audit_args(s, l, u, c, &tags).is_err(), "{s} {l} {u} {c}");
+        }
+        assert!(audit_args("il", "1", "1", "1", &[]).is_err());
+        assert!(audit_args("il", "1", "1", "1", &["Housing".into()]).is_err());
+        assert!(audit_args("il", "1", "1", "1", &["-x".into()]).is_err());
+    }
+
+    #[test]
+    fn the_exit_codes_read_plainly() {
+        assert!(locate_problem(Some(3), "").contains("didn't find"));
+        assert!(locate_problem(Some(4), "").contains("Couldn't reach"));
+        assert!(locate_problem(Some(1), "boom").ends_with("boom"));
+    }
+}

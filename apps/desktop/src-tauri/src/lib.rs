@@ -29,6 +29,7 @@ mod connect;
 mod csv_export;
 mod folder;
 mod overview;
+mod politicians;
 mod people;
 mod query_bill;
 
@@ -338,10 +339,9 @@ const VC_RUNTIME: [&str; 4] = ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp1
 fn install_vc_runtime() -> Result<Vec<String>, String> {
     let mut installed = Vec::new();
     for name in VC_RUNTIME {
-        if let Ok(src) = bundled(name) {
-            if install_file(&src, name)? {
-                installed.push(name.to_string());
-            }
+        let Ok(src) = bundled(name) else { continue };
+        if install_file(&src, name)? {
+            installed.push(name.to_string());
         }
     }
     Ok(installed)
@@ -917,6 +917,17 @@ fn read_catalog(codes: &[String]) -> Result<String, String> {
     }
 }
 
+/// A CLI command's stdout when it succeeds, its stderr when it doesn't (for JSON answers,
+/// where run_checked's mixing of the two would spoil the JSON).
+fn run_output(mut c: Command, what: &str) -> Result<String, String> {
+    let out = c.output().map_err(|e| format!("{what}: {e}"))?;
+    if out.status.success() {
+        String::from_utf8(out.stdout).map_err(|e| format!("{what}: {e}"))
+    } else {
+        Err(format!("{what} failed: {}", String::from_utf8_lossy(&out.stderr).trim()))
+    }
+}
+
 /// Download one part of a jurisdiction, or update it if it's already here.
 #[tauri::command]
 async fn download(app: AppHandle, code: String, part: String) -> Result<String, String> {
@@ -1025,6 +1036,8 @@ pub fn run() {
             csv_export::export_csv,
             people::people_roster,
             people::fetch_roster,
+            politicians::locate_address,
+            politicians::my_audit,
         ])
         .setup(|app| {
             register_link_scheme(app);

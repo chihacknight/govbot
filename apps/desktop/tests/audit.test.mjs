@@ -1,0 +1,35 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { askClaude, billRef, byOffice, coverageLine, initials, matchNote, missedLine, readAudit } from "../src/politicians/audit.ts";
+
+const text = readFileSync(new URL("./fixtures/audit/audit.il.json", import.meta.url), "utf8");
+
+test("the IL fixture reads, cards in office order", () => {
+  const a = readAudit(text);
+  const order = [...a.politicians].sort(byOffice).map((p) => p.politician.office);
+  assert.deepEqual(order, ["state_house", "state_senate", "us_house", "us_senate", "us_senate"]);
+  assert.throws(() => readAudit(JSON.stringify({ schema: 2 })), /can't read/);
+});
+
+test("a feed item opens its bill in the panel", () => {
+  const a = readAudit(text);
+  assert.deepEqual(billRef(a.feed[0].bill), {
+    state: "il", session: "104th", bill: "SB1980", id: "SB1980",
+    latest_action: "2026-08-09", latest_action_desc: "Public Act 104-0201",
+  });
+});
+
+test("plain lines: missed votes, matches, coverage, initials, the question for Claude", () => {
+  assert.equal(missedLine({ roll_calls: 2, not_voting: 1, share: 0.5 }), "Didn't vote on 1 of 2 roll calls (50%)");
+  assert.equal(missedLine({ roll_calls: 0, not_voting: 0, share: null }), "No roll calls on your issues yet");
+  assert.equal(missedLine({ roll_calls: 1, not_voting: 0, share: 0 }), "Voted on the one roll call on your issues");
+  assert.equal(matchNote({ confidence: "exact", method: "bioguide" }), "");
+  assert.equal(matchNote({ confidence: "medium", method: "unique_surname", as_written: "Croke" }), 'Likely match (written "Croke"), check the record');
+  assert.equal(coverageLine({ sessions: [], bills_scanned: 11200, bills_tagged: 142, tagged_fraction: 0.62, notes: [] }),
+    "142 bills on your issues, out of 11,200 checked, 62% of them scored for your issues so far.");
+  assert.equal(initials("Margaret Croke"), "MC");
+  assert.equal(initials("Dick Durbin Jr."), "DJ");
+  const p = readAudit(text).politicians[0].politician;
+  assert.match(askClaude(p, ["housing", "renter-protections"]), /^Use Govbot: audit Margaret Croke \(State House, district 12, IL\) on housing, renter protections\./);
+});

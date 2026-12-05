@@ -9,6 +9,7 @@
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
+  import MyPoliticians from "../politicians/MyPoliticians.svelte";
   import { aboutLines, type Versions } from "../aboutVersions";
   import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
   import { flagFor } from "../explorer/flags.ts";
@@ -85,7 +86,7 @@
   let items = $state<Jurisdiction[] | null>(null);
   // Home (Connect Claude, Data) or the Explorer. A tile's Explore button opens the Explorer
   // on that jurisdiction; a finished download offers it.
-  let screen = $state<"home" | "explorer">("home");
+  let screen = $state<"home" | "explorer" | "politicians">("home");
   let exploreRequest = $state<{ code: string; n: number } | null>(null);
   let justDownloaded = $state<{ code: string; name: string } | null>(null);
   function explore(code: string) {
@@ -366,6 +367,14 @@
     return problem;
   }
 
+  /** My Politicians' setup: a jurisdiction's current session, by code. */
+  async function downloadCurrent(code: string): Promise<string> {
+    const j = items?.find((x) => x.code === code);
+    const p = j?.parts.find((x) => x.part === "current");
+    if (!j || !p) return `Govbot can't download ${code.toUpperCase()}`;
+    return data(j, p, "download");
+  }
+
   // GitHub reports a repository's packed size in KB; the files on disk come to about that much
   // or more. One request per archive the person asks about, so the unauthenticated limit is fine.
   async function askArchive(j: Jurisdiction, p: Part) {
@@ -502,6 +511,7 @@
     <nav class="views" aria-label="Views">
       <button aria-current={screen === "home" ? "page" : undefined} onclick={() => (screen = "home")}>Home</button>
       <button aria-current={screen === "explorer" ? "page" : undefined} onclick={() => { exploreRequest = null; screen = "explorer"; }}>Explorer</button>
+      <button aria-current={screen === "politicians" ? "page" : undefined} onclick={() => (screen = "politicians")}>My Politicians</button>
     </nav>
     <div class="glass">
       <button
@@ -540,7 +550,14 @@
       <p class="note error" role="alert">Setup didn't finish: {setupError}</p>
     {/if}
 
-    {#if screen === "explorer"}
+    {#if screen === "politicians"}
+      <MyPoliticians
+        jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name, have: j.parts.some((p) => p.part === "current" && p.cloned) }))}
+        download={downloadCurrent}
+        progress={(code) => working[`${code}:current`]}
+        claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
+      />
+    {:else if screen === "explorer"}
       <Explorer {places} reading={items === null && !libraryError} folder={folder?.path ?? ""} request={exploreRequest}
         {goToData}
         jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}

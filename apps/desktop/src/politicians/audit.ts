@@ -1,0 +1,145 @@
+// `govbot audit`'s answer (schemas/govbot.audit.schema.json) and the few things the dashboard
+// works out from it. Pure, so `npm test` covers it against the IL fixture.
+
+import type { BillRef } from "../explorer/explorer.ts";
+
+export type BillRefOut = {
+  jurisdiction: string;
+  session: string;
+  identifier: string;
+  title: string;
+  deep_link: string;
+  tags?: { tag: string; score: number }[];
+  latest_action?: string | null;
+  latest_action_date?: string | null;
+};
+export type Citation = { repo: string; commit?: string; path: string; source_url?: string };
+export type Match = { confidence: "exact" | "high" | "medium"; method: string; as_written?: string };
+export type Politician = {
+  id: string;
+  name: string;
+  party: string;
+  office: "state_house" | "state_senate" | "us_house" | "us_senate" | string;
+  office_label: string;
+  chamber: string;
+  district: string | null;
+  state: string;
+  bioguide?: string | null;
+  photo_url?: string | null;
+};
+export type Sponsorship = { bill: BillRefOut; role: "primary" | "cosponsor"; date?: string | null; match: Match; citation: Citation };
+export type VoteValue = "yes" | "no" | "not_voting" | "other";
+export type Vote = {
+  bill: BillRefOut;
+  vote: VoteValue;
+  label: string;
+  date: string;
+  motion: string;
+  chamber: string;
+  outcome: string;
+  counts?: { yes: number; no: number; not_voting: number; other: number };
+  match: Match;
+  citation: Citation;
+};
+export type Audited = {
+  politician: Politician;
+  sponsored: Sponsorship[];
+  votes: Vote[];
+  missed: { roll_calls: number; not_voting: number; share: number | null };
+  by_tag: Record<string, { sponsored: number; cosponsored: number; yes: number; no: number; not_voting: number }>;
+  unmatched?: { as_written: string; reason: string }[];
+  notes: string[];
+};
+export type FeedItem = {
+  date: string;
+  kind: "introduced" | "sponsored" | "voted" | "passed" | "signed";
+  politician_id: string;
+  text: string;
+  bill: BillRefOut;
+  vote?: VoteValue;
+  citation: Citation;
+};
+export type Audit = {
+  schema: 1;
+  generated_at: string;
+  state: string;
+  tags: string[];
+  since: string | null;
+  politicians: Audited[];
+  feed: FeedItem[];
+  coverage: { sessions: string[]; bills_scanned: number; bills_tagged: number; tagged_fraction: number | null; notes: string[] };
+};
+
+/** The answer, checked enough that the screen can trust its shape. */
+export function readAudit(text: string): Audit {
+  const v = JSON.parse(text);
+  if (v?.schema !== 1 || !Array.isArray(v.politicians) || !Array.isArray(v.feed) || !v.coverage) {
+    throw new Error("govbot audit gave an answer this version of Govbot can't read");
+  }
+  return v as Audit;
+}
+
+/** What the bill panel needs to open a bill from the audit. */
+export function billRef(b: BillRefOut): BillRef {
+  return {
+    state: b.jurisdiction,
+    session: b.session,
+    bill: b.identifier,
+    id: b.identifier,
+    latest_action: b.latest_action_date ?? undefined,
+    latest_action_desc: b.latest_action ?? undefined,
+  };
+}
+
+/** Card order: state house, state senate, U.S. House, then the senators. */
+const OFFICE_ORDER = ["state_house", "state_senate", "us_house", "us_senate"];
+export function byOffice(a: Audited, b: Audited): number {
+  const i = (x: Audited) => {
+    const k = OFFICE_ORDER.indexOf(x.politician.office);
+    return k === -1 ? OFFICE_ORDER.length : k;
+  };
+  return i(a) - i(b) || a.politician.name.localeCompare(b.politician.name);
+}
+
+/** "Rep. Croke missed 1 of 2 roll calls (50%)", or what to say when there were none. */
+export function missedLine(m: Audited["missed"]): string {
+  if (!m.roll_calls) return "No roll calls on your issues yet";
+  const calls = `${m.roll_calls} roll ${m.roll_calls === 1 ? "call" : "calls"}`;
+  if (!m.not_voting) return m.roll_calls === 1 ? "Voted on the one roll call on your issues" : `Voted on all ${calls} on your issues`;
+  const pct = Math.round((m.not_voting / m.roll_calls) * 100);
+  return `Didn't vote on ${m.not_voting} of ${m.roll_calls} roll ${m.roll_calls === 1 ? "call" : "calls"} (${pct}%)`;
+}
+
+/** The plain words for a match that isn't certain; "" when it is. */
+export function matchNote(m: Match): string {
+  if (m.confidence === "exact") return "";
+  const how = m.as_written ? ` (written "${m.as_written}")` : "";
+  return m.confidence === "high" ? `Name matched${how}` : `Likely match${how}, check the record`;
+}
+
+/** Initials for the card's badge: "Margaret Croke" -> "MC". */
+export function initials(name: string): string {
+  const w = name.split(/\s+/).filter((x) => /\p{L}/u.test(x[0] ?? ""));
+  return ((w[0]?.[0] ?? "") + (w.length > 1 ? w[w.length - 1][0] : "")).toUpperCase();
+}
+
+/** The feed's verb for each kind, as a short label. */
+export const FEED_LABEL: Record<FeedItem["kind"], string> = {
+  introduced: "Introduced",
+  sponsored: "Sponsored",
+  voted: "Voted",
+  passed: "Passed",
+  signed: "Signed",
+};
+
+/** The coverage line: how much of the downloaded data the issues could be checked against. */
+export function coverageLine(c: Audit["coverage"]): string {
+  const frac = c.tagged_fraction === null ? "" : `, ${Math.round(c.tagged_fraction * 100)}% of them scored for your issues so far`;
+  return `${c.bills_tagged.toLocaleString("en-US")} bills on your issues, out of ${c.bills_scanned.toLocaleString("en-US")} checked${frac}.`;
+}
+
+/** A question for Claude about one politician on the person's issues. */
+export function askClaude(p: Politician, tags: string[]): string {
+  const issues = tags.map((t) => t.replace(/-/g, " ")).join(", ");
+  return `Use Govbot: audit ${p.name} (${p.office_label}${p.district ? `, district ${p.district}` : ""}, ${p.state.toUpperCase()}) on ${issues}. Cite every bill and roll call.`;
+}
