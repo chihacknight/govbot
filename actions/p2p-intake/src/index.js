@@ -133,6 +133,8 @@ export default {
         const key = `${prefix}${m.tarball_sha256}.json`;
         if (!(await e.BUCKET.head(key))) {
           // A cap per signer and job, so one delegate can't fill the bucket or bury the others.
+          // List-then-put: parallel POSTs from one key can pass the cap by a few. Acceptable: the WAF
+          // rate rule (README step 7) bounds how many arrive at once, and each needs a delegated key.
           const cap = Number(e.RESULTS_PER_KEY || 20);
           const mine = await e.BUCKET.list({ prefix, limit: cap });
           if (mine.objects.length >= cap) return json({ error: `at most ${cap} results per key for a job` }, 429);

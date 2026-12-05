@@ -295,6 +295,9 @@ pub fn run_container(job: &Job, work_dir: &Path, name: &str, log: &Path) -> Resu
         .args(["--cpus", &job.cpus.to_string(), "--memory", &format!("{}m", job.memory_mb)])
         .args(["--pids-limit", "512", "--security-opt", "no-new-privileges", "--cap-drop", "ALL"])
         .args(["--read-only", "--tmpfs", "/tmp:rw,size=256m"])
+        // Output comes back over the attached stream into scrape.log; Docker keeps no log file
+        // of its own (its default json-file log has no size limit).
+        .args(["--log-driver", "none"])
         .args(user_args(&data)?)
         .args(["-v", &format!("{}:/opt/openstates/openstates/_data", host_path(&data)?)])
         .args(["-v", &format!("{}:/opt/openstates/openstates/_cache", host_path(&cache)?)])
@@ -583,8 +586,9 @@ fn read_tarball(path: &Path, state: &str) -> Result<Vec<(String, Vec<u8>)>> {
     Ok(out)
 }
 
-fn is_http_url(v: &serde_json::Value) -> bool {
-    v.as_str().map(|s| s.starts_with("https://") || s.starts_with("http://")).unwrap_or(false)
+/// A source URL as OpenStates writes them: http(s), or ftp for states that publish files there.
+fn is_source_url(v: &serde_json::Value) -> bool {
+    v.as_str().map(|s| ["https://", "http://", "ftp://"].iter().any(|p| s.starts_with(p))).unwrap_or(false)
 }
 
 /// Bill identifiers as OpenStates writes them ("HB 1", "SJR 2", "HB 1001-A"): printed in
@@ -595,12 +599,12 @@ fn identifier_ok(s: &str) -> bool {
 
 /// The shape OpenStates writes for each kind of file (the parts later stages rely on). Full JSON
 /// Schema validation against actions/scrape/schemas/ is a follow-up.
-fn check_shape(name: &str, v: &serde_json::Value, job: &Job) -> std::result::Result<(), String> {
+fn check_shape(name: &str, v: &serde_json::Value, job: &Job, hosts: &BTreeSet<String>) -> std::result::Result<(), String> {
     let juris = format!("ocd-jurisdiction/country:us/state:{}/government", job.state);
     let obj = v.as_object().ok_or("not a JSON object")?;
     let s = |k: &str| obj.get(k).and_then(|x| x.as_str());
     let arr = |k: &str| obj.get(k).map(|x| x.is_array()).unwrap_or(false);
-    let sources_ok = obj.get("sources").and_then(|x| x.as_array()).map(|a| !a.is_empty() && a.iter().all(|s| is_http_url(&s["url"]))).unwrap_or(false);
+    let sources_ok = obj.get("sources").and_then(|x| x.as_array()).map(|a| !a.is_empty() && a.iter().all(|s| is_source_url(&s["url"]))).unwrap_or(false);
     if name.starts_with("bill_") {
         if !s("identifier").is_some_and(identifier_ok) || s("title").is_none() {
             return Err("bill without a plain identifier, or without a title".into());
@@ -612,7 +616,13 @@ fn check_shape(name: &str, v: &serde_json::Value, job: &Job) -> std::result::Res
             return Err("bill from another jurisdiction".into());
         }
         if !arr("actions") || !arr("sponsorships") || !sources_ok {
-            return Err("bill without actions, sponsorships or http(s) sources".into());
+            return Err("bill without actions, sponsorships or http(s)/ftp sources".into());
+        }
+        // Every bill, sampled or not, must have a source the spot check could fetch: https, on
+        // the job's signed source_hosts, naming the bill. A bill that points elsewhere can't be
+        // checked, so it can't land.
+        if let Err(e) = verifiable_source(v, s("identifier").unwrap_or_default(), hosts) {
+            return Err(format!("no checkable source ({e})"));
         }
     } else if name.starts_with("vote_event_") {
         if s("legislative_session") != Some(job.session.as_str()) || !arr("votes") || !arr("counts") {
@@ -632,12 +642,36 @@ fn check_shape(name: &str, v: &serde_json::Value, job: &Job) -> std::result::Res
     Ok(())
 }
 
-/// What land needs from the data we already have: each bill's title by identifier, the hosts
-/// its sources name, and the newest `scraped_at`.
+/// What land compares a bill on: its title, and the actions and sponsors it has. A new scrape
+/// may add actions and sponsors (a session moves on) but not drop or rewrite one.
+#[derive(Default, Clone, PartialEq, Debug)]
+pub struct BillFacts {
+    pub title: String,
+    pub actions: BTreeSet<String>,
+    pub sponsors: BTreeSet<String>,
+}
+
+impl BillFacts {
+    pub fn of(v: &serde_json::Value) -> Self {
+        let key = |x: &serde_json::Value, fields: &[&str]| fields.iter().map(|f| x[*f].to_string()).collect::<Vec<_>>().join("|");
+        BillFacts {
+            title: v["title"].as_str().unwrap_or_default().to_string(),
+            actions: v["actions"].as_array().into_iter().flatten().map(|a| key(a, &["date", "description", "organization_id", "classification"])).collect(),
+            sponsors: v["sponsorships"].as_array().into_iter().flatten().map(|a| key(a, &["name", "classification", "primary"])).collect(),
+        }
+    }
+
+    /// Is `new` an edit of `self` (title changed, or an action or sponsor gone or rewritten)?
+    pub fn edited_by(&self, new: &BillFacts) -> bool {
+        self.title != new.title || !self.actions.is_subset(&new.actions) || !self.sponsors.is_subset(&new.sponsors)
+    }
+}
+
+/// What land needs from the data we already have: each bill's facts by identifier, and the
+/// newest `scraped_at`.
 #[derive(Default)]
 struct Existing {
-    titles: BTreeMap<String, String>,
-    hosts: BTreeSet<String>,
+    bills: BTreeMap<String, BillFacts>,
     newest: Option<DateTime<Utc>>,
 }
 
@@ -650,12 +684,7 @@ fn read_existing(dir: &Path) -> Result<Existing> {
         }
         let Ok(v) = serde_json::from_slice::<serde_json::Value>(&fs::read(e.path())?) else { continue };
         if let Some(id) = v["identifier"].as_str() {
-            ex.titles.insert(id.to_string(), v["title"].as_str().unwrap_or_default().to_string());
-        }
-        for s in v["sources"].as_array().into_iter().flatten() {
-            if let Some(h) = s["url"].as_str().and_then(|u| reqwest::Url::parse(u).ok()).and_then(|u| u.host_str().map(str::to_lowercase)) {
-                ex.hosts.insert(h);
-            }
+            ex.bills.insert(id.to_string(), BillFacts::of(&v));
         }
         if let Some(t) = v["scraped_at"].as_str().and_then(|t| DateTime::parse_from_rfc3339(t).ok()) {
             let t = t.with_timezone(&Utc);
@@ -707,48 +736,81 @@ pub fn spot_url_ok(url: &str, identifier: &str, hosts: &BTreeSet<String>) -> std
     if !hosts.contains(&host) {
         return Err(format!("host {host:?} is not one of the state's legislature hosts"));
     }
+    if u.port().is_some() || !u.username().is_empty() || u.password().is_some() {
+        return Err("URL with a port or user name".into());
+    }
     let pat = identifier_pattern(identifier).ok_or("identifier has no letters+number form")?;
-    let decoded = url.replace("%20", " ").replace('+', " ");
-    if !pat.is_match(&decoded) {
+    // The path or query must name the bill ("/Bills/SF0001", "?Bill=HB1"); a fragment is never
+    // sent to the server, so "/AllBills#SF0001" doesn't count.
+    let asked = format!("{}?{}", u.path(), u.query().unwrap_or_default()).replace("%20", " ").replace('+', " ");
+    if !pat.is_match(&asked) {
         return Err("the URL does not name the bill".into());
     }
     Ok(u)
 }
 
-/// Refuse hosts that resolve to private, loopback or link-local addresses (an allowlisted name
-/// pointed inward must not turn the land host into a proxy for its own network).
-fn resolves_public(host: &str) -> bool {
-    use std::net::{IpAddr, ToSocketAddrs};
-    let Ok(addrs) = (host, 443).to_socket_addrs() else { return false };
-    let addrs: Vec<_> = addrs.collect();
-    !addrs.is_empty()
-        && addrs.iter().all(|a| match a.ip() {
-            IpAddr::V4(ip) => !(ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() || ip.is_broadcast() || ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])),
-            IpAddr::V6(ip) => !(ip.is_loopback() || ip.is_unspecified() || (ip.segments()[0] & 0xfe00) == 0xfc00 || (ip.segments()[0] & 0xffc0) == 0xfe80),
-        })
+/// The first of a bill's sources that the spot check may fetch, or why none is.
+pub fn verifiable_source(v: &serde_json::Value, identifier: &str, hosts: &BTreeSet<String>) -> std::result::Result<reqwest::Url, String> {
+    let mut first_err = "no sources".to_string();
+    for (i, src) in v["sources"].as_array().into_iter().flatten().enumerate() {
+        match spot_url_ok(src["url"].as_str().unwrap_or_default(), identifier, hosts) {
+            Ok(u) => return Ok(u),
+            Err(e) if i == 0 => first_err = e,
+            Err(_) => {}
+        }
+    }
+    Err(first_err)
+}
+
+/// Is this an address on the public internet? Refuses private, loopback, link-local, CGNAT,
+/// 0.0.0.0/8, multicast, unique-local, and IPv4 written as IPv6.
+pub fn ip_is_public(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(ip) => {
+            let o = ip.octets();
+            !(ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_broadcast() || ip.is_multicast() || o[0] == 0 || (o[0] == 100 && (64..128).contains(&o[1])))
+        }
+        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+            Some(v4) => ip_is_public(IpAddr::V4(v4)),
+            None => !(ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() || (ip.segments()[0] & 0xfe00) == 0xfc00 || (ip.segments()[0] & 0xffc0) == 0xfe80),
+        },
+    }
+}
+
+/// Resolve a host once and return its addresses if every one is public. The fetch is then pinned
+/// to these (so a second DNS answer can't point it inward).
+fn public_addrs(host: &str) -> std::result::Result<Vec<std::net::SocketAddr>, String> {
+    use std::net::ToSocketAddrs;
+    let addrs: Vec<_> = (host, 443).to_socket_addrs().map_err(|e| format!("does not resolve: {e}"))?.collect();
+    if addrs.is_empty() || !addrs.iter().all(|a| ip_is_public(a.ip())) {
+        return Err("host does not resolve to a public address".into());
+    }
+    Ok(addrs)
 }
 
 fn spot_check(bills: &[(String, serde_json::Value)], n: usize, seed: &str, hosts: &BTreeSet<String>) -> Vec<SpotCheck> {
     let mut ranked: Vec<&(String, serde_json::Value)> = bills.iter().collect();
     ranked.sort_by_key(|(id, _)| signing::hex(&Sha256::digest(format!("{seed}|{id}"))));
-    // Redirects only within the same host, at most 3.
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .user_agent(concat!("govbot-land/", env!("CARGO_PKG_VERSION")))
-        .redirect(reqwest::redirect::Policy::custom(|a| {
-            let same = a.previous().first().and_then(|u| u.host_str()) == a.url().host_str();
-            if a.previous().len() > 3 || !same || a.url().scheme() != "https" { a.stop() } else { a.follow() }
-        }))
-        .build();
     let mut out = vec![];
     for (id, v) in ranked.into_iter().take(n) {
-        let url = v["sources"][0]["url"].as_str().unwrap_or_default().to_string();
-        let mut sc = SpotCheck { identifier: id.clone(), url: url.clone(), ..Default::default() };
-        let checked = spot_url_ok(&url, id, hosts).and_then(|u| {
-            if resolves_public(u.host_str().unwrap_or_default()) { Ok(u) } else { Err("host does not resolve to a public address".into()) }
-        });
-        let u = match checked {
+        let mut sc = SpotCheck { identifier: id.clone(), ..Default::default() };
+        // A source the policy refuses counts against the result: a bill we can't check is not
+        // neutral. (check_shape already requires one, so this is a second line.)
+        let u = match verifiable_source(v, id, hosts) {
             Ok(u) => u,
+            Err(e) => {
+                sc.url = v["sources"][0]["url"].as_str().unwrap_or_default().to_string();
+                sc.outcome = "mismatch".into();
+                sc.detail = format!("no checkable source: {e}");
+                out.push(sc);
+                continue;
+            }
+        };
+        sc.url = u.to_string();
+        let host = u.host_str().unwrap_or_default().to_string();
+        let addrs = match public_addrs(&host) {
+            Ok(a) => a,
             Err(e) => {
                 sc.outcome = "unreachable".into();
                 sc.detail = e;
@@ -756,8 +818,19 @@ fn spot_check(bills: &[(String, serde_json::Value)], n: usize, seed: &str, hosts
                 continue;
             }
         };
+        // Pinned to the addresses just checked; redirects only within the same host (so the pin
+        // covers them), https, at most 3.
+        let client = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .user_agent(concat!("govbot-land/", env!("CARGO_PKG_VERSION")))
+            .resolve_to_addrs(&host, &addrs)
+            .redirect(reqwest::redirect::Policy::custom(|a| {
+                let same = a.previous().first().and_then(|u| u.host_str()) == a.url().host_str();
+                if a.previous().len() > 3 || !same || a.url().scheme() != "https" || a.url().port().is_some() { a.stop() } else { a.follow() }
+            }))
+            .build();
         let pat = identifier_pattern(id).expect("checked by spot_url_ok");
-        match client.as_ref().map_err(|e| anyhow!("{e}")).and_then(|c| Ok(c.get(u).send()?)) {
+        match client.map_err(|e| anyhow!("{e}")).and_then(|c| Ok(c.get(u).send()?)) {
             Ok(r) if r.status().is_success() => {
                 let mut body = String::new();
                 let _ = r.take(5_000_000).read_to_string(&mut body);
@@ -798,13 +871,18 @@ pub struct LandOptions<'a> {
     pub spot_checks: usize,
 }
 
-/// More edited titles than this (and more than 10% of the bills) holds a result for a person.
+/// More edited bills than this (and more than 10% of the bills) holds a result for a person.
 const MAX_EDITED: usize = 3;
 
 /// Run every land check on one result. `<out>/_data/<st>/` is cleared first and written only
 /// when the verdict is land, so it never shows an older result.
 pub fn land(o: &LandOptions) -> Result<LandReport> {
     let mut r = LandReport { verdict: "reject".into(), ..Default::default() };
+    // Whatever happens below, --out never shows an earlier result's tree.
+    let old = o.out.join("_data");
+    if old.exists() {
+        fs::remove_dir_all(&old)?;
+    }
     let env: Envelope = serde_json::from_slice(&fs::read(o.result_env)?)?;
     if env.payload_type != TYPE_RESULT {
         r.check("signature", false, "not a result envelope");
@@ -823,9 +901,6 @@ pub fn land(o: &LandOptions) -> Result<LandReport> {
         return Ok(r);
     };
     let dest = o.out.join("_data").join(&job.state);
-    if dest.exists() {
-        fs::remove_dir_all(&dest)?;
-    }
     // Delegation: the keys the publisher-signed work list names for this job, role result.
     let mut ring = Keyring::default();
     for d in &job.delegates {
@@ -887,14 +962,27 @@ pub fn land(o: &LandOptions) -> Result<LandReport> {
         return Ok(r);
     }
 
+    // Only the signed work list says which hosts are the legislature's; never the result, and
+    // never data that earlier volunteers landed.
+    let hosts: BTreeSet<String> = job.source_hosts.iter().cloned().collect();
+    if hosts.is_empty() {
+        r.verdict = "hold".into();
+        r.check("source hosts", false, "the job lists no source_hosts, so nothing can be checked");
+        return Ok(r);
+    }
     let mut bad = vec![];
     let mut bills = vec![];
+    let mut seen_ids = BTreeSet::new();
     for (name, bytes) in &files {
         match serde_json::from_slice::<serde_json::Value>(bytes) {
-            Ok(v) => match check_shape(name, &v, job) {
+            Ok(v) => match check_shape(name, &v, job, &hosts) {
                 Ok(()) => {
                     if name.starts_with("bill_") {
-                        bills.push((v["identifier"].as_str().unwrap_or_default().to_string(), v));
+                        let id = v["identifier"].as_str().unwrap_or_default().to_string();
+                        if !seen_ids.insert(id.clone()) {
+                            bad.push(format!("{name}: a second bill {id:?}"));
+                        }
+                        bills.push((id, v));
                     }
                 }
                 Err(e) => bad.push(format!("{name}: {e}")),
@@ -912,17 +1000,16 @@ pub fn land(o: &LandOptions) -> Result<LandReport> {
     // Against the data we have: no bill may disappear, few titles may change, and the scrape
     // must be newer than what we hold (an old scrape replayed would roll actions back).
     r.verdict = "hold".into();
-    let mut hosts: BTreeSet<String> = job.source_hosts.iter().cloned().collect();
     match o.existing {
         Some(dir) => {
             let ex = read_existing(dir)?;
-            let fresh: BTreeMap<&str, &str> = bills.iter().map(|(id, v)| (id.as_str(), v["title"].as_str().unwrap_or_default())).collect();
-            r.added = fresh.keys().filter(|id| !ex.titles.contains_key(**id)).map(|s| s.to_string()).collect();
-            r.removed = ex.titles.keys().filter(|id| !fresh.contains_key(id.as_str())).cloned().collect();
-            r.edited = ex.titles.iter().filter(|(id, t)| fresh.get(id.as_str()).is_some_and(|f| f != t)).map(|(id, _)| id.clone()).collect();
+            let fresh: BTreeMap<&str, BillFacts> = bills.iter().map(|(id, v)| (id.as_str(), BillFacts::of(v))).collect();
+            r.added = fresh.keys().filter(|id| !ex.bills.contains_key(**id)).map(|s| s.to_string()).collect();
+            r.removed = ex.bills.keys().filter(|id| !fresh.contains_key(id.as_str())).cloned().collect();
+            r.edited = ex.bills.iter().filter(|(id, old)| fresh.get(id.as_str()).is_some_and(|new| old.edited_by(new))).map(|(id, _)| id.clone()).collect();
             let edit_limit = MAX_EDITED.max(bills.len() / 10);
             let ok = r.removed.is_empty() && r.edited.len() <= edit_limit;
-            if !r.check("against our data", ok, format!("{} bills now, {} before: +{} -{}, {} titles changed (limit {edit_limit})", fresh.len(), ex.titles.len(), r.added.len(), r.removed.len(), r.edited.len())) {
+            if !r.check("against our data", ok, format!("{} bills now, {} before: +{} -{}, {} edited: title changed or an action or sponsor dropped (limit {edit_limit})", fresh.len(), ex.bills.len(), r.added.len(), r.removed.len(), r.edited.len())) {
                 return Ok(r);
             }
             if let Some(newest) = ex.newest {
@@ -930,7 +1017,6 @@ pub fn land(o: &LandOptions) -> Result<LandReport> {
                     return Ok(r);
                 }
             }
-            hosts.extend(ex.hosts);
         }
         None => {
             r.check("against our data", true, "first scrape of this session (--first-scrape)");
@@ -943,8 +1029,10 @@ pub fn land(o: &LandOptions) -> Result<LandReport> {
     r.spot_checks = spot_check(&bills, o.spot_checks, &r.spot_seed, &hosts);
     let pass = r.spot_checks.iter().filter(|s| s.outcome == "pass").count();
     let mismatch = r.spot_checks.iter().filter(|s| s.outcome == "mismatch").count();
-    let spot_ok = o.spot_checks == 0 || (pass > 0 && mismatch == 0);
-    r.check("spot check", spot_ok, format!("{pass} pass, {mismatch} mismatch, {} unreachable; hosts {hosts:?}", r.spot_checks.len() - pass - mismatch));
+    // No mismatch, and at least half the sample confirmed: unreachable pages are not a pass.
+    let sampled = r.spot_checks.len();
+    let spot_ok = o.spot_checks == 0 || (mismatch == 0 && pass > 0 && pass * 2 >= sampled);
+    r.check("spot check", spot_ok, format!("{pass} pass, {mismatch} mismatch, {} unreachable of {sampled} (need half to pass); hosts {hosts:?}", sampled - pass - mismatch));
     if !spot_ok {
         return Ok(r);
     }
@@ -1209,7 +1297,7 @@ mod tests {
         serde_json::json!({
             "identifier": id, "title": "t", "legislative_session": "2027",
             "jurisdiction": {"id": "ocd-jurisdiction/country:us/state:wy/government"},
-            "actions": [], "sponsorships": [], "sources": [{"url": "https://wyoleg.gov/Legislation/2027/x"}],
+            "actions": [], "sponsorships": [], "sources": [{"url": format!("https://wyoleg.gov/Legislation/2027/{}", id.replace(' ', ""))}],
         })
     }
 
@@ -1251,6 +1339,8 @@ mod tests {
     #[test]
     fn shape_checks_catch_wrong_session_state_and_sources() {
         let j = job();
+        let hosts: BTreeSet<String> = j.source_hosts.iter().cloned().collect();
+        let check_shape = |n: &str, v: &serde_json::Value, j: &Job| check_shape(n, v, j, &hosts);
         assert!(check_shape("bill_1.json", &bill("HB 1"), &j).is_ok());
         let mut b = bill("HB 1");
         b["legislative_session"] = "2025".into();
@@ -1262,6 +1352,16 @@ mod tests {
         b["sources"] = serde_json::json!([{"url": "file:///etc/passwd"}]);
         assert!(check_shape("bill_1.json", &b, &j).is_err());
         assert!(check_shape("evil.json", &bill("HB 1"), &j).is_err());
+        // Every bill needs a source the spot check could fetch, sampled or not.
+        for url in ["https://example.com/HB1", "https://wyoleg.gov/AllBills#HB1", "http://wyoleg.gov/HB1", "https://wyoleg.gov:8443/HB1"] {
+            let mut b = bill("HB 1");
+            b["sources"] = serde_json::json!([{"url": url}]);
+            assert!(check_shape("bill_1.json", &b, &j).unwrap_err().contains("no checkable source"), "{url}");
+        }
+        // Any source will do, not just the first (TX lists an ftp:// file first).
+        let mut b = bill("HB 1");
+        b["sources"] = serde_json::json!([{"url": "ftp://ftp.legis.example/HB1.xml"}, {"url": "https://wyoleg.gov/History.aspx?Bill=HB1"}]);
+        assert!(check_shape("bill_1.json", &b, &j).is_ok());
     }
 
     #[test]
@@ -1293,12 +1393,20 @@ mod tests {
 
     impl Fixture {
         fn new() -> Self {
+            Self::with_bills(|_| {})
+        }
+
+        /// A fixture whose two scraped bills (HB 1, HB 2) first pass through `edit`.
+        fn with_bills(edit: impl Fn(&mut serde_json::Value)) -> Self {
             let d = tempfile::tempdir().unwrap();
             let root = d.path().to_path_buf();
             let data = root.join("data");
             fs::create_dir_all(data.join("wy")).unwrap();
-            fs::write(data.join("wy/bill_b.json"), serde_json::to_vec(&bill("HB 2")).unwrap()).unwrap();
-            fs::write(data.join("wy/bill_a.json"), serde_json::to_vec(&bill("HB 1")).unwrap()).unwrap();
+            for (n, id) in [("bill_b.json", "HB 2"), ("bill_a.json", "HB 1")] {
+                let mut b = bill(id);
+                edit(&mut b);
+                fs::write(data.join("wy").join(n), serde_json::to_vec(&b).unwrap()).unwrap();
+            }
             let tgz = root.join("1.tgz");
             assert_eq!(package(&data, "wy", &tgz).unwrap(), 2);
             let worker = signing::generate_key().unwrap();
@@ -1485,7 +1593,57 @@ mod tests {
             let e = spot_url_ok(url, "SF0001", &hosts).unwrap_err();
             assert!(e.contains(why), "{url}: {e}");
         }
-        assert!(!resolves_public("localhost"));
+        assert!(public_addrs("localhost").is_err());
+        for ip in ["127.0.0.1", "10.0.0.1", "169.254.169.254", "0.1.2.3", "100.64.0.1", "::1", "fd00::1", "fe80::1", "::ffff:169.254.169.254", "::ffff:10.0.0.1", "224.0.0.1"] {
+            assert!(!ip_is_public(ip.parse().unwrap()), "{ip}");
+        }
+        assert!(ip_is_public("93.184.216.34".parse().unwrap()));
+        // A sampled bill with no checkable source is a mismatch, never neutral (no fetch made).
+        let mut b = bill("HB 1");
+        b["sources"] = serde_json::json!([{"url": "https://example.com/HB1"}]);
+        let sc = spot_check(&[("HB 1".into(), b)], 5, "seed", &hosts);
+        assert_eq!(sc[0].outcome, "mismatch");
+    }
+
+    #[test]
+    fn fake_sources_duplicates_and_missing_hosts_do_not_land() {
+        // One real-looking bill, one pointing off the allowlist: rejected at shape, sampled or not.
+        let f = Fixture::with_bills(|b| {
+            if b["identifier"] == "HB 2" {
+                b["sources"] = serde_json::json!([{"url": "https://example.com/HB2"}]);
+            }
+        });
+        let r = f.land(false);
+        assert_eq!((r.verdict.as_str(), r.checks.last().unwrap().name.as_str()), ("reject", "shape"));
+        // Two bills with the same identifier.
+        let f = Fixture::with_bills(|b| {
+            b["identifier"] = "HB 1".into();
+            b["sources"] = serde_json::json!([{"url": "https://wyoleg.gov/Legislation/2027/HB1"}]);
+        });
+        let r = f.land(false);
+        assert_eq!(r.verdict, "reject");
+        assert!(r.checks.last().unwrap().detail.contains("a second bill"), "{:?}", r.checks);
+        // A job without source_hosts: nothing can be checked, so a person looks.
+        let mut f = Fixture::new();
+        f.work.jobs[0].source_hosts.clear();
+        assert_eq!(f.land(false).verdict, "hold");
+    }
+
+    #[test]
+    fn dropped_actions_or_sponsors_count_as_edits_added_ones_do_not() {
+        let mut old = bill("HB 1");
+        old["actions"] = serde_json::json!([{"date": "2027-01-10", "description": "Filed"}]);
+        old["sponsorships"] = serde_json::json!([{"name": "A. Person", "primary": true}]);
+        let base = BillFacts::of(&old);
+        let mut grown = old.clone();
+        grown["actions"].as_array_mut().unwrap().push(serde_json::json!({"date": "2027-01-20", "description": "Passed"}));
+        assert!(!base.edited_by(&BillFacts::of(&grown)));
+        let mut rewritten = old.clone();
+        rewritten["actions"][0]["description"] = "Withdrawn".into();
+        assert!(base.edited_by(&BillFacts::of(&rewritten)));
+        let mut responsored = old.clone();
+        responsored["sponsorships"][0]["name"] = "B. Other".into();
+        assert!(base.edited_by(&BillFacts::of(&responsored)));
     }
 
     #[test]
