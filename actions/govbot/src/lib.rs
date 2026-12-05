@@ -6,6 +6,8 @@
 pub mod checkout;
 pub mod config;
 pub mod contribute;
+pub mod contribute_daemon;
+pub mod contribute_service;
 pub mod embeddings;
 pub mod error;
 pub mod filter;

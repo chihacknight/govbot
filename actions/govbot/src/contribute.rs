@@ -1120,6 +1120,14 @@ pub fn submit_run(run_dir: &Path, intake: &str) -> Result<String> {
     }
 }
 
+/// The name prefix of this home's containers (`govbot-contrib-<8 hex of the home's path>-`), so a
+/// daemon cleaning up after a crash never touches another home's running scrape.
+pub fn container_prefix(home: &Path) -> String {
+    let path = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    let h = signing::hex(&Sha256::digest(path.to_string_lossy().as_bytes()));
+    format!("govbot-contrib-{}-", &h[..8])
+}
+
 /// Scrape one job, package, sign, submit. The work dir (scraped files and HTTP cache) is always
 /// deleted, whatever happened, and before anything is sent. The run folder keeps `scrape.log`,
 /// and for a finished scrape `result.tgz` and the signed `result.json`, so a failed send can be
@@ -1131,7 +1139,7 @@ pub fn run_job(cfg: &WorkerConfig, w: &Loaded, job: &Job) -> Result<serde_json::
     eprintln!("contribute: job {} ({} {} {}), image {}", job.id, job.state, job.session, job.scrapers.join(" "), job.image);
     let started_at = Utc::now();
     let t0 = Instant::now();
-    let scraped = run_container(job, &dir.join("work"), &format!("govbot-contrib-{run_id}").to_lowercase(), &dir.join("scrape.log"))
+    let scraped = run_container(job, &dir.join("work"), &format!("{}{run_id}", container_prefix(&cfg.home)).to_lowercase(), &dir.join("scrape.log"))
         .and_then(|outcome| {
             let finished = outcome.exit_code == 0 && outcome.stopped.is_none();
             let files = if finished { package(&dir.join("work").join("_data"), &job.state, &dir.join("result.tgz"))? } else { 0 };
@@ -1198,10 +1206,22 @@ pub enum ContributeCommand {
         home: PathBuf,
     },
     /// Verify the work list, pick a job, scrape it in Docker with limits, sign and submit the result
+    #[command(group(clap::ArgGroup::new("mode").required(true).args(["once", "daemon"])))]
     Run {
-        /// Run one job and exit (the only mode so far; --daemon comes later)
-        #[arg(long, required = true)]
+        /// Run one job and exit
+        #[arg(long)]
         once: bool,
+        /// Keep running: check for work every --poll-minutes, run each delegated job at most
+        /// once every --every-hours, resend runs that failed to send. One daemon per --home.
+        #[arg(long)]
+        daemon: bool,
+        #[arg(long, default_value_t = 24, requires = "daemon")]
+        every_hours: u64,
+        #[arg(long, default_value_t = 15, requires = "daemon")]
+        poll_minutes: u64,
+        /// Stop after this many jobs (for tests)
+        #[arg(long, hide = true, requires = "daemon")]
+        max_runs: Option<u64>,
         #[arg(long, default_value = "govbot_data/contribute")]
         home: PathBuf,
         /// The signed work list: a file, or the intake service's URL (GET /v1/work)
@@ -1214,8 +1234,21 @@ pub enum ContributeCommand {
         #[arg(long)]
         intake: String,
         /// Run this job instead of the one picked for this worker today
-        #[arg(long)]
+        #[arg(long, requires = "once")]
         job: Option<String>,
+    },
+    /// What this machine has done: daemon running or not, each job's last run, bytes used
+    Status {
+        #[arg(long, default_value = "govbot_data/contribute")]
+        home: PathBuf,
+        /// One JSON object instead of text
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run the daemon as a background service (systemd user unit on Linux, launchd agent on macOS)
+    Service {
+        #[command(subcommand)]
+        cmd: crate::contribute_service::ServiceCommand,
     },
     /// Send a finished run's signed result again (after a failed upload), without scraping again
     Submit {
@@ -1266,8 +1299,16 @@ pub fn run_cli(cmd: ContributeCommand) -> Result<i32> {
             }));
             Ok(0)
         }
-        ContributeCommand::Run { once: _, home, work, keyring, intake, job } => {
+        ContributeCommand::Run { once: _, daemon, home, work, keyring, intake, job, every_hours, poll_minutes, max_runs } => {
             let cfg = WorkerConfig { home, work, keyring, intake };
+            if daemon {
+                return crate::contribute_daemon::run_daemon(&cfg, &crate::contribute_daemon::Schedule {
+                    every: chrono::Duration::hours(every_hours.clamp(1, 24 * 30) as i64),
+                    poll: std::time::Duration::from_secs(poll_minutes.clamp(1, 24 * 60) * 60),
+                    max_runs,
+                })
+                .map(|_| 0);
+            }
             let w = cfg.load()?;
             let today = Utc::now().format("%Y-%m-%d").to_string();
             let job = match job {
@@ -1278,6 +1319,8 @@ pub fn run_cli(cmd: ContributeCommand) -> Result<i32> {
             println!("{summary}");
             Ok(if summary["sent"] == true { 0 } else { 1 })
         }
+        ContributeCommand::Status { home, json } => crate::contribute_daemon::print_status(&home, json).map(|_| 0),
+        ContributeCommand::Service { cmd } => crate::contribute_service::run(cmd).map(|_| 0),
         ContributeCommand::Submit { run, intake } => {
             println!("{}", serde_json::json!({ "submitted": submit_run(&run, &intake)? }));
             Ok(0)
