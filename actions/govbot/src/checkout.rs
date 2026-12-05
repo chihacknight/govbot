@@ -201,6 +201,27 @@ pub fn skipped(repo_dir: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Tell the user, once per run and repo, that some of a clone's files aren't on disk (Windows
+/// only; elsewhere the list never exists). `query` and `logs` call it for each repo they read,
+/// so a count that looks short says why.
+pub fn note_skipped(repo_dir: &Path) {
+    use std::sync::{Mutex, OnceLock};
+    static NOTED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    let first = NOTED.get_or_init(Default::default).lock().is_ok_and(|mut n| n.insert(repo_dir.to_path_buf()));
+    if !first {
+        return;
+    }
+    let n = skipped(repo_dir).len();
+    if n > 0 {
+        let name = repo_dir.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        eprintln!(
+            "note: {n} file(s) of {name} aren't on disk on Windows (names it can't hold); \
+             they are listed in {:?}",
+            repo_dir.join(".git").join(SKIPPED)
+        );
+    }
+}
+
 fn record_skipped(repo: &Repository, skipped: &[(String, String)]) -> Result<()> {
     let path = repo.path().join(SKIPPED);
     if skipped.is_empty() {

@@ -338,10 +338,9 @@ const VC_RUNTIME: [&str; 4] = ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp1
 fn install_vc_runtime() -> Result<Vec<String>, String> {
     let mut installed = Vec::new();
     for name in VC_RUNTIME {
-        if let Ok(src) = bundled(name) {
-            if install_file(&src, name)? {
-                installed.push(name.to_string());
-            }
+        let Ok(src) = bundled(name) else { continue };
+        if install_file(&src, name)? {
+            installed.push(name.to_string());
         }
     }
     Ok(installed)
