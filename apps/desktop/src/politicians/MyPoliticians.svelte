@@ -4,12 +4,13 @@
   // Everything is read from this computer; the one network call is the address lookup, and
   // only when the person asks for it (src-tauri/src/politicians.rs).
   import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
   import { tick } from "svelte";
   import BillPanel from "../explorer/BillPanel.svelte";
   import type { BillRef } from "../explorer/explorer.ts";
   import type { Person, Roster } from "../explorer/people.ts";
-  import { FEED_LABEL, askClaude, billRef, byOffice, coverageLine, gaps, initials, matchNote, missedLine, readAudit, sponsoredFirst, type Audit } from "./audit.ts";
-  import { ISSUES, MINE_KEY, fromLocate, issueTag, readMine, seats, type Mine } from "./mine.ts";
+  import { day, FEED_LABEL, askClaude, billRef, byOffice, coverageLine, gaps, initials, matchNote, missedLine, readAudit, sponsoredFirst, type Audit } from "./audit.ts";
+  import { ISSUES, MINE_KEY, fromLocate, issueTag, readMine, seats, tagProgress, type Mine } from "./mine.ts";
 
   type Props = {
     /** Everything Govbot can download, and whether its current session is here. */
@@ -100,7 +101,10 @@
   }
   function addOther() {
     const t = issueTag(other);
-    if (t && !draft.issues.includes(t)) draft.issues = [...draft.issues, t];
+    if (t && !draft.issues.includes(t)) {
+      draft.issues = [...draft.issues, t];
+      if (!(ISSUES as readonly string[]).includes(t)) draft.own = { ...draft.own, [t]: other.trim().slice(0, 200) };
+    }
     other = "";
   }
 
@@ -108,6 +112,20 @@
   const needed = $derived(draft.state ? [draft.state, "usa"] : []);
   let getError = $state("");
   let getting = $state(false);
+  // Then each jurisdiction's bills are scored against the issues on this computer
+  // (`govbot tag`, a few minutes each); its lines arrive as "govbot-progress" for "tag:<code>".
+  let tagLine = $state<Record<string, string>>({});
+  let tagDone = $state<Record<string, boolean>>({});
+  $effect(() => {
+    const off = listen<{ code: string; line: string }>("govbot-progress", (e) => {
+      const m = /^tag:(.+)$/.exec(e.payload.code);
+      const said = m && tagProgress(e.payload.line.trim());
+      if (m && said) tagLine = { ...tagLine, [m[1]]: said };
+    });
+    return () => void off.then((f) => f());
+  });
+  /** The setup that was last scored, so a return visit with the same issues doesn't wait again. */
+  const scoredKey = (m: Pick<Mine, "state" | "issues">) => JSON.stringify([m.state, [...m.issues].sort()]);
   async function getData() {
     getting = true;
     getError = "";
@@ -121,12 +139,30 @@
       }
     }
     await loadRosters(draft.state);
+    for (const code of needed) {
+      try {
+        const own = Object.fromEntries(Object.entries(draft.own ?? {}).filter(([t]) => draft.issues.includes(t)));
+        await invoke("my_tag", { code, tags: draft.issues, own });
+        tagDone = { ...tagDone, [code]: true };
+      } catch (e) {
+        getError = `Finding ${code === "usa" ? "Congress's" : `${nameOf(code)}'s`} bills on your issues: ${e}`;
+        getting = false;
+        return;
+      }
+    }
+    draft.scored = scoredKey(draft);
     getting = false;
     finish();
   }
+  function rowText(code: string, have: boolean): string {
+    if (tagDone[code]) return "Ready";
+    if (tagLine[code]) return `Finding bills on your issues: ${tagLine[code]}`;
+    if (!have) return progress(code) ?? (getting ? "Waiting to download…" : "To download");
+    return getting ? "Waiting to find bills on your issues…" : "Downloaded; your issues still to be found (a few minutes)";
+  }
   $effect(() => {
     // A returning person whose data is all here goes straight to the dashboard.
-    if (step === "get" && mine && !getting && needed.every((c) => jurisdictions.find((j) => j.code === c)?.have)) finish();
+    if (step === "get" && mine && !getting && mine.scored === scoredKey(draft) && needed.every((c) => jurisdictions.find((j) => j.code === c)?.have)) finish();
   });
 
   let heading: HTMLElement | null = $state(null);
@@ -320,20 +356,23 @@
   </section>
 {:else if step === "get"}
   <section class="pane">
-    <p class="lede">Govbot downloads what it needs: {nameOf(draft.state)}'s current session, Congress, and who holds each seat.</p>
+    <p class="lede">
+      Govbot downloads what it needs ({nameOf(draft.state)}'s current session, Congress, and who holds each seat), then finds the
+      bills on your issues. That takes a few minutes, all on this computer.
+    </p>
     <ul class="getting">
       {#each needed as code (code)}
         {@const j = jurisdictions.find((x) => x.code === code)}
         <li>
           <b>{code === "usa" ? "Congress" : nameOf(code)}</b>
-          <span class="small">{j?.have ? "On this computer" : (progress(code) ?? (getting ? "Waiting…" : "To download"))}</span>
+          <span class="small">{rowText(code, !!j?.have)}</span>
         </li>
       {/each}
     </ul>
-    {#if getError}<p class="error" role="alert">Download didn't finish: {getError}</p>{/if}
+    {#if getError}<p class="error" role="alert">Didn't finish: {getError}</p>{/if}
     <div class="actions">
       <button class="ghost" onclick={() => go("issues")} disabled={getting}>Back</button>
-      <button class="primary" onclick={getData} disabled={getting}>{getting ? "Downloading…" : "Download and show my politicians"}</button>
+      <button class="primary" onclick={getData} disabled={getting}>{getting ? "Working…" : "Get the data and show my politicians"}</button>
     </div>
   </section>
 {:else if mine}
@@ -391,7 +430,7 @@
               {#each all.has(`s${p.id}`) ? sponsoredFirst(c.sponsored) : sponsoredFirst(c.sponsored).slice(0, FEW) as sp (sp.bill.deep_link)}
                 <li>
                   <button class="bill-id" onclick={(e) => openBill(sp.bill, e.currentTarget)} aria-label={`Open ${sp.bill.identifier}, ${sp.bill.title}`}>{sp.bill.identifier}</button>
-                  <span class="what">{sp.bill.title}<span class="sub">{sp.role === "primary" ? "Sponsored" : "Co-sponsored"}{sp.date ? `, ${sp.date}` : ""}{matchNote(sp.match, p.name) ? ` · ${matchNote(sp.match, p.name)}` : ""}</span></span>
+                  <span class="what"><span class="title">{sp.bill.title}</span><span class="sub">{sp.role === "primary" ? "Sponsored" : "Co-sponsored"}{sp.date ? `, ${day(sp.date)}` : ""}{matchNote(sp.match, p.name) ? ` · ${matchNote(sp.match, p.name)}` : ""}</span></span>
                 </li>
               {/each}
             </ul>
@@ -403,7 +442,7 @@
               {#each all.has(`v${p.id}`) ? c.votes : c.votes.slice(0, FEW) as v (v.citation.path + v.date + v.motion)}
                 <li>
                   <button class="bill-id" onclick={(e) => openBill(v.bill, e.currentTarget)} aria-label={`Open ${v.bill.identifier}, ${v.bill.title}`}>{v.bill.identifier}</button>
-                  <span class="what"><span><span class={`vote ${VOTE_CLASS[v.vote]}`}>{v.label}</span> {v.bill.title}</span><span class="sub">{v.motion}, {v.date} · {v.outcome === "pass" ? "Passed" : v.outcome === "fail" ? "Failed" : v.outcome}{v.counts ? ` ${v.counts.yes}-${v.counts.no}` : ""}{matchNote(v.match, p.name) ? ` · ${matchNote(v.match, p.name)}` : ""}</span></span>
+                  <span class="what"><span class="title"><span class={`vote ${VOTE_CLASS[v.vote]}`}>{v.label}</span> {v.bill.title}</span><span class="sub">{v.motion}, {day(v.date)} · {v.outcome === "pass" ? "Passed" : v.outcome === "fail" ? "Failed" : v.outcome}{v.counts ? ` ${v.counts.yes}-${v.counts.no}` : ""}{matchNote(v.match, p.name) ? ` · ${matchNote(v.match, p.name)}` : ""}</span></span>
                 </li>
               {/each}
             </ul>
@@ -426,9 +465,9 @@
         <ol>
           {#each audit.feed.slice(0, feedShown) as f, i (i)}
             <li>
-              <span class="when">{f.date}</span>
+              <span class="when">{day(f.date)}</span>
               <span class={`kind ${f.kind}`}>{FEED_LABEL[f.kind]}</span>
-              <span class="what">{f.text}<span class="sub">{nameById.get(f.politician_id) ?? ""} · {f.citation.repo}/{f.citation.path}</span></span>
+              <span class="what"><span class="title">{f.text}</span><span class="sub">{nameById.get(f.politician_id) ?? ""} · {f.citation.repo}/{f.citation.path}</span></span>
               <button class="ghost sm" onclick={(e) => openBill(f.bill, e.currentTarget)} aria-label={`Open ${f.bill.identifier}`}>Open {f.bill.identifier}</button>
             </li>
           {/each}
@@ -706,6 +745,13 @@
     text-decoration: underline;
     cursor: pointer;
     flex: none;
+  }
+  .title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
   }
   .what {
     display: flex;

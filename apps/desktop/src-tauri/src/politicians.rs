@@ -6,11 +6,21 @@
 //!   is written: the window keeps the district numbers, never the address.
 //! - `my_audit`: `govbot audit` for the saved districts and issues, read from this computer
 //!   (schemas/govbot.audit.schema.json).
+//! - `my_tag`: finds a jurisdiction's bills on the person's issues, all on this computer:
+//!   `govbot issues --add` writes the built-in definitions of the chosen chips into the
+//!   workspace's govbot.yml (idempotent), then `govbot logs ... | govbot tag --overwrite`
+//!   scores every bill with the local model. Its lines stream as "govbot-progress" events
+//!   for `tag:<code>`. A few minutes for a big state. Issues of the person's own are
+//!   defined first from their words (`govbot issues --define`).
 
-use std::io::Write;
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
 use std::process::Stdio;
 
-use super::{app_cli, blocking, command, data_dir, run_output, valid_code, workspace};
+use serde_json::Value;
+use tauri::{AppHandle, Emitter};
+
+use super::{app_cli, blocking, command, data_dir, run_output, valid_code, workspace, Progress};
 
 /// A district as the roster writes it: "12", "12A", "at-large". Anything else could be a flag.
 fn valid_district(d: &str) -> Result<(), String> {
@@ -65,6 +75,80 @@ pub async fn my_audit(state: String, lower: String, upper: String, cd: String, t
         run_output(c, "govbot audit")
     })
     .await
+}
+
+/// What someone typed for an issue of their own: one short line of plain text.
+fn own_words(words: &str) -> Result<&str, String> {
+    let words = words.trim();
+    if words.is_empty() || words.chars().count() > 200 || words.chars().any(char::is_control) {
+        return Err("describe your issue in one short line".into());
+    }
+    Ok(words)
+}
+
+fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String, String>) -> Result<Value, String> {
+    valid_code(code)?;
+    if tags.is_empty() {
+        return Err("choose at least one issue".into());
+    }
+    for t in tags {
+        valid_tag(t)?;
+    }
+    // Issues of one's own are defined from the person's words first (a topic already in
+    // govbot.yml is left alone), then the chips' built-in definitions are added.
+    for (t, words) in own {
+        let words = own_words(words)?;
+        valid_tag(t)?;
+        let mut define = command(app_cli());
+        define.args(["issues", &format!("--define={t}"), &format!("--description={words}")]).current_dir(workspace());
+        run_output(define, "govbot issues --define")?;
+    }
+    let mut add = command(app_cli());
+    add.arg("issues").arg(format!("--add={}", tags.join(","))).current_dir(workspace());
+    let added: Value = serde_json::from_str(&run_output(add, "govbot issues")?).map_err(|e| format!("reading govbot issues: {e}"))?;
+
+    let mut logs = command(app_cli());
+    logs.args(["logs", "--join=bill", "--filter=none", "--limit=none"])
+        .arg(format!("--repos={code}"))
+        .arg(format!("--govbot-dir={}", data_dir().display()))
+        .current_dir(workspace())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut logs = logs.spawn().map_err(|e| format!("govbot logs: {e}"))?;
+    let bills = logs.stdout.take().ok_or("govbot logs gave no output")?;
+    let mut tag = command(app_cli());
+    tag.args(["tag", "--overwrite"])
+        .current_dir(workspace())
+        .stdin(Stdio::from(bills))
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let mut tag = tag.spawn().map_err(|e| format!("govbot tag: {e}"))?;
+    let mut last = Vec::new();
+    if let Some(err) = tag.stderr.take() {
+        for line in BufReader::new(err).lines().map_while(Result::ok) {
+            let _ = app.emit("govbot-progress", Progress { code: format!("tag:{code}"), line: line.clone() });
+            last.push(line);
+            if last.len() > 20 {
+                last.remove(0);
+            }
+        }
+    }
+    let tagged = tag.wait().map_err(|e| format!("govbot tag: {e}"))?;
+    let listed = logs.wait().map_err(|e| format!("govbot logs: {e}"))?;
+    if !listed.success() {
+        return Err("reading the downloaded bills failed (govbot logs)".into());
+    }
+    if !tagged.success() {
+        return Err(format!("scoring the bills failed: {}", last.join(" ").trim()));
+    }
+    Ok(added)
+}
+
+/// Find a jurisdiction's bills on the person's issues (see the module notes). Returns
+/// `govbot issues --add`'s answer: `{added, existing, unknown}`.
+#[tauri::command]
+pub async fn my_tag(app: AppHandle, code: String, tags: Vec<String>, own: HashMap<String, String>) -> Result<String, String> {
+    blocking(move || tag_inner(&app, &code, &tags, &own).map(|v| v.to_string())).await
 }
 
 /// What `govbot locate` exits with when the address isn't found, or Census can't be reached.
@@ -129,6 +213,14 @@ mod tests {
         assert!(audit_args("il", "1", "1", "1", &[]).is_err());
         assert!(audit_args("il", "1", "1", "1", &["Housing".into()]).is_err());
         assert!(audit_args("il", "1", "1", "1", &["-x".into()]).is_err());
+    }
+
+    #[test]
+    fn own_words_are_one_short_line() {
+        assert_eq!(own_words("  renter protections ").unwrap(), "renter protections");
+        assert!(own_words("").is_err());
+        assert!(own_words("two\nlines").is_err());
+        assert!(own_words(&"x".repeat(201)).is_err());
     }
 
     #[test]

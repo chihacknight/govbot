@@ -76,6 +76,20 @@ export function readAudit(text: string): Audit {
   if (v?.schema !== 1 || !Array.isArray(v.politicians) || !Array.isArray(v.feed) || !v.coverage) {
     throw new Error("govbot audit gave an answer this version of Govbot can't read");
   }
+  // An entry repeated word for word would show twice and, worse, break the page's keyed
+  // lists, so exact repeats are dropped (seen from `govbot audit` on Congress roll calls).
+  const once = <T>(xs: T[]): T[] => {
+    const seen = new Set<string>();
+    return xs.filter((x) => {
+      const k = JSON.stringify(x);
+      return seen.has(k) ? false : (seen.add(k), true);
+    });
+  };
+  for (const p of v.politicians) {
+    if (Array.isArray(p?.votes)) p.votes = once(p.votes);
+    if (Array.isArray(p?.sponsored)) p.sponsored = once(p.sponsored);
+  }
+  v.feed = once(v.feed);
   return v as Audit;
 }
 
@@ -185,4 +199,9 @@ export function gaps(a: Audit, stateName: string): string[] {
 /** A card's sponsored bills: the ones they led first, then the newest. */
 export function sponsoredFirst(list: Sponsorship[]): Sponsorship[] {
   return [...list].sort((a, b) => Number(b.role === "primary") - Number(a.role === "primary") || (b.date ?? "").localeCompare(a.date ?? ""));
+}
+
+/** A date the audit gives (a day, or a full timestamp for Congress roll calls) as the day only. */
+export function day(when: string | null | undefined): string {
+  return /^\d{4}-\d{2}-\d{2}/.exec(when ?? "")?.[0] ?? (when ?? "");
 }

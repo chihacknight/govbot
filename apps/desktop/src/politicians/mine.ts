@@ -15,6 +15,10 @@ export type Mine = {
   issues: string[];
   /** When the dashboard was last opened (ISO), for "new since you last looked". */
   lastViewed?: string;
+  /** The state and issues the bills were last scored for, so a return visit doesn't redo it. */
+  scored?: string;
+  /** What the person typed for each issue of their own (tag name to their words), to define it. */
+  own?: Record<string, string>;
 };
 
 export const MINE_KEY = "govbot-my-politicians";
@@ -46,6 +50,16 @@ export function issueTag(text: string): string {
     .slice(0, 40);
 }
 
+/** The words kept for issues of one's own: only for chosen issues that aren't chips. */
+function ownWords(v: unknown, issues: string[]): Record<string, string> | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, w] of Object.entries(v as Record<string, unknown>)) {
+    if (typeof w === "string" && issues.includes(k) && !(ISSUES as readonly string[]).includes(k)) out[k] = w.trim().slice(0, 200);
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** The saved settings, or null when there are none or they can't be used. */
 export function readMine(text: string | null): Mine | null {
   if (!text) return null;
@@ -54,7 +68,16 @@ export function readMine(text: string | null): Mine | null {
     if (typeof v?.state !== "string" || !/^[a-z]{2}$/.test(v.state)) return null;
     const s = (x: unknown) => (typeof x === "string" ? x : "");
     const issues = Array.isArray(v.issues) ? v.issues.filter((i: unknown) => typeof i === "string" && issueTag(i) === i) : [];
-    return { state: v.state, lower: s(v.lower), upper: s(v.upper), cd: s(v.cd), issues, lastViewed: typeof v.lastViewed === "string" ? v.lastViewed : undefined };
+    return {
+      state: v.state,
+      lower: s(v.lower),
+      upper: s(v.upper),
+      cd: s(v.cd),
+      issues,
+      lastViewed: typeof v.lastViewed === "string" ? v.lastViewed : undefined,
+      scored: typeof v.scored === "string" ? v.scored : undefined,
+      own: ownWords(v.own, issues),
+    };
   } catch {
     return null;
   }
@@ -115,4 +138,16 @@ export function fromLocate(text: string): Pick<Mine, "state" | "lower" | "upper"
   } catch {
     return null;
   }
+}
+
+/** A `govbot tag` progress line in plain words, or null for lines not worth showing. */
+export function tagProgress(line: string): string | null {
+  const n = (s: string) => Number(s).toLocaleString("en-US");
+  let m = /^Read (\d+) lines/.exec(line);
+  if (m) return `${n(m[1])} bill records read`;
+  m = /^Processed (\d+) entries/.exec(line);
+  if (m) return `${n(m[1])} bill records checked`;
+  if (/^Embedding files not found/.test(line)) return "downloading the matching model (about 90 MB, once)";
+  if (/Tagging complete/.test(line)) return "done";
+  return null;
 }

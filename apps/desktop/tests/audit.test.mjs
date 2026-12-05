@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { askClaude, billRef, byOffice, coverageLine, initials, matchNote, missedLine, readAudit } from "../src/politicians/audit.ts";
+import { askClaude, billRef, day, byOffice, coverageLine, initials, matchNote, missedLine, readAudit } from "../src/politicians/audit.ts";
 
 const text = readFileSync(new URL("./fixtures/audit/audit.il.json", import.meta.url), "utf8");
 
@@ -57,4 +57,23 @@ test("a card lists the bills they led first, then the newest", async () => {
   const { sponsoredFirst } = await import("../src/politicians/audit.ts");
   const s = (role, date, id) => ({ role, date, bill: { identifier: id } });
   assert.deepEqual(sponsoredFirst([s("cosponsor", "2026-03-01", "A"), s("primary", "2025-01-01", "B"), s("cosponsor", "2026-05-01", "C"), s("primary", "2026-01-01", "D")]).map((x) => x.bill.identifier), ["D", "B", "C", "A"]);
+});
+
+test("a vote or feed item repeated word for word is shown once", () => {
+  const v = JSON.parse(text);
+  const p = v.politicians.find((x) => x.votes.length);
+  p.votes.push(structuredClone(p.votes[0]));
+  v.feed.push(structuredClone(v.feed[0]));
+  const a = readAudit(JSON.stringify(v));
+  const q = a.politicians.find((x) => x.politician.id === p.politician.id);
+  assert.equal(q.votes.length, p.votes.length - 1);
+  assert.equal(a.feed.length, v.feed.length - 1);
+  const keys = q.votes.map((x) => x.citation.path + x.date + x.motion);
+  assert.equal(new Set(keys).size, keys.length, "the page's keys stay unique");
+});
+
+test("dates read as the day", () => {
+  assert.equal(day("2026-06-18T15:01:00+00:00"), "2026-06-18");
+  assert.equal(day("2025-02-07"), "2025-02-07");
+  assert.equal(day(null), "");
 });

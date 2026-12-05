@@ -1038,6 +1038,7 @@ pub fn run() {
             people::fetch_roster,
             politicians::locate_address,
             politicians::my_audit,
+            politicians::my_tag,
         ])
         .setup(|app| {
             register_link_scheme(app);

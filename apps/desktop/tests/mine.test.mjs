@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fromLocate, issueTag, myPeople, readMine, seats } from "../src/politicians/mine.ts";
+import { fromLocate, issueTag, myPeople, readMine, seats, tagProgress } from "../src/politicians/mine.ts";
 
 const p = (name, chamber, district, extra = {}) => ({ ocd_person: name, name, given: "", family: name, party: "Democratic", chamber, district, ...extra });
 
@@ -24,8 +24,10 @@ test("saved settings: districts and clean tags only; anything else is ignored", 
   assert.equal(readMine("not json"), null);
   assert.equal(readMine(JSON.stringify({ state: "../x" })), null);
   const m = readMine(JSON.stringify({ state: "il", lower: "12", upper: "6", cd: 7, issues: ["housing", "Bad Tag", "renter-protections"], address: "1 Main St" }));
-  assert.deepEqual(m, { state: "il", lower: "12", upper: "6", cd: "", issues: ["housing", "renter-protections"], lastViewed: undefined });
+  assert.deepEqual(m, { state: "il", lower: "12", upper: "6", cd: "", issues: ["housing", "renter-protections"], lastViewed: undefined, scored: undefined, own: undefined });
   assert.ok(!("address" in m), "an address is never carried");
+  const own = readMine(JSON.stringify({ state: "il", issues: ["housing", "renter-protections"], own: { "renter-protections": " Renter protections ", housing: "x", gone: "y", bad: 3 } }));
+  assert.deepEqual(own.own, { "renter-protections": "Renter protections" }, "words kept only for chosen issues of one's own");
 });
 
 test("free text becomes a tag name", () => {
@@ -41,4 +43,12 @@ test("an address lookup gives district numbers only", () => {
   ] });
   assert.deepEqual(fromLocate(text), { state: "il", lower: "12", upper: "6", cd: "7" });
   assert.equal(fromLocate("nope"), null);
+});
+
+test("tag progress reads plainly and drops the noise", () => {
+  assert.equal(tagProgress("Read 81900 lines (processed 81900, skipped 0)..."), "81,900 bill records read");
+  assert.equal(tagProgress("Processed 1200 entries (matched: 3 tags)..."), "1,200 bill records checked");
+  assert.match(tagProgress("Embedding files not found. Downloading all-MiniLM-L6-v2 (ONNX) to /x..."), /model/);
+  assert.equal(tagProgress("✅ Tagging complete!"), "done");
+  assert.equal(tagProgress("  Tags config: /x/govbot.yml"), null);
 });
