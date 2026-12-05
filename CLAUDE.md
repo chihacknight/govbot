@@ -1070,6 +1070,7 @@ people:[{ocd_person, name, given, family, other_names, party, chamber, district,
 (Congress adds `state`, and `district` is the House number / "at-large" / null for a senator) — a
 `.gitignore`d build artifact published at `…/govbot/roster/<state>.json`, restored on the fast path by the
 built-data cache, and downloaded by `govbot roster --state <code>` (ETag-cached, `actions/govbot/src/roster.rs`).
+`govbot reps` and `govbot audit` (`src/reps.rs`, `src/query/audit.rs`; contracts `schemas/govbot.reps.schema.json` and `govbot.audit.schema.json`, IL fixture in `apps/desktop/tests/fixtures/audit/`) are the one source for "Audit my politicians" in Desktop's My Politicians tab and the MCP tools `find_my_representatives` / `audit_my_politicians`. `audit` opens only bills named in the issue tag files, matches names with the `query` rules (a bare surname in a floor vote counts as high confidence only when the roster shows exactly one member of that chamber with it, seated by the vote date), and puts the address only on stdin of `reps --address-stdin --yes-send-to-census`; keep notes plain words (Desktop shows them), with machine twins like `coverage.unscored`.
 The frontend matcher (`matchLegislator`)
 resolves a sponsor to that roster entry robustly: it strips a trailing generational **suffix**
 ("Marcus C. Evans, Jr.", "Joseph P. Addabbo Jr.", "Emil Jones, III") so the surname isn't read as the

@@ -144,6 +144,22 @@ Offline: build the files with `python3 scripts/build_people_roster.py --people-d
 --output /tmp/people.json --by-district /tmp/roster`, then `govbot roster --from-file /tmp/roster/wy.json`
 for each file you want. Rust code reads a roster with `govbot::roster::load_roster(govbot_data, "wy")`.
 
+### Audit your politicians: `govbot reps` and `govbot audit`
+
+```bash
+govbot reps  --state il --lower 12 --upper 6 --cd 7          # who represents that place (JSON)
+echo "<street address>" | govbot reps --address-stdin --yes-send-to-census   # one request to the U.S. Census geocoder
+govbot audit --state il --lower 12 --upper 6 --cd 7 --tags housing,schools [--since 90d]
+```
+
+`reps` needs the rosters (`govbot roster --state il`). `audit` reads only the bills named in the
+`govbot tag` files for the issues you ask for, then lists, for each politician, what they sponsored
+and co-sponsored, their roll-call votes (yes, no, didn't vote) with the roll call's result, the share of
+roll calls missed, and a newest-first feed. Every item carries its citation and the name-match
+confidence; names that cannot be matched safely are listed under `unmatched`, never guessed. An issue
+with no definition in `govbot.yml` is skipped and noted. Output shapes: `schemas/govbot.reps.schema.json`,
+`schemas/govbot.audit.schema.json`.
+
 ### Find your districts: `govbot locate`
 
 ```bash
