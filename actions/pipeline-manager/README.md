@@ -59,7 +59,13 @@ OpenStates image pinned by digest, the job limits (`job_defaults`, per-pair over
 `rpm` is the request rate, volunteers never use `--fastmode`), `source_hosts` per state (the
 legislature's own hosts, the only ones land spot-checks bill pages on; needed for every state with
 a volunteer), and the invite-only volunteers: a name, the public key from `govbot contribute
-init`, and the pairs delegated to them.
+init`, and the pairs delegated to them. Paste the key exactly as `govbot contribute init` prints it:
+govbot matches delegates by that exact string, so a re-encoded key silently gets no jobs.
+
+The builder holds every job to govbot's own rules (`check_job`, the same checks as
+`Job::validate` in `actions/govbot/src/contribute.rs`): only `openstates/scrapers` pinned by
+digest, a known platform, limits in range, source hosts. If any job would be refused, the build
+fails and nothing is written, because govbot refuses a whole work list over one bad job.
 
 ```bash
 python3 work_list.py build -o work.json     # one job per pair that has a volunteer

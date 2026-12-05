@@ -28,10 +28,18 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 VOLUNTEERS = HERE / "volunteers.yml"
-DIGEST = re.compile(r"^[^\s@]+@sha256:[0-9a-f]{64}$")
+# The only image govbot runs (contribute.rs image_allowed): one refused job makes govbot refuse
+# the whole list, so the builder holds every job to govbot's own rules (check_job below).
+IMAGE = re.compile(r"^(docker\.io/)?openstates/scrapers@sha256:[0-9a-f]{64}$")
+PLATFORMS = ("linux/amd64", "linux/arm64")
+SAFE_NAME = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*$")
+STATE = re.compile(r"^[a-z]{2,4}$")
+SCRAPER = re.compile(r"^[a-z_]+$")
 KEY = re.compile(r"^ed25519:[A-Za-z0-9+/]{43}=$")
 HOST = re.compile(r"^[a-z0-9.-]*\.[a-z0-9.-]*$")  # same rule as govbot's host_ok
 LIMITS = ("timeout_minutes", "cpus", "memory_mb", "max_disk_mb", "rpm")
+# What volunteers.yml may ask for (volunteers.schema.json), inside what govbot accepts.
+LIMIT_RANGES = {"timeout_minutes": (1, 1440), "cpus": (0, 8), "memory_mb": (256, 16384), "max_disk_mb": (1, 50000), "rpm": (1, 600)}
 # The image whose digest volunteers.yml pins. A pair on any other image (a test build) is not
 # offered to volunteers until its own digest is pinned here.
 PINNED_FROM = "openstates/scrapers:latest"
@@ -59,12 +67,49 @@ def _check_key(key, who):
         raise ConfigError(f"❌ {who}: key must be ed25519:<base64 of 32 bytes>")
 
 
+def _check_limits(limits, who):
+    for k in LIMITS:
+        v, (lo, hi) = limits.get(k), LIMIT_RANGES[k]
+        if k == "cpus":
+            ok = isinstance(v, (int, float)) and not isinstance(v, bool) and lo < v <= hi
+            want = f"a number above {lo}, at most {hi}"
+        else:
+            ok = isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi
+            want = f"a whole number from {lo} to {hi}"
+        if not ok:
+            raise ConfigError(f"❌ {who}: {k} must be {want}, got {v!r}")
+
+
+def check_job(job):
+    """govbot's own rules for one job (contribute.rs Job::validate). The builder fails rather than
+    write a list govbot would refuse: one bad job would stop every volunteer."""
+    who = f"job {job.get('id')!r}"
+    problems = []
+    if not SAFE_NAME.match(str(job["id"])) or not SAFE_NAME.match(str(job["session"])):
+        problems.append("id and session may only use letters, digits, '.', '_' and '-'")
+    if not STATE.match(job["state"]):
+        problems.append("state must be 2-4 lowercase letters")
+    if not job["scrapers"] or not all(SCRAPER.match(s) for s in job["scrapers"]):
+        problems.append("scrapers must be lowercase names")
+    if not IMAGE.match(job["image"]):
+        problems.append("image must be openstates/scrapers pinned by digest")
+    if job["platform"] not in PLATFORMS:
+        problems.append(f"platform must be one of {PLATFORMS}")
+    if not job["delegates"] or not job["source_hosts"] or not all(HOST.match(h) and len(h) <= 253 for h in job["source_hosts"]):
+        problems.append("needs delegates and lowercase source hosts")
+    if problems:
+        raise ConfigError(f"❌ {who} would be refused by govbot: {'; '.join(problems)}")
+    _check_limits(job, who)
+
+
 def build(config, volunteers, now, sequence=None):
     """The work list payload (a dict). Raises ConfigError on anything it can't stand behind."""
     pairs, _ = jurisdictions.load_pairs(config)
     by_key = {p["key"]: p for p in pairs}
-    if not DIGEST.match(str(volunteers.get("image", ""))):
-        raise ConfigError("❌ volunteers.yml: image must be pinned by digest (name@sha256:...)")
+    if not IMAGE.match(str(volunteers.get("image", ""))):
+        raise ConfigError("❌ volunteers.yml: image must be openstates/scrapers pinned by digest (openstates/scrapers@sha256:...), the only image govbot runs")
+    if volunteers.get("platform") not in PLATFORMS:
+        raise ConfigError(f"❌ volunteers.yml: platform must be one of {PLATFORMS}")
     hours = volunteers.get("validity_hours")
     if not isinstance(hours, int) or not 1 <= hours <= MAX_VALIDITY_HOURS:
         raise ConfigError(f"❌ volunteers.yml: validity_hours must be 1..{MAX_VALIDITY_HOURS}")
@@ -72,6 +117,7 @@ def build(config, volunteers, now, sequence=None):
     missing = [k for k in LIMITS if k not in defaults]
     if missing:
         raise ConfigError(f"❌ volunteers.yml: job_defaults needs {missing}")
+    _check_limits(defaults, "volunteers.yml job_defaults")
     overrides = volunteers.get("jobs") or {}
     for key, o in overrides.items():
         if key not in by_key:
@@ -79,6 +125,7 @@ def build(config, volunteers, now, sequence=None):
         unknown = set(o or {}) - set(LIMITS)
         if unknown:
             raise ConfigError(f"❌ volunteers.yml jobs.{key}: unknown fields {sorted(unknown)}")
+        _check_limits({**defaults, **(o or {})}, f"volunteers.yml jobs.{key}")
 
     source_hosts = volunteers.get("source_hosts") or {}
     for st, hosts in source_hosts.items():
@@ -119,6 +166,9 @@ def build(config, volunteers, now, sequence=None):
             "delegates": sorted(delegates[key]),
             "source_hosts": sorted(set(source_hosts[pair["state"]])),
         })
+        check_job(jobs[-1])
+    if now.tzinfo is None:  # a time without an offset is UTC, not this machine's local time
+        now = now.replace(tzinfo=datetime.timezone.utc)
     now = now.astimezone(datetime.timezone.utc).replace(microsecond=0)
     return {
         "version": 1,

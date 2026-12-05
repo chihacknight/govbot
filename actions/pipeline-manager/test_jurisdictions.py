@@ -359,6 +359,19 @@ class WorkList(unittest.TestCase):
         tx = self.work.build(NEW, self.vol(jobs={}, volunteers=[{"name": "a", "key": self.KEY_A, "jobs": ["tx-90r"]}]), self.NOW)
         self.assertEqual(tx["jobs"][0]["scrapers"], ["bills", "votes"])
 
+    def test_every_job_meets_govbots_rules(self):
+        out = self.work.build(NEW, self.vol(), self.NOW)
+        for job in out["jobs"]:
+            self.work.check_job(job)  # raises if govbot would refuse it
+        bad = dict(out["jobs"][0], image="openstates/scrapers:latest")
+        with self.assertRaises(SystemExit) as e:
+            self.work.check_job(bad)
+        self.assertIn("would be refused by govbot", str(e.exception))
+
+    def test_a_time_without_an_offset_is_utc(self):
+        naive = self.NOW.replace(tzinfo=None)
+        self.assertEqual(self.work.build(NEW, self.vol(), naive)["issued_at"], "2026-12-05T00:00:00Z")
+
     def test_sequence_grows_with_time(self):
         later = self.NOW + __import__("datetime").timedelta(minutes=1)
         self.assertGreater(self.work.build(NEW, self.vol(), later)["sequence"], self.work.build(NEW, self.vol(), self.NOW)["sequence"])
@@ -375,6 +388,10 @@ class WorkList(unittest.TestCase):
             "unknown fields": self.vol(jobs={"ar-2027": {"fastmode": True}}),
             "jobs: zz-1": self.vol(jobs={"zz-1": {"rpm": 1}}),
             "job_defaults needs": self.vol(job_defaults={"rpm": 60}),
+            "the only image govbot runs": self.vol(image="ghcr.io/x/scrapers@sha256:" + "a" * 64),
+            "platform must be": self.vol(platform="windows/amd64"),
+            "cpus must be": self.vol(job_defaults={**self.vol()["job_defaults"], "cpus": 0}),
+            "jobs.ar-2027: memory_mb": self.vol(jobs={"ar-2027": {"memory_mb": 10**6}}),
             "needs source_hosts.ar": self.vol(source_hosts={"mt": ["bills.legmt.gov"]}),
             "lowercase host names": self.vol(source_hosts={"ar": ["Evil Host"], "mt": ["bills.legmt.gov"]}),
         }
