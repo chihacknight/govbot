@@ -10,7 +10,7 @@ Outputs, in docs/src/dashboard/assets/govbot/:
         transparent cut-outs, full robot with pencil shadow and Erin's "EG" signature (.webp is 2x of the .png)
     govbot-body.webp (300 px tall) / .png (400 px tall)
         the Chicago-star cap robot alone, full body, trimmed tight, no signature: the site logo (header, footer, hub, feed avatar)
-    govbot-head-32.png (favicon), govbot-head-180.png (touch icon)
+    govbot-head-32.png (favicon), govbot-touch-180.png (touch icon: the full body on white)
         square crop of the Chicago-star cap robot's head and hat, for the favicon and touch icon only (a full body is illegible at 32 px)
 
 How the paper becomes transparent: each robot's ink outline is closed, so everything inside it
@@ -30,7 +30,8 @@ ART = ROOT / "docs/src/dashboard/assets/govbot"
 SOURCE = ART / "source/erin-grumieaux-govbot-3up.jpg"
 # name, left and right edge (in source pixels) of each robot, with its shadow and signature
 ROBOTS = [("govbot-uncle-sam", 150, 740), ("govbot-chicago", 740, 1335), ("govbot-beanie", 1335, 1960)]
-HEAD = "govbot-head"
+HEAD = "govbot-head"          # favicon only
+TOUCH = "govbot-touch-180"    # apple-touch-icon: iOS paints transparency black, so the body sits on white
 HEAD_BOX = (835, 395, 1175, 735)  # head and hat of the Chicago robot in the source: a square
 INK = 205        # darker than this is outline; everything enclosed by outline is the robot
 PAPER = 246      # lighter than this is paper
@@ -101,7 +102,7 @@ def main(argv=None):
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args(argv)
     names = [r[0] for r in ROBOTS] + [BODY]
-    extra = [HEAD + "-32.png", HEAD + "-180.png"]
+    extra = [HEAD + "-32.png", TOUCH + ".png"]
     if args.check:
         bad = [f"{n}.{e}" for n in names for e in ("png", "webp") if not (ART / f"{n}.{e}").exists()]
         bad += [e for e in extra if not (ART / e).exists()]
@@ -130,9 +131,13 @@ def main(argv=None):
     for height, ext, opts in ((BODY_HEIGHT[0], "webp", {"quality": 90, "method": 6}), (BODY_HEIGHT[1], "png", {"optimize": True})):
         body.resize((round(body.width * height / body.height), height), Image.LANCZOS).save(ART / f"{BODY}.{ext}", **opts)
     head = rgba.crop(HEAD_BOX)
-    for size, name in ((32, HEAD + "-32"), (180, HEAD + "-180")):
-        small = head.resize((size, size), Image.LANCZOS)
-        small.save(ART / f"{name}.png", optimize=True)
+    head.resize((32, 32), Image.LANCZOS).save(ART / f"{HEAD}-32.png", optimize=True)
+    pad = 14
+    h = 180 - 2 * pad
+    small = body.resize((round(body.width * h / body.height), h), Image.LANCZOS)
+    icon = Image.new("RGBA", (180, 180), (255, 255, 255, 255))
+    icon.alpha_composite(small, ((180 - small.width) // 2, pad))
+    icon.convert("RGB").save(ART / f"{TOUCH}.png", optimize=True)
     return 0
 
 
