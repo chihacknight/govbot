@@ -126,10 +126,17 @@ pub fn apply_response(
             if let Some(dir) = dest.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            // Write via a temp file so an interrupted run never leaves a half roster.
-            let tmp = dest.with_extension("json.tmp");
+            // Write via a temp file so an interrupted run never leaves a half roster. The name is
+            // this process's own, so two `govbot roster` runs fetching `us` at once never rename
+            // each other's file away.
+            static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let tmp = dest.with_extension(format!("json.{}.{n}.tmp", std::process::id()));
             std::fs::write(&tmp, body)?;
-            std::fs::rename(&tmp, dest)?;
+            if let Err(e) = std::fs::rename(&tmp, dest) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e.into());
+            }
             let etag_file = etag_path(dest);
             match etag {
                 Some(e) => std::fs::write(&etag_file, e)?,
@@ -257,6 +264,26 @@ mod tests {
         assert_eq!(r.people[0].district, None);
         assert_eq!(r.people[0].state.as_deref(), Some("in"));
         assert_eq!(r.people[0].bioguide.as_deref(), Some("S000002"));
+    }
+
+    #[test]
+    fn two_fetches_of_one_roster_at_once_do_not_break_each_other() {
+        let d = tempfile::tempdir().unwrap();
+        let dest = d.path().join("roster/wy.json");
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let dest = dest.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..40 {
+                        apply_response(&dest, 200, Some("\"e\""), ROSTER.as_bytes()).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(Roster::parse(&std::fs::read_to_string(&dest).unwrap()).unwrap().state, "wy");
     }
 
     #[test]
