@@ -341,6 +341,7 @@ class WorkList(unittest.TestCase):
         ar = out["jobs"][0]
         self.assertEqual((ar["state"], ar["session"], ar["scrapers"], ar["rpm"]), ("ar", "2027", ["bills"], 30))
         self.assertEqual(out["jobs"][1]["rpm"], 60)  # the default where there is no override
+        self.assertEqual(ar["source_hosts"], ["www.arkleg.state.ar.us"])
         self.assertEqual((out["subject"], out["issued_at"], out["expires_at"]),
                          ("work", "2026-12-05T00:00:00Z", "2026-12-07T00:00:00Z"))
 
@@ -374,6 +375,8 @@ class WorkList(unittest.TestCase):
             "unknown fields": self.vol(jobs={"ar-2027": {"fastmode": True}}),
             "jobs: zz-1": self.vol(jobs={"zz-1": {"rpm": 1}}),
             "job_defaults needs": self.vol(job_defaults={"rpm": 60}),
+            "needs source_hosts.ar": self.vol(source_hosts={"mt": ["bills.legmt.gov"]}),
+            "lowercase host names": self.vol(source_hosts={"ar": ["Evil Host"], "mt": ["bills.legmt.gov"]}),
         }
         for want, v in cases.items():
             with self.subTest(want):

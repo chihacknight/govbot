@@ -16,7 +16,7 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "state", "session", "scrapers", "image", "platform", "timeout_minutes", "cpus", "memory_mb", "max_disk_mb", "rpm", "delegates"],
+        "required": ["id", "state", "session", "scrapers", "image", "platform", "timeout_minutes", "cpus", "memory_mb", "max_disk_mb", "rpm", "delegates", "source_hosts"],
         "additionalProperties": false,
         "properties": {
           "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "description": "The session pair key from jurisdictions.yml, e.g. ar-2027."},
@@ -30,7 +30,8 @@
           "memory_mb": {"type": "integer", "minimum": 256},
           "max_disk_mb": {"type": "integer", "minimum": 1},
           "rpm": {"type": "integer", "minimum": 1, "description": "Requests per minute to the legislature's site (OpenStates --rpm; no --fastmode)."},
-          "delegates": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^ed25519:[A-Za-z0-9+/]{43}=$"}, "description": "Volunteer public keys whose results may land for this job."}
+          "delegates": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^ed25519:[A-Za-z0-9+/]{43}=$"}, "description": "Volunteer public keys whose results may land for this job."},
+          "source_hosts": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "maxLength": 253, "pattern": "^[a-z0-9.-]*\\.[a-z0-9.-]*$"}, "description": "The legislature's own hosts. Land spot-checks bill pages only on these (https), never a host the volunteer's result names."}
         }
       }
     }

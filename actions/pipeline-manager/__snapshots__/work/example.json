@@ -21,6 +21,9 @@
       "rpm": 30,
       "delegates": [
         "ed25519:GEDVbtEw3UMWchy9u1fTrttj+61cd6SzUVllTebAA3I="
+      ],
+      "source_hosts": [
+        "www.arkleg.state.ar.us"
       ]
     },
     {
@@ -39,6 +42,9 @@
       "rpm": 60,
       "delegates": [
         "ed25519:GEDVbtEw3UMWchy9u1fTrttj+61cd6SzUVllTebAA3I="
+      ],
+      "source_hosts": [
+        "bills.legmt.gov"
       ]
     }
   ]

@@ -56,8 +56,10 @@ the pattern is in the repo-reorg notes (`govbot-archive/wy-2026`).
 Volunteers can run a session pair's scrape on their own machine with `govbot contribute run`
 (design: the "P2P:" PRs). `volunteers.yml` (schema: `volunteers.schema.json`) holds the
 OpenStates image pinned by digest, the job limits (`job_defaults`, per-pair overrides in `jobs`;
-`rpm` is the request rate, volunteers never use `--fastmode`), and the invite-only volunteers:
-a name, the public key from `govbot contribute init`, and the pairs delegated to them.
+`rpm` is the request rate, volunteers never use `--fastmode`), `source_hosts` per state (the
+legislature's own hosts, the only ones land spot-checks bill pages on; needed for every state with
+a volunteer), and the invite-only volunteers: a name, the public key from `govbot contribute
+init`, and the pairs delegated to them.
 
 ```bash
 python3 work_list.py build -o work.json     # one job per pair that has a volunteer

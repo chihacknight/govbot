@@ -13,6 +13,10 @@ job_defaults:
 jobs:
   ar-2027:
     rpm: 30
+source_hosts:
+  ar: [www.arkleg.state.ar.us]
+  mt: [bills.legmt.gov]
+  tx: [capitol.texas.gov]
 volunteers:
   - name: example volunteer (home connection)
     key: ed25519:GEDVbtEw3UMWchy9u1fTrttj+61cd6SzUVllTebAA3I=

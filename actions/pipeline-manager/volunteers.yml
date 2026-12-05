@@ -7,6 +7,8 @@
 #   job_defaults   limits for every job: timeout_minutes, cpus, memory_mb, max_disk_mb, rpm
 #                  (requests per minute to the legislature's site; volunteers never use --fastmode)
 #   jobs           optional per-pair overrides of job_defaults, keyed by pair key (e.g. ar-2027)
+#   source_hosts   per state, the legislature's own hosts (e.g. ar: [www.arkleg.state.ar.us]); land
+#                  spot-checks bill pages only there. Needed for every state with a volunteer.
 #   volunteers     invite-only: name, key (from `govbot contribute init`), the pairs delegated
 #                  to them. A pair with no volunteer is not in the work list.
 image: openstates/scrapers@sha256:b192aca2dea6fb7f9de0317cb45a7e3bacd558f841a42ed6069b29fc8a6c3b27
@@ -19,4 +21,5 @@ job_defaults:
   max_disk_mb: 4000
   rpm: 60
 jobs: {}
+source_hosts: {}
 volunteers: []

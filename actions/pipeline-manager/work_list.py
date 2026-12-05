@@ -6,7 +6,8 @@ The P2P work list, from jurisdictions.yml and volunteers.yml.
 
 One job per session pair that has at least one volunteer delegated to it: the pair's state,
 session and scrapers (jurisdictions.yml), the digest-pinned image and limits (volunteers.yml,
-`jobs:` overrides per pair), and the delegated volunteer keys. The output is the payload that
+`jobs:` overrides per pair), the delegated volunteer keys and the state's source hosts (the only
+hosts land spot-checks bill pages on). The output is the payload that
 govbot signs and publishes (`govbot sign sign --type work work.json`); its shape is
 schemas/govbot.p2p.work.schema.json. Offline: reads the two files, writes JSON.
 
@@ -29,6 +30,7 @@ HERE = Path(__file__).resolve().parent
 VOLUNTEERS = HERE / "volunteers.yml"
 DIGEST = re.compile(r"^[^\s@]+@sha256:[0-9a-f]{64}$")
 KEY = re.compile(r"^ed25519:[A-Za-z0-9+/]{43}=$")
+HOST = re.compile(r"^[a-z0-9.-]*\.[a-z0-9.-]*$")  # same rule as govbot's host_ok
 LIMITS = ("timeout_minutes", "cpus", "memory_mb", "max_disk_mb", "rpm")
 # The image whose digest volunteers.yml pins. A pair on any other image (a test build) is not
 # offered to volunteers until its own digest is pinned here.
@@ -78,6 +80,11 @@ def build(config, volunteers, now, sequence=None):
         if unknown:
             raise ConfigError(f"❌ volunteers.yml jobs.{key}: unknown fields {sorted(unknown)}")
 
+    source_hosts = volunteers.get("source_hosts") or {}
+    for st, hosts in source_hosts.items():
+        if not hosts or any(not isinstance(h, str) or len(h) > 253 or not HOST.match(h) for h in hosts):
+            raise ConfigError(f"❌ volunteers.yml source_hosts.{st}: a list of lowercase host names")
+
     delegates, seen_keys = {}, set()
     for v in volunteers.get("volunteers") or []:
         who = f"volunteer {v.get('name')!r}"
@@ -93,6 +100,8 @@ def build(config, volunteers, now, sequence=None):
                 raise ConfigError(f"❌ {who}: {key} can't run on a volunteer machine (needs more than the image)")
             if pair["settings"]["docker_image"] != PINNED_FROM:
                 raise ConfigError(f"❌ {who}: {key} runs {pair['settings']['docker_image']}, not the pinned {PINNED_FROM}")
+            if pair["state"] not in source_hosts:
+                raise ConfigError(f"❌ {who}: {key} needs source_hosts.{pair['state']} (the legislature's hosts land spot-checks)")
             delegates.setdefault(key, set()).add(v["key"])
 
     jobs = []
@@ -108,6 +117,7 @@ def build(config, volunteers, now, sequence=None):
             "platform": volunteers["platform"],
             **{k: limits[k] for k in LIMITS},
             "delegates": sorted(delegates[key]),
+            "source_hosts": sorted(set(source_hosts[pair["state"]])),
         })
     now = now.astimezone(datetime.timezone.utc).replace(microsecond=0)
     return {
