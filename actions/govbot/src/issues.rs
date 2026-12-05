@@ -178,8 +178,15 @@ pub const THRESHOLD: f64 = 0.72;
 /// Procedural House rules are titled with the bills they schedule ("Providing for consideration of the bill ... to amend the Education ..."), so they would carry every topic of those bills.
 const EXCLUDE_EVERY_TOPIC: &[&str] = &["providing for consideration of"];
 
+/// Foreign aid and overseas programs are not these issues, even when a word fits ("Bicycles for Rural
+/// African Transport"). Topics where the world is the point (immigration, climate, health, taxes and
+/// tariffs) do not get them.
+const EXCLUDE_ABROAD: &[&str] = &["africa*", "foreign assistance", "foreign aid", "developing countr*", "international development", "foreign operations"];
+const DOMESTIC: &[&str] = &["housing", "schools", "policing", "transit", "guns", "labor", "voting"];
+
 fn excludes(p: &Preset) -> Vec<&'static str> {
-    p.exclude.iter().copied().chain(EXCLUDE_EVERY_TOPIC.iter().copied()).collect()
+    let abroad = if DOMESTIC.contains(&p.slug) { EXCLUDE_ABROAD } else { &[] };
+    p.exclude.iter().copied().chain(abroad.iter().copied()).chain(EXCLUDE_EVERY_TOPIC.iter().copied()).collect()
 }
 
 /// Fingerprints of every earlier built-in definition (slug, first 16 hex of the sha256 of its
@@ -187,6 +194,13 @@ fn excludes(p: &Preset) -> Vec<&'static str> {
 /// field was never edited, so `--add` may replace it. Anything else, tuned keywords included, is the
 /// person's and is left alone.
 const OLDER_BUILTINS: &[(&str, &str)] = &[
+    ("housing", "a8074c8fc1dc1c5d"), // fc44a11
+    ("schools", "cbdd3e5fea30fdce"), // fc44a11
+    ("policing", "c766e11b4da8ba06"), // fc44a11
+    ("transit", "8d6b15a8c2429a4e"), // fc44a11
+    ("guns", "6ee312dccd169c00"), // fc44a11
+    ("labor", "128bbe626d4932d9"), // fc44a11
+    ("voting", "aedabf43da17df2f"), // fc44a11
     ("housing", "fdb4eb8a65f326ed"), // 31825b5
     ("schools", "b3294c932d41f75c"), // 31825b5
     ("transit", "3dd0613141a837a7"), // 31825b5
@@ -269,7 +283,7 @@ pub fn presets_version() -> String {
 
 pub const PRESETS: &[Preset] = &[
     Preset { slug: "housing", label: "Housing", description: "Housing: rent and rental housing, tenants and landlords, eviction, buying a home and mortgages, zoning and homelessness.", example: "A bill about landlords, tenants and rental housing", keywords: &["rent", "rent control", "rental housing", "rental property", "rental unit", "rental assistance", "tenant", "landlord", "eviction", "affordable housing", "mortgage", "homeless*", "housing", "residential zoning", "zoning reform", "security deposit", "homeowner"], exclude: &["tenants in common", "rental vehicle", "rental car", "car rental", "vehicle rental"] },
-    Preset { slug: "schools", label: "Schools", description: "Schools: public and charter K-12 schools, school districts and boards, teachers, students, curriculum and school funding.", example: "A bill about public school districts and teachers", keywords: &["school", "k-12", "teacher", "student", "school district", "school board", "kindergarten", "classroom", "curriculum", "school code", "sch cd"], exclude: &["continuing education", "fire marshal", "veterinary", "cosmetology", "school of the americas", "higher ed", "college", "university", "student loan", "student loans", "driver school", "driving school", "cdl", "medical school", "nonimmigrant", "exchange visitor", "academic student", "degree program", "coll student"] },
+    Preset { slug: "schools", label: "Schools", description: "Schools: public and charter K-12 schools, school districts and boards, teachers, students, curriculum and school funding.", example: "A bill about public school districts and teachers", keywords: &["school", "k-12", "teacher", "student", "school district", "school board", "kindergarten", "classroom", "curriculum", "school code", "sch cd"], exclude: &["continuing education", "fire marshal", "veterinary", "cosmetology", "school of the americas", "higher ed", "college", "university", "student loan", "student loans", "driver school", "driving school", "cdl", "medical school", "nonimmigrant", "exchange visitor", "academic student", "degree program", "professional degree", "student degree", "worthless degree", "graduate degree", "associate degree", "bachelor", "loan forgiveness", "coll student", "foreign medical"] },
     Preset { slug: "policing", label: "Policing", description: "Policing and criminal justice: police and sheriffs, use of force, sentencing, jails and prisons, bail.", example: "A bill about police, sentencing or prisons", keywords: &["police", "law enforcement", "sentencing", "prison", "correctional", "body camera", "bail", "use of force", "sheriff", "criminal justice", "jail"], exclude: &["pension", "pen cd"] },
     Preset { slug: "climate", label: "Climate", description: "Climate and energy: climate change, emissions, renewable and nuclear energy, natural gas and pipelines, energy costs, pollution.", example: "A bill about emissions, power plants or energy sources", keywords: &["climate change", "climate action", "climate goal", "climate plan", "climate resilience", "climate crisis", "renewable", "emission", "clean energy", "solar", "pollution", "greenhouse", "carbon emission", "carbon dioxide", "carbon capture", "carbon tax", "carbon neutral", "energy efficiency", "nuclear", "natural gas", "gas pipeline", "oil pipeline", "carbon pipeline", "pipeline safety", "energy cost", "electric vehicle"], exclude: &[] },
     Preset { slug: "taxes", label: "Taxes", description: "Taxes: income, sales and property taxes, tax credits and exemptions, tariffs.", example: "A bill that changes a tax or a tax credit", keywords: &["tax", "income tax", "property tax", "sales tax", "tax credit", "tax exemption", "tariff"], exclude: &[] },
@@ -527,7 +541,7 @@ mod tests {
         let got: Vec<String> = PRESETS.iter().map(|p| format!("{}:{}", p.slug, fingerprint(&definition(p)))).collect();
         assert_eq!(got.join(" "), PINNED, "pin the new fingerprints, and list the old ones in OLDER_BUILTINS");
     }
-    const PINNED: &str = "housing:a8074c8fc1dc1c5d schools:cbdd3e5fea30fdce policing:c766e11b4da8ba06 climate:1a0ac343d91f3ec4 taxes:49c79db6e1478dea health:196906ea9fd187ad transit:8d6b15a8c2429a4e guns:6ee312dccd169c00 abortion:23310e61936e2ba4 immigration:a688cbe5059bedcf labor:128bbe626d4932d9 voting:aedabf43da17df2f";
+    const PINNED: &str = "housing:464c4a3dd6a4da1f schools:4d4f7cd524b9beea policing:62a784c14794c539 climate:1a0ac343d91f3ec4 taxes:49c79db6e1478dea health:196906ea9fd187ad transit:e3b40008d354f26c guns:9e9d768f3247247f abortion:23310e61936e2ba4 immigration:a688cbe5059bedcf labor:02c0db777a185a04 voting:155944b778ecbe4f";
 
     use super::*;
 
@@ -555,7 +569,7 @@ mod tests {
             ("climate", "Emissions standards"), ("climate", "Greenhouse gas emission"), ("climate", "Solar panels"),
             ("taxes", "Property taxes"), ("taxes", "INCOME TAX-CREDIT"),
             ("health", "Hospitals and insurance: health insurance"), ("health", "Prescription drug prices"),
-            ("transit", "Passenger train service"), ("transit", "Bus fares"), ("transit", "Pedestrian safety"), ("transit", "WORK ZONE SAFETY"), ("transit", "MOTOR FUEL TAX-ROADS"), ("transit", "E-BIKE REGULATION"), ("transit", "Designates a bus rapid transit corridor"), ("schools", "SCH CD-SCH PSYCHOLOGIST-DEGREE"),
+            ("transit", "Passenger train service"), ("transit", "Bus fares"), ("transit", "Pedestrian safety"), ("transit", "WORK ZONE SAFETY"), ("transit", "MOTOR FUEL TAX-ROADS"), ("transit", "E-BIKE REGULATION"), ("immigration", "Africa refugee resettlement"), ("transit", "Designates a bus rapid transit corridor"), ("schools", "SCH CD-SCH PSYCHOLOGIST-DEGREE"),
             ("guns", "Firearms and guns"), ("guns", "FIREARM-OWNERS"),
             ("abortion", "Abortions and contraception"), ("abortion", "Fetal heartbeat"),
             ("immigration", "Immigration reform"), ("immigration", "Immigrants and refugees"), ("immigration", "Alien registration"),
@@ -565,7 +579,7 @@ mod tests {
             assert!(tagged(slug, title), "{slug} should tag {title:?}");
         }
         for (slug, title) in [
-            ("schools", "OSFM-CONTINUING EDUCATION"), ("housing", "INS-RENTAL VEHICLE COVERAGE"), ("housing", "CIV PRO-TENANTS IN COMMON"), ("housing", "LOC GOVT-UTILITY ZONING"), ("transit", "US MARINE CORPS HIGHWAY HJR19"), ("transit", "HIGHWAY SIGNAGE NAMING"), ("transit", "Designating the Northwest Highway post office"), ("transit", "A bill designating the Joe Smith Memorial Highway"), ("schools", "STUDENT LOAN SERVICING RIGHTS"), ("schools", "COLL STUDENT IMMUNIZATION"), ("schools", "VEH CD-CDL DRIVER SCHOOL"), ("climate", "SCHOOL-TO-PRISON PIPELINE"), ("labor", "CITY UNION STATION PARKING"), ("immigration", "ALIEN SPECIES SANCTUARY"), ("schools", "Recognizing the significance of equal pay"),
+            ("schools", "OSFM-CONTINUING EDUCATION"), ("transit", "Bicycles for Rural African Transport Act"), ("housing", "Foreign assistance for housing abroad"), ("schools", "Protecting Students from Worthless Degrees Act"), ("schools", "Professional Student Degree Act"), ("housing", "INS-RENTAL VEHICLE COVERAGE"), ("housing", "CIV PRO-TENANTS IN COMMON"), ("housing", "LOC GOVT-UTILITY ZONING"), ("transit", "US MARINE CORPS HIGHWAY HJR19"), ("transit", "HIGHWAY SIGNAGE NAMING"), ("transit", "Designating the Northwest Highway post office"), ("transit", "A bill designating the Joe Smith Memorial Highway"), ("schools", "STUDENT LOAN SERVICING RIGHTS"), ("schools", "COLL STUDENT IMMUNIZATION"), ("schools", "VEH CD-CDL DRIVER SCHOOL"), ("climate", "SCHOOL-TO-PRISON PIPELINE"), ("labor", "CITY UNION STATION PARKING"), ("immigration", "ALIEN SPECIES SANCTUARY"), ("schools", "Recognizing the significance of equal pay"),
             ("labor", "Credit union act"), ("voting", "Non-voting member of the board"),
             ("transit", "School bus safety"), ("transit", "SCH BUS-SEAT SAFETY BELTS"), ("transit", "SM BUS FINANCING TRANSPARENCY"), ("health", "Abortion Provider Appreciation Day"), ("transit", "J. CLAUSSEN MEMORIAL HIGHWAY"), ("policing", "PEN CD-POLICE AND FIRE"),
             ("schools", "HIGHER ED-MAP-STUDENT VOTER"), ("schools", "Providing for consideration of the bill (H.R. 4312) to amend the Education Act"), ("labor", "VOLUNTEER EMERGENCY WORKER"), ("immigration", "TRIBAL LAW ENFORCEMENT BORDERS"),
