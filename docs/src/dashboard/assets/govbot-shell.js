@@ -1,14 +1,20 @@
 /* ==========================================================================
    Govbot shell — shared interactions for every dashboard page.
    Dependency-free. Every hook is optional: a page that lacks an element
-   simply skips that behavior. Theme is light by default; Dark or Match system
-   is remembered in localStorage. To avoid a flash, pages also inline the tiny
+   simply skips that behavior. Theme is light by default (a page can make it dark);
+   the reader's choice is remembered in localStorage. To avoid a flash, pages also inline the tiny
    pre-paint snippet below in <head>; this file wires the controls.
    ========================================================================== */
 (function () {
   "use strict";
   var root = document.documentElement;
-  var STORE = "govbot-theme"; // "dark" | "system" | absent (light)
+  var STORE = "govbot-theme"; // "light" | "dark" | "system" | absent (the page's default)
+  // A page picks its default with <html data-gb-default-theme="dark"> (the sites built on
+  // Govbot); Govbot's own pages are light by default.
+  var DEFAULT = root.getAttribute("data-gb-default-theme") === "dark" ? "dark" : "light";
+  // The choice made on this page, in case storage is blocked (Safari's "Block All
+  // Cookies", some in-app browsers): the switch still works until the page is left.
+  var picked = null;
 
   /* ---- skip link ---------------------------------------------------- */
   // "Skip to content" as the page's first stop for keyboard and screen-reader
@@ -49,9 +55,10 @@
   // "system" is picked.
   var mqDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
   function mode() {
+    if (picked) return picked;
     var m = null;
     try { m = localStorage.getItem(STORE); } catch (e) {}
-    return m === "dark" || m === "system" ? m : "light";
+    return m === "light" || m === "dark" || m === "system" ? m : DEFAULT;
   }
   function applyTheme() {
     var m = mode();
@@ -69,7 +76,8 @@
     });
   }
   function setTheme(m) {
-    try { m === "light" ? localStorage.removeItem(STORE) : localStorage.setItem(STORE, m); } catch (e) {}
+    picked = m;
+    try { m === DEFAULT ? localStorage.removeItem(STORE) : localStorage.setItem(STORE, m); } catch (e) {}
     applyTheme();
   }
   if (mqDark) {
@@ -112,7 +120,9 @@
     if (btn.closest("[data-gb-theme]")) return;
     btn.addEventListener("click", function () { setTheme(root.getAttribute("data-theme") === "dark" ? "light" : "dark"); });
   });
-  applyTheme();
+  // A page with its own theme switch and none of these controls (Know Your Ballot) keeps
+  // its own theme: re-applying Govbot's saved one here undid its choice on load.
+  if (document.querySelector("[data-gb-theme], [data-gb-theme-toggle]")) applyTheme();
 
   /* ---- mobile nav drawer -------------------------------------------- */
   var menuBtn = document.querySelector("[data-gb-menu]");
