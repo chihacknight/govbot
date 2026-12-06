@@ -12,7 +12,8 @@ replayed. Shape:
 
     run = {"id", "event", "status", "conclusion", "created_at", "html_url", "started_at", "completed_at",
            "runner_name", "waiting_self_hosted", "summary": {...} | null, "summary_error": str | null,
-           "known": bool (already judged: jobs and summary not fetched again)}
+           "known": bool (already judged: jobs and summary not fetched again),
+           "fetch_failed": true when the summary read raised (absent otherwise)}
 
 Only the scraper repos' public files and run history are read; nothing is written anywhere.
 """
@@ -139,6 +140,8 @@ def fetch_repo(api, repo, now, since, known_ids):
                 got = attempt(f"summary of run {run['id']}", lambda: _summary(api, scr, run["id"]))
                 if got:
                     rec["summary"], rec["summary_error"] = got
+                else:  # the read failed (detail in errors): the judge retries it for a while
+                    rec["summary_error"], rec["fetch_failed"] = "summary could not be fetched", True
         r["runs"].append(rec)
     # A 404 here is an absence, not a read error: a new pair has no warning history until its first
     # scrape records one, and no latest_timestamp_seen.txt until format first writes one.

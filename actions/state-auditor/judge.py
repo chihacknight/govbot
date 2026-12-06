@@ -46,6 +46,7 @@ SKIP_LINE = re.compile(r"Bill (.+?) did not scrape due to")
 PENDING = {"queued", "in_progress", "waiting", "pending", "requested"}
 FAILED_CONCLUSIONS = {"failure", "cancelled", "timed_out", "startup_failure", "action_required"}
 KEEP_DAYS = 120   # verdicts kept in state.json (streaks can run for months: VI, GU)
+RETRY_HOURS = 48  # a run whose summary couldn't be fetched is retried for this long
 DETAIL_DAYS = 7   # older verdicts keep only what streaks need
 
 
@@ -142,6 +143,8 @@ def read_run(run, wh, wh_day_counts, now, cfg):
             if wh is not None and wh_day_counts.get(day, 0) > 1:
                 why += f"; {wh_day_counts[day]} runs finished {day}, so warning_history can't tell them apart"
             v["reason"] = f"result unknown ({why})"
+            if run.get("fetch_failed") and hours(created, now) < RETRY_HOURS:
+                v["final"] = False  # the read failed, not the run: try again on the next audit
     if cfg["report_proxy_use"] and v["runner_name"] and not v["runner_name"].startswith("ida") \
             and run.get("started_at") and run.get("completed_at"):
         v["proxy_hours"] = round(hours(ts(run["started_at"]), ts(run["completed_at"])), 2)
@@ -149,7 +152,8 @@ def read_run(run, wh, wh_day_counts, now, cfg):
 
 
 def slim(v):
-    return {k: v[k] for k in ("id", "event", "scheduled", "created_at", "result", "final")}
+    # reason and html_url stay: the "stale:" and "unknown:" items read them from the newest bad run.
+    return {k: v.get(k) for k in ("id", "event", "scheduled", "created_at", "result", "final", "reason", "html_url")}
 
 
 # ---------------------------------------------------------------- schedules
@@ -305,22 +309,22 @@ def judge(facts, settings_doc, state, now):
         if n_unknown >= cfg["not_updated_needs_you"]:
             u = seq[-n_unknown]
             candidate(f"unknown:{key}", repo=key, name=name, kind="unknown", since=u["created_at"], count=n_unknown,
-                      what=f"{name}: no readable result for {n_unknown} scheduled runs in a row ({seq[-1]['reason']})",
-                      evidence=seq[-1]["html_url"],
+                      what=f"{name}: no readable result for {n_unknown} scheduled runs in a row ({seq[-1].get('reason', '')})",
+                      evidence=seq[-1].get("html_url"),
                       check="whether the runs still upload their audit-summary artifact (the auditor can't tell if they updated)")
         # Reached the oldest run read without finding an update: the real start is earlier.
         at_least = "at least " if open_ended and n_bad else ""
         if n_failed >= cfg["failed_runs_needs_you"] and n_failed == n_bad:
             candidate(f"stale:{key}", repo=key, name=name, kind="failed", since=first["created_at"], count=n_bad,
                       since_prefix=at_least,
-                      what=f"{name}: failed {at_least}{n_bad} scheduled runs in a row: {last_bad['reason']}",
-                      evidence=last_bad["html_url"], check="the failed step in the newest run's log",
+                      what=f"{name}: failed {at_least}{n_bad} scheduled runs in a row: {last_bad.get('reason', '')}",
+                      evidence=last_bad.get("html_url"), check="the failed step in the newest run's log",
                       setting=_note(src, "failed_runs_needs_you", cfg))
         elif n_bad >= cfg["not_updated_needs_you"]:
             candidate(f"stale:{key}", repo=key, name=name, kind="not_updated", since=first["created_at"], count=n_bad,
                       since_prefix=at_least,
-                      what=f"{name}: data not updated for {at_least}{n_bad} scheduled runs in a row: {last_bad['reason']}",
-                      evidence=last_bad["html_url"],
+                      what=f"{name}: data not updated for {at_least}{n_bad} scheduled runs in a row: {last_bad.get('reason', '')}",
+                      evidence=last_bad.get("html_url"),
                       check="the newest run's \"Scrape\" step log for the real error, then whether the site answers from a browser",
                       setting=_note(src, "not_updated_needs_you", cfg))
         r["_streak"] = (n_bad, at_least)
@@ -443,8 +447,9 @@ def judge(facts, settings_doc, state, now):
                         since=min(old["since"], c["since"]) if same else c["since"])
         if not same:
             report["new_items"].append(items[k])
+    # No repo list (jurisdictions.yml unreadable): nothing was checked, so no item is cleared.
     for k in list(items):
-        if k not in candidates:
+        if k not in candidates and not facts.get("jurisdictions_error"):
             it = items.pop(k)
             repo_seq = sorted((v["created_at"] for v in verdicts.get(it.get("repo"), {}).values() if v["scheduled"]))
             cleared[k] = dict(it, cleared_at=now_s, cleared_after_run=repo_seq[-1] if repo_seq else now_s)
@@ -560,7 +565,7 @@ def judge(facts, settings_doc, state, now):
                 continue
             kept[rid] = v if t >= detail_after else {**slim(v), **({"via": v["via"]} if "via" in v else {})}
         out_verdicts[key] = dict(sorted(kept.items()))
-    new_state = {"version": 1, "last_run": now_s, "verdicts": out_verdicts,
+    new_state = {"version": 1, "last_run": (prev_run or now_s) if facts.get("jurisdictions_error") else now_s, "verdicts": out_verdicts,
                  "items": dict(sorted(items.items())), "cleared": dict(sorted(cleared.items())),
                  "new_bills_reported": {k: dict(sorted(v.items())) for k, v in sorted(reported_bills.items())},
                  "fleet_dropped_reported": sorted(d for d in fleet_dropped_reported
