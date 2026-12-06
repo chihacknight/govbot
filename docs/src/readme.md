@@ -7,8 +7,9 @@
 <div class="cl-app"><div><h1 class="cl-app-name">Audit your Government</h1><div class="cl-app-by">By volunteers at ChiHackNight</div></div></div>
 <p class="cl-tag">See how the people who represent you voted on the issues you care about.</p>
 <ol class="gl-paths">
-<li><b>In Govbot Desktop.</b> Download the app, open <b>My Politicians</b>, and pick your state and districts.</li>
-<li><b>In Claude.</b> With the Govbot connector installed, say <q>Audit my politicians</q>.</li>
+<li><b>Get Govbot Desktop.</b> Download and analyze government data from every state and Congress.</li>
+<li><b>Audit your elected officials.</b> Build your own dashboard of how they vote on the issues you care about.</li>
+<li><b>Connect your AI tool.</b> Use the Govbot connector with Claude, or your favorite AI tool, for more power.</li>
 </ol>
 <a class="cl-dl" href="download/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Download / Get Started</span></a>
 </div>
@@ -24,7 +25,7 @@
 <div class="gl-wrap gl-proof-grid">
 <div class="gl-proof-cell"><span class="gl-num is-word">56 Jurisdictions</span><span class="gl-num-label">Every state, Congress, DC and the territories.</span></div>
 <div class="gl-proof-cell"><span class="gl-num is-word">Decentralized</span><span class="gl-num-label">Government data belongs to the people.</span></div>
-<div class="gl-proof-cell"><span class="gl-num is-word">Built by humans</span><span class="gl-num-label">Volunteer-led at ChiHackNight for four years.</span></div>
+<div class="gl-proof-cell"><span class="gl-num is-word">Built By Humans</span><span class="gl-num-label">Volunteer-led at ChiHackNight for four years.</span></div>
 <div class="gl-proof-cell"><span class="gl-num is-word">Ethical AI</span><span class="gl-num-label">Energy-efficient and fully local. It runs even on a Raspberry Pi.</span></div>
 </div>
 </section>
