@@ -3,7 +3,7 @@
 <script>if (location.hash === "#how") location.replace("../how-it-works/"); // moved to its own page</script>
 
 <section class="gl-pagehead">
-<div class="gl-wrap">
+<div class="gl-wrap gl-narrow">
 <h1 class="gl-h1">About <span class="gl-accent">Govbot</span></h1>
 <p class="gl-lede">Govbot is an open-source project of ChiHackNight that turns every U.S. legislature's activity into open data anyone can clone, query and build on.</p>
 <div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="../how-it-works/">How It Works</a><a class="gl-btn gl-btn-ghost" href="#history">History</a><a class="gl-btn gl-btn-ghost" href="#contribute">Contribute</a><a class="gl-btn gl-btn-ghost" href="#faq">Questions</a></div>
@@ -37,13 +37,13 @@
 <section id="art" class="gl-sec gl-band">
 <div class="gl-wrap gl-narrow">
 <h2 class="gl-h2">Art gallery</h2>
-<p class="gl-sub">Govbot is drawn by hand. Erin Grumieaux made these three, one friendly robot in three hats. A lot of human effort goes into Govbot, from the scrapers to the pencil shading. Thank you, Erin.</p>
+<p class="gl-sub">Govbot's mascot is drawn by hand. A lot of human effort goes into Govbot, from the scrapers to the pencil shading.</p>
 <div class="gl-art">
 <figure class="gl-art-card"><picture><source srcset="../dashboard/assets/govbot/govbot-uncle-sam.webp" type="image/webp"><img src="../dashboard/assets/govbot/govbot-uncle-sam.png" width="276" height="374" alt="Govbot, a small hand-drawn robot waving, in a red, white and blue Uncle Sam top hat." loading="lazy" decoding="async"></picture><figcaption>Uncle Sam</figcaption></figure>
 <figure class="gl-art-card"><picture><source srcset="../dashboard/assets/govbot/govbot-chicago.webp" type="image/webp"><img src="../dashboard/assets/govbot/govbot-chicago.png" width="282" height="331" alt="Govbot, a small hand-drawn robot waving, in a baseball cap with a red and blue Chicago-style star." loading="lazy" decoding="async"></picture><figcaption>Chicago star (ChiHackNight)</figcaption></figure>
 <figure class="gl-art-card"><picture><source srcset="../dashboard/assets/govbot/govbot-beanie.webp" type="image/webp"><img src="../dashboard/assets/govbot/govbot-beanie.png" width="270" height="332" alt="Govbot, a small hand-drawn robot waving, in a rainbow beanie with a pompom." loading="lazy" decoding="async"></picture><figcaption>Rainbow beanie</figcaption></figure>
 </div>
-<p class="gl-art-credit">Drawings by Erin Grumieaux (her “EG” signature is on each one).</p>
+<p class="gl-art-credit">Artist: Erin Grumieaux</p>
 </div>
 </section>
 
