@@ -631,7 +631,7 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 .gl-pagehead .has-art > * { grid-column: 1; }
 .gl-pagehead .has-art > .gl-ph-art { grid-column: 2; grid-row: 1 / span 6; align-self: center; margin: 0; display: grid; place-items: center; }
 .gl-ph-art img { display: block; max-width: 100%; height: auto; }
-.gl-ph-art.is-drawing img { max-height: 300px; width: auto; }
+.gl-ph-art.is-drawing img { max-height: 260px; width: auto; }
 .gl-ph-art.is-shot img { width: 100%; border-radius: 14px; box-shadow: var(--gb-shadow); }
 @media (max-width: 760px) {
   .gl-pagehead .gl-wrap.has-art { grid-template-columns: minmax(0, 1fr); }
