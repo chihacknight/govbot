@@ -20,8 +20,8 @@
 <p class="cl-open"><b>Opening it the first time.</b> Early builds may be unsigned. <span id="cl-tip"></span></p>
 </div>
 <figure class="cl-mac">
-<img class="cl-mac-light" src="../dashboard/assets/desktop/app-mac-light.webp" width="1488" height="1152" loading="lazy" decoding="async" alt="Govbot Desktop on a Mac: the Data section with Illinois and Wyoming downloaded and Download buttons for California and D.C.">
-<img class="cl-mac-dark" src="../dashboard/assets/desktop/app-mac-dark.webp" width="1488" height="1152" loading="lazy" decoding="async" alt="Govbot Desktop on a Mac in the dark theme: the Data section with Illinois and Wyoming downloaded and Download buttons for California and D.C.">
+<img class="cl-mac-light" src="../dashboard/assets/desktop/app-mac-light.webp" width="1488" height="1152" decoding="async" alt="Govbot Desktop on a Mac: the Data section with Illinois and Wyoming downloaded and Download buttons for California and D.C.">
+<img class="cl-mac-dark" src="../dashboard/assets/desktop/app-mac-dark.webp" width="1488" height="1152" decoding="async" alt="Govbot Desktop on a Mac in the dark theme: the Data section with Illinois and Wyoming downloaded and Download buttons for California and D.C.">
 </figure>
 </div>
 <h3 class="cl-h2">Before you start</h3>
