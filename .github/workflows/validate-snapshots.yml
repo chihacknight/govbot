@@ -32,7 +32,7 @@ jobs:
           MODULES=(
             "report-publisher:actions/report-publisher"
             "pipeline-manager:actions/pipeline-manager"
-            "govbot:actions/govbot actions/pipeline-manager/jurisdictions.yml"
+            "govbot:actions/govbot actions/pipeline-manager/jurisdictions.yml actions/pipeline-manager/archive-repos.json"
             "format:actions/format"
             "scrape:actions/scrape"
             "state-auditor:actions/state-auditor actions/pipeline-manager/jurisdictions.py"
@@ -109,12 +109,14 @@ jobs:
           ./render-snapshots.sh
           ../../scripts/verify-snapshots.sh __snapshots__
 
-      - name: Test jurisdictions.yml, jurisdictions.py and the redirect guard
+      - name: Test jurisdictions.yml, jurisdictions.py, the redirect guard and the archive list
         run: |
           pip install pyyaml jsonschema
           cd actions/pipeline-manager
           python3 test_moved.py
           python3 test_jurisdictions.py
+          python3 test_archive_repos.py
+          python3 archive_repos.py --check
           python3 ../../scripts/build_catalog.py --check
 
   state-auditor-snapshots:

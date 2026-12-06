@@ -107,9 +107,9 @@ pub struct RepoTarget {
 }
 
 /// Every repository a locale is cloned from. By default these come from
-/// pipeline-manager's jurisdictions.yml (see locale_generated::data_repos): the old
-/// one-repo-per-state repo (moved to govbot-history for most states) and each session
-/// pair. Setting GOVBOT_REPO_URL_TEMPLATE keeps the old one-repo-per-locale behaviour
+/// pipeline-manager's jurisdictions.yml and archive-repos.json (see
+/// locale_generated::data_repos): the old one-repo-per-state repo (moved to govbot-history
+/// for most states), each session pair, and each finished session's govbot-archive repo. Setting GOVBOT_REPO_URL_TEMPLATE keeps the old one-repo-per-locale behaviour
 /// for a custom host.
 pub fn repo_targets(spec: &str) -> Vec<RepoTarget> {
     let (locale, part) = split_part(spec);
@@ -132,11 +132,12 @@ pub fn repo_targets(spec: &str) -> Vec<RepoTarget> {
     }
 }
 
-/// Which part of a locale's data a repository holds: `archive` for the read-only
-/// govbot-history record of earlier sessions, `current` for everything still updated
-/// (a live one-repo locale like dc, or a session pair like govbot-data/il-104th).
+/// Which part of a locale's data a repository holds: `archive` for the read-only records of
+/// earlier sessions (the govbot-history repo and each finished session's govbot-archive
+/// repo), `current` for everything still updated (a live one-repo locale like dc, or a
+/// session pair like govbot-data/il-104th).
 pub fn part_of(repo_path: &str) -> &'static str {
-    if repo_path.starts_with("govbot-history/") {
+    if repo_path.starts_with("govbot-history/") || repo_path.starts_with("govbot-archive/") {
         "archive"
     } else {
         "current"
@@ -1173,8 +1174,11 @@ mod part_tests {
         let all: Vec<String> = repo_targets("il").into_iter().map(|t| t.path).collect();
         let current: Vec<String> = repo_targets("il:current").into_iter().map(|t| t.path).collect();
         let archive: Vec<String> = repo_targets("il:archive").into_iter().map(|t| t.path).collect();
-        assert!(archive.iter().all(|p| p.starts_with("govbot-history/")) && !archive.is_empty());
-        assert!(current.iter().all(|p| !p.starts_with("govbot-history/")) && !current.is_empty());
+        assert!(archive.iter().all(|p| part_of(p) == "archive") && !archive.is_empty());
+        assert!(current.iter().all(|p| part_of(p) == "current") && !current.is_empty());
+        assert_eq!(part_of("govbot-archive/tx-891"), "archive");
+        assert_eq!(part_of("govbot-history/tx-legislation-data"), "archive");
+        assert_eq!(part_of("govbot-data/tx-90r"), "current");
         assert_eq!(current.len() + archive.len(), all.len());
         // The repo a part is cloned from is required: a failure there is an error.
         assert!(!repo_targets("il:current")[0].optional);

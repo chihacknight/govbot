@@ -308,8 +308,8 @@ class Tool(unittest.TestCase):
         # NJ 221).
         self.assertEqual(seeded, ["ak-34", "ca-20252026", "de-153", "ia-2025-2026", "il-104th",
                                   "ma-194th", "nc-2025", "ne-109", "nh-2026", "ny-2025-2026",
-                                  "pr-2025-2028", "ri-2026", "sc-2025-2026", "tx-892",
-                                  "va-2026s1", "wi-2025"])
+                                  "pr-2025-2028", "ri-2026", "sc-2025-2026", "va-2026s1",
+                                  "wi-2025"])
         self.assertTrue(all(p["seed_from"].startswith("govbot-history/") for p in pairs if p["seed_from"]))
 
     def test_apply_needs_named_sessions(self):
@@ -362,10 +362,10 @@ class WorkList(unittest.TestCase):
         self.assertEqual(self.work.build(NEW, self.vol(volunteers=[]), self.NOW)["jobs"], [])
 
     def test_scrapers_come_from_jurisdictions_yml(self):
-        # OR's pairs run the state's "bills votes"; TX 90R runs bills only until its session opens.
-        hosts = dict(self.vol()["source_hosts"], **{"or": ["olis.oregonlegislature.gov"]})
-        oregon = self.work.build(NEW, self.vol(jobs={}, source_hosts=hosts, volunteers=[{"name": "a", "key": self.KEY_A, "jobs": ["or-2025r1"]}]), self.NOW)
-        self.assertEqual(oregon["jobs"][0]["scrapers"], ["bills", "votes"])
+        # IA's pair runs the state's "bills votes"; TX 90R runs bills only until its session opens.
+        hosts = dict(self.vol()["source_hosts"], **{"ia": ["www.legis.iowa.gov"]})
+        iowa = self.work.build(NEW, self.vol(jobs={}, source_hosts=hosts, volunteers=[{"name": "a", "key": self.KEY_A, "jobs": ["ia-2025-2026"]}]), self.NOW)
+        self.assertEqual(iowa["jobs"][0]["scrapers"], ["bills", "votes"])
         tx = self.work.build(NEW, self.vol(jobs={}, volunteers=[{"name": "a", "key": self.KEY_A, "jobs": ["tx-90r"]}]), self.NOW)
         self.assertEqual(tx["jobs"][0]["scrapers"], ["bills"])
 

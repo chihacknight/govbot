@@ -7,8 +7,10 @@
 catalog.json is the machine-readable directory llms.txt points AI assistants to. Since
 the 2026-11 repo reorg a jurisdiction can have several data repos: its old repo (moved to
 govbot-history for most states; still in govbot-data for the ones running there) and one
-repo per session with its own pair. The written fields (description, path pattern, bill
-fields) are kept as they are; only the repo fields are generated.
+repo per session with its own pair. A finished session with its own archive repo
+(actions/pipeline-manager/archive-repos.json, read from the govbot-archive org) is listed
+there instead of in its pair or the old repo. The written fields (description, path pattern,
+bill fields) are kept as they are; only the repo fields are generated.
 """
 
 import argparse
@@ -18,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import yaml  # noqa: E402
-from data_repos import JURISDICTIONS, pair_key  # noqa: E402
+from data_repos import ARCHIVE, JURISDICTIONS, archive_map, pair_key  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 CATALOG = ROOT / "catalog.json"
@@ -35,36 +37,43 @@ def repo_entry(full, status, sessions):
     }
 
 
-def build(catalog, config):
+def build(catalog, config, archived):
     data_org = config["orgs"]["data"]
     types = {j["code"]: j.get("type", "state") for j in catalog.get("jurisdictions", [])}
     jurisdictions = []
     for code, st in sorted(config["states"].items()):
         old = st["old_repos"]
-        pair_ids = [str(s["id"]) for s in st.get("sessions") or []]
+        archive = archived.get(code, {})
+        # A pair for an archived session (a catch-up) is not listed: the archive repo holds it.
+        pair_ids = [str(s["id"]) for s in st.get("sessions") or [] if str(s["id"]) not in archive]
         repos = [repo_entry(
             old["data"],
             "history" if old["status"] == "history" else "live",
-            "every session without its own repo below" if pair_ids else "all",
+            "every session without its own repo below" if pair_ids or archive else "all",
         )]
         repos += [repo_entry(f"{data_org}/{pair_key(code, sid)}", "session", [sid]) for sid in pair_ids]
+        repos += [repo_entry(full, "archive", [sid]) for sid, full in sorted(archive.items())]
         jurisdictions.append({"code": code, "name": st["name"], "type": types.get(code, "state"),
                               "repos": repos})
     out = dict(catalog)
     out.update({
         "description": "U.S. legislation for every state, D.C., the territories, and the federal "
                        "Congress, published as ordinary public GitHub repositories: one repo per "
-                       "jurisdiction for older sessions, and one repo per legislative session from "
-                       "2027 on.",
+                       "jurisdiction for older sessions, one repo per legislative session from "
+                       "2027 on, and one read-only repo per finished session in govbot-archive.",
         "canonical_org": "https://github.com/govbot-data",
         "orgs": {
             "govbot-data": "live data repos: one per legislative session, plus the old "
                            "one-repo-per-jurisdiction repos still running there",
             "govbot-history": "the old one-repo-per-jurisdiction repos, with their full git history "
                               "(sessions up to 2026)",
+            "govbot-archive": "finished sessions, one read-only repo each; where a session is here, "
+                              "read it here, not from the older copy in govbot-history",
         },
         "repo_naming": "Session repos: govbot-data/{code}-{session id, lower-cased} (e.g. Texas 90R "
-                       "-> govbot-data/tx-90r). Older sessions: govbot-history/{code}-legislation-data "
+                       "-> govbot-data/tx-90r). Finished sessions with their own archive repo: "
+                       "govbot-archive/{code}-{session id, lower-cased} (e.g. Texas 891 -> "
+                       "govbot-archive/tx-891). Older sessions: govbot-history/{code}-legislation-data "
                        "(e.g. Illinois -> govbot-history/il-legislation-data). Each jurisdiction's "
                        "repos[] lists its repos and which sessions each holds.",
         "repo_status": {
@@ -72,6 +81,8 @@ def build(catalog, config):
             "history": "read-only record of earlier sessions; full git history",
             "session": "one session's own repo; it can be listed shortly before its first scrape "
                        "creates it, so a 404 means 'not created yet'",
+            "archive": "a finished session's own read-only repo in govbot-archive; nothing scrapes "
+                       "it any more",
         },
         "raw_file_base": RAW + "/{repo}/HEAD/{path}",
         "how_to_discover": {
@@ -95,11 +106,11 @@ def main():
     args = ap.parse_args()
     current = json.loads(CATALOG.read_text())
     config = yaml.safe_load(JURISDICTIONS.read_text())
-    text = render(build(current, config))
+    text = render(build(current, config, archive_map(ARCHIVE)))
     if args.check:
         if CATALOG.read_text() != text:
             sys.exit("catalog.json is out of date: run python3 scripts/build_catalog.py")
-        print("catalog.json matches jurisdictions.yml")
+        print("catalog.json matches jurisdictions.yml and archive-repos.json")
         return
     CATALOG.write_text(text)
     print("wrote catalog.json")

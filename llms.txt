@@ -13,7 +13,8 @@ to 2026, and one repository per legislative session from 2027 on.
 Everything is plain JSON that you can fetch over HTTPS. There is nothing to download.
 
 - Directory of all jurisdictions (machine-readable): https://raw.githubusercontent.com/chihacknight/govbot/main/catalog.json
-- Browse the data on GitHub: https://github.com/govbot-data (live) and
+- Browse the data on GitHub: https://github.com/govbot-data (live),
+  https://github.com/govbot-archive (finished sessions, one read-only repository each) and
   https://github.com/govbot-history (sessions up to 2026, with full git history)
 - Ready-made bulk downloads (one row per bill — state, session, number, title, chamber, latest
   action, sponsors, topics, links): https://getgovbot.org/dashboard/downloads/manifest.json
@@ -27,6 +28,10 @@ Everything is plain JSON that you can fetch over HTTPS. There is nothing to down
 `{code}` is the two-letter postal code (`il`, `ca`, `ny`, `wy`, …), the federal code
 `usa`, or a territory code (`gu`, `pr`, `vi`, `mp`). Which repository holds a session:
 
+- **A finished session with its own archive repository**: `govbot-archive/{code}-{session}`,
+  the session id lower-cased. Example: Wyoming 2026 → `govbot-archive/wy-2026`. When a
+  session is there, read it there: the older repository may still hold an earlier, less
+  complete copy.
 - **A session with its own repository** (from 2027 on): `govbot-data/{code}-{session}`, the
   session id lower-cased. Example: Texas 90R → `govbot-data/tx-90r`.
 - **Every other session**: the jurisdiction's older repository, which holds all its earlier
@@ -72,7 +77,7 @@ https://raw.githubusercontent.com/{repo}/HEAD/country:us/state:{code}/sessions/{
 ```
 
 Example (Wyoming HB0001, 2026 session):
-https://raw.githubusercontent.com/govbot-history/wy-legislation-data/HEAD/country:us/state:wy/sessions/2026/bills/HB0001/metadata.json
+https://raw.githubusercontent.com/govbot-archive/wy-2026/HEAD/country:us/state:wy/sessions/2026/bills/HB0001/metadata.json
 
 **Authoritative layout:** each repo also has its own `data.json` at the root whose
 `ex:pathPattern` states that repo's exact layout. The federal (`usa`) repo can differ
@@ -131,7 +136,8 @@ lists every file path. Use for smaller jurisdictions; large states return a lot.
 
 Question: *"What's the status of Wyoming HB0001 this session, and who sponsored it?"*
 
-1. Build the URL from the filing rule: state `wy`, session `2025`, bill `HB0001`.
+1. Build the URL from the filing rule: state `wy`, session `2025`, bill `HB0001`; the
+   session has its own archive repository, `govbot-archive/wy-2025` (from `catalog.json`).
 2. Fetch that `metadata.json`.
 3. Read `sponsorships[]` for the sponsor, and the last item of `actions[]` for status.
 4. Answer in plain language, and link `sources[0].url` (the official wyoleg.gov page).

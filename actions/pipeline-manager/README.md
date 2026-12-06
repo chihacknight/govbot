@@ -48,8 +48,22 @@ Workflow names include the session ("OpenStates Scrape for tx 90R").
 ## Finishing a session
 
 Give the session `schedule: manual` (or remove its schedule) and re-run `jurisdictions.py apply`
-for it. Moving a finished pair to `govbot-archive` and archiving it is a separate, by-hand step;
-the pattern is in the repo-reorg notes (`govbot-archive/wy-2026`).
+for it. Once its last scrape and its text extraction have finished, the pair moves to
+`govbot-archive`, by hand:
+
+1. Remove `.github/workflows/` from the data repo and the scraper repo (one commit each), so
+   nothing runs there. Taking a session out of `jurisdictions.yml` doesn't stop anything:
+   `apply` only acts on the sessions listed, and never disables or deletes a repo.
+2. Transfer both repos to `govbot-archive` (GitHub redirects the old addresses).
+3. Run `python3 archive_repos.py` (it reads the org), take the session out of
+   `jurisdictions.yml`, then rebuild what reads them: `python3 ../../scripts/build_catalog.py`,
+   `just generate` in `actions/govbot`, and `./render-snapshots.sh`. One PR.
+
+`archive-repos.json` lists every repo in `govbot-archive`, one finished session each. The catalog,
+`llms.txt`, the site and `govbot clone` read such a session from its archive repo only (`:archive`
+part), never from the older copy in `govbot-history`, and leave out a pair in
+`jurisdictions.yml` with the same session (a catch-up scrape whose result goes into the archive
+repo as a correction).
 
 ## volunteers.yml and work_list.py (P2P scraping)
 

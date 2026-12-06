@@ -14,12 +14,16 @@ assert d.repo_for("il", "103rd") == "govbot-history/il-legislation-data", d.repo
 assert d.repo_for("il", "104th") == "govbot-data/il-104th"
 # A running state keeps today's repo.
 assert d.repo_for("oh", "136") == "govbot-data/oh-legislation"
-# A session with its own pair; every other session of the state stays in the old repo.
+# A session with its own pair; every other session of the state stays in the old repo...
 assert d.repo_for("tx", "90R") == "govbot-data/tx-90r"
-assert d.repo_for("tx", "89R") == "govbot-data/tx-89r"
-assert d.repo_for("tx", "891") == "govbot-history/tx-legislation-data"
+assert d.repo_for("tx", "88R") == "govbot-history/tx-legislation-data"
+# ...except a finished session with its own archive repo (archive-repos.json), even though the
+# old repo holds a copy too.
+assert d.repo_for("tx", "891") == "govbot-archive/tx-891"
 assert d.repo_for("zz", "1") is None
-assert len(repos) == 56 and repos["tx"]["sessions"] == {"89R": "govbot-data/tx-89r", "892": "govbot-data/tx-892", "90R": "govbot-data/tx-90r"}
+assert len(repos) == 56 and repos["tx"]["sessions"] == {"90R": "govbot-data/tx-90r", "891": "govbot-archive/tx-891"}
+# An archived session with a catch-up pair in jurisdictions.yml is read from the archive repo.
+assert d.repo_for("nh", "2026") == "govbot-archive/nh-2026"
 assert d.pair_key("ga", "2025_26") == "ga-2025_26" and d.pair_key("az", "58th 1st") == "az-58th-1st"
 
 # The state of a cloned folder comes from its files, so session folders work too.
