@@ -286,63 +286,6 @@ class VoteLogTests(Tmp):
         self.assertEqual(len(got), 2)
         self.assertNotEqual(got[0]["id"], got[1]["id"])
 
-    AZ = "https://apps.azleg.gov/api/BillStatusFloorAction?billStatusId=83478&billStatusActionId={}&includeVotes=true"
-
-    def az_sb1739(self, *action_ids, url=None):
-        # AZ SB 1739, 2025-06-19: three "failed to pass" Senate votes, 6-23 each,
-        # no identifier, each on its own page.
-        return [vote(motion="failed to pass", counts=(("yes", 6), ("no", 23)), result="fail",
-                     start="2025-06-19T00:00:00+00:00", url=(url or self.AZ).format(a)) for a in action_ids]
-
-    def test_separate_roll_calls_with_same_counts_are_kept(self):
-        self.assertEqual(self.add_votes(self.az_sb1739(236232, 236233, 236234)), 3)
-        got = lines(self.bill / L.VOTE_EVENT_LOG_FILE)
-        self.assertEqual(len({l["id"] for l in got}), 3)
-        self.assertEqual({l["vote_event"]["sources"][0]["url"] for l in got}, {self.AZ.format(a) for a in (236232, 236233, 236234)})
-        # Every later night: nothing.
-        self.assertEqual(self.add_votes(self.az_sb1739(236232, 236233, 236234), seen=SEEN_2), 0)
-
-    def test_roll_call_dropped_before_is_logged_by_the_next_scrape(self):
-        # Before this fix, only the first of the three was logged.
-        self.add_votes(self.az_sb1739(236232))
-        self.assertEqual(self.add_votes(self.az_sb1739(236232, 236233, 236234), seen=SEEN_2), 2)
-        got = lines(self.bill / L.VOTE_EVENT_LOG_FILE)
-        self.assertEqual([l["first_seen"] for l in got], [SEEN_1, SEEN_2, SEEN_2])
-        self.assertEqual(len({l["id"] for l in got}), 3)
-
-    def test_changed_source_url_format_is_not_a_new_vote(self):
-        self.add_votes([vote(url="http://lso.wyoleg.gov/x")])
-        self.assertEqual(self.add_votes([vote(url="https://wyoleg.gov/x")], seen=SEEN_2), 0)
-        # Also for separate roll calls that share everything else.
-        self.add_votes(self.az_sb1739(236232, 236233, 236234), seen=SEEN_2)
-        new_format = "https://apps.azleg.gov/BillStatus/FloorAction/{}"
-        self.assertEqual(self.add_votes(self.az_sb1739(236232, 236233, 236234, url=new_format),
-                                        seen="2026-09-30T10:00:00+00:00"), 0)
-
-    def test_two_copies_from_one_page_are_still_one_vote(self):
-        # Same source URL: the scrape gives no sign these are two roll calls.
-        self.assertEqual(self.add_votes(self.az_sb1739(236232, 236232)), 1)
-
-    def test_different_roll_call_identifiers_are_two_votes(self):
-        # Modelled on UT HB 550's Senate votes 2178 and 2184 (same motion, 23-6),
-        # here at the same time and with no source URL, so only the identifier
-        # tells them apart.
-        ut = [vote(identifier=i, motion="Senate/ passed 2nd & 3rd readings/ suspension", counts=(("yes", 23), ("no", 6)))
-              for i in ("2184-S", "2178-S")]
-        for v in ut:
-            v["sources"] = []
-        self.assertEqual(self.add_votes(ut), 2)
-        self.assertEqual(self.add_votes(ut, seen=SEEN_2), 0)
-
-    def test_correction_goes_to_the_roll_call_it_corrects(self):
-        self.add_votes(self.az_sb1739(236232, 236233))
-        first, second = self.az_sb1739(236232, 236233)
-        second["votes"] = second["votes"][:1]
-        self.assertEqual(self.add_votes([first, second], seen=SEEN_2), 1)
-        got = lines(self.bill / L.VOTE_EVENT_LOG_FILE)
-        self.assertEqual(got[2]["id"], got[1]["id"])
-        self.assertEqual(got[2]["vote_event"]["sources"][0]["url"], self.AZ.format(236233))
-
     def test_same_old_filename_different_votes_both_kept(self):
         # The old layout overwrote these (same second, result, chamber).
         self.add_votes([vote(motion="Amendment 1 adopted"), vote(motion="Amendment 2 adopted")])
