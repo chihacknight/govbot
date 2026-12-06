@@ -178,8 +178,8 @@ h1, h2, h3 { font-family: var(--gb-font-display); font-weight: 500; letter-spaci
 
 /* ============================== HEADER / NAV ============================= */
 /* The header is tall enough for the full-body robot logo to read. */
-:root { --gb-hh: 80px; }
-@media (max-width: 760px) { :root { --gb-hh: 72px; } .gb-header .gb-brand-mark { width: 48px; height: 57px; } }
+:root { --gb-hh: 80px; --gb-hero-pb: 72px; }
+@media (max-width: 760px) { :root { --gb-hh: 72px; --gb-hero-pb: 48px; } .gb-header .gb-brand-mark { width: 48px; height: 57px; } }
 .gb-header {
   position: sticky; top: 0; z-index: 50;
   height: var(--gb-hh); display: flex; align-items: center; justify-content: space-between;

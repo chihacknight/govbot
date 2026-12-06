@@ -1,9 +1,10 @@
 <div class="gb-landing" data-up="../">
 
 <section class="gl-pagehead">
-<div class="gl-wrap">
+<div class="gl-wrap has-art">
 <h1 class="gl-h1">Made with <span class="gl-accent">Govbot</span></h1>
 <p class="gl-lede">Sites, apps and bots people have built with Govbot.</p>
+<div class="gl-ph-art is-drawing"><picture><source srcset="../dashboard/assets/govbot/govbot-beanie.webp" type="image/webp"><img src="../dashboard/assets/govbot/govbot-beanie.png" width="270" height="332" alt="Govbot, a small hand-drawn robot waving, in a rainbow beanie with a pompom." decoding="async"></picture></div>
 </div>
 </section>
 

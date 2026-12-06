@@ -1,8 +1,11 @@
 <div class="gb-landing" data-up="../">
 
 <section class="gl-pagehead">
-<div class="gl-wrap">
+<div class="gl-wrap has-art">
 <h1 class="gl-h1">How It <span class="gl-accent">Works</span></h1>
+<p class="gl-lede">Govbot collects records from government sources, turns them into one clean open format, and publishes them as data anyone can use.</p>
+<div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="#stream">Overview</a><a class="gl-btn gl-btn-ghost" href="#pipeline">Step by step</a><a class="gl-btn gl-btn-ghost" href="#trust">Trustworthy</a></div>
+<div class="gl-ph-art is-drawing"><picture><source srcset="../dashboard/assets/govbot/govbot-uncle-sam.webp" type="image/webp"><img src="../dashboard/assets/govbot/govbot-uncle-sam.png" width="276" height="374" alt="Govbot, a small hand-drawn robot waving, in a red, white and blue Uncle Sam top hat." decoding="async"></picture></div>
 </div>
 </section>
 
@@ -34,7 +37,7 @@
 <div class="gw-arrow" aria-hidden="true">→</div>
 <div class="gw-stage"><svg class="gw-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11"/></svg><h3 class="gl-h3">Your dashboards</h3><p>Legislation, Hearings, Know Your Ballot and whatever you build.</p></div>
 </div>
-<h3 class="gl-h3 gl-subh">How it stays trustworthy</h3>
+<h3 id="trust" class="gl-h3 gl-subh">How it stays trustworthy</h3>
 <div class="gw-trust">
 <div class="gw-trust-card"><b>Refreshed twice a day</b><span>Every pipeline re-runs on a schedule, so the pages track what government is actually doing.</span></div>
 <div class="gw-trust-card"><b>Traceable to the source</b><span>Every record links back to the official government page it came from. Nothing is invented.</span></div>
