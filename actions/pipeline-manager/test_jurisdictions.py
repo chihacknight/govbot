@@ -108,7 +108,8 @@ class Tool(unittest.TestCase):
             ext = (out["govbot-data/tx-90r"] / ".github/workflows/extract-text.yml").read_text()
         for line in ("name: OpenStates Scrape for tx 90R", "session: ${{ inputs.session || '90R' }}",
                      'scrapers: "bills votes"', "repositories: tx-90r",
-                     'gh api "repos/govbot-data/tx-90r/dispatches"', '- cron: "0 5 * * *"'):
+                     'gh api "repos/govbot-data/tx-90r/dispatches"',
+                     f'- cron: "{NEW["states"]["tx"]["scrape_cron"]}"'):
             self.assertIn(line, scrape)
         self.assertIn("SCRAPER_REPO: govbot-openstates-scrapers/tx-90r-scraper", fmt)
         self.assertIn("name: Format Data for tx 90R", fmt)
