@@ -3,6 +3,11 @@
   "org": "govbot-archive",
   "repos": [
     {
+      "repo": "govbot-archive/ar-2026f",
+      "state": "ar",
+      "session": "2026F"
+    },
+    {
       "repo": "govbot-archive/az-57th-2nd-regular",
       "state": "az",
       "session": "57th-2nd-regular"
@@ -68,6 +73,11 @@
       "session": "2026"
     },
     {
+      "repo": "govbot-archive/in-2025",
+      "state": "in",
+      "session": "2025"
+    },
+    {
       "repo": "govbot-archive/in-2026",
       "state": "in",
       "session": "2026"
@@ -98,6 +108,11 @@
       "session": "2026"
     },
     {
+      "repo": "govbot-archive/mn-2025s1",
+      "state": "mn",
+      "session": "2025s1"
+    },
+    {
       "repo": "govbot-archive/mo-2025",
       "state": "mo",
       "session": "2025"
@@ -111,6 +126,11 @@
       "repo": "govbot-archive/mo-2026",
       "state": "mo",
       "session": "2026"
+    },
+    {
+      "repo": "govbot-archive/ms-2025",
+      "state": "ms",
+      "session": "2025"
     },
     {
       "repo": "govbot-archive/ms-20251e",
@@ -158,6 +178,11 @@
       "session": "2026"
     },
     {
+      "repo": "govbot-archive/or-2025r1",
+      "state": "or",
+      "session": "2025R1"
+    },
+    {
       "repo": "govbot-archive/ri-2025",
       "state": "ri",
       "session": "2025"
@@ -188,9 +213,34 @@
       "session": "114S1"
     },
     {
+      "repo": "govbot-archive/tn-114s2",
+      "state": "tn",
+      "session": "114S2"
+    },
+    {
       "repo": "govbot-archive/tx-891",
       "state": "tx",
       "session": "891"
+    },
+    {
+      "repo": "govbot-archive/tx-892",
+      "state": "tx",
+      "session": "892"
+    },
+    {
+      "repo": "govbot-archive/tx-89r",
+      "state": "tx",
+      "session": "89R"
+    },
+    {
+      "repo": "govbot-archive/ut-2025",
+      "state": "ut",
+      "session": "2025"
+    },
+    {
+      "repo": "govbot-archive/ut-2025s1",
+      "state": "ut",
+      "session": "2025S1"
     },
     {
       "repo": "govbot-archive/ut-2025s2",
@@ -200,6 +250,16 @@
     {
       "repo": "govbot-archive/ut-2026",
       "state": "ut",
+      "session": "2026"
+    },
+    {
+      "repo": "govbot-archive/va-2025",
+      "state": "va",
+      "session": "2025"
+    },
+    {
+      "repo": "govbot-archive/va-2026",
+      "state": "va",
       "session": "2026"
     },
     {

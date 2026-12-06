@@ -21,7 +21,9 @@ assert d.repo_for("tx", "88R") == "govbot-history/tx-legislation-data"
 # old repo holds a copy too.
 assert d.repo_for("tx", "891") == "govbot-archive/tx-891"
 assert d.repo_for("zz", "1") is None
-assert len(repos) == 56 and repos["tx"]["sessions"] == {"90R": "govbot-data/tx-90r", "891": "govbot-archive/tx-891"}
+assert d.repo_for("tx", "89R") == "govbot-archive/tx-89r"  # a pair moved to govbot-archive (2026-12-06)
+assert len(repos) == 56 and repos["tx"]["sessions"] == {"90R": "govbot-data/tx-90r", "891": "govbot-archive/tx-891",
+                                                        "892": "govbot-archive/tx-892", "89R": "govbot-archive/tx-89r"}
 # An archived session with a catch-up pair in jurisdictions.yml is read from the archive repo.
 assert d.repo_for("nh", "2026") == "govbot-archive/nh-2026"
 assert d.pair_key("ga", "2025_26") == "ga-2025_26" and d.pair_key("az", "58th 1st") == "az-58th-1st"

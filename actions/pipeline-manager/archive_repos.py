@@ -5,8 +5,9 @@ The finished sessions in the govbot-archive org, written to archive-repos.json.
     python3 archive_repos.py           # read the org on GitHub, rewrite archive-repos.json
     python3 archive_repos.py --check   # offline: is archive-repos.json well-formed?
 
-Every repo in govbot-archive holds one finished session (a copy, or a session pair moved
-there from govbot-data and govbot-openstates-scrapers). The list is read from the org,
+Every data repo in govbot-archive holds one finished session (a copy, or a session pair moved
+there from govbot-data). A moved pair's scraper repo moves with it (`<key>-scraper`, the raw
+scrape, no `country:us/` folder): those are skipped by name. The list is read from the org,
 never typed by hand: each repo's session is the one folder under
 `country:us/state:<st>/sessions/`. Rerun it after a repo moves into the org, and commit
 the result with the catalog and the CLI's generated list (scripts/build_catalog.py,
@@ -67,6 +68,8 @@ def read_org(states, gh_api: Optional[GhApi] = None):
     names.sort()
     out = []
     for name in names:
+        if name.endswith("-scraper"):  # a moved pair's raw scrape repo, not a data repo
+            continue
         full = f"{ORG}/{name}"
         found = [s.split(":", 1)[1] for s in _folders(f"repos/{full}/contents/country:us", gh_api)
                  if s.startswith("state:")]

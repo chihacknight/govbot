@@ -59,6 +59,10 @@ class ReadOrg(unittest.TestCase):
             {"repo": "govbot-archive/wy-2026", "state": "wy", "session": "2026"},
         ])
 
+    def test_a_moved_pairs_scraper_repo_is_skipped(self):
+        run = gh({**org("ms-2025", "ms-2025-scraper"), **session_repo("ms-2025", "tx", "2025")})
+        self.assertEqual([r["repo"] for r in tool.read_org(STATES, run)], ["govbot-archive/ms-2025"])
+
     def test_the_session_id_is_the_folder_name_not_the_repo_name(self):
         run = gh({**org("ca-20252026-special-session-1"),
                   **session_repo("ca-20252026-special-session-1", "ca", "20252026 Special Session 1")})

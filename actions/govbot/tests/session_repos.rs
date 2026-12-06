@@ -45,11 +45,16 @@ fn texas_has_its_history_repo_its_session_pair_and_its_archive_repos() {
             ("https://github.com/govbot-history/tx-legislation-data.git", "tx-legislation", false),
             ("https://github.com/govbot-data/tx-90r.git", "tx-90r", true),
             ("https://github.com/govbot-archive/tx-891.git", "tx-891", true),
+            ("https://github.com/govbot-archive/tx-892.git", "tx-892", true),
+            ("https://github.com/govbot-archive/tx-89r.git", "tx-89r", true),
         ]
     );
     // tx-891 is an archive repo: `tx:archive` clones it with the history repo.
     let archive: Vec<String> = git::repo_targets("tx:archive").into_iter().map(|t| t.path).collect();
-    assert_eq!(archive, vec!["govbot-history/tx-legislation-data", "govbot-archive/tx-891"]);
+    assert_eq!(
+        archive,
+        vec!["govbot-history/tx-legislation-data", "govbot-archive/tx-891", "govbot-archive/tx-892", "govbot-archive/tx-89r"]
+    );
     // A running (manual) state keeps its current repo and folder.
     let oh: Vec<String> = git::repo_targets("oh").into_iter().map(|t| t.url).collect();
     assert_eq!(oh, vec!["https://github.com/govbot-data/oh-legislation.git".to_string()]);
