@@ -68,13 +68,17 @@ python3 auditor.py run ... --post --repo govbot-data/auditor                    
 python3 auditor.py judge --facts audit-out/facts.json --settings ... --state ... --now 2026-12-05T20:00:00Z
 ```
 
-The workflow in `govbot-data/auditor` (draft; created only with Tamara's OK):
+A first run (no `state.json`) reads the last 7 days (`FIRST_RUN_DAYS`), a later one from 3 days before
+the last post. The log never shows a quiet result for an input it couldn't read: that section says
+"not checked" (an unreadable `jurisdictions.yml` makes every section say so, and keeps the open items open).
+
+The workflow in `govbot-data/auditor` (`.github/workflows/state-auditor.yml`, created 2026-12-06). It runs
+by hand only during the dry runs; the daily schedule (`cron: "7 20 * * *"`, 20:07 UTC, off the top of the
+hour per #438) is added when posting starts.
 
 ```yaml
 name: State auditor
 on:
-  schedule:
-    - cron: "7 20 * * *"   # 20:07 UTC: after almost every scrape, off the top of the hour (#438)
   workflow_dispatch:
     inputs:
       post: { description: "Post to the issues (otherwise a dry run)", type: boolean, default: false }
@@ -89,11 +93,21 @@ jobs:
       - uses: actions/checkout@v4
       - uses: chihacknight/govbot/actions/state-auditor@main
         with:
-          # Dry runs first (step 6): posts only when started by hand with "post" ticked. Switch to
-          # `github.event_name == 'schedule' || inputs.post` once Tamara has read the first ones.
-          post: ${{ github.event_name == 'workflow_dispatch' && inputs.post }}
+          post: ${{ inputs.post }}
+      - name: Keep the dry run's output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-out-${{ github.run_id }}
+          path: audit-out/
+          retention-days: 14
       - name: Commit state.json
         run: |
+          # state.json is written only after a successful post: a dry run before the first post has none.
+          if [ ! -f state.json ]; then
+            echo "No state.json (nothing posted yet): nothing to commit."
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add state.json
