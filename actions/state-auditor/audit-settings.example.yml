@@ -1,0 +1,39 @@
+# How each state is audited (decision 8 of the auditor build plan). The real file lives in the
+# private repo govbot-data/auditor; this copy is its starting point and the tests' fixture.
+#
+# Resolved defaults -> groups -> state -> session, the most specific winning. The runner group
+# (runner-github / runner-proxy / runner-self-hosted) comes from jurisdictions.yml's `runner:`;
+# don't list it under a state. Every group, state or session that sets a value needs a `why`.
+# The settings the auditor understands, with their meaning: KNOWN_SETTINGS in settings.py. An
+# unknown or misspelled one is reported in the daily log's health line, never skipped.
+#
+# Rows are added when a stage meets a state's quirk, not written for 56 states up front.
+
+defaults:
+  # Starting values, confirmed by Tamara 2026-12-06; revisit after the first week of runs since #438.
+  missed_run_log_hours: 30
+  missed_run_needs_you_hours: 54
+
+groups:
+  runner-self-hosted:
+    why: "Runs on Ida at home; a missed or stuck run usually means Ida is off."
+    missed_run_note: "Ida offline?"
+  runner-proxy:
+    why: "The proxy costs money, so its use is reported (as time, not cost)."
+    report_proxy_use: true
+  slow-territory:
+    why: "Small legislatures that go weeks without filing bills (2026 replay, session-status.md)."
+    quiet_days: 45
+
+states:
+  gu:
+    groups: [slow-territory]
+  vi:
+    groups: [slow-territory]
+    why: "VI's own CSV export lists every bill of the 36th Legislature (553 against our last scrape's 148)."
+    second_count:
+      source: state-csv
+      url: "https://billtracking.legvi.org/export-csv/"
+  mp:
+    why: "2026 replay: MP's quiet limit (session-status.md, the per-state table)."
+    quiet_days: 21

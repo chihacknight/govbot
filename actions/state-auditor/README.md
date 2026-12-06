@@ -1,0 +1,114 @@
+# State auditor (stage A)
+
+Once a day it reads what every running scraper did and writes two things:
+
+- **a daily log**: what each scraper did (updated, not updated and why, failed, still running), new bills,
+  time through the proxy, heads-ups, and the auditor's own health. It's also the heartbeat: a missing one
+  means the auditor didn't run.
+- **"needs you"**: only when something new needs action (a scraper that stopped updating, failing runs, a
+  run stuck over a day, a schedule that stopped), plus a summary every Sunday.
+
+It never changes a scraper, a data repo or `jurisdictions.yml`. Its code is here (public, reviewed in PRs);
+it runs from the private repo `govbot-data/auditor`, which holds its settings, its state and the two issues.
+
+**The limit, printed in every message:** it catches what *we* lose (runs, updates, bills), not what the
+OpenStates scraper never collects (we run its code, so its gaps are ours). A quiet line means "no problem
+this auditor can detect", never "verified".
+
+## What it reads (all public; the calling repo's own token)
+
+| Input | Where | Used for |
+|---|---|---|
+| Which repos run | `actions/pipeline-manager/jurisdictions.yml` on `main`, through `jurisdictions.py`'s `load_pairs` | Session pairs and the old repos with `status: manual`; `schedule: manual` = on demand; `runner:` |
+| When each should run, and whether it can | Each scraper repo's live `openstates-scrape.yml` and the workflow's `state` | The expected cron (a difference from `jurisdictions.yml` is a health line); `disabled_inactivity` (GitHub switches a public repo's schedule off after 60 days without activity) |
+| What each run did | Runs and jobs of `openstates-scrape.yml` | Scheduled or manual, conclusion, start/finish, runner (`ida-*` = Ida) |
+| Did it update the data | Each run's `audit-summary-…` artifact (kept 30 days) | See below |
+| Fallback | `.windycivi/warning_history.json` | Only without an artifact, and only when one run finished that UTC day (it keeps one entry per day) |
+| New bills | The data repo's `.windycivi/latest_timestamp_seen.txt` (`new_bills_seen`) and its `format.yml` runs | A day without an entry is "no new bills (format ran)" only if format ran |
+| Per-state settings | `audit-settings.yml` (this folder has the starting copy) | See `settings.py`: `KNOWN_SETTINGS` lists every setting |
+| What it knew yesterday | `state.json`, committed by the calling workflow | Each run judged once; open items and when they started |
+
+## How a run is read
+
+1. Still going, finished, scheduled or manual, which runner.
+2. Its summary: **updated** = `source` "Fresh scrape" and `failure_type` `NONE`. Anything else is "not
+   updated", with the reason in plain words. Bill numbers come from `distinct_bills_before/after`.
+   `bills`/`vote_events`/`events` are sometimes null ("counts not recorded", never 0). `status` says
+   "✅ Success" even on a fallback, so it's never used; `content_change`'s guesses ("likely out of session")
+   and `insertions`/`deletions` (changed lines, not bills) are never printed.
+3. Skipped bills inside a success: the "Bill X did not scrape due to the page scraping error" lines in
+   `errors` (only the first 5 are kept, so more is flagged), plus `skipped_items`.
+4. No summary: a failed run is "failed before recording a result"; otherwise `warning_history.json` as
+   above, or **unknown**. Unknown is never "fine" and never "not updated": it doesn't count toward a streak,
+   and 3 in a row are their own item ("no readable result").
+
+## The rules
+
+- **Streaks count scheduled runs only.** A same-day manual rerun replays that day's cached pages, so it can
+  look like a success while the site still refuses us. Manual runs are listed, never counted.
+- Counted by runs, not calendar days: GitHub created some scheduled runs up to 23 h late (Dec 2026), and a
+  day without a run neither adds to a streak nor resets it.
+- **Needs you:** 3 scheduled runs in a row not updated, or failed; a run queued or running over 24 h ("Ida
+  offline? …" as one line for everything waiting on a self-hosted runner); no scheduled run for over 54 h
+  (over 30 h: a daily-log line); a schedule switched off by GitHub.
+- **Fleet:** 3+ repos failing on the same day is one fleet item (3 days in a row → needs you), and those
+  failures don't open per-state items. Every repo missing the same day (within 24 h; GitHub dropping a day)
+  is one daily-log line, never needs you.
+- **Heads-up** (daily log): the same bill skipped 3 scheduled runs in a row.
+- One item per problem until it clears; back within 2 runs = the same item. Items open over 30 days are
+  "known ongoing" in the Sunday summary.
+- Every threshold is a setting (`settings.py`), overridable per group/state/session in `audit-settings.yml`
+  with a `why`; a non-default value is named in the line it changes.
+
+## Running it
+
+```
+python3 auditor.py run --settings audit-settings.yml --state state.json            # dry run: prints, posts nothing
+python3 auditor.py run ... --post --repo govbot-data/auditor                        # posts, then replaces state.json
+python3 auditor.py judge --facts audit-out/facts.json --settings ... --state ... --now 2026-12-05T20:00:00Z
+```
+
+The workflow in `govbot-data/auditor` (draft; created only with Tamara's OK):
+
+```yaml
+name: State auditor
+on:
+  schedule:
+    - cron: "7 20 * * *"   # 20:07 UTC: after almost every scrape, off the top of the hour (#438)
+  workflow_dispatch:
+    inputs:
+      post: { description: "Post to the issues (otherwise a dry run)", type: boolean, default: false }
+permissions:
+  contents: write   # commit state.json
+  issues: write     # comment on the two issues
+concurrency: state-auditor
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: chihacknight/govbot/actions/state-auditor@main
+        with:
+          # Dry runs first (step 6): posts only when started by hand with "post" ticked. Switch to
+          # `github.event_name == 'schedule' || inputs.post` once Tamara has read the first ones.
+          post: ${{ github.event_name == 'workflow_dispatch' && inputs.post }}
+      - name: Commit state.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add state.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Auditor state $(date -u +%F)"
+            git push
+          fi
+```
+
+## Tests
+
+`python3 test_state_auditor.py` (offline). `fixtures/history.json` holds every run of the
+running scraper repos 2026-09-25 → 12-05 with their summaries and warning histories (fetched read-only), and
+the tests replay it day by day: VI, GU and PA reach "needs you" by their third stale run in October; the
+Oct–Nov outage is one fleet item; the day GitHub dropped in December is one line; DC's three fallbacks on
+12-01/03/04 are caught. Hand-made facts cover stuck runs, Ida offline, missed runs, a switched-off schedule,
+skipped bills, settings mistakes and new bills. `./render-snapshots.sh` writes the messages of four replayed
+days to `__snapshots__/` (checked in CI).

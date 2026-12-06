@@ -1,0 +1,618 @@
+"""Judge one day's facts: (facts, settings, yesterday's state, now) -> (today's state, report).
+
+Pure: no network, no clock, no randomness, so the same inputs always give the same output and a
+past day can be replayed. The rules are the ones settled for stage A (briefs/auditor-stage-a.md in
+Tamara's notes; build plan decisions 5-8):
+
+- A run is read from its own summary artifact first; warning_history.json only when the artifact is
+  gone and exactly one run finished that UTC day (it keeps one entry per day, so a late run can
+  overwrite the next day's). Nothing reads as fine without evidence: no result = "unknown".
+- Streaks count scheduled runs only (a same-day manual rerun replays that day's cached pages).
+  Counting is by runs, not calendar days: a day without a run neither adds to a streak nor resets it.
+- A day on which `fleet_min_states` repos fail is one fleet item; those failures don't open
+  per-state items (and don't clear open ones).
+- A day GitHub dropped for every expected repo is one fleet line, never "needs you".
+"""
+import datetime as dt
+import re
+from collections import defaultdict
+
+import settings as settings_mod
+
+LIMIT_LINE = ("Limit: these checks catch what *we* lose (runs, updates, bills), not what the OpenStates "
+              "scraper never collects. A quiet line means \"no problem this auditor can detect\", never \"verified\".")
+
+# failure_type (actions/scrape/scrape.sh) in plain words.
+FAILURE_WORDS = {
+    "NONE": "",
+    "N1_ACTIVE_BLOCK": "the site refused the connection",
+    "N3_ACTIVE_BLOCK": "the site reset the connection",
+    "H1_ACTIVE_BLOCK": "the site answered 403 Forbidden",
+    "N4_DNS_FAILURE": "the site's address didn't resolve",
+    "H3_RATE_LIMITED": "rate-limited by the site (429)",
+    "N2_CONNECTIVITY": "connection timed out or dropped",
+    "H4_SERVER_DOWN": "the site was down (server errors)",
+    "S6_VALIDATION": "the scraper's output failed validation",
+    "H2_AUTH_FAILURE": "the site refused access (401)",
+    "S1_OUT_OF_SESSION": "the scrape returned nothing",
+    "S2_OUT_OF_SESSION": "the scrape found no matching files",
+    "S3_SESSION_CONFIG": "the scraper doesn't know this session",
+    "S4_SITE_STRUCTURE": "the scraper hit a KeyError (site layout changed?)",
+    "S5_SITE_STRUCTURE": "the scraper hit a ValueError/IndexError (site layout changed?)",
+    "P1_SHRINKING_OUTPUT": "the scrape returned fewer bills than are saved, so nothing was committed",
+    "UNKNOWN": "error not recorded",
+}
+SKIP_LINE = re.compile(r"Bill (.+?) did not scrape due to")
+PENDING = {"queued", "in_progress", "waiting", "pending", "requested"}
+FAILED_CONCLUSIONS = {"failure", "cancelled", "timed_out", "startup_failure", "action_required"}
+KEEP_DAYS = 120   # verdicts kept in state.json (streaks can run for months: VI, GU)
+DETAIL_DAYS = 7   # older verdicts keep only what streaks need
+
+
+def ts(s):
+    return dt.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+
+
+def iso(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def hours(a, b):
+    return (b - a).total_seconds() / 3600
+
+
+def words(failure_type):
+    if failure_type is None:
+        return "result not recorded"
+    return FAILURE_WORDS.get(failure_type, f"failure type {failure_type}")
+
+
+# ---------------------------------------------------------------- reading one run
+
+def read_run(run, wh, wh_day_counts, now, cfg):
+    """A verdict for one run. `final` is False while the run is still going (judged again next time)."""
+    v = {"id": run["id"], "event": run["event"], "scheduled": run["event"] == "schedule",
+         "created_at": run["created_at"], "completed_at": run.get("completed_at"),
+         "html_url": run.get("html_url"), "runner_name": run.get("runner_name"),
+         "result": None, "reason": "", "via": "run", "final": True,
+         "bills_before": None, "bills_after": None, "counts_recorded": None,
+         "skipped": [], "skips_truncated": False, "proxy_hours": None}
+    created = ts(run["created_at"])
+    if run["status"] in PENDING:
+        age = hours(created, now)
+        v["final"] = False
+        v["waiting_self_hosted"] = bool(run.get("waiting_self_hosted"))
+        if age > cfg["stuck_run_hours"]:
+            v["result"] = "stuck"
+            v["reason"] = f"{run['status'].replace('_', ' ')} for {age:.0f} h"
+        else:
+            v["result"] = "running" if run["status"] == "in_progress" else "queued"
+            v["reason"] = f"{v['result']} for {age:.1f} h"
+        return v
+    conclusion = run.get("conclusion")
+    if conclusion in ("skipped", "neutral"):
+        v["result"], v["reason"] = "skipped", f"run {conclusion}"
+        return v
+    s = run.get("summary")
+    if s:
+        v["via"] = "summary"
+        ft = s.get("failure_type")
+        fresh = "Fresh scrape" in (s.get("source") or "")
+        v["bills_before"], v["bills_after"] = s.get("distinct_bills_before"), s.get("distinct_bills_after")
+        v["counts_recorded"] = s.get("bills") is not None
+        errors = s.get("errors") or []
+        v["skipped"] = [m.group(1) for e in errors for m in [SKIP_LINE.search(e)] if m]
+        v["skipped"] += [str(x) for x in s.get("skipped_items") or []]
+        # scrape.sh keeps only the first 5 error / skipped lines; the counts are the totals.
+        v["skips_truncated"] = bool(v["skipped"]) and (
+            (s.get("error_count") or 0) > len(errors) or (s.get("skipped_count") or 0) > len(s.get("skipped_items") or []))
+        if conclusion in FAILED_CONCLUSIONS:
+            v["result"] = "failed"
+            v["reason"] = words(ft) if ft and ft != "NONE" else "the run failed after the scrape (see its log)"
+        elif fresh and ft == "NONE":
+            v["result"] = "updated"
+        else:
+            v["result"] = "not_updated"
+            reason = words(ft) if ft != "NONE" else "fell back to the last data"
+            if not fresh and ft != "NONE":
+                reason += "; kept the last data"
+            v["reason"] = reason
+    else:
+        day = (run.get("completed_at") or run["created_at"])[:10]
+        entry = wh.get(day) if (wh and wh_day_counts.get(day) == 1) else None
+        if conclusion in FAILED_CONCLUSIONS:
+            v["result"] = "failed"
+            base = {"cancelled": "cancelled", "timed_out": "timed out"}.get(conclusion, "failed before recording a result")
+            if entry and entry.get("failure_type") not in (None, "NONE"):
+                v["via"] = "warning_history"
+                base += f" ({words(entry['failure_type'])})"
+            v["reason"] = base
+        elif entry is not None:
+            v["via"] = "warning_history"
+            ft = entry.get("failure_type")
+            if ft == "NONE":
+                v["result"] = "updated"
+            elif ft is None:
+                v["result"], v["reason"] = "unknown", "result not recorded (no failure_type that day)"
+            else:
+                v["result"], v["reason"] = "not_updated", words(ft)
+        else:
+            v["result"] = "unknown"
+            why = run.get("summary_error") or "no summary"
+            if wh is not None and wh_day_counts.get(day, 0) > 1:
+                why += f"; {wh_day_counts[day]} runs finished {day}, so warning_history can't tell them apart"
+            v["reason"] = f"result unknown ({why})"
+    if cfg["report_proxy_use"] and v["runner_name"] and not v["runner_name"].startswith("ida") \
+            and run.get("started_at") and run.get("completed_at"):
+        v["proxy_hours"] = round(hours(ts(run["started_at"]), ts(run["completed_at"])), 2)
+    return v
+
+
+def slim(v):
+    return {k: v[k] for k in ("id", "event", "scheduled", "created_at", "result", "final")}
+
+
+# ---------------------------------------------------------------- schedules
+
+def daily_cron(expr):
+    """(minute, hour) for a plain daily cron 'M H * * *'; None for anything else."""
+    parts = str(expr).split()
+    if len(parts) == 5 and parts[2:] == ["*", "*", "*"] and parts[0].isdigit() and parts[1].isdigit():
+        return int(parts[0]), int(parts[1])
+    return None
+
+
+def dropped_slots(cron, scheduled_created, now, max_delay_h, days=8):
+    """Scheduled days with no run, by matching each run to the earliest open slot it can belong to
+    (a run can't name its day; GitHub created them up to ~24 h late in Dec 2026)."""
+    mh = daily_cron(cron)
+    if not mh or not scheduled_created:
+        return []
+    runs = sorted(scheduled_created)
+    first = runs[0] - dt.timedelta(hours=max_delay_h)
+    start = max(now - dt.timedelta(days=days), first)
+    slot = start.replace(hour=mh[1], minute=mh[0], second=0, microsecond=0)
+    if slot < start:
+        slot += dt.timedelta(days=1)
+    slots = []
+    while slot <= now:
+        slots.append(slot)
+        slot += dt.timedelta(days=1)
+    taken = set()
+    for t in runs:
+        for i, s in enumerate(slots):
+            if i not in taken and s <= t <= s + dt.timedelta(hours=max_delay_h):
+                taken.add(i)
+                break
+    return [s for i, s in enumerate(slots) if i not in taken and s + dt.timedelta(hours=max_delay_h) <= now]
+
+
+# ---------------------------------------------------------------- the audit
+
+def judge(facts, settings_doc, state, now):
+    now_s = iso(now)
+    state = state or {}
+    prev_run = state.get("last_run")
+    window_start = ts(prev_run) if prev_run else now - dt.timedelta(hours=24)
+    verdicts = {k: dict(v) for k, v in (state.get("verdicts") or {}).items()}  # repo -> {run id: verdict}
+    items = {k: dict(v) for k, v in (state.get("items") or {}).items()}
+    cleared = {k: dict(v) for k, v in (state.get("cleared") or {}).items()}
+    reported_bills = {k: dict(v) for k, v in (state.get("new_bills_reported") or {}).items()}
+    fleet_dropped_reported = set(state.get("fleet_dropped_reported") or [])
+    glob, _ = settings_mod.resolve(settings_doc, "__fleet__", None, "")
+
+    report = {"now": now_s, "first_run": prev_run is None, "repos_checked": 0, "unreadable": [],
+              "jurisdictions_error": facts.get("jurisdictions_error"),
+              "settings_problems": settings_mod.check(settings_doc), "cron_mismatches": [],
+              "fallback_reads": 0, "runs": [], "manual_only": [], "schedule_off": [],
+              "new_bills": [], "format_ran": [], "format_failed": [], "format_running": [],
+              "format_not_run": [], "bills_unreadable": [], "bills_no_record": [], "run_problems": [], "fleet": [],
+              "proxy": [], "heads_up": [], "new_items": [], "open_items": [], "weekly": None}
+
+    repos = facts.get("repos") or []
+    cfgs, srcs, current, fresh_final = {}, {}, {}, {}
+    unreadable = set()
+    for r in repos:
+        key = r["scraper"]
+        cfgs[key], srcs[key] = settings_mod.resolve(settings_doc, r["state"], r["session"], r["runner"])
+        report["unreadable"] += [f"{r['name']}: {e}" for e in r.get("errors") or []]
+        if any(e.startswith("run history") for e in r.get("errors") or []):
+            unreadable.add(key)  # skipped today; its open items stay as they are
+            continue
+        report["repos_checked"] += 1
+        if r["schedule"] != "manual" and r.get("cron_live") is not None and r["schedule"] not in r["cron_live"]:
+            report["cron_mismatches"].append(f"{r['name']}: live `{', '.join(r['cron_live']) or 'no cron'}`, "
+                                             f"jurisdictions.yml `{r['schedule']}`")
+        wh = r.get("warning_history") or {}
+        day_counts = defaultdict(int)
+        for run in r["runs"]:
+            if run["status"] == "completed":
+                day_counts[(run.get("completed_at") or run["created_at"])[:10]] += 1
+        known = verdicts.setdefault(key, {})
+        cur, new = [], []
+        for run in r["runs"]:
+            rid = str(run["id"])
+            if rid in known and known[rid].get("final"):
+                continue
+            v = read_run(run, wh, day_counts, now, cfgs[key])
+            if v["via"] == "warning_history":
+                report["fallback_reads"] += 1
+            if v["final"]:
+                known[rid] = v
+                new.append(v)
+            else:
+                cur.append(v)
+        current[key], fresh_final[key] = cur, new
+
+    # Fleet days: a UTC day on which fleet_min_states repos had a scheduled run fail.
+    failed_by_day = defaultdict(set)
+    for r in repos:
+        key = r["scraper"]
+        if key in unreadable:
+            continue
+        for v in list(verdicts.get(key, {}).values()) + current.get(key, []):
+            if v["scheduled"] and v["result"] in ("failed", "stuck"):
+                failed_by_day[v["created_at"][:10]].add(r["name"])
+    fleet_days = {d: sorted(n) for d, n in failed_by_day.items() if len(n) >= glob["fleet_min_states"]}
+
+    candidates = {}
+
+    def candidate(key, **kw):
+        candidates[key] = kw
+
+    any_scheduled = defaultdict(int)
+    for r in repos:
+        for v in verdicts.get(r["scraper"], {}).values():
+            if v["scheduled"]:
+                any_scheduled[v["created_at"][:10]] += 1
+
+    ida_waiting = []
+    missed = {}
+    for r in repos:
+        key, name, cfg, src = r["scraper"], r["name"], cfgs[r["scraper"]], srcs[r["scraper"]]
+        if key in unreadable:
+            continue
+        seq = sorted((v for v in verdicts.get(key, {}).values()
+                      if v["scheduled"] and v["result"] not in ("skipped",)), key=lambda v: v["created_at"])
+        stuck = [v for v in current.get(key, []) if v["result"] == "stuck"]
+        seq += [v for v in stuck if v["scheduled"]]
+
+        # Streak, walking back from the newest scheduled run.
+        # "unknown" (no readable result) is neither an update nor a failure: it doesn't count and doesn't
+        # reset; a run of them is its own item below, so it stays visible without posing as a cause.
+        n_bad = n_failed = 0
+        failed_only, first, open_ended = True, None, True
+        for v in reversed(seq):
+            if v["result"] == "updated":
+                open_ended = False
+                break
+            if v["result"] == "unknown":
+                continue
+            if v["result"] in ("failed", "stuck") and v["created_at"][:10] in fleet_days:
+                continue
+            n_bad += 1
+            first = v
+            if failed_only and v["result"] in ("failed", "stuck"):
+                n_failed += 1
+            else:
+                failed_only = False
+        last_bad = next((v for v in reversed(seq) if v["result"] not in ("updated", "unknown")), None)
+        n_unknown = 0
+        for v in reversed(seq):
+            if v["result"] != "unknown":
+                break
+            n_unknown += 1
+        if n_unknown >= cfg["not_updated_needs_you"]:
+            u = seq[-n_unknown]
+            candidate(f"unknown:{key}", repo=key, name=name, kind="unknown", since=u["created_at"], count=n_unknown,
+                      what=f"{name}: no readable result for {n_unknown} scheduled runs in a row ({seq[-1]['reason']})",
+                      evidence=seq[-1]["html_url"],
+                      check="whether the runs still upload their audit-summary artifact (the auditor can't tell if they updated)")
+        # Reached the oldest run read without finding an update: the real start is earlier.
+        at_least = "at least " if open_ended and n_bad else ""
+        if n_failed >= cfg["failed_runs_needs_you"] and n_failed == n_bad:
+            candidate(f"stale:{key}", repo=key, name=name, kind="failed", since=first["created_at"], count=n_bad,
+                      since_prefix=at_least,
+                      what=f"{name}: failed {at_least}{n_bad} scheduled runs in a row: {last_bad['reason']}",
+                      evidence=last_bad["html_url"], check="the failed step in the newest run's log",
+                      setting=_note(src, "failed_runs_needs_you", cfg))
+        elif n_bad >= cfg["not_updated_needs_you"]:
+            candidate(f"stale:{key}", repo=key, name=name, kind="not_updated", since=first["created_at"], count=n_bad,
+                      since_prefix=at_least,
+                      what=f"{name}: data not updated for {at_least}{n_bad} scheduled runs in a row: {last_bad['reason']}",
+                      evidence=last_bad["html_url"],
+                      check="the newest run's \"Scrape\" step log for the real error, then whether the site answers from a browser",
+                      setting=_note(src, "not_updated_needs_you", cfg))
+        r["_streak"] = (n_bad, at_least)
+
+        # Stuck runs: one Ida line for everything waiting on a self-hosted runner.
+        for v in stuck:
+            if v.get("waiting_self_hosted") or (r["runner"] == "self-hosted" and not v["runner_name"]):
+                ida_waiting.append((v["created_at"], name, v["html_url"]))
+            else:
+                candidate(f"stuck:{key}:{v['id']}", repo=key, name=name, kind="stuck", since=v["created_at"], count=1,
+                          what=f"{name}: run {v['reason']}" + (f" ({cfg['missed_run_note']})" if cfg["missed_run_note"] else ""),
+                          evidence=v["html_url"], check="whether the job has a runner; cancel and rerun if it's hung")
+
+        # Schedule state and missed runs.
+        if r["schedule"] == "manual":
+            continue
+        if r.get("workflow_state") == "disabled_inactivity":
+            candidate(f"disabled:{key}", repo=key, name=name, kind="disabled", since=now_s, count=1,
+                      what=f"{name}: GitHub switched the schedule off (60 days without repository activity)",
+                      evidence=f"https://github.com/{key}/actions/workflows/openstates-scrape.yml",
+                      check="\"Enable workflow\" on that page; then why nothing was committed for 60 days")
+            continue
+        if r.get("workflow_state") not in (None, "active"):
+            report["schedule_off"].append(f"{name}: schedule {r['workflow_state'].replace('_', ' ')}")
+            continue
+        sched = [ts(run["created_at"]) for run in r["runs"] if run["event"] == "schedule"]
+        # The fetch reads only a few days back; the runs judged before are in state.json.
+        seen = sched + [ts(v["created_at"]) for v in verdicts.get(key, {}).values() if v["scheduled"]]
+        if not seen:
+            report["run_problems"].append(f"{name}: no scheduled run seen yet")
+            continue
+        last = max(seen)
+        missed[key] = {"name": name, "gap": hours(last, now), "last": last, "cfg": cfg, "src": src,
+                       "cron": (r.get("cron_live") or [r["schedule"]])[0], "sched": sched}
+
+    # Missed runs: every expected repo late at once is one fleet line, not per-state items.
+    late = {k: m for k, m in missed.items() if m["gap"] > m["cfg"]["missed_run_log_hours"]}
+    if missed and len(late) == len(missed) and len(missed) >= glob["fleet_min_states"]:
+        report["fleet"].append(f"No scheduled scrape was created for any of the {len(missed)} scheduled repos "
+                               f"in over {glob['missed_run_log_hours']} h (GitHub, not the scrapers).")
+    else:
+        for k, m in sorted(late.items(), key=lambda kv: kv[1]["name"]):
+            cfg = m["cfg"]
+            since_txt = f"{m['gap']:.0f} h"
+            note = f" ({cfg['missed_run_note']})" if cfg["missed_run_note"] else ""
+            if m["gap"] > cfg["missed_run_needs_you_hours"]:
+                candidate(f"missed:{k}", repo=k, name=m["name"], kind="missed", since=iso(m["last"]), count=1,
+                          what=f"{m['name']}: no scheduled run for {since_txt}{note}",
+                          evidence=f"https://github.com/{k}/actions/workflows/openstates-scrape.yml",
+                          check="the workflow page: is the schedule on, and did GitHub create the runs?",
+                          setting=_note(m["src"], "missed_run_needs_you_hours", cfg))
+            else:
+                report["run_problems"].append(f"{m['name']}: no scheduled run for {since_txt}{note}")
+
+    # A day GitHub dropped for everyone: one fleet line, reported once. A run can't name its day and
+    # GitHub creates them up to a day late, so "the same day" means every expected repo has a dropped
+    # slot within one 24-hour span (on 12-02/12-03 the matching put it on 12-02 for some, 12-03 for others).
+    max_delay = glob["max_schedule_delay_hours"]
+    with_runs = {k: m for k, m in missed.items() if m["sched"]}
+    everyone_late = any(line.startswith("No scheduled scrape was created") for line in report["fleet"])
+    if len(with_runs) >= glob["fleet_min_states"] and not everyone_late:
+        dropped = {k: dropped_slots(m["cron"], m["sched"], now, max_delay) for k, m in with_runs.items()}
+        reported = [ts(x) for x in fleet_dropped_reported]
+        span = dt.timedelta(hours=24)
+        for t0 in sorted({s for slots in dropped.values() for s in slots}):
+            if any(abs(t0 - r) < span for r in reported):
+                continue
+            if all(any(t0 <= s < t0 + span for s in slots) for slots in dropped.values()):
+                last = max(s for slots in dropped.values() for s in slots if t0 <= s < t0 + span)
+                report["fleet"].append(
+                    f"GitHub didn't create one day's scheduled runs for any of the {len(with_runs)} scheduled repos "
+                    f"(cron times {t0:%m-%d %H:%M} to {last:%m-%d %H:%M} UTC): a day dropped for everyone, nothing to fix here.")
+                fleet_dropped_reported.add(iso(t0))
+                reported.append(t0)
+
+    # Fleet failures.
+    if fleet_days:
+        # Fleet days in a row, back from the newest; a day with no scheduled runs at all is skipped.
+        latest = max(fleet_days)
+        n_days, first_day = 0, latest
+        d = dt.date.fromisoformat(latest)
+        for _ in range(KEEP_DAYS):
+            ds = d.isoformat()
+            if ds in fleet_days:
+                n_days, first_day = n_days + 1, ds
+            elif any_scheduled.get(ds):
+                break
+            d -= dt.timedelta(days=1)
+        if (now.date() - dt.date.fromisoformat(latest)).days <= 2:
+            line = (f"{len(fleet_days[latest])} repos failed on {latest} ({', '.join(fleet_days[latest])}): "
+                    f"one fleet problem, not {len(fleet_days[latest])} separate ones; {n_days} day(s) in a row")
+            if n_days >= glob["failed_runs_needs_you"]:
+                candidate("fleet:failing", repo=None, name="Fleet", kind="fleet", since=f"{first_day}T00:00:00Z",
+                          count=n_days, what=f"Fleet: scheduled scrapes failing everywhere, {n_days} days in a row "
+                                             f"({len(fleet_days[latest])} repos on {latest})",
+                          evidence=None, check="a change merged to govbot main just before the first failed day "
+                                               "(the Oct–Nov 2026 outage was Python 3.9 removed from the runners)")
+            else:
+                report["fleet"].append(line)
+
+    if ida_waiting:
+        ida_waiting.sort()
+        names = ", ".join(sorted({n for _, n, _ in ida_waiting}))
+        candidate("ida:offline", repo=None, name="Ida", kind="ida", since=ida_waiting[0][0], count=len(ida_waiting),
+                  what=f"Ida offline? {names} waiting for a self-hosted runner since {ida_waiting[0][0][:16].replace('T', ' ')} UTC",
+                  evidence=ida_waiting[0][2], check="whether Ida is on and her runners (ida-1…ida-4) are online")
+
+    # Items: open, keep, clear, reopen as the same item.
+    for k in list(items):
+        if items[k].get("repo") in unreadable:
+            candidates.setdefault(k, {kk: items[k][kk] for kk in ("repo", "name", "kind", "since", "since_prefix", "count",
+                                                                  "what", "evidence", "check", "setting") if kk in items[k]})
+    for k, c in sorted(candidates.items()):
+        if k in items:
+            items[k].update(c, since=min(items[k]["since"], c["since"]), last_seen=now_s)
+            continue
+        old = cleared.pop(k, None)
+        same = old is not None and _same_item(old, c, verdicts, cfgs, now)
+        items[k] = dict(c, opened_at=old["opened_at"] if same else now_s, last_seen=now_s,
+                        since=min(old["since"], c["since"]) if same else c["since"])
+        if not same:
+            report["new_items"].append(items[k])
+    for k in list(items):
+        if k not in candidates:
+            it = items.pop(k)
+            repo_seq = sorted((v["created_at"] for v in verdicts.get(it.get("repo"), {}).values() if v["scheduled"]))
+            cleared[k] = dict(it, cleared_at=now_s, cleared_after_run=repo_seq[-1] if repo_seq else now_s)
+    for k in list(cleared):
+        if hours(ts(cleared[k]["cleared_at"]), now) > 24 * 14:
+            del cleared[k]
+    report["open_items"] = [items[k] for k in sorted(items, key=lambda k: (items[k]["since"], k))]
+
+    # The day's runs, per repo (only runs not reported before; first audit: the last 24 h).
+    for r in sorted(repos, key=lambda r: r["name"]):
+        key = r["scraper"]
+        if key in unreadable:
+            continue
+        shown = [v for v in fresh_final.get(key, []) if not report["first_run"]
+                 or ts(v["completed_at"] or v["created_at"]) >= now - dt.timedelta(hours=24)]
+        lines = [_run_line(v, r, cfgs[key]) for v in sorted(shown, key=lambda v: v["created_at"])]
+        for v in current.get(key, []):
+            if v["result"] != "stuck":
+                lines.append(f"{'scheduled' if v['scheduled'] else 'manual'} run {v['reason']}"
+                             + (f" on {v['runner_name']}" if v["runner_name"] else ""))
+        if lines:
+            worst = "updated" if shown and not current.get(key) and all(v["result"] == "updated" for v in shown) else "other"
+            report["runs"].append({"name": r["name"], "lines": lines, "kind": worst,
+                                   "streak": r.get("_streak", (0, "")), "scraper": key,
+                                   "updated": [v for v in shown if v["result"] == "updated"],
+                                   "manual": sum(1 for v in shown if not v["scheduled"])})
+        # proxy time
+        ph = [v["proxy_hours"] for v in shown if v["proxy_hours"] is not None]
+        if ph:
+            report["proxy"].append((r["name"], len(ph), round(sum(ph), 2)))
+        # heads-up: the same bill skipped in each of the last N scheduled runs with a summary
+        n = cfgs[key]["skipped_bill_heads_up"]
+        with_sum = sorted((v for v in verdicts.get(key, {}).values() if v["scheduled"] and v.get("via") == "summary"),
+                          key=lambda v: v["created_at"])[-n:]
+        if len(with_sum) == n and all(v.get("skipped") for v in with_sum):
+            common = set(with_sum[0]["skipped"]).intersection(*(set(v["skipped"]) for v in with_sum[1:]))
+            if common:
+                report["heads_up"].append(f"{r['name']}: skipped {n} scheduled runs in a row: "
+                                          f"{', '.join(sorted(common))} (page errors)")
+
+    # New bills: new_bills_seen per day (only days with new bills are written), told apart from
+    # "format didn't run". Increments since the last report, so a late format run isn't lost.
+    # Every day read is remembered; on the first audit only the last day is shown (older days would
+    # otherwise come back as "new" the next day).
+    cutoff = (now - dt.timedelta(days=3)).date().isoformat()
+    show_from = (now - dt.timedelta(days=1)).date().isoformat() if report["first_run"] else cutoff
+    for r in sorted(repos, key=lambda r: r["name"]):
+        key = r["scraper"]
+        if key in unreadable:
+            continue
+        # On demand and not run since the last log: nothing was expected of format.
+        idle = r["schedule"] == "manual" and not any(ts(v["created_at"]) >= window_start for v in fresh_final.get(key, []))
+        nbs = r.get("new_bills_seen")
+        if nbs is None:
+            if idle:
+                continue
+            if any(e.startswith("latest_timestamp_seen") for e in r.get("errors") or []):
+                report["bills_unreadable"].append(r["name"])
+            else:
+                report["bills_no_record"].append(r["name"])
+            continue
+        rep = reported_bills.setdefault(key, {})
+        got = []
+        for day in sorted(d for d in nbs if d >= cutoff):
+            delta = int(nbs[day]) - int(rep.get(day, 0))
+            if delta > 0 and day >= show_from:
+                first_run = day == min(nbs) and not r["seeded"]
+                got.append((day, delta, first_run))
+            rep[day] = int(nbs[day])
+        for day in [d for d in rep if d < (now - dt.timedelta(days=10)).date().isoformat()]:
+            del rep[day]
+        if got:
+            for day, delta, first_run in got:
+                report["new_bills"].append((r["name"], day, delta, first_run))
+            continue
+        if idle:
+            continue
+        fr = r.get("format_runs")
+        if fr is None:
+            report["bills_unreadable"].append(r["name"])
+            continue
+        # Always the last 24 h, so an audit rerun the same day can't report "format didn't run".
+        in_window = [f for f in fr if now - dt.timedelta(hours=24) <= ts(f["created_at"]) <= now]
+        if any(f["conclusion"] == "success" for f in in_window):
+            report["format_ran"].append(r["name"])
+        elif any(f["status"] != "completed" for f in in_window):
+            report["format_running"].append(r["name"])
+        elif in_window:
+            report["format_failed"].append(r["name"])
+        else:
+            report["format_not_run"].append(r["name"])
+
+    # Weekly summary, Sundays.
+    if now.weekday() == 6:
+        week_ago = now - dt.timedelta(days=7)
+        ongoing_days = glob["known_ongoing_days"]
+        open_rows = [(it, (now - ts(it["since"])).days) for it in report["open_items"]]
+        report["weekly"] = {
+            "open": [(it, d) for it, d in open_rows if d <= ongoing_days],
+            "ongoing": [(it, d) for it, d in open_rows if d > ongoing_days],
+            "cleared": [c for c in cleared.values() if ts(c["cleared_at"]) >= week_ago],
+        }
+
+    # State to keep: verdicts slimmed after a week, dropped after KEEP_DAYS.
+    keep_after = now - dt.timedelta(days=KEEP_DAYS)
+    detail_after = now - dt.timedelta(days=DETAIL_DAYS)
+    out_verdicts = {}
+    for key, vs in sorted(verdicts.items()):
+        kept = {}
+        for rid, v in vs.items():
+            t = ts(v["created_at"])
+            if t < keep_after:
+                continue
+            kept[rid] = v if t >= detail_after else {**slim(v), **({"via": v["via"]} if "via" in v else {})}
+        out_verdicts[key] = dict(sorted(kept.items()))
+    new_state = {"version": 1, "last_run": now_s, "verdicts": out_verdicts,
+                 "items": dict(sorted(items.items())), "cleared": dict(sorted(cleared.items())),
+                 "new_bills_reported": {k: dict(sorted(v.items())) for k, v in sorted(reported_bills.items())},
+                 "fleet_dropped_reported": sorted(d for d in fleet_dropped_reported
+                                                  if ts(d) >= now - dt.timedelta(days=14))}
+    return new_state, report
+
+
+def _note(sources, name, cfg):
+    src = sources.get(name)
+    return f"{name} = {cfg[name]} ({src})" if src else None
+
+
+def _same_item(old, new, verdicts, cfgs, now):
+    """A problem that clears and comes back within `same_item_within_runs` runs is the same item."""
+    repo = old.get("repo")
+    if not repo:
+        return hours(ts(old["cleared_at"]), now) <= 48
+    n = cfgs.get(repo, {}).get("same_item_within_runs", 2)
+    between = [v for v in verdicts.get(repo, {}).values()
+               if v["scheduled"] and old["cleared_after_run"] < v["created_at"] < new["since"]]
+    return len(between) <= n
+
+
+def _bills_text(v):
+    b0, b1 = v["bills_before"], v["bills_after"]
+    if b0 is None or b1 is None:
+        return "updated, bill count not recorded"
+    if b1 > b0:
+        return f"updated, +{b1 - b0:,} bills ({b0:,} → {b1:,})"
+    if b1 < b0:
+        return f"updated, but bills went down: {b0:,} → {b1:,}"
+    return f"re-scraped, no new bills ({b1:,}, same as before)"
+
+
+def _run_line(v, repo, cfg):
+    kind = "" if v["scheduled"] else "manual: "
+    where = f" on {v['runner_name']}" if v["runner_name"] and v["runner_name"].startswith("ida") else ""
+    if v["result"] == "updated":
+        if v["via"] == "warning_history":
+            text = "updated (from warning_history; no bill numbers)"
+        else:
+            text = _bills_text(v)
+        if v["skipped"]:
+            text += f"; {len(v['skipped'])} bills skipped (page errors): {', '.join(v['skipped'])}"
+            if v["skips_truncated"]:
+                text += " and possibly more (only the first 5 error lines are kept)"
+        if v["counts_recorded"] is False:
+            text += "; counts not recorded"
+    elif v["result"] == "not_updated":
+        text = f"not updated: {v['reason']}"
+    elif v["result"] == "failed":
+        text = f"failed: {v['reason']}"
+    else:
+        text = v["reason"]
+    return f"{kind}{text}{where} ([run]({v['html_url']}))"
