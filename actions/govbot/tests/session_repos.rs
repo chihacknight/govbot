@@ -1,6 +1,7 @@
 //! A locale's data repos come from pipeline-manager's jurisdictions.yml (repo reorg,
-//! 2026-11): the old one-repo-per-state repo, cloned into `<locale>-legislation`, then
-//! each session pair, cloned into its own name. Offline: nothing is cloned here.
+//! 2026-11) and archive-repos.json (the govbot-archive org): the old one-repo-per-state
+//! repo, cloned into `<locale>-legislation`, then each session pair and each finished
+//! session's archive repo, cloned into its own name. Offline: nothing is cloned here.
 
 use govbot::git;
 use govbot::query::scan::{self, ControlFlow};
@@ -30,7 +31,7 @@ fn bill_in(repos: &Path, folder: &str, state: &str, session: &str, id: &str) {
 }
 
 #[test]
-fn texas_has_its_history_repo_and_its_session_pairs() {
+fn texas_has_its_history_repo_its_session_pair_and_its_archive_repos() {
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     std::env::remove_var("GOVBOT_REPO_URL_TEMPLATE");
     let targets = git::repo_targets("tx");
@@ -42,10 +43,17 @@ fn texas_has_its_history_repo_and_its_session_pairs() {
         got,
         vec![
             ("https://github.com/govbot-history/tx-legislation-data.git", "tx-legislation", false),
-            ("https://github.com/govbot-data/tx-89r.git", "tx-89r", true),
-            ("https://github.com/govbot-data/tx-892.git", "tx-892", true),
             ("https://github.com/govbot-data/tx-90r.git", "tx-90r", true),
+            ("https://github.com/govbot-archive/tx-891.git", "tx-891", true),
+            ("https://github.com/govbot-archive/tx-892.git", "tx-892", true),
+            ("https://github.com/govbot-archive/tx-89r.git", "tx-89r", true),
         ]
+    );
+    // tx-891 is an archive repo: `tx:archive` clones it with the history repo.
+    let archive: Vec<String> = git::repo_targets("tx:archive").into_iter().map(|t| t.path).collect();
+    assert_eq!(
+        archive,
+        vec!["govbot-history/tx-legislation-data", "govbot-archive/tx-891", "govbot-archive/tx-892", "govbot-archive/tx-89r"]
     );
     // A running (manual) state keeps its current repo and folder.
     let oh: Vec<String> = git::repo_targets("oh").into_iter().map(|t| t.url).collect();
@@ -144,4 +152,37 @@ fn a_seeded_session_is_read_from_its_pair_only() {
     ));
     let pair_session = tmp.path().join("il-104th").join(govbot::layout::state_dir("il")).join("sessions/104th");
     assert!(!git::is_shadowed(&pair_session, &shadowed));
+}
+
+#[test]
+fn an_archived_session_is_read_from_its_archive_repo_only() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::remove_var("GOVBOT_REPO_URL_TEMPLATE");
+    // NH 2026 is in govbot-archive and also has a catch-up pair in jurisdictions.yml: the pair
+    // only feeds a correction into the archive repo, so it is not cloned.
+    let nh: Vec<String> = git::repo_targets("nh").into_iter().map(|t| t.path).collect();
+    assert!(nh.contains(&"govbot-archive/nh-2026".to_string()), "{nh:?}");
+    assert!(!nh.contains(&"govbot-data/nh-2026".to_string()), "{nh:?}");
+    assert_eq!(govbot::locale::locale_for_folder("nh-2026"), Some("nh"));
+
+    // The history repo still holds TX 891; the archive repo's copy is the one read.
+    let tmp = tempfile::tempdir().unwrap();
+    bill(tmp.path(), "tx-legislation", "891", "HB1");
+    bill(tmp.path(), "tx-legislation", "88R", "HB9");
+    bill(tmp.path(), "tx-891", "891", "HB1");
+    let tx = Jurisdiction::new("tx");
+    let mut seen = Vec::new();
+    scan::for_each_bill(tmp.path(), &tx, None, |b| {
+        seen.push((b.session_id.clone(), b.identifier.clone(), b.citation.repo.clone()));
+        Ok(ControlFlow::Continue)
+    })
+    .unwrap();
+    seen.sort();
+    assert_eq!(
+        seen,
+        vec![
+            ("88R".to_string(), "HB9".to_string(), "tx-legislation".to_string()),
+            ("891".to_string(), "HB1".to_string(), "tx-891".to_string()),
+        ]
+    );
 }

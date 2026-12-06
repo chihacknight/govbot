@@ -68,9 +68,6 @@ states:
     scraper_labels:
     - working
     sessions:
-    - id: 2026F
-      schedule: manual
-      # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
     - id: '2027'
     old_repos:
       status: history
@@ -278,9 +275,6 @@ states:
     labels:
     - working
     sessions:
-    - id: '2025'
-      schedule: manual
-      # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
     - id: '2027'
     old_repos:
       status: history
@@ -380,10 +374,7 @@ states:
     - working
     scraper_labels:
     - working
-    sessions:
-    - id: '2025s1'
-      schedule: manual
-      # Finished; re-scraped once for its votes (OpenStates collects MN votes since 2026-09/10).
+    sessions: []
     old_repos:
       status: history
       scraper: govbot-history/mn-legislation-scraper
@@ -432,10 +423,7 @@ states:
     scrape_cron: 21 5 * * *
     labels:
     - working
-    sessions:
-    - id: '2025'
-      schedule: manual
-      # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
+    sessions: []
     old_repos:
       status: history
       scraper: govbot-history/ms-legislation-scraper
@@ -621,10 +609,7 @@ states:
     - working
     scraper_labels:
     - working
-    sessions:
-    - id: 2025R1
-      schedule: manual
-      # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
+    sessions: []
     old_repos:
       status: history
       scraper: govbot-history/or-legislation-scraper
@@ -719,9 +704,6 @@ states:
     scraper_labels:
     - working
     sessions:
-    - id: 114S2
-      schedule: manual
-      # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
     - id: '115'
     old_repos:
       status: history
@@ -736,16 +718,6 @@ states:
     scraper_labels:
     - working
     sessions:
-    - id: 89R
-      schedule: manual
-      # Finished; re-scraped once for its votes (our copies have none: the votes scraper never ran).
-      # On Ida for the FTP reason under 90R.
-      runner: self-hosted
-    - id: '892'
-      schedule: manual
-      # Finished; seeded from the old data repo, then re-scraped once for its votes. On Ida, as 90R.
-      seed: true
-      runner: self-hosted
     - id: 90R
       schedule: manual
       # TX's bill text and witness lists come over FTP (ftp.legis.state.tx.us), which doesn't go
@@ -780,13 +752,7 @@ states:
     - working
     scraper_labels:
     - working
-    sessions:
-    - id: '2025'
-      schedule: manual
-      # Finished; re-scraped once for its votes (OpenStates collects UT votes since #5695, 2026-06-16).
-    - id: '2025S1'
-      schedule: manual
-      # Finished; re-scraped once for its votes (OpenStates collects UT votes since #5695, 2026-06-16).
+    sessions: []
     old_repos:
       status: history
       scraper: govbot-history/ut-legislation-scraper
@@ -799,12 +765,6 @@ states:
     labels:
     - working
     sessions:
-    - id: '2025'
-      schedule: manual
-      # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
-    - id: '2026'
-      schedule: manual
-      # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
     - id: '2026S1'
       seed: true
       runner: github

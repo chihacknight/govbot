@@ -690,7 +690,8 @@ async fn disconnect_claude_desktop() -> Result<String, String> {
 ///
 /// - `current`: what the scrapers still update: the current session's own repo
 ///   (govbot-data/il-104th) or, for a live one-repo jurisdiction like D.C., its whole repo.
-/// - `archive`: the read-only record of earlier sessions (govbot-history/…). Often large.
+/// - `archive`: the read-only records of earlier sessions: the jurisdiction's govbot-history
+///   repo and each finished session's govbot-archive repo. Often large.
 #[derive(Serialize)]
 struct Part {
     part: String,
@@ -789,7 +790,7 @@ fn library_inner(sizes: bool) -> Result<Vec<Jurisdiction>, String> {
             let mine: Vec<&Value> = catalog_repos
                 .iter()
                 .copied()
-                .filter(|r| (r["status"] == "history") == (part == "archive"))
+                .filter(|r| (r["status"] == "history" || r["status"] == "archive") == (part == "archive"))
                 .collect();
             if mine.is_empty() {
                 continue;
