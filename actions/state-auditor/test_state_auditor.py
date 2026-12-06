@@ -301,6 +301,57 @@ class HandMade(unittest.TestCase):
         self.assertEqual(list(s2["items"]), list(s1["items"]))
 
 
+class BadDays(unittest.TestCase):
+    def test_streak_items_survive_slimmed_verdicts(self):
+        """The newest bad run is 10+ days old: its verdict is stored slim, the items still build."""
+        s1, rep1 = audit([repo("VI", daily(1, 3, lambda k: fallback()))])
+        self.assertEqual(len(rep1["new_items"]), 1)
+        s2, _ = audit([repo("VI", [])], now=NOW + dt.timedelta(days=10), state=s1)
+        s3, rep3 = audit([repo("VI", [])], now=NOW + dt.timedelta(days=11), state=s2)
+        self.assertEqual(rep3["new_items"], [])
+        item = s3["items"]["stale:org/vi-scraper"]
+        self.assertIn("data not updated", item["what"])
+        self.assertEqual(item["evidence"], "https://example/run/3")
+        self.assertEqual(sorted(s3["verdicts"]["org/vi-scraper"]["3"]),
+                         sorted(["id", "event", "scheduled", "created_at", "result", "final", "reason", "html_url", "via"]))
+
+    def test_unreadable_jurisdictions_keeps_everything(self):
+        s1, _ = audit([repo("VI", daily(1, 3, lambda k: fallback()))])
+        facts = {"now": iso(NOW), "jurisdictions_error": "HTTP 502", "repos": []}
+        s2, rep = judge(facts, SETTINGS, s1, NOW + dt.timedelta(days=1))
+        for key in ("items", "cleared", "verdicts"):
+            self.assertEqual(s2[key], s1[key])
+        self.assertEqual(s2["last_run"], s1["last_run"])
+        self.assertEqual(rep["new_items"], [])
+        self.assertIn("Couldn't read jurisdictions.yml", render.daily_log(rep))
+
+    def test_failed_summary_fetch_is_retried(self):
+        r = run(1, "2026-12-10T05:00:00")
+        r["summary_error"], r["fetch_failed"] = "summary could not be fetched", True
+        s1, rep1 = audit([repo("VI", [r])])
+        self.assertEqual(s1["verdicts"].get("org/vi-scraper"), {})  # not final: nothing saved as unknown
+        self.assertIn("result unknown", " ".join(l for x in rep1["runs"] for l in x["lines"]))
+        r2 = dict(r, summary=fresh(), summary_error=None, fetch_failed=False)
+        s2, _ = audit([repo("VI", [r2])], now=NOW + dt.timedelta(hours=24), state=s1)
+        self.assertEqual(s2["verdicts"]["org/vi-scraper"]["1"]["result"], "updated")
+        # after two days the unknown is kept as final, so it stops being fetched
+        s3, _ = audit([repo("VI", [r])], now=NOW + dt.timedelta(hours=60))
+        self.assertTrue(s3["verdicts"]["org/vi-scraper"]["1"]["final"])
+
+    def test_daily_log_is_posted_last(self):
+        import auditor
+
+        class Api:
+            def __init__(self): self.posts = []
+            def get(self, path):
+                return [{"number": 1 if "daily-log" in path else 2}]
+            def post(self, path, body): self.posts.append((path, body["body"]))
+
+        api = Api()
+        auditor.post(api, "o/r", {"daily-log.md": "LOG", "needs-you.md": "NEEDS", "weekly.md": "WEEK"})
+        self.assertEqual([b for _, b in api.posts], ["NEEDS", "WEEK", "LOG"])
+
+
 class Settings(unittest.TestCase):
     def test_example_file_is_clean(self):
         self.assertEqual(settings_mod.check(SETTINGS), [])

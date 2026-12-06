@@ -75,10 +75,12 @@ def issue_number(api, repo, label):
 def post(api, repo, texts):
     """Comments only (an edited issue body notifies nobody; a comment reaches Slack)."""
     log_issue, needs_issue = issue_number(api, repo, "daily-log"), issue_number(api, repo, "needs-you")
-    api.post(f"repos/{repo}/issues/{log_issue}/comments", {"body": texts["daily-log.md"]})
+    # The daily log goes last: if a post fails and the day is redone, the log (which pings Slack)
+    # has not been posted yet, so it isn't repeated.
     for name in ("needs-you.md", "weekly.md"):
         if texts[name]:
             api.post(f"repos/{repo}/issues/{needs_issue}/comments", {"body": texts[name]})
+    api.post(f"repos/{repo}/issues/{log_issue}/comments", {"body": texts["daily-log.md"]})
 
 
 def main(argv=None):
