@@ -7,7 +7,7 @@ on:
   # instant regardless of local time -- previously that meant western states
   # were effectively scraped in their own early evening/late night.
   schedule:
-    - cron: "0 5 * * *"
+    - cron: "31 5 * * *"
   workflow_dispatch:
     inputs:
       force-update:

@@ -33,7 +33,7 @@ defaults:
 states:
   ak:
     name: Alaska
-    scrape_cron: 0 8 * * *
+    scrape_cron: 3 8 * * *
     runner: proxy
     labels:
     - working
@@ -44,7 +44,7 @@ states:
       data: govbot-history/ak-legislation-data
   al:
     name: Alabama
-    scrape_cron: 0 5 * * *
+    scrape_cron: 3 5 * * *
     labels:
     - working
     sessions: []
@@ -54,7 +54,7 @@ states:
       data: govbot-history/al-legislation-data
   ar:
     name: Arkansas
-    scrape_cron: 0 5 * * *
+    scrape_cron: 5 5 * * *
     runner: proxy
     labels:
     - working
@@ -71,7 +71,7 @@ states:
       data: govbot-history/ar-legislation-data
   az:
     name: Arizona
-    scrape_cron: 0 6 * * *
+    scrape_cron: 3 6 * * *
     runner: proxy
     labels:
     - working
@@ -87,7 +87,7 @@ states:
       data: govbot-history/az-legislation-data
   ca:
     name: California
-    scrape_cron: 0 7 * * *
+    scrape_cron: 3 7 * * *
     labels:
     - working
     sessions: []
@@ -97,7 +97,7 @@ states:
       data: govbot-history/ca-legislation-data
   co:
     name: Colorado
-    scrape_cron: 0 6 * * *
+    scrape_cron: 5 6 * * *
     labels:
     - working
     sessions: []
@@ -107,7 +107,7 @@ states:
       data: govbot-history/co-legislation-data
   ct:
     name: Connecticut
-    scrape_cron: 0 4 * * *
+    scrape_cron: 3 4 * * *
     runner: proxy
     scrapers: bills votes
     labels:
@@ -123,7 +123,7 @@ states:
       data: govbot-history/ct-legislation-data
   dc:
     name: District of Columbia
-    scrape_cron: 0 4 * * *
+    scrape_cron: 5 4 * * *
     repo_secrets:
     - DC_API_KEY
     labels:
@@ -135,7 +135,7 @@ states:
       data: govbot-data/dc-legislation
   de:
     name: Delaware
-    scrape_cron: 0 4 * * *
+    scrape_cron: 7 4 * * *
     labels:
     - working
     scraper_labels:
@@ -147,7 +147,7 @@ states:
       data: govbot-history/de-legislation-data
   fl:
     name: Florida
-    scrape_cron: 0 4 * * *
+    scrape_cron: 9 4 * * *
     scrape_timeout_minutes: 2520
     runner: self-hosted
     labels:
@@ -163,7 +163,7 @@ states:
       data: govbot-history/fl-legislation-data
   ga:
     name: Georgia
-    scrape_cron: 0 4 * * *
+    scrape_cron: 11 4 * * *
     runner: proxy
     labels:
     - working
@@ -176,7 +176,7 @@ states:
       data: govbot-history/ga-legislation-data
   gu:
     name: Guam
-    scrape_cron: 0 14 * * *
+    scrape_cron: 3 14 * * *
     labels:
     - working
     scraper_labels:
@@ -188,7 +188,7 @@ states:
       data: govbot-data/gu-legislation
   hi:
     name: Hawaii
-    scrape_cron: 0 10 * * *
+    scrape_cron: 3 10 * * *
     runner: proxy
     labels:
     - working
@@ -199,7 +199,7 @@ states:
       data: govbot-history/hi-legislation-data
   ia:
     name: Iowa
-    scrape_cron: 0 5 * * *
+    scrape_cron: 7 5 * * *
     scrapers: bills votes
     labels:
     - working
@@ -212,7 +212,7 @@ states:
       data: govbot-history/ia-legislation-data
   id:
     name: Idaho
-    scrape_cron: 0 6 * * *
+    scrape_cron: 7 6 * * *
     labels:
     - working
     sessions: []
@@ -222,7 +222,7 @@ states:
       data: govbot-history/id-legislation-data
   il:
     name: Illinois
-    scrape_cron: 0 5 * * *
+    scrape_cron: 9 5 * * *
     # GitHub's runner again (2026-12-05): the 403s that sent IL to the proxy were ilga.gov refusing
     # the scraper's default User-Agent, not GitHub's addresses (the home runner got them too).
     runner: github
@@ -243,7 +243,7 @@ states:
       data: govbot-history/il-legislation-data
   in:
     name: Indiana
-    scrape_cron: 0 4 * * *
+    scrape_cron: 13 4 * * *
     runner: proxy
     repo_secrets:
     - INDIANA_API_KEY
@@ -261,7 +261,7 @@ states:
       data: govbot-history/in-legislation-data
   ks:
     name: Kansas
-    scrape_cron: 0 5 * * *
+    scrape_cron: 11 5 * * *
     scrapers: bills votes
     labels:
     - working
@@ -274,7 +274,7 @@ states:
       data: govbot-history/ks-legislation-data
   ky:
     name: Kentucky
-    scrape_cron: 0 4 * * *
+    scrape_cron: 17 4 * * *
     labels:
     - working
     scraper_labels:
@@ -286,7 +286,7 @@ states:
       data: govbot-history/ky-legislation-data
   la:
     name: Louisiana
-    scrape_cron: 0 5 * * *
+    scrape_cron: 13 5 * * *
     labels:
     - working
     scraper_labels:
@@ -298,7 +298,7 @@ states:
       data: govbot-history/la-legislation-data
   ma:
     name: Massachusetts
-    scrape_cron: 0 4 * * *
+    scrape_cron: 19 4 * * *
     scrape_timeout_minutes: 1440
     runner: self-hosted
     scrapers: bills votes
@@ -315,7 +315,7 @@ states:
       data: govbot-history/ma-legislation-data
   md:
     name: Maryland
-    scrape_cron: 0 4 * * *
+    scrape_cron: 21 4 * * *
     scrapers: bills votes
     labels:
     - working
@@ -326,7 +326,7 @@ states:
       data: govbot-history/md-legislation-data
   me:
     name: Maine
-    scrape_cron: 0 4 * * *
+    scrape_cron: 23 4 * * *
     labels:
     - working
     sessions: []
@@ -336,7 +336,7 @@ states:
       data: govbot-history/me-legislation-data
   mi:
     name: Michigan
-    scrape_cron: 0 4 * * *
+    scrape_cron: 25 4 * * *
     runner: proxy
     labels:
     - working
@@ -347,7 +347,7 @@ states:
       data: govbot-data/mi-legislation
   mn:
     name: Minnesota
-    scrape_cron: 0 5 * * *
+    scrape_cron: 17 5 * * *
     runner: proxy
     labels:
     - working
@@ -363,7 +363,7 @@ states:
       data: govbot-history/mn-legislation-data
   mo:
     name: Missouri
-    scrape_cron: 0 5 * * *
+    scrape_cron: 19 5 * * *
     runner: proxy
     labels:
     - working
@@ -376,7 +376,7 @@ states:
       data: govbot-history/mo-legislation-data
   mp:
     name: Northern Mariana Islands
-    scrape_cron: 0 14 * * *
+    scrape_cron: 5 14 * * *
     labels:
     - working
     scraper_labels:
@@ -388,7 +388,7 @@ states:
       data: govbot-data/mp-legislation
   ms:
     name: Mississippi
-    scrape_cron: 0 5 * * *
+    scrape_cron: 21 5 * * *
     labels:
     - working
     sessions:
@@ -401,7 +401,7 @@ states:
       data: govbot-history/ms-legislation-data
   mt:
     name: Montana
-    scrape_cron: 0 6 * * *
+    scrape_cron: 9 6 * * *
     runner: proxy
     labels:
     - working
@@ -415,7 +415,7 @@ states:
       data: govbot-history/mt-legislation-data
   nc:
     name: North Carolina
-    scrape_cron: 0 4 * * *
+    scrape_cron: 27 4 * * *
     runner: proxy
     labels:
     - working
@@ -431,7 +431,7 @@ states:
       data: govbot-history/nc-legislation-data
   nd:
     name: North Dakota
-    scrape_cron: 0 5 * * *
+    scrape_cron: 23 5 * * *
     labels:
     - working
     scraper_labels:
@@ -443,7 +443,7 @@ states:
       data: govbot-history/nd-legislation-data
   ne:
     name: Nebraska
-    scrape_cron: 0 5 * * *
+    scrape_cron: 25 5 * * *
     runner: proxy
     labels:
     - working
@@ -456,7 +456,7 @@ states:
       data: govbot-history/ne-legislation-data
   nh:
     name: New Hampshire
-    scrape_cron: 0 4 * * *
+    scrape_cron: 29 4 * * *
     labels:
     - working
     scraper_labels:
@@ -468,7 +468,7 @@ states:
       data: govbot-history/nh-legislation-data
   nj:
     name: New Jersey
-    scrape_cron: 0 4 * * *
+    scrape_cron: 31 4 * * *
     labels:
     - working
     scraper_labels:
@@ -480,7 +480,7 @@ states:
       data: govbot-data/nj-legislation
   nm:
     name: New Mexico
-    scrape_cron: 0 6 * * *
+    scrape_cron: 11 6 * * *
     runner: proxy
     scrapers: bills votes
     labels:
@@ -494,7 +494,7 @@ states:
       data: govbot-history/nm-legislation-data
   nv:
     name: Nevada
-    scrape_cron: 0 7 * * *
+    scrape_cron: 5 7 * * *
     runner: proxy
     labels:
     - working
@@ -508,7 +508,7 @@ states:
       data: govbot-history/nv-legislation-data
   ny:
     name: New York
-    scrape_cron: 0 4 * * *
+    scrape_cron: 33 4 * * *
     runner: proxy
     repo_secrets:
     - NEW_YORK_API_KEY
@@ -521,7 +521,7 @@ states:
       data: govbot-history/ny-legislation-data
   oh:
     name: Ohio
-    scrape_cron: 0 4 * * *
+    scrape_cron: 35 4 * * *
     runner: proxy
     labels:
     - working
@@ -532,7 +532,7 @@ states:
       data: govbot-data/oh-legislation
   ok:
     name: Oklahoma
-    scrape_cron: 0 5 * * *
+    scrape_cron: 27 5 * * *
     labels:
     - working
     scraper_labels:
@@ -545,7 +545,7 @@ states:
       data: govbot-history/ok-legislation-data
   or:
     name: Oregon
-    scrape_cron: 0 7 * * *
+    scrape_cron: 7 7 * * *
     runner: proxy
     scrapers: bills votes
     labels:
@@ -562,7 +562,7 @@ states:
       data: govbot-history/or-legislation-data
   pa:
     name: Pennsylvania
-    scrape_cron: 0 4 * * *
+    scrape_cron: 37 4 * * *
     runner: proxy
     labels:
     - working
@@ -575,7 +575,7 @@ states:
       data: govbot-data/pa-legislation
   pr:
     name: Puerto Rico
-    scrape_cron: 0 4 * * *
+    scrape_cron: 39 4 * * *
     runner: proxy
     scrapers: bills votes
     labels:
@@ -589,7 +589,7 @@ states:
       data: govbot-history/pr-legislation-data
   ri:
     name: Rhode Island
-    scrape_cron: 0 4 * * *
+    scrape_cron: 41 4 * * *
     labels:
     - working
     scraper_labels:
@@ -601,7 +601,7 @@ states:
       data: govbot-history/ri-legislation-data
   sc:
     name: South Carolina
-    scrape_cron: 0 4 * * *
+    scrape_cron: 43 4 * * *
     runner: proxy
     labels:
     - working
@@ -614,7 +614,7 @@ states:
       data: govbot-history/sc-legislation-data
   sd:
     name: South Dakota
-    scrape_cron: 0 5 * * *
+    scrape_cron: 29 5 * * *
     labels:
     - working
     sessions: []
@@ -624,7 +624,7 @@ states:
       data: govbot-history/sd-legislation-data
   tn:
     name: Tennessee
-    scrape_cron: 0 5 * * *
+    scrape_cron: 31 5 * * *
     runner: proxy
     labels:
     - working
@@ -641,7 +641,7 @@ states:
       data: govbot-history/tn-legislation-data
   tx:
     name: Texas
-    scrape_cron: 0 5 * * *
+    scrape_cron: 33 5 * * *
     scrapers: bills votes
     labels:
     - working
@@ -674,7 +674,7 @@ states:
       data: govbot-history/tx-legislation-data
   usa:
     name: United States
-    scrape_cron: 0 4 * * *
+    scrape_cron: 47 4 * * *
     runner: proxy
     labels:
     - working
@@ -687,7 +687,7 @@ states:
       data: govbot-data/usa-legislation
   ut:
     name: Utah
-    scrape_cron: 0 6 * * *
+    scrape_cron: 13 6 * * *
     labels:
     - working
     scraper_labels:
@@ -705,7 +705,7 @@ states:
       data: govbot-history/ut-legislation-data
   va:
     name: Virginia
-    scrape_cron: 0 4 * * *
+    scrape_cron: 49 4 * * *
     runner: proxy
     scrapers: csv_bills
     labels:
@@ -724,7 +724,7 @@ states:
       data: govbot-history/va-legislation-data
   vi:
     name: U.S. Virgin Islands
-    scrape_cron: 0 4 * * *
+    scrape_cron: 51 4 * * *
     runner: proxy
     labels:
     - working
@@ -737,7 +737,7 @@ states:
       data: govbot-data/vi-legislation
   vt:
     name: Vermont
-    scrape_cron: 0 4 * * *
+    scrape_cron: 53 4 * * *
     runner: proxy
     labels:
     - working
@@ -750,7 +750,7 @@ states:
       data: govbot-history/vt-legislation-data
   wa:
     name: Washington
-    scrape_cron: 0 7 * * *
+    scrape_cron: 9 7 * * *
     runner: proxy
     labels:
     - working
@@ -763,7 +763,7 @@ states:
       data: govbot-history/wa-legislation-data
   wi:
     name: Wisconsin
-    scrape_cron: 0 5 * * *
+    scrape_cron: 35 5 * * *
     labels:
     - working
     scraper_labels:
@@ -775,7 +775,7 @@ states:
       data: govbot-history/wi-legislation-data
   wv:
     name: West Virginia
-    scrape_cron: 0 4 * * *
+    scrape_cron: 55 4 * * *
     runner: proxy
     repo_secrets:
     - PROXY_URL
@@ -790,7 +790,7 @@ states:
       data: govbot-history/wv-legislation-data
   wy:
     name: Wyoming
-    scrape_cron: 0 6 * * *
+    scrape_cron: 17 6 * * *
     labels:
     - working
     scraper_labels:
