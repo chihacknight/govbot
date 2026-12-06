@@ -1,0 +1,92 @@
+"""The few GitHub REST calls the auditor makes, with nothing but the standard library.
+
+Every call that fails raises ApiError with the status and GitHub's message, so the caller can name
+the input it couldn't read. The token is the auditor repo's own GITHUB_TOKEN: tested 2026-12-06, it
+reads the public scraper and data repos in other orgs, artifact downloads included, even with
+`permissions: {}` (artifact downloads are refused without any token).
+"""
+import io
+import json
+import urllib.error
+import urllib.request
+import zipfile
+
+API = "https://api.github.com"
+
+
+class ApiError(Exception):
+    def __init__(self, status, message):
+        super().__init__(f"HTTP {status}: {message}")
+        self.status = status
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class GitHub:
+    def __init__(self, token, timeout=60):
+        self.token = token
+        self.timeout = timeout
+        self.calls = 0
+
+    def _open(self, url, accept="application/vnd.github+json", method="GET", body=None, follow=True):
+        headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "govbot-state-auditor"}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        opener = urllib.request.build_opener() if follow else urllib.request.build_opener(_NoRedirect)
+        self.calls += 1
+        try:
+            with opener.open(req, timeout=self.timeout) as r:
+                return r.status, dict(r.headers), r.read()
+        except urllib.error.HTTPError as e:
+            if not follow and e.code in (301, 302, 303, 307, 308):
+                return e.code, dict(e.headers), b""
+            try:
+                message = json.loads(e.read()).get("message", e.reason)
+            except Exception:
+                message = e.reason
+            raise ApiError(e.code, message) from None
+        except (urllib.error.URLError, TimeoutError) as e:
+            raise ApiError(0, str(getattr(e, "reason", e))) from None
+
+    def get(self, path):
+        return json.loads(self._open(f"{API}/{path}")[2])
+
+    def get_pages(self, path, key, max_pages=5):
+        """A list endpoint, page by page (100 a page)."""
+        out = []
+        sep = "&" if "?" in path else "?"
+        for page in range(1, max_pages + 1):
+            items = self.get(f"{path}{sep}per_page=100&page={page}")[key]
+            out += items
+            if len(items) < 100:
+                break
+        return out
+
+    def raw(self, repo, path, ref=None):
+        q = f"?ref={ref}" if ref else ""
+        return self._open(f"{API}/repos/{repo}/contents/{path}{q}", accept="application/vnd.github.raw")[2].decode()
+
+    def artifact_file(self, repo, artifact_id, name):
+        """One file out of an artifact's zip. The API answers with a redirect to blob storage, which
+        must be fetched without our Authorization header."""
+        status, headers, body = self._open(f"{API}/repos/{repo}/actions/artifacts/{artifact_id}/zip", follow=False)
+        if status in (301, 302, 303, 307, 308):
+            location = headers.get("Location") or headers.get("location")
+            self.calls += 1
+            try:
+                with urllib.request.urlopen(location, timeout=self.timeout) as r:
+                    body = r.read()
+            except urllib.error.HTTPError as e:
+                raise ApiError(e.code, "artifact download") from None
+        return zipfile.ZipFile(io.BytesIO(body)).read(name)
+
+    def post(self, path, body):
+        return json.loads(self._open(f"{API}/{path}", method="POST", body=body)[2])

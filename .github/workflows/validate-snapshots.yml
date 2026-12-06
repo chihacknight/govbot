@@ -18,6 +18,7 @@ jobs:
       format: ${{ steps.changes.outputs.format }}
       fleet-monitor: ${{ steps.changes.outputs.fleet-monitor }}
       scrape: ${{ steps.changes.outputs.scrape }}
+      state-auditor: ${{ steps.changes.outputs.state-auditor }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -34,6 +35,7 @@ jobs:
             "govbot:actions/govbot actions/pipeline-manager/jurisdictions.yml"
             "format:actions/format"
             "scrape:actions/scrape"
+            "state-auditor:actions/state-auditor actions/pipeline-manager/jurisdictions.py"
             # fleet-monitor also watches pipeline-manager: its render-snapshots.sh
             # smoke-tests the real pipeline-manager config, so config changes there
             # must run the fleet-monitor job too.
@@ -114,6 +116,34 @@ jobs:
           python3 test_moved.py
           python3 test_jurisdictions.py
           python3 ../../scripts/build_catalog.py --check
+
+  state-auditor-snapshots:
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.state-auditor == 'true'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Tests (offline replays of real days, hand-made cases)
+        working-directory: actions/state-auditor
+        run: |
+          pip install pyyaml
+          python3 test_state_auditor.py
+
+      - name: Rendered messages match the snapshots
+        working-directory: actions/state-auditor
+        run: |
+          ../../scripts/before-snapshots.sh __snapshots__
+          ./render-snapshots.sh
+          ../../scripts/verify-snapshots.sh __snapshots__
 
   fleet-monitor-snapshots:
     runs-on: ubuntu-latest

@@ -1,0 +1,174 @@
+"""Gather one day's facts from GitHub: the only part of the auditor that touches the network.
+
+The output ("facts") is plain JSON, so judge.py can be tested offline on saved facts and a run can be
+replayed. Shape:
+
+    {"now": iso, "jurisdictions_error": str|null,
+     "repos": [{"name", "state", "session", "kind" (old|pair), "scraper", "data", "schedule" (cron|manual),
+                "runner", "seeded", "cron_live": [cron...] | null, "workflow_state": str | null,
+                "runs": [run...], "warning_history": {date: entry} | null,
+                "new_bills_seen": {date: n} | null, "format_runs": [{created_at, status, conclusion}] | null,
+                "errors": ["what couldn't be read: why", ...]}]}
+
+    run = {"id", "event", "status", "conclusion", "created_at", "html_url", "started_at", "completed_at",
+           "runner_name", "waiting_self_hosted", "summary": {...} | null, "summary_error": str | null,
+           "known": bool (already judged: jobs and summary not fetched again)}
+
+Only the scraper repos' public files and run history are read; nothing is written anywhere.
+"""
+import datetime as dt
+import importlib.util
+import json
+import re
+from pathlib import Path
+
+import yaml
+
+from github_api import ApiError
+
+HERE = Path(__file__).resolve().parent
+WORKFLOW = "openstates-scrape.yml"
+CRON_LINE = re.compile(r"""^\s*-?\s*cron:\s*["']?([^"'#\n]+?)["']?\s*(#.*)?$""", re.M)
+
+
+def _jurisdictions_module():
+    """pipeline-manager's own loader, so the repo-naming rule exists once (load_pairs)."""
+    path = HERE.parent / "pipeline-manager" / "jurisdictions.py"
+    spec = importlib.util.spec_from_file_location("jurisdictions", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def repos_from_jurisdictions(text):
+    """The scraper repos expected to run: every session pair, and the old repos with status manual.
+    Old repos with status history are skipped (read-only, moved to govbot-history)."""
+    config = yaml.safe_load(text)
+    pairs, _ = _jurisdictions_module().load_pairs(config)
+    repos = []
+    for p in pairs:
+        repos.append({
+            "name": f"{p['state'].upper()} {p['session']}", "state": p["state"], "session": p["session"],
+            "kind": "pair", "scraper": p["scraper_full"], "data": p["data_full"], "schedule": p["schedule"],
+            "runner": p["settings"]["runner"], "seeded": bool(p["seed_from"]),
+        })
+    default_runner = config["defaults"]["runner"]
+    for st, entry in config["states"].items():
+        old = entry.get("old_repos") or {}
+        if old.get("status") != "manual":
+            continue
+        repos.append({
+            "name": st.upper(), "state": st, "session": None, "kind": "old",
+            "scraper": old["scraper"], "data": old["data"], "schedule": entry.get("scrape_cron") or "manual",
+            "runner": entry.get("runner", default_runner), "seeded": False,
+        })
+    return sorted(repos, key=lambda r: r["scraper"])
+
+
+def _iso(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _jobs(api, repo, run_id):
+    jobs = api.get(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")["jobs"]
+    started = [j["started_at"] for j in jobs if j.get("started_at")]
+    completed = [j["completed_at"] for j in jobs if j.get("completed_at")]
+    all_done = jobs and all(j.get("status") == "completed" for j in jobs)
+    return {
+        "started_at": min(started) if started else None,
+        "completed_at": max(completed) if all_done and completed else None,
+        "runner_name": next((j["runner_name"] for j in jobs if j.get("runner_name")), None),
+        "waiting_self_hosted": any(j.get("status") in ("queued", "waiting", "pending") and not j.get("runner_name")
+                                   and "self-hosted" in (j.get("labels") or []) for j in jobs),
+    }
+
+
+def _summary(api, repo, run_id):
+    arts = api.get(f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100")["artifacts"]
+    art = next((a for a in arts if a["name"].startswith("audit-summary")), None)
+    if art is None:
+        return None, "no audit-summary artifact"
+    if art.get("expired"):
+        return None, "audit-summary artifact expired"
+    return json.loads(api.artifact_file(repo, art["id"], "audit-summary.json")), None
+
+
+def _maybe(fn, *args):
+    """The file's text, or None when it doesn't exist (404)."""
+    try:
+        return fn(*args)
+    except ApiError as e:
+        if e.status == 404:
+            return None
+        raise
+
+
+def fetch_repo(api, repo, now, since, known_ids):
+    """One scraper repo (and its data repo). Every read that fails is named in repo['errors']."""
+    r = dict(repo, cron_live=None, workflow_state=None, runs=[], warning_history=None,
+             new_bills_seen=None, format_runs=None, errors=[])
+    scr, data = repo["scraper"], repo["data"]
+
+    def attempt(what, fn):
+        try:
+            return fn()
+        except (ApiError, ValueError, KeyError, json.JSONDecodeError) as e:
+            r["errors"].append(f"{what}: {e}")
+            return None
+
+    wf = attempt("workflow", lambda: api.get(f"repos/{scr}/actions/workflows/{WORKFLOW}"))
+    r["workflow_state"] = wf and wf.get("state")
+    text = attempt("workflow file", lambda: api.raw(scr, f".github/workflows/{WORKFLOW}"))
+    if text is not None:
+        r["cron_live"] = [m.group(1).strip() for m in CRON_LINE.finditer(text)]
+    runs = attempt("run history", lambda: api.get_pages(
+        f"repos/{scr}/actions/workflows/{WORKFLOW}/runs?created=>={since[:10]}", "workflow_runs")) or []
+    for run in sorted(runs, key=lambda x: x["created_at"]):
+        rec = {
+            "id": run["id"], "event": run["event"], "status": run["status"], "conclusion": run["conclusion"],
+            "created_at": run["created_at"], "html_url": run["html_url"],
+            "started_at": run.get("run_started_at"), "completed_at": None, "runner_name": None,
+            "waiting_self_hosted": False, "summary": None, "summary_error": None,
+            "known": run["id"] in known_ids,
+        }
+        if not rec["known"]:
+            jobs = attempt(f"jobs of run {run['id']}", lambda: _jobs(api, scr, run["id"]))
+            if jobs:
+                rec.update(jobs)
+            if run["status"] == "completed":
+                got = attempt(f"summary of run {run['id']}", lambda: _summary(api, scr, run["id"]))
+                if got:
+                    rec["summary"], rec["summary_error"] = got
+        r["runs"].append(rec)
+    # A 404 here is an absence, not a read error: a new pair has no warning history until its first
+    # scrape records one, and no latest_timestamp_seen.txt until format first writes one.
+    wh = attempt("warning_history.json", lambda: _maybe(api.raw, scr, ".windycivi/warning_history.json"))
+    r["warning_history"] = json.loads(wh) if wh else None
+    lts = attempt("latest_timestamp_seen.txt", lambda: _maybe(api.raw, data, ".windycivi/latest_timestamp_seen.txt"))
+    r["new_bills_file"] = lts is not None
+    if lts:
+        r["new_bills_seen"] = json.loads(lts).get("new_bills_seen") or {}
+    fsince = _iso(now - dt.timedelta(days=3))[:10]
+    fruns = attempt("format runs", lambda: api.get_pages(
+        f"repos/{data}/actions/workflows/format.yml/runs?created=>={fsince}", "workflow_runs", max_pages=1))
+    if fruns is not None:
+        r["format_runs"] = sorted(({"created_at": f["created_at"], "status": f["status"],
+                                    "conclusion": f["conclusion"]} for f in fruns), key=lambda f: f["created_at"])
+    return r
+
+
+def fetch_facts(api, now, since, known_ids_by_repo, jurisdictions_text=None, only=None):
+    """All facts for one audit. `known_ids_by_repo`: run ids already judged (from state.json)."""
+    facts = {"now": _iso(now), "jurisdictions_error": None, "repos": []}
+    try:
+        if jurisdictions_text is None:
+            jurisdictions_text = api.raw("chihacknight/govbot", "actions/pipeline-manager/jurisdictions.yml", ref="main")
+        repos = repos_from_jurisdictions(jurisdictions_text)
+    except (ApiError, yaml.YAMLError, SystemExit, KeyError) as e:
+        facts["jurisdictions_error"] = str(e)
+        return facts
+    for repo in repos:
+        if only and repo["scraper"] not in only:
+            continue
+        facts["repos"].append(fetch_repo(api, repo, now, since, set(known_ids_by_repo.get(repo["scraper"], []))))
+    return facts

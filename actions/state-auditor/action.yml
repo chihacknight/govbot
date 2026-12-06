@@ -1,0 +1,41 @@
+name: "State auditor"
+description: >
+  Daily log of what every running scraper did, and "needs you" items when one stops updating.
+  Read-only towards every scraper and data repo; posts comments only to its own repo's issues.
+inputs:
+  settings:
+    description: "Per-state audit settings (audit-settings.yml in the calling repo)"
+    default: "audit-settings.yml"
+  state:
+    description: "What the auditor knew yesterday; replaced only after a successful post"
+    default: "state.json"
+  post:
+    description: "'true' = post the comments to the issues labelled daily-log / needs-you; otherwise a dry run"
+    default: "false"
+  out:
+    description: "Folder for facts.json, state.json and the rendered markdown"
+    default: "audit-out"
+  github-token:
+    description: "The calling repo's own token: it reads the public scraper and data repos and writes this repo's issues"
+    default: ${{ github.token }}
+runs:
+  using: "composite"
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.11"
+    - name: Install dependencies
+      shell: bash
+      run: pip install --quiet pyyaml
+    - name: Audit
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        SETTINGS: ${{ inputs.settings }}
+        STATE: ${{ inputs.state }}
+        OUT: ${{ inputs.out }}
+        POST: ${{ inputs.post }}
+      run: |
+        args=(run --settings "$SETTINGS" --state "$STATE" --out "$OUT")
+        if [ "$POST" = "true" ]; then args+=(--post); fi
+        python3 "$GITHUB_ACTION_PATH/auditor.py" "${args[@]}"

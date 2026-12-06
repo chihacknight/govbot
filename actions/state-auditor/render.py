@@ -1,0 +1,182 @@
+"""The report as markdown: the daily log, the "needs you" comment (only when something is new) and the
+weekly summary (Sundays). Written for a teammate who hasn't followed along: plain words, since when,
+the evidence, what to check first. Facts only: never the scrape summary's guesses ("likely out of
+session"), never line counts (insertions/deletions count changed lines, not bills).
+"""
+from judge import LIMIT_LINE
+
+
+def _list(names):
+    return ", ".join(names) if names else "none"
+
+
+def daily_log(rep):
+    out = [f"### Daily log, {rep['now'][:10]} ({rep['now'][11:16]} UTC)", ""]
+    health = f"**Auditor:** ran {rep['now'][11:16]} UTC, {rep['repos_checked']} scraper repos checked"
+    health += "; first run, so only the last 24 h are listed." if rep["first_run"] else "."
+    if rep["jurisdictions_error"]:
+        health += f" **Couldn't read jurisdictions.yml** ({rep['jurisdictions_error']}): nothing else checked."
+    out.append(health)
+    if rep["unreadable"]:
+        out.append("**Couldn't read:** " + "; ".join(rep["unreadable"]))
+    if rep["new_items"]:
+        out.append(f"**Needs you:** {len(rep['new_items'])} new, {len(rep['open_items'])} open (see the Needs you issue).")
+    elif rep["open_items"]:
+        out.append(f"**Needs you:** nothing new; {len(rep['open_items'])} open.")
+    out.append("")
+
+    for line in rep["fleet"]:
+        out.append(f"**Fleet:** {line}")
+    problems = [r for r in rep["runs"] if r["kind"] != "updated"]
+    updated = [r for r in rep["runs"] if r["kind"] == "updated"]
+    if problems:
+        out.append("**Not updated, failed or still running:**")
+        for r in problems:
+            n, at_least = r["streak"]
+            streak = f" ({at_least}{n} scheduled runs in a row without an update)" if n >= 2 else ""
+            out.append(f"- **{r['name']}**{streak}: " + "; ".join(r["lines"]))
+    if updated:
+        # One line for all of them (decision 5: no line per green run); detail only where it matters.
+        short, detail = [], []
+        for r in updated:
+            short.append(_short(r))
+            notes = _notes(r)
+            if notes:
+                detail.append(f"- {r['name']}: {notes}")
+        out.append(f"**Updated ({len(updated)}):** " + ", ".join(short))
+        out += detail
+    if not rep["runs"]:
+        out.append("**Runs:** none finished since the last log.")
+    if any(r["manual"] for r in rep["runs"]):
+        out.append("_Manual runs are listed but never counted in streaks: a same-day rerun replays that day's cached pages._")
+    for line in rep["run_problems"]:
+        out.append(f"- {line}")
+    for line in rep["schedule_off"]:
+        out.append(f"- {line}")
+
+    nb = rep["new_bills"]
+    bills = []
+    if nb:
+        bills.append(", ".join(f"{n} +{d:,}" + (" (first run: every bill counts as new)" if first else "")
+                               + (f" ({day})" if day != rep["now"][:10] else "")
+                               for n, day, d, first in nb))
+    if rep["format_ran"]:
+        bills.append(f"no new bills (format ran): {_list(rep['format_ran'])}")
+    if rep["format_running"]:
+        bills.append(f"format still running: {_list(rep['format_running'])}")
+    if rep["format_failed"]:
+        bills.append(f"format failed: {_list(rep['format_failed'])}")
+    if rep["format_not_run"]:
+        bills.append(f"format didn't run: {_list(rep['format_not_run'])}")
+    if rep["bills_no_record"]:
+        bills.append(f"no new-bill record yet (format hasn't written one): {_list(rep['bills_no_record'])}")
+    if rep["bills_unreadable"]:
+        bills.append(f"couldn't read: {_list(rep['bills_unreadable'])}")
+    out.append("**New bills (recorded by format):** " + ("; ".join(bills) if bills else "nothing to report"))
+
+    if rep["proxy"]:
+        total_runs = sum(n for _, n, _ in rep["proxy"])
+        total_h = sum(h for _, _, h in rep["proxy"])
+        per = ", ".join(f"{name} {_dur(h)}" + (f" ({n} runs)" if n > 1 else "") for name, n, h in rep["proxy"])
+        out.append(f"**Proxy:** {total_runs} runs, {_dur(total_h)} ({per}). Time, not cost.")
+    else:
+        out.append("**Proxy:** no runs through the proxy since the last log.")
+    if rep["heads_up"]:
+        out.append("**Heads-up:** " + "; ".join(rep["heads_up"]))
+
+    extra = []
+    if rep["cron_mismatches"]:
+        extra.append("live cron differs from jurisdictions.yml: " + "; ".join(rep["cron_mismatches"]))
+    if rep["settings_problems"]:
+        extra.append("audit-settings.yml: " + "; ".join(rep["settings_problems"]))
+    if rep["fallback_reads"]:
+        extra.append(f"{rep['fallback_reads']} runs read from warning_history.json (no summary artifact)")
+    if not extra and not rep["unreadable"] and not rep["jurisdictions_error"]:
+        extra = ["all inputs read, settings OK, every live cron matches jurisdictions.yml"]
+    elif not extra:
+        extra = ["settings OK, every live cron matches jurisdictions.yml; unreadable inputs above"]
+    out += ["", "**Health:** " + "; ".join(extra) + ".",
+            "", f"_{LIMIT_LINE}_"]
+    return "\n".join(out) + "\n"
+
+
+def _dur(h):
+    return f"{h * 60:.0f} min" if h < 1 else f"{h:.1f} h"
+
+
+def _short(r):
+    """'MT 2027 +258', 'OH no new bills', 'IL 104th (manual) no new bills'."""
+    parts = []
+    for v in r["updated"]:
+        b0, b1 = v["bills_before"], v["bills_after"]
+        tag = "" if v["scheduled"] else " (manual)"
+        if b0 is None or b1 is None:
+            parts.append(f"{r['name']}{tag}")
+        elif b1 > b0:
+            parts.append(f"{r['name']}{tag} +{b1 - b0:,}")
+        elif b1 < b0:
+            parts.append(f"{r['name']}{tag} down {b0 - b1:,}")
+        else:
+            parts.append(f"{r['name']}{tag} no new bills")
+    return ", ".join(parts)
+
+
+def _notes(r):
+    """The exceptions worth a line of their own: skipped bills, bills down, counts not recorded."""
+    notes = []
+    for v in r["updated"]:
+        b0, b1 = v["bills_before"], v["bills_after"]
+        if b0 is not None and b1 is not None and b1 < b0:
+            notes.append(f"bills went down: {b0:,} → {b1:,}")
+        if v["skipped"]:
+            t = f"updated, {len(v['skipped'])} bills skipped (page errors): {', '.join(v['skipped'])}"
+            if v["skips_truncated"]:
+                t += " and possibly more (only the first 5 error lines are kept)"
+            notes.append(t)
+        if v["counts_recorded"] is False:
+            notes.append("counts not recorded")
+        if b0 is None or b1 is None:
+            notes.append("bill count not recorded" if v["via"] == "summary" else "updated (from warning_history; no bill numbers)")
+    return "; ".join(dict.fromkeys(notes))
+
+
+def _item(it):
+    lines = [f"- **{it['what']}** (since {it.get('since_prefix', '')}{it['since'][:10]})"]
+    if it.get("evidence"):
+        lines.append(f"  Evidence: {it['evidence']}")
+    lines.append(f"  Check first: {it['check']}.")
+    if it.get("setting"):
+        lines.append(f"  Custom setting: {it['setting']}.")
+    return "\n".join(lines)
+
+
+def needs_you(rep):
+    """None unless something new appeared."""
+    if not rep["new_items"]:
+        return None
+    out = [f"### Needs you, {rep['now'][:10]}", ""]
+    out += [_item(it) for it in rep["new_items"]]
+    others = len(rep["open_items"]) - len(rep["new_items"])
+    if others:
+        out += ["", f"Still open from before: {others} (the weekly summary lists them)."]
+    return "\n".join(out) + "\n"
+
+
+def weekly(rep):
+    w = rep["weekly"]
+    if w is None:
+        return None
+    out = [f"### Weekly summary, {rep['now'][:10]}", "",
+           "Posted every Sunday, even when nothing is wrong: a missing one means the auditor isn't running.", ""]
+    if w["open"]:
+        out.append("**Open:**")
+        out += [f"- {it['what']}: day {d}" for it, d in w["open"]]
+    else:
+        out.append("**Open:** nothing.")
+    if w["ongoing"]:
+        out.append("**Known ongoing** (open over 30 days):")
+        out += [f"- {it['what']}: day {d}" for it, d in w["ongoing"]]
+    if w["cleared"]:
+        out.append("**Cleared this week:** " + "; ".join(c["what"] for c in w["cleared"]))
+    out += ["", f"_{LIMIT_LINE}_"]
+    return "\n".join(out) + "\n"
