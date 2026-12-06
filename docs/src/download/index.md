@@ -1,10 +1,11 @@
 <div class="gb-landing" data-up="../">
 
 <section class="gl-pagehead">
-<div class="gl-wrap">
+<div class="gl-wrap has-art">
 <h1 class="gl-h1">Download <span class="gl-accent">Govbot</span></h1>
 
 <div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="#desktop">Govbot Desktop</a><a class="gl-btn gl-btn-ghost" href="#data">Download the data</a><a class="gl-btn gl-btn-ghost" href="#cli">Command line</a><a class="gl-btn gl-btn-ghost" href="#ai">Ask an AI</a><a class="gl-btn gl-btn-ghost" href="#build">Build your own</a></div>
+<figure class="gl-ph-art is-shot"><img class="cl-mac-light" src="../dashboard/assets/desktop/app-mp-light.webp" width="1488" height="1152" decoding="async" alt="Govbot Desktop on a Mac, on the My Politicians tab: Illinois House 12 and Senate 6 legislators with how they voted on housing, schools, transit and immigration."><img class="cl-mac-dark" src="../dashboard/assets/desktop/app-mp-dark.webp" width="1488" height="1152" decoding="async" alt="Govbot Desktop on a Mac, on the My Politicians tab: Illinois House 12 and Senate 6 legislators with how they voted on housing, schools, transit and immigration."></figure>
 </div>
 </section>
 

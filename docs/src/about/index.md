@@ -3,10 +3,11 @@
 <script>if (location.hash === "#how") location.replace("../how-it-works/"); // moved to its own page</script>
 
 <section class="gl-pagehead">
-<div class="gl-wrap gl-narrow">
+<div class="gl-wrap gl-narrow has-art">
 <h1 class="gl-h1">About <span class="gl-accent">Govbot</span></h1>
 <p class="gl-lede">Govbot is an open-source project of ChiHackNight that turns every U.S. legislature's activity into open data anyone can clone, query and build on.</p>
 <div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="../how-it-works/">How It Works</a><a class="gl-btn gl-btn-ghost" href="#history">History</a><a class="gl-btn gl-btn-ghost" href="#contribute">Contribute</a><a class="gl-btn gl-btn-ghost" href="#faq">Questions</a></div>
+<div class="gl-ph-art is-drawing"><picture><source srcset="../dashboard/assets/govbot/govbot-chicago.webp" type="image/webp"><img src="../dashboard/assets/govbot/govbot-chicago.png" width="282" height="331" alt="Govbot, a small hand-drawn robot waving, in a baseball cap with a red and blue Chicago-style star." decoding="async"></picture></div>
 </div>
 </section>
 

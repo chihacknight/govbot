@@ -622,8 +622,22 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 .gl-paths b { font-weight: 700; }
 .gl-paths q { font-weight: 600; quotes: "“" "”"; }
 @media (max-width: 760px) { .gl-home-hero { padding-top: 28px; } }
-.gl-pagehead { padding-top: 56px; padding-bottom: 8px; }
+/* One bottom padding for every page's top hero (--gb-hero-pb in govbot.css), so a hero never touches the next section. */
+.gl-pagehead { padding-top: 56px; padding-bottom: var(--gb-hero-pb); }
+.gl-home-hero { padding-bottom: var(--gb-hero-pb); }
 .gl-pagehead .gl-wrap { display: flex; flex-direction: column; gap: 18px; }
+/* A page hero with a picture: text on the left, the picture on the right (below the text on phones). */
+.gl-pagehead .gl-wrap.has-art { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); column-gap: 48px; row-gap: 18px; align-content: center; align-items: start; }
+.gl-pagehead .has-art > * { grid-column: 1; }
+.gl-pagehead .has-art > .gl-ph-art { grid-column: 2; grid-row: 1 / span 6; align-self: center; margin: 0; display: grid; place-items: center; }
+.gl-ph-art img { display: block; max-width: 100%; height: auto; }
+.gl-ph-art.is-drawing img { max-height: 300px; width: auto; }
+.gl-ph-art.is-shot img { width: 100%; border-radius: 14px; box-shadow: var(--gb-shadow); }
+@media (max-width: 760px) {
+  .gl-pagehead .gl-wrap.has-art { grid-template-columns: minmax(0, 1fr); }
+  .gl-pagehead .has-art > .gl-ph-art { grid-column: 1; grid-row: auto; margin-top: 8px; }
+  .gl-ph-art.is-drawing img { max-height: 220px; }
+}
 .gl-narrow { max-width: 880px; }
 .gl-subh { font-size: 24px; margin: 34px 0 12px; }
 .gl-more { margin-top: 26px; }
@@ -687,12 +701,12 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 /* the app in a Mac window, in the visitor's theme */
 .gb-landing .gl-dl .cl-mac { margin: 0; }
 .gl-dl .cl-mac img { display: block; width: 100%; height: auto; border-radius: 14px; box-shadow: var(--gb-shadow); }
-.gl-dl .cl-mac-light { display: none !important; }
-:root[data-theme="light"] .gl-dl .cl-mac-light { display: block !important; }
-:root[data-theme="light"] .gl-dl .cl-mac-dark { display: none !important; }
+:is(.gl-dl, .gl-ph-art) .cl-mac-light { display: none !important; }
+:root[data-theme="light"] :is(.gl-dl, .gl-ph-art) .cl-mac-light { display: block !important; }
+:root[data-theme="light"] :is(.gl-dl, .gl-ph-art) .cl-mac-dark { display: none !important; }
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme]) .gl-dl .cl-mac-light { display: block !important; }
-  :root:not([data-theme]) .gl-dl .cl-mac-dark { display: none !important; }
+  :root:not([data-theme]) :is(.gl-dl, .gl-ph-art) .cl-mac-light { display: block !important; }
+  :root:not([data-theme]) :is(.gl-dl, .gl-ph-art) .cl-mac-dark { display: none !important; }
 }
 .gl-dl .cl-shot { margin: 0; border-radius: 14px; overflow: hidden; border: 1px solid var(--gb-border-strong); background: var(--gb-surface); box-shadow: var(--gb-shadow); }
 .gl-dl .cl-shot img { display: block; width: 100%; height: auto; }

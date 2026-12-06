@@ -1,8 +1,9 @@
 <div class="gb-landing" data-up="../">
 
 <section class="gl-pagehead">
-<div class="gl-wrap">
+<div class="gl-wrap has-art">
 <h1 class="gl-h1">How It <span class="gl-accent">Works</span></h1>
+<div class="gl-ph-art is-drawing"><picture><source srcset="../dashboard/assets/govbot/govbot-uncle-sam.webp" type="image/webp"><img src="../dashboard/assets/govbot/govbot-uncle-sam.png" width="276" height="374" alt="Govbot, a small hand-drawn robot waving, in a red, white and blue Uncle Sam top hat." decoding="async"></picture></div>
 </div>
 </section>
 
