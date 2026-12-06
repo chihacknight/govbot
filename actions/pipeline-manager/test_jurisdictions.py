@@ -303,8 +303,13 @@ class Tool(unittest.TestCase):
     def test_seed_flag_is_read_from_the_file(self):
         pairs, _ = tool.load_pairs(NEW)
         seeded = sorted(p["key"] for p in pairs if p["seed_from"])
-        # NC 2025E1 isn't in the old NC repo (it never held that session): starts empty
-        self.assertEqual(seeded, ["il-104th", "ma-194th", "nc-2025", "tx-892"])
+        # NC 2025E1 isn't in the old NC repo (it never held that session): starts empty. So do
+        # the catch-up pairs whose session no old data repo holds (HI 2025, MO 2025, MO 2025S1,
+        # NJ 221).
+        self.assertEqual(seeded, ["ak-34", "ca-20252026", "de-153", "ia-2025-2026", "il-104th",
+                                  "ma-194th", "nc-2025", "ne-109", "nh-2026", "ny-2025-2026",
+                                  "pr-2025-2028", "ri-2026", "sc-2025-2026", "tx-892",
+                                  "va-2026s1", "wi-2025"])
         self.assertTrue(all(p["seed_from"].startswith("govbot-history/") for p in pairs if p["seed_from"]))
 
     def test_apply_needs_named_sessions(self):

@@ -37,7 +37,14 @@ states:
     runner: proxy
     labels:
     - working
-    sessions: []
+    sessions:
+    - id: '34'
+      seed: true
+      runner: github
+      # Catch-up (2026-12-06): paused since 09-29; OpenStates has 2 bills with newer actions.
+      # Daily until the session is archived (12-06 rule).
+      # runner: github is a test: no address block is recorded for AK's proxy. It goes back to
+      # the proxy only if a GitHub run with a cold cache proves one.
     old_repos:
       status: history
       scraper: govbot-history/ak-legislation-scraper
@@ -90,7 +97,11 @@ states:
     scrape_cron: 3 7 * * *
     labels:
     - working
-    sessions: []
+    sessions:
+    - id: '20252026'
+      seed: true
+      # Catch-up (2026-12-06): paused since 09-29; 515 bills have newer actions (to the 11-30 end).
+      # Daily until the session is archived (12-06 rule).
     old_repos:
       status: history
       scraper: govbot-history/ca-legislation-scraper
@@ -140,7 +151,11 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '153'
+      seed: true
+      # Catch-up (2026-12-06): paused since 09-29; 41 bills have newer actions.
+      # Daily until the session is archived (12-06 rule).
     old_repos:
       status: history
       scraper: govbot-history/de-legislation-scraper
@@ -192,7 +207,15 @@ states:
     runner: proxy
     labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2025'
+      schedule: manual
+      runner: github
+      # Catch-up (2026-12-06): archived (govbot-archive/hi-2025), 1 bill behind (GM 21, 2025-12-05).
+      # One last scrape for a correction commit to the archive repo. No seed: that copy came from
+      # the raw scrape history, and hi-legislation-data doesn't hold 2025.
+      # runner: github is a test: no address block is recorded for HI's proxy. It goes back to
+      # the proxy only if a GitHub run with a cold cache proves one.
     old_repos:
       status: history
       scraper: govbot-history/hi-legislation-scraper
@@ -205,7 +228,11 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2025-2026'
+      seed: true
+      # Catch-up (2026-12-06): paused since 09-29; 7 bills have newer actions.
+      # Daily until the session is archived (12-06 rule).
     old_repos:
       status: history
       scraper: govbot-history/ia-legislation-scraper
@@ -369,7 +396,21 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2025'
+      schedule: manual
+      runner: github
+      # Catch-up (2026-12-06): archived (govbot-archive/mo-2025) from the July 2025 snapshot; 7 bills
+      # behind (the September 2025 veto session). One last scrape for a correction commit to the
+      # archive repo. No seed: mo-legislation-data doesn't hold 2025.
+      # runner: github is a test: no address block is recorded for MO's proxy. It goes back to
+      # the proxy only if a GitHub run with a cold cache proves one.
+    - id: '2025S1'
+      schedule: manual
+      runner: github
+      # Never held anywhere (29 bills, OpenStates' latest action 2025-06-16): one run, then archive.
+      # runner: github is a test: no address block is recorded for MO's proxy. It goes back to
+      # the proxy only if a GitHub run with a cold cache proves one.
     old_repos:
       status: history
       scraper: govbot-history/mo-legislation-scraper
@@ -449,7 +490,14 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '109'
+      seed: true
+      runner: github
+      # Catch-up (2026-12-06): paused since 09-29; 4 bills have newer actions.
+      # Daily until the session is archived (12-06 rule).
+      # runner: github is a test: no address block is recorded for NE's proxy. It goes back to
+      # the proxy only if a GitHub run with a cold cache proves one.
     old_repos:
       status: history
       scraper: govbot-history/ne-legislation-scraper
@@ -461,7 +509,13 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2026'
+      schedule: manual
+      seed: true
+      # Catch-up (2026-12-06): archived (govbot-archive/nh-2026), 151 bills behind. One last scrape
+      # for a correction commit to the archive repo. Start it at night only: gc.nh.gov blocks
+      # scraping 6am-9pm ET (run between 02:00 and 11:00 UTC). scrape.sh already drops --fastmode.
     old_repos:
       status: history
       scraper: govbot-history/nh-legislation-scraper
@@ -473,7 +527,14 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '221'
+      schedule: manual
+      # Catch-up (2026-12-06): ended 2026-01-13, so one last scrape, then archive. Our last real
+      # change is 2025-11-24 (48 daily scrapes to 2026-01-13 changed nothing); 1,016 bills have
+      # newer actions and OpenStates lists 332 we never had. No `seed: true`: no old data repo
+      # holds 221. Seeded by hand after apply and before its run, from the completeness audit's
+      # restore (nj-legislation's raw scrapes with first_seen filled in), as MA's seed was.
     old_repos:
       status: manual
       scraper: govbot-openstates-scrapers/nj-legislation
@@ -514,7 +575,15 @@ states:
     - NEW_YORK_API_KEY
     labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2025-2026'
+      seed: true
+      runner: github
+      # Catch-up (2026-12-06): paused since 09-29; 243 bills have newer actions.
+      # Daily until the session is archived (12-06 rule).
+      # The first run is also a test of NY's 12-01 API change (openstates/issues#1461).
+      # runner: github is a test: no address block is recorded for NY's proxy. It goes back to
+      # the proxy only if a GitHub run with a cold cache proves one.
     old_repos:
       status: history
       scraper: govbot-history/ny-legislation-scraper
@@ -582,7 +651,14 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2025-2028'
+      seed: true
+      runner: github
+      # Catch-up (2026-12-06): in session, paused since 10-01; 1,331-1,337 bills have newer actions.
+      # Daily until the session is archived (12-06 rule).
+      # runner: github is a test: no address block is recorded for PR's proxy. It goes back to
+      # the proxy only if a GitHub run with a cold cache proves one.
     old_repos:
       status: history
       scraper: govbot-history/pr-legislation-scraper
@@ -594,7 +670,12 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2026'
+      schedule: manual
+      seed: true
+      # Catch-up (2026-12-06): archived (govbot-archive/ri-2026), 7 bills behind. One last scrape for
+      # a correction commit to the archive repo.
     old_repos:
       status: history
       scraper: govbot-history/ri-legislation-scraper
@@ -607,7 +688,14 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2025-2026'
+      seed: true
+      runner: github
+      # Catch-up (2026-12-06): paused since 09-29; 4 bills have newer actions.
+      # Daily until the session is archived (12-06 rule).
+      # runner: github is a test: no address block is recorded for SC's proxy. It goes back to
+      # the proxy only if a GitHub run with a cold cache proves one.
     old_repos:
       status: history
       scraper: govbot-history/sc-legislation-scraper
@@ -717,6 +805,13 @@ states:
     - id: '2026'
       schedule: manual
       # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
+    - id: '2026S1'
+      seed: true
+      runner: github
+      # Catch-up (2026-12-06): paused since 09-29; 12 bills have newer actions.
+      # Daily until the session is archived (12-06 rule).
+      # runner: github is a test: no address block is recorded for VA's proxy. It goes back to
+      # the proxy only if a GitHub run with a cold cache proves one.
     - id: '2027'
     old_repos:
       status: history
@@ -768,7 +863,11 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2025'
+      seed: true
+      # Catch-up (2026-12-06): last complete scrape 09-26; 3 bills have newer actions.
+      # Daily until the session is archived (12-06 rule).
     old_repos:
       status: history
       scraper: govbot-history/wi-legislation-scraper
