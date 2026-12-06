@@ -72,13 +72,15 @@ A first run (no `state.json`) reads the last 7 days (`FIRST_RUN_DAYS`), a later 
 the last post. The log never shows a quiet result for an input it couldn't read: that section says
 "not checked" (an unreadable `jurisdictions.yml` makes every section say so, and keeps the open items open).
 
-The workflow in `govbot-data/auditor` (`.github/workflows/state-auditor.yml`, created 2026-12-06). It runs
-by hand only during the dry runs; the daily schedule (`cron: "7 20 * * *"`, 20:07 UTC, off the top of the
-hour per #438) is added when posting starts.
+The workflow in `govbot-data/auditor` (`.github/workflows/state-auditor.yml`). It runs daily at 20:07 UTC
+and posts (first post 2026-12-06); started by hand it's a dry run unless "post" is ticked.
 
 ```yaml
 name: State auditor
 on:
+  schedule:
+    - cron: "7 20 * * *"   # 20:07 UTC daily: after almost every scrape, off the top of the hour (#438)
+  # By hand: a dry run unless "post" is ticked.
   workflow_dispatch:
     inputs:
       post: { description: "Post to the issues (otherwise a dry run)", type: boolean, default: false }
@@ -93,7 +95,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: chihacknight/govbot/actions/state-auditor@main
         with:
-          post: ${{ inputs.post }}
+          post: ${{ github.event_name == 'schedule' || inputs.post }}
       - name: Keep the dry run's output
         if: always()
         uses: actions/upload-artifact@v4
