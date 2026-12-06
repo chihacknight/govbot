@@ -44,7 +44,9 @@ Duplicates: an action is the same action when its date, description (ignoring
 whitespace, since some scrapers start emitting line breaks inside descriptions)
 and chamber match. A vote is the same vote when its roll-call identifier, date and
 motion match (scrapers reuse identifiers across votes; see vote_keys),
-or, failing that, its date, motion, chamber and counts match. A vote seen again
+or, failing that, its date, motion, chamber and counts match, unless the scrape
+itself tells two such votes apart by a different identifier or source URL
+(separate roll calls; see _told_apart). A vote seen again
 with different substance (result, counts, member votes, motion) is a correction:
 it is appended as a new line with the same id, and readers take the last line
 for each id.
@@ -157,6 +159,28 @@ def vote_keys(vote: dict[str, Any]) -> tuple[Optional[tuple], tuple]:
     counts = sorted((c.get("option"), c.get("value")) for c in vote.get("counts") or [])
     fallback = (vote.get("start_date"), motion, vote.get("organization"), tuple(counts))
     return id_key, fallback
+
+
+def _source_urls(vote: dict[str, Any]) -> tuple:
+    return tuple(sorted(s.get("url") for s in vote.get("sources") or [] if s.get("url")))
+
+
+def _told_apart(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Whether the scraper itself says two votes are separate roll calls: both
+    have a roll-call identifier and they differ, or both have source URLs and
+    they differ. Only trusted between votes of one scrape: across scrapes a
+    source URL can change format (see _VOTE_SUBSTANCE) without the vote changing.
+
+    Needed because vote_keys' fallback can't tell apart two roll calls with the
+    same day, motion, chamber and counts: AZ SB 1739 had three "failed to pass"
+    Senate votes on 2025-06-19, 6-23 each, each on its own azleg.gov page
+    (billStatusActionId 236232, 236233, 236234), and the second and third were
+    dropped as copies of the first."""
+    ia, ib = (a.get("identifier") or "").strip(), (b.get("identifier") or "").strip()
+    if ia and ib and ia != ib:
+        return True
+    sa, sb = _source_urls(a), _source_urls(b)
+    return bool(sa and sb and sa != sb)
 
 
 def vote_substance(vote: dict[str, Any]) -> str:
@@ -289,7 +313,11 @@ def _append(path: Path, lines: list[dict[str, Any]], kind: str, keep_order: bool
 def _unique_id(line: dict[str, Any], taken: set[str], identity: Any) -> None:
     """Give `line` an id no other entry in its file has (in place)."""
     if line["id"] in taken:
-        line["id"] = f"{line['id']}~{_short_hash(identity)}"
+        base, n = line["id"], 0
+        line["id"] = f"{base}~{_short_hash(identity)}"
+        while line["id"] in taken:  # separate votes with the same identity (see _told_apart)
+            n += 1
+            line["id"] = f"{base}~{_short_hash([identity, n])}"
     taken.add(line["id"])
 
 
@@ -419,14 +447,59 @@ def _append_actions_at(
     return len(to_add)
 
 
-def _find_vote(existing: list[dict[str, Any]], vote: dict[str, Any]) -> Optional[dict[str, Any]]:
-    """The last line recording the same vote, or None."""
-    identifier, fallback = vote_keys(vote)
-    for line in reversed(existing):
-        other_id, other_fallback = vote_keys(line.get("vote_event") or {})
-        if (identifier and other_id and identifier == other_id) or fallback == other_fallback:
-            return line
-    return None
+def _group_tonight(votes: list[dict[str, Any]]) -> list[int]:
+    """Which of one scrape's votes are versions of one vote: a group number per
+    vote. Votes are one vote when vote_keys match, unless the scrape tells them
+    apart (_told_apart): then they are separate roll calls that happen to share
+    a day, motion, chamber and counts."""
+    groups: list[list[int]] = []
+    group_of: list[int] = []
+    for j, vote in enumerate(votes):
+        for g, members in enumerate(groups):
+            if any(_same_vote(votes[i], vote) for i in members) and not any(_told_apart(votes[i], vote) for i in members):
+                members.append(j)
+                group_of.append(g)
+                break
+        else:
+            group_of.append(len(groups))
+            groups.append([j])
+    return group_of
+
+
+def _match_groups(
+    existing: list[dict[str, Any]], votes: list[dict[str, Any]], group_of: list[int]
+) -> dict[int, Optional[dict[str, Any]]]:
+    """For each group of tonight's votes, the last line already logged for the
+    same vote, or None for a new vote. Two groups never get the same logged vote.
+
+    A group takes the most recent logged vote that matches it, preferring one the
+    scrape doesn't tell apart from it (same identifier or source URL), so separate
+    roll calls with the same day, motion, chamber and counts each keep their own
+    line. A logged vote whose source URL changed format still matches when no
+    other group claims it."""
+    candidates: dict[int, list[dict[str, Any]]] = {}
+    for g in dict.fromkeys(group_of):
+        members = [votes[j] for j, h in enumerate(group_of) if h == g]
+        seen: set = set()
+        found = []
+        for line in reversed(existing):
+            logged = line.get("vote_event") or {}
+            if line.get("id") not in seen and any(_same_vote(v, logged) for v in members):
+                seen.add(line.get("id"))
+                found.append((line, any(not _told_apart(v, logged) for v in members)))
+        candidates[g] = found
+    match: dict[int, Optional[dict[str, Any]]] = {g: None for g in candidates}
+    claimed: set = set()
+    for consistent_only in (True, False):
+        for g, found in candidates.items():
+            if match[g] is not None:
+                continue
+            for line, consistent in found:
+                if line.get("id") not in claimed and (consistent or not consistent_only):
+                    match[g] = line
+                    claimed.add(line.get("id"))
+                    break
+    return match
 
 
 def append_votes(bill_dir: Union[str, Path], new_lines: Iterable[dict[str, Any]], state: Optional[str] = None) -> int:
@@ -521,23 +594,28 @@ def select_new_votes(
     to `skipped` when given."""
     new_lines = list(new_lines)
     test = SCRAPER_FAILURES.get(state or "")
-    # Which logged vote each of tonight's versions is, and tonight's substances.
-    tonight = [(_find_vote(existing, l["vote_event"]), vote_substance(l["vote_event"])) for l in new_lines]
+    votes = [l["vote_event"] for l in new_lines]
+    # Which of tonight's versions are one vote, which logged vote each is, and
+    # tonight's substances.
+    group_of = _group_tonight(votes)
+    match_of = _match_groups(existing, votes, group_of)
+    tonight = [(match_of[g], vote_substance(v)) for g, v in zip(group_of, votes)]
     to_add: list[dict[str, Any]] = []
-    for line in new_lines:
+    added_id: dict[int, str] = {}  # group -> id of the line logged for it tonight
+    for line, g in zip(new_lines, group_of):
         vote = line["vote_event"]
-        lines = existing + to_add
-        match = _find_vote(lines, vote)
+        match = match_of[g]
+        ref = added_id.get(g) or (match["id"] if match is not None else None)
         last = None
-        if match is not None:
-            last = next(l for l in reversed(lines) if l.get("id") == match["id"])
+        if ref is not None:
+            last = next(l for l in reversed(existing + to_add) if l.get("id") == ref)
         if test is not None and test(vote, last["vote_event"] if last else None):
             if skipped is not None:
                 skipped.append(line)
             continue
+        if g in added_id:
+            continue  # already logged tonight (a second version of the vote)
         if match is not None:
-            if any(l is last for l in to_add):
-                continue  # already logged tonight (a second version, or a new vote's twin)
             last_substance = vote_substance(last["vote_event"])
             if any(m is not None and m["id"] == match["id"] and s == last_substance for m, s in tonight):
                 continue  # rule 1
@@ -545,6 +623,7 @@ def select_new_votes(
         else:
             _unique_id(line, taken, vote_keys(vote))
         to_add.append(line)
+        added_id[g] = line["id"]
     return to_add
 
 
