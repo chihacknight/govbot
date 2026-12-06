@@ -44,7 +44,9 @@ Duplicates: an action is the same action when its date, description (ignoring
 whitespace, since some scrapers start emitting line breaks inside descriptions)
 and chamber match. A vote is the same vote when its roll-call identifier, date and
 motion match (scrapers reuse identifiers across votes; see vote_keys),
-or, failing that, its date, motion, chamber and counts match. A vote seen again
+or, failing that, its date, motion, chamber and counts match, unless the scrape
+gives each a different roll-call identifier or number (separate roll calls that
+share all four; see roll_call_key). A vote seen again
 with different substance (result, counts, member votes, motion) is a correction:
 it is appended as a new line with the same id, and readers take the last line
 for each id.
@@ -61,6 +63,8 @@ from typing import Any, Iterable, Optional, Union
 
 ACTION_LOG_FILE = "action_logs.jsonl"
 VOTE_EVENT_LOG_FILE = "vote_event_logs.jsonl"
+# In the repo's .windycivi/: votes not logged because it is unclear which vote they are.
+UNMATCHED_VOTES_FILE = "unmatched_votes.jsonl"
 LEGACY_LOG_DIR = "logs"
 
 # Same set the old per-file writer used to choose the dotted filename form.
@@ -289,7 +293,11 @@ def _append(path: Path, lines: list[dict[str, Any]], kind: str, keep_order: bool
 def _unique_id(line: dict[str, Any], taken: set[str], identity: Any) -> None:
     """Give `line` an id no other entry in its file has (in place)."""
     if line["id"] in taken:
-        line["id"] = f"{line['id']}~{_short_hash(identity)}"
+        base, n = line["id"], 0
+        line["id"] = f"{base}~{_short_hash(identity)}"
+        while line["id"] in taken:  # only if two lines share the identity too
+            n += 1
+            line["id"] = f"{base}~{_short_hash([identity, n])}"
     taken.add(line["id"])
 
 
@@ -419,40 +427,121 @@ def _append_actions_at(
     return len(to_add)
 
 
-def _find_vote(existing: list[dict[str, Any]], vote: dict[str, Any]) -> Optional[dict[str, Any]]:
-    """The last line recording the same vote, or None."""
-    identifier, fallback = vote_keys(vote)
-    for line in reversed(existing):
-        other_id, other_fallback = vote_keys(line.get("vote_event") or {})
-        if (identifier and other_id and identifier == other_id) or fallback == other_fallback:
-            return line
-    return None
+# Roll-call numbers read from source URLs, for scrapers that give separate roll
+# calls no identifier but a page each. An explicit list, not a general pattern:
+# any other number in a URL (an API version, a year, the bill's own id) says
+# nothing about which roll call it is. Add a state when its twins turn up
+# (vote-twins scan, 2026-12-06: AZ 57th 15 bills, IL 104th HB 4814), and only
+# when the URL's number is the roll-call number: it is compared with the number
+# in other copies' identifiers.
+ROLL_CALL_URLS = {
+    # https://apps.azleg.gov/api/BillStatusFloorAction?billStatusId=83478&billStatusActionId=236233&includeVotes=true
+    "az": re.compile(r"[?&]billStatusActionId=(\d+)(?:&|$)", re.IGNORECASE),
+    # https://ilga.gov/Documents/legislation/votehistory/104/senate/committeevotes/10400HB4814SFA2_47532.pdf
+    "il": re.compile(r"/votehistory/.*_(\d+)\.pdf$", re.IGNORECASE),
+    # https://www.palegis.us/house/committees/roll-call-votes/vote-list/vote-summary?committeecode=26&rollcallid=1629&...
+    # Its identifier says "RCS#1629" when it has one: 18,761 raw copies agree, none
+    # differ; 3,328 logged lines (backfilled 2026-07-14) have only the URL.
+    "pa": re.compile(r"[?&]rollcallid=(\d+)(?:&|$)", re.IGNORECASE),
+}
 
 
-def append_votes(bill_dir: Union[str, Path], new_lines: Iterable[dict[str, Any]], state: Optional[str] = None) -> int:
+def roll_call_key(vote: dict[str, Any], state: Optional[str] = None) -> Optional[str]:
+    """Which roll call the scrape says this is, or None when it doesn't say.
+
+    The identifier, by its numbers, each with a letter right after it kept
+    ("RCS#1042" = "1042", "02184" = "2184", "12a" != "12b"); without numbers, its
+    letters. Otherwise the roll-call number in a source URL, for the states in
+    ROLL_CALL_URLS, comparable with an identifier's ("rollcallid=1042" = "RCS#1042"). Two votes with matching vote_keys are separate roll calls
+    only when both have a key and the keys differ: PA HB 2189's committee roll
+    calls RCS#1628 and RCS#1629, AZ SB 1739's three "failed to pass" votes
+    (billStatusActionId 236232, 236233, 236234), all with the same day, motion,
+    chamber and counts."""
+    raw = (vote.get("identifier") or "").strip().lower()
+    if raw:
+        parts = re.findall(r"\d+[a-z]?", raw)
+        if parts:
+            return ",".join(p.lstrip("0") or "0" for p in parts)
+        return "id:" + re.sub(r"[^0-9a-z]", "", raw)
+    pattern = ROLL_CALL_URLS.get(state or "")
+    if pattern is None:
+        return None
+    found = set()
+    for source in vote.get("sources") or []:
+        m = pattern.search((source.get("url") or "").strip())
+        if m:
+            found.add(int(m.group(1)))
+    return str(found.pop()) if len(found) == 1 else None
+
+
+def _keys_match(a: tuple, b: tuple) -> bool:
+    """Two votes' vote_keys say they are the same vote (before roll-call keys)."""
+    (id_a, fallback_a), (id_b, fallback_b) = a, b
+    return bool(id_a and id_b and id_a == id_b) or fallback_a == fallback_b
+
+
+class _KeyIndex:
+    """Things (tonight's groups, logged votes) found by vote_keys, without a scan."""
+
+    def __init__(self) -> None:
+        self.by_id: dict[tuple, list] = {}
+        self.by_fallback: dict[tuple, list] = {}
+
+    def add(self, keys: tuple, item: Any) -> None:
+        id_key, fallback = keys
+        if id_key:
+            self.by_id.setdefault(id_key, []).append(item)
+        self.by_fallback.setdefault(fallback, []).append(item)
+
+    def find(self, keys: tuple) -> list:
+        id_key, fallback = keys
+        found = list(self.by_id.get(id_key, [])) if id_key else []
+        found += self.by_fallback.get(fallback, [])
+        return list(dict.fromkeys(found))
+
+
+def append_votes(
+    bill_dir: Union[str, Path], new_lines: Iterable[dict[str, Any]], state: Optional[str] = None,
+    unsure: Optional[list[dict[str, Any]]] = None,
+) -> int:
     """Append new votes and corrections to the bill's vote_event_logs.jsonl.
 
     `new_lines` is every vote tonight's scrape holds for the bill, in one call
     (see select_new_votes for why). A vote whose last line matches tonight's
     scrape is skipped; one that changed is appended again under the same id (a
-    correction). Returns how many lines were added.
+    correction). Returns how many lines were added. A vote it can't place (see
+    select_new_votes) is added to `unsure` with its bill_dir; without `unsure` it
+    is printed as a ::warning::.
     """
-    return _append_votes_at(Path(bill_dir) / VOTE_EVENT_LOG_FILE, new_lines, state=state)
+    found: list[dict[str, Any]] = []
+    added = _append_votes_at(Path(bill_dir) / VOTE_EVENT_LOG_FILE, new_lines, state=state, unsure=found)
+    for record in found:
+        record["bill_dir"] = str(bill_dir)
+    if unsure is not None:
+        unsure.extend(found)
+    else:
+        _warn_unmatched(found)
+    return added
 
 
 def _append_votes_at(
-    path: Path, new_lines: Iterable[dict[str, Any]], keep_order: bool = False, state: Optional[str] = None
+    path: Path, new_lines: Iterable[dict[str, Any]], keep_order: bool = False, state: Optional[str] = None,
+    unsure: Optional[list[dict[str, Any]]] = None,
 ) -> int:
     existing = read_lines(path)
     taken = {line.get("id") for line in existing}
-    to_add = select_new_votes(existing, taken, new_lines, state)
+    to_add = select_new_votes(existing, taken, new_lines, state, unsure=unsure)
     _append(path, to_add, "vote_event", keep_order)
     return len(to_add)
 
 
 def _append_votes_each(path: Path, lines: Iterable[dict[str, Any]], keep_order: bool = False) -> int:
     """For convert_bill: lines from logs already written (old files, then the
-    backfill's), each its own night, so every version they hold is kept, in order."""
+    backfill's), each its own night, so every version they hold is kept, in order.
+
+    One line per call, so twins (see roll_call_key) are only told apart here when
+    the second one's line comes after the first is logged. Not a nightly path:
+    the nightly writer and backfill_logs.py send each scrape's votes in one call."""
     existing = read_lines(path)
     taken = {line.get("id") for line in existing}
     to_add: list[dict[str, Any]] = []
@@ -501,12 +590,33 @@ def select_new_votes(
     new_lines: Iterable[dict[str, Any]],
     state: Optional[str] = None,
     skipped: Optional[list[dict[str, Any]]] = None,
+    unsure: Optional[list[dict[str, Any]]] = None,
 ) -> list[dict[str, Any]]:
     """The lines of `new_lines` that are new votes or corrections of a vote in
     `existing` (the file's lines, in file order). `new_lines` is everything one
-    scrape holds for the bill. Ids are made unique against `taken` (updated); a
-    correction takes the id of the vote it corrects. The nightly writer and
-    backfill_logs.py both decide "is this new?" here.
+    scrape holds for the bill (one nightly batch: every vote file in _data for
+    it, which can be several scrapes). Ids are made unique against `taken`
+    (updated); a correction takes the id of the vote it corrects. The nightly
+    writer and backfill_logs.py both decide "is this new?" here.
+
+    Tonight's versions are grouped into votes: versions whose vote_keys match
+    are one vote, unless both have a roll-call key and the keys differ
+    (roll_call_key). A version without a key joins a keyed vote only when just
+    one could take it, or when it equals one of them; otherwise it can't be
+    placed (below).
+
+    Each vote is then matched to a logged vote, only when that is certain:
+    - a logged vote with the same roll-call key; never one with a different key
+      (so a roll call that was folded into its twin before is logged as new);
+    - otherwise the logged votes whose vote_keys match and that have no key or
+      aren't taken by another of tonight's votes: none, a new vote; exactly one,
+      wanted by no other of tonight's votes, that one (a URL changing format
+      doesn't hide a correction);
+    - otherwise it is unclear which vote this is. If each version equals the
+      current version of one of the possible votes, nothing changed and nothing
+      is logged. If not, no line is logged either, rather than a correction under
+      a guessed id: the version is added to `unsure` (printed as a ::warning::
+      when `unsure` isn't given), so it is seen.
 
     Readers show the last line per id, so the last line must match the scrape:
     1. If tonight's scrape holds the version that's already the vote's last line,
@@ -521,31 +631,195 @@ def select_new_votes(
     to `skipped` when given."""
     new_lines = list(new_lines)
     test = SCRAPER_FAILURES.get(state or "")
-    # Which logged vote each of tonight's versions is, and tonight's substances.
-    tonight = [(_find_vote(existing, l["vote_event"]), vote_substance(l["vote_event"])) for l in new_lines]
-    to_add: list[dict[str, Any]] = []
-    for line in new_lines:
-        vote = line["vote_event"]
-        lines = existing + to_add
-        match = _find_vote(lines, vote)
-        last = None
-        if match is not None:
-            last = next(l for l in reversed(lines) if l.get("id") == match["id"])
-        if test is not None and test(vote, last["vote_event"] if last else None):
-            if skipped is not None:
-                skipped.append(line)
-            continue
-        if match is not None:
-            if any(l is last for l in to_add):
-                continue  # already logged tonight (a second version, or a new vote's twin)
-            last_substance = vote_substance(last["vote_event"])
-            if any(m is not None and m["id"] == match["id"] and s == last_substance for m, s in tonight):
-                continue  # rule 1
-            line["id"] = match["id"]  # a correction keeps the id of what it corrects
+    votes = [l["vote_event"] for l in new_lines]
+    keys = [vote_keys(v) for v in votes]
+    rcs = [roll_call_key(v, state) for v in votes]
+    subs = [vote_substance(v) for v in votes]
+    found: list[dict[str, Any]] = []  # unsure, this call
+
+    def report(j: int, why: str, candidates: list) -> None:
+        found.append({"why": why, "candidates": list(candidates), "roll_call": rcs[j], "vote_event": votes[j]})
+
+    # 1. Tonight's votes: keyed versions first, then the rest.
+    groups: list[list[int]] = []
+    group_rc: list[Optional[str]] = []
+    keyed = _KeyIndex()
+    unkeyed = _KeyIndex()
+    by_rc: dict[str, list[int]] = {}
+    for j in (j for j in range(len(votes)) if rcs[j]):
+        g = next((g for g in by_rc.get(rcs[j], []) if any(_keys_match(keys[i], keys[j]) for i in groups[g])), None)
+        if g is None:
+            g = len(groups)
+            groups.append([])
+            group_rc.append(rcs[j])
+            by_rc.setdefault(rcs[j], []).append(g)
+        groups[g].append(j)
+        keyed.add(keys[j], g)
+    for j in (j for j in range(len(votes)) if not rcs[j]):
+        takers = keyed.find(keys[j])
+        if len(takers) == 1:
+            groups[takers[0]].append(j)
+        elif len(takers) > 1:
+            if not any(subs[i] == subs[j] for g in takers for i in groups[g]):
+                report(j, f"a copy with no roll-call number that differs from all {len(takers)} roll calls it "
+                          "could be in this scrape", [group_rc[g] for g in takers])
         else:
-            _unique_id(line, taken, vote_keys(vote))
-        to_add.append(line)
-    return to_add
+            same = unkeyed.find(keys[j])
+            if same:
+                groups[same[0]].append(j)
+            else:
+                unkeyed.add(keys[j], len(groups))
+                groups.append([j])
+                group_rc.append(None)
+
+    # 2. The logged votes: each id's current line, its keys and roll-call keys.
+    current: dict[Any, dict[str, Any]] = {}
+    logged_rc: dict[Any, set] = {}
+    logged = _KeyIndex()
+    order: dict[Any, int] = {}
+    for n, line in enumerate(existing):
+        lid = line.get("id")
+        ev = line.get("vote_event") or {}
+        current[lid] = line
+        order[lid] = n
+        logged.add(vote_keys(ev), lid)
+        logged_rc.setdefault(lid, set()).add(roll_call_key(ev, state))
+    candidates = {g: sorted({lid for j in members for lid in logged.find(keys[j])}, key=lambda i: -order[i])
+                  for g, members in enumerate(groups)}
+
+    # 3. Matches.
+    match: dict[int, Any] = {}
+    for g, rc in enumerate(group_rc):
+        same = [lid for lid in candidates[g] if rc and rc in logged_rc[lid]]
+        if same:
+            match[g] = same[0]
+    sure = set(match.values())
+    open_: dict[int, list] = {}
+    for g, rc in enumerate(group_rc):
+        if g not in match:
+            open_[g] = [lid for lid in candidates[g] if lid not in sure
+                        and not (rc and logged_rc[lid] - {None})]
+    wanted: dict[Any, int] = {}
+    for opts in open_.values():
+        for lid in opts:
+            wanted[lid] = wanted.get(lid, 0) + 1
+    new_groups: list[int] = []
+    for g, opts in open_.items():
+        if not opts:
+            new_groups.append(g)
+        elif len(opts) == 1 and wanted[opts[0]] == 1:
+            match[g] = opts[0]
+        else:
+            now = {vote_substance(current[lid].get("vote_event") or {}) for lid in opts}
+            changed = [j for j in groups[g] if subs[j] not in now and not (test is not None and test(votes[j], None))]
+            rivals = [h for h, o in open_.items() if set(o) & set(opts)]
+            if changed:
+                report(changed[0], f"changed, and it could be any of {len(opts)} logged votes", opts)
+            elif group_rc[g] and len(rivals) > len(opts):
+                # More of tonight's roll calls than logged votes they could be: at
+                # least one was never logged, and which is unknown.
+                report(groups[g][0], f"one of {len(rivals)} roll calls in this scrape that could only be "
+                                     f"{len(opts)} logged vote(s), so one is missing from the log", opts)
+
+    # 4. Lines: one per vote at most, in the scrape's order.
+    to_add: list[tuple[int, dict[str, Any]]] = []
+    for g, lid in match.items():
+        last = current[lid]
+        versions = []
+        for j in groups[g]:
+            if test is not None and test(votes[j], last.get("vote_event")):
+                if skipped is not None:
+                    skipped.append(new_lines[j])
+            else:
+                versions.append(j)
+        last_substance = vote_substance(last.get("vote_event") or {})
+        if not versions or any(subs[j] == last_substance for j in groups[g]):
+            continue  # rule 1 (or nothing scraped)
+        line = new_lines[versions[0]]
+        line["id"] = lid  # a correction keeps the id of what it corrects
+        to_add.append((versions[0], line))
+    fresh = []
+    for g in new_groups:
+        versions = []
+        for j in groups[g]:
+            if test is not None and test(votes[j], None):
+                if skipped is not None:
+                    skipped.append(new_lines[j])
+            else:
+                versions.append(j)
+        if versions:
+            line = new_lines[versions[0]]
+            line["id"] = legacy_vote_id(votes[versions[0]])
+            fresh.append((versions[0], line, group_rc[g]))
+    # New ids in a fixed order (by roll-call key), so twins get the same ids
+    # whatever order the scrape lists them in.
+    for j, line, rc in sorted(fresh, key=lambda f: (f[1]["id"], f[2] or "", f[0])):
+        vk = vote_keys(votes[j])
+        _unique_id(line, taken, [vk, rc] if rc else vk)
+        to_add.append((j, line))
+
+    if unsure is not None:
+        unsure.extend(found)
+    else:
+        _warn_unmatched(found)
+    return [line for _, line in sorted(to_add, key=lambda t: t[0])]
+
+
+def _warn_unmatched(records: list[dict[str, Any]], listed: str = "") -> None:
+    """Print a ::warning:: for each vote not logged because it's unclear which
+    vote it is (GitHub shows the first 10 of a step; the rest are counted)."""
+    for n, r in enumerate(records):
+        ev = r.get("vote_event") or {}
+        if n == 10:
+            print(f"::warning::{len(records) - 10} more votes not logged for the same reason{listed}")
+        text = (f"Vote not logged, unclear which vote it is: {r.get('bill_dir') or ev.get('bill_identifier')} "
+                f"{ev.get('start_date')} \"{ev.get('motion_text')}\" ({r.get('why')}){listed}")
+        print(("::warning::" if n < 10 else "") + text)
+
+
+def record_unmatched_votes(windycivi_folder: Union[str, Path], records: list[dict[str, Any]],
+                           first_seen: Optional[str]) -> None:
+    """One run's votes that weren't logged because it's unclear which vote they
+    are (select_new_votes): a ::warning:: each, every night they come back, and a
+    line each in .windycivi/unmatched_votes.jsonl the first night a version is
+    seen, for the daily audit. The file is append-only; a version already listed
+    for the bill isn't listed again."""
+    if not records:
+        return
+    folder = Path(windycivi_folder)
+    path = folder / UNMATCHED_VOTES_FILE
+    root = folder.parent
+    listed = {(l.get("bill"), l.get("version")) for l in read_lines(path)} if path.exists() else set()
+    new = []
+    for r in records:
+        ev = r.get("vote_event") or {}
+        bill = r.get("bill_dir") or ""
+        try:
+            bill = str(Path(bill).relative_to(root))
+        except ValueError:
+            pass
+        version = _short_hash(vote_substance(ev))
+        if (bill, version) in listed:
+            continue
+        listed.add((bill, version))
+        new.append({
+            "bill": bill,
+            "bill_identifier": ev.get("bill_identifier"),
+            "start_date": ev.get("start_date"),
+            "motion_text": ev.get("motion_text"),
+            "organization": ev.get("organization"),
+            "roll_call": r.get("roll_call"),
+            "candidates": r.get("candidates"),
+            "why": r.get("why"),
+            "version": version,
+            "first_seen": first_seen,
+            "vote_event": ev,
+        })
+    _warn_unmatched(records, f" (listed in .windycivi/{UNMATCHED_VOTES_FILE})")
+    if new:
+        with path.open("a", encoding="utf-8") as f:
+            for line in new:
+                f.write(dumps(line) + "\n")
 
 
 # --------------------------------------------------------------------------

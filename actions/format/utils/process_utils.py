@@ -5,7 +5,7 @@ from collections.abc import Callable
 from handlers import bill, vote_event, event
 from utils.bill_guards import BillGuards
 from utils.file_utils import record_error_file
-from utils.log_jsonl import append_votes
+from utils.log_jsonl import append_votes, record_unmatched_votes
 from utils.timestamp_tracker import write_latest_timestamp_file, LatestTimestamps
 
 
@@ -141,8 +141,12 @@ def process_and_save(
             event_count += 1
         elif result == "vote_event":
             vote_event_count += 1
+    # Votes that can't be placed (unclear which vote they are) aren't logged;
+    # they're warned about and listed in .windycivi/unmatched_votes.jsonl.
+    unsure: list = []
     for bill_dir, lines in pending_votes.items():
-        append_votes(bill_dir, lines, STATE_ABBR)
+        append_votes(bill_dir, lines, STATE_ABBR, unsure=unsure)
+    record_unmatched_votes(Path(DATA_NOT_PROCESSED_FOLDER).parent, unsure, first_seen)
     guards.finish()
     write_latest_timestamp_file(output_folder, latest_timestamps)
     print("\n✅ File processing complete.")

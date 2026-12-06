@@ -173,6 +173,7 @@ class Replay:
             "votes_added": 0,
             "vote_corrections": 0,
             "vote_versions_skipped_as_scraper_failures": 0,
+            "votes_unsure": 0,
             "action_corrections": 0,
             "action_rewordings_unpaired": 0,
             "files_unreadable": 0,
@@ -281,7 +282,10 @@ class Replay:
             lines = [L.vote_event_line(parsed[b], first_seen) for b in bill_blobs]
             ids_before = len(log.vote_ids)
             skipped: list[dict[str, Any]] = []
-            added = L.select_new_votes(log.votes, log.vote_ids, lines, self.state, skipped)
+            unsure: list[dict[str, Any]] = []
+            added = L.select_new_votes(log.votes, log.vote_ids, lines, self.state, skipped, unsure)
+            # Unclear which vote they are: not logged (see select_new_votes); counted.
+            self.stats["votes_unsure"] += len(unsure)
             for line in skipped:
                 self.failed_versions.add(hash((log.dir, L.vote_substance(line["vote_event"]))))
             self.stats["vote_versions_skipped_as_scraper_failures"] = len(self.failed_versions)

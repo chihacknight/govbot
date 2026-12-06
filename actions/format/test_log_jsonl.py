@@ -299,6 +299,274 @@ class VoteLogTests(Tmp):
         self.assertTrue(line["id"].startswith("unknown"))
 
 
+class RollCallTwinTests(Tmp):
+    """Separate roll calls that share day, motion, chamber and counts (#450, #453
+    and the reviews of both). The rule: split only on a roll-call identifier or
+    number the scrape gives; never guess which logged vote a correction belongs
+    to; when unsure, log no line and report it (`unsure`)."""
+
+    AZ = "https://apps.azleg.gov/api/BillStatusFloorAction?billStatusId=83478&billStatusActionId={}&includeVotes=true"
+    # A URL format with no roll-call number Govbot knows how to read.
+    AZ_UNKNOWN = "https://apps.azleg.gov/BillStatus/Bill/83478/vote/{}"
+
+    def setUp(self):
+        super().setUp()
+        self.unsure = []
+
+    def add(self, votes, seen=SEEN_1, state="az"):
+        return L.append_votes(self.bill, [L.vote_event_line(v, seen) for v in votes], state, unsure=self.unsure)
+
+    def log(self):
+        return lines(self.bill / L.VOTE_EVENT_LOG_FILE)
+
+    def ids_by_url(self):
+        return {l["vote_event"]["sources"][0]["url"]: l["id"] for l in self.log()}
+
+    def az(self, *action_ids, url=None, voters=False):
+        # AZ SB 1739, 2025-06-19: three "failed to pass" Senate votes, 6-23 each,
+        # no identifier, each on its own azleg.gov page.
+        out = []
+        for a in action_ids:
+            v = vote(motion="failed to pass", counts=(("yes", 6), ("no", 23)), result="fail",
+                     start="2025-06-19T00:00:00+00:00", url=(url or self.AZ).format(a))
+            if voters:  # each roll call with its own voter, as real ones have
+                v["votes"] = [{"option": "no", "voter_name": f"Member {a}", "voter_id": f'~{{"name": "Member {a}"}}', "note": ""}]
+            out.append(v)
+        return out
+
+    # --- #450: the twins are kept -------------------------------------------
+
+    def test_separate_roll_calls_with_same_counts_are_kept(self):
+        self.assertEqual(self.add(self.az(236232, 236233, 236234)), 3)
+        self.assertEqual(len({l["id"] for l in self.log()}), 3)
+        self.assertEqual(self.add(self.az(236232, 236233, 236234), seen=SEEN_2), 0)
+
+    def test_roll_call_dropped_before_is_logged_by_the_next_scrape(self):
+        self.add(self.az(236232))
+        self.assertEqual(self.add(self.az(236232, 236233, 236234), seen=SEEN_2), 2)
+        self.assertEqual([l["first_seen"] for l in self.log()], [SEEN_1, SEEN_2, SEEN_2])
+
+    def test_two_copies_from_one_page_are_still_one_vote(self):
+        self.assertEqual(self.add(self.az(236232, 236232)), 1)
+
+    def test_different_roll_call_identifiers_are_two_votes(self):
+        # UT HB 550's Senate votes 2178 and 2184 (same motion, 23-6), no source URL.
+        ut = [vote(identifier=i, motion="Senate/ passed 2nd & 3rd readings/ suspension", counts=(("yes", 23), ("no", 6)))
+              for i in ("2184-S", "2178-S")]
+        for v in ut:
+            v["sources"] = []
+        self.assertEqual(self.add(ut, state="ut"), 2)
+        self.assertEqual(self.add(ut, seen=SEEN_2, state="ut"), 0)
+
+    def test_il_roll_calls_are_told_apart_by_their_pdf_number(self):
+        # IL HB 4814, Senate committee votes on SFA 2: _47531 and _47532.
+        u = "https://ilga.gov/Documents/legislation/votehistory/104/senate/committeevotes/10400HB4814SFA2_{}.pdf"
+        il = [vote(url=u.format(n)) for n in (47531, 47532)]
+        self.assertEqual(self.add(il, state="il"), 2)
+        # Elsewhere a URL number tells nothing apart.
+        self.bill.joinpath(L.VOTE_EVENT_LOG_FILE).unlink()
+        self.assertEqual(self.add(il, state="wy"), 1)
+
+    def test_correction_goes_to_the_roll_call_it_corrects(self):
+        self.add(self.az(236232, 236233))
+        first, second = self.az(236232, 236233)
+        second["votes"] = second["votes"][:1]
+        self.assertEqual(self.add([first, second], seen=SEEN_2), 1)
+        got = self.log()
+        self.assertEqual(got[2]["id"], got[1]["id"])
+
+    # --- the review of #450 ---------------------------------------------------
+
+    def test_one_batch_with_two_url_formats_adds_nothing(self):
+        # Night 2's _data holds the three roll calls in the known format and again
+        # in another one.
+        self.add(self.az(236232, 236233, 236234))
+        both = self.az(236232, 236233, 236234) + self.az(236232, 236233, 236234, url=self.AZ_UNKNOWN)
+        self.assertEqual(self.add(both, seen=SEEN_2), 0)
+        self.assertEqual(self.add(both[3:] + both[:3], seen="2026-09-30T10:00:00+00:00"), 0)
+        self.assertEqual(self.unsure, [])
+        self.bill.joinpath(L.VOTE_EVENT_LOG_FILE).unlink()
+        self.assertEqual(self.add(both), 3)
+
+    def test_a_copy_with_an_added_source_is_the_same_vote(self):
+        first, second = self.az(236232, 236232)
+        second["sources"].append({"url": "https://www.azleg.gov/journal/2025-06-19.pdf", "note": ""})
+        self.assertEqual(self.add([first, second]), 1)
+        self.assertEqual(self.add([first, second], seen=SEEN_2), 0)
+
+    def test_urls_that_differ_only_in_spelling_are_one_vote(self):
+        a, b = self.az(236232, 236232)
+        b["sources"][0]["url"] = b["sources"][0]["url"].replace("https://apps.", "http://APPS.")
+        self.assertEqual(self.add([a, b]), 1)
+
+    def test_identifiers_that_differ_only_in_padding_are_one_vote(self):
+        votes = [vote(identifier=i) for i in ("2184", "02184", "RC 2184")]
+        self.assertEqual(self.add(votes, state="ut"), 1)
+
+    def test_twin_ids_do_not_depend_on_scrape_order(self):
+        self.add(self.az(236232, 236233, 236234))
+        forward = self.ids_by_url()
+        self.bill.joinpath(L.VOTE_EVENT_LOG_FILE).unlink()
+        self.add(self.az(236234, 236233, 236232))
+        self.assertEqual(forward, self.ids_by_url())
+
+    # --- the review of #453 ---------------------------------------------------
+
+    def test_a_vote_the_scrape_tells_apart_is_never_matched(self):
+        # Logged: 236232 only. Tonight: 236233 only, a different roll call. It is
+        # a new vote, not a correction (or an "unchanged") of 236232.
+        self.add(self.az(236232))
+        self.assertEqual(self.add(self.az(236233), seen=SEEN_2), 1)
+        got = self.log()
+        self.assertNotEqual(got[1]["id"], got[0]["id"])
+
+    def test_numbers_every_url_shares_decide_nothing(self):
+        # Every URL on the bill has billStatusId=83478. Tonight all three come in
+        # a format with no roll-call number, and 236233 is corrected: nothing says
+        # which vote is which, so no line, and it is reported.
+        ids = (236232, 236233, 236234)
+        self.add(self.az(*ids, voters=True))
+        tonight = self.az(1, 2, 3, url=self.AZ_UNKNOWN, voters=True)
+        for v, a in zip(tonight, ids):
+            v["votes"][0]["voter_name"] = f"Member {a}"
+            v["votes"][0]["voter_id"] = f'~{{"name": "Member {a}"}}'
+        tonight[1]["result"] = "pass"
+        self.assertEqual(self.add(tonight, seen=SEEN_2), 0)
+        self.assertEqual(len(self.unsure), 1)
+        self.assertEqual(self.unsure[0]["vote_event"]["result"], "pass")
+        self.assertEqual(sorted(self.unsure[0]["candidates"]), sorted({l["id"] for l in self.log()}))
+
+    def test_same_substance_in_several_logged_votes_decides_nothing(self):
+        # Logged: two identical roll calls. Tonight, in the unknown format: one
+        # unchanged copy and one corrected. Which one was corrected is unknown.
+        self.add(self.az(236232, 236233))
+        same, changed = self.az(1, 2, url=self.AZ_UNKNOWN)
+        changed["result"] = "pass"
+        self.assertEqual(self.add([same, changed], seen=SEEN_2), 0)
+        self.assertEqual(len(self.unsure), 1)
+
+    def test_no_correction_by_elimination(self):
+        # Two of the three are unchanged, so "the third must be 236233" is still a
+        # guess: the copies in the unknown format may not be three roll calls.
+        ids = (236232, 236233, 236234)
+        self.add(self.az(*ids, voters=True))
+        tonight = self.az(*ids, url=self.AZ_UNKNOWN, voters=True)
+        tonight[1]["result"] = "pass"
+        self.assertEqual(self.add(tonight, seen=SEEN_2), 0)
+        self.assertEqual(len(self.unsure), 1)
+
+    def test_a_correction_with_one_possible_vote_is_still_logged(self):
+        # One logged vote, nothing to confuse it with: a new URL format doesn't hide
+        # the correction (the behaviour before #450).
+        self.add([vote(url="http://lso.wyoleg.gov/x")], state="wy")
+        self.assertEqual(self.add([vote(url="https://wyoleg.gov/x", result="fail")], seen=SEEN_2, state="wy"), 1)
+        self.assertEqual(self.log()[-1]["vote_event"]["result"], "fail")
+        self.assertEqual(self.unsure, [])
+
+    def test_a_url_number_outside_the_known_part_splits_nothing(self):
+        # api/3 -> api/4 (or a year in the URL) is not a roll-call number.
+        a, b = vote(url="https://x.gov/api/3/votes/77"), vote(url="https://x.gov/api/4/votes/77")
+        self.assertEqual(self.add([a, b], state="wy"), 1)
+        a, b = self.az(236232, 236232)
+        b["sources"][0]["url"] = b["sources"][0]["url"].replace("api/", "api/v2/")
+        self.bill.joinpath(L.VOTE_EVENT_LOG_FILE).unlink()
+        self.assertEqual(self.add([a, b]), 1)
+
+    def test_a_copy_that_tells_nothing_apart_does_not_join_the_first_twin(self):
+        # Tonight: 236232 and 236233, plus a copy with no URL that differs from
+        # both. It can't be placed: no line, reported.
+        self.add(self.az(236232, 236233))
+        a, b = self.az(236232, 236233)
+        c = copy.deepcopy(a)
+        c["sources"] = []
+        c["result"] = "pass"
+        self.assertEqual(self.add([c, a, b], seen=SEEN_2), 0)
+        self.assertEqual(len(self.unsure), 1)
+        # A copy equal to one of the twins carries nothing new: not reported.
+        self.unsure.clear()
+        c["result"] = "fail"
+        self.assertEqual(self.add([c, a, b], seen="2026-09-30T10:00:00+00:00"), 0)
+        self.assertEqual(self.unsure, [])
+
+    def test_a_new_vote_takes_its_id_from_the_version_logged(self):
+        # ND: the first version is an error page (not scraped), so the second is
+        # logged, and the id is the second's.
+        bad = vote(result="fail", rows=[{"option": "no", "voter_name": "Service Unavailable", "voter_id": "x", "note": ""}])
+        good = vote(result="pass")
+        self.assertEqual(self.add([bad, good], state="nd"), 1)
+        self.assertEqual(self.log()[0]["id"], L.legacy_vote_id(good))
+
+    def test_identifier_letters_are_kept(self):
+        votes = [vote(identifier=i) for i in ("12a", "12b")]
+        self.assertEqual(self.add(votes, state="ut"), 2)
+
+    PA = "https://www.palegis.us/house/committees/roll-call-votes/vote-list/vote-summary?committeecode=26&rollcallid={}&sessYr=2025&sessInd=0"
+
+    def pa(self, *numbers, identifier=True):
+        # PA HB 2189, 2026-02-03: two committee roll calls on one amendment, same counts.
+        return [vote(identifier=f"RCS#{n}" if identifier else "", motion="Committee vote (Labor & Industry): Adopt Typewritten Amendment",
+                     result="fail", url=self.PA.format(n)) for n in numbers]
+
+    def test_a_url_number_and_an_identifier_name_the_same_roll_call(self):
+        # PA's backfilled lines have no identifier, only rollcallid in the URL.
+        self.add(self.pa(1628, identifier=False), state="pa")
+        self.assertEqual(self.add(self.pa(1628, 1629), seen=SEEN_2, state="pa"), 1)
+        self.assertEqual(self.log()[-1]["vote_event"]["identifier"], "RCS#1629")
+        self.assertEqual(self.unsure, [])
+
+    def test_more_roll_calls_than_logged_votes_they_could_be_is_reported(self):
+        # Logged: one vote with nothing to say which roll call it is. Tonight: two
+        # roll calls the scrape tells apart, both equal to it. One of them was
+        # never logged; which one is unknown, so nothing is logged, and it's seen.
+        self.add([vote(motion="m", url="https://x.gov/a")], state="ut")
+        twins = [vote(motion="m", identifier=i, url="https://x.gov/a") for i in ("41", "42")]
+        self.assertEqual(self.add(twins, seen=SEEN_2, state="ut"), 0)
+        self.assertEqual(len(self.unsure), 2)
+        self.assertIn("missing from the log", self.unsure[0]["why"])
+
+    def test_many_votes_on_one_bill_stay_fast(self):
+        # A PA-sized bill: 3,000 distinct votes, logged, then the same scrape again.
+        import time
+        many = [vote(identifier=f"RCS#{n}", motion=f"motion {n}") for n in range(3000)]
+        self.add(many, state="pa")
+        t = time.monotonic()
+        self.assertEqual(self.add(many, seen=SEEN_2, state="pa"), 0)
+        self.assertLess(time.monotonic() - t, 5)
+
+
+class UnmatchedVotesFileTests(unittest.TestCase):
+    """.windycivi/unmatched_votes.jsonl and the run's ::warning::."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.windycivi = Path(self._tmp.name) / ".windycivi"
+        self.windycivi.mkdir()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def record(self, result="pass"):
+        return {"bill_dir": "country:us/state:az/sessions/2025/bills/SB1739", "why": "w", "candidates": ["a", "b"],
+                "vote_event": vote(result=result)}
+
+    def test_written_once_per_version_and_warned_every_night(self):
+        import contextlib, io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            L.record_unmatched_votes(self.windycivi, [self.record()], SEEN_1)
+            L.record_unmatched_votes(self.windycivi, [self.record()], SEEN_2)
+            L.record_unmatched_votes(self.windycivi, [self.record(result="fail")], SEEN_2)
+        got = lines(self.windycivi / L.UNMATCHED_VOTES_FILE)
+        self.assertEqual([g["first_seen"] for g in got], [SEEN_1, SEEN_2])
+        self.assertEqual(out.getvalue().count("::warning::"), 3)
+        for key in ("bill", "start_date", "motion_text", "organization", "roll_call", "candidates", "why", "version"):
+            self.assertIn(key, got[0])
+
+    def test_nothing_unsure_writes_nothing(self):
+        L.record_unmatched_votes(self.windycivi, [], SEEN_1)
+        self.assertFalse((self.windycivi / L.UNMATCHED_VOTES_FILE).exists())
+
+
 class ConversionTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

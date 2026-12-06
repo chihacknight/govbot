@@ -217,6 +217,58 @@ class WhitespaceIsTheSameAction(Nights):
         self.assertEqual(self.meta()["actions"][0]["_processing"]["log_file_created"], stamp)
 
 
+class UnmatchedVotes(Nights):
+    """A vote that can't be placed is not logged, but warned about and listed in
+    .windycivi/unmatched_votes.jsonl (utils/log_jsonl.py, select_new_votes)."""
+
+    def night_with_votes(self, votes):
+        first_seen = NIGHTS[self.night_no]
+        self.night_no += 1
+        scrape = self.root / f"scrape{self.night_no}"
+        scrape.mkdir()
+        (scrape / "bill_0.json").write_text(json.dumps(bill()))
+        for n, v in enumerate(votes):
+            (scrape / f"vote_event_{n}.json").write_text(json.dumps(v))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            ts = read_latest_timestamps(self.repo)
+            files = load_json_files(scrape, self.errors / "event_archive", self.errors, ts)
+            process_and_save(
+                "ga", files, self.errors, {"2026": {"name": "2026", "date_folder": "2026-2026"}},
+                self.repo / ".windycivi" / "new_sessions_added.txt", self.repo, ts, self.repo,
+                first_seen=first_seen,
+            )
+        return out.getvalue()
+
+    def vote(self, identifier="", result="pass"):
+        return {"identifier": identifier, "motion_text": "Passed", "start_date": "2026-02-02", "result": result,
+                "organization": UPPER, "legislative_session": "2026", "bill_identifier": "HB69",
+                "counts": [{"option": "yes", "value": 30}], "votes": [], "sources": [], "motion_classification": []}
+
+    def test_a_changed_vote_that_could_be_two_roll_calls_is_listed(self):
+        self.night_with_votes([self.vote("12"), self.vote("13")])
+        votes_log = self.bill_dir() / "vote_event_logs.jsonl"
+        self.assertEqual(len(votes_log.read_text().splitlines()), 2)
+        # The scraper drops the identifiers, and one of the two changed.
+        out = self.night_with_votes([self.vote(), self.vote(result="fail")])
+        self.assertEqual(len(votes_log.read_text().splitlines()), 2)
+        self.assertIn("::warning::Vote not logged", out)
+        listed = self.repo / ".windycivi" / "unmatched_votes.jsonl"
+        got = [json.loads(l) for l in listed.read_text().splitlines()]
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["bill"], "country:us/state:ga/sessions/2026/bills/HB69")
+        self.assertEqual(got[0]["first_seen"], NIGHTS[1])
+        # The next night, the same: warned again, listed once.
+        out = self.night_with_votes([self.vote(), self.vote(result="fail")])
+        self.assertIn("::warning::Vote not logged", out)
+        self.assertEqual(len(listed.read_text().splitlines()), 1)
+
+    def test_nothing_unclear_writes_no_file(self):
+        self.night_with_votes([self.vote("12"), self.vote("13")])
+        self.night_with_votes([self.vote("12"), self.vote("13", result="fail")])
+        self.assertFalse((self.repo / ".windycivi" / "unmatched_votes.jsonl").exists())
+        self.assertEqual(len((self.bill_dir() / "vote_event_logs.jsonl").read_text().splitlines()), 3)
+
+
 class Regression(Nights):
     """Guard (c)."""
 
