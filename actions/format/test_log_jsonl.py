@@ -343,6 +343,95 @@ class VoteLogTests(Tmp):
         self.assertEqual(got[2]["id"], got[1]["id"])
         self.assertEqual(got[2]["vote_event"]["sources"][0]["url"], self.AZ.format(236233))
 
+    # The review of #450: a batch can hold several scrapes, so URLs alone must not
+    # split a vote.
+    AZ_NEW = "https://apps.azleg.gov/BillStatus/FloorAction/{}"
+
+    def own_voters(self, votes, action_ids):
+        # Each roll call with its own voter, as real ones have.
+        for v, a in zip(votes, action_ids):
+            v["votes"] = [{"option": "no", "voter_name": f"Member {a}", "voter_id": f'~{{"name": "Member {a}"}}', "note": ""}]
+        return votes
+
+    def test_one_batch_with_two_url_formats_adds_nothing(self):
+        # Review finding 1: night 2's _data holds the three roll calls in the old
+        # URL format and again in the new one.
+        self.add_votes(self.az_sb1739(236232, 236233, 236234))
+        both = self.az_sb1739(236232, 236233, 236234) + self.az_sb1739(236232, 236233, 236234, url=self.AZ_NEW)
+        self.assertEqual(self.add_votes(both, seen=SEEN_2), 0)
+        self.assertEqual(self.add_votes(both[3:] + both[:3], seen="2026-09-30T10:00:00+00:00"), 0)
+        # From empty too: three votes, not six.
+        self.bill.joinpath(L.VOTE_EVENT_LOG_FILE).unlink()
+        self.assertEqual(self.add_votes(both), 3)
+
+    def test_correction_after_every_url_changed_format_goes_to_its_roll_call(self):
+        # Review finding 2: all three move to the new URL format the night 236233
+        # is corrected; the correction must land on 236233's id, and only there.
+        ids = (236232, 236233, 236234)
+        self.add_votes(self.own_voters(self.az_sb1739(*ids), ids))
+        before = {l["vote_event"]["sources"][0]["url"]: l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}
+        tonight = self.own_voters(self.az_sb1739(*ids, url=self.AZ_NEW), ids)
+        tonight[1]["result"] = "pass"
+        self.assertEqual(self.add_votes(tonight, seen=SEEN_2), 1)
+        got = lines(self.bill / L.VOTE_EVENT_LOG_FILE)[-1]
+        self.assertEqual(got["id"], before[self.AZ.format(236233)])
+        self.assertEqual(got["vote_event"]["result"], "pass")
+
+    def test_correction_with_nothing_to_pair_by_is_not_guessed(self):
+        # Like finding 2, but the new URLs share no number with the old ones and
+        # every roll call changed: nothing says which is which, so no line is
+        # logged rather than one under another roll call's id.
+        ids = (236232, 236233, 236234)
+        self.add_votes(self.az_sb1739(*ids))
+        tonight = self.az_sb1739(900001, 900002, 900003, url="https://www.azleg.gov/rollcall/{}")
+        for v in tonight:
+            v["result"] = "pass"
+        self.assertEqual(self.add_votes(tonight, seen=SEEN_2), 0)
+        self.assertEqual(len(lines(self.bill / L.VOTE_EVENT_LOG_FILE)), 3)
+
+    def test_correction_found_by_elimination_after_sure_matches(self):
+        # New URLs share no number with the old ones, but 236232 and 236234 are
+        # unchanged (same voters), so the one left must be 236233.
+        ids = (236232, 236233, 236234)
+        self.add_votes(self.own_voters(self.az_sb1739(*ids), ids))
+        before = {l["vote_event"]["sources"][0]["url"]: l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}
+        tonight = self.own_voters(self.az_sb1739(900001, 900002, 900003, url="https://www.azleg.gov/rollcall/{}"), ids)
+        tonight[1]["result"] = "pass"
+        self.assertEqual(self.add_votes(tonight, seen=SEEN_2), 1)
+        self.assertEqual(lines(self.bill / L.VOTE_EVENT_LOG_FILE)[-1]["id"], before[self.AZ.format(236233)])
+
+    def test_a_correction_with_a_new_url_format_is_still_logged(self):
+        # One vote, nothing to confuse it with: the format change doesn't hide it.
+        self.add_votes([vote(url="http://lso.wyoleg.gov/x")])
+        self.assertEqual(self.add_votes([vote(url="https://wyoleg.gov/x", result="fail")], seen=SEEN_2), 1)
+        self.assertEqual(self.last_vote()["result"], "fail")
+
+    def test_a_copy_with_an_added_source_is_the_same_vote(self):
+        # Review finding 3: the second copy also links the journal.
+        first, second = self.az_sb1739(236232, 236232)
+        second["sources"].append({"url": "https://www.azleg.gov/journal/2025-06-19.pdf", "note": ""})
+        self.assertEqual(self.add_votes([first, second]), 1)
+        self.assertEqual(self.add_votes([first, second], seen=SEEN_2), 0)
+
+    def test_urls_that_differ_only_in_spelling_are_one_vote(self):
+        a, b = self.az_sb1739(236232, 236232)
+        b["sources"][0]["url"] = b["sources"][0]["url"].replace("https://apps.", "http://APPS.") + "/"
+        self.assertEqual(self.add_votes([a, b]), 1)
+
+    def test_identifiers_that_differ_only_in_padding_are_one_vote(self):
+        votes = [vote(identifier=i) for i in ("2184", "02184", "RC 2184")]
+        for v, u in zip(votes, ("https://x.gov/a", "https://x.gov/b", "https://x.gov/c")):
+            v["sources"][0]["url"] = u
+        self.assertEqual(self.add_votes(votes), 1)
+
+    def test_twin_ids_do_not_depend_on_scrape_order(self):
+        self.add_votes(self.az_sb1739(236232, 236233, 236234))
+        forward = {l["vote_event"]["sources"][0]["url"]: l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}
+        self.bill.joinpath(L.VOTE_EVENT_LOG_FILE).unlink()
+        self.add_votes(self.az_sb1739(236234, 236233, 236232))
+        backward = {l["vote_event"]["sources"][0]["url"]: l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}
+        self.assertEqual(forward, backward)
+
     def test_same_old_filename_different_votes_both_kept(self):
         # The old layout overwrote these (same second, result, chamber).
         self.add_votes([vote(motion="Amendment 1 adopted"), vote(motion="Amendment 2 adopted")])
