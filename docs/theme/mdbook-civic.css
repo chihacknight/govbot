@@ -91,7 +91,6 @@ body:has(.gb-landing) #content { max-width: none !important; padding: 0 !importa
 body:has(.gb-landing) #content main { max-width: none !important; margin: 0 !important; padding: 0 !important; }
 body:has(.gb-landing) .page { margin-top: 0 !important; }
 
-
 /* ===========================================================================
    Homepage (.gb-landing, docs/src/readme.md + theme/landing.js).
    Hero → numbers → Projects carousel → Build your own → Our story + Questions
@@ -632,7 +631,7 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 .gl-pagehead .has-art > .gl-ph-art { grid-column: 2; grid-row: 1 / span 6; align-self: center; margin: 0; display: grid; place-items: center; }
 .gl-ph-art img { display: block; max-width: 100%; height: auto; }
 .gl-ph-art.is-drawing img { max-height: 260px; width: auto; }
-.gl-ph-art.is-shot img { width: 100%; border-radius: 14px; box-shadow: var(--gb-shadow); }
+
 @media (max-width: 760px) {
   .gl-pagehead .gl-wrap.has-art { grid-template-columns: minmax(0, 1fr); }
   .gl-pagehead .has-art > .gl-ph-art { grid-column: 1; grid-row: auto; margin-top: 8px; }
@@ -701,12 +700,12 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 /* the app in a Mac window, in the visitor's theme */
 .gb-landing .gl-dl .cl-mac { margin: 0; }
 .gl-dl .cl-mac img { display: block; width: 100%; height: auto; border-radius: 14px; box-shadow: var(--gb-shadow); }
-:is(.gl-dl, .gl-ph-art) .cl-mac-light { display: none !important; }
-:root[data-theme="light"] :is(.gl-dl, .gl-ph-art) .cl-mac-light { display: block !important; }
-:root[data-theme="light"] :is(.gl-dl, .gl-ph-art) .cl-mac-dark { display: none !important; }
+.gl-dl .cl-mac-light { display: none !important; }
+:root[data-theme="light"] .gl-dl .cl-mac-light { display: block !important; }
+:root[data-theme="light"] .gl-dl .cl-mac-dark { display: none !important; }
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme]) :is(.gl-dl, .gl-ph-art) .cl-mac-light { display: block !important; }
-  :root:not([data-theme]) :is(.gl-dl, .gl-ph-art) .cl-mac-dark { display: none !important; }
+  :root:not([data-theme]) .gl-dl .cl-mac-light { display: block !important; }
+  :root:not([data-theme]) .gl-dl .cl-mac-dark { display: none !important; }
 }
 .gl-dl .cl-shot { margin: 0; border-radius: 14px; overflow: hidden; border: 1px solid var(--gb-border-strong); background: var(--gb-surface); box-shadow: var(--gb-shadow); }
 .gl-dl .cl-shot img { display: block; width: 100%; height: auto; }
