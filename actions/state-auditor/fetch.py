@@ -13,7 +13,8 @@ replayed. Shape:
     run = {"id", "event", "status", "conclusion", "created_at", "html_url", "started_at", "completed_at",
            "runner_name", "waiting_self_hosted", "summary": {...} | null, "summary_error": str | null,
            "known": bool (already judged: jobs and summary not fetched again),
-           "fetch_failed": true when the summary read raised (absent otherwise)}
+           "fetch_failed": true when the summary read raised (absent otherwise),
+           "jobs_failed": true when the jobs read raised: runner and times unknown (absent otherwise)}
 
 Only the scraper repos' public files and run history are read; nothing is written anywhere.
 """
@@ -136,6 +137,8 @@ def fetch_repo(api, repo, now, since, known_ids):
             jobs = attempt(f"jobs of run {run['id']}", lambda: _jobs(api, scr, run["id"]))
             if jobs:
                 rec.update(jobs)
+            else:
+                rec["jobs_failed"] = True
             if run["status"] == "completed":
                 got = attempt(f"summary of run {run['id']}", lambda: _summary(api, scr, run["id"]))
                 if got:

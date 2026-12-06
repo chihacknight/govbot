@@ -338,6 +338,61 @@ class BadDays(unittest.TestCase):
         s3, _ = audit([repo("VI", [r])], now=NOW + dt.timedelta(hours=60))
         self.assertTrue(s3["verdicts"]["org/vi-scraper"]["1"]["final"])
 
+    def test_unreadable_jurisdictions_day_says_not_checked(self):
+        """Nothing was read: no section may look like a quiet day, the open items stay open."""
+        s1, _ = audit([repo("VI", daily(1, 3, lambda k: fallback()))])
+        sunday = NOW + dt.timedelta(days=(6 - NOW.weekday()) % 7 or 7)
+        facts = {"now": iso(sunday), "jurisdictions_error": "HTTP 502: Bad Gateway", "repos": []}
+        s2, rep = judge(facts, SETTINGS, s1, sunday)
+        log = render.daily_log(rep)
+        lines = {l.split(":**")[0].strip("*- "): l for l in log.splitlines() if l.startswith("**")}
+        for section in ("Needs you", "Runs", "New bills (recorded by format)", "Proxy", "Health"):
+            self.assertIn("not checked", lines[section], section)
+        self.assertIn("1 open from before, kept open", lines["Needs you"])
+        for quiet in ("none finished", "nothing to report", "no runs through the proxy", "every live cron matches",
+                      "all inputs read", "nothing new"):
+            self.assertNotIn(quiet, log)
+        self.assertEqual(list(s2["items"]), ["stale:org/vi-scraper"])
+        self.assertIsNone(render.needs_you(rep))
+        week = render.weekly(rep)
+        self.assertIn("not checked today", week)
+        self.assertIn("data not updated", week)
+
+    def test_failed_inputs_say_not_checked(self):
+        """One repo's run history, one workflow file, one proxy run's jobs unreadable: each section names them."""
+        ok = repo("OH", daily(1, 1, lambda k: fresh()))
+        no_history = repo("PA", [], errors=["run history: HTTP 502: Bad Gateway"])
+        no_cron = repo("NJ", daily(10, 1, lambda k: fresh()), cron_live=None,
+                       errors=["workflow file: HTTP 502: Bad Gateway"])
+        jobs_lost = daily(20, 1, lambda k: fresh())
+        jobs_lost[0].update(runner_name=None, jobs_failed=True)
+        proxy = repo("AR 2027", jobs_lost, runner="proxy", session="2027", state="ar",
+                     errors=["jobs of run 20: HTTP 502: Bad Gateway"])
+        _, rep = audit([ok, no_history, no_cron, proxy])
+        log = render.daily_log(rep)
+        self.assertIn("**Runs not checked** (run history unreadable; their open items kept): PA", log)
+        self.assertIn("not checked (run history unreadable): PA", log)
+        self.assertIn("Not checked (run or job history unreadable): AR 2027", log)
+        self.assertNotIn("no runs through the proxy since the last log", log)
+        health = next(l for l in log.splitlines() if l.startswith("**Health:**"))
+        self.assertIn("some inputs unreadable", health)
+        self.assertIn("live cron not checked (workflow file unreadable): NJ", health)
+        self.assertIn("every other live cron matches", health)
+        self.assertNotIn("all inputs read", health)
+
+    def test_unreadable_warning_history_is_retried(self):
+        """No summary and warning_history.json unreadable: not saved as a final unknown for 48 h."""
+        r = run(1, "2026-12-10T05:00:00")
+        bad = dict(errors=["warning_history.json: HTTP 502: Bad Gateway"])
+        s1, rep1 = audit([repo("VI", [r], **bad)])
+        self.assertEqual(s1["verdicts"].get("org/vi-scraper"), {})
+        self.assertIn("warning_history.json couldn't be read", " ".join(l for x in rep1["runs"] for l in x["lines"]))
+        wh = {"2026-12-10": {"failure_type": "NONE"}}
+        s2, _ = audit([repo("VI", [r], warning_history=wh)], now=NOW + dt.timedelta(hours=24), state=s1)
+        self.assertEqual(s2["verdicts"]["org/vi-scraper"]["1"]["result"], "updated")
+        s3, _ = audit([repo("VI", [r], **bad)], now=NOW + dt.timedelta(hours=60))
+        self.assertTrue(s3["verdicts"]["org/vi-scraper"]["1"]["final"])
+
     def test_daily_log_is_posted_last(self):
         import auditor
 

@@ -10,7 +10,12 @@ def _list(names):
     return ", ".join(names) if names else "none"
 
 
+NOT_CHECKED = "not checked (jurisdictions.yml unreadable)"
+
+
 def daily_log(rep):
+    """Every section whose input failed says "not checked", never a quiet result."""
+    jur = rep["jurisdictions_error"]
     out = [f"### Daily log, {rep['now'][:10]} ({rep['now'][11:16]} UTC)", ""]
     health = f"**Auditor:** ran {rep['now'][11:16]} UTC, {rep['repos_checked']} scraper repos checked"
     health += "; first run, so only the last 24 h are listed." if rep["first_run"] else "."
@@ -19,7 +24,9 @@ def daily_log(rep):
     out.append(health)
     if rep["unreadable"]:
         out.append("**Couldn't read:** " + "; ".join(rep["unreadable"]))
-    if rep["new_items"]:
+    if jur:
+        out.append(f"**Needs you:** {NOT_CHECKED}; {len(rep['open_items'])} open from before, kept open.")
+    elif rep["new_items"]:
         out.append(f"**Needs you:** {len(rep['new_items'])} new, {len(rep['open_items'])} open (see the Needs you issue).")
     elif rep["open_items"]:
         out.append(f"**Needs you:** nothing new; {len(rep['open_items'])} open.")
@@ -45,7 +52,13 @@ def daily_log(rep):
                 detail.append(f"- {r['name']}: {notes}")
         out.append(f"**Updated ({len(updated)}):** " + ", ".join(short))
         out += detail
-    if not rep["runs"]:
+    if jur:
+        out.append(f"**Runs:** {NOT_CHECKED}.")
+    elif rep["runs_not_checked"]:
+        out.append(f"**Runs not checked** (run history unreadable; their open items kept): {_list(rep['runs_not_checked'])}")
+        if not rep["runs"]:
+            out.append("**Runs:** none finished since the last log in the other repos.")
+    elif not rep["runs"]:
         out.append("**Runs:** none finished since the last log.")
     if any(r["manual"] for r in rep["runs"]):
         out.append("_Manual runs are listed but never counted in streaks: a same-day rerun replays that day's cached pages._")
@@ -72,30 +85,47 @@ def daily_log(rep):
         bills.append(f"no new-bill record yet (format hasn't written one): {_list(rep['bills_no_record'])}")
     if rep["bills_unreadable"]:
         bills.append(f"couldn't read: {_list(rep['bills_unreadable'])}")
+    if rep["bills_not_checked"]:
+        bills.append(f"not checked (run history unreadable): {_list(rep['bills_not_checked'])}")
+    if jur:
+        bills = [NOT_CHECKED]
     out.append("**New bills (recorded by format):** " + ("; ".join(bills) if bills else "nothing to report"))
 
-    if rep["proxy"]:
+    unread = (f" Not checked (run or job history unreadable): {_list(rep['proxy_not_checked'])}."
+              if rep["proxy_not_checked"] else "")
+    if jur:
+        out.append(f"**Proxy:** {NOT_CHECKED}.")
+    elif rep["proxy"]:
         total_runs = sum(n for _, n, _ in rep["proxy"])
         total_h = sum(h for _, _, h in rep["proxy"])
         per = ", ".join(f"{name} {_dur(h)}" + (f" ({n} runs)" if n > 1 else "") for name, n, h in rep["proxy"])
-        out.append(f"**Proxy:** {total_runs} runs, {_dur(total_h)} ({per}). Time, not cost.")
+        out.append(f"**Proxy:** {total_runs} runs, {_dur(total_h)} ({per}). Time, not cost.{unread}")
+    elif unread:
+        out.append(f"**Proxy:** no runs through the proxy in the repos read.{unread}")
     else:
         out.append("**Proxy:** no runs through the proxy since the last log.")
     if rep["heads_up"]:
         out.append("**Heads-up:** " + "; ".join(rep["heads_up"]))
 
-    extra = []
-    if rep["cron_mismatches"]:
-        extra.append("live cron differs from jurisdictions.yml: " + "; ".join(rep["cron_mismatches"]))
+    # Each check says what it found, or that it didn't run; never "OK" for an input that failed.
+    health = ["all inputs read" if not rep["unreadable"] and not jur else "some inputs unreadable (above)"]
     if rep["settings_problems"]:
-        extra.append("audit-settings.yml: " + "; ".join(rep["settings_problems"]))
+        health.append("audit-settings.yml: " + "; ".join(rep["settings_problems"]))
+    else:
+        health.append("settings OK")
+    if jur:
+        health.append(f"live crons {NOT_CHECKED}")
+    else:
+        if rep["cron_mismatches"]:
+            health.append("live cron differs from jurisdictions.yml: " + "; ".join(rep["cron_mismatches"]))
+        if rep["cron_not_checked"]:
+            health.append(f"live cron not checked (workflow file unreadable): {_list(rep['cron_not_checked'])}")
+        if not rep["cron_mismatches"]:
+            health.append(("every other live cron matches" if rep["cron_not_checked"] else "every live cron matches")
+                          + " jurisdictions.yml")
     if rep["fallback_reads"]:
-        extra.append(f"{rep['fallback_reads']} runs read from warning_history.json (no summary artifact)")
-    if not extra and not rep["unreadable"] and not rep["jurisdictions_error"]:
-        extra = ["all inputs read, settings OK, every live cron matches jurisdictions.yml"]
-    elif not extra:
-        extra = ["settings OK, every live cron matches jurisdictions.yml; unreadable inputs above"]
-    out += ["", "**Health:** " + "; ".join(extra) + ".",
+        health.append(f"{rep['fallback_reads']} runs read from warning_history.json (no summary artifact)")
+    out += ["", "**Health:** " + "; ".join(health) + ".",
             "", f"_{LIMIT_LINE}_"]
     return "\n".join(out) + "\n"
 
@@ -168,6 +198,9 @@ def weekly(rep):
         return None
     out = [f"### Weekly summary, {rep['now'][:10]}", "",
            "Posted every Sunday, even when nothing is wrong: a missing one means the auditor isn't running.", ""]
+    if rep["jurisdictions_error"]:
+        out += [f"Today's checks didn't run (jurisdictions.yml unreadable): the open items below are as they were "
+                f"after the last audit, not checked today.", ""]
     if w["open"]:
         out.append("**Open:**")
         out += [f"- {it['what']}: day {d}" for it, d in w["open"]]

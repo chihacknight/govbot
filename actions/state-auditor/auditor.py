@@ -26,7 +26,9 @@ import judge as judge_mod  # noqa: E402
 import render  # noqa: E402
 from github_api import ApiError, GitHub  # noqa: E402
 
-FIRST_RUN_DAYS = 30  # summary artifacts are kept 30 days
+# The first run (no state.json) reads this far back. Stage A needs only a few scheduled runs per repo;
+# 30 days took ~1,120 API calls (2026-12-06), over the 1,000 an hour the auditor repo's GITHUB_TOKEN gets.
+FIRST_RUN_DAYS = 7
 
 
 def load_json(path):

@@ -70,8 +70,9 @@ def words(failure_type):
 
 # ---------------------------------------------------------------- reading one run
 
-def read_run(run, wh, wh_day_counts, now, cfg):
-    """A verdict for one run. `final` is False while the run is still going (judged again next time)."""
+def read_run(run, wh, wh_day_counts, now, cfg, wh_failed=False):
+    """A verdict for one run. `final` is False while the run is still going (judged again next time),
+    and for a while when an input couldn't be read (`wh_failed`: warning_history.json raised)."""
     v = {"id": run["id"], "event": run["event"], "scheduled": run["event"] == "schedule",
          "created_at": run["created_at"], "completed_at": run.get("completed_at"),
          "html_url": run.get("html_url"), "runner_name": run.get("runner_name"),
@@ -140,11 +141,15 @@ def read_run(run, wh, wh_day_counts, now, cfg):
         else:
             v["result"] = "unknown"
             why = run.get("summary_error") or "no summary"
-            if wh is not None and wh_day_counts.get(day, 0) > 1:
+            if wh_failed:
+                why += "; warning_history.json couldn't be read"
+            elif wh is not None and wh_day_counts.get(day, 0) > 1:
                 why += f"; {wh_day_counts[day]} runs finished {day}, so warning_history can't tell them apart"
             v["reason"] = f"result unknown ({why})"
-            if run.get("fetch_failed") and hours(created, now) < RETRY_HOURS:
-                v["final"] = False  # the read failed, not the run: try again on the next audit
+            if (run.get("fetch_failed") or wh_failed) and hours(created, now) < RETRY_HOURS:
+                v["final"] = False  # a read failed, not the run: try again on the next audit
+    if cfg["report_proxy_use"] and run.get("jobs_failed"):
+        v["proxy_unread"] = True  # runner and times unknown: its proxy time can't be counted
     if cfg["report_proxy_use"] and v["runner_name"] and not v["runner_name"].startswith("ida") \
             and run.get("started_at") and run.get("completed_at"):
         v["proxy_hours"] = round(hours(ts(run["started_at"]), ts(run["completed_at"])), 2)
@@ -211,7 +216,9 @@ def judge(facts, settings_doc, state, now):
               "fallback_reads": 0, "runs": [], "manual_only": [], "schedule_off": [],
               "new_bills": [], "format_ran": [], "format_failed": [], "format_running": [],
               "format_not_run": [], "bills_unreadable": [], "bills_no_record": [], "run_problems": [], "fleet": [],
-              "proxy": [], "heads_up": [], "new_items": [], "open_items": [], "weekly": None}
+              "proxy": [], "heads_up": [], "new_items": [], "open_items": [], "weekly": None,
+              # Inputs that failed: their sections say "not checked", never a quiet result.
+              "runs_not_checked": [], "bills_not_checked": [], "proxy_not_checked": [], "cron_not_checked": []}
 
     repos = facts.get("repos") or []
     cfgs, srcs, current, fresh_final = {}, {}, {}, {}
@@ -220,13 +227,21 @@ def judge(facts, settings_doc, state, now):
         key = r["scraper"]
         cfgs[key], srcs[key] = settings_mod.resolve(settings_doc, r["state"], r["session"], r["runner"])
         report["unreadable"] += [f"{r['name']}: {e}" for e in r.get("errors") or []]
+        if r["schedule"] != "manual":
+            if r.get("cron_live") is None:
+                report["cron_not_checked"].append(r["name"])
+            elif r["schedule"] not in r["cron_live"]:
+                report["cron_mismatches"].append(f"{r['name']}: live `{', '.join(r['cron_live']) or 'no cron'}`, "
+                                                 f"jurisdictions.yml `{r['schedule']}`")
         if any(e.startswith("run history") for e in r.get("errors") or []):
             unreadable.add(key)  # skipped today; its open items stay as they are
+            report["runs_not_checked"].append(r["name"])
+            report["bills_not_checked"].append(r["name"])
+            if cfgs[key]["report_proxy_use"]:
+                report["proxy_not_checked"].append(r["name"])
             continue
         report["repos_checked"] += 1
-        if r["schedule"] != "manual" and r.get("cron_live") is not None and r["schedule"] not in r["cron_live"]:
-            report["cron_mismatches"].append(f"{r['name']}: live `{', '.join(r['cron_live']) or 'no cron'}`, "
-                                             f"jurisdictions.yml `{r['schedule']}`")
+        wh_failed = any(e.startswith("warning_history") for e in r.get("errors") or [])
         wh = r.get("warning_history") or {}
         day_counts = defaultdict(int)
         for run in r["runs"]:
@@ -238,7 +253,7 @@ def judge(facts, settings_doc, state, now):
             rid = str(run["id"])
             if rid in known and known[rid].get("final"):
                 continue
-            v = read_run(run, wh, day_counts, now, cfgs[key])
+            v = read_run(run, wh, day_counts, now, cfgs[key], wh_failed)
             if v["via"] == "warning_history":
                 report["fallback_reads"] += 1
             if v["final"]:
@@ -480,6 +495,8 @@ def judge(facts, settings_doc, state, now):
         ph = [v["proxy_hours"] for v in shown if v["proxy_hours"] is not None]
         if ph:
             report["proxy"].append((r["name"], len(ph), round(sum(ph), 2)))
+        if any(v.get("proxy_unread") for v in shown):
+            report["proxy_not_checked"].append(r["name"])
         # heads-up: the same bill skipped in each of the last N scheduled runs with a summary
         n = cfgs[key]["skipped_bill_heads_up"]
         with_sum = sorted((v for v in verdicts.get(key, {}).values() if v["scheduled"] and v.get("via") == "summary"),
