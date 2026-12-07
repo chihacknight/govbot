@@ -19,7 +19,7 @@
   // Pages one folder below the site root (download/, made-with/, about/) set data-up="../" on .gb-landing.
   var UP = root.getAttribute("data-up") || "";
   var BASE = UP + "dashboard/";
-  var HEARINGS = "https://govbot-public-hearings.vercel.app/";  // Govbot Public Hearings, its own site
+  var HEARINGS = "https://publichearings.getgovbot.org/";  // Govbot Public Hearings, its own site
   var EXPLORE = "https://explorebills.getgovbot.org/";  // Govbot Explore Bills, its own site
   var MS_DAY = 86400000;
   var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;

@@ -804,7 +804,7 @@ section's **"Other"** tab. `loadIlRecent()` still fetches the legislation `data.
 The **"Explore entire catalog of IL bills ↗"** button (`#ilr-explore`, `legislation.html#state=il` in a
 new tab, via the `#state=<code>` deep link → `eeApplyFilter`) was relocated to the bottom of the
 Springfield section.
-**Hearings & Public Comment is its own site** (Nov 2026): [Govbot Public Hearings](https://govbot-public-hearings.vercel.app/), repo
+**Hearings & Public Comment is its own site** (Nov 2026): [Govbot Public Hearings](https://publichearings.getgovbot.org/), repo
 `frankies2727/govbot-public-hearings` (page, scraper, feeds, schemas and their history moved there; its CLAUDE.md holds the page and
 scraper notes that used to live here). It scrapes every 12 hours (07:17 and 19:17 UTC, just before this site's scheduled deploys) and Vercel deploys it in about a minute.
 Here, `dashboard/hearings.html` is a forwarder that keeps the hash (`#hg-<code>`), the header/drawer/footer
