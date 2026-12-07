@@ -109,15 +109,6 @@
           "data_json": "https://raw.githubusercontent.com/govbot-history/az-legislation-data/HEAD/data.json"
         },
         {
-          "repo": "govbot-data/az-57th-1st-regular",
-          "status": "session",
-          "sessions": [
-            "57th-1st-regular"
-          ],
-          "browse": "https://github.com/govbot-data/az-57th-1st-regular",
-          "data_json": "https://raw.githubusercontent.com/govbot-data/az-57th-1st-regular/HEAD/data.json"
-        },
-        {
           "repo": "govbot-data/az-58th-1st-regular",
           "status": "session",
           "sessions": [
@@ -125,6 +116,15 @@
           ],
           "browse": "https://github.com/govbot-data/az-58th-1st-regular",
           "data_json": "https://raw.githubusercontent.com/govbot-data/az-58th-1st-regular/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-archive/az-57th-1st-regular",
+          "status": "archive",
+          "sessions": [
+            "57th-1st-regular"
+          ],
+          "browse": "https://github.com/govbot-archive/az-57th-1st-regular",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/az-57th-1st-regular/HEAD/data.json"
         },
         {
           "repo": "govbot-archive/az-57th-2nd-regular",
