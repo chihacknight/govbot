@@ -898,9 +898,9 @@ it keeps `#bill=` / `#state=` / `#q=` hashes),
 `docs/src/dashboard/hearings.html` (**forwarder** → Govbot Public Hearings, its own site),
 `docs/src/dashboard/michigan-elections.html`, `minnesota-elections.html` and `wisconsin-elections.html`
 (**Michigan / Minnesota / Wisconsin Elections**: each forwards to its Know Your Ballot guide,
-https://govbot-know-your-ballot.vercel.app/<state>) and
+https://knowyourballot.getgovbot.org/<state>) and
 `docs/src/dashboard/illinois-elections.html` (**Illinois Elections**: forwards to
-Know Your Ballot: Illinois, https://govbot-know-your-ballot.vercel.app/illinois,
+Know Your Ballot: Illinois, https://knowyourballot.getgovbot.org/illinois,
 a Frankie Labs project built on Govbot's elections data; the homepage's "Find your ballot" links there
 directly. **Naming for more states:** `<state>-elections.html` (full lowercase state name), archived
 versions `<state>-elections-v<N>.html`; `elections.html` forwards to `illinois-elections.html` and becomes
