@@ -80,9 +80,6 @@ states:
     labels:
     - working
     sessions:
-    - id: 57th-1st-regular
-      schedule: manual
-      # Finished session missing from every copy (completeness audit, 2026-11-27): one manual re-scrape.
     - id: 58th-1st-regular
       schedule: manual
     old_repos:
