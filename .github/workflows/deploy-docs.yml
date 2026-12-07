@@ -258,8 +258,10 @@ jobs:
       # data, so the docs deploy never breaks.
       # The data repos with their bill texts no longer fit on the runner's free disk:
       # MA, the largest, failed with "No space left on device" (2026-11-28 build) and was
-      # missing from the site. Delete preinstalled toolchains this workflow never uses
-      # (.NET, Android, Haskell, CodeQL), which frees tens of GB.
+      # missing from the site, and runs failed the same way on 2026-12-06. The clones now
+      # leave the originals out (scripts/clone_data_repos.sh); this step stays as a margin.
+      # Delete preinstalled toolchains this workflow never uses (.NET, Android, Haskell,
+      # CodeQL), which frees tens of GB.
       - name: Free runner disk space for the clones
         if: steps.gate.outputs.refresh == 'true'
         run: |
@@ -279,10 +281,15 @@ jobs:
           set -uo pipefail
           mkdir -p ${{ runner.temp }}/govbot-data ${{ runner.temp }}/govbot-model ${{ runner.temp }}/govbot-cache
 
-          # Clone/pull the full supported dataset (depth-50 shallow; every data repo in
-          # jurisdictions.yml) into ${{ runner.temp }}/govbot-data/repos in govbot format.
-          govbot clone all --govbot-dir ${{ runner.temp }}/govbot-data --parallel 8 \
-            || echo "::warning::govbot clone reported errors; proceeding with whatever cloned"
+          # Clone every data repo govbot lists (jurisdictions.yml's pairs, the history repos
+          # and govbot-archive) into ${{ runner.temp }}/govbot-data/repos, in the folders
+          # `govbot clone` would use. One commit each, without the originals in files/,
+          # which nothing here reads; every repo that doesn't clone is named in the step
+          # summary (scripts/clone_data_repos.sh).
+          govbot clone --list --json --no-sizes --govbot-dir ${{ runner.temp }}/govbot-data \
+            | jq -r '.locales[].repos[] | "\(.repo) \(.folder)"' \
+            | bash scripts/clone_data_repos.sh ${{ runner.temp }}/govbot-data/repos \
+            || echo "::warning::cloning the data repos reported errors; proceeding with whatever cloned"
 
           if [ -z "$(ls -A ${{ runner.temp }}/govbot-data/repos 2>/dev/null)" ]; then
             echo "::warning::no legislation data cloned; keeping committed sample data"
