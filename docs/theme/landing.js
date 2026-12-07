@@ -20,7 +20,7 @@
   var UP = root.getAttribute("data-up") || "";
   var BASE = UP + "dashboard/";
   var HEARINGS = "https://govbot-public-hearings.vercel.app/";  // Govbot Public Hearings, its own site
-  var EXPLORE = "https://frankies2727.github.io/govbot-explore-bills/";  // Govbot Explore Bills, its own site
+  var EXPLORE = "https://explorebills.getgovbot.org/";  // Govbot Explore Bills, its own site
   var MS_DAY = 86400000;
   var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -407,7 +407,7 @@
     var list = document.getElementById("gl-bf-list");
     var win = document.getElementById("gl-bf-win");
     if (!list || !win) return;
-    var BOTS_DATA = "https://frankies2727.github.io/CHN-SocialMedia-Govbot-Main/data.json";
+    var BOTS_DATA = "https://socialmediatracker.getgovbot.org/data.json";
     var BSKY_API = "https://public.api.bsky.app/xrpc/app.bsky.feed.";
     var PER_PLATFORM = 5;                       // 4 platforms × 5 = the newest 20 posts
     var AVATAR = UP + "dashboard/assets/govbot/govbot-body.webp";
@@ -615,7 +615,7 @@
         if (!posts.length) {
           list.innerHTML = stateHtml("error", "Couldn't load the bots' posts",
             "The social feeds didn't respond. You can still see every post on the bots' own dashboard.",
-            "https://frankies2727.github.io/CHN-SocialMedia-Govbot-Main/", "Open the bot dashboard ↗");
+            "https://socialmediatracker.getgovbot.org/", "Open the bot dashboard ↗");
           return;
         }
         var html = posts.map(function (p, i) { return postHtml(p, false, i); }).join("");
