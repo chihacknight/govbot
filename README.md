@@ -5,7 +5,7 @@
 
 # 🏛️ Govbot
 
-Govbot is an open-source project of Chi Hack Night that turns every U.S. legislature's activity into open data anyone can clone, query and build on. [Know Your Ballot](https://govbot-know-your-ballot.vercel.app/) is a free, nonpartisan voter guide built on Govbot.
+Govbot is an open-source project of Chi Hack Night that turns every U.S. legislature's activity into open data anyone can clone, query and build on. [Know Your Ballot](https://knowyourballot.getgovbot.org/) is a free, nonpartisan voter guide built on Govbot.
 
 **Website:** [getgovbot.org](https://getgovbot.org/) · **Data:** [govbot-data on GitHub](https://github.com/orgs/govbot-data/repositories) · **Guide for AI assistants:** [llms.txt](https://getgovbot.org/llms.txt)
 

@@ -47,7 +47,7 @@
 </div>
 <div class="gl-pcard">
 <h3 class="gl-h3">Build civic websites</h3>
-<p class="gl-p">Govbot's open data runs sites like <a href="https://explorebills.getgovbot.org/" target="_blank" rel="noopener">Explore Legislation ↗</a>, <a href="https://publichearings.getgovbot.org/" target="_blank" rel="noopener">Govbot Public Hearings ↗</a> and <a href="https://govbot-know-your-ballot.vercel.app/" target="_blank" rel="noopener">Know Your Ballot ↗</a>. Build the next one.</p>
+<p class="gl-p">Govbot's open data runs sites like <a href="https://explorebills.getgovbot.org/" target="_blank" rel="noopener">Explore Legislation ↗</a>, <a href="https://publichearings.getgovbot.org/" target="_blank" rel="noopener">Govbot Public Hearings ↗</a> and <a href="https://knowyourballot.getgovbot.org/" target="_blank" rel="noopener">Know Your Ballot ↗</a>. Build the next one.</p>
 <div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="made-with/">See what's been made</a><a class="gl-btn gl-btn-ghost" href="download/#build">Build your own</a></div>
 </div>
 </div>
