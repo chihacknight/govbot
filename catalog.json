@@ -159,6 +159,15 @@
           "data_json": "https://raw.githubusercontent.com/govbot-data/ca-20252026/HEAD/data.json"
         },
         {
+          "repo": "govbot-data/ca-20272028",
+          "status": "session",
+          "sessions": [
+            "20272028"
+          ],
+          "browse": "https://github.com/govbot-data/ca-20272028",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/ca-20272028/HEAD/data.json"
+        },
+        {
           "repo": "govbot-archive/ca-20252026-special-session-1",
           "status": "archive",
           "sessions": [
@@ -640,9 +649,18 @@
         {
           "repo": "govbot-history/me-legislation-data",
           "status": "history",
-          "sessions": "all",
+          "sessions": "every session without its own repo below",
           "browse": "https://github.com/govbot-history/me-legislation-data",
           "data_json": "https://raw.githubusercontent.com/govbot-history/me-legislation-data/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/me-133",
+          "status": "session",
+          "sessions": [
+            "133"
+          ],
+          "browse": "https://github.com/govbot-data/me-133",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/me-133/HEAD/data.json"
         }
       ]
     },
@@ -758,6 +776,15 @@
           "sessions": "every session without its own repo below",
           "browse": "https://github.com/govbot-history/ms-legislation-data",
           "data_json": "https://raw.githubusercontent.com/govbot-history/ms-legislation-data/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/ms-20262e",
+          "status": "session",
+          "sessions": [
+            "20262E"
+          ],
+          "browse": "https://github.com/govbot-data/ms-20262e",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/ms-20262e/HEAD/data.json"
         },
         {
           "repo": "govbot-archive/ms-2025",

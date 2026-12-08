@@ -96,6 +96,10 @@ states:
       seed: true
       # Catch-up (2026-12-06): paused since 09-29; 515 bills have newer actions (to the 11-30 end).
       # Daily until the session is archived (12-06 rule).
+    - id: '20272028'
+      # New session (2026-12-08): began 2026-12-07; found by the auditor in session with no
+      # scraper. No `seed: true`: no old data repo holds it. Daily until the session is
+      # archived (12-06 rule).
     old_repos:
       status: history
       scraper: govbot-history/ca-legislation-scraper
@@ -347,7 +351,11 @@ states:
     scrape_cron: 23 4 * * *
     labels:
     - working
-    sessions: []
+    sessions:
+    - id: '133'
+      # New session (2026-12-08): the 133rd Legislature began 2026-12-02; found by the auditor
+      # in session with no scraper. No `seed: true`: no old data repo holds it. Daily until
+      # the session is archived (12-06 rule).
     old_repos:
       status: history
       scraper: govbot-history/me-legislation-scraper
@@ -420,7 +428,12 @@ states:
     scrape_cron: 21 5 * * *
     labels:
     - working
-    sessions: []
+    sessions:
+    - id: '20262E'
+      # New session (2026-12-08): the 2026 Second Extraordinary Session began 2026-12-02
+      # (OpenStates' end date, 12-05, is marked TODO); found by the auditor in session with no
+      # scraper. No `seed: true`: no old data repo holds it. Daily until the session is
+      # archived (12-06 rule).
     old_repos:
       status: history
       scraper: govbot-history/ms-legislation-scraper
