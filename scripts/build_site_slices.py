@@ -99,7 +99,8 @@ def build_slices(data, recent=RECENT_PER_STATE, il_days=IL_RECENT_DAYS, today=No
     # The search index, one file per jurisdiction (search/<code>.json), so search.html
     # fetches it only once someone searches and indexes each piece as it lands instead
     # of one 28 MB file. Rows, not objects, to keep it small:
-    # [state, session, id, title, sponsors, [tag ids]].
+    # [state, session, id, title, sponsors, [tag ids], latest action date (YYYY-MM-DD or "")].
+    # The date is last so readers of the first six columns are unaffected.
     names = [t.get("name") for t in tags]
     for code, v in sorted(by_state.items()):
         if code:
@@ -108,7 +109,8 @@ def build_slices(data, recent=RECENT_PER_STATE, il_days=IL_RECENT_DAYS, today=No
                 "tags": names,
                 "bills": [[b.get("state") or "", b.get("session") or "", b.get("id") or "", b.get("title") or "",
                            ", ".join(b.get("sponsors") or []),
-                           [tag_ids[t] for t in (b.get("tags") or []) if t in tag_ids]] for b in v],
+                           [tag_ids[t] for t in (b.get("tags") or []) if t in tag_ids],
+                           (b.get("latest_action") or "")[:10]] for b in v],
             }
     return out
 

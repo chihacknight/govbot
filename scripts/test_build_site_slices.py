@@ -45,7 +45,8 @@ def run():
     assert [b["id"] for b in s["il_recent.json"]["bills"]] == ["HB1", "HB3", "HB4"], "last 200 days only"
 
     rows = s["search/il.json"]["bills"]
-    assert rows[0] == ["il", "2026", "HB1", "T HB1", "A Person", [0]], rows[0]
+    assert rows[0][:6] == ["il", "2026", "HB1", "T HB1", "A Person", [0]], rows[0]
+    assert all(len(r) == 7 and (r[6] == "" or len(r[6]) == 10) for r in rows), "last column: the latest action date"
     assert rows[2][5] == [1], "unknown tags are dropped, known ones become ids"
     assert s["search/il.json"]["tags"] == ["housing", "education"]
     assert [r[2] for r in s["search/wy.json"]["bills"]] == ["SF1", "SF2"], "one file per jurisdiction"
