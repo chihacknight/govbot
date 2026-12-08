@@ -13,6 +13,13 @@ on:
     workflows: ["Format Data for sc 2025-2026"]
     types: [completed]
   workflow_dispatch:
+    inputs:
+      restart-count:
+        # Set only by check-and-restart below: how many restarts in a row led to this run.
+        # A manual dispatch leaves it at 0, which starts a fresh chain.
+        description: "Restarts in a row so far (set by the restart job; leave at 0)"
+        required: false
+        default: "0"
 
 # A run against a large state can take hours. Without this, a scheduled
 # trigger landing mid-run cancels the in-progress run outright ("runner
@@ -86,6 +93,19 @@ jobs:
   # confirmed across every real failure/cancellation this repo has hit so
   # far (it never once ran) -- because the needed job having failed made
   # the implicit success() false regardless of the explicit check below.
+  #
+  # It restarts only when the run got somewhere, and at most MAX_RESTARTS times in a row
+  # (2026-12-08: without both, a failure that repeats every time looped for hours; ~2,400
+  # runs on 7 newly seeded data repos, several a minute, nearly all failing):
+  # - Progress = the default branch moved since this run started. The extract action
+  #   auto-saves its progress as commits while it works, so a run that times out midway
+  #   has pushed some; a run that failed without a new commit would start from the same
+  #   place next time and fail the same way.
+  #   Any commit counts, e.g. format's landing meanwhile, even if extraction got nowhere:
+  #   the cap bounds that.
+  # - The count travels in the restart-count input; a scheduled, workflow_run or manual
+  #   run starts at 0.
+  # When it stops, it says why with an ::error:: line in this run.
   check-and-restart:
     name: Check Status & Restart if Needed
     needs: extract-text
@@ -94,25 +114,45 @@ jobs:
     permissions:
       actions: write
       contents: read
+    env:
+      MAX_RESTARTS: 5
 
     steps:
-      - name: Checkout to check completion status
+      - name: Checkout the default branch as it is now
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
 
-      - name: Check if more work remains
+      - name: Decide whether to restart
         id: check
         shell: bash
+        env:
+          RESTART_COUNT: ${{ github.event.inputs.restart-count || '0' }}
+          RUN_STARTED_AT_SHA: ${{ github.sha }}
+          RESULT: ${{ needs.extract-text.result }}
         run: |
-          # Count bills that still need text extraction
-          # Bills without _processing.text_extraction_latest_update need processing
-          TOTAL_BILLS=$(find country:us/state:*/sessions/*/bills/*/metadata.json 2>/dev/null | wc -l || echo "0")
-
-          if [ "$TOTAL_BILLS" -gt 0 ]; then
-            echo "📊 Found $TOTAL_BILLS bills total"
-            echo "needs_restart=true" >> $GITHUB_OUTPUT
+          case "$RESTART_COUNT" in ''|*[!0-9]*) RESTART_COUNT=0 ;; esac
+          now_sha=$(git rev-parse HEAD)
+          total_bills=$(find country:us/state:*/sessions/*/bills/*/metadata.json 2>/dev/null | wc -l)
+          echo "Extraction result: $RESULT"
+          echo "Restarts in a row so far: $RESTART_COUNT (max $MAX_RESTARTS)"
+          echo "Default branch when this run started: $RUN_STARTED_AT_SHA"
+          echo "Default branch now:                   $now_sha"
+          echo "Bills: $total_bills"
+          next=$((RESTART_COUNT + 1))
+          if [ "$total_bills" -eq 0 ]; then
+            echo "No bills in the repo: nothing to extract, no restart."
+            echo "needs_restart=false" >> "$GITHUB_OUTPUT"
+          elif [ "$now_sha" = "$RUN_STARTED_AT_SHA" ]; then
+            echo "::error::Text extraction $RESULT without saving any progress (no new commit since this run started). Not restarting: the next run would start from the same place and fail the same way. Look at the Text Extraction job above."
+            echo "needs_restart=false" >> "$GITHUB_OUTPUT"
+          elif [ "$RESTART_COUNT" -ge "$MAX_RESTARTS" ]; then
+            echo "::error::Text extraction $RESULT after $RESTART_COUNT restarts in a row. Not restarting again (max $MAX_RESTARTS). Start it by hand once the cause is fixed."
+            echo "needs_restart=false" >> "$GITHUB_OUTPUT"
           else
-            echo "⚠️ No bills found or extraction complete"
-            echo "needs_restart=false" >> $GITHUB_OUTPUT
+            echo "Progress was saved; restarting ($next of at most $MAX_RESTARTS in a row)."
+            echo "needs_restart=true" >> "$GITHUB_OUTPUT"
+            echo "next=$next" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Generate GitHub App token for workflow restart
@@ -138,6 +178,6 @@ jobs:
           # scoped to just this repo, no second PAT to manage.
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          echo "⚠️ Previous run was cancelled/failed. Restarting to continue extraction..."
+          echo "⚠️ Previous run was cancelled/failed after saving progress. Restarting to continue extraction..."
           echo "   (Incremental processing will skip already-completed bills)"
-          gh workflow run extract-text.yml --repo ${{ github.repository }}
+          gh workflow run extract-text.yml --repo ${{ github.repository }} -f restart-count=${{ steps.check.outputs.next }}
