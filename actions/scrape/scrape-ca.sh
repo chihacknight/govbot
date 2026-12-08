@@ -45,7 +45,11 @@ docker run -d \
 echo "⏳ Waiting for MySQL to initialize..." | tee -a "$SCRAPE_LOG"
 sleep 15
 
-# Use standard scraper image and install sqlalchemy at runtime
+# Use standard scraper image and install sqlalchemy at runtime.
+# Since openstates-scrapers#6017 (2026-11-05) the image is built with uv, not Poetry: the
+# environment is /opt/venv (on PATH), and it has no pip of its own, so packages go in with
+# `uv pip install --python /opt/venv/bin/python`. The old /root/.cache/pypoetry/... paths are
+# gone (CA 20252026's 2026-12-07 run failed with exit 127 on them).
 echo "📥 Pulling scraper image..." | tee -a "$SCRAPE_LOG"
 docker pull openstates/scrapers:${DOCKER_IMAGE_TAG} 2>&1 | tee -a "$SCRAPE_LOG" || true
 
@@ -59,7 +63,7 @@ if docker run --rm \
   -e MYSQL_DATABASE=capublic \
   --entrypoint /bin/bash \
   openstates/scrapers:${DOCKER_IMAGE_TAG} \
-  -c "apt-get update -qq && apt-get install -y -qq pkg-config default-libmysqlclient-dev build-essential && /root/.cache/pypoetry/virtualenvs/*/bin/pip install -q 'sqlalchemy<2.0' pymysql mysqlclient && poetry run python -m scrapers.ca.download" 2>&1 | tee -a "$SCRAPE_LOG"
+  -c "apt-get update -qq && apt-get install -y -qq pkg-config default-libmysqlclient-dev build-essential && uv pip install --quiet --python /opt/venv/bin/python 'sqlalchemy<2.0' pymysql mysqlclient && /opt/venv/bin/python -m scrapers.ca.download" 2>&1 | tee -a "$SCRAPE_LOG"
 then
   echo "✅ CA data downloaded and loaded into MySQL" | tee -a "$SCRAPE_LOG"
 else
@@ -79,7 +83,7 @@ if docker run --rm \
   -v "$(pwd)/_working/_cache":/opt/openstates/openstates/_cache \
   --entrypoint /bin/bash \
   openstates/scrapers:${DOCKER_IMAGE_TAG} \
-  -c "apt-get update -qq && apt-get install -y -qq pkg-config default-libmysqlclient-dev build-essential && /root/.cache/pypoetry/virtualenvs/*/bin/pip install -q 'sqlalchemy<2.0' pymysql mysqlclient && /root/.cache/pypoetry/virtualenvs/*/bin/os-update ca bills${SESSION_ARG} --scrape --fastmode" 2>&1 | tee -a "$SCRAPE_LOG"
+  -c "apt-get update -qq && apt-get install -y -qq pkg-config default-libmysqlclient-dev build-essential && uv pip install --quiet --python /opt/venv/bin/python 'sqlalchemy<2.0' pymysql mysqlclient && /opt/venv/bin/os-update ca bills${SESSION_ARG} --scrape --fastmode" 2>&1 | tee -a "$SCRAPE_LOG"
 then
   echo "✅ California scrape completed" | tee -a "$SCRAPE_LOG"
 else
