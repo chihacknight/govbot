@@ -94,8 +94,9 @@ def code(text):
 def last_exception(log, window=None):
     """The last Python exception line in a job log, or None.
 
-    `window`: the failed step's (start, end), "YYYY-MM-DDTHH:MM:SS" UTC, from the jobs API. Only the lines
-    stamped within it are read (the log names steps by their commands, not their names), so an exception
+    `window`: the failed step's (start, end[, start_exclusive]), "YYYY-MM-DDTHH:MM:SS" UTC, from the jobs
+    API; start_exclusive when the step before ended in the start second. Only the lines stamped within it
+    are read (the log names steps by their commands, not their names), so an exception
     another step caught and logged is never this failure's cause (review #464, second 2). None: the whole log.
 
     First choice: the line that ends the last traceback (the first unindented line after "Traceback (most
@@ -106,7 +107,8 @@ def last_exception(log, window=None):
         stamp = STAMP.match(raw)
         if stamp:
             t = stamp.group(1)
-        if window and not (t and window[0] <= t <= window[1]):
+        if window and not (t and (t > window[0] if len(window) > 2 and window[2] else t >= window[0])
+                           and t <= window[1]):
             in_tb = False
             continue
         line = STAMP.sub("", raw).rstrip()

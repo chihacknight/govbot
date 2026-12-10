@@ -530,7 +530,7 @@ class FailureCauses(unittest.TestCase):
             def job_log(self, repo, job_id):
                 return log
         rec = fetch._jobs(Api(), "o/r", 1)
-        self.assertEqual(rec["failed_window"], ("2026-12-09T10:05:00", "2026-12-09T10:05:03"))
+        self.assertEqual(rec["failed_window"], ("2026-12-09T10:05:00", "2026-12-09T10:05:03", True))
         failure = fetch._failure(Api(), "o/r", rec)
         self.assertEqual(failure, {"line": None, "step": "Push", "log_error": None, "retry": False})
         self.assertEqual(cause.cause_key(failure), "no exception; failed in step Push")
@@ -577,6 +577,28 @@ class FailureCauses(unittest.TestCase):
         caught_first = ("2026-12-08T09:00:00.0000000Z Traceback (most recent call last):\n"
                         "2026-12-08T09:00:00.0000000Z ValueError: caught earlier\n") + tb("killed")
         self.assertIsNone(cause.last_exception(caught_first))
+
+    def test_the_step_befores_last_second_isnt_read(self):
+        """Review #464, third 5: times are whole seconds; a traceback caught in the scrape step's last second
+        (the push step's first) doesn't name the push's failure."""
+        log = "\n".join(["2026-12-09T10:05:00.1000000Z Traceback (most recent call last):",
+                         "2026-12-09T10:05:00.1000000Z ValueError: caught in the scrape step's last second",
+                         "2026-12-09T10:05:00.6000000Z ##[group]Run git push",
+                         "2026-12-09T10:05:03.0000000Z error: failed to push some refs"])
+        self.assertEqual(cause.last_exception(log, ("2026-12-09T10:05:00", "2026-12-09T10:05:03")),
+                         "ValueError: caught in the scrape step's last second")
+        self.assertIsNone(cause.last_exception(log, ("2026-12-09T10:05:00", "2026-12-09T10:05:03", True)))
+        import fetch
+
+        class Api:
+            def get(self, path):
+                return {"jobs": [{"id": 7, "status": "completed", "conclusion": "failure", "steps": [
+                    {"name": "Set up job", "conclusion": "success",
+                     "started_at": "2026-12-09T10:00:00Z", "completed_at": "2026-12-09T10:00:01Z"},
+                    {"name": "Push", "conclusion": "failure",
+                     "started_at": "2026-12-09T10:00:02Z", "completed_at": "2026-12-09T10:00:03Z"}]}]}
+        self.assertEqual(fetch._jobs(Api(), "o/r", 1)["failed_window"],
+                         ("2026-12-09T10:00:02", "2026-12-09T10:00:03", False))  # a gap: the second is read
 
     def test_one_word_scraper_names_group(self):
         """Review #464, 3: a core change breaking every session list is one cause, one-word state or not."""

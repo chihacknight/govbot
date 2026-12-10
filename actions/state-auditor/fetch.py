@@ -88,10 +88,16 @@ def _jobs(api, repo, run_id):
     completed = [j["completed_at"] for j in jobs if j.get("completed_at")]
     all_done = jobs and all(j.get("status") == "completed" for j in jobs)
     failed = next((j for j in jobs if j.get("conclusion") == "failure"), None)
-    step = next((st for st in (failed or {}).get("steps") or [] if st.get("conclusion") == "failure"), None)
+    steps = (failed or {}).get("steps") or []
+    i = next((k for k, st in enumerate(steps) if st.get("conclusion") == "failure"), None)
+    step = steps[i] if i is not None else None
     window = None
     if step and step.get("started_at") and step.get("completed_at"):
-        window = (_utc_seconds(step["started_at"]), _utc_seconds(step["completed_at"]))
+        start = _utc_seconds(step["started_at"])
+        before = steps[i - 1].get("completed_at") if i > 0 else None
+        # Times are whole seconds: when the step before ended in this step's first second, that second's
+        # lines may be the step before's, so it's left out (review #464, third 5).
+        window = (start, _utc_seconds(step["completed_at"]), bool(before) and _utc_seconds(before) == start)
     return {
         "failed_job_id": failed and failed["id"], "failed_step": step and step.get("name"), "failed_window": window,
         "started_at": min(started) if started else None,
