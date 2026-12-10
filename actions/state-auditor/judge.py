@@ -646,6 +646,10 @@ def judge(facts, settings_doc, state, now):
         if k in items:
             items[k].update(c, since=min(items[k]["since"], c["since"]), last_seen=now_s)
             continue
+        back = closed.pop(k, None)
+        if back is not None:  # its repo is checked again within 14 days: the same item, never new (review #467, 3)
+            items[k] = dict(c, opened_at=back["opened_at"], last_seen=now_s, since=min(back["since"], c["since"]))
+            continue
         old = cleared.pop(k, None)
         same = old is not None and _same_item(old, c, verdicts, cfgs, now)
         items[k] = dict(c, opened_at=old["opened_at"] if same else now_s, last_seen=now_s,

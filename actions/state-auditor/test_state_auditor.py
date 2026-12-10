@@ -445,6 +445,24 @@ class BadDays(unittest.TestCase):
         self.assertEqual(s2["repos"], s1["repos"])
         self.assertEqual(s2["closed"], {})
 
+    def test_a_repo_put_back_reopens_its_closed_item(self):
+        """Review #467, 3: removed, then put back within 14 days with the same problem: its item reopens with
+        its old opened_at and since, isn't posted as new, and isn't left under "No longer checked"."""
+        vi = lambda end: repo("VI", daily(1, 3, lambda k: fallback(), end=end))  # noqa: E731
+        oh = lambda: repo("OH", daily(10, 3, lambda k: fresh()))  # noqa: E731
+        s1, _ = audit([vi("2026-12-10T05:00:00"), oh()])
+        first = s1["items"]["stale:org/vi-scraper"]
+        s2, _ = audit([oh()], now=NOW + dt.timedelta(days=1), state=s1)
+        self.assertIn("stale:org/vi-scraper", s2["closed"])
+        back = repo("VI", daily(1, 3, lambda k: fallback(), end="2026-12-10T05:00:00")
+                    + daily(50, 2, lambda k: fallback(), end="2026-12-13T05:00:00"))
+        s3, rep = audit([back, oh()], now=NOW + dt.timedelta(days=3), state=s2)
+        it = s3["items"]["stale:org/vi-scraper"]
+        self.assertEqual((it["opened_at"], it["since"]), (first["opened_at"], first["since"]))
+        self.assertNotIn("VI", [i["name"] for i in rep["new_items"]])
+        self.assertEqual(s3["closed"], {})
+        self.assertEqual(rep["list_added"], ["VI"])
+
     def test_unreadable_list_on_the_first_run_saves_no_list(self):
         """Review #467, 2: jurisdictions.yml unreadable on the very first run saves no list (not an empty one),
         so the next good run saves it instead of naming every repo as added."""
