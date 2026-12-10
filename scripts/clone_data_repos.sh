@@ -107,11 +107,18 @@ clone_one() {
 
 # A clone that failed partway is moved out of the repos folder (never deleted), so
 # nothing reads half a repo and the caller's count of cloned repos stays true.
+# Each one gets a new folder of its own (repos.failed/<folder>.XXXXXX/<folder>), so a
+# rerun into the same place never nests one inside another or fails on a name taken.
 set_aside() {
-  local repo=$1 folder=$2 why=$3
-  mkdir -p "$REPOS_DIR.failed"
-  mv "$REPOS_DIR/$folder" "$REPOS_DIR.failed/$folder"
-  echo "$repo: $why (what came down is in $REPOS_DIR.failed/$folder)" >> "$RESULTS/failed"
+  local repo=$1 folder=$2 why=$3 aside
+  if mkdir -p "$REPOS_DIR.failed" \
+     && aside=$(mktemp -d "$REPOS_DIR.failed/$folder.XXXXXX") \
+     && mv "$REPOS_DIR/$folder" "$aside/"; then
+    echo "$repo: $why (what came down is in $aside/$folder)" >> "$RESULTS/failed"
+  else
+    echo "$repo: $why; it could NOT be moved out of $REPOS_DIR, so it is still there and wrongly counted as cloned" >> "$RESULTS/failed"
+    echo "::error::$repo: a half clone could not be moved out of $REPOS_DIR and is counted as cloned"
+  fi
 }
 export -f clone_one set_aside
 
