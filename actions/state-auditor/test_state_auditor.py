@@ -999,6 +999,81 @@ class FailureCauses(unittest.TestCase):
         self.assertFalse(any(k.startswith("fleet:") for k in state["items"]))
         self.assertFalse(any("is closed" in line for line in rep["fleet"]), rep["fleet"])
 
+    def test_a_manual_runs_before_is_the_data_repos_count(self):
+        """12-10: NY 2025-2026's first good run (manual) said +10,908 (14,647 → 25,555): the summary's "before"
+        counts the scraper repo's last commit, but the data repo, seeded 12-06, held 25,503. Its format run
+        recorded +52."""
+        def ny(data_before):
+            r = run(1, "2026-12-10T03:02:00", event="workflow_dispatch", summary=fresh(before=14647, after=25555))
+            if data_before is not ...:
+                r["data_bills_before"] = data_before
+            return [repo("NY 2025-2026", [r], state="ny", session="2025-2026", schedule="0 15 * * *")]
+        import judge as judge_mod
+        state, rep = audit(ny(25503))
+        text = render.daily_log(rep)
+        self.assertIn("NY 2025-2026 (manual) +52", text)
+        self.assertNotIn("10,908", text)
+        v = state["verdicts"]["org/ny-2025-2026-scraper"]["1"]
+        self.assertEqual(judge_mod._bills_text(v), "updated, +52 bills (25,503 → 25,555)")
+        # Not read (a scheduled run, or the read failed: named under "Couldn't read"): the summary's, as before.
+        for missing in (..., None):
+            _, rep = audit(ny(missing))
+            self.assertIn("+10,908", render.daily_log(rep))
+
+    def test_data_repo_count_reads_the_commit_before_the_run(self):
+        """fetch.py counts bill folders at the data repo's last commit before a manual run; never a partial
+        count, and nothing extra for a scheduled run."""
+        import fetch
+        import github_api
+        calls = []
+
+        class Api:
+            truncated = False
+
+            def get(self, path):
+                calls.append(path)
+                if "/commits?until=2026-12-10T03:02:00Z" in path:
+                    return [{"sha": "c0"}]
+                if path.endswith("/contents/country:us/state:ny/sessions?ref=c0"):
+                    return [{"type": "dir", "name": "2025-2026", "sha": "s1"}]
+                if path.endswith("/git/trees/s1"):
+                    return {"tree": [{"type": "tree", "path": "bills", "sha": "b1"}, {"type": "blob", "path": "x.json"}]}
+                if path.endswith("/git/trees/b1"):
+                    return {"truncated": self.truncated,
+                            "tree": [{"type": "tree", "path": f"A{i}"} for i in range(3)] + [{"type": "blob", "path": "f"}]}
+                if "/artifacts" in path:
+                    return {"artifacts": [{"id": 9, "name": "audit-summary-ny--1", "expired": False}]}
+                if path.endswith("/jobs?filter=latest&per_page=100"):
+                    return {"jobs": []}
+                return {"state": "active"}
+
+            def get_pages(self, path, key, max_pages=5):
+                if "openstates-scrape.yml/runs" in path:
+                    return [{"id": 1, "event": self.event, "status": "completed", "conclusion": "success",
+                             "created_at": "2026-12-10T03:02:00Z", "html_url": "u", "run_started_at": None}]
+                return []
+
+            def raw(self, repo, path, ref=None):
+                raise github_api.ApiError(404, "Not Found")
+
+            def artifact_file(self, repo, artifact_id, name):
+                return json.dumps(fresh(before=14647, after=25555))
+
+        ny = repo("NY 2025-2026", [], state="ny", session="2025-2026")
+        api = Api()
+        api.event = "workflow_dispatch"
+        r = fetch.fetch_repo(api, ny, NOW, "2026-12-09T00:00:00Z", set())
+        self.assertEqual(r["runs"][0]["data_bills_before"], 3)
+        api.truncated = True
+        r = fetch.fetch_repo(api, ny, NOW, "2026-12-09T00:00:00Z", set())
+        self.assertIsNone(r["runs"][0]["data_bills_before"])
+        self.assertIn("data repo bill count before run 1: the bills listing is truncated", r["errors"])
+        calls.clear()
+        api.event = "schedule"
+        r = fetch.fetch_repo(api, ny, NOW, "2026-12-09T00:00:00Z", set())
+        self.assertNotIn("data_bills_before", r["runs"][0])
+        self.assertFalse(any("/commits?" in c for c in calls))
+
     def test_unread_logs_are_never_a_confirmed_cause(self):
         """Review #464, 1: a log that couldn't be read (the step still known) is "log not read", so three
         states are not one confirmed fleet problem."""

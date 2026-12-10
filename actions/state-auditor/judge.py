@@ -107,6 +107,10 @@ def read_run(run, wh, wh_day_counts, now, cfg, wh_failed=False):
         ft = s.get("failure_type")
         fresh = "Fresh scrape" in (s.get("source") or "")
         v["bills_before"], v["bills_after"] = s.get("distinct_bills_before"), s.get("distinct_bills_after")
+        if run.get("data_bills_before") is not None and v["bills_before"] is not None:
+            # A manual run's "before" is the data repo's count (fetch.py): the summary's is the scraper repo's
+            # last commit, which a seeded data repo doesn't match (12-10: NY 14,647 there, 25,503 in the data).
+            v["bills_before"] = run["data_bills_before"]
         v["counts_recorded"] = s.get("bills") is not None
         errors = s.get("errors") or []
         v["skipped"] = [m.group(1) for e in errors for m in [SKIP_LINE.search(e)] if m]

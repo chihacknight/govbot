@@ -19,7 +19,10 @@ replayed. Shape:
                       when no job concluded "failure", no_failed_step: true when the failed job has no
                       failed step (its log isn't searched) (absent for other runs; see cause.py),
            "fetch_failed": true when the summary read raised (absent otherwise),
-           "jobs_failed": true when the jobs read raised: runner and times unknown (absent otherwise)}
+           "jobs_failed": true when the jobs read raised: runner and times unknown (absent otherwise),
+           "data_bills_before": bill folders in the data repo just before a manual run of a pair (its "before":
+                      the summary's counts the scraper repo's last commit, which a seeded or caught-up data repo
+                      doesn't match); null when it couldn't be read whole (absent for other runs)}
 
 Only the scraper repos' public files and run history are read; nothing is written anywhere.
 """
@@ -160,6 +163,33 @@ def _maybe(fn, *args):
         raise
 
 
+def _data_bills_before(api, data, state, session, before):
+    """Bill folders for this session in the data repo at its last commit before `before` (the count_ours.py
+    definition). 0 when the repo has no commit, or no folder for the session, yet. Raises ValueError when the
+    listing is truncated (a partial count is never used)."""
+    try:
+        commits = api.get(f"repos/{data}/commits?until={before}&per_page=1")
+    except ApiError as e:
+        if e.status == 409:  # an empty repository
+            return 0
+        raise
+    if not commits:
+        return 0
+    sha = commits[0]["sha"]
+    entries = _maybe(api.get, f"repos/{data}/contents/country:us/state:{state}/sessions?ref={sha}")
+    folder = [e for e in entries or [] if e["type"] == "dir" and e["name"].lower() == (session or "").lower()]
+    if not folder:
+        return 0
+    bills = [e for e in api.get(f"repos/{data}/git/trees/{folder[0]['sha']}")["tree"]
+             if e["type"] == "tree" and e["path"] == "bills"]
+    if not bills:
+        return 0
+    tree = api.get(f"repos/{data}/git/trees/{bills[0]['sha']}")
+    if tree.get("truncated"):
+        raise ValueError("the bills listing is truncated")
+    return sum(1 for e in tree["tree"] if e["type"] == "tree")
+
+
 def fetch_repo(api, repo, now, since, known_ids):
     """One scraper repo (and its data repo). Every read that fails is named in repo['errors']."""
     r = dict(repo, cron_live=None, workflow_state=None, runs=[], warning_history=None,
@@ -203,6 +233,11 @@ def fetch_repo(api, repo, now, since, known_ids):
                 got = attempt(f"summary of run {run['id']}", lambda: _summary(api, scr, run["id"]))
                 if got:
                     rec["summary"], rec["summary_error"] = got
+                    if run["event"] != "schedule" and repo["kind"] == "pair" and rec["summary"]:
+                        # 12-10: NY's manual run said +10,908 (14,647 → 25,555); the data repo held 25,503 (+52)
+                        rec["data_bills_before"] = attempt(
+                            f"data repo bill count before run {run['id']}",
+                            lambda: _data_bills_before(api, data, repo["state"], repo["session"], run["created_at"]))
                 else:  # the read failed (detail in errors): the judge retries it for a while
                     rec["summary_error"], rec["fetch_failed"] = "summary could not be fetched", True
         r["runs"].append(rec)
