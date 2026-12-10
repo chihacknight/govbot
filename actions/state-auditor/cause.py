@@ -28,6 +28,17 @@ NAME_BEFORE_DOT = re.compile(r"\b[A-Z]\w*(?=\.\w+\()")
 
 UNREAD = "log not read"  # the cause of a failure whose log wasn't read: never a confirmed shared cause
 
+# Keys that say how runs failed, not what they died of: runs sharing one aren't shown to share a cause.
+GENERIC = ("stuck", "cancelled", "timed out")
+GENERIC_PREFIXES = ("no exception; failed in step ", "failure type ")
+
+
+def specific(key):
+    """Whether a cause key names what happened (an exception), so that runs sharing it share a cause. "log
+    not read", "no exception; failed in step X", stuck, cancelled, timed out and "failure type X" don't."""
+    return bool(key) and key != UNREAD and key not in GENERIC and not key.startswith(GENERIC_PREFIXES)
+
+
 # HTTP statuses that come from our side (the proxy), not from the state's site.
 OURS = {"407"}
 # Statuses that could be ours or the site's: the same one from several sites on one day is reported as

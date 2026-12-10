@@ -682,6 +682,30 @@ class FailureCauses(unittest.TestCase):
         _, rep = audit(repos)
         self.assertIn(f"`{cause.cause_key({'line': line})}`", rep["fleet"][0])  # the key: digits taken out
 
+    def test_generic_causes_are_never_a_confirmed_fleet_problem(self):
+        """Review #464, second 3: three states failing the same way (no exception in the same step,
+        cancelled, timed out, the same failure type) aren't shown to share an error."""
+        for key, how in [(None, 'a failure in step "Run scraper action", with no exception in the logs'),
+                         ("cancelled", "runs cancelled"), ("timed_out", "runs timed out")]:
+            repos = [repo(n, failing(100 * k, 1, None)) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+            if key:
+                for r in repos:
+                    r["runs"][0]["conclusion"] = key
+            _, rep = audit(repos)
+            line, = rep["fleet"]
+            self.assertNotIn("same error", line)
+            self.assertNotIn("one fleet problem", line)
+            self.assertIn(f"failed on 2026-12-10 the same way, {how} (AA, BB, CC), but a shared cause isn't confirmed", line)
+        repos = [repo(n, failing(100 * k, 3, None)) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        state, rep = audit(repos)
+        it, = rep["new_items"]
+        self.assertIn("failing the same way", it["what"])
+        self.assertIn("a shared cause isn't confirmed", it["what"])
+        for c in ("stuck", "cancelled", "timed out", "failure type SCRAPE_FAILED", cause.UNREAD,
+                  "no exception; failed in step X"):
+            self.assertFalse(cause.specific(c), c)
+        self.assertTrue(cause.specific("scrapelib.HTTPError 429 www.akleg.gov"))
+
     def test_one_cause_in_three_states_is_one_fleet_line(self):
         err = "ModuleNotFoundError: No module named 'openstates'"
         repos = [repo(n, failing(100 * k, 1, err)) for k, n in enumerate(["AA", "BB", "CC"], 1)]

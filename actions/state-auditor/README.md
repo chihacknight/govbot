@@ -64,7 +64,10 @@ this auditor can detect", never "verified".
 - **Fleet:** 3+ **states** failing on the same day **with the same cause** is one fleet item (3 days in a row
   → needs you), and those failures don't open per-state items. The cause is the exception's class plus, for
   HTTP errors, the status and the site (`scrapelib.HTTPError 429 www.akleg.gov`), otherwise the message with
-  URLs, numbers and scraper names taken out; with no exception, the failed step. A 407 (proxy
+  URLs, numbers and scraper names taken out; with no exception, the failed step. Only a cause that names an
+  exception is "the same error … one fleet problem". Runs failing the same way without one (no exception in
+  the same step, stuck, cancelled, timed out, the same failure type) are grouped too, but the line says "the
+  same way … a shared cause isn't confirmed". A 407 (proxy
   authentication) is our proxy's answer, so it's keyed without the site: a dead proxy is one fleet problem.
   The same 403 or 5xx from 3+ states' different sites on one day could be the sites or could be us (runner
   addresses, the proxy): the daily log says "Same error, different sites … possibly one cause on our side, not

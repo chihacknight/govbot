@@ -522,13 +522,17 @@ def judge(facts, settings_doc, state, now):
                         break
                     d -= dt.timedelta(days=1)
                 n_states = len({st for st, n in failed_by_day[latest][c]})
-                unread = c == cause_mod.UNREAD
                 label = _cause_label(c)
-                if unread:  # grouped by day alone, as before causes were read: say the cause isn't confirmed
+                if c == cause_mod.UNREAD:  # grouped by day alone, as before causes were read: not confirmed
                     line = (f"{len(names)} repos in {n_states} states failed on {latest} ({', '.join(names)}); their "
                             f"logs weren't read, so a shared cause isn't confirmed; {n_days} day(s) in a row")
                     what = (f"Fleet: {n_states} states failing on the same days, {n_days} days in a row "
                             f"({len(names)} repos on {latest}); their logs weren't read, so a shared cause isn't confirmed")
+                elif not cause_mod.specific(c):  # the same way of failing, not the same error (review, second 3)
+                    line = (f"{len(names)} repos in {n_states} states failed on {latest} the same way, {label} "
+                            f"({', '.join(names)}), but a shared cause isn't confirmed; {n_days} day(s) in a row")
+                    what = (f"Fleet: {n_states} states failing the same way, {n_days} days in a row "
+                            f"({len(names)} repos on {latest}): {label}; a shared cause isn't confirmed")
                 else:
                     line = (f"{len(names)} repos in {n_states} states failed on {latest} with the same error, {label} "
                             f"({', '.join(names)}): one fleet problem; {n_days} day(s) in a row")
@@ -581,7 +585,7 @@ def judge(facts, settings_doc, state, now):
                     who = sorted((st, n) for st, n in who if n not in grouped)
                     if not who:
                         continue
-                    if c == cause_mod.UNREAD or c.startswith("no exception"):
+                    if not cause_mod.specific(c):
                         unsure.append(f"{_cause_label(c)}: {', '.join(n for _, n in who)}")
                     elif len({st for st, _ in who}) > 1:
                         unsure.append(f"{', '.join(n for _, n in who)} share {_cause_label(c)} "
@@ -791,11 +795,21 @@ def _cause_label(c):
         return "cause unknown (their logs weren't read)"
     if c.startswith("no exception; failed in step "):
         return f"a failure in step \"{c[len('no exception; failed in step '):]}\", with no exception in the logs"
+    if c == "stuck":
+        return "runs stuck queued or running"
+    if c in ("cancelled", "timed out"):
+        return f"runs {c}"
+    if c.startswith("failure type "):
+        return f"{cause_mod.code(c[len('failure type '):])} in their summaries' failure type"
     return cause_mod.code(c)
 
 
 def _fleet_check(c):
-    if c == cause_mod.UNREAD or c.startswith("no exception"):
+    if c == "stuck":
+        return "the runners: Ida's, or GitHub's queue"
+    if c in ("cancelled", "timed out"):
+        return "what stopped them: timeout-minutes, a newer run of the same workflow, or a person"
+    if not cause_mod.specific(c):
         return ("the failed step in the newest runs' logs, then a change merged to govbot main just before the "
                 "first failed day (the Oct–Nov 2026 outage was Python 3.9 removed from the runners)")
     return f"what these runs share that gives {cause_mod.code(c)}: a change merged to govbot main, a dependency, or the runners"
