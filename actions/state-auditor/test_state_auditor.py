@@ -497,6 +497,43 @@ class FailureCauses(unittest.TestCase):
         self.assertEqual(cause.cause_key({"line": "socket.timeout: timed out"}), "socket.timeout: timed out")
         self.assertEqual(cause.cause_key({"line": "openstates.exceptions.EmptyScrape"}), "openstates.exceptions.EmptyScrape")
 
+    def test_only_the_failed_steps_lines_are_read(self):
+        """Review #464, second 2: a traceback the scrape step caught and logged is not the cause of a later
+        step's failure (a rejected push). The window comes from the failed step's times in the jobs API."""
+        import fetch
+        log = "\n".join([
+            "2026-12-09T10:00:01.1000000Z ##[group]Run chihacknight/govbot/actions/scrape@main",
+            "2026-12-09T10:02:00.1000000Z Traceback (most recent call last):",
+            '2026-12-09T10:02:00.1000000Z   File "/opt/x.py", line 3, in <module>',
+            "2026-12-09T10:02:00.1000000Z ValueError: caught, logged and skipped",
+            "2026-12-09T10:04:59.9000000Z scrape finished",
+            "2026-12-09T10:05:00.2000000Z ##[group]Run git push",
+            "2026-12-09T10:05:03.0000000Z  ! [rejected]        main -> main (fetch first)",
+            "2026-12-09T10:05:03.0000000Z error: failed to push some refs",
+            "2026-12-09T10:05:03.1000000Z ##[error]Process completed with exit code 1.",
+        ])
+        self.assertEqual(cause.last_exception(log), "ValueError: caught, logged and skipped")
+        self.assertIsNone(cause.last_exception(log, ("2026-12-09T10:05:00", "2026-12-09T10:05:03")))
+        self.assertEqual(cause.last_exception(log, ("2026-12-09T10:00:01", "2026-12-09T10:05:00")),
+                         "ValueError: caught, logged and skipped")
+
+        class Api:
+            def get(self, path):
+                return {"jobs": [{"id": 7, "status": "completed", "conclusion": "failure", "started_at": None,
+                                  "completed_at": None, "runner_name": None, "labels": [], "steps": [
+                                      {"name": "Run scraper action", "conclusion": "success",
+                                       "started_at": "2026-12-09T10:00:01Z", "completed_at": "2026-12-09T10:05:00Z"},
+                                      {"name": "Push", "conclusion": "failure",
+                                       "started_at": "2026-12-09T10:05:00Z", "completed_at": "2026-12-09T10:05:03Z"}]}]}
+
+            def job_log(self, repo, job_id):
+                return log
+        rec = fetch._jobs(Api(), "o/r", 1)
+        self.assertEqual(rec["failed_window"], ("2026-12-09T10:05:00", "2026-12-09T10:05:03"))
+        failure = fetch._failure(Api(), "o/r", rec)
+        self.assertEqual(failure, {"line": None, "step": "Push", "log_error": None, "retry": False})
+        self.assertEqual(cause.cause_key(failure), "no exception; failed in step Push")
+
     def test_one_word_scraper_names_group(self):
         """Review #464, 3: a core change breaking every session list is one cause, one-word state or not."""
         keys = {cause.cause_key({"line": f"openstates.exceptions.CommandError: no sessions from {n}.get_session_list()"})

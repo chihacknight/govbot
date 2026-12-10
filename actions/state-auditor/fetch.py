@@ -75,15 +75,23 @@ def _iso(t):
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _utc_seconds(s):
+    """An API time as "YYYY-MM-DDTHH:MM:SS" UTC, the form a job log's line stamps start with."""
+    return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
 def _jobs(api, repo, run_id):
     jobs = api.get(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")["jobs"]
     started = [j["started_at"] for j in jobs if j.get("started_at")]
     completed = [j["completed_at"] for j in jobs if j.get("completed_at")]
     all_done = jobs and all(j.get("status") == "completed" for j in jobs)
     failed = next((j for j in jobs if j.get("conclusion") == "failure"), None)
-    step = next((st.get("name") for st in (failed or {}).get("steps") or [] if st.get("conclusion") == "failure"), None)
+    step = next((st for st in (failed or {}).get("steps") or [] if st.get("conclusion") == "failure"), None)
+    window = None
+    if step and step.get("started_at") and step.get("completed_at"):
+        window = (_utc_seconds(step["started_at"]), _utc_seconds(step["completed_at"]))
     return {
-        "failed_job_id": failed and failed["id"], "failed_step": step,
+        "failed_job_id": failed and failed["id"], "failed_step": step and step.get("name"), "failed_window": window,
         "started_at": min(started) if started else None,
         "completed_at": max(completed) if all_done and completed else None,
         "runner_name": next((j["runner_name"] for j in jobs if j.get("runner_name")), None),
@@ -108,6 +116,7 @@ def _failure(api, repo, rec):
     reading it again could work (judge.py reads it again for RETRY_HOURS, refreshing only the cause)."""
     out = {"line": None, "step": rec.pop("failed_step", None), "log_error": None, "retry": False}
     job = rec.pop("failed_job_id", None)
+    window = rec.pop("failed_window", None)
     if not job:
         if rec.get("jobs_failed"):
             out["log_error"], out["retry"] = "jobs not read", True
@@ -115,7 +124,7 @@ def _failure(api, repo, rec):
             out["log_error"] = "no failed job in the run"
         return out
     try:
-        out["line"] = cause.last_exception(api.job_log(repo, job))
+        out["line"] = cause.last_exception(api.job_log(repo, job), window)  # the failed step's lines only
     except ApiError as e:
         out["log_error"] = str(e)
         # Gone (404, 410) or refused (401, 403, not a rate limit): reading again won't change the answer.
@@ -173,6 +182,7 @@ def fetch_repo(api, repo, now, since, known_ids):
                 rec["failure"] = _failure(api, scr, rec)
             rec.pop("failed_job_id", None)  # kept in "failure" only
             rec.pop("failed_step", None)
+            rec.pop("failed_window", None)
             if run["status"] == "completed":
                 got = attempt(f"summary of run {run['id']}", lambda: _summary(api, scr, run["id"]))
                 if got:

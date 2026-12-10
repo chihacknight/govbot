@@ -40,6 +40,8 @@ this auditor can detect", never "verified".
    `errors` (only the first 5 are kept, so more is flagged), plus `skipped_items`.
 4. A run that concluded "failure": its failed job's log is read (one API call per failed run) and the
    **last exception line** is kept (`cause.py`), e.g. `scrapelib.HTTPError: 429 while retrieving https://…`.
+   Only the failed step's lines are read (by the step's start and end in the jobs API), so a traceback
+   another step caught and logged is never the cause. One caught inside the failed step itself still could be.
    The daily log shows that line as code, so markdown never changes it. No exception in the log: the step that failed. Log not read: "failed
    before recording a result (log not read: why)", never a guess. The failure counts in its state's streak at
    once, and is shown once. A read that failed (a timeout, a reset connection, a rate limit) is tried again

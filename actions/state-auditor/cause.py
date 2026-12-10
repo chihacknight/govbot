@@ -12,7 +12,7 @@ import re
 
 MAX_LINE = 200
 # GitHub's job logs start every line with an ISO timestamp: "2026-12-08T20:49:53.1134676Z ".
-STAMP = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
+STAMP = re.compile(r"^\ufeff?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z ?")
 # A Python exception line by its name, for a log with no traceback: "pkg.mod.SomeError: message".
 EXCEPTION = re.compile(r"^((?:[A-Za-z_]\w*\.)*[A-Za-z]\w*(?:Error|Exception|Exit|Interrupt|Timeout|timeout|Scrape"
                        r"|Redirects))(?::\s*(.*))?$")
@@ -46,14 +46,24 @@ def code(text):
     return f"{fence}{pad}{text}{pad}{fence}"
 
 
-def last_exception(log):
+def last_exception(log, window=None):
     """The last Python exception line in a job log, or None.
+
+    `window`: the failed step's (start, end), "YYYY-MM-DDTHH:MM:SS" UTC, from the jobs API. Only the lines
+    stamped within it are read (the log names steps by their commands, not their names), so an exception
+    another step caught and logged is never this failure's cause (review #464, second 2). None: the whole log.
 
     First choice: the line that ends the last traceback (the first unindented line after "Traceback (most
     recent call last):"), whatever the exception is called: EmptyScrape, ReadTimeout, socket.timeout.
     Only with no traceback in the log: the last line that looks like an exception by its name."""
-    from_traceback, by_name, in_tb = None, None, False
+    from_traceback, by_name, in_tb, t = None, None, False, None
     for raw in (log or "").splitlines():
+        stamp = STAMP.match(raw)
+        if stamp:
+            t = stamp.group(1)
+        if window and not (t and window[0] <= t <= window[1]):
+            in_tb = False
+            continue
         line = STAMP.sub("", raw).rstrip()
         text = line.strip()
         if text == TRACEBACK:
