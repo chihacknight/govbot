@@ -419,13 +419,23 @@ class BadDays(unittest.TestCase):
         _, rep3 = audit([oh(), nj()], now=sunday + dt.timedelta(hours=12), state=s2)
         self.assertEqual((rep3["list_added"], rep3["list_removed"]), ([], []))
 
-    def test_list_changes_from_a_state_without_a_repo_list(self):
-        """The live state.json of 12-06 has no "repos": the repos it holds verdicts for stand in."""
-        s1, _ = audit([repo("VI", daily(1, 3, lambda k: fallback())), repo("OH", daily(10, 3, lambda k: fresh()))])
+    def test_no_list_changes_from_a_state_without_a_repo_list(self):
+        """Review #467, 1: the live state.json has no "repos", and its verdicts include sessions archived days
+        before (#451, #459). Today's list is saved and nothing is compared; the next run compares."""
+        archived = repo("AZ 57th", daily(30, 2, lambda k: fresh(), end="2026-12-06T05:00:00"))
+        s1, _ = audit([repo("VI", daily(1, 3, lambda k: fallback())), repo("OH", daily(10, 3, lambda k: fresh())),
+                       archived])
         del s1["repos"]
-        _, rep = audit([repo("OH", daily(10, 3, lambda k: fresh()))], now=NOW + dt.timedelta(days=1), state=s1)
-        self.assertEqual(rep["list_removed"], ["VI"])
-        self.assertEqual([it["name"] for it in rep["closed_items"]], ["VI"])
+        s2, rep = audit([repo("OH", daily(10, 3, lambda k: fresh())), repo("NJ", daily(20, 1, lambda k: fresh()))],
+                        now=NOW + dt.timedelta(days=1), state=s1)
+        self.assertEqual((rep["list_added"], rep["list_removed"]), ([], []))
+        self.assertEqual(rep["list_first"], 2)
+        self.assertIn("the auditor's list (2 repos) is saved for the first time", render.daily_log(rep))
+        # VI and AZ aren't checked today, whatever the last list was: their open items close, not fixed
+        self.assertEqual(sorted(it["name"] for it in rep["closed_items"]), ["AZ 57th", "VI"])
+        self.assertEqual(sorted(s2["repos"]), ["org/nj-scraper", "org/oh-scraper"])
+        _, rep = audit([repo("OH", daily(10, 3, lambda k: fresh()))], now=NOW + dt.timedelta(days=2), state=s2)
+        self.assertEqual((rep["list_added"], rep["list_removed"], rep["list_first"]), ([], ["NJ"], None))
 
     def test_no_list_changes_when_jurisdictions_unreadable(self):
         s1, _ = audit([repo("VI", daily(1, 3, lambda k: fallback()))])

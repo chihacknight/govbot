@@ -32,6 +32,9 @@ def daily_log(rep):
         out.append(f"**Needs you:** nothing new; {len(rep['open_items'])} open.")
     out.append("")
 
+    if rep.get("list_first") is not None:
+        out.append(f"**jurisdictions.yml:** the auditor's list ({rep['list_first']} repos) is saved for the first "
+                   f"time; changes to it are reported from the next run.")
     if rep["list_added"] or rep["list_removed"]:
         changes = []
         if rep["list_added"]:

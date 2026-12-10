@@ -307,17 +307,17 @@ def judge(facts, settings_doc, state, now):
               # Inputs that failed: their sections say "not checked", never a quiet result.
               "runs_not_checked": [], "bills_not_checked": [], "proxy_not_checked": [], "cron_not_checked": [],
               # Repos added to / removed from jurisdictions.yml since the last run, and the items closed with them.
-              "list_added": [], "list_removed": [], "closed_items": []}
+              "list_added": [], "list_removed": [], "closed_items": [], "list_first": None}
 
     repos = facts.get("repos") or []
     jur_error = facts.get("jurisdictions_error")
     listed = {r["scraper"]: r["name"] for r in repos}
-    # The list the last run checked. A state from before this was kept: the repos it holds verdicts for
-    # (every repo read gets an entry, even without runs).
+    # The list the last run checked. With none saved (a state from before this, or the first run), today's
+    # list is saved and nothing is compared: the repos a state holds verdicts for include sessions archived
+    # days ago, which would be named as removed "since the last run" (review #467, 1).
     prev_listed = state.get("repos")
-    if prev_listed is None and state:
-        names = {it["repo"]: it["name"] for it in items.values() if it.get("repo")}
-        prev_listed = {k: names.get(k, k.split("/")[-1]) for k in verdicts}
+    if prev_listed is None and not jur_error:
+        report["list_first"] = len(listed)
     if prev_listed is not None and not jur_error:
         report["list_added"] = sorted(n for k, n in listed.items() if k not in prev_listed)
         report["list_removed"] = sorted(n for k, n in prev_listed.items() if k not in listed)
