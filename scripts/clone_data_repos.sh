@@ -18,17 +18,24 @@
 #
 # Every repo that doesn't clone is named, in the log, as a ::warning:: and in the
 # step summary. A repo GitHub says doesn't exist (a session pair listed before it was
-# created) is listed apart from real failures. Without a credential helper (as on the
+# created) is listed apart from real failures, unless it is required: the first repo
+# govbot lists for a state (its history repo, or its only repo), which `govbot clone`
+# stops on. A required repo that isn't on GitHub (renamed, or made private) means a
+# whole state's history is gone from the site: that is an ::error::, not a
+# ::warning::. Without a credential helper (as on the
 # runner), GitHub answers a missing repo by asking for a username, which
 # GIT_TERMINAL_PROMPT=0 turns into "could not read Username ... terminal prompts
 # disabled"; every data repo is public, so that answer means "not on GitHub" too. Nothing is ever deleted: a folder that
 # already exists is reported and left alone.
 #
 # usage: govbot clone --list --json --no-sizes \
-#          | jq -r '.locales[].repos[] | "\(.repo) \(.folder)"' \
+#          | jq -r '.locales[].repos | to_entries[]
+#                  | "\(.value.repo) \(.value.folder) \(if .key == 0 then "required" else "optional" end)"' \
 #          | bash scripts/clone_data_repos.sh <repos_dir>
 #
-# Input: one "<owner>/<name> <folder>" per line. Clones 4 at a time.
+# Input: one "<owner>/<name> <folder> [required|optional]" per line; a line without the
+# third word counts as required, so a caller that leaves it out gets errors, not
+# silence. Clones 4 at a time.
 # Exit status: 0 even when some repos fail (the caller decides what is enough);
 # not 0 when the folder argument is missing or no repos came in on stdin.
 
@@ -44,7 +51,7 @@ GIT_TERMINAL_PROMPT=0
 export REPOS_DIR RESULTS GIT_TERMINAL_PROMPT
 
 clone_one() {
-  local repo=$1 folder=$2
+  local repo=$1 folder=$2 need=${3:-required}
   local dir="$REPOS_DIR/$folder" log="$RESULTS/$folder.log"
   if [ -e "$dir" ]; then
     echo "$repo: the folder $folder already exists; left alone" >> "$RESULTS/failed"
@@ -53,7 +60,11 @@ clone_one() {
   if ! git clone -q --depth 1 --filter=blob:none --no-checkout --single-branch \
         "https://github.com/$repo.git" "$dir" 2> "$log"; then
     if grep -q -i -e "not found" -e "terminal prompts disabled" "$log"; then
-      echo "$repo" >> "$RESULTS/missing"
+      if [ "$need" = optional ]; then
+        echo "$repo" >> "$RESULTS/missing"
+      else
+        echo "$repo" >> "$RESULTS/missing_required"
+      fi
     else
       echo "$repo: $(tail -1 "$log")" >> "$RESULTS/failed"
     fi
@@ -131,16 +142,21 @@ asked=$(printf '%s\n' "$input" | wc -l | tr -d ' ')
 
 df -h "$REPOS_DIR" | tail -1
 printf '%s\n' "$input" \
-  | xargs -P 4 -L 1 bash -c 'clone_one "$1" "$2"' _
+  | xargs -P 4 -L 1 bash -c 'clone_one "$1" "$2" "${3:-}"' _
 df -h "$REPOS_DIR" | tail -1
 
 count() { [ -f "$RESULTS/$1" ] && wc -l < "$RESULTS/$1" | tr -d ' ' || echo 0; }
-cloned=$(count cloned) missing=$(count missing) failed=$(count failed)
+cloned=$(count cloned) missing=$(count missing) missing_required=$(count missing_required) failed=$(count failed)
 
 {
   echo "### Data repos for the site (one commit each, without files/)"
   echo
-  echo "Asked for $asked; cloned $cloned ($(du -sh "$REPOS_DIR" | cut -f1) on disk); not on GitHub $missing; failed $failed."
+  echo "Asked for $asked; cloned $cloned ($(du -sh "$REPOS_DIR" | cut -f1) on disk); required but not on GitHub $missing_required; not on GitHub $missing; failed $failed."
+  if [ "$missing_required" != 0 ]; then
+    echo
+    echo "**Required but not on GitHub** (a state's history repo or only repo, which \`govbot clone\` stops on; renamed or made private?):"
+    sort "$RESULTS/missing_required" | sed 's/^/- /'
+  fi
   if [ "$missing" != 0 ]; then
     echo
     echo "**Not on GitHub** (listed in jurisdictions.yml or archive-repos.json, but GitHub has no such public repo):"
@@ -153,6 +169,7 @@ cloned=$(count cloned) missing=$(count missing) failed=$(count failed)
   fi
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
+[ "$missing_required" = 0 ] || sort "$RESULTS/missing_required" | sed 's/^/::error::a required repo is not on GitHub, so its state is missing from the site: /'
 [ "$missing" = 0 ] || sort "$RESULTS/missing" | sed 's/^/::warning::not on GitHub, not in the site: /'
 [ "$failed" = 0 ] || sort "$RESULTS/failed" | sed 's/^/::warning::did not clone, not in the site: /'
 exit 0
