@@ -25,7 +25,7 @@ groups:
       datasourceUid: $GRAFANA_METRICS_DATASOURCE_UID
       model:
         editorMode: code
-        expr: last_over_time(fleet_workflow_run_status{paused="false"}[6h])
+        expr: last_over_time(fleet_workflow_run_status{paused="false"}[38h])
         instant: true
         intervalMs: 1000
         maxDataPoints: 43200
@@ -79,7 +79,7 @@ groups:
       datasourceUid: $GRAFANA_METRICS_DATASOURCE_UID
       model:
         editorMode: code
-        expr: last_over_time(fleet_repo_data_commit_age_hours{paused="false"}[6h])
+        expr: last_over_time(fleet_repo_data_commit_age_hours{paused="false"}[38h])
         instant: true
         intervalMs: 1000
         maxDataPoints: 43200
@@ -134,7 +134,7 @@ groups:
       datasourceUid: $GRAFANA_METRICS_DATASOURCE_UID
       model:
         editorMode: code
-        expr: absent_over_time(fleet_collector_heartbeat_repos[6h])
+        expr: absent_over_time(fleet_collector_heartbeat_repos[38h])
         instant: true
         intervalMs: 1000
         maxDataPoints: 43200
@@ -169,7 +169,7 @@ groups:
     labels:
       service: fleet-monitor
     annotations:
-      summary: Fleet monitor has not reported in 6h
+      summary: Fleet monitor has not reported in 38h
       description: The collector itself has stopped shipping, so every other rule here is now blind rather
         than quiet — a green board means nothing until this clears. Check the Fleet Metrics workflow's
         recent runs.
@@ -190,8 +190,8 @@ groups:
       model:
         editorMode: code
         expr: (count(count by (state, org) (last_over_time(fleet_repo_data_commit_age_hours[24h]))) -
-          (count(count by (state, org) (last_over_time(fleet_repo_data_commit_age_hours[6h]))) or vector(0)))
-          unless absent_over_time(fleet_collector_heartbeat_repos[6h])
+          (count(count by (state, org) (last_over_time(fleet_repo_data_commit_age_hours[38h]))) or vector(0)))
+          unless absent_over_time(fleet_collector_heartbeat_repos[38h])
         instant: true
         intervalMs: 1000
         maxDataPoints: 43200

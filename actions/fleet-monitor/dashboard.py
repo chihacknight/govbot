@@ -18,13 +18,9 @@ DASHBOARD_UID = "fleet-monitor-overview"
 # re-renders and diffs to prove it still matches this module.
 DASHBOARD_PATH = "dashboards/fleet-overview.json"
 
-# GitHub Actions runs are currently arriving about once per day. Keep metric
-# panels populated from the latest collection for up to 24 hours. Samples older
-# than this are intentionally treated as missing.
-#
-# Size the look-back against that, never against the cron expression — a 3h
-# window read "No data" for the ~30 minutes after each long gap, which is
-# exactly how the board went blank the second time.
+# The largest gap in the available Fleet Metrics run history was 24.9742h,
+# rounded up here to 25h. The dashboard uses a 26h look-back, giving about
+# one hour of headroom. Samples older than 26h are treated as missing.
 OBSERVED_MAX_SWEEP_GAP_HOURS = 25
 
 # An instant query resolves against Prometheus's 5-minute staleness lookback, so
