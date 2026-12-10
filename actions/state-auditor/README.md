@@ -66,7 +66,9 @@ this auditor can detect", never "verified".
   addresses, the proxy): the daily log says "Same error, different sites … possibly one cause on our side, not
   confirmed", and each still counts in its own state's streak. Failures with different
   causes on the same day are each their own state's problem and count in its streak; the daily log says
-  "N repos failed on <day>, each for its own reason". (12-08: AK 34, NY 2025-2026 and WI 2025 were wrongly
+  "N repos failed on <day>, each for its own reason" only when every cause is known and no two states share
+  one; otherwise it says "not shown to be separate either" and names the unread logs, the causes shared
+  below 3 states, or the same status from different sites. (12-08: AK 34, NY 2025-2026 and WI 2025 were wrongly
   called one fleet problem: two different sites' 429s and New York's API change.) Two repos of one state
   sharing a cause (MO 2025 and 2025S1) are one state, not a fleet. Runs whose logs weren't read, including
   failures saved before causes were read, are "log not read": grouped by day, as before, and the line says the

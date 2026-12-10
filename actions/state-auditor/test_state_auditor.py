@@ -581,6 +581,8 @@ class FailureCauses(unittest.TestCase):
         self.assertIn("got `scrapelib.HTTPError` 403 from 3 different sites", rep["possibly_shared"][0])
         self.assertIn("not confirmed", rep["possibly_shared"][0])
         self.assertEqual(sorted(it["name"] for it in rep["new_items"]), ["AA", "BB", "CC"])
+        self.assertIn("not shown to be separate either: the same status from different sites, above",
+                      rep["separate_failures"][0])  # review #464, 9
 
     def test_cause_keys_of_the_real_failures(self):
         key = lambda line: cause.cause_key({"line": line, "step": STEP})
@@ -607,6 +609,28 @@ class FailureCauses(unittest.TestCase):
         lines = [l for x in rep["runs"] for l in x["lines"]]
         self.assertTrue(any(l.startswith(f"failed: {WI_429}") for l in lines))
         self.assertFalse(any("failed before recording a result" in l for l in lines))
+
+    def test_each_for_its_own_reason_only_when_shown(self):
+        """Review #464, 9: "each for its own reason" needs every cause known and none shared; two states
+        sharing one (below the fleet threshold) or a log not read says so instead."""
+        two_share = [repo("AA", failing(1, 1, "ValueError: same")), repo("BB", failing(10, 1, "ValueError: same")),
+                     repo("CC", failing(20, 1, "KeyError: other"))]
+        _, rep = audit(two_share)
+        self.assertEqual(rep["fleet"], [])
+        line, = rep["separate_failures"]
+        self.assertNotIn("each for its own reason", line)
+        self.assertIn("AA, BB share `ValueError: same` (2 states, under the 3 for a fleet problem)", line)
+        unread = [repo("AA", failing(1, 1, "ValueError: one")), repo("BB", failing(10, 1, "KeyError: two")),
+                  repo("CC", failing(20, 1, None))]
+        unread[2]["runs"][0]["failure"] = {"line": None, "step": STEP, "log_error": "HTTP 403: Forbidden"}
+        _, rep = audit(unread)
+        line, = rep["separate_failures"]
+        self.assertNotIn("each for its own reason", line)
+        self.assertIn("cause unknown (their logs weren't read): CC", line)
+        distinct = [repo("AA", failing(1, 1, "ValueError: one")), repo("BB", failing(10, 1, "KeyError: two")),
+                    repo("CC", failing(20, 1, "OSError: three"))]
+        _, rep = audit(distinct)
+        self.assertIn("each for its own reason", rep["separate_failures"][0])
 
     def test_one_cause_in_three_states_is_one_fleet_line(self):
         err = "ModuleNotFoundError: No module named 'openstates'"

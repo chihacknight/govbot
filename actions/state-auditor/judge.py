@@ -324,8 +324,8 @@ def judge(facts, settings_doc, state, now):
         current[key], fresh_final[key] = cur, new
 
     # Fleet days: a UTC day on which fleet_min_states distinct states had a scheduled run fail with the
-    # same cause. A verdict judged before causes were read has none: it is never grouped, so it counts in
-    # its own state's streak (calling it a fleet problem would be the guess this rule exists to stop).
+    # same cause. A verdict judged before causes were read is "log not read" (_migrate_causes): grouped by
+    # day, and the fleet line says the shared cause isn't confirmed.
     failed_by_day = defaultdict(lambda: defaultdict(set))  # day -> cause -> {(state, repo name)}
     failed_any = defaultdict(set)                          # day -> {(state, repo name)}
     for r in repos:
@@ -523,6 +523,7 @@ def judge(facts, settings_doc, state, now):
     # The same HTTP status (403, 5xx) from several states' own sites on one day: it could be the sites or
     # it could be us (the runners' addresses, the proxy). Said, never assumed: each failure still counts in
     # its own state's streak.
+    maybe_shared = set()  # repo names in a "same error, different sites" line
     if failed_by_day:
         newest = max(failed_by_day)
         if (now.date() - dt.date.fromisoformat(newest)).days <= 2:
@@ -536,23 +537,46 @@ def judge(facts, settings_doc, state, now):
                     g["hosts"].add(m.group(3))
             for (cls, status), g in sorted(by_status.items()):
                 if len(g["states"]) >= glob["fleet_min_states"] and len(g["hosts"]) > 1:
+                    maybe_shared |= g["names"]
                     report["possibly_shared"].append(
                         f"{len(g['names'])} repos in {len(g['states'])} states got `{cls}` {status} from "
                         f"{len(g['hosts'])} different sites on {newest} ({', '.join(sorted(g['names']))}): possibly "
                         f"one cause on our side (the runners' addresses or the proxy), not confirmed; each is "
                         f"counted as its own state's problem.")
 
-    # Several states failing the same day for different reasons: said once, so a busy day doesn't read
-    # as a coincidence of nothing; each failure has its own line below.
+    # Several states failing the same day outside any fleet group: said once, so a busy day doesn't read as
+    # a coincidence of nothing; each failure has its own line below. "Each for its own reason" only when it's
+    # shown (review #464, 9): every cause known and no two states sharing one; otherwise the line says what
+    # isn't known or is shared below the fleet threshold.
     if failed_any:
         newest = max(failed_any)
         if (now.date() - dt.date.fromisoformat(newest)).days <= 2:
             grouped = {n for c, names in fleet_groups.get(newest, {}).items() for n in names}
             own = sorted((st, n) for st, n in failed_any[newest] if n not in grouped)
             if len({st for st, _ in own}) >= glob["fleet_min_states"]:
-                report["separate_failures"].append(
-                    f"{len(own)} repos failed on {newest} ({', '.join(n for _, n in own)}), each for its own "
-                    f"reason: not a fleet problem; see each one below.")
+                names = ", ".join(n for _, n in own)
+                unsure = []
+                for c, who in sorted(failed_by_day.get(newest, {}).items()):
+                    who = sorted((st, n) for st, n in who if n not in grouped)
+                    if not who:
+                        continue
+                    if c == cause_mod.UNREAD or c.startswith("no exception"):
+                        unsure.append(f"{_cause_label(c)}: {', '.join(n for _, n in who)}")
+                    elif len({st for st, _ in who}) > 1:
+                        unsure.append(f"{', '.join(n for _, n in who)} share {_cause_label(c)} "
+                                      f"({len({st for st, _ in who})} states, under the {glob['fleet_min_states']} "
+                                      f"for a fleet problem)")
+                if maybe_shared & {n for _, n in own}:
+                    unsure.append("the same status from different sites, above")
+                if not unsure:
+                    report["separate_failures"].append(
+                        f"{len(own)} repos failed on {newest} ({names}), each for its own reason: not a fleet "
+                        f"problem; see each one below.")
+                else:
+                    report["separate_failures"].append(
+                        f"{len(own)} repos failed on {newest} ({names}): not a fleet problem by the rule "
+                        f"({glob['fleet_min_states']}+ states with the same cause), but not shown to be separate "
+                        f"either: {'; '.join(unsure)}. See each one below.")
 
     if ida_waiting:
         ida_waiting.sort()
