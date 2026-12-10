@@ -535,6 +535,22 @@ class FailureCauses(unittest.TestCase):
         self.assertEqual(failure, {"line": None, "step": "Push", "log_error": None, "retry": False})
         self.assertEqual(cause.cause_key(failure), "no exception; failed in step Push")
 
+    def test_log_lines_inside_a_traceback_are_not_the_exception(self):
+        """Review #464, second 6: "WARNING:scrapelib:sleeping 10 s" printed inside a traceback isn't the
+        exception; the line that is still is."""
+        log = "\n".join(["2026-12-08T10:00:01.0000000Z Traceback (most recent call last):",
+                         '2026-12-08T10:00:01.0000000Z   File "/opt/x.py", line 3, in <module>',
+                         "2026-12-08T10:00:01.0000000Z WARNING:scrapelib:sleeping for 10 seconds before retry",
+                         "2026-12-08T10:00:01.0000000Z INFO:openstates:save bill SB 806",
+                         "2026-12-08T10:00:11.0000000Z Retrying: https://x.gov/a",
+                         "2026-12-08T10:00:12.0000000Z scrapelib.HTTPError: 500 while retrieving https://x.gov/a"])
+        self.assertEqual(cause.last_exception(log), "scrapelib.HTTPError: 500 while retrieving https://x.gov/a")
+        for name in ("WARNING", "INFO", "Retrying", "openstates.scrape"):
+            self.assertFalse(cause.exception_shaped(name), name)
+        for name in ("scrapelib.HTTPError", "socket.timeout", "socket.gaierror", "KeyError", "SystemExit",
+                     "openstates.exceptions.EmptyScrape", "lxml.etree.XMLSyntaxError", "StopIteration"):
+            self.assertTrue(cause.exception_shaped(name), name)
+
     def test_one_word_scraper_names_group(self):
         """Review #464, 3: a core change breaking every session list is one cause, one-word state or not."""
         keys = {cause.cause_key({"line": f"openstates.exceptions.CommandError: no sessions from {n}.get_session_list()"})

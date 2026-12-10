@@ -21,6 +21,23 @@ EXCEPTION = re.compile(r"^((?:[A-Za-z_]\w*\.)*[A-Za-z]\w*(?:Error|Exception|Exit
 # Any exception line: a dotted name, then optionally ": message" (the line that ends a traceback).
 ANY_EXCEPTION = re.compile(r"^((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*)(?::\s*(.*))?$")
 TRACEBACK = "Traceback (most recent call last):"
+LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "WARN", "ERROR", "CRITICAL", "FATAL", "NOTICE"}
+# An undotted exception (a builtin, or one defined in __main__) by its name's ending.
+BUILTIN_END = re.compile(r"(?:Error|Exception|Warning|Exit|Interrupt|Iteration|Timeout)$")
+
+
+def exception_shaped(name):
+    """Whether a name looks like an exception class, so a log line inside a traceback isn't taken for one
+    ("WARNING:scrapelib:sleeping 10 s", review #464, second 6): a dotted name ending in a class name
+    (scrapelib.HTTPError, openstates.exceptions.EmptyScrape) or in error/timeout (socket.timeout,
+    socket.gaierror); an undotted one ending like a builtin (KeyError, SystemExit, StopIteration)."""
+    parts = name.split(".")
+    if parts[0] in LOG_LEVELS:
+        return False
+    last = parts[-1]
+    if len(parts) > 1:
+        return (last[:1].isupper() and any(c.islower() for c in last)) or bool(re.search(r"(?:error|timeout)$", last))
+    return bool(BUILTIN_END.search(last))
 URL_HOST = re.compile(r"https?://([^/\s'\"?#]+)")
 URL = re.compile(r"https?://\S+")
 STATUS = re.compile(r"\b([1-5]\d\d)\b")
@@ -90,7 +107,8 @@ def last_exception(log, window=None):
         if in_tb:
             if not text or line[:1] in (" ", "\t"):
                 continue  # the frames ("  File ...", "    raise ...")
-            if ANY_EXCEPTION.match(text):  # the exception's own shape; an interleaved log line is skipped
+            m = ANY_EXCEPTION.match(text)
+            if m and exception_shaped(m.group(1)):  # an interleaved log line is skipped
                 from_traceback, in_tb = text, False
             continue
         m = EXCEPTION.match(text)
