@@ -58,7 +58,10 @@ set -uo pipefail
 repos_dir=${1:?usage: clone_data_repos.sh <repos_dir> (repo and folder lines on stdin)}
 mkdir -p "$repos_dir"
 REPOS_DIR=$(cd "$repos_dir" && pwd)
-RESULTS=$(mktemp -d)
+# The per-repo logs and result lists, in $TMPDIR (macOS's mktemp ignores it without a
+# template); removed when the script ends.
+RESULTS=$(mktemp -d "${TMPDIR:-/tmp}/clone_data_repos.XXXXXX")
+trap 'rm -rf "$RESULTS"' EXIT
 # A repo that doesn't exist answers "not found", or asks for a username when there's
 # no credential helper; never wait for a password. A local or SSH address that doesn't
 # exist answers "does not appear to be a git repository".

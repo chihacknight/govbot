@@ -51,11 +51,15 @@ def mirror(root: Path) -> Path:
 
 
 def run(base: Path, repos_dir: Path, lines, path=None):
-    env = {**ENV, "GOVBOT_CLONE_BASE_URL": f"file://{base}/"}  # the trailing / is dropped
+    tmp = base.parent / "tmpdir"  # the script's own temporary folder goes here, and must be gone after
+    tmp.mkdir(exist_ok=True)
+    env = {**ENV, "GOVBOT_CLONE_BASE_URL": f"file://{base}/", "TMPDIR": str(tmp)}  # the trailing / is dropped
     if path:
         env["PATH"] = f"{path}{os.pathsep}{env['PATH']}"
-    return subprocess.run(["bash", str(SCRIPT), str(repos_dir)], input="".join(l + "\n" for l in lines),
-                          env=env, capture_output=True, text=True)
+    r = subprocess.run(["bash", str(SCRIPT), str(repos_dir)], input="".join(l + "\n" for l in lines),
+                       env=env, capture_output=True, text=True)
+    assert not list(tmp.iterdir()), f"left behind: {list(tmp.iterdir())}"
+    return r
 
 
 def normalized(out: str, root: Path) -> str:
