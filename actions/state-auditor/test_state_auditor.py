@@ -756,6 +756,24 @@ class FailureCauses(unittest.TestCase):
                             for line in rep["fleet"]), rep["fleet"])
         self.assertEqual(rep["new_items"], [])  # one day of each state's own cause isn't a streak yet
 
+    def test_closed_message_only_for_the_migrated_item(self):
+        """Review #464, second 4: an unread-logs fleet item of today's code closes without the migration's
+        "grouped failures by day before their logs were read" message."""
+        unread = {"line": None, "step": STEP, "log_error": "HTTP 500: Server Error", "retry": False}
+        repos = []
+        for k, n in enumerate(["AA", "BB", "CC"], 1):
+            runs = failing(100 * k, 3, None)
+            for r in runs:
+                r["failure"] = dict(unread)
+            repos.append(repo(n, runs))
+        state, rep = audit(repos)
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["fleet"])
+        for k, r in enumerate(repos, 1):
+            r["runs"] = daily(900 + 10 * k, 1, lambda _: fresh(), end="2026-12-13T05:00:00")
+        state, rep = audit(repos, now=at("2026-12-13T20:00:00"), state=state)
+        self.assertFalse(any(k.startswith("fleet:") for k in state["items"]))
+        self.assertFalse(any("is closed" in line for line in rep["fleet"]), rep["fleet"])
+
     def test_unread_logs_are_never_a_confirmed_cause(self):
         """Review #464, 1: a log that couldn't be read (the step still known) is "log not read", so three
         states are not one confirmed fleet problem."""

@@ -219,7 +219,8 @@ OLD_FLEET_KEY = "fleet:failing"  # the one fleet item, grouped by day alone, bef
 def _migrate_causes(verdicts, items, cleared):
     """State saved before failure causes were read (review #464, 8): its failed verdicts' logs were never
     read, so their cause is "log not read" (grouped by day, never a confirmed cause, as before), and the
-    old fleet item becomes that cause's item, keeping its start. Returns the item's key if it was moved."""
+    old fleet item becomes that cause's item, keeping its start, marked `migrated_from` so its closing
+    can be explained (and no other item's)."""
     for vs in verdicts.values():
         for rid, v in vs.items():
             if v.get("result") == "failed" and "cause" not in v:
@@ -227,8 +228,7 @@ def _migrate_causes(verdicts, items, cleared):
     new = fleet_key(cause_mod.UNREAD)
     for d in (items, cleared):
         if OLD_FLEET_KEY in d:
-            d.setdefault(new, d.pop(OLD_FLEET_KEY))
-    return new if new in items else None
+            d.setdefault(new, dict(d.pop(OLD_FLEET_KEY), migrated_from=OLD_FLEET_KEY))
 
 
 def slim(v):
@@ -286,7 +286,7 @@ def judge(facts, settings_doc, state, now):
     reported_bills = {k: dict(v) for k, v in (state.get("new_bills_reported") or {}).items()}
     fleet_dropped_reported = set(state.get("fleet_dropped_reported") or [])
     glob, _ = settings_mod.resolve(settings_doc, "__fleet__", None, "")
-    migrated_fleet = _migrate_causes(verdicts, items, cleared)
+    _migrate_causes(verdicts, items, cleared)
 
     report = {"now": now_s, "first_run": prev_run is None, "repos_checked": 0, "unreadable": [],
               "jurisdictions_error": facts.get("jurisdictions_error"),
@@ -631,11 +631,12 @@ def judge(facts, settings_doc, state, now):
             it = items.pop(k)
             repo_seq = sorted((v["created_at"] for v in verdicts.get(it.get("repo"), {}).values() if v["scheduled"]))
             cleared[k] = dict(it, cleared_at=now_s, cleared_after_run=repo_seq[-1] if repo_seq else now_s)
-    if migrated_fleet and migrated_fleet in cleared and cleared[migrated_fleet]["cleared_at"] == now_s:
-        report["fleet"].append(
-            f"The fleet item open since {cleared[migrated_fleet]['since'][:10]} is closed: it grouped failures by "
-            f"day before their logs were read, so a shared cause was never confirmed; the failures since have "
-            f"their own causes, shown with each state.")
+    for k, it in sorted(cleared.items()):  # review #464, second 4: only the item moved from fleet:failing
+        if it.get("migrated_from") == OLD_FLEET_KEY and it["cleared_at"] == now_s:
+            report["fleet"].append(
+                f"The fleet item open since {it['since'][:10]} is closed: it grouped failures by day before their "
+                f"logs were read, so a shared cause was never confirmed; the failures since are shown with each "
+                f"state.")
     for k in list(cleared):
         if hours(ts(cleared[k]["cleared_at"]), now) > 24 * 14:
             del cleared[k]
