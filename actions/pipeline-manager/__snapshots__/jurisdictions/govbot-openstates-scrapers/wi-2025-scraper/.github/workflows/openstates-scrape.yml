@@ -60,12 +60,12 @@ env:
   # just via a manual workflow_dispatch opt-out (confirmed on MA: every
   # schedule-triggered run since Tinyproxy became the self-hosted default
   # was killed at exactly 6h00m, never completing).
-  USE_PROXY: ${{ 'ubuntu-latest' == 'self-hosted' && 'false' != 'true' && !(github.event_name == 'workflow_dispatch' && inputs.use-self-hosted) }}
+  USE_PROXY: ${{ 'self-hosted' == 'self-hosted' && 'true' != 'true' && !(github.event_name == 'workflow_dispatch' && inputs.use-self-hosted) }}
 
 jobs:
   scrape:
     name: "🕷️ Scrape Data"
-    runs-on: ${{ ('false' == 'true' || (github.event_name == 'workflow_dispatch' && inputs.use-self-hosted)) && 'self-hosted' || ('ubuntu-latest' == 'self-hosted' && 'ubuntu-latest' || 'ubuntu-latest') }}
+    runs-on: ${{ ('true' == 'true' || (github.event_name == 'workflow_dispatch' && inputs.use-self-hosted)) && 'self-hosted' || ('self-hosted' == 'self-hosted' && 'ubuntu-latest' || 'self-hosted') }}
     # Per-state override (scrape_timeout_minutes in jurisdictions.yml) -- this
     # used to be a one-off hand-edit directly on FL's live workflow file (raised
     # to 24h after its default 12h was hit mid-scrape), which silently reverted

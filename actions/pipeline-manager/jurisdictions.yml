@@ -40,11 +40,13 @@ states:
     sessions:
     - id: '34'
       seed: true
-      runner: github
+      runner: self-hosted
       # Catch-up (2026-12-06): paused since 09-29; OpenStates has 2 bills with newer actions.
       # Daily until the session is archived (12-06 rule).
-      # runner: github is a test: no address block is recorded for AK's proxy. It goes back to
-      # the proxy only if a GitHub run with a cold cache proves one.
+      # runner: self-hosted (Ida) is a test (2026-12-10): on GitHub, akleg.gov answered 429 within
+      # minutes on 12-07 to 12-09, and it now sits behind a Cloudflare browser challenge. If Ida
+      # also gets challenge pages, no runner helps (a challenge isn't an address block): AK 34
+      # becomes a named gap.
     old_repos:
       status: history
       scraper: govbot-history/ak-legislation-scraper
@@ -836,8 +838,12 @@ states:
     sessions:
     - id: '2025'
       seed: true
+      runner: self-hosted
       # Catch-up (2026-12-06): last complete scrape 09-26; 3 bills have newer actions.
       # Daily until the session is archived (12-06 rule).
+      # runner: self-hosted (Ida), 2026-12-10: docs.legis.wisconsin.gov throttles GitHub's runner
+      # (429 on 12-08 and 12-09, H3_RATE_LIMITED, not a block); the same pages answer from
+      # elsewhere.
     old_repos:
       status: history
       scraper: govbot-history/wi-legislation-scraper
