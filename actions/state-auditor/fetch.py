@@ -13,9 +13,10 @@ replayed. Shape:
     run = {"id", "event", "status", "conclusion", "created_at", "html_url", "started_at", "completed_at",
            "runner_name", "waiting_self_hosted", "summary": {...} | null, "summary_error": str | null,
            "known": bool (already judged: jobs, summary and log not fetched again),
-           "failure": {"line", "step", "log_error", "retry"} for a run that concluded "failure": the last
-                      exception line of its failed job's log, the failed step's name, why the log couldn't be
-                      read, and whether reading it again could work (absent for other runs; see cause.py),
+           "failure": {"line", "step", "log_error", "retry", ["no_failed_job"]} for a run that concluded
+                      "failure": the last exception line of its failed job's log, the failed step's name, why
+                      the log couldn't be read, whether reading it again could work, and no_failed_job: true
+                      when no job concluded "failure" (absent for other runs; see cause.py),
            "fetch_failed": true when the summary read raised (absent otherwise),
            "jobs_failed": true when the jobs read raised: runner and times unknown (absent otherwise)}
 
@@ -120,8 +121,8 @@ def _failure(api, repo, rec):
     if not job:
         if rec.get("jobs_failed"):
             out["log_error"], out["retry"] = "jobs not read", True
-        else:
-            out["log_error"] = "no failed job in the run"
+        else:  # e.g. its job was cancelled by timeout-minutes: there's no failed job's log to read
+            out["no_failed_job"] = True
         return out
     try:
         out["line"] = cause.last_exception(api.job_log(repo, job), window)  # the failed step's lines only

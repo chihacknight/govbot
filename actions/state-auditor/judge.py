@@ -206,6 +206,9 @@ def _failure_words(failure):
         return "failed before recording a result (its log wasn't read)"
     if failure.get("line"):
         return cause_mod.code(cause_mod.short(failure["line"]))
+    if failure.get("no_failed_job"):
+        return ("failed, but none of its jobs concluded \"failure\" (one may have been cancelled, e.g. by "
+                "timeout-minutes), so there's no failed job's log to read")
     if failure.get("log_error"):
         return f"failed before recording a result (log not read: {failure['log_error']})"
     if failure.get("step"):
@@ -798,6 +801,8 @@ def _cause_label(c):
         return f"a failure in step \"{c[len('no exception; failed in step '):]}\", with no exception in the logs"
     if c == "stuck":
         return "runs stuck queued or running"
+    if c == cause_mod.NO_FAILED_JOB:
+        return "runs that failed with no failed job (no log to read)"
     if c in ("cancelled", "timed out"):
         return f"runs {c}"
     if c.startswith("failure type "):
@@ -808,7 +813,7 @@ def _cause_label(c):
 def _fleet_check(c):
     if c == "stuck":
         return "the runners: Ida's, or GitHub's queue"
-    if c in ("cancelled", "timed out"):
+    if c in ("cancelled", "timed out", cause_mod.NO_FAILED_JOB):
         return "what stopped them: timeout-minutes, a newer run of the same workflow, or a person"
     if not cause_mod.specific(c):
         return ("the failed step in the newest runs' logs, then a change merged to govbot main just before the "

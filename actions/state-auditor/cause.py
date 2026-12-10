@@ -48,7 +48,8 @@ NAME_BEFORE_DOT = re.compile(r"\b[A-Z]\w*(?=\.\w+\()")
 UNREAD = "log not read"  # the cause of a failure whose log wasn't read: never a confirmed shared cause
 
 # Keys that say how runs failed, not what they died of: runs sharing one aren't shown to share a cause.
-GENERIC = ("stuck", "cancelled", "timed out")
+NO_FAILED_JOB = "no failed job"  # the run failed, but none of its jobs did (one cancelled, e.g. by timeout-minutes)
+GENERIC = ("stuck", "cancelled", "timed out", NO_FAILED_JOB)
 GENERIC_PREFIXES = ("no exception; failed in step ", "failure type ")
 
 
@@ -150,6 +151,8 @@ def cause_key(failure):
         msg = NAME_BEFORE_DOT.sub("<scraper>", msg)
         msg = re.sub(r"\d+", "#", msg)
         return f"{cls}: {' '.join(msg.split())}".rstrip(": ")
+    if failure.get("no_failed_job"):
+        return NO_FAILED_JOB
     if failure.get("log_error"):
         return UNREAD  # the step is known, but not what happened in it: never a confirmed cause
     if failure.get("step"):

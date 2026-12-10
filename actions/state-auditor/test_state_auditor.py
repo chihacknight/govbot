@@ -913,6 +913,21 @@ class FailureCauses(unittest.TestCase):
         self.assertTrue(retry(None, {"jobs_failed": True}))
         self.assertFalse(retry(None, {}))
 
+    def test_a_run_with_no_failed_job_says_so(self):
+        """Review #464, second 8: a failed run whose job was cancelled (timeout-minutes) has no log to read;
+        that isn't "log not read"."""
+        import fetch
+        failure = fetch._failure(None, "o/r", {})
+        self.assertEqual(failure, {"line": None, "step": None, "log_error": None, "retry": False, "no_failed_job": True})
+        self.assertEqual(cause.cause_key(failure), cause.NO_FAILED_JOB)
+        self.assertFalse(cause.specific(cause.NO_FAILED_JOB))
+        runs = failing(1, 1, None)
+        runs[0]["failure"] = failure
+        _, rep = audit([repo("XX", runs)])
+        shown = rep["runs"][0]["lines"][0]
+        self.assertIn('none of its jobs concluded "failure"', shown)
+        self.assertNotIn("log not read", shown)
+
     def test_unreadable_log_says_so(self):
         runs = failing(1, 1, None)
         runs[0]["failure"] = {"line": None, "step": STEP, "log_error": "HTTP 410: Gone"}

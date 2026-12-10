@@ -43,7 +43,8 @@ this auditor can detect", never "verified".
    Only the failed step's lines are read (by the step's start and end in the jobs API), so a traceback
    another step caught and logged is never the cause. One caught inside the failed step itself still could be.
    The daily log shows that line as code, so markdown never changes it. No exception in the log: the step that failed. Log not read: "failed
-   before recording a result (log not read: why)", never a guess. The failure counts in its state's streak at
+   before recording a result (log not read: why)", never a guess. A failed run with no failed job (one
+   cancelled, e.g. by timeout-minutes) says so: there's no log to read. The failure counts in its state's streak at
    once, and is shown once. A read that failed (a timeout, a reset connection, a rate limit) is tried again
    on each audit for 48 h, and only its cause is refreshed; a log that's gone (404, 410) or refused (401,
    403) isn't read again. (Tested 12-10: the auditor's GITHUB_TOKEN, with this workflow's permissions, reads
