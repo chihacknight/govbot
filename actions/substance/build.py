@@ -138,7 +138,7 @@ def text_name(fn, ext):
 
 def kind_of(media_type):
     m = (media_type or "").lower()
-    return "xml" if "xml" in m else "html" if "html" in m else "pdf" if "pdf" in m else None
+    return "html" if "html" in m else "xml" if "xml" in m else "pdf" if "pdf" in m else None  # xhtml+xml is html
 
 
 def read_extracted(path):
@@ -203,7 +203,8 @@ def _extract_fn(module, fn):
 
 def served_kind(content_type, body, labelled):
     """html or xml: what the server sent (its content type, else the first bytes), the scraper's label for the
-    link only when those say nothing. UT's scraper labels its fiscal notes text/xml; the server sends HTML."""
+    link only when those say nothing. UT's scraper labels its fiscal notes text/xml; the server sends HTML.
+    None when it is neither (e.g. a PDF answer): not read, rather than read as HTML."""
     k = kind_of(content_type)
     if k in ("html", "xml"):
         return k
@@ -212,7 +213,9 @@ def served_kind(content_type, body, labelled):
         return "html"
     if head.startswith(b"<?xml"):
         return "xml"
-    return kind_of(labelled) if kind_of(labelled) in ("html", "xml") else "html"
+    if k or head.startswith(b"%pdf"):  # the server said, or the bytes show, something else
+        return None
+    return kind_of(labelled) if kind_of(labelled) in ("html", "xml") else None
 
 
 def read_document(kind, body):
@@ -346,6 +349,9 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
         dup = next((x for x in have_src[l["source"]] if x["id"] == l["id"]), None)
         if dup:
             again = f"listed again{' as ' + repr(l['label']) if l['label'] and l['label'] != dup['label'] else ''}"
+            url, dup_url = (l["link"] or (l["original"] or {}).get("source_url")), (dup["link"] or (dup["original"] or {}).get("source_url"))
+            if url and url != dup_url:
+                again += f", at {url}"
             dup["state_note"] = f"{dup['state_note']}; {again}" if dup["state_note"] else again
             stats["duplicate_ids_merged"][l["source"]] += 1
             return
@@ -487,14 +493,21 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             sha = hashlib.sha256(body).hexdigest()
             assert sha == fetched["sha256"], f"fetched body changed: {fetched['sha256']}"
             kind = served_kind(fetched.get("content_type"), body, lk.get("media_type"))
+            if kind is None:  # neither HTML nor XML: this program doesn't read it (no file added)
+                add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="tried_failed", link=lk.get("url"),
+                         caveats=["fetched_later", {"code": "parsing_failed", "says": CAVEATS["parsing_failed"] +
+                                  f" (the server sent {fetched.get('content_type') or 'something that is neither HTML nor XML'}; this program reads only HTML and XML)"}],
+                         where_to_get_it="the link", **{**common, "state_note": "; ".join(x for x in (common["state_note"], why) if x)}))
+                return None
             labelled = kind_of(lk.get("media_type"))
             if labelled and labelled != kind:  # the state's label and what its server sent disagree: say so
                 stats["documents_label_differs"][f"{labelled}->{kind}"] += 1
                 common = {**common, "state_note": "; ".join(x for x in (common["state_note"],
                           f"the state's link says {lk.get('media_type')}, its server sent {fetched.get('content_type') or kind}; read as {kind}") if x)}
             text, tool, err = read_document(kind, body)
-            if lk["url"] in url_paths:  # the same document listed again in this bill: one file
-                path = url_paths[lk["url"]]
+            if lk["url"] in url_paths or sha in sha_paths:  # the same document again in this bill (same link or same bytes): one file
+                path = url_paths.get(lk["url"]) or sha_paths[sha]
+                url_paths[lk["url"]] = path
             else:
                 name = safe_filename(lk["url"], d.get("note", ""), kind)
                 stem, ext = name.rsplit(".", 1)
@@ -505,7 +518,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                     name = next(f"{stem}_{i}.{ext}" for i in range(2, 99) if f"{stem}_{i}.{ext}".lower() not in used_names)
                     stats["documents_renamed"][s] += 1
                 used_names.add(name.lower())
-                path = url_paths[lk["url"]] = f"{rel_dir}/files/documents/{name}"
+                path = url_paths[lk["url"]] = sha_paths[sha] = f"{rel_dir}/files/documents/{name}"
                 stats["documents_to_add"].append({"path": path, "blob": sha, "bytes": len(body)})
             original = {"branch": ORIGINALS_ON, "path": path, "sha256": sha, "bytes": len(body),
                         "media_type": fetched.get("content_type") or lk.get("media_type"), "source_url": lk.get("url"),
@@ -538,6 +551,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
     # (decision 8) and, given --documents, become lines with their text. The rest are the state's link.
     used_names = set()  # files/documents/ names in this bill, lower-cased (a clone on macOS ignores case)
     url_paths = {}  # a fetched document's url -> its path, so a document listed twice is one file
+    sha_paths = {}  # ... and its sha256 -> its path, so two links to the same bytes are one file too
     for di, d in enumerate(md.get("documents") or []):
         rule = first_match(cfg.get("document_sources", []), d.get("note", ""))
         if not rule or rule.get("skip"):
@@ -725,6 +739,8 @@ def main():
     sys.path.insert(0, HERE)
     import check
     sample = arg("--rehash-sample")
+    if sample is not None and int(sample) < 1:
+        sys.exit("--rehash-sample must be 1 or more (leave it out to re-hash every original)")
     result = check.run(st, REPO, OUT, built=built, rehash_sample=int(sample) if sample else None)
     json.dump(result, open(f"{OUT}/{st}.checks.json", "w"), indent=1)
     print(check.summary(result))

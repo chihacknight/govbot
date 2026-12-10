@@ -9,14 +9,16 @@ What is checked:
 - the files: one per bill this run built, and no other substance.jsonl under the session (a leftover from an
   earlier run would otherwise look like this run's output);
 - <st>.stats.json: its bill and line counts match the files;
-- every original a line points to: present (in the repo, or in <st>.documents.json to be added), its size
-  and its sha256 right. All of them are re-hashed unless --rehash-sample N is given (then N, at random);
+- every original a line points to: it has a sha256; it is present (in the repo, or in <st>.documents.json to
+  be added) and its size is right, for all of them; its sha256 is right, all of them re-hashed unless
+  --rehash-sample N is given (then N, at random; N must be 1 or more);
 - <st>.documents.json: each file to add has its blob, the blob hashes to its name, a line points to it, no
   two share a path (ignoring case: a clone on macOS ignores it), and none would overwrite a different file
   already in the repo or differ from one only in case;
 - parsing_failed per source: of the documents govbot holds for that source, how many it couldn't read.
-  Flagged (not failed) above FLAG_SHARE, so a reader or extractor problem shows before the lines are
-  committed. The other reasons for tried_failed are counted beside it.
+  Flagged above FLAG_SHARE, so a reader or extractor problem shows before the lines are committed; the run
+  fails above FAIL_SHARE, so a broken reader can't be committed by a run nobody reads. The other reasons for
+  tried_failed are counted beside it.
 
 usage: python3 check.py <st> --repo <data repo> --out <dir> [--rehash-sample N]
        (run with the venv that has jsonschema; exits 1 when a check fails)
@@ -28,6 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCES = ["state_title", "state_tags", "state_statutes", "state_summary", "sponsor_statement", "fiscal_note",
            "committee_report", "state_text", "pdf_text", "amendment_text", "amendment_summary"]
 FLAG_SHARE, FLAG_MIN = 0.05, 3  # parsing_failed: flagged when over 5% of the held documents, and at least 3
+FAIL_SHARE, FAIL_MIN = 0.5, 10  # ... and the run fails at 50% or more, and at least 10
 
 
 def sha256_of(path):
@@ -40,6 +43,8 @@ def sha256_of(path):
 
 def run(st, repo, out, built=None, rehash_sample=None):
     """built: the bill folders this run wrote (from build.py); None when run on its own."""
+    if rehash_sample is not None and rehash_sample < 1:
+        raise ValueError("rehash_sample must be 1 or more (None re-hashes every original)")
     cfg = json.load(open(f"{HERE}/states.json"))[st]
     sess = cfg["session"]
     rel_base = f"country:us/state:{st}/sessions/{sess}/bills"
@@ -94,7 +99,9 @@ def run(st, repo, out, built=None, rehash_sample=None):
                 problem("tried_failed without a reason", where)
             codes = {c["code"] for c in d["caveats"]}
             o = d["original"]
-            if o and o.get("sha256"):
+            if o and not o.get("sha256"):
+                problem("original without a sha256", f"{where} {o.get('path')}")
+            elif o:
                 if not o["path"].startswith(f"{rel_base}/{b}/"):
                     problem("original outside the bill's folder", f"{where} {o['path']}")
                 originals[o["path"]].append((o["sha256"], o.get("bytes"), where))
@@ -144,19 +151,23 @@ def run(st, repo, out, built=None, rehash_sample=None):
     for p in paths:
         if len({s for s, _, _ in originals[p]}) > 1:
             problem("lines give one original different checksums", p)
-    if rehash_sample is not None:
-        random.seed(1)
-        paths = random.sample(paths, min(rehash_sample, len(paths)))
-    rehashed = 0
-    for p in paths:
+    present = []
+    for p in paths:  # every original: there, and the right size
         sha, size, where = originals[p][0]
         f = to_add.get(p) or f"{repo}/{p}"
         if not os.path.exists(f):
             problem("original neither in the repo nor to be added", f"{where} {p}")
             continue
-        if size is not None and os.path.getsize(f) != size:
-            problem("original's size is wrong", f"{where} {p}")
-        if sha256_of(f) != sha:
+        if size is None or os.path.getsize(f) != size:
+            problem("original's size is wrong or missing", f"{where} {p}")
+        present.append(p)
+    if rehash_sample is not None:  # its sha256: all, or a sample
+        random.seed(1)
+        present = random.sample(present, min(rehash_sample, len(present)))
+    rehashed = 0
+    for p in present:
+        sha, _, where = originals[p][0]
+        if sha256_of(to_add.get(p) or f"{repo}/{p}") != sha:
             problem("original's sha256 is wrong", f"{where} {p}")
         rehashed += 1
 
@@ -164,8 +175,12 @@ def run(st, repo, out, built=None, rehash_sample=None):
     for s, c in sorted(pf.items()):
         share = c["parsing_failed"] / c["held"] if c["held"] else 0
         flagged = share > FLAG_SHARE and c["parsing_failed"] >= FLAG_MIN
-        parsing[s] = {**c, "share": round(share, 4), "flagged": flagged}
-        if flagged:
+        failed = share >= FAIL_SHARE and c["parsing_failed"] >= FAIL_MIN
+        parsing[s] = {**c, "share": round(share, 4), "flagged": flagged, "failed": failed}
+        if failed:
+            problem("most held documents couldn't be read", f"{s}: {c['parsing_failed']} of {c['held']} parsing_failed "
+                    f"({share:.1%}; the run fails at {FAIL_SHARE:.0%} and {FAIL_MIN})")
+        elif flagged:
             flags.append(f"{st} {s}: {c['parsing_failed']} of {c['held']} held documents couldn't be read "
                          f"(parsing_failed, {share:.1%}; flagged above {FLAG_SHARE:.0%})")
     n_problems = sum(len(x) for x in problems.values())
@@ -181,6 +196,7 @@ def run(st, repo, out, built=None, rehash_sample=None):
                       "rehash": "all" if rehash_sample is None else f"a sample of {rehash_sample}"},
         "documents_to_add": docs,
         "parsing_failed": {"flag_when": f"over {FLAG_SHARE:.0%} of the held documents, and at least {FLAG_MIN}",
+                           "fail_when": f"{FAIL_SHARE:.0%} or more of them, and at least {FAIL_MIN}",
                            "by_source": parsing},
         "tried_failed_reasons": {s: dict(c.most_common()) for s, c in sorted(tf_reasons.items())},
         "flags": flags,
