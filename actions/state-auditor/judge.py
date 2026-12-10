@@ -293,7 +293,8 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
     `started_by`: with a fixed audit time, who started this run (ida, backup or hand); `audit_repo` is where."""
     now_s = iso(now)
     fixed_day = day  # only an audit with a fixed time records its day (a run before the switch must not use it up)
-    day = day or now.date().isoformat()
+    # Its own name: `day` is a loop variable further down (new bills per day), which once overwrote it (#474's CI).
+    audit_day = day or now.date().isoformat()
     state = state or {}
     prev_run = state.get("last_run")
     window_start = ts(prev_run) if prev_run else now - dt.timedelta(hours=24)
@@ -307,7 +308,7 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
     glob, _ = settings_mod.resolve(settings_doc, "__fleet__", None, "")
     _migrate_causes(verdicts, items, cleared)
 
-    report = {"now": now_s, "day": day, "first_run": prev_run is None, "repos_checked": 0, "unreadable": [],
+    report = {"now": now_s, "day": audit_day, "first_run": prev_run is None, "repos_checked": 0, "unreadable": [],
               "jurisdictions_error": facts.get("jurisdictions_error"),
               "settings_problems": settings_mod.check(settings_doc), "cron_mismatches": [],
               "fallback_reads": 0, "runs": [], "manual_only": [], "schedule_off": [],
@@ -654,8 +655,8 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
     # without a fixed time (turned off) clears it too.
     backups = [list(b) for b in state.get("backup_days") or []]
     if started_by == "backup":
-        if not backups or backups[-1][0] != day:
-            backups.append([day, now_s])
+        if not backups or backups[-1][0] != audit_day:
+            backups.append([audit_day, now_s])
     elif started_by != "hand":
         backups = []
     if len(backups) >= IDA_CLOCK_DAYS:
@@ -822,7 +823,7 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
     # run for the same Sunday doesn't post it again).
     # It covers the time since the last weekly (weekly_at), so an item cleared by the audit that posted one isn't
     # listed again in the next (review fixed-time, 4); without one, the last 7 days.
-    if dt.date.fromisoformat(day).weekday() == 6 and state.get("weekly_for") != day:
+    if dt.date.fromisoformat(audit_day).weekday() == 6 and state.get("weekly_for") != audit_day:
         last_weekly = ts(state["weekly_at"]) if state.get("weekly_at") else None
         week_ago = last_weekly or now - dt.timedelta(days=7)
         this_week = (lambda t: t > last_weekly) if last_weekly else (lambda t: t >= week_ago)
@@ -858,7 +859,7 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
                                                   if ts(d) >= now - dt.timedelta(days=14))}
     if fixed_day:  # the day this audit posted for: Ida's start and the backup schedule skip a day already posted
         new_state["audit_day"] = fixed_day
-    weekly_for, weekly_at = (day, now_s) if report["weekly"] else (state.get("weekly_for"), state.get("weekly_at"))
+    weekly_for, weekly_at = (audit_day, now_s) if report["weekly"] else (state.get("weekly_for"), state.get("weekly_at"))
     if weekly_for:
         new_state["weekly_for"] = weekly_for
     if weekly_at:

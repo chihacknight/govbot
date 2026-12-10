@@ -71,8 +71,11 @@ def render_days(history, settings_doc, start, end, dates, out_dir, since=None):
             continue
         for name, text in (("daily-log", render.daily_log(rep)), ("needs-you", render.needs_you(rep)),
                            ("weekly", render.weekly(rep))):
+            path = out / f"{day}-{name}.md"
             if text:
-                (out / f"{day}-{name}.md").write_text(text)
+                path.write_text(text)
+            else:  # a message no longer posted shows as a deleted snapshot, here as in CI (#474's CI)
+                path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

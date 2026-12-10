@@ -1423,6 +1423,18 @@ class FixedTime(unittest.TestCase):
         _, rep = audit([copy.deepcopy(r)], now=at("2026-12-14T23:00:00"), state={"last_run": "2026-12-14T22:00:00Z"})
         self.assertEqual(rep["format_ran"], ["OH"])
 
+
+    def test_new_bills_dont_change_which_day_the_weekly_is_for(self):
+        """#474's CI: the new-bills loop's `day` overwrote the audit day, so a Sunday with new bills posted no
+        weekly, and a Thursday whose newest bills were from a Sunday posted one."""
+        def oh(seen):
+            return repo("OH", daily(10, 3, lambda k: fresh(), end="2026-12-13T05:00:00"), new_bills_seen=seen)
+        _, rep = audit([oh({"2026-12-12": 5})], now=at("2026-12-13T23:37:30"))  # Sunday; new bills on Saturday
+        self.assertEqual([nb[:3] for nb in rep["new_bills"]], [("OH", "2026-12-12", 5)])
+        self.assertIsNotNone(rep["weekly"])
+        _, rep = audit([oh({"2026-12-13": 5})], now=at("2026-12-17T23:37:30"))  # Thursday; new bills on Sunday
+        self.assertIsNone(rep["weekly"])
+
     def test_the_weekly_covers_the_time_since_the_last_weekly(self):
         """Review fixed-time, 4: last week's weekly was posted by a late backup (Mon 10:00), this one by Ida
         (Sun 23:37), under 7 days later. An item cleared by that backup audit was listed then, not again."""
