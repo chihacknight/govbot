@@ -58,7 +58,7 @@ jobs:
             --env LOKI_ENDPOINT --env GRAFANA_LOGS_USER --env GRAFANA_LOGS_KEY \
             "$VECTOR_IMAGE" --config /etc/vector/vector.yaml --dangerously-allow-env-var-interpolation
           # Any HTTP response establishes that the Vector listener is ready.
-          curl --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 \
+          curl --silent --show-error --retry 10 --retry-all-errors --retry-connrefused --retry-delay 1 \
             --max-time 2 --output /dev/null http://127.0.0.1:8687/logs
       - name: Harvest and deliver logs
         env:
