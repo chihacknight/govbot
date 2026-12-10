@@ -38,7 +38,19 @@ this auditor can detect", never "verified".
    and `insertions`/`deletions` (changed lines, not bills) are never printed.
 3. Skipped bills inside a success: the "Bill X did not scrape due to the page scraping error" lines in
    `errors` (only the first 5 are kept, so more is flagged), plus `skipped_items`.
-4. No summary: a failed run is "failed before recording a result"; otherwise `warning_history.json` as
+4. A run that concluded "failure": its failed job's log is read (one API call per failed run) and the
+   **last exception line** is kept (`cause.py`), e.g. `scrapelib.HTTPError: 429 while retrieving https://…`.
+   Only the failed step's lines are read (by the step's start and end in the jobs API), so a traceback
+   another step caught and logged is never the cause. One caught inside the failed step itself still could be.
+   A failed job with no failed step (e.g. the runner lost contact mid-job) says so, and its log isn't searched.
+   The daily log shows that line as code, so markdown never changes it. No exception in the log: the step that failed. Log not read: "failed
+   before recording a result (log not read: why)", never a guess. A failed run with no failed job (one
+   cancelled, e.g. by timeout-minutes) says so: there's no log to read. The failure counts in its state's streak at
+   once, and is shown once. A read that failed (a timeout, a reset connection, a rate limit) is tried again
+   on each audit for 48 h, and only its cause is refreshed; a log that's gone (404, 410) or refused (401,
+   403) isn't read again. (Tested 12-10: the auditor's GITHUB_TOKEN, with this workflow's permissions, reads
+   job logs in the scraper org.)
+5. No summary: a failed run is described by its log as above; otherwise `warning_history.json` as
    above, or **unknown**. Unknown is never "fine" and never "not updated": it doesn't count toward a streak,
    and 3 in a row are their own item ("no readable result").
 
@@ -51,14 +63,48 @@ this auditor can detect", never "verified".
 - **Needs you:** 3 scheduled runs in a row not updated, or failed; a run queued or running over 24 h ("Ida
   offline? …" as one line for everything waiting on a self-hosted runner); no scheduled run for over 54 h
   (over 30 h: a daily-log line); a schedule switched off by GitHub.
-- **Fleet:** 3+ repos failing on the same day is one fleet item (3 days in a row → needs you), and those
-  failures don't open per-state items. Every repo missing the same day (within 24 h; GitHub dropping a day)
+- **Fleet:** 3+ **states** failing on the same day **with the same cause** is one fleet item (3 days in a row
+  → needs you), and those failures don't open per-state items. The cause is the exception's class plus, for
+  HTTP errors, the status and the site (`scrapelib.HTTPError 429 www.akleg.gov`), otherwise the message with
+  URLs, numbers, memory addresses, temp paths and scraper names taken out; with no exception, the failed step. Only a cause that names an
+  exception is "the same error … one fleet problem". Runs failing the same way without one (no exception in
+  the same step, stuck, cancelled, timed out, the same failure type) are grouped too, but the line says "the
+  same way … a shared cause isn't confirmed". A 407 (proxy
+  authentication) and any requests `ProxyError` (through a CONNECT proxy: "Tunnel connection failed: 407") are
+  our proxy's answer, so they're keyed without the site: a dead proxy is one fleet problem. The line is kept
+  whole for the key (up to 2000 characters) and cut to 200 in the daily log.
+  The same 403 or 5xx from 3+ states' different sites on one day could be the sites or could be us (runner
+  addresses, the proxy): the daily log says "Same error, different sites … possibly one cause on our side, not
+  confirmed", and each still counts in its own state's streak. Failures with different
+  causes on the same day are each their own state's problem and count in its streak; the daily log says
+  "N repos failed on <day>, each for its own reason" only when every cause is known and no two states share
+  one; otherwise it says "not shown to be separate either" and names the unread logs, the causes shared
+  below 3 states, or the same status from different sites. (12-08: AK 34, NY 2025-2026 and WI 2025 were wrongly
+  called one fleet problem: two different sites' 429s and New York's API change.) Two repos of one state
+  sharing a cause (MO 2025 and 2025S1) are one state, not a fleet. Runs whose logs weren't read, including
+  failures saved before causes were read, are "log not read": grouped by day, as before, and the line says the
+  shared cause isn't confirmed. The old fleet item (`fleet:failing`) carries on as that cause's item with its
+  start date; when it closes because the newer failures have their own causes, the daily log says so. Every repo missing the same day (within 24 h; GitHub dropping a day)
   is one daily-log line, never needs you.
 - **Heads-up** (daily log): the same bill skipped 3 scheduled runs in a row.
 - One item per problem until it clears; back within 2 runs = the same item. Items open over 30 days are
   "known ongoing" in the Sunday summary.
 - Every threshold is a setting (`settings.py`), overridable per group/state/session in `audit-settings.yml`
   with a `why`; a non-default value is named in the line it changes.
+
+### Known limits of failure causes
+
+Left as they are (third review of #464); each errs towards splitting a cause or saying less, not towards
+claiming a shared one:
+
+- **A 3-digit number next to a URL is read as an HTTP status.** `ValueError: expected 100 rows from
+  https://x.gov/a` is keyed `ValueError 100 x.gov`. The same error with another count is a different cause.
+- **`startup_failure` and `action_required` runs say "log not read".** They count as failed, but only
+  runs that concluded `failure` have a job log read, so these show "failed before recording a result (its
+  log wasn't read)" rather than what stopped them.
+- **The migration's closing message stays with the old fleet item.** The item moved from `fleet:failing`
+  keeps its `migrated_from` mark. If it stays open (unread logs keep grouping) and closes much later for
+  another reason, the daily log still says it grouped failures by day before their logs were read.
 
 ## Running it
 

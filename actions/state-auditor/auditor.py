@@ -111,8 +111,7 @@ def main(argv=None):
         api = GitHub(os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN"))
         since = (judge_mod.ts(state["last_run"]) - dt.timedelta(days=3)) if state and state.get("last_run") \
             else now - dt.timedelta(days=FIRST_RUN_DAYS)
-        known = {repo: [int(i) for i, v in vs.items() if v.get("final")]
-                 for repo, vs in ((state or {}).get("verdicts") or {}).items()}
+        known = judge_mod.known_ids(state, now)
         facts = fetch_facts(api, now, judge_mod.iso(since), known)
         print(f"GitHub API calls: {api.calls}", file=sys.stderr)
     new_state, rep, texts = outputs(facts, settings_doc, settings_errors, state, now)

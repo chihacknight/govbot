@@ -5,6 +5,7 @@ the input it couldn't read. The token is the auditor repo's own GITHUB_TOKEN: te
 reads the public scraper and data repos in other orgs, artifact downloads included, even with
 `permissions: {}` (artifact downloads are refused without any token).
 """
+import http.client
 import io
 import json
 import urllib.error
@@ -53,8 +54,9 @@ class GitHub:
             except Exception:
                 message = e.reason
             raise ApiError(e.code, message) from None
-        except (urllib.error.URLError, TimeoutError) as e:
-            raise ApiError(0, str(getattr(e, "reason", e))) from None
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
+            # a reset or cut connection, also mid-read: a failed read like any other, never a crash
+            raise ApiError(0, str(getattr(e, "reason", e)) or type(e).__name__) from None
 
     def get(self, path):
         return json.loads(self._open(f"{API}/{path}")[2])
@@ -79,14 +81,35 @@ class GitHub:
         must be fetched without our Authorization header."""
         status, headers, body = self._open(f"{API}/repos/{repo}/actions/artifacts/{artifact_id}/zip", follow=False)
         if status in (301, 302, 303, 307, 308):
-            location = headers.get("Location") or headers.get("location")
-            self.calls += 1
-            try:
-                with urllib.request.urlopen(location, timeout=self.timeout) as r:
-                    body = r.read()
-            except urllib.error.HTTPError as e:
-                raise ApiError(e.code, "artifact download") from None
-        return zipfile.ZipFile(io.BytesIO(body)).read(name)
+            body = self._download(headers, "artifact download")
+        try:
+            return zipfile.ZipFile(io.BytesIO(body)).read(name)
+        except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, KeyError, OSError) as e:
+            # a cut download or an artifact without the file: a failed read, never a crash (review #464, second 7)
+            raise ApiError(0, f"artifact zip unreadable: {e or type(e).__name__}") from None
+
+    def _download(self, headers, what):
+        """Follow one redirect to blob storage, without our Authorization header. Every failure, a cut
+        connection included, is an ApiError."""
+        location = headers.get("Location") or headers.get("location")
+        if not location:
+            raise ApiError(0, f"{what}: redirect without a location")
+        self.calls += 1
+        try:
+            with urllib.request.urlopen(location, timeout=self.timeout) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            raise ApiError(e.code, what) from None
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
+            raise ApiError(0, f"{what}: {getattr(e, 'reason', e) or type(e).__name__}") from None
+
+    def job_log(self, repo, job_id):
+        """A job's plain-text log. Like artifacts, the API answers with a redirect to blob storage,
+        fetched without our Authorization header."""
+        status, headers, body = self._open(f"{API}/repos/{repo}/actions/jobs/{job_id}/logs", follow=False)
+        if status in (301, 302, 303, 307, 308):
+            body = self._download(headers, "job log download")
+        return body.decode("utf-8", "replace")
 
     def post(self, path, body):
         return json.loads(self._open(f"{API}/{path}", method="POST", body=body)[2])

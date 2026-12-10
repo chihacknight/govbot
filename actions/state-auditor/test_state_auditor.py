@@ -80,7 +80,8 @@ class RealDays(unittest.TestCase):
         days = [d for d in october_to_december() if D("2026-10-30") <= d[0].date() <= D("2026-11-26")]
         items = opened(days)
         self.assertEqual([w for _, w in items if w.startswith("Fleet")],
-                         ["Fleet: scheduled scrapes failing everywhere, 3 days in a row (9 repos on 2026-11-01)"])
+                         ["Fleet: 9 states failing on the same days, 3 days in a row (9 repos on 2026-11-01); "
+                          "their logs weren't read, so a shared cause isn't confirmed"])
         self.assertEqual([i for i in items if not i[1].startswith("Fleet")], [], "no per-state items during the outage")
         lines = [line for _, _, rep in days[:2] for line in rep["fleet"]]
         self.assertEqual(len(lines), 2)  # day 1 and 2: a fleet line in the daily log, not "needs you" yet
@@ -88,7 +89,7 @@ class RealDays(unittest.TestCase):
     def test_fleet_item_clears_after_the_outage(self):
         days = october_to_december()
         state = next(s for t, s, _ in days if t.date() == D("2026-11-30"))
-        self.assertNotIn("fleet:failing", state["items"])
+        self.assertEqual([k for k in state["items"] if k.startswith("fleet:")], [])
 
     def test_dropped_day_is_one_fleet_line(self):
         days = [d for d in october_to_december() if d[0].date() >= D("2026-11-29")]
@@ -313,7 +314,8 @@ class BadDays(unittest.TestCase):
         self.assertIn("data not updated", item["what"])
         self.assertEqual(item["evidence"], "https://example/run/3")
         self.assertEqual(sorted(s3["verdicts"]["org/vi-scraper"]["3"]),
-                         sorted(["id", "event", "scheduled", "created_at", "result", "final", "reason", "html_url", "via"]))
+                         sorted(["id", "event", "scheduled", "created_at", "result", "final", "reason", "html_url", "via",
+                                 "cause"]))
 
     def test_unreadable_jurisdictions_keeps_everything(self):
         s1, _ = audit([repo("VI", daily(1, 3, lambda k: fallback()))])
@@ -437,6 +439,588 @@ class Settings(unittest.TestCase):
         _, rep = audit([repo("PA", daily(1, 2, lambda k: fallback()))], settings_doc=doc)
         self.assertEqual(rep["new_items"][0]["setting"], "not_updated_needs_you = 2 (state pa)")
         self.assertIn("Custom setting: not_updated_needs_you = 2 (state pa)", render.needs_you(rep))
+
+
+# ------------------------------------------------------------------ failure causes (12-10)
+
+import cause  # noqa: E402
+
+# The last exception lines of the real 12-08 failures (job logs read 2026-12-10).
+AK_429 = "scrapelib.HTTPError: 429 while retrieving https://www.akleg.gov/basis/Journal/Pages/34?Chamber=H&Bill=HB53&Page=00786#AM65"
+WI_429 = "scrapelib.HTTPError: 429 while retrieving https://docs.legis.wisconsin.gov/2025/related/fe/sb23"
+NY_API = "openstates.exceptions.CommandError: no sessions from NewYork.get_session_list()"
+MO_XML = "lxml.etree.XMLSyntaxError: EntityRef: expecting ';', line 11, column 131"
+STEP = "Run scraper action"
+
+
+def failing(i0, days, line, end="2026-12-10T05:00:00"):
+    """Scheduled runs that failed before writing a summary, with this last exception line in their logs."""
+    runs = daily(i0, days, lambda k: None, end=end)
+    for r in runs:
+        r["conclusion"] = "failure"
+        r["failure"] = {"line": line, "step": STEP, "log_error": None}
+    return runs
+
+
+class FailureCauses(unittest.TestCase):
+    def test_last_exception_line(self):
+        log = "\n".join([
+            "2026-12-08T20:49:53.1112425Z Traceback (most recent call last):",
+            "2026-12-08T20:49:53.1134676Z     raise HTTPError(resp)",
+            "2026-12-08T20:49:53.1135716Z " + AK_429,
+            "2026-12-08T20:50:22.1575084Z Removing HTTP extra header",
+            "2026-12-08T20:50:23.0000000Z Error: Process completed with exit code 1.",
+        ])
+        self.assertEqual(cause.last_exception(log), AK_429)
+        self.assertIsNone(cause.last_exception("2026-12-08T20:50:23.0000000Z Error: Process completed with exit code 1."))
+        long = cause.last_exception("ValueError: " + "x" * 5000)
+        self.assertEqual(len(long), cause.MAX_KEEP)
+        self.assertEqual(len(cause.short(long)), cause.MAX_LINE)
+        self.assertTrue(cause.short(long).endswith("…"))
+
+    def test_exceptions_without_error_in_their_names(self):
+        """Review #464, 2: the line that ends a traceback, whatever the exception is called; a handled error
+        logged earlier doesn't win."""
+        def tb(*end):
+            return "\n".join(["2026-12-08T10:00:00.0000000Z ValueError: handled earlier, logged and skipped",
+                              "2026-12-08T10:00:01.0000000Z Traceback (most recent call last):",
+                              '2026-12-08T10:00:01.0000000Z   File "/opt/x.py", line 3, in <module>',
+                              "2026-12-08T10:00:01.0000000Z     raise Boom()"] + [f"2026-12-08T10:00:01.0000000Z {e}" for e in end]
+                             + ["2026-12-08T10:00:02.0000000Z Error: Process completed with exit code 1."])
+        self.assertEqual(cause.last_exception(tb("openstates.exceptions.EmptyScrape")), "openstates.exceptions.EmptyScrape")
+        self.assertEqual(cause.last_exception(tb("requests.exceptions.ReadTimeout: HTTPSConnectionPool(host='x.gov', port=443): Read timed out.")),
+                         "requests.exceptions.ReadTimeout: HTTPSConnectionPool(host='x.gov', port=443): Read timed out.")
+        self.assertEqual(cause.last_exception(tb("socket.timeout: timed out")), "socket.timeout: timed out")
+        self.assertEqual(cause.last_exception(tb("requests.exceptions.TooManyRedirects: Exceeded 30 redirects.")),
+                         "requests.exceptions.TooManyRedirects: Exceeded 30 redirects.")
+        interleaved = tb("04:59:26 INFO openstates: save bill SB 806", "scrapelib.HTTPError: 500 while retrieving https://x.gov/a")
+        self.assertEqual(cause.last_exception(interleaved), "scrapelib.HTTPError: 500 while retrieving https://x.gov/a")
+        self.assertEqual(cause.cause_key({"line": "socket.timeout: timed out"}), "socket.timeout: timed out")
+        self.assertEqual(cause.cause_key({"line": "openstates.exceptions.EmptyScrape"}), "openstates.exceptions.EmptyScrape")
+
+    def test_only_the_failed_steps_lines_are_read(self):
+        """Review #464, second 2: a traceback the scrape step caught and logged is not the cause of a later
+        step's failure (a rejected push). The window comes from the failed step's times in the jobs API."""
+        import fetch
+        log = "\n".join([
+            "2026-12-09T10:00:01.1000000Z ##[group]Run chihacknight/govbot/actions/scrape@main",
+            "2026-12-09T10:02:00.1000000Z Traceback (most recent call last):",
+            '2026-12-09T10:02:00.1000000Z   File "/opt/x.py", line 3, in <module>',
+            "2026-12-09T10:02:00.1000000Z ValueError: caught, logged and skipped",
+            "2026-12-09T10:04:59.9000000Z scrape finished",
+            "2026-12-09T10:05:00.2000000Z ##[group]Run git push",
+            "2026-12-09T10:05:03.0000000Z  ! [rejected]        main -> main (fetch first)",
+            "2026-12-09T10:05:03.0000000Z error: failed to push some refs",
+            "2026-12-09T10:05:03.1000000Z ##[error]Process completed with exit code 1.",
+        ])
+        self.assertEqual(cause.last_exception(log), "ValueError: caught, logged and skipped")
+        self.assertIsNone(cause.last_exception(log, ("2026-12-09T10:05:00", "2026-12-09T10:05:03")))
+        self.assertEqual(cause.last_exception(log, ("2026-12-09T10:00:01", "2026-12-09T10:05:00")),
+                         "ValueError: caught, logged and skipped")
+
+        class Api:
+            def get(self, path):
+                return {"jobs": [{"id": 7, "status": "completed", "conclusion": "failure", "started_at": None,
+                                  "completed_at": None, "runner_name": None, "labels": [], "steps": [
+                                      {"name": "Run scraper action", "conclusion": "success",
+                                       "started_at": "2026-12-09T10:00:01Z", "completed_at": "2026-12-09T10:05:00Z"},
+                                      {"name": "Push", "conclusion": "failure",
+                                       "started_at": "2026-12-09T10:05:00Z", "completed_at": "2026-12-09T10:05:03Z"}]}]}
+
+            def job_log(self, repo, job_id):
+                return log
+        rec = fetch._jobs(Api(), "o/r", 1)
+        self.assertEqual(rec["failed_window"], ("2026-12-09T10:05:00", "2026-12-09T10:05:03", True))
+        failure = fetch._failure(Api(), "o/r", rec)
+        self.assertEqual(failure, {"line": None, "step": "Push", "log_error": None, "retry": False})
+        self.assertEqual(cause.cause_key(failure), "no exception; failed in step Push")
+
+    def test_log_lines_inside_a_traceback_are_not_the_exception(self):
+        """Review #464, second 6: "WARNING:scrapelib:sleeping 10 s" printed inside a traceback isn't the
+        exception; the line that is still is."""
+        log = "\n".join(["2026-12-08T10:00:01.0000000Z Traceback (most recent call last):",
+                         '2026-12-08T10:00:01.0000000Z   File "/opt/x.py", line 3, in <module>',
+                         "2026-12-08T10:00:01.0000000Z WARNING:scrapelib:sleeping for 10 seconds before retry",
+                         "2026-12-08T10:00:01.0000000Z INFO:openstates:save bill SB 806",
+                         "2026-12-08T10:00:11.0000000Z 10:00:11 INFO scrapelib: GET - https://x.gov/a",
+                         "2026-12-08T10:00:12.0000000Z scrapelib.HTTPError: 500 while retrieving https://x.gov/a"])
+        self.assertEqual(cause.last_exception(log), "scrapelib.HTTPError: 500 while retrieving https://x.gov/a")
+        for name in ("WARNING", "INFO", "Retrying", "openstates.scrape"):
+            self.assertFalse(cause.exception_shaped(name), name)
+        for name in ("scrapelib.HTTPError", "socket.timeout", "socket.gaierror", "KeyError", "SystemExit",
+                     "openstates.exceptions.EmptyScrape", "lxml.etree.XMLSyntaxError", "StopIteration"):
+            self.assertTrue(cause.exception_shaped(name), name)
+
+    def test_addresses_and_temp_paths_dont_split_a_cause(self):
+        """Review #464, third 3: an object's address or a temp file differs every run; one cause stays one."""
+        lines = ["TypeError: 'NoneType' object at 0x7f8b2c1d9e50 is not subscriptable",
+                 "TypeError: 'NoneType' object at 0x7fa01bcde3f0 is not subscriptable"]
+        self.assertEqual({cause.cause_key({"line": x}) for x in lines},
+                         {"TypeError: 'NoneType' object at <addr> is not subscriptable"})
+        paths = ["FileNotFoundError: [Errno 2] No such file or directory: '/tmp/tmpk3j_x9ab/bills.json'",
+                 "FileNotFoundError: [Errno 2] No such file or directory: '/tmp/tmpzq81wcde/bills.json'"]
+        self.assertEqual({cause.cause_key({"line": x}) for x in paths},
+                         {"FileNotFoundError: [Errno #] No such file or directory: '<tmp>'"})
+
+    def test_githubs_error_line_never_ends_a_traceback(self):
+        """Review #464, third 4: after a traceback whose exception is a __main__ class, or isn't readable,
+        GitHub's "Error: Process completed with exit code 1." is never taken for the cause."""
+        def tb(*lines):
+            return "\n".join(["2026-12-08T10:00:01.0000000Z Traceback (most recent call last):",
+                              '2026-12-08T10:00:01.0000000Z   File "/opt/scrape.py", line 9, in <module>',
+                              "2026-12-08T10:00:01.0000000Z     raise ScrapeAbort('no bills found')"]
+                             + [f"2026-12-08T10:00:01.0000000Z {x}" for x in lines]
+                             + ["2026-12-08T10:00:02.0000000Z ##[error]Process completed with exit code 1.",
+                                "2026-12-08T10:00:02.0000000Z Error: Process completed with exit code 1."])
+        self.assertEqual(cause.last_exception(tb("ScrapeAbort: no bills found")), "ScrapeAbort: no bills found")
+        self.assertIsNone(cause.last_exception(tb("killed")))
+        caught_first = ("2026-12-08T09:00:00.0000000Z Traceback (most recent call last):\n"
+                        "2026-12-08T09:00:00.0000000Z ValueError: caught earlier\n") + tb("killed")
+        self.assertIsNone(cause.last_exception(caught_first))
+
+    def test_the_step_befores_last_second_isnt_read(self):
+        """Review #464, third 5: times are whole seconds; a traceback caught in the scrape step's last second
+        (the push step's first) doesn't name the push's failure."""
+        log = "\n".join(["2026-12-09T10:05:00.1000000Z Traceback (most recent call last):",
+                         "2026-12-09T10:05:00.1000000Z ValueError: caught in the scrape step's last second",
+                         "2026-12-09T10:05:00.6000000Z ##[group]Run git push",
+                         "2026-12-09T10:05:03.0000000Z error: failed to push some refs"])
+        self.assertEqual(cause.last_exception(log, ("2026-12-09T10:05:00", "2026-12-09T10:05:03")),
+                         "ValueError: caught in the scrape step's last second")
+        self.assertIsNone(cause.last_exception(log, ("2026-12-09T10:05:00", "2026-12-09T10:05:03", True)))
+        import fetch
+
+        class Api:
+            def get(self, path):
+                return {"jobs": [{"id": 7, "status": "completed", "conclusion": "failure", "steps": [
+                    {"name": "Set up job", "conclusion": "success",
+                     "started_at": "2026-12-09T10:00:00Z", "completed_at": "2026-12-09T10:00:01Z"},
+                    {"name": "Push", "conclusion": "failure",
+                     "started_at": "2026-12-09T10:00:02Z", "completed_at": "2026-12-09T10:00:03Z"}]}]}
+        self.assertEqual(fetch._jobs(Api(), "o/r", 1)["failed_window"],
+                         ("2026-12-09T10:00:02", "2026-12-09T10:00:03", False))  # a gap: the second is read
+
+    def test_one_word_scraper_names_group(self):
+        """Review #464, 3: a core change breaking every session list is one cause, one-word state or not."""
+        keys = {cause.cause_key({"line": f"openstates.exceptions.CommandError: no sessions from {n}.get_session_list()"})
+                for n in ("Alaska", "Ohio", "Texas", "NewYork", "NorthCarolina")}
+        self.assertEqual(keys, {"openstates.exceptions.CommandError: no sessions from <scraper>.get_session_list()"})
+        # a dotted module path isn't a scraper name
+        self.assertEqual(cause.cause_key({"line": "ModuleNotFoundError: No module named 'scrapers.ohio'"}),
+                         "ModuleNotFoundError: No module named 'scrapers.ohio'")
+
+    def test_a_network_error_reading_a_log_never_stops_the_audit(self):
+        """Review #464, 4: a reset connection, a timeout or a redirect with no location is a read error."""
+        import fetch
+        import github_api
+        from unittest import mock
+
+        class Api:
+            calls = 0
+
+            def get(self, path):
+                if path.endswith("/jobs?filter=latest&per_page=100"):
+                    return {"jobs": [{"id": 7, "status": "completed", "conclusion": "failure", "started_at": None,
+                                      "completed_at": None, "runner_name": None, "labels": [],
+                                      "steps": [{"name": STEP, "conclusion": "failure",
+                                                 "started_at": "2026-12-10T04:00:10Z",
+                                                 "completed_at": "2026-12-10T04:30:00Z"}]}]}
+                if "/artifacts" in path:
+                    return {"artifacts": []}
+                return {"state": "active"}
+
+            def get_pages(self, path, key, max_pages=5):
+                if "openstates-scrape.yml/runs" in path:
+                    return [{"id": 1, "event": "schedule", "status": "completed", "conclusion": "failure",
+                             "created_at": "2026-12-10T04:00:00Z", "html_url": "u", "run_started_at": None}]
+                return []
+
+            def raw(self, repo, path, ref=None):
+                raise github_api.ApiError(404, "Not Found")
+
+            def job_log(self, repo, job_id):
+                raise ConnectionResetError(54, "Connection reset by peer")
+
+        r = fetch.fetch_repo(Api(), repo("XX", []), NOW, "2026-12-09T00:00:00Z", set())
+        self.assertEqual(r["runs"][0]["failure"]["log_error"], "ConnectionResetError: [Errno 54] Connection reset by peer")
+
+        gh = github_api.GitHub(token=None)
+        with mock.patch.object(gh, "_open", return_value=(302, {}, b"")):
+            with self.assertRaises(github_api.ApiError):
+                gh.job_log("o/r", 7)
+        with mock.patch.object(gh, "_open", return_value=(302, {"Location": "https://blob/x"}, b"")), \
+                mock.patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")):
+            with self.assertRaises(github_api.ApiError):
+                gh.job_log("o/r", 7)
+
+    def test_a_cut_artifact_download_never_stops_the_audit(self):
+        """Review #464, second 7: a dropped connection or a truncated zip reading a summary is a read error."""
+        import http.client
+        import io
+        import zipfile
+        import github_api
+        from unittest import mock
+        gh = github_api.GitHub(token=None)
+        moved = (302, {"Location": "https://blob/x"}, b"")
+        with mock.patch.object(gh, "_open", return_value=moved), \
+                mock.patch("urllib.request.urlopen", side_effect=ConnectionResetError(54, "reset")):
+            with self.assertRaises(github_api.ApiError):
+                gh.artifact_file("o/r", 1, "audit-summary.json")
+        with mock.patch.object(gh, "_open", return_value=moved), \
+                mock.patch("urllib.request.urlopen", side_effect=http.client.IncompleteRead(b"PK")):
+            with self.assertRaises(github_api.ApiError):
+                gh.artifact_file("o/r", 1, "audit-summary.json")
+        whole = io.BytesIO()
+        with zipfile.ZipFile(whole, "w") as z:
+            z.writestr("audit-summary.json", "{}" * 1000)
+        for body in (whole.getvalue()[:60], b"not a zip"):
+            with mock.patch.object(gh, "_open", return_value=(200, {}, body)):
+                with self.assertRaises(github_api.ApiError):
+                    gh.artifact_file("o/r", 1, "audit-summary.json")
+        with mock.patch.object(gh, "_open", return_value=(200, {}, whole.getvalue())):
+            self.assertEqual(gh.artifact_file("o/r", 1, "audit-summary.json"), b"{}" * 1000)
+
+    def test_fleet_items_keep_their_cause_when_counts_change(self):
+        """Review #464, 5: two fleet causes whose sizes swap keep their own items and start dates."""
+        import judge as judge_mod
+        e1, e2 = "ValueError: one", "KeyError: two"
+        days1 = {n: e1 for n in ["AA", "BB", "CC", "DD"]} | {n: e2 for n in ["EE", "FF", "GG"]}
+        days2 = {n: e1 for n in ["AA", "BB", "CC"]} | {n: e2 for n in ["DD", "EE", "FF", "GG"]}
+        def repos_for(plan, i0, end):
+            return [repo(n, failing(i0 + 10 * k, 3, line, end=end)) for k, (n, line) in enumerate(sorted(plan.items()))]
+        state, _ = audit(repos_for(days1, 1000, "2026-12-07T05:00:00"), now=at("2026-12-07T20:00:00"))
+        keys = {k: v["since"] for k, v in state["items"].items() if k.startswith("fleet:")}
+        self.assertEqual(set(keys), {judge_mod.fleet_key(e1), judge_mod.fleet_key(e2)})
+        state, _ = audit(repos_for(days2, 5000, "2026-12-10T05:00:00"), state=state)
+        for e in (e1, e2):
+            self.assertEqual(state["items"][judge_mod.fleet_key(e)]["since"], keys[judge_mod.fleet_key(e)])
+        self.assertIn("ValueError: one", state["items"][judge_mod.fleet_key(e1)]["what"])
+
+    def test_a_dead_proxy_through_connect_is_one_fleet_problem(self):
+        """Review #464, second 5: requests' ProxyError has no https:// and its 407 comes after 200 characters;
+        three states behind the same dead proxy are one cause."""
+        def proxy_line(host, path):
+            return (f"requests.exceptions.ProxyError: HTTPSConnectionPool(host='{host}', port=443): Max retries "
+                    f"exceeded with url: {path} (Caused by ProxyError('Unable to connect to proxy', "
+                    f"OSError('Tunnel connection failed: 407 Proxy Authentication Required')))")
+        lines = {"AA": proxy_line("www.akleg.gov", "/basis/Bill/Detail/34?Root=HB%20%201"),
+                 "BB": proxy_line("docs.legis.wisconsin.gov", "/2025/related/proposals/sb20"),
+                 "CC": proxy_line("legislature.ohio.gov", "/legislation/136/hb1")}
+        self.assertGreater(min(len(x) for x in lines.values()), cause.MAX_LINE)
+        found = {n: cause.last_exception("2026-12-10T05:00:00.0000000Z " + x) for n, x in lines.items()}
+        self.assertEqual({cause.cause_key({"line": x}) for x in found.values()}, {"requests.exceptions.ProxyError 407"})
+        self.assertEqual(cause.cause_key({"line": "requests.exceptions.ProxyError: HTTPSConnectionPool(host='a.gov', "
+                                                  "port=443): (Caused by ProxyError('Cannot connect to proxy.'))"}),
+                         "requests.exceptions.ProxyError (proxy)")
+        repos = [repo(n, failing(100 * k, 1, found[n])) for k, n in enumerate(sorted(found), 1)]
+        _, rep = audit(repos)
+        line, = rep["fleet"]
+        self.assertIn("with the same error, `requests.exceptions.ProxyError 407` (AA, BB, CC): one fleet problem", line)
+        shown = rep["runs"][0]["lines"][0]
+        self.assertIn("…`", shown)  # the daily log shows 200 characters
+        self.assertNotIn("Tunnel connection failed", shown)
+
+    def test_shared_network_failures(self):
+        """Review #464, 6: a dead proxy (407) is one fleet problem; the same 403 from three different sites is
+        reported as possibly shared, not confirmed, and each still counts in its own streak."""
+        sites = {"AA": "www.aa.gov", "BB": "legis.bb.gov", "CC": "cc.state.us"}
+        proxy = [repo(n, failing(100 * k, 1, f"scrapelib.HTTPError: 407 while retrieving https://{h}/bills"))
+                 for k, (n, h) in enumerate(sorted(sites.items()), 1)]
+        _, rep = audit(proxy)
+        self.assertEqual(len(rep["fleet"]), 1)
+        self.assertIn("`scrapelib.HTTPError 407`", rep["fleet"][0])
+        blocked = [repo(n, failing(100 * k, 3, f"scrapelib.HTTPError: 403 while retrieving https://{h}/bills"))
+                   for k, (n, h) in enumerate(sorted(sites.items()), 1)]
+        _, rep = audit(blocked)
+        self.assertEqual(rep["fleet"], [])
+        self.assertEqual(len(rep["possibly_shared"]), 1)
+        self.assertIn("got `scrapelib.HTTPError` 403 from 3 different sites", rep["possibly_shared"][0])
+        self.assertIn("not confirmed", rep["possibly_shared"][0])
+        self.assertEqual(sorted(it["name"] for it in rep["new_items"]), ["AA", "BB", "CC"])
+        self.assertIn("not shown to be separate either: the same status from different sites, above",
+                      rep["separate_failures"][0])  # review #464, 9
+
+    def test_cause_keys_of_the_real_failures(self):
+        key = lambda line: cause.cause_key({"line": line, "step": STEP})
+        self.assertEqual(key(AK_429), "scrapelib.HTTPError 429 www.akleg.gov")
+        self.assertEqual(key(WI_429), "scrapelib.HTTPError 429 docs.legis.wisconsin.gov")
+        self.assertEqual(key(NY_API), "openstates.exceptions.CommandError: no sessions from <scraper>.get_session_list()")
+        self.assertEqual(key(MO_XML), "lxml.etree.XMLSyntaxError: EntityRef: expecting ';', line #, column #")
+        self.assertEqual(cause.cause_key({"line": None, "step": STEP}), f"no exception; failed in step {STEP}")
+        self.assertEqual(cause.cause_key(None), "log not read")
+
+    def test_three_causes_on_one_day_are_not_a_fleet(self):
+        """12-08: AK 34, NY 2025-2026 and WI 2025 failed for three different reasons."""
+        repos = [repo("AK 34", failing(1, 3, AK_429), state="ak", session="34"),
+                 repo("NY 2025-2026", failing(10, 3, NY_API), state="ny", session="2025-2026"),
+                 repo("WI 2025", failing(20, 3, WI_429), state="wi", session="2025")]
+        _, rep = audit(repos)
+        self.assertEqual(rep["fleet"], [])
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["failed", "failed", "failed"])
+        self.assertIn(AK_429, next(it["what"] for it in rep["new_items"] if it["name"] == "AK 34"))
+        self.assertIn(NY_API, next(it["what"] for it in rep["new_items"] if it["name"] == "NY 2025-2026"))
+        self.assertEqual(rep["separate_failures"],
+                         ["3 repos failed on 2026-12-10 (AK 34, NY 2025-2026, WI 2025), each for its own reason: "
+                          "not a fleet problem; see each one below."])
+        lines = [l for x in rep["runs"] for l in x["lines"]]
+        self.assertTrue(any(l.startswith(f"failed: `{WI_429}`") for l in lines))
+        self.assertFalse(any("failed before recording a result" in l for l in lines))
+
+    def test_each_for_its_own_reason_only_when_shown(self):
+        """Review #464, 9: "each for its own reason" needs every cause known and none shared; two states
+        sharing one (below the fleet threshold) or a log not read says so instead."""
+        two_share = [repo("AA", failing(1, 1, "ValueError: same")), repo("BB", failing(10, 1, "ValueError: same")),
+                     repo("CC", failing(20, 1, "KeyError: other"))]
+        _, rep = audit(two_share)
+        self.assertEqual(rep["fleet"], [])
+        line, = rep["separate_failures"]
+        self.assertNotIn("each for its own reason", line)
+        self.assertIn("AA, BB share `ValueError: same` (2 states, under the 3 for a fleet problem)", line)
+        unread = [repo("AA", failing(1, 1, "ValueError: one")), repo("BB", failing(10, 1, "KeyError: two")),
+                  repo("CC", failing(20, 1, None))]
+        unread[2]["runs"][0]["failure"] = {"line": None, "step": STEP, "log_error": "HTTP 403: Forbidden"}
+        _, rep = audit(unread)
+        line, = rep["separate_failures"]
+        self.assertNotIn("each for its own reason", line)
+        self.assertIn("cause unknown (their logs weren't read): CC", line)
+        distinct = [repo("AA", failing(1, 1, "ValueError: one")), repo("BB", failing(10, 1, "KeyError: two")),
+                    repo("CC", failing(20, 1, "OSError: three"))]
+        _, rep = audit(distinct)
+        self.assertIn("each for its own reason", rep["separate_failures"][0])
+
+    def test_exception_lines_are_code(self):
+        """Review #464, 10: an exception line is shown as written, never as markdown."""
+        line = "KeyError: '__VIEWSTATE' on bill #123 for @someone"
+        _, rep = audit([repo("XX", failing(1, 1, line))])
+        self.assertIn(f"`{line}`", rep["runs"][0]["lines"][0])
+        self.assertIn(f"`{line}`", render.daily_log(rep))
+        self.assertEqual(cause.code("ValueError: a `b` c"), "``ValueError: a `b` c``")
+        self.assertEqual(cause.code("`x`"), "`` `x` ``")
+        self.assertEqual(cause.code("a\nb"), "`a b`")
+        repos = [repo(n, failing(100 * k, 1, line)) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        _, rep = audit(repos)
+        self.assertIn(f"`{cause.cause_key({'line': line})}`", rep["fleet"][0])  # the key: digits taken out
+
+    def test_generic_causes_are_never_a_confirmed_fleet_problem(self):
+        """Review #464, second 3: three states failing the same way (no exception in the same step,
+        cancelled, timed out, the same failure type) aren't shown to share an error."""
+        for key, how in [(None, 'a failure in step "Run scraper action", with no exception in the logs'),
+                         ("cancelled", "runs cancelled"), ("timed_out", "runs timed out")]:
+            repos = [repo(n, failing(100 * k, 1, None)) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+            if key:
+                for r in repos:
+                    r["runs"][0]["conclusion"] = key
+            _, rep = audit(repos)
+            line, = rep["fleet"]
+            self.assertNotIn("same error", line)
+            self.assertNotIn("one fleet problem", line)
+            self.assertIn(f"failed on 2026-12-10 the same way, {how} (AA, BB, CC), but a shared cause isn't confirmed", line)
+        repos = [repo(n, failing(100 * k, 3, None)) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        state, rep = audit(repos)
+        it, = rep["new_items"]
+        self.assertIn("failing the same way", it["what"])
+        self.assertIn("a shared cause isn't confirmed", it["what"])
+        for c in ("stuck", "cancelled", "timed out", "failure type SCRAPE_FAILED", cause.UNREAD,
+                  "no exception; failed in step X"):
+            self.assertFalse(cause.specific(c), c)
+        self.assertTrue(cause.specific("scrapelib.HTTPError 429 www.akleg.gov"))
+
+    def test_every_recent_fleet_cause_is_reported(self):
+        """Review #464, third 1: a fleet cause whose newest day isn't the newest fleet day is still reported
+        (its failures are out of the streaks, so it would vanish otherwise)."""
+        older = [repo(n, failing(100 * k, 2, "ValueError: older", end="2026-12-09T05:00:00"))
+                 for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        newer = [repo(n, failing(500 + 10 * k, 1, "KeyError: newer")) for k, n in enumerate(["DD", "EE", "FF"], 1)]
+        _, rep = audit(older + newer)
+        self.assertEqual(len(rep["fleet"]), 2, rep["fleet"])
+        self.assertIn("failed on 2026-12-10 with the same error, `KeyError: newer`", rep["fleet"][0])
+        self.assertIn("failed on 2026-12-09 with the same error, `ValueError: older`", rep["fleet"][1])
+        self.assertIn("2 day(s) in a row", rep["fleet"][1])
+
+    def test_one_cause_in_three_states_is_one_fleet_line(self):
+        err = "ModuleNotFoundError: No module named 'openstates'"
+        repos = [repo(n, failing(100 * k, 1, err)) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        _, rep = audit(repos)
+        self.assertEqual(rep["fleet"], ["3 repos in 3 states failed on 2026-12-10 with the same error, "
+                                        "`ModuleNotFoundError: No module named 'openstates'` (AA, BB, CC): "
+                                        "one fleet problem; 1 day(s) in a row"])
+        self.assertEqual(rep["separate_failures"], [])
+        self.assertEqual(rep["new_items"], [])
+
+    def test_one_states_two_repos_are_not_a_fleet(self):
+        """MO 2025 and MO 2025s1 share a cause, but they're one state's scraper."""
+        repos = [repo("MO 2025", failing(1, 1, MO_XML), state="mo", session="2025"),
+                 repo("MO 2025S1", failing(10, 1, MO_XML), state="mo", session="2025S1"),
+                 repo("KS", failing(20, 1, MO_XML))]
+        _, rep = audit(repos)
+        self.assertEqual(rep["fleet"], [])
+        self.assertEqual(rep["separate_failures"], [])  # 3 repos, but 2 states
+
+    def test_state_from_before_causes_is_migrated(self):
+        """Review #464, 8: verdicts saved before causes were read are "log not read" (grouped by day, not
+        confirmed), and the old fleet item keeps its start under that cause, so the first audit after the
+        change neither drops it nor opens per-state items the same day. When the next failures have their own
+        causes, the old item closes and the log says why."""
+        import judge as judge_mod
+        repos = [repo(n, failing(100 * k, 3, "ValueError: same")) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        state, _ = audit(repos)
+        for runs in state["verdicts"].values():
+            for v in runs.values():
+                v.pop("cause")
+        (old_key, old_item), = [(k, v) for k, v in state["items"].items() if k.startswith("fleet:")]
+        state["items"] = {judge_mod.OLD_FLEET_KEY: dict(old_item, what="Fleet: 3 states failing on the same days")}
+        for r in repos:
+            r["runs"] = []
+        state, rep = audit(repos, now=NOW + dt.timedelta(hours=1), state=state)
+        self.assertEqual(rep["new_items"], [])
+        self.assertEqual([it["name"] for it in rep["open_items"]], ["Fleet"])
+        new_key = judge_mod.fleet_key(cause.UNREAD)
+        self.assertEqual(state["items"][new_key]["since"], old_item["since"])
+        self.assertIn("a shared cause isn't confirmed", state["items"][new_key]["what"])
+
+        own = {"AA": "ValueError: one", "BB": "KeyError: two", "CC": "OSError: three"}
+        for k, r in enumerate(repos, 1):
+            r["runs"] = failing(900 + k, 1, own[r["name"]], end="2026-12-13T05:00:00")
+        state, rep = audit(repos, now=at("2026-12-13T20:00:00"), state=state)  # a fleet day is held 2 days
+        self.assertNotIn(new_key, state["items"])
+        self.assertTrue(any("is closed: it grouped failures by day before their logs were read" in line
+                            for line in rep["fleet"]), rep["fleet"])
+        self.assertEqual(rep["new_items"], [])  # one day of each state's own cause isn't a streak yet
+
+    def test_closed_message_only_for_the_migrated_item(self):
+        """Review #464, second 4: an unread-logs fleet item of today's code closes without the migration's
+        "grouped failures by day before their logs were read" message."""
+        unread = {"line": None, "step": STEP, "log_error": "HTTP 500: Server Error", "retry": False}
+        repos = []
+        for k, n in enumerate(["AA", "BB", "CC"], 1):
+            runs = failing(100 * k, 3, None)
+            for r in runs:
+                r["failure"] = dict(unread)
+            repos.append(repo(n, runs))
+        state, rep = audit(repos)
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["fleet"])
+        for k, r in enumerate(repos, 1):
+            r["runs"] = daily(900 + 10 * k, 1, lambda _: fresh(), end="2026-12-13T05:00:00")
+        state, rep = audit(repos, now=at("2026-12-13T20:00:00"), state=state)
+        self.assertFalse(any(k.startswith("fleet:") for k in state["items"]))
+        self.assertFalse(any("is closed" in line for line in rep["fleet"]), rep["fleet"])
+
+    def test_unread_logs_are_never_a_confirmed_cause(self):
+        """Review #464, 1: a log that couldn't be read (the step still known) is "log not read", so three
+        states are not one confirmed fleet problem."""
+        unread = {"line": None, "step": STEP, "log_error": "HTTP 403: Resource not accessible by integration"}
+        self.assertEqual(cause.cause_key(unread), "log not read")
+        repos = []
+        for k, n in enumerate(["AA", "BB", "CC"], 1):
+            runs = failing(100 * k, 1, None)
+            runs[0]["failure"] = dict(unread)
+            repos.append(repo(n, runs))
+        _, rep = audit(repos)
+        self.assertEqual(len(rep["fleet"]), 1)
+        self.assertIn("a shared cause isn't confirmed", rep["fleet"][0])
+        self.assertNotIn("same error", rep["fleet"][0])
+
+    def test_an_unread_log_is_read_again(self):
+        """Review #464, first 7 and second 1: a failure whose log couldn't be read is final at once (it counts
+        in the streak and is shown once), but is fetched again until RETRY_HOURS, refreshing only its cause.
+        A log that's gone (404, 410) or refused (401, 403) isn't read again."""
+        import judge as judge_mod
+        timeout = {"line": None, "step": STEP, "log_error": "job log download: timed out", "retry": True}
+
+        def first(failure, now):
+            runs = failing(1, 1, None)
+            runs[0]["failure"] = dict(failure)
+            state, rep = audit([repo("XX", runs)], now=now)
+            return state, rep, state["verdicts"]["org/xx-scraper"]["1"]
+        soon, late = NOW, at("2026-12-10T05:00:00") + dt.timedelta(hours=judge_mod.RETRY_HOURS + 2)
+        state, rep, v = first(timeout, soon)
+        self.assertTrue(v["final"])
+        self.assertEqual(v["cause"], cause.UNREAD)
+        self.assertEqual(judge_mod.known_ids(state, soon), {"org/xx-scraper": []})  # fetched again
+        self.assertEqual(judge_mod.known_ids(state, late), {"org/xx-scraper": [1]})
+        self.assertNotIn("log_retry_until", first(timeout, late)[2])
+        gone = {"line": None, "step": STEP, "log_error": "HTTP 410: Gone", "retry": False}
+        self.assertNotIn("log_retry_until", first(gone, soon)[2])
+
+        # The next audit reads it: the cause is refreshed, and the run isn't shown a second time.
+        runs = failing(1, 1, "ValueError: found it")
+        state, rep = audit([repo("XX", runs)], now=soon + dt.timedelta(hours=1), state=state)
+        v = state["verdicts"]["org/xx-scraper"]["1"]
+        self.assertEqual(v["cause"], "ValueError: found it")
+        self.assertIn("`ValueError: found it`", v["reason"])
+        self.assertNotIn("log_retry_until", v)
+        self.assertEqual(rep["runs"], [])
+
+        # Three days of unread logs: a "needs you" item at once, not 2 days later.
+        runs = failing(1, 3, None)
+        for r in runs:
+            r["failure"] = dict(timeout)
+        _, rep = audit([repo("XX", runs)])
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["failed"])
+
+        import fetch
+        import github_api
+
+        class Api:
+            def __init__(self, err):
+                self.err = err
+
+            def job_log(self, repo, job_id):
+                raise self.err
+        rec = {"failed_job_id": 7, "failed_step": STEP, "failed_window": ("2026-12-10T04:00:10", "2026-12-10T04:30:00")}
+        retry = lambda err, r=rec: fetch._failure(Api(err), "o/r", dict(r))["retry"]  # noqa: E731
+        self.assertTrue(retry(github_api.ApiError(0, "job log download: timed out")))
+        self.assertTrue(retry(github_api.ApiError(403, "API rate limit exceeded for installation")))
+        self.assertFalse(retry(github_api.ApiError(403, "Resource not accessible by integration")))
+        self.assertFalse(retry(github_api.ApiError(410, "Gone")))
+        self.assertTrue(retry(None, {"jobs_failed": True}))
+        self.assertFalse(retry(None, {}))
+
+    def test_no_failed_step_means_the_log_isnt_searched(self):
+        """Review #464, third 2: a failed job with no failed step (the runner lost contact) isn't searched
+        as a whole log, where a caught traceback could be named; it says so."""
+        import fetch
+
+        class Api:
+            def job_log(self, repo, job_id):
+                raise AssertionError("the log must not be read")
+        failure = fetch._failure(Api(), "o/r", {"failed_job_id": 7, "failed_step": None, "failed_window": None})
+        self.assertEqual(failure, {"line": None, "step": None, "log_error": None, "retry": False, "no_failed_step": True})
+        self.assertEqual(cause.cause_key(failure), cause.NO_FAILED_STEP)
+        self.assertFalse(cause.specific(cause.NO_FAILED_STEP))
+        no_times = fetch._failure(Api(), "o/r", {"failed_job_id": 7, "failed_step": STEP, "failed_window": None})
+        self.assertEqual(cause.cause_key(no_times), cause.UNREAD)
+        runs = failing(1, 1, None)
+        runs[0]["failure"] = failure
+        _, rep = audit([repo("XX", runs)])
+        self.assertIn("no step of its failed job concluded \"failure\"", rep["runs"][0]["lines"][0])
+        repos = [repo(n, failing(100 * k, 1, None)) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        for r in repos:
+            r["runs"][0]["failure"] = dict(failure)
+        _, rep = audit(repos)
+        self.assertIn("the same way, failed jobs with no failed step", rep["fleet"][0])
+        self.assertNotIn("same error", rep["fleet"][0])
+
+    def test_a_run_with_no_failed_job_says_so(self):
+        """Review #464, second 8: a failed run whose job was cancelled (timeout-minutes) has no log to read;
+        that isn't "log not read"."""
+        import fetch
+        failure = fetch._failure(None, "o/r", {})
+        self.assertEqual(failure, {"line": None, "step": None, "log_error": None, "retry": False, "no_failed_job": True})
+        self.assertEqual(cause.cause_key(failure), cause.NO_FAILED_JOB)
+        self.assertFalse(cause.specific(cause.NO_FAILED_JOB))
+        runs = failing(1, 1, None)
+        runs[0]["failure"] = failure
+        _, rep = audit([repo("XX", runs)])
+        shown = rep["runs"][0]["lines"][0]
+        self.assertIn('none of its jobs concluded "failure"', shown)
+        self.assertNotIn("log not read", shown)
+
+    def test_unreadable_log_says_so(self):
+        runs = failing(1, 1, None)
+        runs[0]["failure"] = {"line": None, "step": STEP, "log_error": "HTTP 410: Gone"}
+        _, rep = audit([repo("XX", runs)])
+        self.assertIn("failed before recording a result (log not read: HTTP 410: Gone)", rep["runs"][0]["lines"][0])
 
 
 if __name__ == "__main__":

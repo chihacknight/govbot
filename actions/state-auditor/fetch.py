@@ -12,7 +12,12 @@ replayed. Shape:
 
     run = {"id", "event", "status", "conclusion", "created_at", "html_url", "started_at", "completed_at",
            "runner_name", "waiting_self_hosted", "summary": {...} | null, "summary_error": str | null,
-           "known": bool (already judged: jobs and summary not fetched again),
+           "known": bool (already judged: jobs, summary and log not fetched again),
+           "failure": {"line", "step", "log_error", "retry", ["no_failed_job"]} for a run that concluded
+                      "failure": the last exception line of its failed job's log, the failed step's name, why
+                      the log couldn't be read, whether reading it again could work, no_failed_job: true
+                      when no job concluded "failure", no_failed_step: true when the failed job has no
+                      failed step (its log isn't searched) (absent for other runs; see cause.py),
            "fetch_failed": true when the summary read raised (absent otherwise),
            "jobs_failed": true when the jobs read raised: runner and times unknown (absent otherwise)}
 
@@ -26,6 +31,7 @@ from pathlib import Path
 
 import yaml
 
+import cause
 from github_api import ApiError
 
 HERE = Path(__file__).resolve().parent
@@ -71,12 +77,29 @@ def _iso(t):
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _utc_seconds(s):
+    """An API time as "YYYY-MM-DDTHH:MM:SS" UTC, the form a job log's line stamps start with."""
+    return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
 def _jobs(api, repo, run_id):
     jobs = api.get(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")["jobs"]
     started = [j["started_at"] for j in jobs if j.get("started_at")]
     completed = [j["completed_at"] for j in jobs if j.get("completed_at")]
     all_done = jobs and all(j.get("status") == "completed" for j in jobs)
+    failed = next((j for j in jobs if j.get("conclusion") == "failure"), None)
+    steps = (failed or {}).get("steps") or []
+    i = next((k for k, st in enumerate(steps) if st.get("conclusion") == "failure"), None)
+    step = steps[i] if i is not None else None
+    window = None
+    if step and step.get("started_at") and step.get("completed_at"):
+        start = _utc_seconds(step["started_at"])
+        before = steps[i - 1].get("completed_at") if i > 0 else None
+        # Times are whole seconds: when the step before ended in this step's first second, that second's
+        # lines may be the step before's, so it's left out (review #464, third 5).
+        window = (start, _utc_seconds(step["completed_at"]), bool(before) and _utc_seconds(before) == start)
     return {
+        "failed_job_id": failed and failed["id"], "failed_step": step and step.get("name"), "failed_window": window,
         "started_at": min(started) if started else None,
         "completed_at": max(completed) if all_done and completed else None,
         "runner_name": next((j["runner_name"] for j in jobs if j.get("runner_name")), None),
@@ -93,6 +116,38 @@ def _summary(api, repo, run_id):
     if art.get("expired"):
         return None, "audit-summary artifact expired"
     return json.loads(api.artifact_file(repo, art["id"], "audit-summary.json")), None
+
+
+def _failure(api, repo, rec):
+    """What a failed run died of: its failed job's last exception line (one log read per failed run; the
+    verdict is final after it). Never a guess: a log that can't be read says why, and `retry` is True when
+    reading it again could work (judge.py reads it again for RETRY_HOURS, refreshing only the cause)."""
+    out = {"line": None, "step": rec.pop("failed_step", None), "log_error": None, "retry": False}
+    job = rec.pop("failed_job_id", None)
+    window = rec.pop("failed_window", None)
+    if not job:
+        if rec.get("jobs_failed"):
+            out["log_error"], out["retry"] = "jobs not read", True
+        else:  # e.g. its job was cancelled by timeout-minutes: there's no failed job's log to read
+            out["no_failed_job"] = True
+        return out
+    # Only the failed step's lines are ever read: with no failed step (e.g. the runner lost contact
+    # mid-job), or no times for it, the log isn't searched (review #464, third 2).
+    if not out["step"]:
+        out["no_failed_step"] = True
+        return out
+    if not window:
+        out["log_error"] = "the failed step has no start and end times, so its lines can't be told apart"
+        return out
+    try:
+        out["line"] = cause.last_exception(api.job_log(repo, job), window)  # the failed step's lines only
+    except ApiError as e:
+        out["log_error"] = str(e)
+        # Gone (404, 410) or refused (401, 403, not a rate limit): reading again won't change the answer.
+        out["retry"] = e.status not in (401, 403, 404, 410) or "rate limit" in str(e).lower()
+    except Exception as e:  # noqa: BLE001 - one unreadable log must never stop the audit
+        out["log_error"], out["retry"] = f"{type(e).__name__}: {e}", True
+    return out
 
 
 def _maybe(fn, *args):
@@ -139,6 +194,11 @@ def fetch_repo(api, repo, now, since, known_ids):
                 rec.update(jobs)
             else:
                 rec["jobs_failed"] = True
+            if run["conclusion"] == "failure":
+                rec["failure"] = _failure(api, scr, rec)
+            rec.pop("failed_job_id", None)  # kept in "failure" only
+            rec.pop("failed_step", None)
+            rec.pop("failed_window", None)
             if run["status"] == "completed":
                 got = attempt(f"summary of run {run['id']}", lambda: _summary(api, scr, run["id"]))
                 if got:
