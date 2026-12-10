@@ -1,8 +1,11 @@
-from typing import Optional
+from typing import Optional, Tuple
 
 
-def _extract_pages_text(pdf_bytes: bytes) -> Optional[str]:
-    """Try pdfplumber, then PyPDF2, then PyMuPDF (fitz), in order of preference."""
+def _extract_pages_text(pdf_bytes: bytes) -> Tuple[Optional[str], Optional[str]]:
+    """Try pdfplumber, then PyPDF2, then PyMuPDF (fitz), in order of preference.
+
+    Returns (text, the tool that returned it), or (None, None) when none did.
+    """
     import io
 
     try:
@@ -13,7 +16,7 @@ def _extract_pages_text(pdf_bytes: bytes) -> Optional[str]:
             text = "\n\n".join(t for t in text_parts if t)
             if text:
                 print(f"   ✅ Successfully extracted PDF text using pdfplumber")
-                return text
+                return text, "pdfplumber"
     except ImportError:
         pass
     except Exception as e:
@@ -27,7 +30,7 @@ def _extract_pages_text(pdf_bytes: bytes) -> Optional[str]:
         text = "\n\n".join(t for t in text_parts if t)
         if text:
             print(f"   ✅ Successfully extracted PDF text using PyPDF2")
-            return text
+            return text, "PyPDF2"
     except ImportError:
         pass
     except Exception as e:
@@ -42,13 +45,13 @@ def _extract_pages_text(pdf_bytes: bytes) -> Optional[str]:
         text = "\n\n".join(t for t in text_parts if t)
         if text:
             print(f"   ✅ Successfully extracted PDF text using PyMuPDF")
-            return text
+            return text, "PyMuPDF"
     except ImportError:
         pass
     except Exception as e:
         print(f"   ⚠️ PyMuPDF failed: {e}")
 
-    return None
+    return None, None
 
 
 def _has_visual_markup(pdf_bytes: bytes) -> bool:
@@ -138,6 +141,8 @@ def extract_pdf(url: str, download_with_retry_func) -> Optional[dict]:
         pull text out of it (most commonly: a scanned/image-only PDF
         with no embedded text layer -- these three libraries don't do
         OCR, so there's genuinely nothing more to try)
+      - tool: the library that returned the text ("pdfplumber", "PyPDF2"
+        or "PyMuPDF"), or None when there's no text
       - has_visual_markup: cheap geometry-based signal for whether this
         document likely contains redline (strikethrough/underline) markup
         that plain text extraction can't faithfully represent
@@ -152,12 +157,13 @@ def extract_pdf(url: str, download_with_retry_func) -> Optional[dict]:
         return None
 
     raw_bytes = response.content
-    text = _extract_pages_text(raw_bytes)
+    text, tool = _extract_pages_text(raw_bytes)
     if not text:
         print(f"   ⚠️ No PDF parsing libraries available or all failed")
 
     return {
         "raw_bytes": raw_bytes,
         "text": text,
+        "tool": tool,
         "has_visual_markup": _has_visual_markup(raw_bytes),
     }
