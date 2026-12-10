@@ -602,6 +602,33 @@ class FailureCauses(unittest.TestCase):
             with self.assertRaises(github_api.ApiError):
                 gh.job_log("o/r", 7)
 
+    def test_a_cut_artifact_download_never_stops_the_audit(self):
+        """Review #464, second 7: a dropped connection or a truncated zip reading a summary is a read error."""
+        import http.client
+        import io
+        import zipfile
+        import github_api
+        from unittest import mock
+        gh = github_api.GitHub(token=None)
+        moved = (302, {"Location": "https://blob/x"}, b"")
+        with mock.patch.object(gh, "_open", return_value=moved), \
+                mock.patch("urllib.request.urlopen", side_effect=ConnectionResetError(54, "reset")):
+            with self.assertRaises(github_api.ApiError):
+                gh.artifact_file("o/r", 1, "audit-summary.json")
+        with mock.patch.object(gh, "_open", return_value=moved), \
+                mock.patch("urllib.request.urlopen", side_effect=http.client.IncompleteRead(b"PK")):
+            with self.assertRaises(github_api.ApiError):
+                gh.artifact_file("o/r", 1, "audit-summary.json")
+        whole = io.BytesIO()
+        with zipfile.ZipFile(whole, "w") as z:
+            z.writestr("audit-summary.json", "{}" * 1000)
+        for body in (whole.getvalue()[:60], b"not a zip"):
+            with mock.patch.object(gh, "_open", return_value=(200, {}, body)):
+                with self.assertRaises(github_api.ApiError):
+                    gh.artifact_file("o/r", 1, "audit-summary.json")
+        with mock.patch.object(gh, "_open", return_value=(200, {}, whole.getvalue())):
+            self.assertEqual(gh.artifact_file("o/r", 1, "audit-summary.json"), b"{}" * 1000)
+
     def test_fleet_items_keep_their_cause_when_counts_change(self):
         """Review #464, 5: two fleet causes whose sizes swap keep their own items and start dates."""
         import judge as judge_mod
