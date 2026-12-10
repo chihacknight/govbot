@@ -54,6 +54,8 @@ def cause_key(failure):
         msg = NAME_BEFORE_DOT.sub("<scraper>", msg)
         msg = re.sub(r"\d+", "#", msg)
         return f"{cls}: {' '.join(msg.split())}".rstrip(": ")
+    if failure.get("log_error"):
+        return "log not read"  # the step is known, but not what happened in it: never a confirmed cause
     if failure.get("step"):
         return f"no exception; failed in step {failure['step']}"
     return "log not read"

@@ -535,6 +535,21 @@ class FailureCauses(unittest.TestCase):
         self.assertEqual(rep["fleet"], [])
         self.assertEqual(sorted(it["name"] for it in rep["open_items"]), ["AA", "BB", "CC"])
 
+    def test_unread_logs_are_never_a_confirmed_cause(self):
+        """Review #464, 1: a log that couldn't be read (the step still known) is "log not read", so three
+        states are not one confirmed fleet problem."""
+        unread = {"line": None, "step": STEP, "log_error": "HTTP 403: Resource not accessible by integration"}
+        self.assertEqual(cause.cause_key(unread), "log not read")
+        repos = []
+        for k, n in enumerate(["AA", "BB", "CC"], 1):
+            runs = failing(100 * k, 1, None)
+            runs[0]["failure"] = dict(unread)
+            repos.append(repo(n, runs))
+        _, rep = audit(repos)
+        self.assertEqual(len(rep["fleet"]), 1)
+        self.assertIn("a shared cause isn't confirmed", rep["fleet"][0])
+        self.assertNotIn("same error", rep["fleet"][0])
+
     def test_unreadable_log_says_so(self):
         runs = failing(1, 1, None)
         runs[0]["failure"] = {"line": None, "step": STEP, "log_error": "HTTP 410: Gone"}
