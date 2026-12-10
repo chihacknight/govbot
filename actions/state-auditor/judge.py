@@ -308,7 +308,7 @@ def judge(facts, settings_doc, state, now):
               "new_bills": [], "format_ran": [], "format_failed": [], "format_running": [],
               "format_not_run": [], "bills_unreadable": [], "bills_no_record": [], "run_problems": [], "fleet": [],
               "separate_failures": [], "possibly_shared": [],
-              "proxy": [], "heads_up": [], "new_items": [], "back_items": [], "open_items": [], "weekly": None,
+              "proxy": [], "heads_up": [], "new_items": [], "back_items": [], "cleared_today": [], "open_items": [], "weekly": None,
               # Inputs that failed: their sections say "not checked", never a quiet result.
               "runs_not_checked": [], "bills_not_checked": [], "proxy_not_checked": [], "cron_not_checked": [],
               # Repos added to / removed from jurisdictions.yml since the last run, and the items closed with them.
@@ -689,6 +689,7 @@ def judge(facts, settings_doc, state, now):
                 continue
             repo_seq = sorted((v["created_at"] for v in verdicts.get(it.get("repo"), {}).values() if v["scheduled"]))
             cleared[k] = dict(it, cleared_at=now_s, cleared_after_run=repo_seq[-1] if repo_seq else now_s)
+            report["cleared_today"].append(cleared[k])  # Tamara, 12-10: in the daily log, never in Needs you
     for k, it in sorted(cleared.items()):  # review #464, second 4: only the item moved from fleet:failing
         if it.get("migrated_from") == OLD_FLEET_KEY and it["cleared_at"] == now_s:
             report["fleet"].append(

@@ -495,11 +495,16 @@ class BadDays(unittest.TestCase):
         runs += daily(10, 1, lambda _: fresh(), end="2026-12-04T05:00:00")
         s2, rep = audit([repo("XX", runs)], now=at("2026-12-04T20:00:00"), state=s1)
         self.assertEqual(rep["open_items"], [])
-        self.assertIsNone(render.needs_you(rep))  # fixed itself: no post
+        self.assertIsNone(render.needs_you(rep))  # cleared: no post
+        # Tamara, 12-10: named in the daily log on the day it clears ("cleared": the auditor can't tell who fixed it)
+        cleared_line = ("**Cleared:** XX: failed at least 3 scheduled runs in a row: `ValueError: broken` (open since "
+                        "2026-12-03); no longer in Needs you.")
+        self.assertIn(cleared_line, render.daily_log(rep))
         runs += bad(20, "2026-12-07T05:00:00")
         for day, n in (("2026-12-05", 5), ("2026-12-06", 6)):  # 1 and 2 failures back: not a streak yet
             s2, rep = audit([repo("XX", runs[:n])], now=at(f"{day}T20:00:00"), state=s2)
             self.assertIsNone(render.needs_you(rep))
+            self.assertNotIn("**Cleared:**", render.daily_log(rep))  # only on the day it clears
         s3, rep = audit([repo("XX", runs)], now=at("2026-12-07T20:00:00"), state=s2)
         self.assertEqual(rep["new_items"], [])
         back, = rep["back_items"]

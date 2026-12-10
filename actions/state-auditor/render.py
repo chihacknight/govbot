@@ -32,6 +32,10 @@ def daily_log(rep):
         out.append(f"**Needs you:** {', '.join(parts)}, {len(rep['open_items'])} open (see the Needs you issue).")
     elif rep["open_items"]:
         out.append(f"**Needs you:** nothing new; {len(rep['open_items'])} open.")
+    # Tamara, 12-10: an item that cleared is named here on the day it clears, never in Needs you. "Cleared", not
+    # "fixed itself": the auditor can't tell a self-fix from someone's fix.
+    for it in rep.get("cleared_today") or []:
+        out.append(f"**Cleared:** {it['what']} (open since {it['opened_at'][:10]}); no longer in Needs you.")
     out.append("")
 
     if rep.get("list_first") is not None:

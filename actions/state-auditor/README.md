@@ -90,8 +90,9 @@ this auditor can detect", never "verified".
   start date; when it closes because the newer failures have their own causes, the daily log says so. Every repo missing the same day (within 24 h; GitHub dropping a day)
   is one daily-log line, never needs you.
 - **Heads-up** (daily log): the same bill skipped 3 scheduled runs in a row.
-- **Needs you** is only what needs fixing now (Tamara, 12-10); an item that fixed itself leaves it and is named
-  in the Sunday summary ("Cleared this week"). One item per problem until it clears; back within 2 runs (or its
+- **Needs you** is only what needs fixing now (Tamara, 12-10). An item that clears leaves it: the daily log names
+  it that day ("Cleared: …", never in Needs you; "cleared", since the auditor can't tell who fixed it), and the
+  Sunday summary lists it under "Cleared this week". One item per problem until it clears; back within 2 runs (or its
   repo checked again within 14 days) = the same item, posted again as "Back: …" with when it came back and when
   it first opened. Items open over 30 days are "known ongoing" in the Sunday summary.
 - Every threshold is a setting (`settings.py`), overridable per group/state/session in `audit-settings.yml`
