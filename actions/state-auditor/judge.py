@@ -286,8 +286,12 @@ def dropped_slots(cron, scheduled_created, now, max_delay_h, days=8):
 
 # ---------------------------------------------------------------- the audit
 
-def judge(facts, settings_doc, state, now):
+def judge(facts, settings_doc, state, now, day=None):
+    """`day`: the day this audit is for (auditor.audit_day; a backup run the next morning is still the day
+    before's audit). Headings and Sunday's weekly go by it; everything else by `now`."""
     now_s = iso(now)
+    fixed_day = day  # only an audit with a fixed time records its day (a run before the switch must not use it up)
+    day = day or now.date().isoformat()
     state = state or {}
     prev_run = state.get("last_run")
     window_start = ts(prev_run) if prev_run else now - dt.timedelta(hours=24)
@@ -301,7 +305,7 @@ def judge(facts, settings_doc, state, now):
     glob, _ = settings_mod.resolve(settings_doc, "__fleet__", None, "")
     _migrate_causes(verdicts, items, cleared)
 
-    report = {"now": now_s, "first_run": prev_run is None, "repos_checked": 0, "unreadable": [],
+    report = {"now": now_s, "day": day, "first_run": prev_run is None, "repos_checked": 0, "unreadable": [],
               "jurisdictions_error": facts.get("jurisdictions_error"),
               "settings_problems": settings_mod.check(settings_doc), "cron_mismatches": [],
               "fallback_reads": 0, "runs": [], "manual_only": [], "schedule_off": [],
@@ -790,8 +794,9 @@ def judge(facts, settings_doc, state, now):
         else:
             report["format_not_run"].append(r["name"])
 
-    # Weekly summary, Sundays.
-    if now.weekday() == 6:
+    # Weekly summary, Sundays: once for the audit day (a backup run on Monday morning is Sunday's audit; a second
+    # run for the same Sunday doesn't post it again).
+    if dt.date.fromisoformat(day).weekday() == 6 and state.get("weekly_for") != day:
         week_ago = now - dt.timedelta(days=7)
         ongoing_days = glob["known_ongoing_days"]
         open_rows = [(it, (now - ts(it["since"])).days) for it in report["open_items"]]
@@ -823,6 +828,11 @@ def judge(facts, settings_doc, state, now):
                                         if k in listed or jur_error},
                  "fleet_dropped_reported": sorted(d for d in fleet_dropped_reported
                                                   if ts(d) >= now - dt.timedelta(days=14))}
+    if fixed_day:  # the day this audit posted for: Ida's start and the backup schedule skip a day already posted
+        new_state["audit_day"] = fixed_day
+    weekly_for = day if report["weekly"] else state.get("weekly_for")
+    if weekly_for:
+        new_state["weekly_for"] = weekly_for
     # The list this run checked. Unreadable jurisdictions.yml: the last list, kept; with none saved yet, no
     # list at all, so the next run saves one instead of naming every repo as added (review #467, 2).
     kept_list = prev_listed if jur_error else listed

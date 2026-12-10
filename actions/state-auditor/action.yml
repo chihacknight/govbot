@@ -15,6 +15,12 @@ inputs:
   out:
     description: "Folder for facts.json, state.json and the rendered markdown"
     default: "audit-out"
+  audit-time:
+    description: "HH:MM UTC when Ida starts the audit each day; each run is that day's audit (empty: no fixed time)"
+    default: ""
+  started-by:
+    description: "hand (always runs), ida (Ida's daily start) or backup (GitHub's schedule): ida and backup skip a day already posted"
+    default: "hand"
   github-token:
     description: "The calling repo's own token: it reads the public scraper and data repos and writes this repo's issues"
     default: ${{ github.token }}
@@ -35,7 +41,11 @@ runs:
         STATE: ${{ inputs.state }}
         OUT: ${{ inputs.out }}
         POST: ${{ inputs.post }}
+        AUDIT_TIME: ${{ inputs.audit-time }}
+        STARTED_BY: ${{ inputs.started-by }}
       run: |
         args=(run --settings "$SETTINGS" --state "$STATE" --out "$OUT")
         if [ "$POST" = "true" ]; then args+=(--post); fi
+        if [ -n "$AUDIT_TIME" ]; then args+=(--audit-time "$AUDIT_TIME"); fi
+        args+=(--started-by "${STARTED_BY:-hand}")
         python3 "$GITHUB_ACTION_PATH/auditor.py" "${args[@]}"

@@ -16,12 +16,16 @@ NOT_CHECKED = "not checked (jurisdictions.yml unreadable)"
 def daily_log(rep):
     """Every section whose input failed says "not checked", never a quiet result."""
     jur = rep["jurisdictions_error"]
-    out = [f"### Daily log, {rep['now'][:10]} ({rep['now'][11:16]} UTC)", ""]
+    day = rep.get("day") or rep["now"][:10]
+    when = f"{rep['now'][11:16]} UTC" if day == rep["now"][:10] else f"audit run {rep['now'][5:10]} {rep['now'][11:16]} UTC"
+    out = [f"### Daily log, {day} ({when})", ""]
     health = f"**Auditor:** ran {rep['now'][11:16]} UTC, {rep['repos_checked']} scraper repos checked"
     health += "; first run, so only the last 24 h are listed." if rep["first_run"] else "."
     if rep["jurisdictions_error"]:
         health += f" **Couldn't read jurisdictions.yml** ({rep['jurisdictions_error']}): nothing else checked."
     out.append(health)
+    if rep.get("started_note"):
+        out.append(rep["started_note"])
     if rep["unreadable"]:
         out.append("**Couldn't read:** " + "; ".join(rep["unreadable"]))
     if jur:
@@ -213,7 +217,7 @@ def needs_you(rep):
     back = rep.get("back_items") or []
     if not rep["new_items"] and not back:
         return None
-    out = [f"### Needs you, {rep['now'][:10]}", ""]
+    out = [f"### Needs you, {rep.get('day') or rep['now'][:10]}", ""]
     out += [_item(it) for it in rep["new_items"]]
     out += [_item(it, back=True) for it in back]
     others = len(rep["open_items"]) - len(rep["new_items"]) - len(back)
@@ -226,7 +230,7 @@ def weekly(rep):
     w = rep["weekly"]
     if w is None:
         return None
-    out = [f"### Weekly summary, {rep['now'][:10]}", "",
+    out = [f"### Weekly summary, {rep.get('day') or rep['now'][:10]}", "",
            "Posted every Sunday, even when nothing is wrong: a missing one means the auditor isn't running.", ""]
     if rep["jurisdictions_error"]:
         out += [f"Today's checks didn't run (jurisdictions.yml unreadable): the open items below are as they were "

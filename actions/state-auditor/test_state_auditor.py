@@ -1298,5 +1298,93 @@ class FailureCauses(unittest.TestCase):
         self.assertIn("failed before recording a result (log not read: HTTP 410: Gone)", rep["runs"][0]["lines"][0])
 
 
+# ------------------------------------------------------------------ a fixed audit time (Tamara, 12-10)
+
+class FixedTime(unittest.TestCase):
+    """Ida's cron starts the audit at a fixed time; GitHub's schedule is a backup that may start hours late."""
+
+    def test_each_run_belongs_to_the_day_of_the_newest_audit_time(self):
+        import auditor
+        day = lambda now: auditor.audit_day(at(now), "23:37")
+        self.assertEqual(day("2026-12-13T23:37:20"), "2026-12-13")  # Ida's run, on time
+        self.assertEqual(day("2026-12-13T23:25:00"), "2026-12-13")  # a little early still counts
+        self.assertEqual(day("2026-12-13T23:15:00"), "2026-12-12")
+        self.assertEqual(day("2026-12-14T10:02:00"), "2026-12-13")  # the backup, next morning: Sunday's audit
+        self.assertEqual(auditor.audit_day(at("2026-12-14T10:02:00")), "2026-12-14")  # no fixed time: today
+        self.assertEqual(auditor.audit_day(at("2026-12-14T00:01:00"), "00:05"), "2026-12-14")
+
+    def test_ida_and_the_backup_skip_a_day_already_posted_and_by_hand_never(self):
+        import auditor, os, tempfile
+        done = {"audit_day": "2026-12-13", "last_run": "2026-12-13T23:37:41Z"}
+        self.assertTrue(auditor.already_done(done, "2026-12-13", "backup"))
+        self.assertTrue(auditor.already_done(done, "2026-12-13", "ida"))  # Ida late, after the backup
+        self.assertFalse(auditor.already_done(done, "2026-12-13", "hand"))
+        self.assertFalse(auditor.already_done(done, "2026-12-14", "backup"))
+        self.assertFalse(auditor.already_done(None, "2026-12-13", "backup"))
+        # The skip happens before anything is read or posted: no token, no network, no output, state untouched.
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / "state.json"
+            state.write_text(json.dumps(done))
+            env = {k: os.environ.pop(k) for k in ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_STEP_SUMMARY") if k in os.environ}
+            try:
+                code = auditor.main(["run", "--settings", str(Path(d) / "none.yml"), "--state", str(state),
+                                     "--out", str(Path(d) / "out"), "--now", "2026-12-14T10:02:00Z",
+                                     "--audit-time", "23:37", "--started-by", "backup", "--post", "--repo", "o/r"])
+            finally:
+                os.environ.update(env)
+            self.assertEqual(code, 0)
+            self.assertFalse((Path(d) / "out").exists())
+            self.assertEqual(json.loads(state.read_text()), done)
+
+    def test_the_backup_says_whether_ida_started_the_audit(self):
+        import auditor
+        from github_api import ApiError
+
+        class Api:
+            def __init__(self, runs=None, error=None): self.runs, self.error, self.paths = runs, error, []
+            def get(self, path):
+                self.paths.append(path)
+                if self.error:
+                    raise self.error
+                return {"workflow_runs": self.runs}
+
+        now = at("2026-12-14T10:02:00")
+        none = auditor.backup_note(Api([]), "o/r", now, "23:37")
+        self.assertIn("GitHub's backup schedule at 12-14 10:02 UTC, as no audit had posted for 2026-12-13", none)
+        self.assertIn("Ida didn't start it at 23:37 UTC", none)
+        failed = {"created_at": "2026-12-13T23:37:05Z", "status": "completed", "conclusion": "failure",
+                  "html_url": "https://example/run/9"}
+        older = dict(failed, created_at="2026-12-13T09:00:00Z", conclusion="success")  # before the audit time
+        one = auditor.backup_note(Api([older, failed]), "o/r", now, "23:37")
+        self.assertIn("Started by Ida or by hand since 23:37 UTC, none posted: 23:37 UTC, failure (https://example/run/9).", one)
+        self.assertNotIn("09:00", one)
+        self.assertNotIn("didn't start", one)
+        cut = auditor.backup_note(Api(error=ApiError(403, "Resource not accessible by integration")), "o/r", now, "23:37")
+        self.assertIn("Couldn't check whether Ida started it at 23:37 UTC (HTTP 403", cut)
+
+    def test_a_backup_on_monday_morning_is_sundays_audit_with_its_weekly(self):
+        import auditor
+        facts = {"now": "2026-12-14T10:02:00Z", "jurisdictions_error": None,
+                 "repos": [repo("OH", daily(10, 3, lambda k: fresh(), end="2026-12-13T05:00:00"))]}
+        now = at("2026-12-14T10:02:00")
+        state, rep, texts = auditor.outputs(facts, SETTINGS, [], None, now, day="2026-12-13", note="**Started by:** X")
+        self.assertTrue(texts["daily-log.md"].startswith("### Daily log, 2026-12-13 (audit run 12-14 10:02 UTC)\n\n"
+                                                         "**Auditor:** ran 10:02 UTC"))
+        self.assertIn("\n**Started by:** X\n", texts["daily-log.md"])
+        self.assertTrue(texts["weekly.md"].startswith("### Weekly summary, 2026-12-13"))
+        self.assertEqual((state["audit_day"], state["weekly_for"]), ("2026-12-13", "2026-12-13"))
+        # The same Sunday again (a run by hand): no second weekly. Monday's own audit: none either.
+        _, _, again = auditor.outputs(facts, SETTINGS, [], state, now + dt.timedelta(hours=2), day="2026-12-13")
+        self.assertIsNone(again["weekly.md"])
+        monday, _, texts = auditor.outputs(facts, SETTINGS, [], state, at("2026-12-14T23:37:30"), day="2026-12-14")
+        self.assertIsNone(texts["weekly.md"])
+        self.assertTrue(texts["daily-log.md"].startswith("### Daily log, 2026-12-14 (23:37 UTC)"))
+        self.assertEqual(monday["weekly_for"], "2026-12-13")
+        # Without a fixed time (the workflow before the switch), no audit day is recorded, so Ida's first start
+        # that evening isn't skipped as "already posted".
+        before, _, _ = auditor.outputs(facts, SETTINGS, [], None, now)
+        self.assertNotIn("audit_day", before)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

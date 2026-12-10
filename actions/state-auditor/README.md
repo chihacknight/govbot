@@ -117,6 +117,7 @@ claiming a shared one:
 ```
 python3 auditor.py run --settings audit-settings.yml --state state.json            # dry run: prints, posts nothing
 python3 auditor.py run ... --post --repo govbot-data/auditor                        # posts, then replaces state.json
+python3 auditor.py run ... --audit-time 23:37 --started-by backup                   # skips a day already posted
 python3 auditor.py judge --facts audit-out/facts.json --settings ... --state ... --now 2026-12-05T20:00:00Z
 ```
 
@@ -124,32 +125,62 @@ A first run (no `state.json`) reads the last 7 days (`FIRST_RUN_DAYS`), a later 
 the last post. The log never shows a quiet result for an input it couldn't read: that section says
 "not checked" (an unreadable `jurisdictions.yml` makes every section say so, and keeps the open items open).
 
-The workflow in `govbot-data/auditor` (`.github/workflows/state-auditor.yml`). It runs daily at 20:07 UTC
-and posts (first post 2026-12-06); started by hand it's a dry run unless "post" is ticked.
+The workflow in `govbot-data/auditor` (`.github/workflows/state-auditor.yml`). It posts once a day, at a
+fixed time (Tamara, 12-10):
+
+- **Ida is the clock.** Ida's timer starts the workflow at 23:37 UTC (`ida/start-audit.sh` in that repo, with a token
+  that can only start its workflows). The job runs on GitHub's runner. 23:37 is after nearly every scrape: of
+  the 144 scheduled scrapes 12-03 → 12-09, 99% had finished by 22:24 and the last at 23:54 UTC. The crons say 04:00–08:00
+  and 14:00, but GitHub created the runs about 10 h late. A scrape still running is judged at the next audit.
+- **GitHub's schedule is the backup** (cron 23:47; GitHub often creates scheduled runs hours late). It skips a day
+  that already posted (`audit_day` in `state.json`). When it runs the audit, the daily log says so and whether
+  Ida started a run: "Ida didn't start it", or the runs started by hand that didn't post, with their links.
+- **Each run is that day's audit** (`--audit-time`): a backup on Monday morning is Sunday's, with Sunday's
+  weekly summary, and the headings say "audit run 12-14 10:02 UTC". The weekly is posted once per Sunday
+  (`weekly_for`).
+- Started by hand, it always runs: a dry run unless "post" is ticked.
 
 ```yaml
 name: State auditor
+# The daily log and "needs you" items for the running scrapers (stage A). The code is public, in
+# chihacknight/govbot actions/state-auditor; this repo holds its settings, its state and the two issues.
+#
+# A fixed time (Tamara, 12-10): Ida starts this workflow at 23:37 UTC (ida/start-audit.sh); Ida is only the
+# clock, the job runs on GitHub's runner. GitHub's own schedule is the backup: it skips a day that already
+# posted, and when it does run the audit the daily log says whether Ida started one.
 on:
   schedule:
-    - cron: "7 20 * * *"   # 20:07 UTC daily: after almost every scrape, off the top of the hour (#438)
-  # By hand: a dry run unless "post" is ticked.
+    # The backup. GitHub creates scheduled runs late, often by hours. The cron must be after 23:37, or a run on
+    # time would check the day before. The audit time is AUDIT_TIME below.
+    - cron: "47 23 * * *"
   workflow_dispatch:
     inputs:
       post: { description: "Post to the issues (otherwise a dry run)", type: boolean, default: false }
+      started_by: { description: "'ida' for Ida's daily start: posts, and skips a day already posted", type: string, default: "hand" }
 permissions:
   contents: write   # commit state.json
   issues: write     # comment on the two issues
+  actions: read     # the backup checks whether Ida started a run
 concurrency: state-auditor
+env:
+  AUDIT_TIME: "23:37"   # UTC; Ida's timer (ida/govbot-auditor-start.timer) must say the same
 jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The newest state.json, not the commit this run was queued at: a backup that waited behind Ida's
+          # run must see that it posted, or it posts the day again.
+          ref: main
       - uses: chihacknight/govbot/actions/state-auditor@main
         with:
-          post: ${{ github.event_name == 'schedule' || inputs.post }}
+          post: ${{ github.event_name == 'schedule' || inputs.started_by == 'ida' || inputs.post }}
+          audit-time: ${{ env.AUDIT_TIME }}
+          started-by: ${{ github.event_name == 'schedule' && 'backup' || inputs.started_by }}
       - name: Keep the dry run's output
-        if: always()
+        # A skipped day has no output.
+        if: always() && hashFiles('audit-out/**') != ''
         uses: actions/upload-artifact@v4
         with:
           name: audit-out-${{ github.run_id }}
