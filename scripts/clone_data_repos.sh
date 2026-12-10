@@ -25,8 +25,11 @@
 # ::warning::. Without a credential helper (as on the
 # runner), GitHub answers a missing repo by asking for a username, which
 # GIT_TERMINAL_PROMPT=0 turns into "could not read Username ... terminal prompts
-# disabled"; every data repo is public, so that answer means "not on GitHub" too. Nothing is ever deleted: a folder that
-# already exists is reported and left alone.
+# disabled"; every data repo is public, so that answer means "not on GitHub" too.
+#
+# Nothing is ever deleted: a folder that already exists (a rerun into the same place;
+# never in CI, which starts empty) is left alone, and the build reads it as it is, not
+# refreshed. It is listed apart, as "already there", because it is in the site.
 #
 # usage: govbot clone --list --json --no-sizes \
 #          | jq -r '.locales[].repos | to_entries[]
@@ -54,7 +57,7 @@ clone_one() {
   local repo=$1 folder=$2 need=${3:-required}
   local dir="$REPOS_DIR/$folder" log="$RESULTS/$folder.log"
   if [ -e "$dir" ]; then
-    echo "$repo: the folder $folder already exists; left alone" >> "$RESULTS/failed"
+    echo "$repo (folder $folder)" >> "$RESULTS/already_there"
     return 0
   fi
   if ! git clone -q --depth 1 --filter=blob:none --no-checkout --single-branch \
@@ -146,12 +149,17 @@ printf '%s\n' "$input" \
 df -h "$REPOS_DIR" | tail -1
 
 count() { [ -f "$RESULTS/$1" ] && wc -l < "$RESULTS/$1" | tr -d ' ' || echo 0; }
-cloned=$(count cloned) missing=$(count missing) missing_required=$(count missing_required) failed=$(count failed)
+cloned=$(count cloned) already_there=$(count already_there) missing=$(count missing) missing_required=$(count missing_required) failed=$(count failed)
 
 {
   echo "### Data repos for the site (one commit each, without files/)"
   echo
-  echo "Asked for $asked; cloned $cloned ($(du -sh "$REPOS_DIR" | cut -f1) on disk); required but not on GitHub $missing_required; not on GitHub $missing; failed $failed."
+  echo "Asked for $asked; cloned $cloned ($(du -sh "$REPOS_DIR" | cut -f1) on disk); already there $already_there; required but not on GitHub $missing_required; not on GitHub $missing; failed $failed."
+  if [ "$already_there" != 0 ]; then
+    echo
+    echo "**Already there** (left alone; the site reads the folder as it is, not refreshed):"
+    sort "$RESULTS/already_there" | sed 's/^/- /'
+  fi
   if [ "$missing_required" != 0 ]; then
     echo
     echo "**Required but not on GitHub** (a state's history repo or only repo, which \`govbot clone\` stops on; renamed or made private?):"
@@ -169,6 +177,7 @@ cloned=$(count cloned) missing=$(count missing) missing_required=$(count missing
   fi
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
+[ "$already_there" = 0 ] || sort "$RESULTS/already_there" | sed 's/^/::warning::already there, not refreshed; the site reads it as it is: /'
 [ "$missing_required" = 0 ] || sort "$RESULTS/missing_required" | sed 's/^/::error::a required repo is not on GitHub, so its state is missing from the site: /'
 [ "$missing" = 0 ] || sort "$RESULTS/missing" | sed 's/^/::warning::not on GitHub, not in the site: /'
 [ "$failed" = 0 ] || sort "$RESULTS/failed" | sed 's/^/::warning::did not clone, not in the site: /'
