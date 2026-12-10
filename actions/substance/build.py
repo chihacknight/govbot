@@ -797,6 +797,12 @@ def main():
             if l["text"]:
                 stats["text_bytes"] += len(l["text"].encode())
     stats["made_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    # The commit the repo was read at, and whether its session folder had uncommitted changes: step 7 commits
+    # only onto that commit, and only from a clean folder (the run reads the files, not the commit).
+    git = ["git", "-C", REPO]
+    stats["repo_commit"] = subprocess.run(git + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() or None
+    stats["repo_changes"] = len(subprocess.run(git + ["status", "--porcelain", "--", rel_base], capture_output=True,
+                                               text=True).stdout.splitlines())
     if DOCS:  # the fetched documents the lines point to: added to the repo with them (step 7)
         json.dump({"blobs": BLOBS, "files": stats["documents_to_add"]}, open(f"{OUT}/{st}.documents.json", "w"), indent=1)
     elif os.path.exists(f"{OUT}/{st}.documents.json"):  # an earlier run's list: not this run's output
