@@ -30,7 +30,7 @@ coloured red. It is also 56 repos × 2 workflows of API budget: including it tak
 sweep to **~1,008 requests against the 1,000/hour `GITHUB_TOKEN` limit**, before any log
 archive downloads. This is a default, not a law — `--exclude-fleet=` (empty) monitors
 everything discovery finds — so the pipeline-manager configs stay the authority on what
-*exists*, and this is only a visible, reversible statement about what is worth alerting on.
+_exists_, and this is only a visible, reversible statement about what is worth alerting on.
 
 A locale is paused when its `template` ends in `-paused`. `expected_workflows` lists the
 template's workflow files as they exist in rendered repos (`.j2` stripped), minus the
@@ -43,7 +43,7 @@ with no workflow files on disk, fails loudly with a nonzero exit — never an em
 steps, each its own module:
 
 - **[fleet_poller.py](fleet_poller.py)** — all GitHub REST knowledge. For every repo:
-  the latest *completed* run's conclusion (an in-progress run never masks the last
+  the latest _completed_ run's conclusion (an in-progress run never masks the last
   finished one) and hours since the last successful run per expected workflow, plus
   hours since the last commit touching the repo's data path (`_data/<locale>/` in
   scraper repos, `country:us/` in data repos). The record shape is locked by
@@ -68,12 +68,12 @@ steps, each its own module:
 
 ## Logs: harvester + Loki shipper + watermark
 
-`collect --logs-only` (and the logs leg of `run`) ships each hourly sweep's *new*
+`collect --logs-only` (and the logs leg of `run`) ships each hourly sweep's _new_
 run logs to Grafana Cloud Loki — never the same run twice — in three modules:
 
 - **[log_harvester.py](log_harvester.py)** — all GitHub-logs REST knowledge, the
   logs counterpart to the poller. For each repo it lists recent runs, ships only
-  those newer than the per-(repo, workflow) watermark, and for every new *completed*
+  those newer than the per-(repo, workflow) watermark, and for every new _completed_
   run downloads the log archive, unpacks the top-level per-job logs, parses the
   RFC 3339 timestamp GitHub prefixes on every line, drops known-noise lines
   (`##[group]`/`##[endgroup]`, blanks), and applies the **volume policy**: full logs
@@ -88,7 +88,7 @@ run logs to Grafana Cloud Loki — never the same run twice — in three modules
   window ships nothing. Persisted between hourly sweeps by the Actions cache; a lost
   cache reads as empty and the harvester falls back to a bounded **one-day
   look-back**, recovering the last day rather than re-shipping a repo's whole
-  history. The look-back bounds *every* sweep (not just a cold start), and the run
+  history. The look-back bounds _every_ sweep (not just a cold start), and the run
   listing pages just far enough to cover it, so selection never wants a run the
   listing didn't fetch. The flip side, by policy: a run created more than a day
   before the sweep is outside the shipping contract even with a healthy watermark —
@@ -110,7 +110,7 @@ An hourly collector ships logs from runs that finished up to an hour — or, on 
 cache, a day — earlier, older than Loki's ingest window. The PRD's first risk to
 retire, so it was probed, not assumed. `probe-loki` pushes one line per age (1–24 h
 old) and — crucially — **queries each back**, because the HTTP status alone lies:
-Grafana Cloud answers the push `204` and then *silently discards* a sample older than
+Grafana Cloud answers the push `204` and then _silently discards_ a sample older than
 its window, so a status-only probe reports a false "accepted."
 
 **Probed result**: on the validated Grafana Cloud stack (`logs-prod-036`), only the
@@ -132,7 +132,7 @@ the offsets are assigned in event-time order within each stream.
   runs, latest success) + 1 per repo for the data-path commit, plus the logs leg's
   1 run-listing request per workflow (paging up to 4 only when a page is full and still
   inside the 24 h window — page 1 suffices on a normal hourly sweep) and 1 archive download
-  per *new* run, bounded by how many runs actually finished in the hour, typically a
+  per _new_ run, bounded by how many runs actually finished in the hour, typically a
   handful, since the watermark skips everything already shipped.
 
   Against the `GITHUB_TOKEN` limit of **1000 requests/hour**, and the sweep runs hourly, so
@@ -144,6 +144,7 @@ the offsets are assigned in event-time order within each stream.
   alone against a flat number understated a sweep and let the real cost cross the ceiling
   before anything complained. Including `chn-openstates-test` would put the sweep at
   ~1,008/hour — over the limit — which is the arithmetic behind excluding it above.
+
 - **Series cardinality**: 2 series per repo/workflow + 1 per repo, plus the single global
   `fleet_collector_heartbeat` pair the orchestrator emits per sweep → **~336 series (+2 heartbeat)**
   for the current fleet, against the Grafana Cloud free-tier budget of ~10k active series.
@@ -162,22 +163,22 @@ the offsets are assigned in event-time order within each stream.
 
 ### Credentials (environment variables)
 
-| Variable | Meaning |
-| --- | --- |
-| `GITHUB_TOKEN` | **required for live polls**: one sweep ≈ 336 requests, the unauthenticated limit is 60/hour (the CLI refuses to start without it) |
-| `GRAFANA_PUSH_URL` | Influx write endpoint, `https://influx-…/api/v1/push/influx/write` |
-| `GRAFANA_PUSH_USER` / `GRAFANA_PUSH_KEY` | metrics instance ID / access-policy token (`metrics:write`) |
-| `GRAFANA_LOGS_URL` | Loki push endpoint, `https://logs-…/loki/api/v1/push` (logs leg + `probe-loki`) |
-| `GRAFANA_LOGS_USER` / `GRAFANA_LOGS_KEY` | logs instance ID / access-policy token (`logs:write`; also `logs:read` if you run `probe-loki`, whose query-back reads the entries back) |
-| `GRAFANA_QUERY_URL` | Prometheus API base, `https://prometheus-…/api/prom` (live-check only) |
-| `GRAFANA_QUERY_USER` / `GRAFANA_QUERY_KEY` | Prometheus instance ID / token (`metrics:read`, live-check only) |
-| `GRAFANA_DASHBOARD_URL` | stack base URL, `https://<stack>.grafana.net` (`check-dashboard`; also the optional deep-link base for `provision-alerts`, which defaults to `GRAFANA_ALERTS_URL`) |
-| `GRAFANA_DASHBOARD_KEY` | service-account token with dashboard write (`check-dashboard` only; **bearer**-authed, unlike the Basic-auth push endpoints) |
-| `GRAFANA_ALERTS_URL` | stack base URL, `https://<stack>.grafana.net` (`provision-alerts` only) |
-| `GRAFANA_ALERTS_KEY` | service-account token with **alerting write** and datasource read (`provision-alerts` only; bearer-authed) |
-| `SLACK_WEBHOOK_URL` | Slack incoming-webhook URL for the contact point (`provision-alerts` only; never committed) |
-| `ALERT_EMAIL` | address the email integration delivers to (`provision-alerts` only; never committed) |
-| `GRAFANA_METRICS_DATASOURCE_UID` | *optional*: pins the datasource the rules query. Discovered from the stack when unset; **required** when a stack has more than one Prometheus datasource |
+| Variable                                   | Meaning                                                                                                                                                            |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GITHUB_TOKEN`                             | **required for live polls**: one sweep ≈ 336 requests, the unauthenticated limit is 60/hour (the CLI refuses to start without it)                                  |
+| `GRAFANA_PUSH_URL`                         | Influx write endpoint, `https://influx-…/api/v1/push/influx/write`                                                                                                 |
+| `GRAFANA_PUSH_USER` / `GRAFANA_PUSH_KEY`   | metrics instance ID / access-policy token (`metrics:write`)                                                                                                        |
+| `GRAFANA_LOGS_URL`                         | Loki push endpoint, `https://logs-…/loki/api/v1/push` (logs leg + `probe-loki`)                                                                                    |
+| `GRAFANA_LOGS_USER` / `GRAFANA_LOGS_KEY`   | logs instance ID / access-policy token (`logs:write`; also `logs:read` if you run `probe-loki`, whose query-back reads the entries back)                           |
+| `GRAFANA_QUERY_URL`                        | Prometheus API base, `https://prometheus-…/api/prom` (live-check only)                                                                                             |
+| `GRAFANA_QUERY_USER` / `GRAFANA_QUERY_KEY` | Prometheus instance ID / token (`metrics:read`, live-check only)                                                                                                   |
+| `GRAFANA_DASHBOARD_URL`                    | stack base URL, `https://<stack>.grafana.net` (`check-dashboard`; also the optional deep-link base for `provision-alerts`, which defaults to `GRAFANA_ALERTS_URL`) |
+| `GRAFANA_DASHBOARD_KEY`                    | service-account token with dashboard write (`check-dashboard` only; **bearer**-authed, unlike the Basic-auth push endpoints)                                       |
+| `GRAFANA_ALERTS_URL`                       | stack base URL, `https://<stack>.grafana.net` (`provision-alerts` only)                                                                                            |
+| `GRAFANA_ALERTS_KEY`                       | service-account token with **alerting write** and datasource read (`provision-alerts` only; bearer-authed)                                                         |
+| `SLACK_WEBHOOK_URL`                        | Slack incoming-webhook URL for the contact point (`provision-alerts` only; never committed)                                                                        |
+| `ALERT_EMAIL`                              | address the email integration delivers to (`provision-alerts` only; never committed)                                                                               |
+| `GRAFANA_METRICS_DATASOURCE_UID`           | _optional_: pins the datasource the rules query. Discovered from the stack when unset; **required** when a stack has more than one Prometheus datasource           |
 
 ## Dashboard: the fleet view, as code
 
@@ -194,7 +195,7 @@ say — and it is committed rather than hand-built, so the Grafana side is repro
   fleet's entry point and everything downstream depends on it, so its status grid is pinned
   to the top. Below it, one full-width freshness table on
   `fleet_repo_data_commit_age_hours` and a logs panel on the Loki streams; below those, one
-  status grid per *other* workflow. The table turns red above 48 h — the same number the
+  status grid per _other_ workflow. The table turns red above 48 h — the same number the
   staleness alert fires on, kept in one place so the dashboard and the alert cannot
   disagree.
 - **Only the scrape workflow is named in the JSON.** The rest of the grids are Grafana
@@ -222,7 +223,7 @@ say — and it is committed rather than hand-built, so the Grafana side is repro
 - **Nothing in the JSON belongs to one account.** Datasources are pickers (`${metrics}`,
   `${logs}`), never UIDs, and the dashboard carries `id: null` with a stable uid, so the
   same file imports into any stack instead of colliding with whatever holds that id there.
-  The pickers do *default* to this fleet's stack (`grafanacloud-govbot-prom` /
+  The pickers do _default_ to this fleet's stack (`grafanacloud-govbot-prom` /
   `grafanacloud-govbot-logs`) so an import renders immediately — a default, not a hardcode:
   another stack changes them in the picker and nothing else about the JSON differs.
 - **Clicking a freshness row narrows the whole board to that jurisdiction** — grids, table,
@@ -231,24 +232,20 @@ say — and it is committed rather than hand-built, so the Grafana side is repro
   time range; the bare `?var=…` relative URL it replaced rewrote the address bar and re-ran
   nothing, so it looked live and did nothing. It sets the jurisdiction only: adding the org
   narrowed to one of that jurisdiction's two repos and hid its sibling.
-- **Every metric panel looks back six hours, and that number is measured.** An instant
-  query resolves against Prometheus's 5-minute staleness window, so a bare selector finds
-  nothing between sweeps — the board reads "No data", which it did on a real import.
-  `last_over_time(…[6h])` keeps the queries instant vectors, leaving the table
-  transformations and the stat reducer untouched.
+- **Every metric panel looks back 26 hours.** An instant query resolves against
+  Prometheus's 5-minute staleness window, so a bare selector finds nothing between
+  sweeps — the board reads "No data". `last_over_time(…[26h])` keeps the queries
+  instant vectors, leaving the table transformations and stat reducer unchanged.
 
-  Six hours, not one, because **the hourly cron is aspirational**. GitHub runs scheduled
-  workflows best-effort, and on a fork's non-default branch they drift hard: 25 consecutive
-  sweeps (2026-07-22..25) showed a median gap of **2.0h and a maximum of 3.6h**, with 4 of
-  24 gaps past three hours. A window sized off `cron: "0 * * * *"` blanked the board a
-  second time. Size it off the observed gap, with headroom.
+  The window is sized from observed runs, not the hourly cron. The largest gap in
+  the available Fleet Metrics run history was **24.9742 hours**, rounded up to
+  **25 hours**. The 26-hour look-back gives about one hour of headroom.
 
-  The cost, worth knowing before you trust a number: a displayed value can be one window
-  old, so a repo whose data commit has just crossed 48 h can still read green for up to six
-  hours. **The same drift applies to alerting** — a "collector heartbeat absent 3h" rule
-  would false-fire on a routine 3.6h gap, which is why the dead-man rule below waits six
-  hours instead. Thresholds here come from this measurement, never from the cron
-  expression.
+  A displayed value can be up to 26 hours old. The alert queries use a separate
+  38-hour window to give the collector dead-man alert 1.5× headroom over the
+  rounded-up 25-hour maximum. That means the dead-man alert can take up to
+  38 hours to fire after the last collector report.
+
 - **Filters are label-driven and URL-synced.** The state, org, and workflow pickers read
   their options from the metrics labels and the outcome picker from Loki's, so a
   jurisdiction added to the pipeline-manager config appears on its next sweep with no
@@ -304,7 +301,7 @@ Four rules, committed the same way the dashboard is — built as data by
 
 - **An active jurisdiction's latest run failed** (`fleet_workflow_run_status < 1`), **an
   active jurisdiction's data is stale** (`fleet_repo_data_commit_age_hours > 48`), and
-  **the collector itself has gone quiet** (`absent_over_time(fleet_collector_heartbeat_repos[6h])`).
+  **the collector itself has gone quiet** (`absent_over_time(fleet_collector_heartbeat_repos[38h])`).
   The first two carry the jurisdiction; the third is the dead-man switch that stops the
   other two from being quietly meaningless when nothing is being measured at all.
 - **A fourth rule covers the gap the other three leave**: repos that reported freshness
@@ -321,7 +318,7 @@ Four rules, committed the same way the dashboard is — built as data by
   `paused` is a label, so a jurisdiction going out of session starts a second series for
   the same repo, and counting series would read the legislative calendar turning over as
   coverage appearing and vanishing in batches. It floors the subtraction with **`or
-  vector(0)`** — a count over no series is an *empty* vector, not zero, and an empty
+vector(0)`** — a count over no series is an _empty_ vector, not zero, and an empty
   operand makes the whole expression empty, which `noDataState` resolves to OK; without the
   floor the rule would be silent in exactly its worst case, every repo gone at once. And it
   compares against the fleet's own past rather than the collector's heartbeat count (which
@@ -335,17 +332,16 @@ Four rules, committed the same way the dashboard is — built as data by
   this one cannot also cover a live collector that has seen nothing for a day. Read a
   resolution of this rule against the board, not on its own — the rule description says so
   too, since that is where someone reads it at 3am.
+
 - **Paused jurisdictions never page for a failed run or stale data.** Both jurisdiction rules filter `paused="false"` in
   the query, so an out-of-session state whose scrape fails doesn't reach the notification
   policy, let alone a phone. This is the same rule the dashboard renders as a dimmed tile,
   and the reason the metric carries the label at all.
-- **The dead-man waits six hours, not the three the PRD asked for.** Three is below the
-  *measured* worst sweep gap of 3.6 h (see the dashboard section above), so a 3 h rule
-  pages on an ordinary late run — the fastest way to teach everyone to ignore it. Six is
-  ~1.7× the observed worst case and reuses the dashboard's look-back, so board and alert
-  can't drift apart. The cost is real and worth stating: a collector that dies right after
-  a sweep goes unreported for up to six hours. Against a 48 h staleness rule, that is
-  affordable.
+- **The dead-man waits 38 hours.** The largest observed Fleet Metrics gap was
+  24.9742 hours, rounded up to 25. The 38-hour alert window is 1.5× that rounded
+  maximum. This avoids paging during the observed collection gaps; the cost is
+  that a collector that dies right after a sweep can go unreported for up to
+  38 hours.
 - **The 48 h number exists once.** `alerting.py` imports `STALE_HOURS` from `dashboard.py`
   rather than restating it, so the table's red line and the alert's threshold are the same
   number by construction, not by anyone remembering to change both.
@@ -353,7 +349,7 @@ Four rules, committed the same way the dashboard is — built as data by
   OK.** The facts underneath change hourly at most, so a long pending period would only
   delay real alerts. A missing series means the collector didn't ship — which the heartbeat
   rule reports once, rather than 47 per-state pages saying the same thing worse. An
-  execution error is *not* treated as no-data: a datasource that has gone away shows up as
+  execution error is _not_ treated as no-data: a datasource that has gone away shows up as
   a broken rule.
 - **One contact point, two integrations: Slack and email.** Adding the PRD's GitHub-issue
   delivery later is a third integration on the same point, not a second route to keep in
@@ -398,7 +394,7 @@ What to know before you run it:
 
 - **The stack is assumed dedicated, and the notification policy is replaced whole.** The
   committed [fleet-notification-policy.yaml](alerting/fleet-notification-policy.yaml) is a
-  real Grafana `policies:` document carrying the *entire* tree: the fleet's contact point is
+  real Grafana `policies:` document carrying the _entire_ tree: the fleet's contact point is
   the root receiver, so every alert the stack produces — including a stray one — lands in
   Slack and email as a visible surprise rather than vanishing down a default receiver
   nobody reads. There are no matchers and no child routes, which is what deletes the whole
@@ -538,7 +534,7 @@ pipenv run python main.py run --config-dir ../pipeline-manager \
 a `fleet_collector_heartbeat` series (`repos`, `errors`) that ships on **every**
 sweep, then harvests each repo's new run logs and ships them to Loki. Its exit
 contract differs from `collect`'s by design — a red workflow run
-must mean the *collector* is down, so per-repo poll and log-harvest errors are
+must mean the _collector_ is down, so per-repo poll and log-harvest errors are
 logged but keep the run green (a degraded fleet surfaces through the telemetry and
 Grafana alerts), and only a config/poll error or a failed push exits nonzero. Because the
 heartbeat always ships, an all-null sweep still proves the collector ran. The logs
@@ -569,15 +565,15 @@ replay batches Loki already accepted. The logs job summary reports delivery and 
 
 Configure these secrets and variables under Settings → Secrets and variables → Actions:
 
-| Kind | Name | Value |
-| --- | --- | --- |
-| **Secret** | `GRAFANA_PUSH_KEY` | Grafana Cloud access-policy token with `metrics:write` |
-| **Secret** | `GRAFANA_LOGS_KEY` | Grafana Cloud access-policy token with `logs:write` |
-| Variable | `GRAFANA_PUSH_URL` | Influx write endpoint, `https://influx-…/api/v1/push/influx/write` |
-| Variable | `GRAFANA_PUSH_USER` | Metrics instance ID |
-| Variable | `GRAFANA_LOGS_URL` | Loki push endpoint, `https://logs-…/loki/api/v1/push` |
-| Variable | `GRAFANA_LOGS_USER` | Logs instance ID |
-| Variable | `FLEET_LOGS_SCHEDULE_ENABLED` | Set to `true` after verifying a manual logs run |
+| Kind       | Name                          | Value                                                              |
+| ---------- | ----------------------------- | ------------------------------------------------------------------ |
+| **Secret** | `GRAFANA_PUSH_KEY`            | Grafana Cloud access-policy token with `metrics:write`             |
+| **Secret** | `GRAFANA_LOGS_KEY`            | Grafana Cloud access-policy token with `logs:write`                |
+| Variable   | `GRAFANA_PUSH_URL`            | Influx write endpoint, `https://influx-…/api/v1/push/influx/write` |
+| Variable   | `GRAFANA_PUSH_USER`           | Metrics instance ID                                                |
+| Variable   | `GRAFANA_LOGS_URL`            | Loki push endpoint, `https://logs-…/loki/api/v1/push`              |
+| Variable   | `GRAFANA_LOGS_USER`           | Logs instance ID                                                   |
+| Variable   | `FLEET_LOGS_SCHEDULE_ENABLED` | Set to `true` after verifying a manual logs run                    |
 
 Enable Actions on a fresh fork, then manually dispatch Fleet Metrics and verify that the
 `fleet_collector_heartbeat_repos` series is fresh. Dispatch Fleet Logs separately and confirm
@@ -603,7 +599,7 @@ workflows. The hourly workflows invoke their collector commands directly.
 ## Testing
 
 Snapshot tests: fixture configs in [fixtures/](fixtures/) go in, jurisdiction records in
-[__snapshots__/](__snapshots__/) come out. Each subdirectory of
+[**snapshots**/](__snapshots__/) come out. Each subdirectory of
 [fixtures-invalid/](fixtures-invalid/) is a broken config whose error message is
 snapshotted; the render fails if any of them exits 0. The render also validates every
 record against the schema and smoke-tests the real `../pipeline-manager` config.
@@ -612,7 +608,7 @@ The metrics payload is snapshot-tested the same way: fixed poller records in
 [fixtures/poller-records.jsonl](fixtures/poller-records.jsonl) (success, failure, a
 never-completed workflow, a workflow name needing tag escaping, an unreachable repo)
 render byte-identically to
-[__snapshots__/metrics-payload.txt](__snapshots__/metrics-payload.txt) via
+[**snapshots**/metrics-payload.txt](__snapshots__/metrics-payload.txt) via
 `collect --dry-run`, timestamped from the fixture's pinned `polled_at`. The render also
 validates every poller record (fixture and fake-fetcher output) against
 `fleet-poller-record.schema.json`, asserts the poller's never-fatal contract and the
@@ -645,7 +641,7 @@ is a pass-through against a live API.
 
 The logs leg is snapshot-tested the same way. Committed fixture archives under
 [fixtures/log-runs/](fixtures/log-runs/) (a failed run and a successful one) render
-byte-identically to [__snapshots__/logs-payload.json](__snapshots__/logs-payload.json)
+byte-identically to [**snapshots**/logs-payload.json](__snapshots__/logs-payload.json)
 via `collect --logs-only --dry-run`, pinned by `--timestamp`. (Dry-run prints the
 streams as one combined payload; a real push sends one payload per workflow — same
 streams either way, since Loki derives stream identity from labels, not request
@@ -694,7 +690,7 @@ then worst staleness and turns red at exactly the 48 h alert
 threshold, each freshness row
 links to its jurisdiction's filtered view, the logs panel matches on all four stream
 labels as regexes with log details on, every metric panel wraps its selector in
-`last_over_time` over a window with real headroom on the *measured* worst sweep gap, not on
+`last_over_time` over a window with real headroom on the _measured_ worst sweep gap, not on
 the cron expression (checked over the metric panels derived from the board rather than a
 hand-written list), the datasource pickers default to this stack, the freshness row link is
 an absolute path setting the single jurisdiction picker and carrying the time range, the
@@ -718,7 +714,7 @@ directory and diffed, never rewritten in place. Around that, offline checks lock
 rules promise — both jurisdiction rules filter `paused="false"` so an out-of-session state
 cannot page, the thresholds are explicit expression nodes rather than numbers buried in
 PromQL, the staleness number is imported from `dashboard.py` rather than restated, the
-dead-man window has real headroom on the *measured* worst sweep gap (asserted against the
+dead-man window has real headroom on the _measured_ worst sweep gap (asserted against the
 measurement, not against the window constant, so it cannot shrink back to the PRD's 3 h and
 stay green), rules evaluate on a 5 m interval with a 10 m pending period, no-data resolves
 to OK while an execution error does not, every alert carries an absolute state-filtered
@@ -733,11 +729,11 @@ short window at the same instant, and `or vector(0)` would otherwise report the 
 as having stopped reporting — two Slack messages for one outage, the louder one wrong about
 the cause), and the four placeholders are exactly the four the provisioner resolves. Two of those
 assertions are worth naming because the obvious version of each proves nothing. The
-staleness threshold is checked by *parsing `alerting.py`* and requiring that it imports
+staleness threshold is checked by _parsing `alerting.py`_ and requiring that it imports
 `STALE_HOURS` and never binds it — comparing the built rule against the constant passes
 just as happily when the module restates its own 48, and an identity check doesn't help
 either, since CPython interns small ints. And the committed contact point is checked
-*positively*, requiring every credential-bearing setting to still match
+_positively_, requiring every credential-bearing setting to still match
 `^\$[A-Z][A-Z0-9_]*$`; the host-and-TLD blacklist this replaced missed `.gov`, `.io`, any
 upper-case address, and every non-Slack webhook, which is how a weak check becomes a reason
 not to look.
@@ -754,16 +750,16 @@ ones dropped from the file while leaving another contact point's receivers alone
 the notification policy **whole** — adopting a fresh stack's untouched default, overwriting
 its own previous tree with any UI drift named in the output, and hard-stopping before a
 single write on any tree it does not recognise — and — the assertion the
-whole check exists for — waits for an evaluation *newer than the one the stack had before
-this run wrote*: a rule the stack has merely stored (`health: unknown`, or `ok` with a
+whole check exists for — waits for an evaluation _newer than the one the stack had before
+this run wrote_: a rule the stack has merely stored (`health: unknown`, or `ok` with a
 zeroed `lastEvaluation`), a pass inherited from a previous run, and a stale failure from
 the configuration this run just replaced are all refused, while the same failure re-recorded
 after the write still fails the run. The baseline is read from the stack's own ruler API
 rather than compared against this host's clock: a comparison across two machines needs a
 skew tolerance, and any tolerance wide enough for a laptop a few minutes fast is also wide
-enough to accept the evaluation that ran just *before* the write — the previous rule
+enough to accept the evaluation that ran just _before_ the write — the previous rule
 definitions, which is the exact false pass the check exists to prevent. It also asserts the
-deep link *resolves* to an absolute URL on the stack (an empty `GRAFANA_DASHBOARD_URL`
+deep link _resolves_ to an absolute URL on the stack (an empty `GRAFANA_DASHBOARD_URL`
 falls back rather than producing a relative link, and a trailing slash doesn't double). It also refuses before writing anything when the policy tree
 can't be read, can't be interpreted, or isn't its to replace, so a refusal never strands
 enabled, unrouted rules;

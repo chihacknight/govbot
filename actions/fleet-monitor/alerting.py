@@ -14,7 +14,10 @@ import re
 
 import yaml
 
-from dashboard import DASHBOARD_UID, LOOKBACK, STALE_HOURS
+from dashboard import DASHBOARD_UID, STALE_HOURS
+
+# ceil(1.5 × the rounded-up 25h observed maximum).
+ALERT_LOOKBACK = "38h"
 
 # Stable across every stack these are provisioned into: re-applying updates the
 # same rules instead of littering duplicates, which is the whole reason the
@@ -118,7 +121,7 @@ def _query(expr: str) -> dict:
     validates the range on the datasource query regardless —
     ``[alerting.alert-rule.invalidRelativeTime]`` rejects ``From == To``,
     observed live on Grafana Cloud — and 600s is what the UI itself writes for
-    alert queries. The PromQL's own ``[6h]``/``[24h]`` look-backs do the real
+    alert queries. The PromQL's own ``[24h]``/``[38h]`` look-backs do the real
     work; this range exists to satisfy the validator.
     """
     return {
@@ -179,8 +182,15 @@ def _threshold(evaluator: dict) -> dict:
     }
 
 
-def _rule(uid: str, title: str, expr: str, evaluator: dict, summary: str,
-          description: str, state_filtered: bool = True) -> dict:
+def _rule(
+    uid: str,
+    title: str,
+    expr: str,
+    evaluator: dict,
+    summary: str,
+    description: str,
+    state_filtered: bool = True,
+) -> dict:
     return {
         "uid": uid,
         "title": title,
@@ -215,7 +225,7 @@ def build_rule_group() -> dict:
             _rule(
                 RUN_FAILED_UID,
                 "Fleet run failed",
-                f'last_over_time(fleet_workflow_run_status{{paused="false"}}[{LOOKBACK}])',
+                f'last_over_time(fleet_workflow_run_status{{paused="false"}}[{ALERT_LOOKBACK}])',
                 # Status is 1 for a successful latest run and 0 otherwise, so the
                 # rule fires below 1 rather than equal to 0 — an encoding that
                 # keeps working if the metric ever gains a third value.
@@ -231,11 +241,10 @@ def build_rule_group() -> dict:
                 STALE_UID,
                 "Fleet data stale",
                 "last_over_time("
-                f'fleet_repo_data_commit_age_hours{{paused="false"}}[{LOOKBACK}])',
+                f'fleet_repo_data_commit_age_hours{{paused="false"}}[{ALERT_LOOKBACK}])',
                 {"type": "gt", "params": [STALE_HOURS]},
                 summary=(
-                    "{{ $labels.state }}: no data commit in over "
-                    f"{STALE_HOURS}h"
+                    f"{{{{ $labels.state }}}}: no data commit in over {STALE_HOURS}h"
                 ),
                 description=(
                     f"Nothing has landed in this repo's data path for {STALE_HOURS}h, which is "
@@ -246,11 +255,11 @@ def build_rule_group() -> dict:
             _rule(
                 HEARTBEAT_UID,
                 "Fleet collector heartbeat absent",
-                f"absent_over_time(fleet_collector_heartbeat_repos[{LOOKBACK}])",
+                f"absent_over_time(fleet_collector_heartbeat_repos[{ALERT_LOOKBACK}])",
                 # absent_over_time returns 1 only when the series is missing, and
                 # nothing at all while the collector is alive.
                 {"type": "gt", "params": [0]},
-                summary=f"Fleet monitor has not reported in {LOOKBACK}",
+                summary=f"Fleet monitor has not reported in {ALERT_LOOKBACK}",
                 description=(
                     "The collector itself has stopped shipping, so every other rule here is "
                     "now blind rather than quiet — a green board means nothing until this "
@@ -282,7 +291,7 @@ def build_rule_group() -> dict:
                 # like while the heartbeat keeps ticking.
                 #
                 # `unless absent_over_time(heartbeat)` because a dead collector
-                # empties the [6h] side at the same instant the heartbeat rule
+                # empties the [38h] side at the same instant the heartbeat rule
                 # fires, and `or vector(0)` would then floor it to zero and
                 # report the whole fleet as having "stopped reporting" — two
                 # Slack messages for one outage, the louder of them wrong about
@@ -291,8 +300,8 @@ def build_rule_group() -> dict:
                 f"(count(count by (state, org) "
                 f"(last_over_time(fleet_repo_data_commit_age_hours[{COVERAGE_BASELINE}]))) - "
                 f"(count(count by (state, org) "
-                f"(last_over_time(fleet_repo_data_commit_age_hours[{LOOKBACK}]))) or vector(0))) "
-                f"unless absent_over_time(fleet_collector_heartbeat_repos[{LOOKBACK}])",
+                f"(last_over_time(fleet_repo_data_commit_age_hours[{ALERT_LOOKBACK}]))) or vector(0))) "
+                f"unless absent_over_time(fleet_collector_heartbeat_repos[{ALERT_LOOKBACK}])",
                 {"type": "gt", "params": [COVERAGE_TOLERANCE]},
                 summary="{{ $values.B }} repos stopped reporting a data-commit age",
                 description=(
@@ -458,6 +467,7 @@ def render_documents() -> dict:
             {"apiVersion": 1, "contactPoints": [{"orgId": 1, **build_contact_point()}]},
         ),
         POLICY_FILE: _document(
-            POLICY_HEADER, {"apiVersion": 1, "policies": [{"orgId": 1, **build_policy()}]}
+            POLICY_HEADER,
+            {"apiVersion": 1, "policies": [{"orgId": 1, **build_policy()}]},
         ),
     }

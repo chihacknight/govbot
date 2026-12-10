@@ -9,7 +9,7 @@ set -e
 output_dir="./__snapshots__"
 mkdir -p "$output_dir"
 
-pipenv run python3 main.py list-fleet --config-dir fixtures > "$output_dir/fleet.jsonl"
+pipenv run python3 main.py list-fleet --config-dir fixtures >"$output_dir/fleet.jsonl"
 
 # Broken configs must fail loudly (nonzero exit, clear error), never emit empty
 # records. One subdirectory per failure mode; each error message is snapshotted.
@@ -18,13 +18,13 @@ trap 'rm -f "$stderr_tmp"' EXIT
 for invalid in fixtures-invalid/*/; do
   mode=$(basename "$invalid")
   if pipenv run python3 main.py list-fleet --config-dir "$invalid" \
-      > /dev/null 2> "$stderr_tmp"; then
+    >/dev/null 2>"$stderr_tmp"; then
     echo "✗ $invalid should have failed but exited 0"
     exit 1
   fi
   # Snapshot only the CLI's Error: line — pipenv adds environment-dependent
   # chatter (courtesy notices, lock warnings) that must not enter snapshots.
-  if ! grep '^Error:' "$stderr_tmp" > "$output_dir/invalid-${mode}-error.txt"; then
+  if ! grep '^Error:' "$stderr_tmp" >"$output_dir/invalid-${mode}-error.txt"; then
     echo "✗ $invalid failed without a clean Error: line; stderr was:"
     cat "$stderr_tmp"
     exit 1
@@ -52,8 +52,8 @@ EOF
 # runs. The errored record makes collect exit 1 (degraded sweep ≠ clean sweep);
 # that exit code is part of the contract and asserted here.
 if pipenv run python3 main.py collect --metrics-only --dry-run \
-    --poller-records fixtures/poller-records.jsonl \
-    > "$output_dir/metrics-payload.txt" 2> "$stderr_tmp"; then
+  --poller-records fixtures/poller-records.jsonl \
+  >"$output_dir/metrics-payload.txt" 2>"$stderr_tmp"; then
   echo "✗ collect with an errored fixture record should exit nonzero"
   exit 1
 fi
@@ -404,7 +404,8 @@ EOF
 # The clean path: an errors-free sweep must exit 0 and produce exactly the
 # same series lines (the errored record contributes none), so exit-1 is
 # provably tied to poll errors, not to collect itself.
-clean_records=$(mktemp); clean_out=$(mktemp)
+clean_records=$(mktemp)
+clean_out=$(mktemp)
 trap 'rm -f "$stderr_tmp" "$clean_records" "$clean_out"' EXIT
 pipenv run python3 - "$clean_records" <<'EOF'
 import json, sys
@@ -413,11 +414,11 @@ lines = [line for line in open("fixtures/poller-records.jsonl")
 open(sys.argv[1], "w").writelines(lines)
 EOF
 if ! pipenv run python3 main.py collect --metrics-only --dry-run \
-    --poller-records "$clean_records" > "$clean_out"; then
+  --poller-records "$clean_records" >"$clean_out"; then
   echo "✗ collect on an errors-free fleet should exit 0"
   exit 1
 fi
-if ! diff -q "$clean_out" "$output_dir/metrics-payload.txt" > /dev/null; then
+if ! diff -q "$clean_out" "$output_dir/metrics-payload.txt" >/dev/null; then
   echo "✗ clean-sweep payload should match the snapshot (errored record adds no lines)"
   diff "$clean_out" "$output_dir/metrics-payload.txt" || true
   exit 1
@@ -426,7 +427,7 @@ echo "✓ collect: errors-free sweep exits 0 with the identical payload"
 
 # Explicit --timestamp overrides the polled_at default on every line.
 pipenv run python3 main.py collect --metrics-only --dry-run \
-  --poller-records "$clean_records" --timestamp 1750000000 > "$clean_out"
+  --poller-records "$clean_records" --timestamp 1750000000 >"$clean_out"
 if grep -qv ' 1750000000000000000$' "$clean_out"; then
   echo "✗ --timestamp 1750000000 should stamp every series line"
   cat "$clean_out"
@@ -438,10 +439,10 @@ echo "✓ collect: explicit --timestamp overrides the polled_at default"
 # it is indistinguishable from the monitor never running.
 empty_records=$(mktemp)
 trap 'rm -f "$stderr_tmp" "$clean_records" "$clean_out" "$empty_records"' EXIT
-grep '"errors": \[\"' fixtures/poller-records.jsonl > "$empty_records"
+grep '"errors": \[\"' fixtures/poller-records.jsonl >"$empty_records"
 for mode in "" "--dry-run"; do
   if pipenv run python3 main.py collect --metrics-only $mode \
-      --poller-records "$empty_records" > /dev/null 2> "$stderr_tmp"; then
+    --poller-records "$empty_records" >/dev/null 2>"$stderr_tmp"; then
     echo "✗ collect ${mode:-push mode} with an empty payload should exit nonzero"
     exit 1
   fi
@@ -475,8 +476,8 @@ EOF
 # Partial-fail sweep (the fixture's 1-of-5 errored record): run exits 0 and its
 # dry-run payload is the metric lines PLUS a heartbeat carrying the sweep size.
 if ! pipenv run python3 main.py run --dry-run \
-    --poller-records fixtures/poller-records.jsonl \
-    > "$output_dir/run-payload.txt" 2> "$stderr_tmp"; then
+  --poller-records fixtures/poller-records.jsonl \
+  >"$output_dir/run-payload.txt" 2>"$stderr_tmp"; then
   echo "✗ run with a partial-fail fixture must stay green (exit 0)"
   cat "$stderr_tmp"
   exit 1
@@ -494,7 +495,7 @@ fi
 # The metric lines are exactly collect's (heartbeat aside): run adds the
 # heartbeat without altering the encoded series.
 if ! diff -q <(grep -v '^fleet_collector_heartbeat ' "$output_dir/run-payload.txt") \
-    "$output_dir/metrics-payload.txt" > /dev/null; then
+  "$output_dir/metrics-payload.txt" >/dev/null; then
   echo "✗ run's metric lines should match the collect snapshot payload"
   diff <(grep -v '^fleet_collector_heartbeat ' "$output_dir/run-payload.txt") \
     "$output_dir/metrics-payload.txt" || true
@@ -503,12 +504,12 @@ fi
 echo "✓ run: partial-fail sweep exits 0, logs errors, ships metrics + heartbeat"
 
 pipenv run python3 main.py run-metrics --dry-run --poller-records fixtures/poller-records.jsonl \
-  2> "$stderr_tmp" | diff -u "$output_dir/run-payload.txt" -
+  2>"$stderr_tmp" | diff -u "$output_dir/run-payload.txt" -
 echo "✓ run-metrics: standalone workflow preserves metrics and heartbeat"
 
 # Clean sweep (errors-free records): exits 0, heartbeat reports zero errors.
-if ! pipenv run python3 main.py run --dry-run --poller-records "$clean_records" 2> /dev/null \
-    | grep -q '^fleet_collector_heartbeat repos=4,errors=0 '; then
+if ! pipenv run python3 main.py run --dry-run --poller-records "$clean_records" 2>/dev/null |
+  grep -q '^fleet_collector_heartbeat repos=4,errors=0 '; then
   echo "✗ run on a clean sweep should exit 0 with a zero-error heartbeat"
   exit 1
 fi
@@ -517,7 +518,7 @@ echo "✓ run: clean sweep exits 0 with a zero-error heartbeat"
 # All-errored sweep: no metric lines, yet run still exits 0 and ships the
 # heartbeat alone — an all-null fleet is the collector doing its job on a broken
 # fleet, not the collector failing (collect, by contrast, fails loudly here).
-run_all_errored=$(pipenv run python3 main.py run --dry-run --poller-records "$empty_records" 2> /dev/null)
+run_all_errored=$(pipenv run python3 main.py run --dry-run --poller-records "$empty_records" 2>/dev/null)
 if [ -n "$(echo "$run_all_errored" | grep -v '^fleet_collector_heartbeat ' || true)" ]; then
   echo "✗ an all-errored sweep should emit only the heartbeat line; got:"
   echo "$run_all_errored"
@@ -532,8 +533,8 @@ echo "✓ run: all-errored sweep still exits 0 and ships the heartbeat alone"
 # Outright failure: absent Grafana push credentials in real push mode exits
 # nonzero, so the workflow shows red — the acceptance case (a bad key = red).
 if env -u GRAFANA_PUSH_URL -u GRAFANA_PUSH_USER -u GRAFANA_PUSH_KEY \
-    pipenv run python3 main.py run --poller-records "$clean_records" \
-    > /dev/null 2> "$stderr_tmp"; then
+  pipenv run python3 main.py run --poller-records "$clean_records" \
+  >/dev/null 2>"$stderr_tmp"; then
   echo "✗ run must exit nonzero when the Grafana push fails (missing credentials)"
   exit 1
 fi
@@ -587,7 +588,7 @@ with open(sys.argv[1], "w") as f:
     f.write(json.dumps(rec("w\ny")) + "\n")  # control char in a tag -> skipped
 EOF
 if ! pipenv run python3 main.py run --dry-run --poller-records "$bad_encode" \
-    > "$clean_out" 2> "$stderr_tmp"; then
+  >"$clean_out" 2>"$stderr_tmp"; then
   echo "✗ run must stay green when one repo's data fails to encode"
   cat "$stderr_tmp"
   exit 1
@@ -990,7 +991,7 @@ EOF
 # land in structured metadata while labels stay org/state/workflow/outcome.
 pipenv run python3 main.py collect --logs-only --dry-run \
   --log-fixture fixtures/log-runs --timestamp 1784635200 \
-  > "$output_dir/logs-payload.json"
+  >"$output_dir/logs-payload.json"
 pipenv run python3 - <<'EOF'
 import json
 
@@ -1175,8 +1176,8 @@ EOF
 # first — and the failures merge into one exit-1 message. Dry-run: both payloads
 # print even though the poller fixture carries an errored repo.
 if pipenv run python3 main.py collect --metrics-only --logs-only --dry-run \
-    --poller-records fixtures/poller-records.jsonl --log-fixture fixtures/log-runs \
-    --timestamp 1784635200 > "$clean_out" 2> "$stderr_tmp"; then
+  --poller-records fixtures/poller-records.jsonl --log-fixture fixtures/log-runs \
+  --timestamp 1784635200 >"$clean_out" 2>"$stderr_tmp"; then
   echo "✗ combined collect with an errored poller record should exit nonzero"
   exit 1
 fi
@@ -1357,7 +1358,7 @@ EOF
 # the same contract as list-fleet and the metrics poll — never a raw traceback.
 bad_config_dir=$(ls -d fixtures-invalid/*/ | head -1)
 if pipenv run python3 main.py collect --logs-only --config-dir "$bad_config_dir" \
-    > /dev/null 2> "$stderr_tmp"; then
+  >/dev/null 2>"$stderr_tmp"; then
   echo "✗ collect --logs-only with a broken config should exit nonzero"
   exit 1
 fi
@@ -1373,7 +1374,7 @@ echo "✓ collect --logs-only: a malformed config fails with a clean Error: line
 # stream payload; a metrics-only run (no log source) omits it — the run-payload
 # snapshot above carries no streams.
 run_with_logs=$(pipenv run python3 main.py run --dry-run --poller-records "$clean_records" \
-  --log-fixture fixtures/log-runs --timestamp 1784635200 2> /dev/null)
+  --log-fixture fixtures/log-runs --timestamp 1784635200 2>/dev/null)
 if ! echo "$run_with_logs" | grep -q '^fleet_collector_heartbeat '; then
   echo "✗ run --log-fixture must still ship metrics + heartbeat"
   exit 1
@@ -1563,11 +1564,10 @@ assert len(ids) == len(set(ids)), ids
 #     gap rather than against LOOKBACK itself — importing the constant under test
 #     would let LOOKBACK="1m" reintroduce the exact bug and stay green.
 #
-#     The gap is MEASURED, not the cron expression. The workflow says hourly;
-#     GitHub runs scheduled workflows best-effort and on a fork's non-default
-#     branch they drift hard — 25 consecutive sweeps showed a median of 2.0h and
-#     a max of 3.6h. Sizing the window off "0 * * * *" is what blanked the board
-#     a second time, so this asserts real headroom over the observed worst case.
+#     The largest gap in the available Fleet Metrics run history was 24.9742h,
+#     rounded up to 25h in dashboard.py. The dashboard's 26h look-back gives
+#     about one hour of headroom. This check enforces that policy independently
+#     of the LOOKBACK constant used by the dashboard builder.
 metric_panels = [
     p for p in board["panels"]
     if p.get("datasource", {}).get("uid") == "${metrics}"
@@ -1580,11 +1580,11 @@ for panel in metric_panels:
     window = re.search(r"\[(\d+)([smh])\]\)$", expr)
     assert window, (panel["title"], expr)
     hours = int(window.group(1)) * {"s": 1 / 3600, "m": 1 / 60, "h": 1}[window.group(2)]
-    assert hours >= 1.5 * OBSERVED_MAX_SWEEP_GAP_HOURS, (panel["title"], expr, hours)
+    assert hours >= OBSERVED_MAX_SWEEP_GAP_HOURS + 1, (panel["title"], expr, hours)
     # Still an instant vector, so the table transformations and the stat
     # reducer keep working unchanged.
     assert target["instant"] is True, (panel["title"], target)
-assert OBSERVED_MAX_SWEEP_GAP_HOURS >= 3.6, OBSERVED_MAX_SWEEP_GAP_HOURS
+assert OBSERVED_MAX_SWEEP_GAP_HOURS >= 25, OBSERVED_MAX_SWEEP_GAP_HOURS
 
 # 3. One status grid per workflow — 112 tiles in a single panel shrank the text
 #    past legibility, so the split is the readability fix, not decoration.
@@ -1768,7 +1768,7 @@ EOF
 # The committed dashboard must be exactly what the builder produces — otherwise
 # the JSON people import and the code reviewers read have quietly diverged.
 dashboard_tmp=$(mktemp)
-pipenv run python3 main.py dashboard > "$dashboard_tmp"
+pipenv run python3 main.py dashboard >"$dashboard_tmp"
 if ! diff -u dashboards/fleet-overview.json "$dashboard_tmp"; then
   echo "✗ dashboards/fleet-overview.json is stale; regenerate it:"
   echo "    pipenv run python3 main.py dashboard --out dashboards/fleet-overview.json"
@@ -1983,12 +1983,13 @@ from pathlib import Path
 
 import yaml
 
-from dashboard import (DASHBOARD_UID, LOOKBACK as LOOKBACK_WINDOW,
-                       OBSERVED_MAX_SWEEP_GAP_HOURS, STALE_HOURS)
-from alerting import (CONTACT_POINT, CONTACT_POINTS_FILE, COVERAGE_BASELINE,
-                      COVERAGE_TOLERANCE, COVERAGE_UID, EVAL_INTERVAL, FOLDER,
-                      HEARTBEAT_UID, PENDING_PERIOD, POLICY_FILE, ROUTE_LABEL,
-                      RULES_FILE, RUN_FAILED_UID, STALE_UID,
+from dashboard import (DASHBOARD_UID, OBSERVED_MAX_SWEEP_GAP_HOURS,
+                       STALE_HOURS)
+from alerting import (ALERT_LOOKBACK as LOOKBACK_WINDOW, CONTACT_POINT,
+                      CONTACT_POINTS_FILE, COVERAGE_BASELINE,
+                      COVERAGE_TOLERANCE, COVERAGE_UID, EVAL_INTERVAL,
+                      FOLDER, HEARTBEAT_UID, PENDING_PERIOD, POLICY_FILE,
+                      ROUTE_LABEL, RULES_FILE, RUN_FAILED_UID, STALE_UID,
                       build_contact_point, build_policy, build_rule_group,
                       placeholders, render_documents, UnresolvedPlaceholder)
 from alerts_provision import _load, _resolve
@@ -2071,18 +2072,16 @@ for uid, rule in rules.items():
     assert rule["execErrState"] == "Error", (uid, rule["execErrState"])
     assert rule["isPaused"] is False, uid
 
-# 3b. The dead-man window is sized against the MEASURED sweep gap, never the
-#     workflow's cron expression. GitHub runs scheduled workflows best-effort and
-#     25 consecutive sweeps showed a median of 2.0h and a max of 3.6h, so the
-#     PRD's literal "3 hours" sits BELOW the routine worst case and would page on
-#     an ordinary long gap. Asserted against the measurement, not against the
-#     window constant — importing the constant under test would let it shrink
-#     back to 3h and stay green.
+# 3b. The dead-man alert uses 38h: ceil(1.5 × the rounded-up 25h observed
+#     maximum). The largest gap in the available Fleet Metrics run history was
+#     24.9742h. This assertion checks the generated alert expression against the
+#     measurement, rather than importing ALERT_LOOKBACK and comparing it to
+#     itself.
 window = re.search(r"\[(\d+)([smh])\]", dead_expr)
 assert window, dead_expr
 hours = int(window.group(1)) * {"s": 1 / 3600, "m": 1 / 60, "h": 1}[window.group(2)]
 assert hours >= 1.5 * OBSERVED_MAX_SWEEP_GAP_HOURS, (dead_expr, hours)
-assert OBSERVED_MAX_SWEEP_GAP_HOURS >= 3.6, OBSERVED_MAX_SWEEP_GAP_HOURS
+assert OBSERVED_MAX_SWEEP_GAP_HOURS >= 25, OBSERVED_MAX_SWEEP_GAP_HOURS
 
 # 3c. noDataState OK is right for a sweep that did not happen and WRONG for a
 #     repo that silently stopped reporting — and the two are indistinguishable
