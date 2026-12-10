@@ -1,5 +1,5 @@
 {
- "_about": "Per-state settings for the per-bill evidence file (prototype, 2026-11-29). Says which OpenStates field, document or block of bill text counts as which source, so the program never trusts a field name. Sources the settings don't mention get one status line from source_map.csv. Regexes are Python, matched against the note/label. text_notes explain a format's known problems in words; text_caveats name the same problems as caveat codes (build.py CAVEATS), so they are never only a note.",
+ "_about": "Per-state settings for the per-bill evidence file (prototype, 2026-11-29). Says which OpenStates field, document or block of bill text counts as which source, so the program never trusts a field name. Sources the settings don't mention get one status line from source_map.csv. Regexes are Python, matched against the note/label. text_notes explain a format's known problems in words; text_caveats name the same problems as caveat codes (build.py CAVEATS), so they are never only a note. cite: what the part before 'split' must start with to be kept apart as the statute cite (IL's appropriation synopses have no cite; their first sentence is the summary's). placeholder_text: a notice the state's page shows instead of the text (a pattern per format); a version whose saved text matches it is tried_failed / placeholder_only, not have, and its PDF is pointed to.",
  "il": {
   "session": "104th",
   "fields": {
@@ -40,8 +40,9 @@
     "items_skip": "^See Index$",
     "items_caveat": "kept_as_printed",
     "start": "SYNOPSIS AS INTRODUCED:",
-    "end": "LRB\\d{3}",
-    "split": "\\s{4,}"
+    "end": "(?:LRB|OMB|SDS|SRS)\\d{3}",
+    "split": "\\s{4,}",
+    "cite": "(?:\\d+ ILCS |ILCON |New Act|See Index|P\\.A\\. |\\d{5}[HS]B\\d{4})"
    }
   ],
   "earlier_scrape": {
@@ -58,6 +59,10 @@
   },
   "text_caveats": {
    "html": ["page_text_mixed_in", "line_numbers_in_text"]
+  },
+  "placeholder_text": {
+   "html": {"pattern": "The full text of the file you requested is too large for display in this window",
+            "note": "ilga.gov shows this notice instead of the text of a long bill or amendment; govbot's extract step saved the notice as the text. The text is in the PDF version."}
   }
  },
  "tx": {

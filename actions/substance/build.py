@@ -39,6 +39,8 @@ ORIGINALS_ON = arg("--originals-on", "main")
 DOCS = arg("--documents")  # the fetch's <repo>.jsonl
 if ORIGINALS_ON not in ("main", "files"):
     sys.exit("--originals-on must be main or files")
+if arg("--rehash-sample") is not None and int(arg("--rehash-sample")) < 1:
+    sys.exit("--rehash-sample must be 1 or more (leave it out to re-hash every original)")
 
 
 def made_by():
@@ -73,7 +75,7 @@ CAVEATS = {
     "download_failed": "Govbot's extract step could not download the document.",
     "no_text_layer": "The PDF has no text layer (most likely a scan), and govbot doesn't read text from images.",
     "parsing_failed": "The document was downloaded but its text could not be read.",
-    "placeholder_only": "The state's page is a placeholder filled in by JavaScript; the downloaded page had no bill text.",
+    "placeholder_only": "The state's page had no text, only a placeholder (one filled in by JavaScript, or a notice such as 'too large for display'); the state_note says which.",
     "no_versions_found": "Govbot's extract step found no version it could download.",
     "original_held_no_text": "Govbot holds the original (see 'original') but no text read from it: reading it failed or was never finished.",
     # Documents fetched for the archive repos after their sessions (decision 8, the 2026-12-08 fetch).
@@ -396,6 +398,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
 
     # 2. Versions: the text we extracted, pointing at the original.
     texts_for_cut = []
+    placeholder_pdfs = []  # (version, date, PDF link) for versions whose saved HTML is only a placeholder
     for vi, v in enumerate(md.get("versions") or []):
         note = v.get("note", "")
         rule = first_match(cfg.get("version_sources", []), note)
@@ -455,6 +458,20 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
         ob = open(f"{files}/{fn}", "rb").read()
         sha = hashlib.sha256(ob).hexdigest()
         header, text = read_extracted(f"{files}/{tn}")
+        ph = cfg.get("placeholder_text", {}).get(kind)
+        if ph and re.search(ph["pattern"], text):  # the state's page showed a notice, not the text (decision 2)
+            pdf = next((x for x in v.get("links") or [] if kind_of(x.get("media_type")) == "pdf"), None)
+            stats["placeholders"][s] += 1
+            add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="tried_failed", label=note, version=note,
+                     date=v.get("date") or None, read_from=kind, link=(pdf or lk).get("url"), caveats=["placeholder_only"],
+                     original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob),
+                               "media_type": lk.get("media_type"), "source_url": lk.get("url"),
+                               "other_formats": [{"media_type": x.get("media_type"), "url": x.get("url")} for x in v.get("links") or [] if x is not lk]},
+                     state_note=ph["note"],
+                     where_to_get_it="the PDF version (the link)" if pdf else "the state's site; the saved page is only a notice"))
+            if pdf and s == "state_text":  # its PDF is the only copy of the text: not 'not needed'
+                placeholder_pdfs.append((note, v.get("date"), pdf))
+            continue
         cav = quality(text, kind, header, ob if kind != "pdf" else None)
         if s == "amendment_text":  # amendments are often one line ("Page 2-line 4 Delete entirely.")
             cav = [c for c in cav if c != "little_text"]
@@ -480,7 +497,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                          read_from=kind, how="extracted", items=got, state_note=rule2.get("note"), not_checked=["pattern_may_miss"],
                          extractor={"by": "govbot substance builder", "tools": "a fixed pattern on the original's bytes (states.json items_from_original)",
                                     "tool_used": "Python re", "version": platform.python_version()},
-                         original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha}))
+                         original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob)}))
 
     def add_fetched(d, s, common, links, fetched):
         """A line for a document the archive fetch tried (decision 8)."""
@@ -605,8 +622,8 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             block, cite = text[a.end():e.start()], ""
             if rule.get("split"):
                 parts = re.split(rule["split"], block.strip(), maxsplit=1)
-                if len(parts) == 2:
-                    cite, block = parts
+                if len(parts) == 2 and (not rule.get("cite") or re.match(rule["cite"], parts[0].strip())):
+                    cite, block = parts  # otherwise no cite: the whole block is the summary
             if not block.strip():
                 stats["cut_absent"][rule["source"]] += 1
                 searched[rule["source"]].append(f"the '{note}' text for {rule['start']!r} … {rule['end']!r}: nothing between them")
@@ -652,6 +669,12 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                              read_from="data", how="earlier_scrape", text=a.get("abstract"), caveats=["from_earlier_scrape"],
                              not_checked=["not_compared_with_state"],
                              state_note=f"OpenStates scrape of {e['date']} (raw commit {e['commit']}). {e['why']}"))
+
+    for note, date, pdf in placeholder_pdfs:
+        add(line(bill_key, "pdf_text", rows["pdf_text"], id=f"pdf_text:url:{pdf.get('url')}", status="link_only", label=note,
+                 version=note, date=date or None, link=pdf.get("url"), not_checked=["content_not_read"],
+                 state_note="the only copy of this version's text: the state's HTML page for it shows a placeholder (see the state_text line)",
+                 where_to_get_it="the link"))
 
     cut_rules = collections.defaultdict(list)
     for r in cfg.get("cut_from_text", []):
@@ -702,7 +725,8 @@ def main():
              "documents_unmapped": collections.Counter(), "earlier_vs_cut": collections.Counter(),
              "earlier_vs_cut_examples": [], "earlier_bills": len(earlier), "max_bill_bytes": [0, None],
              "documents_fetched": collections.Counter(), "documents_renamed": collections.Counter(), "documents_to_add": [],
-             "documents_label_differs": collections.Counter(), "duplicate_ids_merged": collections.Counter()}
+             "documents_label_differs": collections.Counter(), "duplicate_ids_merged": collections.Counter(),
+             "placeholders": collections.Counter()}
     names = sorted(os.listdir(bills_dir))
     if limit:  # spread the sample across the session, not the first N folders
         names = names[::max(1, len(names) // limit)][:limit]
@@ -739,8 +763,6 @@ def main():
     sys.path.insert(0, HERE)
     import check
     sample = arg("--rehash-sample")
-    if sample is not None and int(sample) < 1:
-        sys.exit("--rehash-sample must be 1 or more (leave it out to re-hash every original)")
     result = check.run(st, REPO, OUT, built=built, rehash_sample=int(sample) if sample else None)
     json.dump(result, open(f"{OUT}/{st}.checks.json", "w"), indent=1)
     print(check.summary(result))

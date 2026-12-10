@@ -15,15 +15,18 @@ What is checked:
 - <st>.documents.json: each file to add has its blob, the blob hashes to its name, a line points to it, no
   two share a path (ignoring case: a clone on macOS ignores it), and none would overwrite a different file
   already in the repo or differ from one only in case;
-- parsing_failed per source: of the documents govbot holds for that source, how many it couldn't read.
-  Flagged above FLAG_SHARE, so a reader or extractor problem shows before the lines are committed; the run
-  fails above FAIL_SHARE, so a broken reader can't be committed by a run nobody reads. The other reasons for
-  tried_failed are counted beside it.
+- parsing_failed and placeholder_only per source: of the documents govbot holds for that source, how many
+  it couldn't read, and how many were only the state's placeholder. Flagged above FLAG_SHARE, so a reader or
+  extractor problem shows before the lines are committed; the run fails at FAIL_SHARE, so a broken reader
+  can't be committed by a run nobody reads. The other reasons for tried_failed are counted beside them;
+- the same text in many bills: a text read from a document (at least REPEAT_CHARS long, compared with
+  digits and spacing ignored) that appears in REPEAT_BILLS or more bills of the session is flagged, with its
+  first 80 characters: a state's placeholder or error page shows up even when no setting knows it yet.
 
 usage: python3 check.py <st> --repo <data repo> --out <dir> [--rehash-sample N]
        (run with the venv that has jsonschema; exits 1 when a check fails)
 """
-import glob, hashlib, json, os, random, sys, collections, datetime
+import glob, hashlib, json, os, random, re, sys, collections, datetime
 import jsonschema
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -31,6 +34,8 @@ SOURCES = ["state_title", "state_tags", "state_statutes", "state_summary", "spon
            "committee_report", "state_text", "pdf_text", "amendment_text", "amendment_summary"]
 FLAG_SHARE, FLAG_MIN = 0.05, 3  # parsing_failed: flagged when over 5% of the held documents, and at least 3
 FAIL_SHARE, FAIL_MIN = 0.5, 10  # ... and the run fails at 50% or more, and at least 10
+UNREAD = ("parsing_failed", "placeholder_only")
+REPEAT_BILLS, REPEAT_CHARS = 5, 100  # the same text in 5 or more bills is flagged
 
 
 def sha256_of(path):
@@ -70,7 +75,8 @@ def run(st, repo, out, built=None, rehash_sample=None):
 
     originals = collections.defaultdict(list)  # path -> [(sha256, bytes, where)]
     made_by, n_lines = collections.Counter(), 0
-    pf = collections.defaultdict(lambda: {"held": 0, "parsing_failed": 0})
+    pf = collections.defaultdict(lambda: dict.fromkeys(("held",) + UNREAD, 0))
+    repeated = {}  # normalized text's sha256 -> {bills, source, start}
     tf_reasons = collections.defaultdict(collections.Counter)
     for f in files:
         b = f.split("/")[-2]
@@ -107,7 +113,12 @@ def run(st, repo, out, built=None, rehash_sample=None):
                 originals[o["path"]].append((o["sha256"], o.get("bytes"), where))
                 if d["status"] in ("have", "tried_failed"):  # a document govbot holds and read, or tried to
                     pf[d["source"]]["held"] += 1
-                    pf[d["source"]]["parsing_failed"] += "parsing_failed" in codes
+                    for u in UNREAD:
+                        pf[d["source"]][u] += u in codes
+            if d["status"] == "have" and d["how"] == "extracted" and len(d["text"] or "") >= REPEAT_CHARS:
+                k = hashlib.sha256(re.sub(r"\s+", " ", re.sub(r"\d+", "#", d["text"].lower())).strip().encode()).hexdigest()
+                rep = repeated.setdefault(k, {"bills": set(), "sources": collections.Counter(), "start": d["text"][:80]})
+                rep["bills"].add(b); rep["sources"][d["source"]] += 1
             if d["status"] == "tried_failed":
                 for c in codes:
                     tf_reasons[d["source"]][c] += 1
@@ -171,18 +182,25 @@ def run(st, repo, out, built=None, rehash_sample=None):
             problem("original's sha256 is wrong", f"{where} {p}")
         rehashed += 1
 
-    parsing, flags = {}, []
+    unread, flags = {}, []
     for s, c in sorted(pf.items()):
-        share = c["parsing_failed"] / c["held"] if c["held"] else 0
-        flagged = share > FLAG_SHARE and c["parsing_failed"] >= FLAG_MIN
-        failed = share >= FAIL_SHARE and c["parsing_failed"] >= FAIL_MIN
-        parsing[s] = {**c, "share": round(share, 4), "flagged": flagged, "failed": failed}
-        if failed:
-            problem("most held documents couldn't be read", f"{s}: {c['parsing_failed']} of {c['held']} parsing_failed "
-                    f"({share:.1%}; the run fails at {FAIL_SHARE:.0%} and {FAIL_MIN})")
-        elif flagged:
-            flags.append(f"{st} {s}: {c['parsing_failed']} of {c['held']} held documents couldn't be read "
-                         f"(parsing_failed, {share:.1%}; flagged above {FLAG_SHARE:.0%})")
+        unread[s] = {"held": c["held"]}
+        for u in UNREAD:
+            share = c[u] / c["held"] if c["held"] else 0
+            flagged = share > FLAG_SHARE and c[u] >= FLAG_MIN
+            failed = share >= FAIL_SHARE and c[u] >= FAIL_MIN
+            unread[s][u] = {"count": c[u], "share": round(share, 4), "flagged": flagged, "failed": failed}
+            what = "couldn't be read" if u == "parsing_failed" else "were only the state's placeholder"
+            if failed:
+                problem(f"most held documents {what}", f"{s}: {c[u]} of {c['held']} {u} "
+                        f"({share:.1%}; the run fails at {FAIL_SHARE:.0%} and {FAIL_MIN})")
+            elif flagged:
+                flags.append(f"{st} {s}: {c[u]} of {c['held']} held documents {what} ({u}, {share:.1%}; flagged above {FLAG_SHARE:.0%})")
+    reps = sorted((r for r in repeated.values() if len(r["bills"]) >= REPEAT_BILLS), key=lambda r: -len(r["bills"]))
+    for r in reps[:5]:
+        flags.append(f"{st}: the same text in {len(r['bills'])} bills ({', '.join(r['sources'])}): {r['start']!r}")
+    if len(reps) > 5:
+        flags.append(f"{st}: {len(reps) - 5} more texts repeated in {REPEAT_BILLS}+ bills (see repeated_texts)")
     n_problems = sum(len(x) for x in problems.values())
     return {
         "state": st, "session": sess,
@@ -195,9 +213,11 @@ def run(st, repo, out, built=None, rehash_sample=None):
         "originals": {"distinct": len(originals), "rehashed": rehashed,
                       "rehash": "all" if rehash_sample is None else f"a sample of {rehash_sample}"},
         "documents_to_add": docs,
-        "parsing_failed": {"flag_when": f"over {FLAG_SHARE:.0%} of the held documents, and at least {FLAG_MIN}",
-                           "fail_when": f"{FAIL_SHARE:.0%} or more of them, and at least {FAIL_MIN}",
-                           "by_source": parsing},
+        "unread": {"codes": list(UNREAD), "flag_when": f"over {FLAG_SHARE:.0%} of the held documents, and at least {FLAG_MIN}",
+                   "fail_when": f"{FAIL_SHARE:.0%} or more of them, and at least {FAIL_MIN}", "by_source": unread},
+        "repeated_texts": {"flag_when": f"the same text (digits and spacing ignored, {REPEAT_CHARS}+ characters) in {REPEAT_BILLS}+ bills",
+                           "found": [{"bills": len(r["bills"]), "sources": dict(r["sources"]), "start": r["start"],
+                                      "examples": sorted(r["bills"])[:5]} for r in reps[:50]]},
         "tried_failed_reasons": {s: dict(c.most_common()) for s, c in sorted(tf_reasons.items())},
         "flags": flags,
     }
