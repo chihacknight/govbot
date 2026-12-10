@@ -52,6 +52,7 @@ SKIP_LINE = re.compile(r"Bill (.+?) did not scrape due to")
 PENDING = {"queued", "in_progress", "waiting", "pending", "requested"}
 FAILED_CONCLUSIONS = {"failure", "cancelled", "timed_out", "startup_failure", "action_required"}
 KEEP_DAYS = 120   # verdicts kept in state.json (streaks can run for months: VI, GU)
+IDA_CLOCK_DAYS = 2  # backup-run audit days in a row before "Ida hasn't started the audit" needs you
 RETRY_HOURS = 48  # a run whose summary or failed-job log couldn't be read is retried for this long
 DETAIL_DAYS = 7   # older verdicts keep only what streaks need
 
@@ -286,9 +287,10 @@ def dropped_slots(cron, scheduled_created, now, max_delay_h, days=8):
 
 # ---------------------------------------------------------------- the audit
 
-def judge(facts, settings_doc, state, now, day=None):
+def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo=None):
     """`day`: the day this audit is for (auditor.audit_day; a backup run the next morning is still the day
-    before's audit). Headings and Sunday's weekly go by it; everything else by `now`."""
+    before's audit). Headings and Sunday's weekly go by it; everything else by `now`.
+    `started_by`: with a fixed audit time, who started this run (ida, backup or hand); `audit_repo` is where."""
     now_s = iso(now)
     fixed_day = day  # only an audit with a fixed time records its day (a run before the switch must not use it up)
     day = day or now.date().isoformat()
@@ -646,6 +648,23 @@ def judge(facts, settings_doc, state, now, day=None):
                         f"({glob['fleet_min_states']}+ states with the same cause), but not shown to be separate "
                         f"either: {'; '.join(unsure)}. See each one below.")
 
+    # Ida starts the audit at a fixed time (Tamara, 12-10). The backup running it on IDA_CLOCK_DAYS audit days in a
+    # row means Ida's start has stopped (an expired token, the timer, Ida off): the daily log alone would say so
+    # quietly every day (review fixed-time, 2). Ida's next start clears it; a run by hand changes nothing.
+    backups = [list(b) for b in state.get("backup_days") or []]
+    if started_by == "backup":
+        if not backups or backups[-1][0] != day:
+            backups.append([day, now_s])
+    elif started_by == "ida":
+        backups = []
+    if len(backups) >= IDA_CLOCK_DAYS:
+        candidate("ida:clock", repo=None, name="Ida", kind="ida_clock", since=backups[0][1], count=len(backups),
+                  what=f"Ida hasn't started the audit for {len(backups)} days in a row (since {backups[0][0]}); "
+                       f"GitHub's backup schedule ran it, hours late",
+                  evidence=f"https://github.com/{audit_repo}/actions/workflows/state-auditor.yml" if audit_repo else None,
+                  check="on Ida, `journalctl --user -u govbot-auditor-start` (HTTP 401: the token expired; its date is "
+                        "in the auditor repo's README) and `systemctl --user list-timers`")
+
     if ida_waiting:
         ida_waiting.sort()
         names = ", ".join(sorted({n for _, n, _ in ida_waiting}))
@@ -783,8 +802,11 @@ def judge(facts, settings_doc, state, now, day=None):
         if fr is None:
             report["bills_unreadable"].append(r["name"])
             continue
-        # Always the last 24 h, so an audit rerun the same day can't report "format didn't run".
-        in_window = [f for f in fr if now - dt.timedelta(hours=24) <= ts(f["created_at"]) <= now]
+        # Since the last audit, so a run between two audits more than 24 h apart (Ida's start missed, the backup
+        # the next morning) isn't lost; at least the last 24 h, so an audit rerun the same day can't report
+        # "format didn't run" (review fixed-time, 1).
+        format_from = min(window_start, now - dt.timedelta(hours=24))
+        in_window = [f for f in fr if format_from <= ts(f["created_at"]) <= now]
         if any(f["conclusion"] == "success" for f in in_window):
             report["format_ran"].append(r["name"])
         elif any(f["status"] != "completed" for f in in_window):
@@ -796,15 +818,19 @@ def judge(facts, settings_doc, state, now, day=None):
 
     # Weekly summary, Sundays: once for the audit day (a backup run on Monday morning is Sunday's audit; a second
     # run for the same Sunday doesn't post it again).
+    # It covers the time since the last weekly (weekly_at), so an item cleared by the audit that posted one isn't
+    # listed again in the next (review fixed-time, 4); without one, the last 7 days.
     if dt.date.fromisoformat(day).weekday() == 6 and state.get("weekly_for") != day:
-        week_ago = now - dt.timedelta(days=7)
+        last_weekly = ts(state["weekly_at"]) if state.get("weekly_at") else None
+        week_ago = last_weekly or now - dt.timedelta(days=7)
+        this_week = (lambda t: t > last_weekly) if last_weekly else (lambda t: t >= week_ago)
         ongoing_days = glob["known_ongoing_days"]
         open_rows = [(it, (now - ts(it["since"])).days) for it in report["open_items"]]
         report["weekly"] = {
             "open": [(it, d) for it, d in open_rows if d <= ongoing_days],
             "ongoing": [(it, d) for it, d in open_rows if d > ongoing_days],
-            "cleared": [c for c in cleared.values() if ts(c["cleared_at"]) >= week_ago],
-            "closed": [c for c in closed.values() if ts(c["closed_at"]) >= week_ago],
+            "cleared": [c for c in cleared.values() if this_week(ts(c["cleared_at"]))],
+            "closed": [c for c in closed.values() if this_week(ts(c["closed_at"]))],
         }
 
     # State to keep: verdicts slimmed after a week, dropped after KEEP_DAYS.
@@ -830,9 +856,13 @@ def judge(facts, settings_doc, state, now, day=None):
                                                   if ts(d) >= now - dt.timedelta(days=14))}
     if fixed_day:  # the day this audit posted for: Ida's start and the backup schedule skip a day already posted
         new_state["audit_day"] = fixed_day
-    weekly_for = day if report["weekly"] else state.get("weekly_for")
+    weekly_for, weekly_at = (day, now_s) if report["weekly"] else (state.get("weekly_for"), state.get("weekly_at"))
     if weekly_for:
         new_state["weekly_for"] = weekly_for
+    if weekly_at:
+        new_state["weekly_at"] = weekly_at
+    if backups:
+        new_state["backup_days"] = backups
     # The list this run checked. Unreadable jurisdictions.yml: the last list, kept; with none saved yet, no
     # list at all, so the next run saves one instead of naming every repo as added (review #467, 2).
     kept_list = prev_listed if jur_error else listed

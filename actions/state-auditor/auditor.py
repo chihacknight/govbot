@@ -102,8 +102,9 @@ def load_settings(path):
         return None, [f"{path} unreadable ({e}): every setting at its default"]
 
 
-def outputs(facts, settings_doc, settings_errors, state, now, day=None, note=None):
-    new_state, rep = judge_mod.judge(facts, settings_doc, state, now, day=day)
+def outputs(facts, settings_doc, settings_errors, state, now, day=None, note=None, started_by=None, audit_repo=None):
+    new_state, rep = judge_mod.judge(facts, settings_doc, state, now, day=day, started_by=started_by,
+                                     audit_repo=audit_repo)
     rep["settings_problems"] = settings_errors + rep["settings_problems"]
     rep["started_note"] = note
     return new_state, rep, {"daily-log.md": render.daily_log(rep), "needs-you.md": render.needs_you(rep),
@@ -190,7 +191,9 @@ def main(argv=None):
                 "**Started by:** GitHub's backup schedule (no --repo, so whether Ida started it wasn't checked)."
         print(f"GitHub API calls: {api.calls}", file=sys.stderr)
     new_state, rep, texts = outputs(facts, settings_doc, settings_errors, state, now,
-                                    day=day if a.audit_time else None, note=note)
+                                    day=day if a.audit_time else None, note=note,
+                                    started_by=getattr(a, "started_by", None) if a.audit_time else None,
+                                    audit_repo=getattr(a, "repo", None))
     write(a.out, facts, new_state, texts)
     print(texts["daily-log.md"])
     for name in ("needs-you.md", "weekly.md"):

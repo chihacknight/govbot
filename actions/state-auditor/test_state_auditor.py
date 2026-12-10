@@ -1385,6 +1385,59 @@ class FixedTime(unittest.TestCase):
         before, _, _ = auditor.outputs(facts, SETTINGS, [], None, now)
         self.assertNotIn("audit_day", before)
 
+    def test_two_backup_days_in_a_row_need_you_and_idas_start_clears_it(self):
+        """Review fixed-time, 2: an expired token stops Ida's starts; the daily log alone says so quietly."""
+        import auditor
+        facts = lambda now: {"now": iso(now), "jurisdictions_error": None,
+                             "repos": [repo("OH", daily(10, 3, lambda k: fresh(), end=iso(now - dt.timedelta(hours=6))[:-1]))]}
+        run_ = lambda state, now, day, by: auditor.outputs(facts(now), SETTINGS, [], state, now, day=day,
+                                                           started_by=by, audit_repo="govbot-data/auditor")
+        s1, r1, t1 = run_(None, at("2026-12-15T10:00:00"), "2026-12-14", "backup")
+        self.assertEqual((r1["new_items"], t1["needs-you.md"]), ([], None))  # one backup day: the daily log only
+        s2, r2, t2 = run_(s1, at("2026-12-16T09:00:00"), "2026-12-15", "backup")
+        self.assertEqual([it["what"] for it in r2["new_items"]],
+                         ["Ida hasn't started the audit for 2 days in a row (since 2026-12-14); "
+                          "GitHub's backup schedule ran it, hours late"])
+        self.assertIn("journalctl --user -u govbot-auditor-start", t2["needs-you.md"])
+        self.assertIn("https://github.com/govbot-data/auditor/actions/workflows/state-auditor.yml", t2["needs-you.md"])
+        s3, r3, _ = run_(s2, at("2026-12-16T12:00:00"), "2026-12-15", "hand")  # by hand: still open
+        self.assertIn("ida:clock", s3["items"])
+        s4, r4, t4 = run_(s3, at("2026-12-16T23:37:30"), "2026-12-16", "ida")
+        self.assertNotIn("ida:clock", s4["items"])
+        self.assertNotIn("backup_days", s4)
+        self.assertIn("**Cleared:** Ida hasn't started the audit", t4["daily-log.md"])
+
+    def test_the_format_window_starts_at_the_last_audit(self):
+        """Review fixed-time, 1: Ida posted 12-13 at 23:37, missed 12-14, and the backup ran 12-15 10:00.
+        A format run at 12-14 05:00 was in neither audit's last 24 h."""
+        r = repo("OH", daily(10, 3, lambda k: fresh(), end="2026-12-14T04:00:00"),
+                 format_runs=[{"created_at": "2026-12-14T05:00:00Z", "status": "completed", "conclusion": "success"}])
+        state = {"last_run": "2026-12-13T23:37:40Z"}
+        _, rep = audit([r], now=at("2026-12-15T10:00:00"), state=state)
+        self.assertEqual((rep["format_ran"], rep["format_not_run"]), (["OH"], []))
+        # An audit rerun an hour after the last still looks back 24 h.
+        _, rep = audit([copy.deepcopy(r)], now=at("2026-12-14T23:00:00"), state={"last_run": "2026-12-14T22:00:00Z"})
+        self.assertEqual(rep["format_ran"], ["OH"])
+
+    def test_the_weekly_covers_the_time_since_the_last_weekly(self):
+        """Review fixed-time, 4: last week's weekly was posted by a late backup (Mon 10:00), this one by Ida
+        (Sun 23:37), under 7 days later. An item cleared by that backup audit was listed then, not again."""
+        def cleared(what, at_):
+            return {"repo": None, "name": "x", "kind": "x", "what": what, "since": "2026-12-01T00:00:00Z",
+                    "opened_at": "2026-12-01T00:00:00Z", "last_seen": at_, "cleared_at": at_, "cleared_after_run": at_,
+                    "check": "x"}
+        state = {"last_run": "2026-12-19T23:37:00Z", "weekly_for": "2026-12-13", "weekly_at": "2026-12-14T10:00:00Z",
+                 "cleared": {"a": cleared("listed last week", "2026-12-14T10:00:00Z"),
+                             "b": cleared("cleared on Tuesday", "2026-12-15T23:37:00Z")}}
+        new, rep = audit([repo("OH", daily(10, 3, lambda k: fresh(), end="2026-12-20T05:00:00"))],
+                         now=at("2026-12-20T23:37:30"), state=state)
+        self.assertEqual([c["what"] for c in rep["weekly"]["cleared"]], ["cleared on Tuesday"])
+        self.assertEqual(new["weekly_at"], "2026-12-20T23:37:30Z")
+        # No weekly before (the first after the switch): the last 7 days, as before.
+        _, rep = audit([repo("OH", daily(10, 3, lambda k: fresh(), end="2026-12-20T05:00:00"))],
+                       now=at("2026-12-20T23:37:30"), state=dict(state, weekly_at=None))
+        self.assertEqual(sorted(c["what"] for c in rep["weekly"]["cleared"]), ["cleared on Tuesday", "listed last week"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
