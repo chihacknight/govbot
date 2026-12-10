@@ -473,9 +473,10 @@ class FailureCauses(unittest.TestCase):
         ])
         self.assertEqual(cause.last_exception(log), AK_429)
         self.assertIsNone(cause.last_exception("2026-12-08T20:50:23.0000000Z Error: Process completed with exit code 1."))
-        long = cause.last_exception("ValueError: " + "x" * 500)
-        self.assertEqual(len(long), cause.MAX_LINE)
-        self.assertTrue(long.endswith("…"))
+        long = cause.last_exception("ValueError: " + "x" * 5000)
+        self.assertEqual(len(long), cause.MAX_KEEP)
+        self.assertEqual(len(cause.short(long)), cause.MAX_LINE)
+        self.assertTrue(cause.short(long).endswith("…"))
 
     def test_exceptions_without_error_in_their_names(self):
         """Review #464, 2: the line that ends a traceback, whatever the exception is called; a handled error
@@ -600,6 +601,30 @@ class FailureCauses(unittest.TestCase):
         for e in (e1, e2):
             self.assertEqual(state["items"][judge_mod.fleet_key(e)]["since"], keys[judge_mod.fleet_key(e)])
         self.assertIn("ValueError: one", state["items"][judge_mod.fleet_key(e1)]["what"])
+
+    def test_a_dead_proxy_through_connect_is_one_fleet_problem(self):
+        """Review #464, second 5: requests' ProxyError has no https:// and its 407 comes after 200 characters;
+        three states behind the same dead proxy are one cause."""
+        def proxy_line(host, path):
+            return (f"requests.exceptions.ProxyError: HTTPSConnectionPool(host='{host}', port=443): Max retries "
+                    f"exceeded with url: {path} (Caused by ProxyError('Unable to connect to proxy', "
+                    f"OSError('Tunnel connection failed: 407 Proxy Authentication Required')))")
+        lines = {"AA": proxy_line("www.akleg.gov", "/basis/Bill/Detail/34?Root=HB%20%201"),
+                 "BB": proxy_line("docs.legis.wisconsin.gov", "/2025/related/proposals/sb20"),
+                 "CC": proxy_line("legislature.ohio.gov", "/legislation/136/hb1")}
+        self.assertGreater(min(len(x) for x in lines.values()), cause.MAX_LINE)
+        found = {n: cause.last_exception("2026-12-10T05:00:00.0000000Z " + x) for n, x in lines.items()}
+        self.assertEqual({cause.cause_key({"line": x}) for x in found.values()}, {"requests.exceptions.ProxyError 407"})
+        self.assertEqual(cause.cause_key({"line": "requests.exceptions.ProxyError: HTTPSConnectionPool(host='a.gov', "
+                                                  "port=443): (Caused by ProxyError('Cannot connect to proxy.'))"}),
+                         "requests.exceptions.ProxyError (proxy)")
+        repos = [repo(n, failing(100 * k, 1, found[n])) for k, n in enumerate(sorted(found), 1)]
+        _, rep = audit(repos)
+        line, = rep["fleet"]
+        self.assertIn("with the same error, `requests.exceptions.ProxyError 407` (AA, BB, CC): one fleet problem", line)
+        shown = rep["runs"][0]["lines"][0]
+        self.assertIn("…`", shown)  # the daily log shows 200 characters
+        self.assertNotIn("Tunnel connection failed", shown)
 
     def test_shared_network_failures(self):
         """Review #464, 6: a dead proxy (407) is one fleet problem; the same 403 from three different sites is

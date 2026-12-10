@@ -3,14 +3,16 @@
 Pure: text in, text out, so it can be tested on saved logs.
 
 - `last_exception(log)`: the last Python exception line in a job log ("scrapelib.HTTPError: 429 while
-  retrieving https://..."), timestamps stripped, cut to 200 characters; None when there is none.
+  retrieving https://..."), timestamps stripped, cut to 2000 characters (`short()` cuts it to 200 for the
+  daily log); None when there is none.
 - `cause_key(failure)`: the part of a failure that two runs must share to have the same cause. Failures
   are grouped by it before anything is called a fleet problem: on 2026-12-08 AK 34 and WI 2025 both got a
   429, but from two different sites, and NY 2025-2026 failed on New York's API change. Three causes, not one.
 """
 import re
 
-MAX_LINE = 200
+MAX_LINE = 200    # shown in the daily log (short())
+MAX_KEEP = 2000   # kept for the cause key: a proxy's "Tunnel connection failed: 407" comes after 200 characters
 # GitHub's job logs start every line with an ISO timestamp: "2026-12-08T20:49:53.1134676Z ".
 STAMP = re.compile(r"^\ufeff?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z ?")
 # A Python exception line by its name, for a log with no traceback: "pkg.mod.SomeError: message".
@@ -38,6 +40,11 @@ def specific(key):
     not read", "no exception; failed in step X", stuck, cancelled, timed out and "failure type X" don't."""
     return bool(key) and key != UNREAD and key not in GENERIC and not key.startswith(GENERIC_PREFIXES)
 
+
+# Through a CONNECT proxy, requests says "ProxyError: HTTPSConnectionPool(host='x', …) … (Caused by
+# ProxyError('Unable to connect to proxy', OSError('Tunnel connection failed: 407 Proxy Authentication
+# Required')))": no https://, so it's found by its words, and keyed without the site (it's our proxy).
+PROXY_STATUS = re.compile(r"Tunnel connection failed: ([1-5]\d\d)|\b(407) Proxy Authentication Required")
 
 # HTTP statuses that come from our side (the proxy), not from the state's site.
 OURS = {"407"}
@@ -90,9 +97,14 @@ def last_exception(log, window=None):
         if m and m.group(1) != "Error":  # "Error: Process completed with exit code 1" is GitHub's, not Python's
             by_name = text
     found = from_traceback or by_name
-    if found and len(found) > MAX_LINE:
-        found = found[:MAX_LINE - 1] + "…"
+    if found and len(found) > MAX_KEEP:
+        found = found[:MAX_KEEP - 1] + "…"
     return found
+
+
+def short(line):
+    """An exception line cut for the daily log."""
+    return line if len(line) <= MAX_LINE else line[:MAX_LINE - 1] + "…"
 
 
 def cause_key(failure):
@@ -107,6 +119,9 @@ def cause_key(failure):
     if line:
         m = ANY_EXCEPTION.match(line.rstrip("…")) or re.match(r"^([^:]+)(?::\s*(.*))?$", line.rstrip("…"))
         cls, msg = m.group(1).strip(), m.group(2) or ""
+        proxy = PROXY_STATUS.search(msg)
+        if proxy or cls.rsplit(".", 1)[-1] == "ProxyError":  # our proxy, whichever site was asked
+            return f"{cls} {proxy.group(1) or proxy.group(2)}" if proxy else f"{cls} (proxy)"
         host = URL_HOST.search(msg)
         if host:
             status = STATUS.search(URL.sub("", msg))

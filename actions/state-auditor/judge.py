@@ -120,7 +120,7 @@ def read_run(run, wh, wh_day_counts, now, cfg, wh_failed=False):
             v["cause"] = _cause(run, conclusion, ft)
             line = (run.get("failure") or {}).get("line")
             if line:
-                v["reason"] += f": {cause_mod.code(line)}"
+                v["reason"] += f": {cause_mod.code(cause_mod.short(line))}"
             elif not (ft and ft != "NONE"):
                 v["reason"] += " (see its log)"
         elif fresh and ft == "NONE":
@@ -205,7 +205,7 @@ def _failure_words(failure):
     if failure is None:
         return "failed before recording a result (its log wasn't read)"
     if failure.get("line"):
-        return cause_mod.code(failure["line"])
+        return cause_mod.code(cause_mod.short(failure["line"]))
     if failure.get("log_error"):
         return f"failed before recording a result (log not read: {failure['log_error']})"
     if failure.get("step"):

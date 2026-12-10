@@ -68,7 +68,9 @@ this auditor can detect", never "verified".
   exception is "the same error … one fleet problem". Runs failing the same way without one (no exception in
   the same step, stuck, cancelled, timed out, the same failure type) are grouped too, but the line says "the
   same way … a shared cause isn't confirmed". A 407 (proxy
-  authentication) is our proxy's answer, so it's keyed without the site: a dead proxy is one fleet problem.
+  authentication) and any requests `ProxyError` (through a CONNECT proxy: "Tunnel connection failed: 407") are
+  our proxy's answer, so they're keyed without the site: a dead proxy is one fleet problem. The line is kept
+  whole for the key (up to 2000 characters) and cut to 200 in the daily log.
   The same 403 or 5xx from 3+ states' different sites on one day could be the sites or could be us (runner
   addresses, the proxy): the daily log says "Same error, different sites … possibly one cause on our side, not
   confirmed", and each still counts in its own state's streak. Failures with different
