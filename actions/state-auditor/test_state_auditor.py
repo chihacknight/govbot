@@ -89,7 +89,7 @@ class RealDays(unittest.TestCase):
     def test_fleet_item_clears_after_the_outage(self):
         days = october_to_december()
         state = next(s for t, s, _ in days if t.date() == D("2026-11-30"))
-        self.assertNotIn("fleet:failing", state["items"])
+        self.assertEqual([k for k in state["items"] if k.startswith("fleet:")], [])
 
     def test_dropped_day_is_one_fleet_line(self):
         days = [d for d in october_to_december() if d[0].date() >= D("2026-11-29")]
@@ -547,6 +547,22 @@ class FailureCauses(unittest.TestCase):
                 mock.patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")):
             with self.assertRaises(github_api.ApiError):
                 gh.job_log("o/r", 7)
+
+    def test_fleet_items_keep_their_cause_when_counts_change(self):
+        """Review #464, 5: two fleet causes whose sizes swap keep their own items and start dates."""
+        import judge as judge_mod
+        e1, e2 = "ValueError: one", "KeyError: two"
+        days1 = {n: e1 for n in ["AA", "BB", "CC", "DD"]} | {n: e2 for n in ["EE", "FF", "GG"]}
+        days2 = {n: e1 for n in ["AA", "BB", "CC"]} | {n: e2 for n in ["DD", "EE", "FF", "GG"]}
+        def repos_for(plan, i0, end):
+            return [repo(n, failing(i0 + 10 * k, 3, line, end=end)) for k, (n, line) in enumerate(sorted(plan.items()))]
+        state, _ = audit(repos_for(days1, 1000, "2026-12-07T05:00:00"), now=at("2026-12-07T20:00:00"))
+        keys = {k: v["since"] for k, v in state["items"].items() if k.startswith("fleet:")}
+        self.assertEqual(set(keys), {judge_mod.fleet_key(e1), judge_mod.fleet_key(e2)})
+        state, _ = audit(repos_for(days2, 5000, "2026-12-10T05:00:00"), state=state)
+        for e in (e1, e2):
+            self.assertEqual(state["items"][judge_mod.fleet_key(e)]["since"], keys[judge_mod.fleet_key(e)])
+        self.assertIn("ValueError: one", state["items"][judge_mod.fleet_key(e1)]["what"])
 
     def test_cause_keys_of_the_real_failures(self):
         key = lambda line: cause.cause_key({"line": line, "step": STEP})

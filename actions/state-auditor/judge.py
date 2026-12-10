@@ -17,6 +17,7 @@ Tamara's notes; build plan decisions 5-8):
 - A day GitHub dropped for every expected repo is one fleet line, never "needs you".
 """
 import datetime as dt
+import hashlib
 import re
 from collections import defaultdict
 
@@ -468,7 +469,7 @@ def judge(facts, settings_doc, state, now):
         latest = max(fleet_groups)
         if (now.date() - dt.date.fromisoformat(latest)).days <= 2:
             groups = sorted(fleet_groups[latest].items(), key=lambda cg: (-len(cg[1]), cg[0]))
-            for i, (c, names) in enumerate(groups):
+            for c, names in groups:
                 n_days, first_day = 0, latest
                 d = dt.date.fromisoformat(latest)
                 for _ in range(KEEP_DAYS):
@@ -492,7 +493,7 @@ def judge(facts, settings_doc, state, now):
                     what = (f"Fleet: {n_states} states failing with the same error, {n_days} days in a row "
                             f"({len(names)} repos on {latest}): {label}")
                 if n_days >= glob["failed_runs_needs_you"]:
-                    candidate("fleet:failing" if i == 0 else f"fleet:failing:{i + 1}", repo=None, name="Fleet",
+                    candidate(fleet_key(c), repo=None, name="Fleet",
                               kind="fleet", since=f"{first_day}T00:00:00Z", count=n_days,
                               what=what, evidence=None, check=_fleet_check(c))
                 else:
@@ -685,6 +686,11 @@ def _bills_text(v):
     if b1 < b0:
         return f"updated, but bills went down: {b0:,} → {b1:,}"
     return f"re-scraped, no new bills ({b1:,}, same as before)"
+
+
+def fleet_key(c):
+    """A fleet item's key follows its cause, not its rank: two causes never swap keys (or start dates)."""
+    return "fleet:" + hashlib.sha1(c.encode()).hexdigest()[:10]
 
 
 def _cause_label(c):
