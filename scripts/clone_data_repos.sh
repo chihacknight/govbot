@@ -27,6 +27,12 @@
 # GIT_TERMINAL_PROMPT=0 turns into "could not read Username ... terminal prompts
 # disabled"; every data repo is public, so that answer means "not on GitHub" too.
 #
+# Where it clones from: https://github.com/<owner>/<name>.git, for every repo.
+# GOVBOT_REPO_URL_TEMPLATE, which points `govbot clone` at another host, is NOT
+# followed here (the deploy never sets it). CLONE_BASE_URL replaces
+# https://github.com (e.g. file:///path/to/mirrors, which the offline test uses);
+# the summary still says "GitHub" for that address.
+#
 # Nothing is ever deleted: a folder that already exists (a rerun into the same place;
 # never in CI, which starts empty) is left alone, and the build reads it as it is, not
 # refreshed. It is listed apart, as "already there", because it is in the site.
@@ -49,9 +55,11 @@ mkdir -p "$repos_dir"
 REPOS_DIR=$(cd "$repos_dir" && pwd)
 RESULTS=$(mktemp -d)
 # A repo that doesn't exist answers "not found", or asks for a username when there's
-# no credential helper; never wait for a password.
+# no credential helper; never wait for a password. A local or SSH address that doesn't
+# exist answers "does not appear to be a git repository".
 GIT_TERMINAL_PROMPT=0
-export REPOS_DIR RESULTS GIT_TERMINAL_PROMPT
+BASE_URL=${CLONE_BASE_URL:-https://github.com}
+export REPOS_DIR RESULTS GIT_TERMINAL_PROMPT BASE_URL
 
 clone_one() {
   local repo=$1 folder=$2 need=${3:-required}
@@ -61,8 +69,9 @@ clone_one() {
     return 0
   fi
   if ! git clone -q --depth 1 --filter=blob:none --no-checkout --single-branch \
-        "https://github.com/$repo.git" "$dir" 2> "$log"; then
-    if grep -q -i -e "not found" -e "terminal prompts disabled" "$log"; then
+        "$BASE_URL/$repo.git" "$dir" 2> "$log"; then
+    if grep -q -i -e "not found" -e "terminal prompts disabled" \
+         -e "does not appear to be a git repository" "$log"; then
       if [ "$need" = optional ]; then
         echo "$repo" >> "$RESULTS/missing"
       else
