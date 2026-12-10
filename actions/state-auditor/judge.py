@@ -289,6 +289,8 @@ def judge(facts, settings_doc, state, now):
     verdicts = {k: dict(v) for k, v in (state.get("verdicts") or {}).items()}  # repo -> {run id: verdict}
     items = {k: dict(v) for k, v in (state.get("items") or {}).items()}
     cleared = {k: dict(v) for k, v in (state.get("cleared") or {}).items()}
+    # Items whose repo left jurisdictions.yml: closed as "no longer checked", never shown as cleared.
+    closed = {k: dict(v) for k, v in (state.get("closed") or {}).items()}
     reported_bills = {k: dict(v) for k, v in (state.get("new_bills_reported") or {}).items()}
     fleet_dropped_reported = set(state.get("fleet_dropped_reported") or [])
     glob, _ = settings_mod.resolve(settings_doc, "__fleet__", None, "")
@@ -303,9 +305,22 @@ def judge(facts, settings_doc, state, now):
               "separate_failures": [], "possibly_shared": [],
               "proxy": [], "heads_up": [], "new_items": [], "open_items": [], "weekly": None,
               # Inputs that failed: their sections say "not checked", never a quiet result.
-              "runs_not_checked": [], "bills_not_checked": [], "proxy_not_checked": [], "cron_not_checked": []}
+              "runs_not_checked": [], "bills_not_checked": [], "proxy_not_checked": [], "cron_not_checked": [],
+              # Repos added to / removed from jurisdictions.yml since the last run, and the items closed with them.
+              "list_added": [], "list_removed": [], "closed_items": [], "list_first": None}
 
     repos = facts.get("repos") or []
+    jur_error = facts.get("jurisdictions_error")
+    listed = {r["scraper"]: r["name"] for r in repos}
+    # The list the last run checked. With none saved (a state from before this, or the first run), today's
+    # list is saved and nothing is compared: the repos a state holds verdicts for include sessions archived
+    # days ago, which would be named as removed "since the last run" (review #467, 1).
+    prev_listed = state.get("repos")
+    if prev_listed is None and not jur_error:
+        report["list_first"] = len(listed)
+    if prev_listed is not None and not jur_error:
+        report["list_added"] = sorted(n for k, n in listed.items() if k not in prev_listed)
+        report["list_removed"] = sorted(n for k, n in prev_listed.items() if k not in listed)
     cfgs, srcs, current, fresh_final = {}, {}, {}, {}
     unreadable = set()
     for r in repos:
@@ -631,6 +646,10 @@ def judge(facts, settings_doc, state, now):
         if k in items:
             items[k].update(c, since=min(items[k]["since"], c["since"]), last_seen=now_s)
             continue
+        back = closed.pop(k, None)
+        if back is not None:  # its repo is checked again within 14 days: the same item, never new (review #467, 3)
+            items[k] = dict(c, opened_at=back["opened_at"], last_seen=now_s, since=min(back["since"], c["since"]))
+            continue
         old = cleared.pop(k, None)
         same = old is not None and _same_item(old, c, verdicts, cfgs, now)
         items[k] = dict(c, opened_at=old["opened_at"] if same else now_s, last_seen=now_s,
@@ -639,8 +658,15 @@ def judge(facts, settings_doc, state, now):
             report["new_items"].append(items[k])
     # No repo list (jurisdictions.yml unreadable): nothing was checked, so no item is cleared.
     for k in list(items):
-        if k not in candidates and not facts.get("jurisdictions_error"):
+        if k not in candidates and not jur_error:
             it = items.pop(k)
+            if it.get("repo") and it["repo"] not in listed:  # left the auditor's list: not fixed, just not checked
+                # Not "removed from jurisdictions.yml": a status change (manual → history) also drops a repo
+                # from the list while it's still in the file (review #467, 4).
+                closed[k] = dict(it, closed_at=now_s,
+                                 closed_why="no longer checked (not in the auditor's list from jurisdictions.yml)")
+                report["closed_items"].append(closed[k])
+                continue
             repo_seq = sorted((v["created_at"] for v in verdicts.get(it.get("repo"), {}).values() if v["scheduled"]))
             cleared[k] = dict(it, cleared_at=now_s, cleared_after_run=repo_seq[-1] if repo_seq else now_s)
     for k, it in sorted(cleared.items()):  # review #464, second 4: only the item moved from fleet:failing
@@ -652,6 +678,9 @@ def judge(facts, settings_doc, state, now):
     for k in list(cleared):
         if hours(ts(cleared[k]["cleared_at"]), now) > 24 * 14:
             del cleared[k]
+    for k in list(closed):
+        if hours(ts(closed[k]["closed_at"]), now) > 24 * 14:
+            del closed[k]
     report["open_items"] = [items[k] for k in sorted(items, key=lambda k: (items[k]["since"], k))]
 
     # The day's runs, per repo (only runs not reported before; first audit: the last 24 h).
@@ -749,6 +778,7 @@ def judge(facts, settings_doc, state, now):
             "open": [(it, d) for it, d in open_rows if d <= ongoing_days],
             "ongoing": [(it, d) for it, d in open_rows if d > ongoing_days],
             "cleared": [c for c in cleared.values() if ts(c["cleared_at"]) >= week_ago],
+            "closed": [c for c in closed.values() if ts(c["closed_at"]) >= week_ago],
         }
 
     # State to keep: verdicts slimmed after a week, dropped after KEEP_DAYS.
@@ -762,12 +792,21 @@ def judge(facts, settings_doc, state, now):
             if t < keep_after:
                 continue
             kept[rid] = v if t >= detail_after else {**slim(v), **({"via": v["via"]} if "via" in v else {})}
-        out_verdicts[key] = dict(sorted(kept.items()))
-    new_state = {"version": 1, "last_run": (prev_run or now_s) if facts.get("jurisdictions_error") else now_s, "verdicts": out_verdicts,
+        if kept or key in listed or jur_error:  # a removed repo's runs age out, then the repo goes
+            out_verdicts[key] = dict(sorted(kept.items()))
+    new_state = {"version": 1, "last_run": (prev_run or now_s) if jur_error else now_s, "verdicts": out_verdicts,
                  "items": dict(sorted(items.items())), "cleared": dict(sorted(cleared.items())),
-                 "new_bills_reported": {k: dict(sorted(v.items())) for k, v in sorted(reported_bills.items())},
+                 "closed": dict(sorted(closed.items())),
+                 # a repo no longer listed goes, as its verdicts do (review #467, 5; there before the PR)
+                 "new_bills_reported": {k: dict(sorted(v.items())) for k, v in sorted(reported_bills.items())
+                                        if k in listed or jur_error},
                  "fleet_dropped_reported": sorted(d for d in fleet_dropped_reported
                                                   if ts(d) >= now - dt.timedelta(days=14))}
+    # The list this run checked. Unreadable jurisdictions.yml: the last list, kept; with none saved yet, no
+    # list at all, so the next run saves one instead of naming every repo as added (review #467, 2).
+    kept_list = prev_listed if jur_error else listed
+    if kept_list is not None:
+        new_state["repos"] = dict(sorted(kept_list.items()))
     return new_state, report
 
 

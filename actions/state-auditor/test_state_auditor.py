@@ -395,6 +395,100 @@ class BadDays(unittest.TestCase):
         s3, _ = audit([repo("VI", [r], **bad)], now=NOW + dt.timedelta(hours=60))
         self.assertTrue(s3["verdicts"]["org/vi-scraper"]["1"]["final"])
 
+    def test_removed_repo_items_close_as_no_longer_checked(self):
+        """A repo dropped from jurisdictions.yml: named in the log, its item closed, never "cleared"."""
+        sunday = NOW + dt.timedelta(days=(6 - NOW.weekday()) % 7 or 7)
+        morning = iso(sunday - dt.timedelta(hours=15))[:-1]
+        oh = lambda: repo("OH", daily(10, 3, lambda k: fresh()) + daily(40, 1, lambda k: fresh(), end=morning))
+        nj = lambda: repo("NJ", daily(20, 1, lambda k: fresh(), end=morning))
+        s1, _ = audit([repo("VI", daily(1, 3, lambda k: fallback())), repo("OH", daily(10, 3, lambda k: fresh()))])
+        self.assertIn("stale:org/vi-scraper", s1["items"])
+        s2, rep = audit([oh(), nj()], now=sunday, state=s1)
+        log = render.daily_log(rep)
+        self.assertIn("**The auditor's list from jurisdictions.yml, since the last run:** added: NJ; "
+                      "no longer listed, not checked: VI.", log)
+        self.assertIn("Closed, not fixed: VI: data not updated", log)
+        self.assertIn("no longer checked (not in the auditor's list from jurisdictions.yml)", log)  # review #467, 4
+        self.assertNotIn("removed from jurisdictions.yml", log)
+        self.assertEqual(s2["items"], {})
+        self.assertEqual(s2["cleared"], {})
+        self.assertIn("stale:org/vi-scraper", s2["closed"])
+        week = render.weekly(rep)
+        self.assertNotIn("Cleared this week", week)
+        self.assertIn("No longer checked this week** (not in the auditor's list from jurisdictions.yml", week)
+        self.assertEqual(sorted(s2["repos"]), ["org/nj-scraper", "org/oh-scraper"])
+        # the next day: nothing to repeat
+        _, rep3 = audit([oh(), nj()], now=sunday + dt.timedelta(hours=12), state=s2)
+        self.assertEqual((rep3["list_added"], rep3["list_removed"]), ([], []))
+
+    def test_no_list_changes_from_a_state_without_a_repo_list(self):
+        """Review #467, 1: the live state.json has no "repos", and its verdicts include sessions archived days
+        before (#451, #459). Today's list is saved and nothing is compared; the next run compares."""
+        archived = repo("AZ 57th", daily(30, 2, lambda k: fresh(), end="2026-12-06T05:00:00"))
+        s1, _ = audit([repo("VI", daily(1, 3, lambda k: fallback())), repo("OH", daily(10, 3, lambda k: fresh())),
+                       archived])
+        del s1["repos"]
+        s2, rep = audit([repo("OH", daily(10, 3, lambda k: fresh())), repo("NJ", daily(20, 1, lambda k: fresh()))],
+                        now=NOW + dt.timedelta(days=1), state=s1)
+        self.assertEqual((rep["list_added"], rep["list_removed"]), ([], []))
+        self.assertEqual(rep["list_first"], 2)
+        self.assertIn("the auditor's list (2 repos) is saved for the first time", render.daily_log(rep))
+        # VI and AZ aren't checked today, whatever the last list was: their open items close, not fixed
+        self.assertEqual(sorted(it["name"] for it in rep["closed_items"]), ["AZ 57th", "VI"])
+        self.assertEqual(sorted(s2["repos"]), ["org/nj-scraper", "org/oh-scraper"])
+        _, rep = audit([repo("OH", daily(10, 3, lambda k: fresh()))], now=NOW + dt.timedelta(days=2), state=s2)
+        self.assertEqual((rep["list_added"], rep["list_removed"], rep["list_first"]), ([], ["NJ"], None))
+
+    def test_no_list_changes_when_jurisdictions_unreadable(self):
+        s1, _ = audit([repo("VI", daily(1, 3, lambda k: fallback()))])
+        facts = {"now": iso(NOW), "jurisdictions_error": "HTTP 502", "repos": []}
+        s2, rep = judge(facts, SETTINGS, s1, NOW + dt.timedelta(days=1))
+        self.assertEqual((rep["list_added"], rep["list_removed"], rep["closed_items"]), ([], [], []))
+        self.assertEqual(s2["repos"], s1["repos"])
+        self.assertEqual(s2["closed"], {})
+
+    def test_a_repo_put_back_reopens_its_closed_item(self):
+        """Review #467, 3: removed, then put back within 14 days with the same problem: its item reopens with
+        its old opened_at and since, isn't posted as new, and isn't left under "No longer checked"."""
+        vi = lambda end: repo("VI", daily(1, 3, lambda k: fallback(), end=end))  # noqa: E731
+        oh = lambda: repo("OH", daily(10, 3, lambda k: fresh()))  # noqa: E731
+        s1, _ = audit([vi("2026-12-10T05:00:00"), oh()])
+        first = s1["items"]["stale:org/vi-scraper"]
+        s2, _ = audit([oh()], now=NOW + dt.timedelta(days=1), state=s1)
+        self.assertIn("stale:org/vi-scraper", s2["closed"])
+        back = repo("VI", daily(1, 3, lambda k: fallback(), end="2026-12-10T05:00:00")
+                    + daily(50, 2, lambda k: fallback(), end="2026-12-13T05:00:00"))
+        s3, rep = audit([back, oh()], now=NOW + dt.timedelta(days=3), state=s2)
+        it = s3["items"]["stale:org/vi-scraper"]
+        self.assertEqual((it["opened_at"], it["since"]), (first["opened_at"], first["since"]))
+        self.assertNotIn("VI", [i["name"] for i in rep["new_items"]])
+        self.assertEqual(s3["closed"], {})
+        self.assertEqual(rep["list_added"], ["VI"])
+
+    def test_new_bills_reported_goes_with_its_repo(self):
+        """Review #467, 5: a repo no longer listed leaves new_bills_reported; an unreadable list keeps it."""
+        ct = repo("CT 2025", daily(40, 1, lambda k: fresh()), session="2025", state="ct",
+                  new_bills_seen={"2026-12-10": 5})
+        oh = lambda: repo("OH", daily(10, 3, lambda k: fresh()))  # noqa: E731
+        s1, _ = audit([ct, oh()])
+        self.assertIn("org/ct-2025-scraper", s1["new_bills_reported"])
+        facts = {"now": iso(NOW), "jurisdictions_error": "HTTP 502", "repos": []}
+        s2, _ = judge(facts, SETTINGS, s1, NOW + dt.timedelta(hours=12))
+        self.assertIn("org/ct-2025-scraper", s2["new_bills_reported"])
+        s3, _ = audit([oh()], now=NOW + dt.timedelta(days=1), state=s2)
+        self.assertNotIn("org/ct-2025-scraper", s3["new_bills_reported"])
+
+    def test_unreadable_list_on_the_first_run_saves_no_list(self):
+        """Review #467, 2: jurisdictions.yml unreadable on the very first run saves no list (not an empty one),
+        so the next good run saves it instead of naming every repo as added."""
+        facts = {"now": iso(NOW), "jurisdictions_error": "HTTP 502", "repos": []}
+        s1, _ = judge(facts, SETTINGS, None, NOW)
+        self.assertNotIn("repos", s1)
+        s2, rep = audit([repo("OH", daily(10, 3, lambda k: fresh())), repo("NJ", daily(20, 1, lambda k: fresh()))],
+                        now=NOW + dt.timedelta(days=1), state=s1)
+        self.assertEqual((rep["list_added"], rep["list_removed"], rep["list_first"]), ([], [], 2))
+        self.assertEqual(sorted(s2["repos"]), ["org/nj-scraper", "org/oh-scraper"])
+
     def test_daily_log_is_posted_last(self):
         import auditor
 

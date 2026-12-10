@@ -32,6 +32,19 @@ def daily_log(rep):
         out.append(f"**Needs you:** nothing new; {len(rep['open_items'])} open.")
     out.append("")
 
+    if rep.get("list_first") is not None:
+        out.append(f"**jurisdictions.yml:** the auditor's list ({rep['list_first']} repos) is saved for the first "
+                   f"time; changes to it are reported from the next run.")
+    if rep["list_added"] or rep["list_removed"]:
+        changes = []
+        if rep["list_added"]:
+            changes.append(f"added: {_list(rep['list_added'])}")
+        if rep["list_removed"]:
+            changes.append(f"no longer listed, not checked: {_list(rep['list_removed'])}")
+        out.append("**The auditor's list from jurisdictions.yml, since the last run:** " + "; ".join(changes) + ".")
+        for it in rep["closed_items"]:
+            out.append(f"- Closed, not fixed: {it['what']} (since {it.get('since_prefix', '')}{it['since'][:10]}): "
+                       f"{it['closed_why']}.")
     for line in rep["fleet"]:
         out.append(f"**Fleet:** {line}")
     for line in rep.get("possibly_shared") or []:
@@ -215,5 +228,9 @@ def weekly(rep):
         out += [f"- {it['what']}: day {d}" for it, d in w["ongoing"]]
     if w["cleared"]:
         out.append("**Cleared this week:** " + "; ".join(c["what"] for c in w["cleared"]))
+    if w.get("closed"):
+        out.append("**No longer checked this week** (not in the auditor's list from jurisdictions.yml; closed, "
+                   "not fixed): "
+                   + "; ".join(c["what"] for c in w["closed"]))
     out += ["", f"_{LIMIT_LINE}_"]
     return "\n".join(out) + "\n"
