@@ -51,7 +51,7 @@ SKIP_LINE = re.compile(r"Bill (.+?) did not scrape due to")
 PENDING = {"queued", "in_progress", "waiting", "pending", "requested"}
 FAILED_CONCLUSIONS = {"failure", "cancelled", "timed_out", "startup_failure", "action_required"}
 KEEP_DAYS = 120   # verdicts kept in state.json (streaks can run for months: VI, GU)
-RETRY_HOURS = 48  # a run whose summary couldn't be fetched is retried for this long
+RETRY_HOURS = 48  # a run whose summary or failed-job log couldn't be read is retried for this long
 DETAIL_DAYS = 7   # older verdicts keep only what streaks need
 
 
@@ -161,6 +161,8 @@ def read_run(run, wh, wh_day_counts, now, cfg, wh_failed=False):
             v["reason"] = f"result unknown ({why})"
             if (run.get("fetch_failed") or wh_failed) and hours(created, now) < RETRY_HOURS:
                 v["final"] = False  # a read failed, not the run: try again on the next audit
+    if conclusion == "failure" and (run.get("failure") or {}).get("retry") and hours(created, now) < RETRY_HOURS:
+        v["final"] = False  # its log couldn't be read: read it again on the next audit
     if cfg["report_proxy_use"] and run.get("jobs_failed"):
         v["proxy_unread"] = True  # runner and times unknown: its proxy time can't be counted
     if cfg["report_proxy_use"] and v["runner_name"] and not v["runner_name"].startswith("ida") \

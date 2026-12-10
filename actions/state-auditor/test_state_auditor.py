@@ -655,6 +655,39 @@ class FailureCauses(unittest.TestCase):
         self.assertIn("a shared cause isn't confirmed", rep["fleet"][0])
         self.assertNotIn("same error", rep["fleet"][0])
 
+    def test_an_unread_log_is_read_again(self):
+        """Review #464, 7: a log read that failed is retried for RETRY_HOURS, then final; a log that's gone
+        (404, 410) or a run with no failed job is final at once."""
+        import judge as judge_mod
+        def saved(failure, now):
+            """Whether the verdict was saved as final (a non-final one isn't saved: it's read again)."""
+            runs = failing(1, 1, None)
+            runs[0]["failure"] = failure
+            state, _ = audit([repo("XX", runs)], now=now)
+            return bool(state["verdicts"]["org/xx-scraper"])
+        soon, late = NOW, at("2026-12-10T05:00:00") + dt.timedelta(hours=judge_mod.RETRY_HOURS + 2)
+        timeout = {"line": None, "step": STEP, "log_error": "job log download: timed out", "retry": True}
+        self.assertFalse(saved(timeout, soon))
+        self.assertTrue(saved(timeout, late))
+        gone = {"line": None, "step": STEP, "log_error": "HTTP 410: Gone", "retry": False}
+        self.assertTrue(saved(gone, soon))
+
+        import fetch
+        import github_api
+
+        class Api:
+            def __init__(self, err):
+                self.err = err
+
+            def job_log(self, repo, job_id):
+                raise self.err
+        rec = {"failed_job_id": 7, "failed_step": STEP}
+        self.assertTrue(fetch._failure(Api(github_api.ApiError(0, "job log download: timed out")), "o/r", dict(rec))["retry"])
+        self.assertTrue(fetch._failure(Api(github_api.ApiError(403, "Forbidden")), "o/r", dict(rec))["retry"])
+        self.assertFalse(fetch._failure(Api(github_api.ApiError(410, "Gone")), "o/r", dict(rec))["retry"])
+        self.assertTrue(fetch._failure(Api(None), "o/r", {"jobs_failed": True})["retry"])
+        self.assertFalse(fetch._failure(Api(None), "o/r", {})["retry"])
+
     def test_unreadable_log_says_so(self):
         runs = failing(1, 1, None)
         runs[0]["failure"] = {"line": None, "step": STEP, "log_error": "HTTP 410: Gone"}

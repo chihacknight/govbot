@@ -13,9 +13,9 @@ replayed. Shape:
     run = {"id", "event", "status", "conclusion", "created_at", "html_url", "started_at", "completed_at",
            "runner_name", "waiting_self_hosted", "summary": {...} | null, "summary_error": str | null,
            "known": bool (already judged: jobs, summary and log not fetched again),
-           "failure": {"line", "step", "log_error"} for a run that concluded "failure": the last exception
-                      line of its failed job's log, the failed step's name, and why the log couldn't be read
-                      (absent for other runs; see cause.py),
+           "failure": {"line", "step", "log_error", "retry"} for a run that concluded "failure": the last
+                      exception line of its failed job's log, the failed step's name, why the log couldn't be
+                      read, and whether reading it again could work (absent for other runs; see cause.py),
            "fetch_failed": true when the summary read raised (absent otherwise),
            "jobs_failed": true when the jobs read raised: runner and times unknown (absent otherwise)}
 
@@ -103,19 +103,24 @@ def _summary(api, repo, run_id):
 
 
 def _failure(api, repo, rec):
-    """What a failed run died of: its failed job's last exception line (one log read per failed run, once:
-    the verdict is final after this). Never a guess: a log that can't be read says why."""
-    out = {"line": None, "step": rec.pop("failed_step", None), "log_error": None}
+    """What a failed run died of: its failed job's last exception line (one log read per failed run; the
+    verdict is final after it). Never a guess: a log that can't be read says why, and `retry` is True when
+    reading it again could work (judge.py keeps the verdict open for RETRY_HOURS, as for a summary)."""
+    out = {"line": None, "step": rec.pop("failed_step", None), "log_error": None, "retry": False}
     job = rec.pop("failed_job_id", None)
     if not job:
-        out["log_error"] = "jobs not read" if rec.get("jobs_failed") else "no failed job in the run"
+        if rec.get("jobs_failed"):
+            out["log_error"], out["retry"] = "jobs not read", True
+        else:
+            out["log_error"] = "no failed job in the run"
         return out
     try:
         out["line"] = cause.last_exception(api.job_log(repo, job))
     except ApiError as e:
         out["log_error"] = str(e)
+        out["retry"] = e.status not in (404, 410)  # the log is gone: reading again won't bring it back
     except Exception as e:  # noqa: BLE001 - one unreadable log must never stop the audit
-        out["log_error"] = f"{type(e).__name__}: {e}"
+        out["log_error"], out["retry"] = f"{type(e).__name__}: {e}", True
     return out
 
 

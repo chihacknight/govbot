@@ -41,7 +41,9 @@ this auditor can detect", never "verified".
 4. A run that concluded "failure": its failed job's log is read once (one API call per failed run) and the
    **last exception line** is kept (`cause.py`), e.g. `scrapelib.HTTPError: 429 while retrieving https://…`.
    The daily log shows that line. No exception in the log: the step that failed. Log not read: "failed
-   before recording a result (log not read: why)", never a guess.
+   before recording a result (log not read: why)", never a guess. A read that failed (a timeout, a reset
+   connection, a 403) is tried again on each audit for 48 h, like a summary that couldn't be read; a log
+   that's gone (404, 410) is final at once.
 5. No summary: a failed run is described by its log as above; otherwise `warning_history.json` as
    above, or **unknown**. Unknown is never "fine" and never "not updated": it doesn't count toward a streak,
    and 3 in a row are their own item ("no readable result").
