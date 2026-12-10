@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+#
+# Clone the data repos the site build reads, without the bill originals.
+#
+# The site reads each bill's metadata.json and logs, never the originals in files/
+# (the PDFs, HTML and XML the states published, and our *_extracted.txt texts).
+# `govbot clone all` takes every file and 50 commits of history, and the runner ran
+# out of disk ("No space left on device", 2026-11-28 and 2026-12-06). This takes one
+# commit of the default branch and only the files outside files/: git's blob-less,
+# sparse clone, with the files fetched 2,000 per request. Measured 2026-12-07:
+# govbot-archive/wy-2026, 1.7 MB downloaded (85 MB on GitHub); govbot-data/ma-194th,
+# 18 MB downloaded in 13 requests and 15 s, 138 MB on disk (2.4 GB on GitHub).
+#
+# No hidden downloads: in a blob-less clone, any git command that reads a file's
+# contents or size quietly downloads it. Before the checkout each clone forgets where
+# to fetch missing files from, so such a command (the checkout included) fails
+# ("could not get object info") instead of downloading the originals.
+#
+# Every repo that doesn't clone is named, in the log, as a ::warning:: and in the
+# step summary. A repo GitHub says doesn't exist (a session pair listed before it was
+# created) is listed apart from real failures. Without a credential helper (as on the
+# runner), GitHub answers a missing repo by asking for a username, which
+# GIT_TERMINAL_PROMPT=0 turns into "could not read Username ... terminal prompts
+# disabled"; every data repo is public, so that answer means "not on GitHub" too. Nothing is ever deleted: a folder that
+# already exists is reported and left alone.
+#
+# usage: govbot clone --list --json --no-sizes \
+#          | jq -r '.locales[].repos[] | "\(.repo) \(.folder)"' \
+#          | bash scripts/clone_data_repos.sh <repos_dir>
+#
+# Input: one "<owner>/<name> <folder>" per line. Clones 4 at a time.
+# Exit status: 0 even when some repos fail (the caller decides what is enough);
+# not 0 when the folder argument is missing or no repos came in on stdin.
+
+set -uo pipefail
+
+repos_dir=${1:?usage: clone_data_repos.sh <repos_dir> (repo and folder lines on stdin)}
+mkdir -p "$repos_dir"
+REPOS_DIR=$(cd "$repos_dir" && pwd)
+RESULTS=$(mktemp -d)
+# A repo that doesn't exist answers "not found", or asks for a username when there's
+# no credential helper; never wait for a password.
+GIT_TERMINAL_PROMPT=0
+export REPOS_DIR RESULTS GIT_TERMINAL_PROMPT
+
+clone_one() {
+  local repo=$1 folder=$2
+  local dir="$REPOS_DIR/$folder" log="$RESULTS/$folder.log"
+  if [ -e "$dir" ]; then
+    echo "$repo: the folder $folder already exists; left alone" >> "$RESULTS/failed"
+    return 0
+  fi
+  if ! git clone -q --depth 1 --filter=blob:none --no-checkout --single-branch \
+        "https://github.com/$repo.git" "$dir" 2> "$log"; then
+    if grep -q -i -e "not found" -e "terminal prompts disabled" "$log"; then
+      echo "$repo" >> "$RESULTS/missing"
+    else
+      echo "$repo: $(tail -1 "$log")" >> "$RESULTS/failed"
+    fi
+    return 0
+  fi
+  # Fetch every file outside files/, 2,000 per request, one request after another.
+  # Left to itself, git's checkout can fetch them one request per file (MA 194th:
+  # 22,554 requests); all in one request is more than GitHub takes ("Broken pipe").
+  local ids="$RESULTS/$folder.ids" chunk
+  git -C "$dir" ls-tree -r HEAD \
+    | awk -F '\t' '$2 !~ /(^|\/)files\// { split($1, f, " "); if (f[2] == "blob") print f[3] }' \
+    > "$ids"
+  split -l 2000 "$ids" "$ids."
+  for chunk in "$ids".*; do
+    [ -s "$chunk" ] || continue
+    if ! git -C "$dir" -c fetch.negotiationAlgorithm=noop fetch -q origin --no-tags \
+         --no-write-fetch-head --recurse-submodules=no --filter=blob:none --stdin \
+         < "$chunk" 2>> "$log"; then
+      set_aside "$repo" "$folder" "fetching its files failed: $(tail -1 "$log")"
+      return 0
+    fi
+  done
+  # No hidden downloads (see the top of this file), from here on: the checks and the
+  # checkout below fail instead of fetching, if anything they need is still missing.
+  git -C "$dir" config --unset remote.origin.promisor
+  git -C "$dir" config --unset remote.origin.partialclonefilter
+  # Every file asked for must have arrived. A fetch can deliver less than it was asked
+  # for without failing, and git's checkout then only prints "unable to read sha1
+  # file" for each missing file and still exits 0: those bills would be silently
+  # absent from the site while the repo counts as cloned.
+  local asked missing
+  asked=$(wc -l < "$ids" | tr -d ' ')
+  missing=$(git -C "$dir" cat-file --batch-check < "$ids" | awk '$2 == "missing"' | wc -l | tr -d ' ')
+  if [ "$missing" != 0 ]; then
+    set_aside "$repo" "$folder" "$missing of its $asked files outside files/ didn't arrive"
+    return 0
+  fi
+  local branch
+  branch=$(git -C "$dir" symbolic-ref --short HEAD)
+  if ! { git -C "$dir" sparse-checkout set --no-cone '/*' '!files/' \
+         && git -C "$dir" checkout -q "$branch"; } 2>> "$log"; then
+    set_aside "$repo" "$folder" "the checkout failed: $(tail -1 "$log")"
+    return 0
+  fi
+  if grep -q "unable to read" "$log"; then  # the second guard: see "Every file asked for" above
+    set_aside "$repo" "$folder" "the checkout couldn't read $(grep -c "unable to read" "$log") files"
+    return 0
+  fi
+  echo "$repo" >> "$RESULTS/cloned"
+}
+
+# A clone that failed partway is moved out of the repos folder (never deleted), so
+# nothing reads half a repo and the caller's count of cloned repos stays true.
+# Each one gets a new folder of its own (repos.failed/<folder>.XXXXXX/<folder>), so a
+# rerun into the same place never nests one inside another or fails on a name taken.
+set_aside() {
+  local repo=$1 folder=$2 why=$3 aside
+  if mkdir -p "$REPOS_DIR.failed" \
+     && aside=$(mktemp -d "$REPOS_DIR.failed/$folder.XXXXXX") \
+     && mv "$REPOS_DIR/$folder" "$aside/"; then
+    echo "$repo: $why (what came down is in $aside/$folder)" >> "$RESULTS/failed"
+  else
+    echo "$repo: $why; it could NOT be moved out of $REPOS_DIR, so it is still there and wrongly counted as cloned" >> "$RESULTS/failed"
+    echo "::error::$repo: a half clone could not be moved out of $REPOS_DIR and is counted as cloned"
+  fi
+}
+export -f clone_one set_aside
+
+input=$(grep -v '^[[:space:]]*$' || true)
+if [ -z "$input" ]; then
+  echo "::error::clone_data_repos.sh: no repos on stdin"
+  exit 2
+fi
+asked=$(printf '%s\n' "$input" | wc -l | tr -d ' ')
+
+df -h "$REPOS_DIR" | tail -1
+printf '%s\n' "$input" \
+  | xargs -P 4 -L 1 bash -c 'clone_one "$1" "$2"' _
+df -h "$REPOS_DIR" | tail -1
+
+count() { [ -f "$RESULTS/$1" ] && wc -l < "$RESULTS/$1" | tr -d ' ' || echo 0; }
+cloned=$(count cloned) missing=$(count missing) failed=$(count failed)
+
+{
+  echo "### Data repos for the site (one commit each, without files/)"
+  echo
+  echo "Asked for $asked; cloned $cloned ($(du -sh "$REPOS_DIR" | cut -f1) on disk); not on GitHub $missing; failed $failed."
+  if [ "$missing" != 0 ]; then
+    echo
+    echo "**Not on GitHub** (listed in jurisdictions.yml or archive-repos.json, but GitHub has no such public repo):"
+    sort "$RESULTS/missing" | sed 's/^/- /'
+  fi
+  if [ "$failed" != 0 ]; then
+    echo
+    echo "**Failed:**"
+    sort "$RESULTS/failed" | sed 's/^/- /'
+  fi
+} | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+
+[ "$missing" = 0 ] || sort "$RESULTS/missing" | sed 's/^/::warning::not on GitHub, not in the site: /'
+[ "$failed" = 0 ] || sort "$RESULTS/failed" | sed 's/^/::warning::did not clone, not in the site: /'
+exit 0

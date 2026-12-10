@@ -240,7 +240,11 @@ The GitHub Pages dashboard's topic taxonomy lives in `scripts/govbot-dashboard.y
 (the canonical `tags:` config the deploy workflow runs `govbot tag` against). Its topic
 names must stay in sync with the keyword fallback in `scripts/dashboard_tags.json`. See
 `docs/src/about/index.md` (How it works) for the data flow (the old dashboard guide was removed); tagging in CI is incremental via
-`scripts/filter_new_bills.py` + `scripts/tag_dashboard_repo.sh`.
+`scripts/filter_new_bills.py` + `scripts/tag_dashboard_repo.sh`. The deploy doesn't run `govbot clone all`: it clones every repo
+`govbot clone --list --json` names with `scripts/clone_data_repos.sh`, one commit each and without the originals in `files/` (nothing
+in the site build reads them; with them the runner ran out of disk). A clone that fails is named in the step summary; one that
+is missing any file it asked for is moved to `repos.failed/` and not counted; reading an original in those clones fails instead of
+downloading it.
 
 **No page downloads every bill (performance).** `data.json` holds all ~180k bills (~75 MB raw / ~10 MB
 gzipped) and is still built + published, but **no page fetches it**. `scripts/build_site_slices.py`
