@@ -5,7 +5,7 @@
     auditor.py judge --facts facts.json --settings ... --state ... --now 2026-12-05T20:00:00Z [--out DIR]
 
 `run` fetches today's facts from GitHub (read-only towards every scraper and data repo), judges them
-and writes daily-log.md, needs-you.md (only when something is new), weekly.md (Sundays), facts.json
+and writes daily-log.md, needs-you.md (only when something is new or back), weekly.md (Sundays), facts.json
 and state.json into --out. With --post it also posts them as comments on the open issues labelled
 `daily-log` and `needs-you` in --repo, and only then replaces --state, so a failed post leaves the
 state as it was and the next run redoes the day. Without --post nothing is posted and --state is

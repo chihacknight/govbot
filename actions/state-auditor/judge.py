@@ -10,9 +10,10 @@ Tamara's notes; build plan decisions 5-8):
 - Streaks count scheduled runs only (a same-day manual rerun replays that day's cached pages).
   Counting is by runs, not calendar days: a day without a run neither adds to a streak nor resets it.
 - A failed run's cause is read from its log (cause.py): the last exception line. A day on which
-  `fleet_min_states` distinct states fail with the same cause is one fleet item; those failures don't open
-  per-state items (and don't clear open ones). Failures with different causes on the same day are each
-  their own state's problem, and count in its streak (12-08: AK 34, NY 2025-2026 and WI 2025 failed for
+  `fleet_min_states` distinct states fail with the same cause is one fleet item. Only a confirmed shared cause
+  (an exception) keeps those failures out of the states' streaks; failures grouped without one (unread logs,
+  the same way of failing) still count in each state's streak (Tamara, 12-10). Failures with different causes
+  on the same day are each their own state's problem, and count in its streak (12-08: AK 34, NY 2025-2026 and WI 2025 failed for
   three different reasons and were wrongly called one fleet problem).
 - A day GitHub dropped for every expected repo is one fleet line, never "needs you".
 """
@@ -107,6 +108,10 @@ def read_run(run, wh, wh_day_counts, now, cfg, wh_failed=False):
         ft = s.get("failure_type")
         fresh = "Fresh scrape" in (s.get("source") or "")
         v["bills_before"], v["bills_after"] = s.get("distinct_bills_before"), s.get("distinct_bills_after")
+        if run.get("data_bills_before") is not None and v["bills_before"] is not None:
+            # A manual run's "before" is the data repo's count (fetch.py): the summary's is the scraper repo's
+            # last commit, which a seeded data repo doesn't match (12-10: NY 14,647 there, 25,503 in the data).
+            v["bills_before"] = run["data_bills_before"]
         v["counts_recorded"] = s.get("bills") is not None
         errors = s.get("errors") or []
         v["skipped"] = [m.group(1) for e in errors for m in [SKIP_LINE.search(e)] if m]
@@ -303,7 +308,7 @@ def judge(facts, settings_doc, state, now):
               "new_bills": [], "format_ran": [], "format_failed": [], "format_running": [],
               "format_not_run": [], "bills_unreadable": [], "bills_no_record": [], "run_problems": [], "fleet": [],
               "separate_failures": [], "possibly_shared": [],
-              "proxy": [], "heads_up": [], "new_items": [], "open_items": [], "weekly": None,
+              "proxy": [], "heads_up": [], "new_items": [], "back_items": [], "cleared_today": [], "open_items": [], "weekly": None,
               # Inputs that failed: their sections say "not checked", never a quiet result.
               "runs_not_checked": [], "bills_not_checked": [], "proxy_not_checked": [], "cron_not_checked": [],
               # Repos added to / removed from jurisdictions.yml since the last run, and the items closed with them.
@@ -384,6 +389,13 @@ def judge(facts, settings_doc, state, now):
                     for d, by_cause in failed_by_day.items()}
     fleet_groups = {d: g for d, g in fleet_groups.items() if g}
     fleet_keys = {(d, c) for d, g in fleet_groups.items() for c in g}
+    # Only a confirmed shared cause (an exception, cause.specific) takes a day out of each state's streak: it is
+    # counted once, as the fleet's. A grouping by day ("log not read") or by a generic way of failing isn't shown
+    # to be one problem, so each failure still counts in its own state's streak, however long the grouping
+    # (Tamara, 12-10: AK, NY and WI failed 12-07/08/09, and an unconfirmed 12-07/08 grouping kept all three out
+    # of "needs you"; since #464 such a grouping means unread logs or a generic failure, where a per-state
+    # problem is most likely to hide).
+    streak_skip = {(d, c) for d, c in fleet_keys if cause_mod.specific(c)}
 
     candidates = {}
 
@@ -418,7 +430,7 @@ def judge(facts, settings_doc, state, now):
                 break
             if v["result"] == "unknown":
                 continue
-            if v["result"] in ("failed", "stuck") and (v["created_at"][:10], v.get("cause")) in fleet_keys:
+            if v["result"] in ("failed", "stuck") and (v["created_at"][:10], v.get("cause")) in streak_skip:
                 continue
             n_bad += 1
             first = v
@@ -529,8 +541,8 @@ def judge(facts, settings_doc, state, now):
     # Fleet failures: per shared cause, days in a row back from the newest (a day with no scheduled runs
     # at all is skipped).
     # Every cause with a fleet day in the last 2 days gets its line or item, not only the newest day's:
-    # their failures are kept out of the states' streaks, so a cause left out here would vanish from both
-    # (review #464, third 1).
+    # a confirmed cause's failures are kept out of the states' streaks, so a cause left out here would vanish
+    # from both (review #464, third 1).
     recent = {}  # cause -> its newest fleet day
     for d, g in fleet_groups.items():
         if (now.date() - dt.date.fromisoformat(d)).days <= 2:
@@ -646,15 +658,23 @@ def judge(facts, settings_doc, state, now):
         if k in items:
             items[k].update(c, since=min(items[k]["since"], c["since"]), last_seen=now_s)
             continue
+        # Tamara, 12-10: Needs you is what needs fixing now. A problem that comes back as the same item (its repo
+        # checked again, or back within same_item_within_runs after clearing) isn't new, but it needs fixing again,
+        # so the Needs-you post lists it as "Back" (DC on 12-04, PA on 12-02 came back unannounced).
         back = closed.pop(k, None)
         if back is not None:  # its repo is checked again within 14 days: the same item, never new (review #467, 3)
             items[k] = dict(c, opened_at=back["opened_at"], last_seen=now_s, since=min(back["since"], c["since"]))
+            # Unchecked while it was off the list: its start may be earlier than the runs read now.
+            report["back_items"].append(dict(items[k], back_since=c["since"], back_since_prefix="at least "))
             continue
         old = cleared.pop(k, None)
         same = old is not None and _same_item(old, c, verdicts, cfgs, now)
         items[k] = dict(c, opened_at=old["opened_at"] if same else now_s, last_seen=now_s,
                         since=min(old["since"], c["since"]) if same else c["since"])
-        if not same:
+        if same:  # its own start this time, not the merged one (DC: back since 12-01, first since 10-23)
+            report["back_items"].append(dict(items[k], back_since=c["since"],
+                                             back_since_prefix=c.get("since_prefix", "")))
+        else:
             report["new_items"].append(items[k])
     # No repo list (jurisdictions.yml unreadable): nothing was checked, so no item is cleared.
     for k in list(items):
@@ -669,6 +689,7 @@ def judge(facts, settings_doc, state, now):
                 continue
             repo_seq = sorted((v["created_at"] for v in verdicts.get(it.get("repo"), {}).values() if v["scheduled"]))
             cleared[k] = dict(it, cleared_at=now_s, cleared_after_run=repo_seq[-1] if repo_seq else now_s)
+            report["cleared_today"].append(cleared[k])  # Tamara, 12-10: in the daily log, never in Needs you
     for k, it in sorted(cleared.items()):  # review #464, second 4: only the item moved from fleet:failing
         if it.get("migrated_from") == OLD_FLEET_KEY and it["cleared_at"] == now_s:
             report["fleet"].append(

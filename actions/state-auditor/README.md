@@ -64,7 +64,10 @@ this auditor can detect", never "verified".
   offline? …" as one line for everything waiting on a self-hosted runner); no scheduled run for over 54 h
   (over 30 h: a daily-log line); a schedule switched off by GitHub.
 - **Fleet:** 3+ **states** failing on the same day **with the same cause** is one fleet item (3 days in a row
-  → needs you), and those failures don't open per-state items. The cause is the exception's class plus, for
+  → needs you). Only a confirmed shared cause (one that names an exception) keeps those failures out of the
+  states' streaks; failures grouped without one (unread logs, the same way of failing) still count in each
+  state's streak, so an unconfirmed grouping of any length opens per-state items as well as the fleet item (Tamara,
+  12-10: AK 34, NY 2025-2026 and WI 2025 each failed 3 days in a row and no item opened). The cause is the exception's class plus, for
   HTTP errors, the status and the site (`scrapelib.HTTPError 429 www.akleg.gov`), otherwise the message with
   URLs, numbers, memory addresses, temp paths and scraper names taken out; with no exception, the failed step. Only a cause that names an
   exception is "the same error … one fleet problem". Runs failing the same way without one (no exception in
@@ -87,8 +90,11 @@ this auditor can detect", never "verified".
   start date; when it closes because the newer failures have their own causes, the daily log says so. Every repo missing the same day (within 24 h; GitHub dropping a day)
   is one daily-log line, never needs you.
 - **Heads-up** (daily log): the same bill skipped 3 scheduled runs in a row.
-- One item per problem until it clears; back within 2 runs = the same item. Items open over 30 days are
-  "known ongoing" in the Sunday summary.
+- **Needs you** is only what needs fixing now (Tamara, 12-10). An item that clears leaves it: the daily log names
+  it that day ("Cleared: …", never in Needs you; "cleared", since the auditor can't tell who fixed it), and the
+  Sunday summary lists it under "Cleared this week". One item per problem until it clears; back within 2 runs (or its
+  repo checked again within 14 days) = the same item, posted again as "Back: …" with when it came back and when
+  it first opened. Items open over 30 days are "known ongoing" in the Sunday summary.
 - Every threshold is a setting (`settings.py`), overridable per group/state/session in `audit-settings.yml`
   with a `why`; a non-default value is named in the line it changes.
 
@@ -170,7 +176,8 @@ jobs:
 `python3 test_state_auditor.py` (offline). `fixtures/history.json` holds every run of the
 running scraper repos 2026-09-25 → 12-05 with their summaries and warning histories (fetched read-only), and
 the tests replay it day by day: VI, GU and PA reach "needs you" by their third stale run in October; the
-Oct–Nov outage is one fleet item; the day GitHub dropped in December is one line; DC's three fallbacks on
-12-01/03/04 are caught. Hand-made facts cover stuck runs, Ida offline, missed runs, a switched-off schedule,
+Oct–Nov outage is one fleet item plus each state's own item (its logs weren't read, so the cause isn't
+confirmed); the day GitHub dropped in December is one line; DC's three fallbacks on 12-01/03/04 bring its
+item back, posted as "Back". Hand-made facts cover stuck runs, Ida offline, missed runs, a switched-off schedule,
 skipped bills, settings mistakes and new bills. `./render-snapshots.sh` writes the messages of four replayed
 days to `__snapshots__/` (checked in CI).

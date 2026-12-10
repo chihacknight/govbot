@@ -3,7 +3,7 @@
 # fixtures/history.json (runs 2026-09-25 → 12-05). Verified in CI by
 # scripts/verify-snapshots.sh (git diff against the committed snapshots).
 #   10-05  VI and PA reach "needs you" (third stale run)
-#   11-01  the Oct–Nov outage: one fleet item, not nine
+#   11-01  the Oct–Nov outage: one fleet item, and each state's own (logs unread: not a confirmed cause)
 #   11-29  a Sunday: the weekly summary
 #   12-04  DC's three fallbacks; the day GitHub dropped for every repo
 set -e
