@@ -13,8 +13,12 @@ import re
 MAX_LINE = 200
 # GitHub's job logs start every line with an ISO timestamp: "2026-12-08T20:49:53.1134676Z ".
 STAMP = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
-# A Python exception line, as the last line of a traceback prints it: "pkg.mod.SomeError: message".
-EXCEPTION = re.compile(r"^((?:[A-Za-z_]\w*\.)*[A-Z]\w*(?:Error|Exception|Exit|Interrupt))(?::\s*(.*))?$")
+# A Python exception line by its name, for a log with no traceback: "pkg.mod.SomeError: message".
+EXCEPTION = re.compile(r"^((?:[A-Za-z_]\w*\.)*[A-Za-z]\w*(?:Error|Exception|Exit|Interrupt|Timeout|timeout|Scrape"
+                       r"|Redirects))(?::\s*(.*))?$")
+# Any exception line: a dotted name, then optionally ": message" (the line that ends a traceback).
+ANY_EXCEPTION = re.compile(r"^((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*)(?::\s*(.*))?$")
+TRACEBACK = "Traceback (most recent call last):"
 URL_HOST = re.compile(r"https?://([^/\s'\"?#]+)")
 URL = re.compile(r"https?://\S+")
 STATUS = re.compile(r"\b([1-5]\d\d)\b")
@@ -22,13 +26,28 @@ NAME_BEFORE_DOT = re.compile(r"\b[A-Z][a-z]+(?:[A-Z][a-z]+)+(?=\.)")  # a scrape
 
 
 def last_exception(log):
-    """The last Python exception line in a job log, or None."""
-    found = None
+    """The last Python exception line in a job log, or None.
+
+    First choice: the line that ends the last traceback (the first unindented line after "Traceback (most
+    recent call last):"), whatever the exception is called: EmptyScrape, ReadTimeout, socket.timeout.
+    Only with no traceback in the log: the last line that looks like an exception by its name."""
+    from_traceback, by_name, in_tb = None, None, False
     for raw in (log or "").splitlines():
-        line = STAMP.sub("", raw).strip()
-        m = EXCEPTION.match(line)
+        line = STAMP.sub("", raw).rstrip()
+        text = line.strip()
+        if text == TRACEBACK:
+            in_tb = True
+            continue
+        if in_tb:
+            if not text or line[:1] in (" ", "\t"):
+                continue  # the frames ("  File ...", "    raise ...")
+            if ANY_EXCEPTION.match(text):  # the exception's own shape; an interleaved log line is skipped
+                from_traceback, in_tb = text, False
+            continue
+        m = EXCEPTION.match(text)
         if m and m.group(1) != "Error":  # "Error: Process completed with exit code 1" is GitHub's, not Python's
-            found = line
+            by_name = text
+    found = from_traceback or by_name
     if found and len(found) > MAX_LINE:
         found = found[:MAX_LINE - 1] + "…"
     return found
@@ -44,8 +63,8 @@ def cause_key(failure):
     failure = failure or {}
     line = failure.get("line")
     if line:
-        m = EXCEPTION.match(line.rstrip("…"))
-        cls, msg = (m.group(1), m.group(2) or "") if m else (line, "")
+        m = ANY_EXCEPTION.match(line.rstrip("…")) or re.match(r"^([^:]+)(?::\s*(.*))?$", line.rstrip("…"))
+        cls, msg = m.group(1).strip(), m.group(2) or ""
         host = URL_HOST.search(msg)
         if host:
             status = STATUS.search(URL.sub("", msg))

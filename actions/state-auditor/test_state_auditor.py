@@ -477,6 +477,26 @@ class FailureCauses(unittest.TestCase):
         self.assertEqual(len(long), cause.MAX_LINE)
         self.assertTrue(long.endswith("…"))
 
+    def test_exceptions_without_error_in_their_names(self):
+        """Review #464, 2: the line that ends a traceback, whatever the exception is called; a handled error
+        logged earlier doesn't win."""
+        def tb(*end):
+            return "\n".join(["2026-12-08T10:00:00.0000000Z ValueError: handled earlier, logged and skipped",
+                              "2026-12-08T10:00:01.0000000Z Traceback (most recent call last):",
+                              '2026-12-08T10:00:01.0000000Z   File "/opt/x.py", line 3, in <module>',
+                              "2026-12-08T10:00:01.0000000Z     raise Boom()"] + [f"2026-12-08T10:00:01.0000000Z {e}" for e in end]
+                             + ["2026-12-08T10:00:02.0000000Z Error: Process completed with exit code 1."])
+        self.assertEqual(cause.last_exception(tb("openstates.exceptions.EmptyScrape")), "openstates.exceptions.EmptyScrape")
+        self.assertEqual(cause.last_exception(tb("requests.exceptions.ReadTimeout: HTTPSConnectionPool(host='x.gov', port=443): Read timed out.")),
+                         "requests.exceptions.ReadTimeout: HTTPSConnectionPool(host='x.gov', port=443): Read timed out.")
+        self.assertEqual(cause.last_exception(tb("socket.timeout: timed out")), "socket.timeout: timed out")
+        self.assertEqual(cause.last_exception(tb("requests.exceptions.TooManyRedirects: Exceeded 30 redirects.")),
+                         "requests.exceptions.TooManyRedirects: Exceeded 30 redirects.")
+        interleaved = tb("04:59:26 INFO openstates: save bill SB 806", "scrapelib.HTTPError: 500 while retrieving https://x.gov/a")
+        self.assertEqual(cause.last_exception(interleaved), "scrapelib.HTTPError: 500 while retrieving https://x.gov/a")
+        self.assertEqual(cause.cause_key({"line": "socket.timeout: timed out"}), "socket.timeout: timed out")
+        self.assertEqual(cause.cause_key({"line": "openstates.exceptions.EmptyScrape"}), "openstates.exceptions.EmptyScrape")
+
     def test_cause_keys_of_the_real_failures(self):
         key = lambda line: cause.cause_key({"line": line, "step": STEP})
         self.assertEqual(key(AK_429), "scrapelib.HTTPError 429 www.akleg.gov")
