@@ -660,8 +660,11 @@ def judge(facts, settings_doc, state, now):
     for k in list(items):
         if k not in candidates and not jur_error:
             it = items.pop(k)
-            if it.get("repo") and it["repo"] not in listed:  # left jurisdictions.yml: not fixed, just not checked
-                closed[k] = dict(it, closed_at=now_s, closed_why="no longer checked (removed from jurisdictions.yml)")
+            if it.get("repo") and it["repo"] not in listed:  # left the auditor's list: not fixed, just not checked
+                # Not "removed from jurisdictions.yml": a status change (manual → history) also drops a repo
+                # from the list while it's still in the file (review #467, 4).
+                closed[k] = dict(it, closed_at=now_s,
+                                 closed_why="no longer checked (not in the auditor's list from jurisdictions.yml)")
                 report["closed_items"].append(closed[k])
                 continue
             repo_seq = sorted((v["created_at"] for v in verdicts.get(it.get("repo"), {}).values() if v["scheduled"]))

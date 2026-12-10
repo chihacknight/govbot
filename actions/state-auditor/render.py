@@ -40,8 +40,8 @@ def daily_log(rep):
         if rep["list_added"]:
             changes.append(f"added: {_list(rep['list_added'])}")
         if rep["list_removed"]:
-            changes.append(f"removed, no longer checked: {_list(rep['list_removed'])}")
-        out.append("**jurisdictions.yml since the last run:** " + "; ".join(changes) + ".")
+            changes.append(f"no longer listed, not checked: {_list(rep['list_removed'])}")
+        out.append("**The auditor's list from jurisdictions.yml, since the last run:** " + "; ".join(changes) + ".")
         for it in rep["closed_items"]:
             out.append(f"- Closed, not fixed: {it['what']} (since {it.get('since_prefix', '')}{it['since'][:10]}): "
                        f"{it['closed_why']}.")
@@ -229,7 +229,8 @@ def weekly(rep):
     if w["cleared"]:
         out.append("**Cleared this week:** " + "; ".join(c["what"] for c in w["cleared"]))
     if w.get("closed"):
-        out.append("**No longer checked this week** (removed from jurisdictions.yml; closed, not fixed): "
+        out.append("**No longer checked this week** (not in the auditor's list from jurisdictions.yml; closed, "
+                   "not fixed): "
                    + "; ".join(c["what"] for c in w["closed"]))
     out += ["", f"_{LIMIT_LINE}_"]
     return "\n".join(out) + "\n"

@@ -405,15 +405,17 @@ class BadDays(unittest.TestCase):
         self.assertIn("stale:org/vi-scraper", s1["items"])
         s2, rep = audit([oh(), nj()], now=sunday, state=s1)
         log = render.daily_log(rep)
-        self.assertIn("**jurisdictions.yml since the last run:** added: NJ; removed, no longer checked: VI.", log)
+        self.assertIn("**The auditor's list from jurisdictions.yml, since the last run:** added: NJ; "
+                      "no longer listed, not checked: VI.", log)
         self.assertIn("Closed, not fixed: VI: data not updated", log)
-        self.assertIn("no longer checked (removed from jurisdictions.yml)", log)
+        self.assertIn("no longer checked (not in the auditor's list from jurisdictions.yml)", log)  # review #467, 4
+        self.assertNotIn("removed from jurisdictions.yml", log)
         self.assertEqual(s2["items"], {})
         self.assertEqual(s2["cleared"], {})
         self.assertIn("stale:org/vi-scraper", s2["closed"])
         week = render.weekly(rep)
         self.assertNotIn("Cleared this week", week)
-        self.assertIn("No longer checked this week", week)
+        self.assertIn("No longer checked this week** (not in the auditor's list from jurisdictions.yml", week)
         self.assertEqual(sorted(s2["repos"]), ["org/nj-scraper", "org/oh-scraper"])
         # the next day: nothing to repeat
         _, rep3 = audit([oh(), nj()], now=sunday + dt.timedelta(hours=12), state=s2)
