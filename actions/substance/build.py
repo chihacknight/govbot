@@ -1,11 +1,18 @@
-"""Prototype: build the per-bill evidence file (extracted_text.jsonl) for one state's session.
+"""Build each bill's substance.jsonl for one state's session.
 
-Reads a data repo as it is today (old layout: files/ on main, *_extracted.txt with a govbot header),
-the source map (which sources each state publishes) and states.json (which field / document / block
-of text counts as which source). Writes one JSONL per bill under billfile/out/<st>/<session>/<bill>/,
-plus out/<st>.stats.json. Read-only on the repos.
+substance.jsonl: what the bill says, split into its parts (titles, summaries, statutes, fiscal notes,
+text, and later the topics found in them), one line per part, each saying where it came from and how
+far to trust it, or why we don't have it. Line format: schemas/govbot.substance.schema.json.
 
-usage: python3 -I build.py <st> --repo <data repo> --out <dir> [--raw <raw scrape repos>] [--limit N]
+Reads a data repo as it is today (files/ on main, *_extracted.txt with a govbot header), the source map
+(which sources each state publishes) and states.json (which field / document / block of text counts as
+which source). Writes one substance.jsonl per bill under <out>/<st>/<session>/<bill>/, plus
+<out>/<st>.stats.json. Read-only on the repo.
+
+usage: python3 -I build.py <st> --repo <data repo> --out <dir> [--originals-on main|files]
+                           [--raw <raw scrape repos>] [--limit N]
+  --originals-on: the branch of the repo that holds the originals the lines point to (default main;
+                  'files' once the lean layout has moved them there).
 """
 import csv, hashlib, json, os, re, subprocess, sys, collections, datetime
 
@@ -19,7 +26,21 @@ def arg(name, default=None):
 REPO = arg("--repo")  # the data repo to read
 OUT = arg("--out")  # where the per-bill files go
 RAW = arg("--raw")  # the raw scrape repos (only for a state with an earlier_scrape setting)
-MADE_BY = "govbot billfile prototype 0.1 (2026-11-29)"
+ORIGINALS_ON = arg("--originals-on", "main")
+if ORIGINALS_ON not in ("main", "files"):
+    sys.exit("--originals-on must be main or files")
+
+
+def made_by():
+    """'govbot substance builder <commit>': the govbot commit this program was run from, so a line can
+    be traced to the code that wrote it; '+local changes' when this folder has uncommitted edits."""
+    git = ["git", "-C", HERE]
+    commit = subprocess.run(git + ["rev-parse", "--short=12", "HEAD"], capture_output=True, text=True).stdout.strip()
+    dirty = subprocess.run(git + ["status", "--porcelain", "--", "."], capture_output=True, text=True).stdout.strip()
+    return f"govbot substance builder {commit or 'unknown commit'}" + (" +local changes" if dirty else "")
+
+
+MADE_BY = made_by()
 SOURCES = ["state_title", "state_tags", "state_statutes", "state_summary", "sponsor_statement",
            "fiscal_note", "committee_report", "state_text", "pdf_text", "amendment_text", "amendment_summary"]
 TEXT_SOURCES = {"state_text", "pdf_text", "amendment_text"}
@@ -258,7 +279,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
         tn_note = cfg.get("text_notes", {}).get(kind)
         add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="have", label=note, version=note,
                  date=v.get("date") or None, read_from=kind, how="extracted", text=text,
-                 original={"branch": "files", "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob),
+                 original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob),
                            "media_type": lk.get("media_type"), "source_url": lk.get("url"), "other_formats": others},
                  caveats=cav, state_note=tn_note))
         texts_for_cut.append((note, kind, text, cav, sha))
@@ -270,7 +291,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                 s2 = rule2["source"]
                 add(line(bill_key, s2, rows[s2], id=f"{s2}:original:{sha}", status="have", label=rule2["label"], version=note,
                          read_from=kind, how="extracted", items=got, state_note=rule2.get("note"),
-                         original={"branch": "files", "path": f"{rel_dir}/files/{fn}", "sha256": sha}))
+                         original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha}))
 
     # 3. Documents: we hold the state's link only (extract never downloads documents today).
     for di, d in enumerate(md.get("documents") or []):
@@ -396,7 +417,7 @@ def main():
         od = f"{OUT}/{st}/{sess}/{b}"
         os.makedirs(od, exist_ok=True)
         blob = "".join(json.dumps(l, ensure_ascii=False) + "\n" for l in lines).encode()
-        open(f"{od}/extracted_text.jsonl", "wb").write(blob)
+        open(f"{od}/substance.jsonl", "wb").write(blob)
         stats["bills"] += 1; stats["lines"] += len(lines); stats["bytes"] += len(blob)
         if len(blob) > stats["max_bill_bytes"][0]:
             stats["max_bill_bytes"] = [len(blob), key]

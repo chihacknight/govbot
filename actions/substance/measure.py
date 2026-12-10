@@ -6,7 +6,7 @@ import glob, json, lzma, sys, zlib
 
 OUT = sys.argv[sys.argv.index("--out") + 1]
 for st in [a for a in sys.argv[1:] if a not in ("--out", OUT)]:
-    files = sorted(glob.glob(f"{OUT}/{st}/*/*/extracted_text.jsonl"))
+    files = sorted(glob.glob(f"{OUT}/{st}/*/*/substance.jsonl"))
     total = status = text = zl = 0
     lz = lzma.LZMACompressor(preset=6)
     packed = 0

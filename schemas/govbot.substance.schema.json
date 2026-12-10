@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/chihacknight/govbot/schemas/bill_evidence_line.schema.json",
-  "title": "One line of a bill's extracted_text.jsonl (draft 0.1, 2026-11-29)",
-  "description": "One piece of evidence about what a bill covers, labelled with where it came from, or a status line saying why there is none for a source. Every key is always present (null when it doesn't apply), so every state and bill reads the same way. Lines are appended, never edited; readers take the last line per id.",
+  "$id": "https://github.com/chihacknight/govbot/schemas/govbot.substance.schema.json",
+  "title": "One line of a bill's substance.jsonl",
+  "description": "substance.jsonl: what the bill says, split into its parts (titles, summaries, statutes, fiscal notes, text, and later the topics found in them), one line per part, each saying where it came from and how far to trust it, or why we don't have it. One file per bill, beside metadata.json, action_logs.jsonl and vote_event_logs.jsonl (the bill's procedure); written by actions/substance/build.py. Every key is always present (null when it doesn't apply), so every state and bill reads the same way. Lines are appended, never edited; readers take the last line per id.",
   "type": "object",
   "additionalProperties": false,
   "required": ["bill", "id", "source", "status", "label", "version", "date", "written_by", "published_as",
@@ -28,8 +28,8 @@
             "description": "copied: taken as the state gave it (a data field). extracted: the words read out of a document by a program (pdftotext, an HTML/XML parser). cut_from_text: a block cut out of the bill text by a fixed pattern. earlier_scrape: copied from an earlier scrape because the current one lost it. interpreted: our own judgment (e.g. topics); never used for the state's own words."},
     "text": {"type": ["string", "null"], "description": "The words, for summaries, titles and full text. Exactly as read, with govbot's old file header removed."},
     "items": {"type": ["array", "null"], "items": {"type": "string"}, "description": "A list, for subject terms and statutes."},
-    "original": {"type": ["object", "null"], "description": "The file this was read from, on the repo's 'files' branch, byte for byte as the state sent it.",
-                 "properties": {"branch": {"const": "files"}, "path": {"type": "string"}, "sha256": {"type": "string"}, "bytes": {"type": "integer"},
+    "original": {"type": ["object", "null"], "description": "The file this was read from, byte for byte as the state sent it: on the repo's 'main' branch today, on its 'files' branch once the originals move there (the lean layout).",
+                 "properties": {"branch": {"enum": ["main", "files"], "description": "The branch of this same repo that holds the original at 'path'."}, "path": {"type": "string"}, "sha256": {"type": "string"}, "bytes": {"type": "integer"},
                                 "media_type": {"type": ["string", "null"]}, "source_url": {"type": ["string", "null"]},
                                 "other_formats": {"type": "array"}}},
     "link": {"type": ["string", "null"], "description": "The state's link, when we hold only that."},
@@ -37,6 +37,6 @@
                 "description": "Known problems with this line, in plain words. Empty means none detected, not none possible."},
     "state_note": {"type": ["string", "null"], "description": "A per-state fact a reader needs (a field that means something unexpected, how a block was cut)."},
     "where_to_get_it": {"type": ["string", "null"], "description": "For link_only / not_collected / stopped / unsure: where the state publishes it."},
-    "made_by": {"type": "string", "description": "Program and version that wrote the line."}
+    "made_by": {"type": "string", "description": "The program that wrote the line and the govbot commit it was built from ('govbot substance builder <commit>', with '+local changes' if the program had uncommitted edits)."}
   }
 }
