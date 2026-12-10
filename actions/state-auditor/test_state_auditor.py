@@ -497,6 +497,15 @@ class FailureCauses(unittest.TestCase):
         self.assertEqual(cause.cause_key({"line": "socket.timeout: timed out"}), "socket.timeout: timed out")
         self.assertEqual(cause.cause_key({"line": "openstates.exceptions.EmptyScrape"}), "openstates.exceptions.EmptyScrape")
 
+    def test_one_word_scraper_names_group(self):
+        """Review #464, 3: a core change breaking every session list is one cause, one-word state or not."""
+        keys = {cause.cause_key({"line": f"openstates.exceptions.CommandError: no sessions from {n}.get_session_list()"})
+                for n in ("Alaska", "Ohio", "Texas", "NewYork", "NorthCarolina")}
+        self.assertEqual(keys, {"openstates.exceptions.CommandError: no sessions from <scraper>.get_session_list()"})
+        # a dotted module path isn't a scraper name
+        self.assertEqual(cause.cause_key({"line": "ModuleNotFoundError: No module named 'scrapers.ohio'"}),
+                         "ModuleNotFoundError: No module named 'scrapers.ohio'")
+
     def test_cause_keys_of_the_real_failures(self):
         key = lambda line: cause.cause_key({"line": line, "step": STEP})
         self.assertEqual(key(AK_429), "scrapelib.HTTPError 429 www.akleg.gov")

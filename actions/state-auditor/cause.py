@@ -22,7 +22,8 @@ TRACEBACK = "Traceback (most recent call last):"
 URL_HOST = re.compile(r"https?://([^/\s'\"?#]+)")
 URL = re.compile(r"https?://\S+")
 STATUS = re.compile(r"\b([1-5]\d\d)\b")
-NAME_BEFORE_DOT = re.compile(r"\b[A-Z][a-z]+(?:[A-Z][a-z]+)+(?=\.)")  # a scraper class: "NewYork.get_session_list"
+# A scraper class before a method call: "NewYork.get_session_list(", "Ohio.get_session_list(".
+NAME_BEFORE_DOT = re.compile(r"\b[A-Z]\w*(?=\.\w+\()")
 
 
 def last_exception(log):
