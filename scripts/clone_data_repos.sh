@@ -18,7 +18,10 @@
 #
 # Every repo that doesn't clone is named, in the log, as a ::warning:: and in the
 # step summary. A repo GitHub says doesn't exist (a session pair listed before it was
-# created) is listed apart from real failures. Nothing is ever deleted: a folder that
+# created) is listed apart from real failures. Without a credential helper (as on the
+# runner), GitHub answers a missing repo by asking for a username, which
+# GIT_TERMINAL_PROMPT=0 turns into "could not read Username ... terminal prompts
+# disabled"; every data repo is public, so that answer means "not on GitHub" too. Nothing is ever deleted: a folder that
 # already exists is reported and left alone.
 #
 # usage: govbot clone --list --json --no-sizes \
@@ -35,7 +38,8 @@ repos_dir=${1:?usage: clone_data_repos.sh <repos_dir> (repo and folder lines on 
 mkdir -p "$repos_dir"
 REPOS_DIR=$(cd "$repos_dir" && pwd)
 RESULTS=$(mktemp -d)
-# A repo that doesn't exist answers "not found"; never wait for a password instead.
+# A repo that doesn't exist answers "not found", or asks for a username when there's
+# no credential helper; never wait for a password.
 GIT_TERMINAL_PROMPT=0
 export REPOS_DIR RESULTS GIT_TERMINAL_PROMPT
 
@@ -48,7 +52,7 @@ clone_one() {
   fi
   if ! git clone -q --depth 1 --filter=blob:none --no-checkout --single-branch \
         "https://github.com/$repo.git" "$dir" 2> "$log"; then
-    if grep -q -i "not found" "$log"; then
+    if grep -q -i -e "not found" -e "terminal prompts disabled" "$log"; then
       echo "$repo" >> "$RESULTS/missing"
     else
       echo "$repo: $(tail -1 "$log")" >> "$RESULTS/failed"
@@ -117,7 +121,7 @@ cloned=$(count cloned) missing=$(count missing) failed=$(count failed)
   echo "Asked for $asked; cloned $cloned ($(du -sh "$REPOS_DIR" | cut -f1) on disk); not on GitHub $missing; failed $failed."
   if [ "$missing" != 0 ]; then
     echo
-    echo "**Not on GitHub** (listed in jurisdictions.yml or archive-repos.json, but GitHub has no such repo):"
+    echo "**Not on GitHub** (listed in jurisdictions.yml or archive-repos.json, but GitHub has no such public repo):"
     sort "$RESULTS/missing" | sed 's/^/- /'
   fi
   if [ "$failed" != 0 ]; then
