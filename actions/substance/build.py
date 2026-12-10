@@ -94,6 +94,7 @@ NOT_CHECKED = {
     "content_not_read": "Govbot holds only the link: nothing in the document was read or checked, and the link may have stopped working.",
     "bill_not_checked": "Comes from what the state publishes in general (govbot's source map), not from looking at this bill.",
     "reason_per_bill": "Govbot's extract step records one reason per bill, not per version; this version may have failed for another reason.",
+    "section_not_cut": "This section isn't cut out of the document, so whether this document really has one wasn't checked.",
     "not_fetched_site_skipped": "Not fetched: govbot stopped asking this site after its first answers for this session were all failures (see 'state_note').",
 }
 NOT_CHECKED_TEXT = {  # extracted text, by the format it was read from
@@ -194,6 +195,20 @@ def _extract_fn(module, fn):
     spec = importlib.util.spec_from_file_location(module, f"{HERE}/../extract/utils/{module}.py")
     m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     return getattr(m, fn)
+
+
+def served_kind(content_type, body, labelled):
+    """html or xml: what the server sent (its content type, else the first bytes), the scraper's label for the
+    link only when those say nothing. UT's scraper labels its fiscal notes text/xml; the server sends HTML."""
+    k = kind_of(content_type)
+    if k in ("html", "xml"):
+        return k
+    head = body[:1024].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    if head.startswith(b"<!doctype html") or b"<html" in head[:300]:
+        return "html"
+    if head.startswith(b"<?xml"):
+        return "xml"
+    return kind_of(labelled) if kind_of(labelled) in ("html", "xml") else "html"
 
 
 def read_document(kind, body):
@@ -323,6 +338,13 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
     unavailable, stale = current_unavailable(md.get("_processing") or {})
 
     def add(l):
+        # The same id twice (e.g. one document listed twice in a bill): one line, saying it was listed again.
+        dup = next((x for x in have_src[l["source"]] if x["id"] == l["id"]), None)
+        if dup:
+            again = f"listed again{' as ' + repr(l['label']) if l['label'] and l['label'] != dup['label'] else ''}"
+            dup["state_note"] = f"{dup['state_note']}; {again}" if dup["state_note"] else again
+            stats["duplicate_ids_merged"][l["source"]] += 1
+            return
         have_src[l["source"]].append(l)
 
     # 1. Small items copied from metadata.json fields, labelled per state.
@@ -460,29 +482,40 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             body = open(f"{BLOBS}/{fetched['sha256']}", "rb").read()
             sha = hashlib.sha256(body).hexdigest()
             assert sha == fetched["sha256"], f"fetched body changed: {fetched['sha256']}"
-            kind = kind_of(lk.get("media_type")) or kind_of(fetched.get("content_type")) or "html"
+            kind = served_kind(fetched.get("content_type"), body, lk.get("media_type"))
+            labelled = kind_of(lk.get("media_type"))
+            if labelled and labelled != kind:  # the state's label and what its server sent disagree: say so
+                stats["documents_label_differs"][f"{labelled}->{kind}"] += 1
+                common = {**common, "state_note": "; ".join(x for x in (common["state_note"],
+                          f"the state's link says {lk.get('media_type')}, its server sent {fetched.get('content_type') or kind}; read as {kind}") if x)}
             text, tool, err = read_document(kind, body)
-            name = safe_filename(lk["url"], d.get("note", ""), kind)
-            if name.lower() in used_names:  # two documents with the same name in one bill: keep both
+            if lk["url"] in url_paths:  # the same document listed again in this bill: one file
+                path = url_paths[lk["url"]]
+            else:
+                name = safe_filename(lk["url"], d.get("note", ""), kind)
                 stem, ext = name.rsplit(".", 1)
-                name = next(f"{stem}_{i}.{ext}" for i in range(2, 99) if f"{stem}_{i}.{ext}".lower() not in used_names)
-                stats["documents_renamed"][s] += 1
-            used_names.add(name.lower())
-            path = f"{rel_dir}/files/documents/{name}"
+                if ext.lower() in ("xml", "html", "htm") and (ext.lower() == "xml") != (kind == "xml"):
+                    name = f"{stem}.{kind}"  # the file's extension says what it is
+                if name.lower() in used_names:  # two documents with the same name in one bill: keep both
+                    stem, ext = name.rsplit(".", 1)
+                    name = next(f"{stem}_{i}.{ext}" for i in range(2, 99) if f"{stem}_{i}.{ext}".lower() not in used_names)
+                    stats["documents_renamed"][s] += 1
+                used_names.add(name.lower())
+                path = url_paths[lk["url"]] = f"{rel_dir}/files/documents/{name}"
+                stats["documents_to_add"].append({"path": path, "blob": sha, "bytes": len(body)})
             original = {"branch": ORIGINALS_ON, "path": path, "sha256": sha, "bytes": len(body),
-                        "media_type": lk.get("media_type") or fetched.get("content_type"), "source_url": lk.get("url"),
+                        "media_type": fetched.get("content_type") or lk.get("media_type"), "source_url": lk.get("url"),
                         "other_formats": others, "fetched_at": fetched["at"]}
-            stats["documents_to_add"].append({"path": path, "blob": sha, "bytes": len(body)})
             if text is None or not text.strip():
                 add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="tried_failed", read_from=kind, link=lk.get("url"),
                          original=original, caveats=["fetched_later", {"code": "parsing_failed", "says": CAVEATS["parsing_failed"] + (f" ({err})" if err else " (no text in it)")}],
                          where_to_get_it="the original (see 'original'), or the link", **common))
-                return
+                return None
             add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="have", read_from=kind, how="extracted",
                      extractor=tool, text=text, original=original,
                      caveats=quality(text, kind, {}, body) + ["fetched_later"],
                      not_checked=[c for c in NOT_CHECKED_TEXT[kind] if c != "extractor_not_recorded"], **common))
-            return
+            return original
         if fetched["outcome"] == "skipped_site":
             add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="link_only", link=lk.get("url"),
                      not_checked=["not_fetched_site_skipped", "content_not_read"],
@@ -500,6 +533,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
     # 3. Documents. Extract doesn't download them; for the archive repos the HTML/XML ones were fetched
     # (decision 8) and, given --documents, become lines with their text. The rest are the state's link.
     used_names = set()  # files/documents/ names in this bill, lower-cased (a clone on macOS ignores case)
+    url_paths = {}  # a fetched document's url -> its path, so a document listed twice is one file
     for di, d in enumerate(md.get("documents") or []):
         rule = first_match(cfg.get("document_sources", []), d.get("note", ""))
         if not rule or rule.get("skip"):
@@ -510,8 +544,9 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                       written_by=rule.get("written_by") or rows[s].get("written_by") or None)
         links = d.get("links") or [{}]
         fetched = next((FETCHED[(rel_dir, x.get("url"))] for x in links if (rel_dir, x.get("url")) in FETCHED), None)
+        held = None  # the document's original, when govbot holds it with its text
         if fetched:
-            add_fetched(d, s, common, links, fetched)
+            held = add_fetched(d, s, common, links, fetched)
         else:
             lk = links[0]
             kind = kind_of(lk.get("media_type"))
@@ -519,13 +554,18 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                      not_checked=["content_not_read"],
                      where_to_get_it=f"the link ({kind or lk.get('media_type') or 'unknown format'}); govbot doesn't download documents yet",
                      **common))
-        lk = links[0]  # a section inside the document: still the state's link (not cut out yet)
-        for inside in cfg.get("also_inside", []):
+        lk = links[0]
+        for inside in cfg.get("also_inside", []):  # a section inside the document, not cut out yet
             if re.search(inside["document_match"], d.get("note", "")):
                 s2 = inside["source"]
-                add(line(bill_key, s2, rows[s2], id=f"{s2}:url:{lk.get('url')}", status="link_only", label=inside["label"],
-                         link=lk.get("url"), state_note=f"inside the document '{d.get('note')}'", not_checked=["content_not_read"],
-                         where_to_get_it="that section of the linked document; not cut out yet"))
+                if held:  # govbot holds the document: the section's words are in its line
+                    add(line(bill_key, s2, rows[s2], id=f"{s2}:url:{lk.get('url')}", status="not_needed", label=inside["label"],
+                             link=lk.get("url"), original=held, not_checked=["section_not_cut"],
+                             state_note=f"inside the document '{d.get('note')}', which govbot holds: its text is in the {s} line with this original; the section isn't cut out yet"))
+                else:
+                    add(line(bill_key, s2, rows[s2], id=f"{s2}:url:{lk.get('url')}", status="link_only", label=inside["label"],
+                             link=lk.get("url"), state_note=f"inside the document '{d.get('note')}'", not_checked=["content_not_read"],
+                             where_to_get_it="that section of the linked document; not cut out yet"))
 
     # 4. Blocks cut out of the bill text by a fixed pattern. searched[source]: what each rule actually
     # searched (only texts of the versions it names) and what came of it, for a rule_found_nothing line.
@@ -619,7 +659,10 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             l = status_line(bill_key, s, rows[s], looked=s in looked)
             gap = ("not searched: no saved text of a version the pattern reads ("
                    + ", ".join(repr(r["versions"]) for r in cut_rules[s]) + ")")
-            l["state_note"] = f"{l['state_note']} {gap[0].upper()}{gap[1:]}." if l["state_note"] else f"{gap[0].upper()}{gap[1:]}."
+            note = (l["state_note"] or "").rstrip()
+            if note and not note.endswith((".", "!", "?")):
+                note += "."
+            l["state_note"] = f"{note} {gap[0].upper()}{gap[1:]}." if note else f"{gap[0].upper()}{gap[1:]}."
             out.append(l)
         else:
             out.append(status_line(bill_key, s, rows[s], looked=s in looked))
@@ -640,7 +683,8 @@ def main():
              "caveats": collections.Counter(), "cut_ok": collections.Counter(), "cut_absent": collections.Counter(),
              "documents_unmapped": collections.Counter(), "earlier_vs_cut": collections.Counter(),
              "earlier_vs_cut_examples": [], "earlier_bills": len(earlier), "max_bill_bytes": [0, None],
-             "documents_fetched": collections.Counter(), "documents_renamed": collections.Counter(), "documents_to_add": []}
+             "documents_fetched": collections.Counter(), "documents_renamed": collections.Counter(), "documents_to_add": [],
+             "documents_label_differs": collections.Counter(), "duplicate_ids_merged": collections.Counter()}
     names = sorted(os.listdir(bills_dir))
     if limit:  # spread the sample across the session, not the first N folders
         names = names[::max(1, len(names) // limit)][:limit]
