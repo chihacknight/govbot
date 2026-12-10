@@ -564,6 +564,24 @@ class FailureCauses(unittest.TestCase):
             self.assertEqual(state["items"][judge_mod.fleet_key(e)]["since"], keys[judge_mod.fleet_key(e)])
         self.assertIn("ValueError: one", state["items"][judge_mod.fleet_key(e1)]["what"])
 
+    def test_shared_network_failures(self):
+        """Review #464, 6: a dead proxy (407) is one fleet problem; the same 403 from three different sites is
+        reported as possibly shared, not confirmed, and each still counts in its own streak."""
+        sites = {"AA": "www.aa.gov", "BB": "legis.bb.gov", "CC": "cc.state.us"}
+        proxy = [repo(n, failing(100 * k, 1, f"scrapelib.HTTPError: 407 while retrieving https://{h}/bills"))
+                 for k, (n, h) in enumerate(sorted(sites.items()), 1)]
+        _, rep = audit(proxy)
+        self.assertEqual(len(rep["fleet"]), 1)
+        self.assertIn("`scrapelib.HTTPError 407`", rep["fleet"][0])
+        blocked = [repo(n, failing(100 * k, 3, f"scrapelib.HTTPError: 403 while retrieving https://{h}/bills"))
+                   for k, (n, h) in enumerate(sorted(sites.items()), 1)]
+        _, rep = audit(blocked)
+        self.assertEqual(rep["fleet"], [])
+        self.assertEqual(len(rep["possibly_shared"]), 1)
+        self.assertIn("got `scrapelib.HTTPError` 403 from 3 different sites", rep["possibly_shared"][0])
+        self.assertIn("not confirmed", rep["possibly_shared"][0])
+        self.assertEqual(sorted(it["name"] for it in rep["new_items"]), ["AA", "BB", "CC"])
+
     def test_cause_keys_of_the_real_failures(self):
         key = lambda line: cause.cause_key({"line": line, "step": STEP})
         self.assertEqual(key(AK_429), "scrapelib.HTTPError 429 www.akleg.gov")

@@ -254,7 +254,7 @@ def judge(facts, settings_doc, state, now):
               "fallback_reads": 0, "runs": [], "manual_only": [], "schedule_off": [],
               "new_bills": [], "format_ran": [], "format_failed": [], "format_running": [],
               "format_not_run": [], "bills_unreadable": [], "bills_no_record": [], "run_problems": [], "fleet": [],
-              "separate_failures": [],
+              "separate_failures": [], "possibly_shared": [],
               "proxy": [], "heads_up": [], "new_items": [], "open_items": [], "weekly": None,
               # Inputs that failed: their sections say "not checked", never a quiet result.
               "runs_not_checked": [], "bills_not_checked": [], "proxy_not_checked": [], "cron_not_checked": []}
@@ -498,6 +498,28 @@ def judge(facts, settings_doc, state, now):
                               what=what, evidence=None, check=_fleet_check(c))
                 else:
                     report["fleet"].append(line)
+
+    # The same HTTP status (403, 5xx) from several states' own sites on one day: it could be the sites or
+    # it could be us (the runners' addresses, the proxy). Said, never assumed: each failure still counts in
+    # its own state's streak.
+    if failed_by_day:
+        newest = max(failed_by_day)
+        if (now.date() - dt.date.fromisoformat(newest)).days <= 2:
+            by_status = defaultdict(lambda: {"states": set(), "names": set(), "hosts": set()})
+            for c, who in failed_by_day[newest].items():
+                m = cause_mod.MAYBE_SHARED.match(c)
+                if m and (newest, c) not in fleet_keys:
+                    g = by_status[(m.group(1), m.group(2))]
+                    g["states"] |= {st for st, _ in who}
+                    g["names"] |= {n for _, n in who}
+                    g["hosts"].add(m.group(3))
+            for (cls, status), g in sorted(by_status.items()):
+                if len(g["states"]) >= glob["fleet_min_states"] and len(g["hosts"]) > 1:
+                    report["possibly_shared"].append(
+                        f"{len(g['names'])} repos in {len(g['states'])} states got `{cls}` {status} from "
+                        f"{len(g['hosts'])} different sites on {newest} ({', '.join(sorted(g['names']))}): possibly "
+                        f"one cause on our side (the runners' addresses or the proxy), not confirmed; each is "
+                        f"counted as its own state's problem.")
 
     # Several states failing the same day for different reasons: said once, so a busy day doesn't read
     # as a coincidence of nothing; each failure has its own line below.

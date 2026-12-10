@@ -58,7 +58,11 @@ this auditor can detect", never "verified".
 - **Fleet:** 3+ **states** failing on the same day **with the same cause** is one fleet item (3 days in a row
   → needs you), and those failures don't open per-state items. The cause is the exception's class plus, for
   HTTP errors, the status and the site (`scrapelib.HTTPError 429 www.akleg.gov`), otherwise the message with
-  URLs, numbers and scraper names taken out; with no exception, the failed step. Failures with different
+  URLs, numbers and scraper names taken out; with no exception, the failed step. A 407 (proxy
+  authentication) is our proxy's answer, so it's keyed without the site: a dead proxy is one fleet problem.
+  The same 403 or 5xx from 3+ states' different sites on one day could be the sites or could be us (runner
+  addresses, the proxy): the daily log says "Same error, different sites … possibly one cause on our side, not
+  confirmed", and each still counts in its own state's streak. Failures with different
   causes on the same day are each their own state's problem and count in its streak; the daily log says
   "N repos failed on <day>, each for its own reason". (12-08: AK 34, NY 2025-2026 and WI 2025 were wrongly
   called one fleet problem: two different sites' 429s and New York's API change.) Two repos of one state

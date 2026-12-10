@@ -26,6 +26,13 @@ STATUS = re.compile(r"\b([1-5]\d\d)\b")
 NAME_BEFORE_DOT = re.compile(r"\b[A-Z]\w*(?=\.\w+\()")
 
 
+# HTTP statuses that come from our side (the proxy), not from the state's site.
+OURS = {"407"}
+# Statuses that could be ours or the site's: the same one from several sites on one day is reported as
+# possibly shared (judge.py), never as a confirmed fleet problem.
+MAYBE_SHARED = re.compile(r"^(\S+) (403|5\d\d) (\S+)$")
+
+
 def last_exception(log):
     """The last Python exception line in a job log, or None.
 
@@ -69,6 +76,8 @@ def cause_key(failure):
         host = URL_HOST.search(msg)
         if host:
             status = STATUS.search(URL.sub("", msg))
+            if status and status.group(1) in OURS:  # our proxy's answer, whichever site was asked
+                return f"{cls} {status.group(1)}"
             return " ".join(x for x in (cls, status and status.group(1), host.group(1).lower()) if x)
         msg = URL.sub("<url>", msg)
         msg = NAME_BEFORE_DOT.sub("<scraper>", msg)
