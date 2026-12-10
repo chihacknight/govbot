@@ -711,21 +711,42 @@ class FailureCauses(unittest.TestCase):
         self.assertNotIn("same error", rep["fleet"][0])
 
     def test_an_unread_log_is_read_again(self):
-        """Review #464, 7: a log read that failed is retried for RETRY_HOURS, then final; a log that's gone
-        (404, 410) or a run with no failed job is final at once."""
+        """Review #464, first 7 and second 1: a failure whose log couldn't be read is final at once (it counts
+        in the streak and is shown once), but is fetched again until RETRY_HOURS, refreshing only its cause.
+        A log that's gone (404, 410) or refused (401, 403) isn't read again."""
         import judge as judge_mod
-        def saved(failure, now):
-            """Whether the verdict was saved as final (a non-final one isn't saved: it's read again)."""
-            runs = failing(1, 1, None)
-            runs[0]["failure"] = failure
-            state, _ = audit([repo("XX", runs)], now=now)
-            return bool(state["verdicts"]["org/xx-scraper"])
-        soon, late = NOW, at("2026-12-10T05:00:00") + dt.timedelta(hours=judge_mod.RETRY_HOURS + 2)
         timeout = {"line": None, "step": STEP, "log_error": "job log download: timed out", "retry": True}
-        self.assertFalse(saved(timeout, soon))
-        self.assertTrue(saved(timeout, late))
+
+        def first(failure, now):
+            runs = failing(1, 1, None)
+            runs[0]["failure"] = dict(failure)
+            state, rep = audit([repo("XX", runs)], now=now)
+            return state, rep, state["verdicts"]["org/xx-scraper"]["1"]
+        soon, late = NOW, at("2026-12-10T05:00:00") + dt.timedelta(hours=judge_mod.RETRY_HOURS + 2)
+        state, rep, v = first(timeout, soon)
+        self.assertTrue(v["final"])
+        self.assertEqual(v["cause"], cause.UNREAD)
+        self.assertEqual(judge_mod.known_ids(state, soon), {"org/xx-scraper": []})  # fetched again
+        self.assertEqual(judge_mod.known_ids(state, late), {"org/xx-scraper": [1]})
+        self.assertNotIn("log_retry_until", first(timeout, late)[2])
         gone = {"line": None, "step": STEP, "log_error": "HTTP 410: Gone", "retry": False}
-        self.assertTrue(saved(gone, soon))
+        self.assertNotIn("log_retry_until", first(gone, soon)[2])
+
+        # The next audit reads it: the cause is refreshed, and the run isn't shown a second time.
+        runs = failing(1, 1, "ValueError: found it")
+        state, rep = audit([repo("XX", runs)], now=soon + dt.timedelta(hours=1), state=state)
+        v = state["verdicts"]["org/xx-scraper"]["1"]
+        self.assertEqual(v["cause"], "ValueError: found it")
+        self.assertIn("`ValueError: found it`", v["reason"])
+        self.assertNotIn("log_retry_until", v)
+        self.assertEqual(rep["runs"], [])
+
+        # Three days of unread logs: a "needs you" item at once, not 2 days later.
+        runs = failing(1, 3, None)
+        for r in runs:
+            r["failure"] = dict(timeout)
+        _, rep = audit([repo("XX", runs)])
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["failed"])
 
         import fetch
         import github_api
@@ -737,11 +758,13 @@ class FailureCauses(unittest.TestCase):
             def job_log(self, repo, job_id):
                 raise self.err
         rec = {"failed_job_id": 7, "failed_step": STEP}
-        self.assertTrue(fetch._failure(Api(github_api.ApiError(0, "job log download: timed out")), "o/r", dict(rec))["retry"])
-        self.assertTrue(fetch._failure(Api(github_api.ApiError(403, "Forbidden")), "o/r", dict(rec))["retry"])
-        self.assertFalse(fetch._failure(Api(github_api.ApiError(410, "Gone")), "o/r", dict(rec))["retry"])
-        self.assertTrue(fetch._failure(Api(None), "o/r", {"jobs_failed": True})["retry"])
-        self.assertFalse(fetch._failure(Api(None), "o/r", {})["retry"])
+        retry = lambda err, r=rec: fetch._failure(Api(err), "o/r", dict(r))["retry"]  # noqa: E731
+        self.assertTrue(retry(github_api.ApiError(0, "job log download: timed out")))
+        self.assertTrue(retry(github_api.ApiError(403, "API rate limit exceeded for installation")))
+        self.assertFalse(retry(github_api.ApiError(403, "Resource not accessible by integration")))
+        self.assertFalse(retry(github_api.ApiError(410, "Gone")))
+        self.assertTrue(retry(None, {"jobs_failed": True}))
+        self.assertFalse(retry(None, {}))
 
     def test_unreadable_log_says_so(self):
         runs = failing(1, 1, None)

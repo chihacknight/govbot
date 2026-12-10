@@ -105,7 +105,7 @@ def _summary(api, repo, run_id):
 def _failure(api, repo, rec):
     """What a failed run died of: its failed job's last exception line (one log read per failed run; the
     verdict is final after it). Never a guess: a log that can't be read says why, and `retry` is True when
-    reading it again could work (judge.py keeps the verdict open for RETRY_HOURS, as for a summary)."""
+    reading it again could work (judge.py reads it again for RETRY_HOURS, refreshing only the cause)."""
     out = {"line": None, "step": rec.pop("failed_step", None), "log_error": None, "retry": False}
     job = rec.pop("failed_job_id", None)
     if not job:
@@ -118,7 +118,8 @@ def _failure(api, repo, rec):
         out["line"] = cause.last_exception(api.job_log(repo, job))
     except ApiError as e:
         out["log_error"] = str(e)
-        out["retry"] = e.status not in (404, 410)  # the log is gone: reading again won't bring it back
+        # Gone (404, 410) or refused (401, 403, not a rate limit): reading again won't change the answer.
+        out["retry"] = e.status not in (401, 403, 404, 410) or "rate limit" in str(e).lower()
     except Exception as e:  # noqa: BLE001 - one unreadable log must never stop the audit
         out["log_error"], out["retry"] = f"{type(e).__name__}: {e}", True
     return out

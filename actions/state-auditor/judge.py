@@ -162,13 +162,32 @@ def read_run(run, wh, wh_day_counts, now, cfg, wh_failed=False):
             if (run.get("fetch_failed") or wh_failed) and hours(created, now) < RETRY_HOURS:
                 v["final"] = False  # a read failed, not the run: try again on the next audit
     if conclusion == "failure" and (run.get("failure") or {}).get("retry") and hours(created, now) < RETRY_HOURS:
-        v["final"] = False  # its log couldn't be read: read it again on the next audit
+        # Its log couldn't be read. The verdict is final (a failure counts in the streak at once, and is
+        # shown once); fetch.py reads the log again until then, and only the cause is refreshed.
+        v["log_retry_until"] = iso(created + dt.timedelta(hours=RETRY_HOURS))
     if cfg["report_proxy_use"] and run.get("jobs_failed"):
         v["proxy_unread"] = True  # runner and times unknown: its proxy time can't be counted
     if cfg["report_proxy_use"] and v["runner_name"] and not v["runner_name"].startswith("ida") \
             and run.get("started_at") and run.get("completed_at"):
         v["proxy_hours"] = round(hours(ts(run["started_at"]), ts(run["completed_at"])), 2)
     return v
+
+
+def known_ids(state, now):
+    """Run ids already judged, by repo: fetch.py doesn't read them again. A failed run whose log couldn't
+    be read is left out until its log_retry_until, so its log is read again (review #464, 1)."""
+    return {repo: [int(i) for i, v in vs.items()
+                   if v.get("final") and not (v.get("log_retry_until") and ts(v["log_retry_until"]) > now)]
+            for repo, vs in ((state or {}).get("verdicts") or {}).items()}
+
+
+def _refresh_cause(old, v):
+    """A saved failure whose log was read again: only its cause and words change; it isn't shown again."""
+    new = dict(old, cause=v.get("cause", old.get("cause")), reason=v["reason"])
+    new.pop("log_retry_until", None)
+    if v.get("log_retry_until"):
+        new["log_retry_until"] = v["log_retry_until"]
+    return new
 
 
 def _cause(run, conclusion, ft):
@@ -312,6 +331,8 @@ def judge(facts, settings_doc, state, now):
         for run in r["runs"]:
             rid = str(run["id"])
             if rid in known and known[rid].get("final"):
+                if known[rid].get("log_retry_until") and not run.get("known"):  # its log, read again
+                    known[rid] = _refresh_cause(known[rid], read_run(run, wh, day_counts, now, cfgs[key], wh_failed))
                 continue
             v = read_run(run, wh, day_counts, now, cfgs[key], wh_failed)
             if v["via"] == "warning_history":
