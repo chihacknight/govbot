@@ -542,7 +542,7 @@ class FailureCauses(unittest.TestCase):
                          '2026-12-08T10:00:01.0000000Z   File "/opt/x.py", line 3, in <module>',
                          "2026-12-08T10:00:01.0000000Z WARNING:scrapelib:sleeping for 10 seconds before retry",
                          "2026-12-08T10:00:01.0000000Z INFO:openstates:save bill SB 806",
-                         "2026-12-08T10:00:11.0000000Z Retrying: https://x.gov/a",
+                         "2026-12-08T10:00:11.0000000Z 10:00:11 INFO scrapelib: GET - https://x.gov/a",
                          "2026-12-08T10:00:12.0000000Z scrapelib.HTTPError: 500 while retrieving https://x.gov/a"])
         self.assertEqual(cause.last_exception(log), "scrapelib.HTTPError: 500 while retrieving https://x.gov/a")
         for name in ("WARNING", "INFO", "Retrying", "openstates.scrape"):
@@ -561,6 +561,22 @@ class FailureCauses(unittest.TestCase):
                  "FileNotFoundError: [Errno 2] No such file or directory: '/tmp/tmpzq81wcde/bills.json'"]
         self.assertEqual({cause.cause_key({"line": x}) for x in paths},
                          {"FileNotFoundError: [Errno #] No such file or directory: '<tmp>'"})
+
+    def test_githubs_error_line_never_ends_a_traceback(self):
+        """Review #464, third 4: after a traceback whose exception is a __main__ class, or isn't readable,
+        GitHub's "Error: Process completed with exit code 1." is never taken for the cause."""
+        def tb(*lines):
+            return "\n".join(["2026-12-08T10:00:01.0000000Z Traceback (most recent call last):",
+                              '2026-12-08T10:00:01.0000000Z   File "/opt/scrape.py", line 9, in <module>',
+                              "2026-12-08T10:00:01.0000000Z     raise ScrapeAbort('no bills found')"]
+                             + [f"2026-12-08T10:00:01.0000000Z {x}" for x in lines]
+                             + ["2026-12-08T10:00:02.0000000Z ##[error]Process completed with exit code 1.",
+                                "2026-12-08T10:00:02.0000000Z Error: Process completed with exit code 1."])
+        self.assertEqual(cause.last_exception(tb("ScrapeAbort: no bills found")), "ScrapeAbort: no bills found")
+        self.assertIsNone(cause.last_exception(tb("killed")))
+        caught_first = ("2026-12-08T09:00:00.0000000Z Traceback (most recent call last):\n"
+                        "2026-12-08T09:00:00.0000000Z ValueError: caught earlier\n") + tb("killed")
+        self.assertIsNone(cause.last_exception(caught_first))
 
     def test_one_word_scraper_names_group(self):
         """Review #464, 3: a core change breaking every session list is one cause, one-word state or not."""

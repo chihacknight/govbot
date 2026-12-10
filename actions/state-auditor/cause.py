@@ -22,6 +22,10 @@ EXCEPTION = re.compile(r"^((?:[A-Za-z_]\w*\.)*[A-Za-z]\w*(?:Error|Exception|Exit
 ANY_EXCEPTION = re.compile(r"^((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*)(?::\s*(.*))?$")
 TRACEBACK = "Traceback (most recent call last):"
 LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "WARN", "ERROR", "CRITICAL", "FATAL", "NOTICE"}
+# Log output interleaved with a traceback: "04:59:26 INFO openstates: …", "WARNING:scrapelib:…".
+LOG_LINE = re.compile(r"^(?:\d\d:\d\d:\d\d[ ,.]|(?:DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL|FATAL|NOTICE)[: ])")
+# A class name as Python prints one defined in __main__ ("ScrapeAbort"), ending a traceback.
+CLASS_NAME = re.compile(r"^[A-Z]\w*[a-z]\w*$")
 # An undotted exception (a builtin, or one defined in __main__) by its name's ending.
 BUILTIN_END = re.compile(r"(?:Error|Exception|Warning|Exit|Interrupt|Iteration|Timeout)$")
 
@@ -113,9 +117,16 @@ def last_exception(log, window=None):
         if in_tb:
             if not text or line[:1] in (" ", "\t"):
                 continue  # the frames ("  File ...", "    raise ...")
+            if LOG_LINE.match(text):
+                continue  # log output interleaved with the traceback
+            # The first other unindented line ends the traceback: Python prints the exception there. GitHub's
+            # "Error: Process completed with exit code 1." is never it (review #464, third 4); a line that
+            # isn't an exception leaves this traceback without one, and an earlier one isn't named instead.
+            in_tb = False
             m = ANY_EXCEPTION.match(text)
-            if m and exception_shaped(m.group(1)):  # an interleaved log line is skipped
-                from_traceback, in_tb = text, False
+            name = m and m.group(1)
+            ok = name and name != "Error" and (exception_shaped(name) or CLASS_NAME.match(name))
+            from_traceback = text if ok else None
             continue
         m = EXCEPTION.match(text)
         if m and m.group(1) != "Error":  # "Error: Process completed with exit code 1" is GitHub's, not Python's
