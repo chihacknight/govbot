@@ -35,7 +35,9 @@
 #
 # Nothing is ever deleted: a folder that already exists (a rerun into the same place;
 # never in CI, which starts empty) is left alone, and the build reads it as it is, not
-# refreshed. It is listed apart, as "already there", because it is in the site.
+# refreshed. It is listed apart, as "already there", because it is in the site. The
+# one exception: a repo that is on GitHub but empty (created, nothing pushed yet) is
+# listed as such and the clone just made of it, which holds no commit, is removed.
 #
 # usage: govbot clone --list --json --no-sizes \
 #          | jq -r '.locales[].repos | to_entries[]
@@ -79,6 +81,22 @@ clone_one() {
       fi
     else
       echo "$repo: $(tail -1 "$log")" >> "$RESULTS/failed"
+    fi
+    return 0
+  fi
+  # An empty repo (created, nothing pushed yet) clones without error but has no commit.
+  # Say so, rather than fail later on a confusing "pathspec did not match", and remove
+  # the clone just made: it holds no commit, and a rerun would set aside another.
+  if ! git -C "$dir" rev-parse -q --verify HEAD > /dev/null; then
+    if [ -z "$(git -C "$dir" rev-list --all 2>/dev/null)" ] \
+       && [ "$(ls -A "$dir")" = .git ] && rm -rf "$dir"; then
+      if [ "$need" = optional ]; then
+        echo "$repo" >> "$RESULTS/empty"
+      else
+        echo "$repo" >> "$RESULTS/empty_required"
+      fi
+    else
+      set_aside "$repo" "$folder" "it has no commit on its default branch"
     fi
     return 0
   fi
@@ -158,12 +176,13 @@ printf '%s\n' "$input" \
 df -h "$REPOS_DIR" | tail -1
 
 count() { [ -f "$RESULTS/$1" ] && wc -l < "$RESULTS/$1" | tr -d ' ' || echo 0; }
-cloned=$(count cloned) already_there=$(count already_there) missing=$(count missing) missing_required=$(count missing_required) failed=$(count failed)
+cloned=$(count cloned) already_there=$(count already_there) missing=$(count missing) missing_required=$(count missing_required) empty=$(count empty) empty_required=$(count empty_required)
+empty_all=$((empty + empty_required)) failed=$(count failed)
 
 {
   echo "### Data repos for the site (one commit each, without files/)"
   echo
-  echo "Asked for $asked; cloned $cloned ($(du -sh "$REPOS_DIR" | cut -f1) on disk); already there $already_there; required but not on GitHub $missing_required; not on GitHub $missing; failed $failed."
+  echo "Asked for $asked; cloned $cloned ($(du -sh "$REPOS_DIR" | cut -f1) on disk); already there $already_there; required but not on GitHub $missing_required; not on GitHub $missing; empty $empty_all; failed $failed."
   if [ "$already_there" != 0 ]; then
     echo
     echo "**Already there** (left alone; the site reads the folder as it is, not refreshed):"
@@ -179,6 +198,12 @@ cloned=$(count cloned) already_there=$(count already_there) missing=$(count miss
     echo "**Not on GitHub** (listed in jurisdictions.yml or archive-repos.json, but GitHub has no such public repo):"
     sort "$RESULTS/missing" | sed 's/^/- /'
   fi
+  if [ "$empty_all" != 0 ]; then
+    echo
+    echo "**On GitHub but empty** (created, nothing pushed yet; not in the site):"
+    { [ "$empty_required" = 0 ] || sed 's/$/ (required)/' "$RESULTS/empty_required"
+      [ "$empty" = 0 ] || cat "$RESULTS/empty"; } | sort | sed 's/^/- /'
+  fi
   if [ "$failed" != 0 ]; then
     echo
     echo "**Failed:**"
@@ -189,5 +214,7 @@ cloned=$(count cloned) already_there=$(count already_there) missing=$(count miss
 [ "$already_there" = 0 ] || sort "$RESULTS/already_there" | sed 's/^/::warning::already there, not refreshed; the site reads it as it is: /'
 [ "$missing_required" = 0 ] || sort "$RESULTS/missing_required" | sed 's/^/::error::a required repo is not on GitHub, so its state is missing from the site: /'
 [ "$missing" = 0 ] || sort "$RESULTS/missing" | sed 's/^/::warning::not on GitHub, not in the site: /'
+[ "$empty_required" = 0 ] || sort "$RESULTS/empty_required" | sed 's/^/::error::a required repo is empty on GitHub, so its state is missing from the site: /'
+[ "$empty" = 0 ] || sort "$RESULTS/empty" | sed 's/^/::warning::empty on GitHub (nothing pushed yet), not in the site: /'
 [ "$failed" = 0 ] || sort "$RESULTS/failed" | sed 's/^/::warning::did not clone, not in the site: /'
 exit 0
