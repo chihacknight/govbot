@@ -42,6 +42,7 @@ this auditor can detect", never "verified".
    **last exception line** is kept (`cause.py`), e.g. `scrapelib.HTTPError: 429 while retrieving https://…`.
    Only the failed step's lines are read (by the step's start and end in the jobs API), so a traceback
    another step caught and logged is never the cause. One caught inside the failed step itself still could be.
+   A failed job with no failed step (e.g. the runner lost contact mid-job) says so, and its log isn't searched.
    The daily log shows that line as code, so markdown never changes it. No exception in the log: the step that failed. Log not read: "failed
    before recording a result (log not read: why)", never a guess. A failed run with no failed job (one
    cancelled, e.g. by timeout-minutes) says so: there's no log to read. The failure counts in its state's streak at

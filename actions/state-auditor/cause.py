@@ -49,7 +49,8 @@ UNREAD = "log not read"  # the cause of a failure whose log wasn't read: never a
 
 # Keys that say how runs failed, not what they died of: runs sharing one aren't shown to share a cause.
 NO_FAILED_JOB = "no failed job"  # the run failed, but none of its jobs did (one cancelled, e.g. by timeout-minutes)
-GENERIC = ("stuck", "cancelled", "timed out", NO_FAILED_JOB)
+NO_FAILED_STEP = "no failed step"  # the job failed, but none of its steps did (e.g. the runner lost contact)
+GENERIC = ("stuck", "cancelled", "timed out", NO_FAILED_JOB, NO_FAILED_STEP)
 GENERIC_PREFIXES = ("no exception; failed in step ", "failure type ")
 
 
@@ -153,6 +154,8 @@ def cause_key(failure):
         return f"{cls}: {' '.join(msg.split())}".rstrip(": ")
     if failure.get("no_failed_job"):
         return NO_FAILED_JOB
+    if failure.get("no_failed_step"):
+        return NO_FAILED_STEP
     if failure.get("log_error"):
         return UNREAD  # the step is known, but not what happened in it: never a confirmed cause
     if failure.get("step"):

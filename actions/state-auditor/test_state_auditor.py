@@ -573,7 +573,9 @@ class FailureCauses(unittest.TestCase):
                 if path.endswith("/jobs?filter=latest&per_page=100"):
                     return {"jobs": [{"id": 7, "status": "completed", "conclusion": "failure", "started_at": None,
                                       "completed_at": None, "runner_name": None, "labels": [],
-                                      "steps": [{"name": STEP, "conclusion": "failure"}]}]}
+                                      "steps": [{"name": STEP, "conclusion": "failure",
+                                                 "started_at": "2026-12-10T04:00:10Z",
+                                                 "completed_at": "2026-12-10T04:30:00Z"}]}]}
                 if "/artifacts" in path:
                     return {"artifacts": []}
                 return {"state": "active"}
@@ -916,7 +918,7 @@ class FailureCauses(unittest.TestCase):
 
             def job_log(self, repo, job_id):
                 raise self.err
-        rec = {"failed_job_id": 7, "failed_step": STEP}
+        rec = {"failed_job_id": 7, "failed_step": STEP, "failed_window": ("2026-12-10T04:00:10", "2026-12-10T04:30:00")}
         retry = lambda err, r=rec: fetch._failure(Api(err), "o/r", dict(r))["retry"]  # noqa: E731
         self.assertTrue(retry(github_api.ApiError(0, "job log download: timed out")))
         self.assertTrue(retry(github_api.ApiError(403, "API rate limit exceeded for installation")))
@@ -924,6 +926,31 @@ class FailureCauses(unittest.TestCase):
         self.assertFalse(retry(github_api.ApiError(410, "Gone")))
         self.assertTrue(retry(None, {"jobs_failed": True}))
         self.assertFalse(retry(None, {}))
+
+    def test_no_failed_step_means_the_log_isnt_searched(self):
+        """Review #464, third 2: a failed job with no failed step (the runner lost contact) isn't searched
+        as a whole log, where a caught traceback could be named; it says so."""
+        import fetch
+
+        class Api:
+            def job_log(self, repo, job_id):
+                raise AssertionError("the log must not be read")
+        failure = fetch._failure(Api(), "o/r", {"failed_job_id": 7, "failed_step": None, "failed_window": None})
+        self.assertEqual(failure, {"line": None, "step": None, "log_error": None, "retry": False, "no_failed_step": True})
+        self.assertEqual(cause.cause_key(failure), cause.NO_FAILED_STEP)
+        self.assertFalse(cause.specific(cause.NO_FAILED_STEP))
+        no_times = fetch._failure(Api(), "o/r", {"failed_job_id": 7, "failed_step": STEP, "failed_window": None})
+        self.assertEqual(cause.cause_key(no_times), cause.UNREAD)
+        runs = failing(1, 1, None)
+        runs[0]["failure"] = failure
+        _, rep = audit([repo("XX", runs)])
+        self.assertIn("no step of its failed job concluded \"failure\"", rep["runs"][0]["lines"][0])
+        repos = [repo(n, failing(100 * k, 1, None)) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        for r in repos:
+            r["runs"][0]["failure"] = dict(failure)
+        _, rep = audit(repos)
+        self.assertIn("the same way, failed jobs with no failed step", rep["fleet"][0])
+        self.assertNotIn("same error", rep["fleet"][0])
 
     def test_a_run_with_no_failed_job_says_so(self):
         """Review #464, second 8: a failed run whose job was cancelled (timeout-minutes) has no log to read;

@@ -15,8 +15,9 @@ replayed. Shape:
            "known": bool (already judged: jobs, summary and log not fetched again),
            "failure": {"line", "step", "log_error", "retry", ["no_failed_job"]} for a run that concluded
                       "failure": the last exception line of its failed job's log, the failed step's name, why
-                      the log couldn't be read, whether reading it again could work, and no_failed_job: true
-                      when no job concluded "failure" (absent for other runs; see cause.py),
+                      the log couldn't be read, whether reading it again could work, no_failed_job: true
+                      when no job concluded "failure", no_failed_step: true when the failed job has no
+                      failed step (its log isn't searched) (absent for other runs; see cause.py),
            "fetch_failed": true when the summary read raised (absent otherwise),
            "jobs_failed": true when the jobs read raised: runner and times unknown (absent otherwise)}
 
@@ -123,6 +124,14 @@ def _failure(api, repo, rec):
             out["log_error"], out["retry"] = "jobs not read", True
         else:  # e.g. its job was cancelled by timeout-minutes: there's no failed job's log to read
             out["no_failed_job"] = True
+        return out
+    # Only the failed step's lines are ever read: with no failed step (e.g. the runner lost contact
+    # mid-job), or no times for it, the log isn't searched (review #464, third 2).
+    if not out["step"]:
+        out["no_failed_step"] = True
+        return out
+    if not window:
+        out["log_error"] = "the failed step has no start and end times, so its lines can't be told apart"
         return out
     try:
         out["line"] = cause.last_exception(api.job_log(repo, job), window)  # the failed step's lines only

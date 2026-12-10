@@ -209,6 +209,9 @@ def _failure_words(failure):
     if failure.get("no_failed_job"):
         return ("failed, but none of its jobs concluded \"failure\" (one may have been cancelled, e.g. by "
                 "timeout-minutes), so there's no failed job's log to read")
+    if failure.get("no_failed_step"):
+        return ("failed, but no step of its failed job concluded \"failure\" (the runner may have lost contact), "
+                "so its log wasn't searched")
     if failure.get("log_error"):
         return f"failed before recording a result (log not read: {failure['log_error']})"
     if failure.get("step"):
@@ -809,6 +812,8 @@ def _cause_label(c):
         return "runs stuck queued or running"
     if c == cause_mod.NO_FAILED_JOB:
         return "runs that failed with no failed job (no log to read)"
+    if c == cause_mod.NO_FAILED_STEP:
+        return "failed jobs with no failed step (their logs not searched)"
     if c in ("cancelled", "timed out"):
         return f"runs {c}"
     if c.startswith("failure type "):
@@ -819,6 +824,8 @@ def _cause_label(c):
 def _fleet_check(c):
     if c == "stuck":
         return "the runners: Ida's, or GitHub's queue"
+    if c == cause_mod.NO_FAILED_STEP:
+        return "the runners: whether they lost contact mid-job (Ida's), then the jobs' logs by hand"
     if c in ("cancelled", "timed out", cause_mod.NO_FAILED_JOB):
         return "what stopped them: timeout-minutes, a newer run of the same workflow, or a person"
     if not cause_mod.specific(c):
