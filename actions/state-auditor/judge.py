@@ -650,20 +650,22 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
 
     # Ida starts the audit at a fixed time (Tamara, 12-10). The backup running it on IDA_CLOCK_DAYS audit days in a
     # row means Ida's start has stopped (an expired token, the timer, Ida off): the daily log alone would say so
-    # quietly every day (review fixed-time, 2). Ida's next start clears it; a run by hand changes nothing.
+    # quietly every day (review fixed-time, 2). Ida's next start clears it; a run by hand changes nothing; a run
+    # without a fixed time (turned off) clears it too.
     backups = [list(b) for b in state.get("backup_days") or []]
     if started_by == "backup":
         if not backups or backups[-1][0] != day:
             backups.append([day, now_s])
-    elif started_by == "ida":
+    elif started_by != "hand":
         backups = []
     if len(backups) >= IDA_CLOCK_DAYS:
         candidate("ida:clock", repo=None, name="Ida", kind="ida_clock", since=backups[0][1], count=len(backups),
-                  what=f"Ida hasn't started the audit for {len(backups)} days in a row (since {backups[0][0]}); "
-                       f"GitHub's backup schedule ran it, hours late",
+                  what=f"The audit wasn't posted at its fixed time for {len(backups)} days in a row (since "
+                       f"{backups[0][0]}); GitHub's backup schedule posted it, hours late",
                   evidence=f"https://github.com/{audit_repo}/actions/workflows/state-auditor.yml" if audit_repo else None,
-                  check="on Ida, `journalctl --user -u govbot-auditor-start` (HTTP 401: the token expired; its date is "
-                        "in the auditor repo's README) and `systemctl --user list-timers`")
+                  check="whether Ida started it: on Ida, `journalctl --user -u govbot-auditor-start` (HTTP 401: the "
+                        "token expired; its date is in the auditor repo's README); if Ida did, why that run didn't "
+                        "post (the daily log's \"Started by\" line links it)")
 
     if ida_waiting:
         ida_waiting.sort()

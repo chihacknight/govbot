@@ -1396,8 +1396,8 @@ class FixedTime(unittest.TestCase):
         self.assertEqual((r1["new_items"], t1["needs-you.md"]), ([], None))  # one backup day: the daily log only
         s2, r2, t2 = run_(s1, at("2026-12-16T09:00:00"), "2026-12-15", "backup")
         self.assertEqual([it["what"] for it in r2["new_items"]],
-                         ["Ida hasn't started the audit for 2 days in a row (since 2026-12-14); "
-                          "GitHub's backup schedule ran it, hours late"])
+                         ["The audit wasn't posted at its fixed time for 2 days in a row (since 2026-12-14); "
+                          "GitHub's backup schedule posted it, hours late"])
         self.assertIn("journalctl --user -u govbot-auditor-start", t2["needs-you.md"])
         self.assertIn("https://github.com/govbot-data/auditor/actions/workflows/state-auditor.yml", t2["needs-you.md"])
         s3, r3, _ = run_(s2, at("2026-12-16T12:00:00"), "2026-12-15", "hand")  # by hand: still open
@@ -1405,7 +1405,11 @@ class FixedTime(unittest.TestCase):
         s4, r4, t4 = run_(s3, at("2026-12-16T23:37:30"), "2026-12-16", "ida")
         self.assertNotIn("ida:clock", s4["items"])
         self.assertNotIn("backup_days", s4)
-        self.assertIn("**Cleared:** Ida hasn't started the audit", t4["daily-log.md"])
+        self.assertIn("**Cleared:** The audit wasn't posted at its fixed time", t4["daily-log.md"])
+        # The fixed time turned off (no started_by): the count goes, so the item can't stay open for ever.
+        s5, _, _ = run_(s3, at("2026-12-16T20:07:00"), None, None)
+        self.assertNotIn("ida:clock", s5["items"])
+        self.assertNotIn("backup_days", s5)
 
     def test_the_format_window_starts_at_the_last_audit(self):
         """Review fixed-time, 1: Ida posted 12-13 at 23:37, missed 12-14, and the backup ran 12-15 10:00.

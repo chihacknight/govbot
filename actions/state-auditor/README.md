@@ -139,8 +139,9 @@ fixed time (Tamara, 12-10):
   weekly summary, and the headings say "audit run 12-14 10:02 UTC". The weekly is posted once per Sunday
   (`weekly_for`) and covers the time since the last one (`weekly_at`; the last 7 days if there's none).
 - **When Ida's start stops** (its token expires, the timer or Ida is down), the backup runs the audit every day.
-  After 2 such audit days in a row (`backup_days`) Needs you says "Ida hasn't started the audit for 2 days in a
-  row"; Ida's next start clears it.
+  After 2 such audit days in a row (`backup_days`) Needs you says "The audit wasn't posted at its fixed time for
+  2 days in a row" (Ida didn't start it, or its run didn't post); Ida's next post clears it, and so does a run
+  without a fixed time (the fixed time turned off).
 - "Format didn't run" looks at the format runs since the last audit (at least the last 24 h), so a run
   between two audits more than 24 h apart isn't missed.
 - Started by hand, it always runs: a dry run unless "post" is ticked.
