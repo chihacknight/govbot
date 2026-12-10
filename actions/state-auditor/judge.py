@@ -194,6 +194,24 @@ def _failure_words(failure):
     return "failed before recording a result"
 
 
+OLD_FLEET_KEY = "fleet:failing"  # the one fleet item, grouped by day alone, before causes were read
+
+
+def _migrate_causes(verdicts, items, cleared):
+    """State saved before failure causes were read (review #464, 8): its failed verdicts' logs were never
+    read, so their cause is "log not read" (grouped by day, never a confirmed cause, as before), and the
+    old fleet item becomes that cause's item, keeping its start. Returns the item's key if it was moved."""
+    for vs in verdicts.values():
+        for rid, v in vs.items():
+            if v.get("result") == "failed" and "cause" not in v:
+                vs[rid] = dict(v, cause=cause_mod.UNREAD)
+    new = fleet_key(cause_mod.UNREAD)
+    for d in (items, cleared):
+        if OLD_FLEET_KEY in d:
+            d.setdefault(new, d.pop(OLD_FLEET_KEY))
+    return new if new in items else None
+
+
 def slim(v):
     # reason and html_url stay: the "stale:" and "unknown:" items read them from the newest bad run.
     # cause stays: fleet days are grouped by it.
@@ -249,6 +267,7 @@ def judge(facts, settings_doc, state, now):
     reported_bills = {k: dict(v) for k, v in (state.get("new_bills_reported") or {}).items()}
     fleet_dropped_reported = set(state.get("fleet_dropped_reported") or [])
     glob, _ = settings_mod.resolve(settings_doc, "__fleet__", None, "")
+    migrated_fleet = _migrate_causes(verdicts, items, cleared)
 
     report = {"now": now_s, "first_run": prev_run is None, "repos_checked": 0, "unreadable": [],
               "jurisdictions_error": facts.get("jurisdictions_error"),
@@ -482,7 +501,7 @@ def judge(facts, settings_doc, state, now):
                         break
                     d -= dt.timedelta(days=1)
                 n_states = len({st for st, n in failed_by_day[latest][c]})
-                unread = c == "log not read"
+                unread = c == cause_mod.UNREAD
                 label = _cause_label(c)
                 if unread:  # grouped by day alone, as before causes were read: say the cause isn't confirmed
                     line = (f"{len(names)} repos in {n_states} states failed on {latest} ({', '.join(names)}); their "
@@ -563,6 +582,11 @@ def judge(facts, settings_doc, state, now):
             it = items.pop(k)
             repo_seq = sorted((v["created_at"] for v in verdicts.get(it.get("repo"), {}).values() if v["scheduled"]))
             cleared[k] = dict(it, cleared_at=now_s, cleared_after_run=repo_seq[-1] if repo_seq else now_s)
+    if migrated_fleet and migrated_fleet in cleared and cleared[migrated_fleet]["cleared_at"] == now_s:
+        report["fleet"].append(
+            f"The fleet item open since {cleared[migrated_fleet]['since'][:10]} is closed: it grouped failures by "
+            f"day before their logs were read, so a shared cause was never confirmed; the failures since have "
+            f"their own causes, shown with each state.")
     for k in list(cleared):
         if hours(ts(cleared[k]["cleared_at"]), now) > 24 * 14:
             del cleared[k]
@@ -718,7 +742,7 @@ def fleet_key(c):
 
 
 def _cause_label(c):
-    if c == "log not read":
+    if c == cause_mod.UNREAD:
         return "cause unknown (their logs weren't read)"
     if c.startswith("no exception; failed in step "):
         return f"a failure in step \"{c[len('no exception; failed in step '):]}\", with no exception in the logs"
@@ -726,7 +750,7 @@ def _cause_label(c):
 
 
 def _fleet_check(c):
-    if c == "log not read" or c.startswith("no exception"):
+    if c == cause_mod.UNREAD or c.startswith("no exception"):
         return ("the failed step in the newest runs' logs, then a change merged to govbot main just before the "
                 "first failed day (the Oct–Nov 2026 outage was Python 3.9 removed from the runners)")
     return f"what these runs share that gives `{c}`: a change merged to govbot main, a dependency, or the runners"

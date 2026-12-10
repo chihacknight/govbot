@@ -68,9 +68,10 @@ this auditor can detect", never "verified".
   causes on the same day are each their own state's problem and count in its streak; the daily log says
   "N repos failed on <day>, each for its own reason". (12-08: AK 34, NY 2025-2026 and WI 2025 were wrongly
   called one fleet problem: two different sites' 429s and New York's API change.) Two repos of one state
-  sharing a cause (MO 2025 and 2025S1) are one state, not a fleet. Verdicts saved before causes were read
-  are never grouped; runs whose logs weren't read are grouped by day, as before, and say the shared cause
-  isn't confirmed. Every repo missing the same day (within 24 h; GitHub dropping a day)
+  sharing a cause (MO 2025 and 2025S1) are one state, not a fleet. Runs whose logs weren't read, including
+  failures saved before causes were read, are "log not read": grouped by day, as before, and the line says the
+  shared cause isn't confirmed. The old fleet item (`fleet:failing`) carries on as that cause's item with its
+  start date; when it closes because the newer failures have their own causes, the daily log says so. Every repo missing the same day (within 24 h; GitHub dropping a day)
   is one daily-log line, never needs you.
 - **Heads-up** (daily log): the same bill skipped 3 scheduled runs in a row.
 - One item per problem until it clears; back within 2 runs = the same item. Items open over 30 days are

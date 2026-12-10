@@ -26,6 +26,8 @@ STATUS = re.compile(r"\b([1-5]\d\d)\b")
 NAME_BEFORE_DOT = re.compile(r"\b[A-Z]\w*(?=\.\w+\()")
 
 
+UNREAD = "log not read"  # the cause of a failure whose log wasn't read: never a confirmed shared cause
+
 # HTTP statuses that come from our side (the proxy), not from the state's site.
 OURS = {"407"}
 # Statuses that could be ours or the site's: the same one from several sites on one day is reported as
@@ -84,7 +86,7 @@ def cause_key(failure):
         msg = re.sub(r"\d+", "#", msg)
         return f"{cls}: {' '.join(msg.split())}".rstrip(": ")
     if failure.get("log_error"):
-        return "log not read"  # the step is known, but not what happened in it: never a confirmed cause
+        return UNREAD  # the step is known, but not what happened in it: never a confirmed cause
     if failure.get("step"):
         return f"no exception; failed in step {failure['step']}"
-    return "log not read"
+    return UNREAD

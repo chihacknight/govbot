@@ -627,18 +627,36 @@ class FailureCauses(unittest.TestCase):
         self.assertEqual(rep["fleet"], [])
         self.assertEqual(rep["separate_failures"], [])  # 3 repos, but 2 states
 
-    def test_verdicts_from_before_causes_are_never_grouped(self):
-        """A verdict saved before this change has no cause: it counts in its own state's streak."""
+    def test_state_from_before_causes_is_migrated(self):
+        """Review #464, 8: verdicts saved before causes were read are "log not read" (grouped by day, not
+        confirmed), and the old fleet item keeps its start under that cause, so the first audit after the
+        change neither drops it nor opens per-state items the same day. When the next failures have their own
+        causes, the old item closes and the log says why."""
+        import judge as judge_mod
         repos = [repo(n, failing(100 * k, 3, "ValueError: same")) for k, n in enumerate(["AA", "BB", "CC"], 1)]
         state, _ = audit(repos)
         for runs in state["verdicts"].values():
             for v in runs.values():
-                v.pop("cause", None)
+                v.pop("cause")
+        (old_key, old_item), = [(k, v) for k, v in state["items"].items() if k.startswith("fleet:")]
+        state["items"] = {judge_mod.OLD_FLEET_KEY: dict(old_item, what="Fleet: 3 states failing on the same days")}
         for r in repos:
             r["runs"] = []
-        _, rep = audit(repos, now=NOW + dt.timedelta(hours=1), state=state)
-        self.assertEqual(rep["fleet"], [])
-        self.assertEqual(sorted(it["name"] for it in rep["open_items"]), ["AA", "BB", "CC"])
+        state, rep = audit(repos, now=NOW + dt.timedelta(hours=1), state=state)
+        self.assertEqual(rep["new_items"], [])
+        self.assertEqual([it["name"] for it in rep["open_items"]], ["Fleet"])
+        new_key = judge_mod.fleet_key(cause.UNREAD)
+        self.assertEqual(state["items"][new_key]["since"], old_item["since"])
+        self.assertIn("a shared cause isn't confirmed", state["items"][new_key]["what"])
+
+        own = {"AA": "ValueError: one", "BB": "KeyError: two", "CC": "OSError: three"}
+        for k, r in enumerate(repos, 1):
+            r["runs"] = failing(900 + k, 1, own[r["name"]], end="2026-12-13T05:00:00")
+        state, rep = audit(repos, now=at("2026-12-13T20:00:00"), state=state)  # a fleet day is held 2 days
+        self.assertNotIn(new_key, state["items"])
+        self.assertTrue(any("is closed: it grouped failures by day before their logs were read" in line
+                            for line in rep["fleet"]), rep["fleet"])
+        self.assertEqual(rep["new_items"], [])  # one day of each state's own cause isn't a streak yet
 
     def test_unread_logs_are_never_a_confirmed_cause(self):
         """Review #464, 1: a log that couldn't be read (the step still known) is "log not read", so three
