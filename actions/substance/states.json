@@ -1,5 +1,5 @@
 {
- "_about": "Per-state settings for the per-bill evidence file (prototype, 2026-11-29). Says which OpenStates field, document or block of bill text counts as which source, so the program never trusts a field name. Sources the settings don't mention get one status line from source_map.csv. Regexes are Python, matched against the note/label. text_notes explain a format's known problems in words; text_caveats name the same problems as caveat codes (build.py CAVEATS), so they are never only a note. cite: what the part before 'split' must start with to be kept apart as the statute cite (IL's appropriation synopses have no cite; their first sentence is the summary's). placeholder_text: a notice the state's page shows instead of the text (a pattern per format); a version whose saved text matches it is tried_failed / placeholder_only, not have, and its PDF is pointed to.",
+ "_about": "Per-state settings for the per-bill evidence file (prototype, 2026-11-29). Says which OpenStates field, document or block of bill text counts as which source, so the program never trusts a field name. Sources the settings don't mention get one status line from source_map.csv. Regexes are Python, matched against the note/label. text_notes explain a format's known problems in words; text_caveats name the same problems as caveat codes (build.py CAVEATS), so they are never only a note. cite: what the part before 'split' must start with to be kept apart as the statute cite (IL's appropriation synopses have no cite; their first sentence is the summary's). expected_repeats: texts known to repeat across bills (check.py lists them as expected, with this pattern and why, instead of flagging them). placeholder_text: a notice the state's page shows instead of the text (a pattern per format); a version whose saved text matches it is tried_failed / placeholder_only, not have, and its PDF is pointed to.",
  "il": {
   "session": "104th",
   "fields": {
@@ -60,6 +60,10 @@
   "text_caveats": {
    "html": ["page_text_mixed_in", "line_numbers_in_text"]
   },
+  "expected_repeats": [
+   {"pattern": "Contains (?:only )?a short title(?: provision| only)|Makes (?:a )?technical changes? (?:in|to) (?:a|the) (?:short title )?Section",
+    "why": "shell bills: filed with only a short title or a technical change, to be amended later; runs of them read the same apart from their numbers"}
+  ],
   "placeholder_text": {
    "html": {"pattern": "The full text of the file you requested is too large for display in this window",
             "note": "ilga.gov shows this notice instead of the text of a long bill or amendment; govbot's extract step saved the notice as the text. The text is in the PDF version."}

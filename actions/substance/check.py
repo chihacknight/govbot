@@ -21,7 +21,10 @@ What is checked:
   can't be committed by a run nobody reads. The other reasons for tried_failed are counted beside them;
 - the same text in many bills: a text read from a document (at least REPEAT_CHARS long, compared with
   digits and spacing ignored) that appears in REPEAT_BILLS or more bills of the session is flagged, with its
-  first 80 characters: a state's placeholder or error page shows up even when no setting knows it yet.
+  first 80 characters: a state's placeholder or error page shows up even when no setting knows it yet. A
+  group matching the state's expected_repeats (states.json, e.g. IL's shell bills) is listed under
+  'expected' with its pattern and why, not flagged: known noise stays named, never hidden;
+- an abstract whose note no setting names (stats.json abstracts_unmapped) is flagged: it has no line.
 
 usage: python3 check.py <st> --repo <data repo> --out <dir> [--rehash-sample N]
        (run with the venv that has jsonschema; exits 1 when a check fails)
@@ -117,7 +120,7 @@ def run(st, repo, out, built=None, rehash_sample=None):
                         pf[d["source"]][u] += u in codes
             if d["status"] == "have" and d["how"] == "extracted" and len(d["text"] or "") >= REPEAT_CHARS:
                 k = hashlib.sha256(re.sub(r"\s+", " ", re.sub(r"\d+", "#", d["text"].lower())).strip().encode()).hexdigest()
-                rep = repeated.setdefault(k, {"bills": set(), "sources": collections.Counter(), "start": d["text"][:80]})
+                rep = repeated.setdefault(k, {"bills": set(), "sources": collections.Counter(), "start": d["text"][:80], "text": d["text"]})
                 rep["bills"].add(b); rep["sources"][d["source"]] += 1
             if d["status"] == "tried_failed":
                 for c in codes:
@@ -197,10 +200,24 @@ def run(st, repo, out, built=None, rehash_sample=None):
             elif flagged:
                 flags.append(f"{st} {s}: {c[u]} of {c['held']} held documents {what} ({u}, {share:.1%}; flagged above {FLAG_SHARE:.0%})")
     reps = sorted((r for r in repeated.values() if len(r["bills"]) >= REPEAT_BILLS), key=lambda r: -len(r["bills"]))
+    expected = collections.OrderedDict((x["pattern"], {"why": x["why"], "groups": 0, "bills": 0, "first": []})
+                                       for x in cfg.get("expected_repeats", []))
+    unexpected = []
+    for r in reps:
+        hit = next((p for p in expected if re.search(p, r["text"])), None)
+        if hit:
+            e = expected[hit]; e["groups"] += 1; e["bills"] += len(r["bills"])
+            if len(e["first"]) < 5:
+                e["first"].append({"bills": len(r["bills"]), "start": r["start"], "examples": sorted(r["bills"])[:3]})
+        else:
+            unexpected.append(r)
+    reps = unexpected
     for r in reps[:5]:
         flags.append(f"{st}: the same text in {len(r['bills'])} bills ({', '.join(r['sources'])}): {r['start']!r}")
     if len(reps) > 5:
         flags.append(f"{st}: {len(reps) - 5} more texts repeated in {REPEAT_BILLS}+ bills (see repeated_texts)")
+    for note, n in sorted(((stats or {}).get("abstracts_unmapped") or {}).items()):
+        flags.append(f"{st}: {n} abstracts with the note {note!r}, which states.json doesn't name: they have no line")
     n_problems = sum(len(x) for x in problems.values())
     return {
         "state": st, "session": sess,
@@ -217,7 +234,8 @@ def run(st, repo, out, built=None, rehash_sample=None):
                    "fail_when": f"{FAIL_SHARE:.0%} or more of them, and at least {FAIL_MIN}", "by_source": unread},
         "repeated_texts": {"flag_when": f"the same text (digits and spacing ignored, {REPEAT_CHARS}+ characters) in {REPEAT_BILLS}+ bills",
                            "found": [{"bills": len(r["bills"]), "sources": dict(r["sources"]), "start": r["start"],
-                                      "examples": sorted(r["bills"])[:5]} for r in reps[:50]]},
+                                      "examples": sorted(r["bills"])[:5]} for r in reps[:50]],
+                           "expected": [{"pattern": p, **e} for p, e in expected.items()]},
         "tried_failed_reasons": {s: dict(c.most_common()) for s, c in sorted(tf_reasons.items())},
         "flags": flags,
     }
