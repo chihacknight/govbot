@@ -38,6 +38,7 @@ SOURCES = ["state_title", "state_tags", "state_statutes", "state_summary", "spon
 FLAG_SHARE, FLAG_MIN = 0.05, 3  # parsing_failed: flagged when over 5% of the held documents, and at least 3
 FAIL_SHARE, FAIL_MIN = 0.5, 10  # ... and the run fails at 50% or more, and at least 10
 UNREAD = ("parsing_failed", "placeholder_only")
+NOT_RECORDED = "not recorded"  # build.py's: an extractor field extract didn't record
 REPEAT_BILLS, REPEAT_CHARS = 5, 100  # the same text in 5 or more bills is flagged
 
 
@@ -104,6 +105,9 @@ def run(st, repo, out, built=None, rehash_sample=None):
                 problem("extracted with an empty not_checked", where)
             if (d["how"] in ("extracted", "cut_from_text")) != (d["extractor"] is not None):
                 problem(f"extractor doesn't match how={d['how']}", where)
+            e = d["extractor"]
+            if e and (NOT_RECORDED in (e["tool_used"], e["version"])) != ("extractor_not_recorded" in {c["code"] for c in d["not_checked"]}):
+                problem("extractor 'not recorded' and not_checked's extractor_not_recorded disagree", where)
             if d["status"] == "tried_failed" and not d["caveats"]:
                 problem("tried_failed without a reason", where)
             codes = {c["code"] for c in d["caveats"]}

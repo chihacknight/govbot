@@ -93,7 +93,7 @@ NOT_CHECKED = {
     "tables_and_layout": "Tables, columns and indentation were not checked; they can come out scrambled or flattened.",
     "deleted_words_check_unrecorded": "Govbot's extract step has flagged PDFs with struck-through (deleted) words since 2026-07-20, but doesn't record that it looked: no flag can mean none were found or that the check didn't run.",
     "other_deletion_markup": "Deleted words are looked for only as <strike>, <s>, <del>, changed=\"deleted\" and line-through, in the first 5 MB; marked any other way, they are not detected.",
-    "extractor_not_recorded": "Govbot's extract step didn't record which tool read this text, or its version (see 'extractor'), so the extraction can't yet be re-run to check it.",
+    "extractor_not_recorded": "Govbot's extract step didn't record which tool read this text, or its version ('not recorded' in 'extractor'): this text was saved before it did, so the extraction can't be re-run with the same tool to check it.",
     "cut_not_compared": "The cut block was not compared with any separate copy the state publishes.",
     "pattern_may_miss": "Found by a fixed pattern; entries written any other way are not listed.",
     "not_compared_with_state": "Taken from OpenStates' scrape as it is; not compared with the state's own site.",
@@ -108,13 +108,16 @@ NOT_CHECKED_TEXT = {  # extracted text, by the format it was read from
     "html": ["tables_and_layout", "other_deletion_markup", "extractor_not_recorded"],
     "xml": ["tables_and_layout", "other_deletion_markup", "extractor_not_recorded"],
 }
-# Which program read the text. Govbot's extract step (actions/extract) doesn't record the tool or its
-# version in the files it writes, so tool_used and version stay null for its texts.
+# Which program read the text. Govbot's extract step (actions/extract) names the tool and its version in
+# the text's header ("Extracted With:", "Extractor Version:") for texts it saves once it records them; texts
+# saved before then don't, and for them tool_used and version say NOT_RECORDED, with extractor_not_recorded
+# in not_checked.
 EXTRACTORS = {
     "pdf": "pdfplumber, else PyPDF2, else PyMuPDF (the first that returns text)",
     "html": "BeautifulSoup (html.parser)",
     "xml": "Python xml.etree.ElementTree",
 }
+NOT_RECORDED = "not recorded"
 
 
 def safe_filename(url, note, ext):
@@ -154,6 +157,10 @@ def read_extracted(path):
     if not sep:
         return {}, raw
     h = {"visual_markup": "Visual Markup Detected: true" in head}
+    for key, label in (("tool_used", "Extracted With"), ("version", "Extractor Version")):
+        m = re.search(rf"^{label}: *(\S.*?) *$", head, re.M)
+        if m:
+            h[key] = m.group(1)
     return h, body.lstrip("\n")
 
 
@@ -187,8 +194,10 @@ def caveat_list(codes):
     return out
 
 
-def extract_step(kind):
-    return {"by": "govbot extract", "tools": EXTRACTORS[kind], "tool_used": None, "version": None}
+def extract_step(kind, header):
+    """Which tool read a text extract saved: from its header if extract recorded it, else NOT_RECORDED."""
+    return {"by": "govbot extract", "tools": EXTRACTORS[kind],
+            "tool_used": header.get("tool_used") or NOT_RECORDED, "version": header.get("version") or NOT_RECORDED}
 
 
 # Fetched documents: the fetch's record per (bill folder, url), the last try winning, and govbot extract's
@@ -490,17 +499,20 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
         if s == "amendment_text":  # amendments are often one line ("Page 2-line 4 Delete entirely.")
             cav = [c for c in cav if c != "little_text"]
         cav += cfg.get("text_caveats", {}).get(kind, [])  # decision 2: known problems as codes, not only a note
+        ext = extract_step(kind, header)
         nc = list(NOT_CHECKED_TEXT[kind])
+        if NOT_RECORDED not in (ext["tool_used"], ext["version"]):  # extract named the tool and its version
+            nc.remove("extractor_not_recorded")
         if kind == "pdf" and not header.get("visual_markup"):
             nc.insert(1, "deleted_words_check_unrecorded")
         others = [{"media_type": x.get("media_type"), "url": x.get("url")} for x in v.get("links") or [] if x is not lk]
         tn_note = cfg.get("text_notes", {}).get(kind)
         add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="have", label=note, version=note,
-                 date=v.get("date") or None, read_from=kind, how="extracted", extractor=extract_step(kind), text=text,
+                 date=v.get("date") or None, read_from=kind, how="extracted", extractor=ext, text=text,
                  original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob),
                            "media_type": lk.get("media_type"), "source_url": lk.get("url"), "other_formats": others},
                  caveats=cav, not_checked=nc, state_note=tn_note))
-        texts_for_cut.append((note, kind, text, cav, sha, nc))
+        texts_for_cut.append((note, kind, text, cav, sha, nc, ext))
         for rule2 in cfg.get("items_from_original", []):
             if kind != rule2["kind"]:
                 continue
@@ -621,7 +633,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
     # 4. Blocks cut out of the bill text by a fixed pattern. searched[source]: what each rule actually
     # searched (only texts of the versions it names) and what came of it, for a rule_found_nothing line.
     for rule in cfg.get("cut_from_text", []):
-        for note, kind, text, cav, sha, nc in texts_for_cut:
+        for note, kind, text, cav, sha, nc, ext in texts_for_cut:
             if not re.search(rule["versions"], note):
                 continue
             # Three plain searches (start marker, end marker, optional split), never one big lazy
@@ -657,7 +669,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                 continue
             keep = [c for c in cav if c in ("from_pdf", "words_run_together", "garbled_characters")]
             add(line(bill_key, s, rows[s], id=f"{s}:cut:{sha}", status="have", label=rule["label"], version=note,
-                     read_from=kind, how="cut_from_text", extractor=extract_step(kind), text=body, caveats=keep + ["cut_by_rule"],
+                     read_from=kind, how="cut_from_text", extractor=ext, text=body, caveats=keep + ["cut_by_rule"],
                      not_checked=nc + ["cut_not_compared"],
                      state_note=f"cut from the '{note}' text: from {rule['start']!r} to {rule['end']!r}" + (f", the statute cite before {rule['split']!r} kept apart" if rule.get("split") else "")))
             stats["cut_ok"][s] += 1
@@ -670,7 +682,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                     searched[s2].append(f"the '{note}' text before the {rule['label']!r}: only {cite!r} (the list is in the bill's index, not cut)")
                 else:
                     add(line(bill_key, s2, rows[s2], id=f"{s2}:cut:{sha}", status="have", label="statutes cited with the synopsis",
-                             version=note, read_from=kind, how="cut_from_text", extractor=extract_step(kind),
+                             version=note, read_from=kind, how="cut_from_text", extractor=ext,
                              not_checked=nc + ["cut_not_compared"], items=[x.strip() for x in re.split(r"\s{2,}", cite) if x.strip()],
                              caveats=["cut_by_rule"] + ([rule["items_caveat"]] if rule.get("items_caveat") else []), state_note="the statute cite printed before the synopsis; a long list is only in the bill's index ('See Index'), not cut"))
 
