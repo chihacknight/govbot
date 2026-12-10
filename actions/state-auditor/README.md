@@ -38,9 +38,9 @@ this auditor can detect", never "verified".
    and `insertions`/`deletions` (changed lines, not bills) are never printed.
 3. Skipped bills inside a success: the "Bill X did not scrape due to the page scraping error" lines in
    `errors` (only the first 5 are kept, so more is flagged), plus `skipped_items`.
-4. A run that concluded "failure": its failed job's log is read once (one API call per failed run) and the
+4. A run that concluded "failure": its failed job's log is read (one API call per failed run) and the
    **last exception line** is kept (`cause.py`), e.g. `scrapelib.HTTPError: 429 while retrieving https://…`.
-   The daily log shows that line. No exception in the log: the step that failed. Log not read: "failed
+   The daily log shows that line as code, so markdown never changes it. No exception in the log: the step that failed. Log not read: "failed
    before recording a result (log not read: why)", never a guess. A read that failed (a timeout, a reset
    connection, a 403) is tried again on each audit for 48 h, like a summary that couldn't be read; a log
    that's gone (404, 410) is final at once.

@@ -35,6 +35,17 @@ OURS = {"407"}
 MAYBE_SHARED = re.compile(r"^(\S+) (403|5\d\d) (\S+)$")
 
 
+def code(text):
+    """Text from a log as a markdown code span, so the daily log and issue show it as written: `__VIEWSTATE`
+    isn't bold, `#123` doesn't link an issue, `@name` doesn't notify anyone. A backtick in the text gets a
+    longer fence."""
+    text = " ".join(str(text).split())
+    longest = max((len(m) for m in re.findall(r"`+", text)), default=0)
+    fence = "`" * (longest + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
 def last_exception(log):
     """The last Python exception line in a job log, or None.
 

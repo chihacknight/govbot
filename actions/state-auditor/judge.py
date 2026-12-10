@@ -120,7 +120,7 @@ def read_run(run, wh, wh_day_counts, now, cfg, wh_failed=False):
             v["cause"] = _cause(run, conclusion, ft)
             line = (run.get("failure") or {}).get("line")
             if line:
-                v["reason"] += f": {line}"
+                v["reason"] += f": {cause_mod.code(line)}"
             elif not (ft and ft != "NONE"):
                 v["reason"] += " (see its log)"
         elif fresh and ft == "NONE":
@@ -186,7 +186,7 @@ def _failure_words(failure):
     if failure is None:
         return "failed before recording a result (its log wasn't read)"
     if failure.get("line"):
-        return failure["line"]
+        return cause_mod.code(failure["line"])
     if failure.get("log_error"):
         return f"failed before recording a result (log not read: {failure['log_error']})"
     if failure.get("step"):
@@ -539,7 +539,7 @@ def judge(facts, settings_doc, state, now):
                 if len(g["states"]) >= glob["fleet_min_states"] and len(g["hosts"]) > 1:
                     maybe_shared |= g["names"]
                     report["possibly_shared"].append(
-                        f"{len(g['names'])} repos in {len(g['states'])} states got `{cls}` {status} from "
+                        f"{len(g['names'])} repos in {len(g['states'])} states got {cause_mod.code(cls)} {status} from "
                         f"{len(g['hosts'])} different sites on {newest} ({', '.join(sorted(g['names']))}): possibly "
                         f"one cause on our side (the runners' addresses or the proxy), not confirmed; each is "
                         f"counted as its own state's problem.")
@@ -770,14 +770,14 @@ def _cause_label(c):
         return "cause unknown (their logs weren't read)"
     if c.startswith("no exception; failed in step "):
         return f"a failure in step \"{c[len('no exception; failed in step '):]}\", with no exception in the logs"
-    return f"`{c}`"
+    return cause_mod.code(c)
 
 
 def _fleet_check(c):
     if c == cause_mod.UNREAD or c.startswith("no exception"):
         return ("the failed step in the newest runs' logs, then a change merged to govbot main just before the "
                 "first failed day (the Oct–Nov 2026 outage was Python 3.9 removed from the runners)")
-    return f"what these runs share that gives `{c}`: a change merged to govbot main, a dependency, or the runners"
+    return f"what these runs share that gives {cause_mod.code(c)}: a change merged to govbot main, a dependency, or the runners"
 
 
 def _run_line(v, repo, cfg):

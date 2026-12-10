@@ -607,7 +607,7 @@ class FailureCauses(unittest.TestCase):
                          ["3 repos failed on 2026-12-10 (AK 34, NY 2025-2026, WI 2025), each for its own reason: "
                           "not a fleet problem; see each one below."])
         lines = [l for x in rep["runs"] for l in x["lines"]]
-        self.assertTrue(any(l.startswith(f"failed: {WI_429}") for l in lines))
+        self.assertTrue(any(l.startswith(f"failed: `{WI_429}`") for l in lines))
         self.assertFalse(any("failed before recording a result" in l for l in lines))
 
     def test_each_for_its_own_reason_only_when_shown(self):
@@ -631,6 +631,19 @@ class FailureCauses(unittest.TestCase):
                     repo("CC", failing(20, 1, "OSError: three"))]
         _, rep = audit(distinct)
         self.assertIn("each for its own reason", rep["separate_failures"][0])
+
+    def test_exception_lines_are_code(self):
+        """Review #464, 10: an exception line is shown as written, never as markdown."""
+        line = "KeyError: '__VIEWSTATE' on bill #123 for @someone"
+        _, rep = audit([repo("XX", failing(1, 1, line))])
+        self.assertIn(f"`{line}`", rep["runs"][0]["lines"][0])
+        self.assertIn(f"`{line}`", render.daily_log(rep))
+        self.assertEqual(cause.code("ValueError: a `b` c"), "``ValueError: a `b` c``")
+        self.assertEqual(cause.code("`x`"), "`` `x` ``")
+        self.assertEqual(cause.code("a\nb"), "`a b`")
+        repos = [repo(n, failing(100 * k, 1, line)) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        _, rep = audit(repos)
+        self.assertIn(f"`{cause.cause_key({'line': line})}`", rep["fleet"][0])  # the key: digits taken out
 
     def test_one_cause_in_three_states_is_one_fleet_line(self):
         err = "ModuleNotFoundError: No module named 'openstates'"
