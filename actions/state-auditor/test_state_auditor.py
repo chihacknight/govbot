@@ -76,15 +76,21 @@ class RealDays(unittest.TestCase):
         # warning_history has entries for only a few October days in these repos; their summaries expired
         self.assertEqual(unknown, ["DC", "MI", "MP", "NJ", "OH", "USA"])
 
-    def test_outage_is_one_fleet_item(self):
+    def test_outage_is_one_fleet_item_and_each_states_own(self):
+        """The 10-30 to 11-01 outage (9 states, logs unread): one fleet item, which says a shared cause isn't
+        confirmed. Tamara, 12-10 (the strict rule): an unconfirmed grouping keeps no failure out of a state's
+        streak, so each state that reaches 3 bad runs needs you too, on the day it does."""
         days = [d for d in october_to_december() if D("2026-10-30") <= d[0].date() <= D("2026-11-26")]
         items = opened(days)
         self.assertEqual([w for _, w in items if w.startswith("Fleet")],
                          ["Fleet: 9 states failing on the same days, 3 days in a row (9 repos on 2026-11-01); "
                           "their logs weren't read, so a shared cause isn't confirmed"])
-        self.assertEqual([i for i in items if not i[1].startswith("Fleet")], [], "no per-state items during the outage")
+        self.assertEqual([(d, w.split(":")[0]) for d, w in items if not w.startswith("Fleet")],
+                         [("2026-10-30", "MI"), ("2026-10-31", "DC"), ("2026-10-31", "NJ"),
+                          ("2026-11-01", "MP"), ("2026-11-01", "OH"), ("2026-11-01", "USA")])
+        self.assertTrue(all("its log wasn't read" in w for _, w in items if not w.startswith("Fleet")))
         lines = [line for _, _, rep in days[:2] for line in rep["fleet"]]
-        self.assertEqual(len(lines), 2)  # day 1 and 2: a fleet line in the daily log, not "needs you" yet
+        self.assertEqual(len(lines), 2)  # day 1 and 2: a fleet line in the daily log, not a fleet item yet
 
     def test_fleet_item_clears_after_the_outage(self):
         days = october_to_december()
@@ -98,10 +104,16 @@ class RealDays(unittest.TestCase):
         self.assertEqual([w for _, w in opened(days) if "no scheduled run" in w], [])
 
     def test_dc_three_fallbacks_in_december(self):
-        """DC fell back to its old data on 12-01, 12-03 and 12-04 (green runs), then updated 12-05."""
+        """DC fell back to its old data on 12-01, 12-03 and 12-04 (green runs), then updated 12-05. Under the
+        strict rule (Tamara, 12-10) DC's item opened in the outage (10-31) and cleared with its 11-28 update; the
+        December fallbacks bring it back on 12-04 as the same item (back within 2 runs), not a new one."""
         days = october_to_december()
-        self.assertIn(("2026-12-04", "DC: data not updated for 3 scheduled runs in a row: error not recorded; kept the last data"),
-                      opened(days, "DC"))
+        dec4 = next(s for t, s, _ in days if t.date() == D("2026-12-04"))
+        it = dec4["items"]["stale:govbot-openstates-scrapers/dc-legislation"]
+        self.assertEqual(it["what"], "DC: data not updated for 3 scheduled runs in a row: error not recorded; kept the last data")
+        self.assertEqual(it["opened_at"][:10], "2026-10-31")
+        nov28 = next(s for t, s, _ in days if t.date() == D("2026-11-28"))
+        self.assertNotIn("stale:govbot-openstates-scrapers/dc-legislation", nov28["items"])
         self.assertNotIn("stale:govbot-openstates-scrapers/dc-legislation", days[-1][1]["items"])
 
 
@@ -911,9 +923,12 @@ class FailureCauses(unittest.TestCase):
             self.assertIn(f"failed on 2026-12-10 the same way, {how} (AA, BB, CC), but a shared cause isn't confirmed", line)
         repos = [repo(n, failing(100 * k, 3, None)) for k, n in enumerate(["AA", "BB", "CC"], 1)]
         state, rep = audit(repos)
-        it, = rep["new_items"]
+        it, = [i for i in rep["new_items"] if i["kind"] == "fleet"]
         self.assertIn("failing the same way", it["what"])
         self.assertIn("a shared cause isn't confirmed", it["what"])
+        # Tamara, 12-10: an unconfirmed grouping keeps no failure out of a streak, so each state needs you too.
+        self.assertEqual(sorted((i["name"], i["count"]) for i in rep["new_items"] if i["kind"] != "fleet"),
+                         [("AA", 3), ("BB", 3), ("CC", 3)])
         for c in ("stuck", "cancelled", "timed out", "failure type SCRAPE_FAILED", cause.UNREAD,
                   "no exception; failed in step X"):
             self.assertFalse(cause.specific(c), c)
@@ -953,8 +968,9 @@ class FailureCauses(unittest.TestCase):
     def test_state_from_before_causes_is_migrated(self):
         """Review #464, 8: verdicts saved before causes were read are "log not read" (grouped by day, not
         confirmed), and the old fleet item keeps its start under that cause, so the first audit after the
-        change neither drops it nor opens per-state items the same day. When the next failures have their own
-        causes, the old item closes and the log says why."""
+        change doesn't drop it. Unconfirmed, its failures still count in each state's streak (Tamara, 12-10), so
+        the states' own items open the same day. When the next failures have their own causes, the old item
+        closes and the log says why."""
         import judge as judge_mod
         repos = [repo(n, failing(100 * k, 3, "ValueError: same")) for k, n in enumerate(["AA", "BB", "CC"], 1)]
         state, _ = audit(repos)
@@ -966,8 +982,9 @@ class FailureCauses(unittest.TestCase):
         for r in repos:
             r["runs"] = []
         state, rep = audit(repos, now=NOW + dt.timedelta(hours=1), state=state)
-        self.assertEqual(rep["new_items"], [])
-        self.assertEqual([it["name"] for it in rep["open_items"]], ["Fleet"])
+        self.assertEqual(sorted((it["name"], it["kind"], it["count"]) for it in rep["new_items"]),
+                         [("AA", "failed", 3), ("BB", "failed", 3), ("CC", "failed", 3)])
+        self.assertEqual(sorted(it["name"] for it in rep["open_items"]), ["AA", "BB", "CC", "Fleet"])
         new_key = judge_mod.fleet_key(cause.UNREAD)
         self.assertEqual(state["items"][new_key]["since"], old_item["since"])
         self.assertIn("a shared cause isn't confirmed", state["items"][new_key]["what"])
@@ -979,7 +996,7 @@ class FailureCauses(unittest.TestCase):
         self.assertNotIn(new_key, state["items"])
         self.assertTrue(any("is closed: it grouped failures by day before their logs were read" in line
                             for line in rep["fleet"]), rep["fleet"])
-        self.assertEqual(rep["new_items"], [])  # one day of each state's own cause isn't a streak yet
+        self.assertEqual(rep["new_items"], [])  # each state's item was already open: the same item, not a new one
 
     def test_closed_message_only_for_the_migrated_item(self):
         """Review #464, second 4: an unread-logs fleet item of today's code closes without the migration's
@@ -992,12 +1009,42 @@ class FailureCauses(unittest.TestCase):
                 r["failure"] = dict(unread)
             repos.append(repo(n, runs))
         state, rep = audit(repos)
-        self.assertEqual([it["kind"] for it in rep["new_items"]], ["fleet"])
+        self.assertEqual(sorted(it["kind"] for it in rep["new_items"]), ["failed", "failed", "failed", "fleet"])
         for k, r in enumerate(repos, 1):
             r["runs"] = daily(900 + 10 * k, 1, lambda _: fresh(), end="2026-12-13T05:00:00")
         state, rep = audit(repos, now=at("2026-12-13T20:00:00"), state=state)
         self.assertFalse(any(k.startswith("fleet:") for k in state["items"]))
         self.assertFalse(any("is closed" in line for line in rep["fleet"]), rep["fleet"])
+
+    def test_unconfirmed_fleet_days_still_count_in_each_streak(self):
+        """12-10, the first audit after #464: AK, NY and WI failed 12-07, 12-08 and 12-09. The 12-07/08 logs
+        weren't read (verdicts from before causes), so those days were an unconfirmed 2-day grouping; 12-09 had
+        each state's own cause. Each state failed 3 scheduled runs in a row, so each needs you, though the
+        grouping kept them out before (Tamara: only a confirmed shared cause keeps a failure out of a streak)."""
+        unread = {"line": None, "step": STEP, "log_error": None, "retry": False}
+        own = {"AK 34": "scrapelib.HTTPError: 429 while retrieving https://www.akleg.gov/basis/Journal",
+               "NY 2025-2026": "openstates.exceptions.CommandError: no sessions from NewYork.get_session_list()",
+               "WI 2025": "scrapelib.HTTPError: 429 while retrieving https://docs.legis.wisconsin.gov/2025/x"}
+        repos = []
+        for k, (n, line) in enumerate(own.items(), 1):
+            runs = failing(100 * k, 3, line, end="2026-12-09T18:00:00")
+            for r in runs[:2]:
+                r["failure"] = dict(unread, log_error="job log download: HTTP 500")
+            st, sess = n.split()
+            repos.append(repo(n, runs, state=st.lower(), session=sess))
+        state, rep = audit(repos)
+        self.assertIn("3 repos in 3 states failed on 2026-12-08 (AK 34, NY 2025-2026, WI 2025)", rep["fleet"][0])
+        self.assertIn("a shared cause isn't confirmed; 2 day(s) in a row", rep["fleet"][0])
+        self.assertEqual(sorted((it["name"], it["kind"], it["count"]) for it in rep["new_items"]),
+                         [("AK 34", "failed", 3), ("NY 2025-2026", "failed", 3), ("WI 2025", "failed", 3)])
+        self.assertFalse(any(k.startswith("fleet:") for k in state["items"]))
+        # A confirmed shared cause still counts once, as the fleet's: the same 3 days with one exception.
+        for r in repos:
+            for run in r["runs"]:
+                run["failure"] = {"line": "ModuleNotFoundError: No module named 'openstates'", "step": STEP,
+                                  "log_error": None}
+        state, rep = audit(repos)
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["fleet"])
 
     def test_a_manual_runs_before_is_the_data_repos_count(self):
         """12-10: NY 2025-2026's first good run (manual) said +10,908 (14,647 → 25,555): the summary's "before"

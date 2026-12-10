@@ -388,6 +388,13 @@ def judge(facts, settings_doc, state, now):
                     for d, by_cause in failed_by_day.items()}
     fleet_groups = {d: g for d, g in fleet_groups.items() if g}
     fleet_keys = {(d, c) for d, g in fleet_groups.items() for c in g}
+    # Only a confirmed shared cause (an exception, cause.specific) takes a day out of each state's streak: it is
+    # counted once, as the fleet's. A grouping by day ("log not read") or by a generic way of failing isn't shown
+    # to be one problem, so each failure still counts in its own state's streak, however long the grouping
+    # (Tamara, 12-10: AK, NY and WI failed 12-07/08/09, and an unconfirmed 12-07/08 grouping kept all three out
+    # of "needs you"; since #464 such a grouping means unread logs or a generic failure, where a per-state
+    # problem is most likely to hide).
+    streak_skip = {(d, c) for d, c in fleet_keys if cause_mod.specific(c)}
 
     candidates = {}
 
@@ -422,7 +429,7 @@ def judge(facts, settings_doc, state, now):
                 break
             if v["result"] == "unknown":
                 continue
-            if v["result"] in ("failed", "stuck") and (v["created_at"][:10], v.get("cause")) in fleet_keys:
+            if v["result"] in ("failed", "stuck") and (v["created_at"][:10], v.get("cause")) in streak_skip:
                 continue
             n_bad += 1
             first = v
@@ -533,8 +540,8 @@ def judge(facts, settings_doc, state, now):
     # Fleet failures: per shared cause, days in a row back from the newest (a day with no scheduled runs
     # at all is skipped).
     # Every cause with a fleet day in the last 2 days gets its line or item, not only the newest day's:
-    # their failures are kept out of the states' streaks, so a cause left out here would vanish from both
-    # (review #464, third 1).
+    # a confirmed cause's failures are kept out of the states' streaks, so a cause left out here would vanish
+    # from both (review #464, third 1).
     recent = {}  # cause -> its newest fleet day
     for d, g in fleet_groups.items():
         if (now.date() - dt.date.fromisoformat(d)).days <= 2:

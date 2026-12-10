@@ -64,7 +64,10 @@ this auditor can detect", never "verified".
   offline? …" as one line for everything waiting on a self-hosted runner); no scheduled run for over 54 h
   (over 30 h: a daily-log line); a schedule switched off by GitHub.
 - **Fleet:** 3+ **states** failing on the same day **with the same cause** is one fleet item (3 days in a row
-  → needs you), and those failures don't open per-state items. The cause is the exception's class plus, for
+  → needs you). Only a confirmed shared cause (one that names an exception) keeps those failures out of the
+  states' streaks; failures grouped without one (unread logs, the same way of failing) still count in each
+  state's streak, so a long unconfirmed grouping opens per-state items as well as the fleet item (Tamara,
+  12-10: AK 34, NY 2025-2026 and WI 2025 each failed 3 days in a row and no item opened). The cause is the exception's class plus, for
   HTTP errors, the status and the site (`scrapelib.HTTPError 429 www.akleg.gov`), otherwise the message with
   URLs, numbers, memory addresses, temp paths and scraper names taken out; with no exception, the failed step. Only a cause that names an
   exception is "the same error … one fleet problem". Runs failing the same way without one (no exception in
