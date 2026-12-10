@@ -243,7 +243,8 @@ def read_document(kind, body):
         import bs4
         got = _extract_fn("html_extractor", "extract_text_from_html")(body)
         tool = {"by": "govbot substance builder", "tools": "govbot extract's extract_text_from_html (BeautifulSoup, html.parser)",
-                "tool_used": "BeautifulSoup html.parser", "version": f"beautifulsoup4 {bs4.__version__}"}
+                "tool_used": "BeautifulSoup html.parser",  # html.parser is Python's own: its version matters too
+                "version": f"beautifulsoup4 {bs4.__version__}, Python {platform.python_version()}"}
     return (None if "error" in got else got.get("raw_text", "")), tool, got.get("error")
 
 

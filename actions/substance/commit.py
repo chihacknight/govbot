@@ -9,8 +9,9 @@ It refuses unless:
 - build.py's run for this state finished with every check passing (<st>.checks.json ok, every original
   re-hashed), for every bill (no --limit), from this repo's current commit, with no uncommitted changes in
   the session's folder, and with one made_by naming a builder commit without local changes;
-- every file to add is new: no path already in the commit, none that differs from one already there, or
-  from another added one, only in upper/lower case (a clone on macOS or Windows would lose one of them);
+- every file to add is new: no path already in the commit, and no file or folder name that differs from
+  one already there, or from another added one, only in upper/lower case (a clone on macOS or Windows
+  would lose one of them, or merge two folders);
 - every document's blob hashes to the sha256 the lines and documents.json name, and has the right size.
 
 Then it checks the commit it made: against its parent, only additions, exactly the files intended, each
@@ -35,7 +36,7 @@ def main():
     repo, out, branch = arg("--repo"), arg("--out"), arg("--branch")
     if not (repo and out and branch):
         fail("--repo, --out and --branch are all needed")
-    if branch in ("main", "master", "files"):
+    if branch.lower() in ("main", "master", "files"):  # "MAIN" too: on macOS or Windows it's the same ref file
         fail(f"the branch must be a new local one, not {branch!r}")
     sess = json.load(open(f"{HERE}/states.json"))[st]["session"]
     rel_base = f"country:us/state:{st}/sessions/{sess}/bills"
@@ -87,12 +88,17 @@ def main():
     clash = set(add) & set(have)
     if clash:
         fail(f"{len(clash)} paths already in {head[:12]}, e.g. {sorted(clash)[:3]}")
-    folded = collections.defaultdict(list)
-    for p in have + list(add):
-        folded[p.lower()].append(p)
-    case = [v for k, v in folded.items() if len(v) > 1 and any(p in add for p in v)]
+    def folders(p):
+        parts = p.split("/")[:-1]
+        return ["/".join(parts[:i]) + "/" for i in range(1, len(parts) + 1)]
+    old_names = set(have) | {f for p in have for f in folders(p)}
+    new_names = (set(add) | {f for p in add for f in folders(p)}) - old_names
+    folded = collections.defaultdict(set)
+    for p in old_names | new_names:  # files and folders: "bills/hb1/" beside "bills/HB1/" is one folder on macOS
+        folded[p.lower()].add(p)
+    case = [sorted(v) for v in folded.values() if len(v) > 1 and v & new_names]
     if case:
-        fail(f"{len(case)} added paths differ from another only in case, e.g. {case[:3]}")
+        fail(f"{len(case)} added files or folders differ from another only in case, e.g. {case[:3]}")
 
     # 4. Blobs, checked against what the lines say, then a temporary index from HEAD plus the new files.
     entries = []
