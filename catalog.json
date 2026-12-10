@@ -58,9 +58,27 @@
         {
           "repo": "govbot-history/al-legislation-data",
           "status": "history",
-          "sessions": "all",
+          "sessions": "every session without its own repo below",
           "browse": "https://github.com/govbot-history/al-legislation-data",
           "data_json": "https://raw.githubusercontent.com/govbot-history/al-legislation-data/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-archive/al-2025rs",
+          "status": "archive",
+          "sessions": [
+            "2025rs"
+          ],
+          "browse": "https://github.com/govbot-archive/al-2025rs",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/al-2025rs/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-archive/al-2026rs",
+          "status": "archive",
+          "sessions": [
+            "2026rs"
+          ],
+          "browse": "https://github.com/govbot-archive/al-2026rs",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/al-2026rs/HEAD/data.json"
         }
       ]
     },
@@ -86,6 +104,15 @@
           "data_json": "https://raw.githubusercontent.com/govbot-data/ar-2027/HEAD/data.json"
         },
         {
+          "repo": "govbot-archive/ar-2025",
+          "status": "archive",
+          "sessions": [
+            "2025"
+          ],
+          "browse": "https://github.com/govbot-archive/ar-2025",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/ar-2025/HEAD/data.json"
+        },
+        {
           "repo": "govbot-archive/ar-2026f",
           "status": "archive",
           "sessions": [
@@ -93,6 +120,15 @@
           ],
           "browse": "https://github.com/govbot-archive/ar-2026f",
           "data_json": "https://raw.githubusercontent.com/govbot-archive/ar-2026f/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-archive/ar-2026s1",
+          "status": "archive",
+          "sessions": [
+            "2026S1"
+          ],
+          "browse": "https://github.com/govbot-archive/ar-2026s1",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/ar-2026s1/HEAD/data.json"
         }
       ]
     },
@@ -232,13 +268,22 @@
           "data_json": "https://raw.githubusercontent.com/govbot-history/ct-legislation-data/HEAD/data.json"
         },
         {
-          "repo": "govbot-data/ct-2025",
-          "status": "session",
+          "repo": "govbot-archive/ct-2025",
+          "status": "archive",
           "sessions": [
             "2025"
           ],
-          "browse": "https://github.com/govbot-data/ct-2025",
-          "data_json": "https://raw.githubusercontent.com/govbot-data/ct-2025/HEAD/data.json"
+          "browse": "https://github.com/govbot-archive/ct-2025",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/ct-2025/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-archive/ct-2026",
+          "status": "archive",
+          "sessions": [
+            "2026"
+          ],
+          "browse": "https://github.com/govbot-archive/ct-2026",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/ct-2026/HEAD/data.json"
         }
       ]
     },
@@ -269,13 +314,13 @@
           "data_json": "https://raw.githubusercontent.com/govbot-history/de-legislation-data/HEAD/data.json"
         },
         {
-          "repo": "govbot-data/de-153",
-          "status": "session",
+          "repo": "govbot-archive/de-153",
+          "status": "archive",
           "sessions": [
             "153"
           ],
-          "browse": "https://github.com/govbot-data/de-153",
-          "data_json": "https://raw.githubusercontent.com/govbot-data/de-153/HEAD/data.json"
+          "browse": "https://github.com/govbot-archive/de-153",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/de-153/HEAD/data.json"
         }
       ]
     },
@@ -635,9 +680,27 @@
         {
           "repo": "govbot-history/md-legislation-data",
           "status": "history",
-          "sessions": "all",
+          "sessions": "every session without its own repo below",
           "browse": "https://github.com/govbot-history/md-legislation-data",
           "data_json": "https://raw.githubusercontent.com/govbot-history/md-legislation-data/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-archive/md-2025",
+          "status": "archive",
+          "sessions": [
+            "2025"
+          ],
+          "browse": "https://github.com/govbot-archive/md-2025",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/md-2025/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-archive/md-2026",
+          "status": "archive",
+          "sessions": [
+            "2026"
+          ],
+          "browse": "https://github.com/govbot-archive/md-2026",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/md-2026/HEAD/data.json"
         }
       ]
     },
@@ -878,13 +941,13 @@
           "data_json": "https://raw.githubusercontent.com/govbot-data/nc-2025/HEAD/data.json"
         },
         {
-          "repo": "govbot-data/nc-2025e1",
-          "status": "session",
+          "repo": "govbot-archive/nc-2025e1",
+          "status": "archive",
           "sessions": [
             "2025E1"
           ],
-          "browse": "https://github.com/govbot-data/nc-2025e1",
-          "data_json": "https://raw.githubusercontent.com/govbot-data/nc-2025e1/HEAD/data.json"
+          "browse": "https://github.com/govbot-archive/nc-2025e1",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/nc-2025e1/HEAD/data.json"
         }
       ]
     },
@@ -988,9 +1051,45 @@
         {
           "repo": "govbot-history/nm-legislation-data",
           "status": "history",
-          "sessions": "all",
+          "sessions": "every session without its own repo below",
           "browse": "https://github.com/govbot-history/nm-legislation-data",
           "data_json": "https://raw.githubusercontent.com/govbot-history/nm-legislation-data/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-archive/nm-2025",
+          "status": "archive",
+          "sessions": [
+            "2025"
+          ],
+          "browse": "https://github.com/govbot-archive/nm-2025",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/nm-2025/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-archive/nm-2025s1",
+          "status": "archive",
+          "sessions": [
+            "2025S1"
+          ],
+          "browse": "https://github.com/govbot-archive/nm-2025s1",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/nm-2025s1/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-archive/nm-2025s2",
+          "status": "archive",
+          "sessions": [
+            "2025S2"
+          ],
+          "browse": "https://github.com/govbot-archive/nm-2025s2",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/nm-2025s2/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-archive/nm-2026",
+          "status": "archive",
+          "sessions": [
+            "2026"
+          ],
+          "browse": "https://github.com/govbot-archive/nm-2026",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/nm-2026/HEAD/data.json"
         }
       ]
     },
@@ -1124,6 +1223,24 @@
           ],
           "browse": "https://github.com/govbot-archive/or-2025r1",
           "data_json": "https://raw.githubusercontent.com/govbot-archive/or-2025r1/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-archive/or-2025s1",
+          "status": "archive",
+          "sessions": [
+            "2025S1"
+          ],
+          "browse": "https://github.com/govbot-archive/or-2025s1",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/or-2025s1/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-archive/or-2026r1",
+          "status": "archive",
+          "sessions": [
+            "2026R1"
+          ],
+          "browse": "https://github.com/govbot-archive/or-2026r1",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/or-2026r1/HEAD/data.json"
         }
       ]
     },
@@ -1209,13 +1326,13 @@
           "data_json": "https://raw.githubusercontent.com/govbot-history/sc-legislation-data/HEAD/data.json"
         },
         {
-          "repo": "govbot-data/sc-2025-2026",
-          "status": "session",
+          "repo": "govbot-archive/sc-2025-2026",
+          "status": "archive",
           "sessions": [
             "2025-2026"
           ],
-          "browse": "https://github.com/govbot-data/sc-2025-2026",
-          "data_json": "https://raw.githubusercontent.com/govbot-data/sc-2025-2026/HEAD/data.json"
+          "browse": "https://github.com/govbot-archive/sc-2025-2026",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/sc-2025-2026/HEAD/data.json"
         }
       ]
     },

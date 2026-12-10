@@ -3,9 +3,29 @@
   "org": "govbot-archive",
   "repos": [
     {
+      "repo": "govbot-archive/al-2025rs",
+      "state": "al",
+      "session": "2025rs"
+    },
+    {
+      "repo": "govbot-archive/al-2026rs",
+      "state": "al",
+      "session": "2026rs"
+    },
+    {
+      "repo": "govbot-archive/ar-2025",
+      "state": "ar",
+      "session": "2025"
+    },
+    {
       "repo": "govbot-archive/ar-2026f",
       "state": "ar",
       "session": "2026F"
+    },
+    {
+      "repo": "govbot-archive/ar-2026s1",
+      "state": "ar",
+      "session": "2026S1"
     },
     {
       "repo": "govbot-archive/az-57th-1st-regular",
@@ -36,6 +56,21 @@
       "repo": "govbot-archive/co-2026a",
       "state": "co",
       "session": "2026A"
+    },
+    {
+      "repo": "govbot-archive/ct-2025",
+      "state": "ct",
+      "session": "2025"
+    },
+    {
+      "repo": "govbot-archive/ct-2026",
+      "state": "ct",
+      "session": "2026"
+    },
+    {
+      "repo": "govbot-archive/de-153",
+      "state": "de",
+      "session": "153"
     },
     {
       "repo": "govbot-archive/fl-2026",
@@ -113,6 +148,16 @@
       "session": "2026"
     },
     {
+      "repo": "govbot-archive/md-2025",
+      "state": "md",
+      "session": "2025"
+    },
+    {
+      "repo": "govbot-archive/md-2026",
+      "state": "md",
+      "session": "2026"
+    },
+    {
       "repo": "govbot-archive/mn-2025s1",
       "state": "mn",
       "session": "2025s1"
@@ -158,6 +203,11 @@
       "session": "2025"
     },
     {
+      "repo": "govbot-archive/nc-2025e1",
+      "state": "nc",
+      "session": "2025E1"
+    },
+    {
       "repo": "govbot-archive/nh-2025",
       "state": "nh",
       "session": "2025"
@@ -165,6 +215,26 @@
     {
       "repo": "govbot-archive/nh-2026",
       "state": "nh",
+      "session": "2026"
+    },
+    {
+      "repo": "govbot-archive/nm-2025",
+      "state": "nm",
+      "session": "2025"
+    },
+    {
+      "repo": "govbot-archive/nm-2025s1",
+      "state": "nm",
+      "session": "2025S1"
+    },
+    {
+      "repo": "govbot-archive/nm-2025s2",
+      "state": "nm",
+      "session": "2025S2"
+    },
+    {
+      "repo": "govbot-archive/nm-2026",
+      "state": "nm",
       "session": "2026"
     },
     {
@@ -188,6 +258,16 @@
       "session": "2025R1"
     },
     {
+      "repo": "govbot-archive/or-2025s1",
+      "state": "or",
+      "session": "2025S1"
+    },
+    {
+      "repo": "govbot-archive/or-2026r1",
+      "state": "or",
+      "session": "2026R1"
+    },
+    {
       "repo": "govbot-archive/ri-2025",
       "state": "ri",
       "session": "2025"
@@ -196,6 +276,11 @@
       "repo": "govbot-archive/ri-2026",
       "state": "ri",
       "session": "2026"
+    },
+    {
+      "repo": "govbot-archive/sc-2025-2026",
+      "state": "sc",
+      "session": "2025-2026"
     },
     {
       "repo": "govbot-archive/sd-2025",

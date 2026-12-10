@@ -123,11 +123,7 @@ states:
     scrapers: bills votes
     labels:
     - working
-    sessions:
-    - id: '2025'
-      schedule: manual
-      # Finished; no data repo holds it. Seeded by hand from the raw-history restore (no votes:
-      # the votes scraper never ran), then one manual `bills votes` scrape adds OpenStates' votes.
+    sessions: []
     old_repos:
       status: history
       scraper: govbot-history/ct-legislation-scraper
@@ -151,11 +147,7 @@ states:
     - working
     scraper_labels:
     - working
-    sessions:
-    - id: '153'
-      seed: true
-      # Catch-up (2026-12-06): paused since 09-29; 41 bills have newer actions.
-      # Daily until the session is archived (12-06 rule).
+    sessions: []
     old_repos:
       status: history
       scraper: govbot-history/de-legislation-scraper
@@ -465,7 +457,6 @@ states:
     sessions:
     - id: '2025'
       seed: true
-    - id: '2025E1'
     old_repos:
       status: history
       scraper: govbot-history/nc-legislation-scraper
@@ -685,14 +676,7 @@ states:
     - working
     scraper_labels:
     - working
-    sessions:
-    - id: '2025-2026'
-      seed: true
-      runner: github
-      # Catch-up (2026-12-06): paused since 09-29; 4 bills have newer actions.
-      # Daily until the session is archived (12-06 rule).
-      # runner: github is a test: no address block is recorded for SC's proxy. It goes back to
-      # the proxy only if a GitHub run with a cold cache proves one.
+    sessions: []
     old_repos:
       status: history
       scraper: govbot-history/sc-legislation-scraper
