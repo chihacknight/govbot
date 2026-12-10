@@ -445,6 +445,17 @@ class BadDays(unittest.TestCase):
         self.assertEqual(s2["repos"], s1["repos"])
         self.assertEqual(s2["closed"], {})
 
+    def test_unreadable_list_on_the_first_run_saves_no_list(self):
+        """Review #467, 2: jurisdictions.yml unreadable on the very first run saves no list (not an empty one),
+        so the next good run saves it instead of naming every repo as added."""
+        facts = {"now": iso(NOW), "jurisdictions_error": "HTTP 502", "repos": []}
+        s1, _ = judge(facts, SETTINGS, None, NOW)
+        self.assertNotIn("repos", s1)
+        s2, rep = audit([repo("OH", daily(10, 3, lambda k: fresh())), repo("NJ", daily(20, 1, lambda k: fresh()))],
+                        now=NOW + dt.timedelta(days=1), state=s1)
+        self.assertEqual((rep["list_added"], rep["list_removed"], rep["list_first"]), ([], [], 2))
+        self.assertEqual(sorted(s2["repos"]), ["org/nj-scraper", "org/oh-scraper"])
+
     def test_daily_log_is_posted_last(self):
         import auditor
 

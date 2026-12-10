@@ -788,12 +788,16 @@ def judge(facts, settings_doc, state, now):
         if kept or key in listed or jur_error:  # a removed repo's runs age out, then the repo goes
             out_verdicts[key] = dict(sorted(kept.items()))
     new_state = {"version": 1, "last_run": (prev_run or now_s) if jur_error else now_s, "verdicts": out_verdicts,
-                 "repos": dict(sorted((prev_listed or {}).items())) if jur_error else dict(sorted(listed.items())),
                  "items": dict(sorted(items.items())), "cleared": dict(sorted(cleared.items())),
                  "closed": dict(sorted(closed.items())),
                  "new_bills_reported": {k: dict(sorted(v.items())) for k, v in sorted(reported_bills.items())},
                  "fleet_dropped_reported": sorted(d for d in fleet_dropped_reported
                                                   if ts(d) >= now - dt.timedelta(days=14))}
+    # The list this run checked. Unreadable jurisdictions.yml: the last list, kept; with none saved yet, no
+    # list at all, so the next run saves one instead of naming every repo as added (review #467, 2).
+    kept_list = prev_listed if jur_error else listed
+    if kept_list is not None:
+        new_state["repos"] = dict(sorted(kept_list.items()))
     return new_state, report
 
 
