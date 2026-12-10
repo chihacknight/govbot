@@ -1,4 +1,4 @@
-"""The report as markdown: the daily log, the "needs you" comment (only when something is new) and the
+"""The report as markdown: the daily log, the "needs you" comment (only when something is new or back) and the
 weekly summary (Sundays). Written for a teammate who hasn't followed along: plain words, since when,
 the evidence, what to check first. Facts only: never the scrape summary's guesses ("likely out of
 session"), never line counts (insertions/deletions count changed lines, not bills).
@@ -191,7 +191,7 @@ def _notes(r):
 
 def _item(it, back=False):
     if back:  # Tamara, 12-10: a problem back after clearing needs fixing again
-        when = f"back since {it['back_since'][:10]}; first opened {it['opened_at'][:10]}"
+        when = f"back since {it.get('back_since_prefix', '')}{it['back_since'][:10]}; first opened {it['opened_at'][:10]}"
     else:
         when = f"since {it.get('since_prefix', '')}{it['since'][:10]}"
     lines = [f"- {'Back: ' if back else ''}**{it['what']}** ({when})"]

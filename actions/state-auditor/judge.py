@@ -13,8 +13,7 @@ Tamara's notes; build plan decisions 5-8):
   `fleet_min_states` distinct states fail with the same cause is one fleet item. Only a confirmed shared cause
   (an exception) keeps those failures out of the states' streaks; failures grouped without one (unread logs,
   the same way of failing) still count in each state's streak (Tamara, 12-10). Failures with different causes
-  on the same day are each
-  their own state's problem, and count in its streak (12-08: AK 34, NY 2025-2026 and WI 2025 failed for
+  on the same day are each their own state's problem, and count in its streak (12-08: AK 34, NY 2025-2026 and WI 2025 failed for
   three different reasons and were wrongly called one fleet problem).
 - A day GitHub dropped for every expected repo is one fleet line, never "needs you".
 """
@@ -665,14 +664,16 @@ def judge(facts, settings_doc, state, now):
         back = closed.pop(k, None)
         if back is not None:  # its repo is checked again within 14 days: the same item, never new (review #467, 3)
             items[k] = dict(c, opened_at=back["opened_at"], last_seen=now_s, since=min(back["since"], c["since"]))
-            report["back_items"].append(dict(items[k], back_since=c["since"]))
+            # Unchecked while it was off the list: its start may be earlier than the runs read now.
+            report["back_items"].append(dict(items[k], back_since=c["since"], back_since_prefix="at least "))
             continue
         old = cleared.pop(k, None)
         same = old is not None and _same_item(old, c, verdicts, cfgs, now)
         items[k] = dict(c, opened_at=old["opened_at"] if same else now_s, last_seen=now_s,
                         since=min(old["since"], c["since"]) if same else c["since"])
         if same:  # its own start this time, not the merged one (DC: back since 12-01, first since 10-23)
-            report["back_items"].append(dict(items[k], back_since=c["since"]))
+            report["back_items"].append(dict(items[k], back_since=c["since"],
+                                             back_since_prefix=c.get("since_prefix", "")))
         else:
             report["new_items"].append(items[k])
     # No repo list (jurisdictions.yml unreadable): nothing was checked, so no item is cleared.

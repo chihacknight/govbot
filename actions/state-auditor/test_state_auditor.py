@@ -480,6 +480,7 @@ class BadDays(unittest.TestCase):
         # Tamara, 12-10: still broken when it's checked again, so it needs fixing now: posted as "Back".
         self.assertEqual([i["name"] for i in rep["back_items"]], ["VI"])
         self.assertIn("- Back: **VI: data not updated", render.needs_you(rep))
+        self.assertIn("(back since at least 2026-12-08;", render.needs_you(rep))  # unchecked while off the list
 
     def test_a_problem_back_after_clearing_is_posted_as_back(self):
         """Tamara, 12-10: Needs you is only what needs fixing now. A problem that clears (fixed itself: daily
