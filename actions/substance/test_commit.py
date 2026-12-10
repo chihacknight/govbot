@@ -25,6 +25,7 @@ class Commit(unittest.TestCase):
             open(f"{self.repo}/{BILLS}/{b}/metadata.json", "w").write("{}\n")
             open(f"{self.repo}/{BILLS}/{b}/{PDF.replace('HB1', b)}", "wb").write(PDF_BYTES)
             open(f"{self.repo}/{BILLS}/{b}/files/{b}_Introduced_extracted.txt", "w").write("words\n")
+        open(f"{self.repo}/README.md", "w").write("# Made-up legislature: a session (892)\n\nText.\n")
         git(t, "init", "-q", "-b", "main", self.repo)
         git(self.repo, "add", "-A")
         git(self.repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", "seed")
@@ -59,6 +60,10 @@ class Commit(unittest.TestCase):
     def run_commit(self, branch="substance-pilot", *more):
         return subprocess.run([sys.executable, "-I", f"{HERE}/commit.py", "tx", "--repo", self.repo, "--out", self.out,
                                "--branch", branch, *more], capture_output=True, text=True)
+
+    def run_readme(self, onto, branch, *more):
+        return subprocess.run([sys.executable, "-I", f"{HERE}/lean.py", "tx", "--repo", self.repo,
+                               "--readme-onto", onto, "--readme-branch", branch, *more], capture_output=True, text=True)
 
     def run_lean(self, files_branch="lean-files", main_branch="lean-main"):
         return subprocess.run([sys.executable, "-I", f"{HERE}/lean.py", "tx", "--repo", self.repo,
@@ -165,6 +170,37 @@ class Commit(unittest.TestCase):
         c = json.load(open(f"{self.out}/tx.checks.json")); c["files"] = 2
         json.dump(c, open(f"{self.out}/tx.checks.json", "w"))
         self.refused(self.run_commit(), "more than one branch")
+
+    # The files branch's README (lean.py --readme-onto).
+    def test_readme_is_tx_892s(self):
+        """lean.py writes, for tx-892, exactly the README of the reviewed pilot commit ac1c266f (blob 923388e5)."""
+        sys.path.insert(0, HERE)
+        import lean
+        body = lean.files_readme("Texas legislature: 89th Legislature, 2nd Called Session (2025) (892)",
+                                 "govbot-archive/tx-892", "country:us/state:tx/sessions/892/bills", True)
+        self.assertEqual(hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest(), "923388e53dd44c61f9e4fe73fda2b6393d90bc6c")
+
+    def test_readme_on_the_files_side(self):
+        self.assertEqual(self.run_lean().returncode, 0)
+        self.refused(self.run_readme("lean-files", "r0"), "give --github")  # no origin remote here
+        r = self.run_readme("lean-files", "r1", "--github", "example-org/tx-892")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.tree("r1"), self.tree("lean-files") | {"README.md"})
+        text = git(self.repo, "show", "r1:README.md")
+        self.assertTrue(text.startswith("# Made-up legislature: a session (892): originals\n"), text[:80])
+        self.assertIn(f"`{BILLS}/{{bill id}}/files/`", text)
+        self.assertIn("https://raw.githubusercontent.com/example-org/tx-892/files/{path}", text)
+        self.assertNotIn("files/documents/", text)  # no documents on this files side: no line about them
+        self.refused(self.run_readme("r1", "r2", "--github", "example-org/tx-892"), "already has a README")
+        self.refused(self.run_readme("lean-main", "r3", "--github", "example-org/tx-892"), "not a files side")
+        self.refused(self.run_readme("lean-files", "files", "--github", "example-org/tx-892"), "new local --readme-branch")
+        # with documents, the line about them is there
+        self.make_out(("HB1", "HB2"), docs=[(f"{BILLS}/HB1/files/documents/a.htm", b"<html>a</html>")], branch="files")
+        lean = ("--onto", "lean-main", "--files-onto", "lean-files", "--files-branch", "files-2")
+        self.assertEqual(self.run_commit("main-2", *lean).returncode, 0)
+        r = self.run_readme("files-2", "r4", "--github", "example-org/tx-892")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("- `files/documents/`: documents", git(self.repo, "show", "r4:README.md"))
 
     def test_uncommitted_change_in_session(self):
         open(f"{self.repo}/{BILLS}/HB1/metadata.json", "a").write(" ")
