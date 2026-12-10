@@ -192,8 +192,15 @@ exit_code=1
 # cached first page (the site's default session), so every non-default session
 # fails "Session ID not in bill list" (57th-1st-regular, 58th-1st-regular;
 # found 2026-12-05, same failure from the home runner and through the proxy).
+#
+# WI, AK: their sites answer 429 to fastmode's unthrottled requests, from
+# GitHub's runners and from the home runner alike. WI 2025 (docs.legis.wisconsin.gov)
+# got 429s on fiscal-estimate pages in every attempt, 12-08 to 12-10; on the home
+# runner (2026-12-10) it peaked at 407 requests in one minute. AK 34 (akleg.gov) got
+# 429s within minutes on 12-07 to 12-09. Without fastmode both run at the framework
+# default of 60 RPM (1 req/sec).
 FASTMODE_FLAG="--fastmode"
-if [ "${STATE}" = "nh" ] || [ "${STATE}" = "az" ]; then
+if [ "${STATE}" = "nh" ] || [ "${STATE}" = "az" ] || [ "${STATE}" = "wi" ] || [ "${STATE}" = "ak" ]; then
   FASTMODE_FLAG=""
 fi
 

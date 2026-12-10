@@ -103,6 +103,12 @@ echo "AZ has no fastmode either (its session switch re-GETs a cached URL)"
 run_case az az 58th-1st-regular ""
 expect "docker args" "$ARGS" "az bills session=58th-1st-regular --scrape"
 
+echo "WI and AK have no fastmode (their sites answer 429 to unthrottled requests)"
+run_case wi wi 2025 ""
+expect "docker args" "$ARGS" "wi bills session=2025 --scrape"
+run_case ak ak 34 ""
+expect "docker args" "$ARGS" "ak bills session=34 --scrape"
+
 echo "VA with no session: no special case any more (its old two-session repo has moved)"
 run_case va-plain va "" ""
 expect "docker args" "$ARGS" "va bills --scrape --fastmode"
