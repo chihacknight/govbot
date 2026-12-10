@@ -250,8 +250,9 @@ jobs:
 
       # Fetch govbot's processed legislation dataset, tag it with the embedding
       # model, and rebuild the dashboard's data.json before mdbook runs. We clone
-      # via `govbot clone` (every data repo jurisdictions.yml lists) rather than the raw
-      # openstates scraper repos, because `govbot logs`/`govbot tag` require
+      # every data repo `govbot clone --list` names (jurisdictions.yml's pairs, the
+      # history repos and govbot-archive) with scripts/clone_data_repos.sh, rather than
+      # the raw openstates scraper repos, because `govbot logs`/`govbot tag` require
       # govbot's OCD-files layout (country:/state:/sessions/.../logs). Every stage
       # that touches the network or the tagger degrades to a warning + the keyword
       # fallback (scripts/dashboard_tags.json) or, ultimately, the committed sample
