@@ -101,27 +101,37 @@ def test_the_cases_and_the_summary():
         assert got == SNAPSHOT.read_text(), f"summary changed (UPDATE_SNAPSHOTS=1 to accept):\n{got}"
 
 
-def test_a_fetch_that_delivers_less_is_set_aside_not_counted():
+def test_a_failed_clone_is_set_aside_not_counted_and_an_error_when_required():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         base = mirror(root)
-        # A git whose batch fetch silently leaves out the first file it was asked for.
+        # A git whose batch fetch silently leaves out the first file it was asked for, and
+        # whose clone of a folder named "hangs-up*" fails as if the connection dropped.
         fake = root / "fakegit"
         fake.mkdir()
         (fake / "git").write_text(
             "#!/bin/bash\n"
             'case " $* " in\n'
+            '  *" clone "*"/hangs-up"*) echo "fatal: the remote end hung up unexpectedly" >&2; exit 128 ;;\n'
             f'  *" fetch "*" --stdin "*) read -r _; exec "{GIT}" "$@" ;;\n'
             f'  *) exec "{GIT}" "$@" ;;\n'
             "esac\n")
         (fake / "git").chmod(0o755)
         repos = root / "repos"
-        r = run(base, repos, ["own/full full required"], path=fake)
+        r = run(base, repos, ["own/full full required", "own/full full-pair optional",
+                              "own/full hangs-up required", "own/full hangs-up-pair optional"], path=fake)
         assert r.returncode == 0, r.stderr
-        assert "cloned 0 " in r.stdout and "failed 1." in r.stdout, r.stdout
-        assert "1 of its 2 files outside files/ didn't arrive" in r.stdout, r.stdout
-        assert not (repos / "full").exists()
+        assert "cloned 0 " in r.stdout and "failed 4." in r.stdout, r.stdout
+        # The same for a clone that fails outright (not "not found"): error if required, warning if not.
+        assert "::error::a required repo did not clone, so its state is missing from the site: own/full: fatal: the remote end hung up" in r.stdout, r.stdout
+        assert "::warning::did not clone, not in the site: own/full: fatal: the remote end hung up" in r.stdout, r.stdout
+        assert "- own/full (required): 1 of its 2 files outside files/ didn't arrive" in r.stdout, r.stdout
+        # A required repo that fails is an error (its state's history is gone), an optional one a warning.
+        assert "::error::a required repo did not clone, so its state is missing from the site: own/full: 1 of its 2" in r.stdout, r.stdout
+        assert "::warning::did not clone, not in the site: own/full: 1 of its 2" in r.stdout, r.stdout
+        assert not (repos / "full").exists() and not (repos / "full-pair").exists()
         assert len(list((root / "repos.failed").glob("full.*/full/.git"))) == 1
+        assert len(list((root / "repos.failed").glob("full-pair.*/full-pair/.git"))) == 1
 
 
 def test_no_repos_on_stdin_is_an_error():
@@ -132,6 +142,6 @@ def test_no_repos_on_stdin_is_an_error():
 
 if __name__ == "__main__":
     test_the_cases_and_the_summary()
-    test_a_fetch_that_delivers_less_is_set_aside_not_counted()
+    test_a_failed_clone_is_set_aside_not_counted_and_an_error_when_required()
     test_no_repos_on_stdin_is_an_error()
     print("ok - clone_data_repos: all cases passed")

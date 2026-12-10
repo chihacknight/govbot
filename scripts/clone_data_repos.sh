@@ -80,7 +80,7 @@ clone_one() {
         echo "$repo" >> "$RESULTS/missing_required"
       fi
     else
-      echo "$repo: $(tail -1 "$log")" >> "$RESULTS/failed"
+      failed "$repo" "$need" "$(tail -1 "$log")"
     fi
     return 0
   fi
@@ -96,7 +96,7 @@ clone_one() {
         echo "$repo" >> "$RESULTS/empty_required"
       fi
     else
-      set_aside "$repo" "$folder" "it has no commit on its default branch"
+      set_aside "$repo" "$folder" "$need" "it has no commit on its default branch"
     fi
     return 0
   fi
@@ -113,7 +113,7 @@ clone_one() {
     if ! git -C "$dir" -c fetch.negotiationAlgorithm=noop fetch -q origin --no-tags \
          --no-write-fetch-head --recurse-submodules=no --filter=blob:none --stdin \
          < "$chunk" 2>> "$log"; then
-      set_aside "$repo" "$folder" "fetching its files failed: $(tail -1 "$log")"
+      set_aside "$repo" "$folder" "$need" "fetching its files failed: $(tail -1 "$log")"
       return 0
     fi
   done
@@ -129,18 +129,18 @@ clone_one() {
   asked=$(wc -l < "$ids" | tr -d ' ')
   missing=$(git -C "$dir" cat-file --batch-check < "$ids" | awk '$2 == "missing"' | wc -l | tr -d ' ')
   if [ "$missing" != 0 ]; then
-    set_aside "$repo" "$folder" "$missing of its $asked files outside files/ didn't arrive"
+    set_aside "$repo" "$folder" "$need" "$missing of its $asked files outside files/ didn't arrive"
     return 0
   fi
   local branch
   branch=$(git -C "$dir" symbolic-ref --short HEAD)
   if ! { git -C "$dir" sparse-checkout set --no-cone '/*' '!files/' \
          && git -C "$dir" checkout -q "$branch"; } 2>> "$log"; then
-    set_aside "$repo" "$folder" "the checkout failed: $(tail -1 "$log")"
+    set_aside "$repo" "$folder" "$need" "the checkout failed: $(tail -1 "$log")"
     return 0
   fi
   if grep -q "unable to read" "$log"; then  # the second guard: see "Every file asked for" above
-    set_aside "$repo" "$folder" "the checkout couldn't read $(grep -c "unable to read" "$log") files"
+    set_aside "$repo" "$folder" "$need" "the checkout couldn't read $(grep -c "unable to read" "$log") files"
     return 0
   fi
   echo "$repo" >> "$RESULTS/cloned"
@@ -151,17 +151,29 @@ clone_one() {
 # Each one gets a new folder of its own (repos.failed/<folder>.XXXXXX/<folder>), so a
 # rerun into the same place never nests one inside another or fails on a name taken.
 set_aside() {
-  local repo=$1 folder=$2 why=$3 aside
+  local repo=$1 folder=$2 need=$3 why=$4 aside
   if mkdir -p "$REPOS_DIR.failed" \
      && aside=$(mktemp -d "$REPOS_DIR.failed/$folder.XXXXXX") \
      && mv "$REPOS_DIR/$folder" "$aside/"; then
-    echo "$repo: $why (what came down is in $aside/$folder)" >> "$RESULTS/failed"
+    failed "$repo" "$need" "$why (what came down is in $aside/$folder)"
   else
-    echo "$repo: $why; it could NOT be moved out of $REPOS_DIR, so it is still there and wrongly counted as cloned" >> "$RESULTS/failed"
+    failed "$repo" "$need" "$why; it could NOT be moved out of $REPOS_DIR, so it is still there and wrongly counted as cloned"
     echo "::error::$repo: a half clone could not be moved out of $REPOS_DIR and is counted as cloned"
   fi
 }
-export -f clone_one set_aside
+
+# A repo that didn't clone, for any reason other than missing or empty: kept apart when
+# it is required, so it gets an ::error:: (e.g. MA's history repo cut off mid-fetch by a
+# full disk or "Broken pipe", the very failure this script exists for).
+failed() {
+  local repo=$1 need=$2 why=$3
+  if [ "$need" = optional ]; then
+    echo "$repo: $why" >> "$RESULTS/failed"
+  else
+    echo "$repo: $why" >> "$RESULTS/failed_required"
+  fi
+}
+export -f clone_one set_aside failed
 
 input=$(grep -v '^[[:space:]]*$' || true)
 if [ -z "$input" ]; then
@@ -177,12 +189,13 @@ df -h "$REPOS_DIR" | tail -1
 
 count() { [ -f "$RESULTS/$1" ] && wc -l < "$RESULTS/$1" | tr -d ' ' || echo 0; }
 cloned=$(count cloned) already_there=$(count already_there) missing=$(count missing) missing_required=$(count missing_required) empty=$(count empty) empty_required=$(count empty_required)
-empty_all=$((empty + empty_required)) failed=$(count failed)
+empty_all=$((empty + empty_required)) failed=$(count failed) failed_required=$(count failed_required)
+failed_all=$((failed + failed_required))
 
 {
   echo "### Data repos for the site (one commit each, without files/)"
   echo
-  echo "Asked for $asked; cloned $cloned ($(du -sh "$REPOS_DIR" | cut -f1) on disk); already there $already_there; required but not on GitHub $missing_required; not on GitHub $missing; empty $empty_all; failed $failed."
+  echo "Asked for $asked; cloned $cloned ($(du -sh "$REPOS_DIR" | cut -f1) on disk); already there $already_there; required but not on GitHub $missing_required; not on GitHub $missing; empty $empty_all; failed $failed_all."
   if [ "$already_there" != 0 ]; then
     echo
     echo "**Already there** (left alone; the site reads the folder as it is, not refreshed):"
@@ -204,10 +217,11 @@ empty_all=$((empty + empty_required)) failed=$(count failed)
     { [ "$empty_required" = 0 ] || sed 's/$/ (required)/' "$RESULTS/empty_required"
       [ "$empty" = 0 ] || cat "$RESULTS/empty"; } | sort | sed 's/^/- /'
   fi
-  if [ "$failed" != 0 ]; then
+  if [ "$failed_all" != 0 ]; then
     echo
     echo "**Failed:**"
-    sort "$RESULTS/failed" | sed 's/^/- /'
+    { [ "$failed_required" = 0 ] || sed 's/^\([^:]*\):/\1 (required):/' "$RESULTS/failed_required"
+      [ "$failed" = 0 ] || cat "$RESULTS/failed"; } | sort | sed 's/^/- /'
   fi
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
@@ -216,5 +230,6 @@ empty_all=$((empty + empty_required)) failed=$(count failed)
 [ "$missing" = 0 ] || sort "$RESULTS/missing" | sed 's/^/::warning::not on GitHub, not in the site: /'
 [ "$empty_required" = 0 ] || sort "$RESULTS/empty_required" | sed 's/^/::error::a required repo is empty on GitHub, so its state is missing from the site: /'
 [ "$empty" = 0 ] || sort "$RESULTS/empty" | sed 's/^/::warning::empty on GitHub (nothing pushed yet), not in the site: /'
+[ "$failed_required" = 0 ] || sort "$RESULTS/failed_required" | sed 's/^/::error::a required repo did not clone, so its state is missing from the site: /'
 [ "$failed" = 0 ] || sort "$RESULTS/failed" | sed 's/^/::warning::did not clone, not in the site: /'
 exit 0
