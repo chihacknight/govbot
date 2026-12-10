@@ -5,6 +5,7 @@ the input it couldn't read. The token is the auditor repo's own GITHUB_TOKEN: te
 reads the public scraper and data repos in other orgs, artifact downloads included, even with
 `permissions: {}` (artifact downloads are refused without any token).
 """
+import http.client
 import io
 import json
 import urllib.error
@@ -53,8 +54,9 @@ class GitHub:
             except Exception:
                 message = e.reason
             raise ApiError(e.code, message) from None
-        except (urllib.error.URLError, TimeoutError) as e:
-            raise ApiError(0, str(getattr(e, "reason", e))) from None
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
+            # a reset or cut connection, also mid-read: a failed read like any other, never a crash
+            raise ApiError(0, str(getattr(e, "reason", e)) or type(e).__name__) from None
 
     def get(self, path):
         return json.loads(self._open(f"{API}/{path}")[2])
@@ -94,12 +96,16 @@ class GitHub:
         status, headers, body = self._open(f"{API}/repos/{repo}/actions/jobs/{job_id}/logs", follow=False)
         if status in (301, 302, 303, 307, 308):
             location = headers.get("Location") or headers.get("location")
+            if not location:
+                raise ApiError(status, "job log redirect without a location")
             self.calls += 1
             try:
                 with urllib.request.urlopen(location, timeout=self.timeout) as r:
                     body = r.read()
             except urllib.error.HTTPError as e:
                 raise ApiError(e.code, "job log download") from None
+            except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
+                raise ApiError(0, f"job log download: {getattr(e, 'reason', e) or type(e).__name__}") from None
         return body.decode("utf-8", "replace")
 
     def post(self, path, body):

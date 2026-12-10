@@ -506,6 +506,48 @@ class FailureCauses(unittest.TestCase):
         self.assertEqual(cause.cause_key({"line": "ModuleNotFoundError: No module named 'scrapers.ohio'"}),
                          "ModuleNotFoundError: No module named 'scrapers.ohio'")
 
+    def test_a_network_error_reading_a_log_never_stops_the_audit(self):
+        """Review #464, 4: a reset connection, a timeout or a redirect with no location is a read error."""
+        import fetch
+        import github_api
+        from unittest import mock
+
+        class Api:
+            calls = 0
+
+            def get(self, path):
+                if path.endswith("/jobs?filter=latest&per_page=100"):
+                    return {"jobs": [{"id": 7, "status": "completed", "conclusion": "failure", "started_at": None,
+                                      "completed_at": None, "runner_name": None, "labels": [],
+                                      "steps": [{"name": STEP, "conclusion": "failure"}]}]}
+                if "/artifacts" in path:
+                    return {"artifacts": []}
+                return {"state": "active"}
+
+            def get_pages(self, path, key, max_pages=5):
+                if "openstates-scrape.yml/runs" in path:
+                    return [{"id": 1, "event": "schedule", "status": "completed", "conclusion": "failure",
+                             "created_at": "2026-12-10T04:00:00Z", "html_url": "u", "run_started_at": None}]
+                return []
+
+            def raw(self, repo, path, ref=None):
+                raise github_api.ApiError(404, "Not Found")
+
+            def job_log(self, repo, job_id):
+                raise ConnectionResetError(54, "Connection reset by peer")
+
+        r = fetch.fetch_repo(Api(), repo("XX", []), NOW, "2026-12-09T00:00:00Z", set())
+        self.assertEqual(r["runs"][0]["failure"]["log_error"], "ConnectionResetError: [Errno 54] Connection reset by peer")
+
+        gh = github_api.GitHub(token=None)
+        with mock.patch.object(gh, "_open", return_value=(302, {}, b"")):
+            with self.assertRaises(github_api.ApiError):
+                gh.job_log("o/r", 7)
+        with mock.patch.object(gh, "_open", return_value=(302, {"Location": "https://blob/x"}, b"")), \
+                mock.patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")):
+            with self.assertRaises(github_api.ApiError):
+                gh.job_log("o/r", 7)
+
     def test_cause_keys_of_the_real_failures(self):
         key = lambda line: cause.cause_key({"line": line, "step": STEP})
         self.assertEqual(key(AK_429), "scrapelib.HTTPError 429 www.akleg.gov")

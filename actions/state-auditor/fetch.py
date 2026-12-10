@@ -114,6 +114,8 @@ def _failure(api, repo, rec):
         out["line"] = cause.last_exception(api.job_log(repo, job))
     except ApiError as e:
         out["log_error"] = str(e)
+    except Exception as e:  # noqa: BLE001 - one unreadable log must never stop the audit
+        out["log_error"] = f"{type(e).__name__}: {e}"
     return out
 
 
