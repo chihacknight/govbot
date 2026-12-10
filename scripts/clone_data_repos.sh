@@ -28,7 +28,7 @@
 #          | jq -r '.locales[].repos[] | "\(.repo) \(.folder)"' \
 #          | bash scripts/clone_data_repos.sh <repos_dir>
 #
-# Input: one "<owner>/<name> <folder>" per line. Clones 4 at a time (CLONE_PARALLEL).
+# Input: one "<owner>/<name> <folder>" per line. Clones 4 at a time.
 # Exit status: 0 even when some repos fail (the caller decides what is enough);
 # not 0 when the folder argument is missing or no repos came in on stdin.
 
@@ -131,7 +131,7 @@ asked=$(printf '%s\n' "$input" | wc -l | tr -d ' ')
 
 df -h "$REPOS_DIR" | tail -1
 printf '%s\n' "$input" \
-  | xargs -P "${CLONE_PARALLEL:-4}" -L 1 bash -c 'clone_one "$1" "$2"' _
+  | xargs -P 4 -L 1 bash -c 'clone_one "$1" "$2"' _
 df -h "$REPOS_DIR" | tail -1
 
 count() { [ -f "$RESULTS/$1" ] && wc -l < "$RESULTS/$1" | tr -d ' ' || echo 0; }
