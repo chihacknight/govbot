@@ -307,7 +307,7 @@ def judge(facts, settings_doc, state, now):
               "new_bills": [], "format_ran": [], "format_failed": [], "format_running": [],
               "format_not_run": [], "bills_unreadable": [], "bills_no_record": [], "run_problems": [], "fleet": [],
               "separate_failures": [], "possibly_shared": [],
-              "proxy": [], "heads_up": [], "new_items": [], "open_items": [], "weekly": None,
+              "proxy": [], "heads_up": [], "new_items": [], "back_items": [], "open_items": [], "weekly": None,
               # Inputs that failed: their sections say "not checked", never a quiet result.
               "runs_not_checked": [], "bills_not_checked": [], "proxy_not_checked": [], "cron_not_checked": [],
               # Repos added to / removed from jurisdictions.yml since the last run, and the items closed with them.
@@ -657,15 +657,21 @@ def judge(facts, settings_doc, state, now):
         if k in items:
             items[k].update(c, since=min(items[k]["since"], c["since"]), last_seen=now_s)
             continue
+        # Tamara, 12-10: Needs you is what needs fixing now. A problem that comes back as the same item (its repo
+        # checked again, or back within same_item_within_runs after clearing) isn't new, but it needs fixing again,
+        # so the Needs-you post lists it as "Back" (DC on 12-04, PA on 12-02 came back unannounced).
         back = closed.pop(k, None)
         if back is not None:  # its repo is checked again within 14 days: the same item, never new (review #467, 3)
             items[k] = dict(c, opened_at=back["opened_at"], last_seen=now_s, since=min(back["since"], c["since"]))
+            report["back_items"].append(dict(items[k], back_since=c["since"]))
             continue
         old = cleared.pop(k, None)
         same = old is not None and _same_item(old, c, verdicts, cfgs, now)
         items[k] = dict(c, opened_at=old["opened_at"] if same else now_s, last_seen=now_s,
                         since=min(old["since"], c["since"]) if same else c["since"])
-        if not same:
+        if same:  # its own start this time, not the merged one (DC: back since 12-01, first since 10-23)
+            report["back_items"].append(dict(items[k], back_since=c["since"]))
+        else:
             report["new_items"].append(items[k])
     # No repo list (jurisdictions.yml unreadable): nothing was checked, so no item is cleared.
     for k in list(items):

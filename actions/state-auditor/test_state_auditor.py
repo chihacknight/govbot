@@ -476,6 +476,41 @@ class BadDays(unittest.TestCase):
         self.assertNotIn("VI", [i["name"] for i in rep["new_items"]])
         self.assertEqual(s3["closed"], {})
         self.assertEqual(rep["list_added"], ["VI"])
+        # Tamara, 12-10: still broken when it's checked again, so it needs fixing now: posted as "Back".
+        self.assertEqual([i["name"] for i in rep["back_items"]], ["VI"])
+        self.assertIn("- Back: **VI: data not updated", render.needs_you(rep))
+
+    def test_a_problem_back_after_clearing_is_posted_as_back(self):
+        """Tamara, 12-10: Needs you is only what needs fixing now. A problem that clears (fixed itself: daily
+        log and weekly summary only) and comes back within 2 runs is the same item, not a new one, but it needs
+        fixing again: the Needs-you post lists it as "Back", with when it came back and when it first opened.
+        (DC on 12-04 and PA on 12-02 came back with no post.)"""
+        bad = lambda i0, end: failing(i0, 3, "ValueError: broken", end=end)  # noqa: E731
+        runs = bad(1, "2026-12-03T05:00:00")
+        s1, rep = audit([repo("XX", runs)], now=at("2026-12-03T20:00:00"))
+        self.assertEqual([i["name"] for i in rep["new_items"]], ["XX"])
+        opened_at = s1["items"]["stale:org/xx-scraper"]["opened_at"]
+        runs += daily(10, 1, lambda _: fresh(), end="2026-12-04T05:00:00")
+        s2, rep = audit([repo("XX", runs)], now=at("2026-12-04T20:00:00"), state=s1)
+        self.assertEqual(rep["open_items"], [])
+        self.assertIsNone(render.needs_you(rep))  # fixed itself: no post
+        runs += bad(20, "2026-12-07T05:00:00")
+        for day, n in (("2026-12-05", 5), ("2026-12-06", 6)):  # 1 and 2 failures back: not a streak yet
+            s2, rep = audit([repo("XX", runs[:n])], now=at(f"{day}T20:00:00"), state=s2)
+            self.assertIsNone(render.needs_you(rep))
+        s3, rep = audit([repo("XX", runs)], now=at("2026-12-07T20:00:00"), state=s2)
+        self.assertEqual(rep["new_items"], [])
+        back, = rep["back_items"]
+        self.assertEqual((back["name"], back["opened_at"], back["back_since"][:10]), ("XX", opened_at, "2026-12-05"))
+        post = render.needs_you(rep)
+        self.assertIn("- Back: **XX: failed 3 scheduled runs in a row: `ValueError: broken`** "
+                      "(back since 2026-12-05; first opened 2026-12-03)", post)
+        self.assertIn("**Needs you:** 1 back, 1 open (see the Needs you issue).", render.daily_log(rep))
+        # The next day it's simply still open: no second post.
+        runs += bad(30, "2026-12-08T05:00:00")[-1:]
+        _, rep = audit([repo("XX", runs)], now=at("2026-12-08T20:00:00"), state=s3)
+        self.assertEqual(rep["back_items"], [])
+        self.assertIsNone(render.needs_you(rep))
 
     def test_new_bills_reported_goes_with_its_repo(self):
         """Review #467, 5: a repo no longer listed leaves new_bills_reported; an unreadable list keeps it."""

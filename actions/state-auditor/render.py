@@ -26,8 +26,10 @@ def daily_log(rep):
         out.append("**Couldn't read:** " + "; ".join(rep["unreadable"]))
     if jur:
         out.append(f"**Needs you:** {NOT_CHECKED}; {len(rep['open_items'])} open from before, kept open.")
-    elif rep["new_items"]:
-        out.append(f"**Needs you:** {len(rep['new_items'])} new, {len(rep['open_items'])} open (see the Needs you issue).")
+    elif rep["new_items"] or rep.get("back_items"):
+        parts = [f"{len(rep['new_items'])} new"] if rep["new_items"] else []
+        parts += [f"{len(rep['back_items'])} back"] if rep.get("back_items") else []
+        out.append(f"**Needs you:** {', '.join(parts)}, {len(rep['open_items'])} open (see the Needs you issue).")
     elif rep["open_items"]:
         out.append(f"**Needs you:** nothing new; {len(rep['open_items'])} open.")
     out.append("")
@@ -187,8 +189,12 @@ def _notes(r):
     return "; ".join(dict.fromkeys(notes))
 
 
-def _item(it):
-    lines = [f"- **{it['what']}** (since {it.get('since_prefix', '')}{it['since'][:10]})"]
+def _item(it, back=False):
+    if back:  # Tamara, 12-10: a problem back after clearing needs fixing again
+        when = f"back since {it['back_since'][:10]}; first opened {it['opened_at'][:10]}"
+    else:
+        when = f"since {it.get('since_prefix', '')}{it['since'][:10]}"
+    lines = [f"- {'Back: ' if back else ''}**{it['what']}** ({when})"]
     if it.get("evidence"):
         lines.append(f"  Evidence: {it['evidence']}")
     lines.append(f"  Check first: {it['check']}.")
@@ -198,12 +204,15 @@ def _item(it):
 
 
 def needs_you(rep):
-    """None unless something new appeared."""
-    if not rep["new_items"]:
+    """None unless something appeared that needs fixing now: a new item, or one back after clearing (Tamara, 12-10:
+    Needs you is only what needs fixing now; what fixed itself is in the logs)."""
+    back = rep.get("back_items") or []
+    if not rep["new_items"] and not back:
         return None
     out = [f"### Needs you, {rep['now'][:10]}", ""]
     out += [_item(it) for it in rep["new_items"]]
-    others = len(rep["open_items"]) - len(rep["new_items"])
+    out += [_item(it, back=True) for it in back]
+    others = len(rep["open_items"]) - len(rep["new_items"]) - len(back)
     if others:
         out += ["", f"Still open from before: {others} (the weekly summary lists them)."]
     return "\n".join(out) + "\n"
