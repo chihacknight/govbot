@@ -92,6 +92,20 @@ this auditor can detect", never "verified".
 - Every threshold is a setting (`settings.py`), overridable per group/state/session in `audit-settings.yml`
   with a `why`; a non-default value is named in the line it changes.
 
+### Known limits of failure causes
+
+Left as they are (third review of #464); each errs towards splitting a cause or saying less, not towards
+claiming a shared one:
+
+- **A 3-digit number next to a URL is read as an HTTP status.** `ValueError: expected 100 rows from
+  https://x.gov/a` is keyed `ValueError 100 x.gov`. The same error with another count is a different cause.
+- **`startup_failure` and `action_required` runs say "log not read".** They count as failed, but only
+  runs that concluded `failure` have a job log read, so these show "failed before recording a result (its
+  log wasn't read)" rather than what stopped them.
+- **The migration's closing message stays with the old fleet item.** The item moved from `fleet:failing`
+  keeps its `migrated_from` mark. If it stays open (unread logs keep grouping) and closes much later for
+  another reason, the daily log still says it grouped failures by day before their logs were read.
+
 ## Running it
 
 ```
