@@ -1,0 +1,617 @@
+state,source,exists,written_by,read_from,coverage,collected_now,openstates_field,best_source,cut_from_text,state_quirk
+ak,state_title,yes,legislature,data; html,every bill,yes,title,OpenStates title,no,
+ak,state_tags,yes,legislature,html,every bill (99.3%),yes,subject,OpenStates subject,no,
+ak,state_statutes,no,n/a,n/a,,no,,,no,
+ak,state_summary,no,n/a,n/a,,no,,,no,
+ak,sponsor_statement,yes,sponsor,pdf,"most (~66%: 565 of 856 bills have a Sponsor Statement, Sectional Analysis or Summary of Changes document)",yes,"documents (""Sponsor Statement"", ""HB N Sectional Analysis"", ""Summary of Changes"")",PDF only,no,"AK ""Sectional Analysis"" and ""Summary of Changes"" read like staff summaries but are part of the sponsor packet; document notes are free text (""HB 17 Sectional Analysis Version A"")."
+ak,fiscal_note,yes,agency,pdf; html,bills with a fiscal note (most bills referred to finance),no,,"PDF only (note); list with agency, date and fiscal impact Y/N in the bill page Fiscal Notes tab (Detail#tab2_4, HTML)",no,
+ak,committee_report,yes,committee,html; text; pdf,bills heard in committee,no,,"Meeting/Detail page 'Detailed Minutes' tab (HTML), or plain text at https://www.akleg.gov/basis/Meeting/Text?Meeting={CMTE} {date} {time}; meetings listed on the bill page's Minutes tab",no,
+ak,state_text,yes,legislature,html; text,"every bill, every version (99.3%)",yes,versions (text/html),OpenStates versions text/html; cleaner: https://www.akleg.gov/basis/Bill/Plaintext/34?Hsid={HB0001A},no,
+ak,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
+ak,amendment_text,yes,legislature,pdf,amended bills (floor amendments; committee amendments as documents),partly,documents (committee-uploaded amendment PDFs only),PDF only,no,
+ak,amendment_summary,yes,sponsor,pdf,some (~137 bills with a Summary of Changes),yes,"documents (""Summary of Changes"")",PDF only,no,Not staff-written: AK summaries of changes come from the sponsor packet.
+al,state_title,yes,legislature,json; pdf,every bill,partly,title (= GraphQL shortTitle),OpenStates title (short title); long title PDF only,no,"AL OpenStates title is the API shortTitle (a one-sentence catchline, e.g. ""Motor vehicles; suspension of driver license ...""), not the ""Relating to ...; to amend Section ..."" long title, which is only in the bill PDF."
+al,state_tags,yes,legislature,json; html,every bill (one category each),yes,"subject (also copied to abstracts, note ""full subject"")",OpenStates subject,no,"AL `abstracts` is a subject label (note ""full subject""), not a summary."
+al,state_statutes,no,n/a,n/a,,no,,,no,
+al,state_summary,yes,nonpartisan_staff,json; pdf,"SYNOPSIS: introduced bills (~87%: 566/666 HB, 350/380 SB, none on resolutions); actSummary: enacted only",no,,GraphQL instruments.actSummary (enacted only); SYNOPSIS PDF only,yes,"AL `abstracts` is a subject label (note ""full subject""), not a summary; the scraper requests actSummary and drops it."
+al,sponsor_statement,no,n/a,n/a,,no,,,no,
+al,fiscal_note,yes,fiscal_office,pdf,some (~44% of 2026rs bills; one per stage),yes,"documents (""Fiscal Note: Introduced"" ... ""Enacted"")",PDF only,no,
+al,committee_report,no,n/a,n/a,,no,,,no,
+al,state_text,no,n/a,n/a,,no,,,no,
+al,pdf_text,yes,legislature,pdf,every bill (introduced; engrossed/enrolled when they exist),yes,versions (application/pdf),PDF only,no,
+al,amendment_text,yes,legislature,pdf,every offered/adopted amendment and committee substitute,yes,"versions (note = history matter, e.g. ""Ways and Means Education 1st Amendment"")",PDF only,no,"AL amendments and substitutes are stored as `versions`, not documents."
+al,amendment_summary,no,n/a,n/a,,no,,,no,
+ar,state_title,yes,legislature,text; html; pdf,every bill,partly,title (= Subtitle),LegislativeMeasures.txt title column (current session) or bill Detail page HTML,no,"AR OpenStates title is the short Subtitle (""TO REDUCE THE INCOME TAX RATES ...""), not the ""AN ACT TO ..."" long title."
+ar,state_tags,no,n/a,n/a,,no,,,no,
+ar,state_statutes,yes,legislature,html,enacted only,no,,https://www.arkleg.state.ar.us/Acts/CodeSection?section={title}&ddBienniumSession={biennium}%2F{sess},no,
+ar,state_summary,no,n/a,n/a,,no,,,no,
+ar,sponsor_statement,no,n/a,n/a,,no,,,no,
+ar,fiscal_note,yes,mixed,pdf,some (~22% of 2025R bills),yes,"documents (classification fiscal-note; notes ""DFA1"", ""Other1"", ""FI1"")",PDF only,no,"AR fiscal note notes are bare codes (""DFA1"")."
+ar,committee_report,no,n/a,n/a,,no,,,no,
+ar,state_text,no,n/a,n/a,,no,,,no,
+ar,pdf_text,yes,legislature,pdf,every bill,partly,versions (current bill PDF + Act PDF),PDF only,no,
+ar,amendment_text,yes,legislature,pdf,every amended bill,yes,"versions (""Amendment H1"", classification amendment)",PDF only,no,
+ar,amendment_summary,no,n/a,n/a,,no,,,no,
+az,state_title,yes,legislature,html; json; pdf,every bill,partly,title (= ShortTitle),long title: first paragraph of the bill text HTML (OpenStates versions text/html); NOW title: https://apps.azleg.gov/api/Bill/ NOWTitle,no,"AZ OpenStates title is the short catchline (""tax returns; late filing; penalties""); for strike-everything bills the NOW title (Bill API NOWTitle) is the real subject and is not stored."
+az,state_tags,yes,legislature,json; html,every bill (HB2016: 8 keywords),stopped,subject (0%),https://apps.azleg.gov/api/Keyword/?billStatusId={id},no,
+az,state_statutes,yes,legislature,json,"every bill, per version",no,,https://apps.azleg.gov/api/SectionsAffected/?billStatusId={id},no,
+az,state_summary,yes,nonpartisan_staff,html; pdf,most bills heard (~52% of bills have documents; one per stage),yes,"documents (""HOUSE SUMMARY: <date> <stage>"", ""SENATE FACT SHEET: <date> <cmte>"", text/html)",OpenStates documents (azleg.gov/legtext/57leg/2R/summary/*.DOCX.htm),no,AZ `abstracts` is empty; the summaries are in `documents` with free-text notes.
+az,sponsor_statement,no,n/a,n/a,,no,,,no,
+az,fiscal_note,yes,fiscal_office,html,some (~4%: 98 of 2190 bills),yes,"documents (""FISCAL NOTE: As Introduced"", ...; text/html)",OpenStates documents (azleg.gov/legtext/57leg/2R/fiscal/{BILL}.DOCX.htm),no,
+az,committee_report,yes,committee,pdf; html,"bills heard in committee (minutes per meeting, not per bill)",no,,PDF only in practice: https://apps.azleg.gov/api/PublicDocument/?sessionId={id}&body={H|S}&docType=C&documentFormat=Pdf (one per meeting); tie to a bill by committee + date from https://apps.azleg.gov/api/Agenda/?billId={BillId},no,AZ committee minutes carry no bill link (PublicDocument BillStatusId and Bill are null); match by committee + meeting date.
+az,state_text,yes,legislature,html,"every bill, every version",yes,versions (text/html),OpenStates versions text/html (azleg.gov/legtext/57leg/2R/bills/{ID}{P|H|S|C}.htm),no,
+az,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
+az,amendment_text,yes,legislature,pdf,"every amended bill (committee + floor, adopted and proposed)",yes,versions (classified amendment since upstream #6022),PDF only,no,
+az,amendment_summary,yes,nonpartisan_staff,html,"bills amended in committee or floor (fact sheets ""As Passed Committee/COW"")",yes,"documents (""SENATE FACT SHEET: ... As Passed Committee"", ""HOUSE SUMMARY: ... House Engrossed"")",OpenStates documents (summary HTML),no,"The amendment summary is a section (""Amendments Adopted by Committee"") inside a staff fact sheet, not its own document."
+ca,state_title,yes,nonpartisan_staff,data; html; xml,every bill,yes,extras.impact_clause (long title); title (short subject heading),OpenStates extras.impact_clause,no,"CA OpenStates title is the short subject heading; the long title (""An act to add and repeal Sections ... of the Revenue and Taxation Code"") is in extras.impact_clause."
+ca,state_tags,yes,nonpartisan_staff,xml; html; data,every bill (96.9%),partly,subject,pubinfo bill_version_tbl.subject (https://downloads.leginfo.legislature.ca.gov/),no,"CA `subject` is each version's own topic heading split on "":"" with every space removed (""Personalincometaxes""), not a controlled index."
+ca,state_statutes,yes,nonpartisan_staff,xml; html,every bill (every version's bill_xml),partly,extras.impact_clause (words only),"pubinfo bill_version_tbl.bill_xml: each <caml:ActionLine> has action= (IS_ADDED, IS_AMENDED, ...) and xlink:href=""urn:caml:codes:{CODE}:caml#xpointer(...caml:LawSection[caml:Num='{section}'])""",no,"CA code + section live in an XLink URN on each caml:ActionLine of the bill XML (CAML schema, namespace lc.ca.gov/legalservices = Legislative Counsel); the leginfo HTML keeps only the words, except inside struck-through redline where raw CAML leaks (603 of 5,065 stored pages)."
+ca,state_summary,yes,nonpartisan_staff,data; html; xml,"every bill, every version",yes,"abstracts (note ""summary""; 96.9%)",OpenStates abstracts (latest version); earlier versions' digests in pubinfo bill_version_tbl XML,no,
+ca,sponsor_statement,yes,sponsor,word; pdf,bills heard in committee,partly,"documents (analyses, typed application/pdf)",pubinfo bill_analysis_tbl (DOCX),no,"Not its own document: the author's statement is quoted inside committee analyses (""Author's statement"" / ""According to the author"")."
+ca,fiscal_note,yes,committee,word; pdf,bills flagged fiscal (Appropriations analyses),partly,"documents (""Senate Appropriations"", ""Assembly Appropriations"")",pubinfo bill_analysis_tbl (DOCX),no,CA has no separate fiscal note; the Appropriations committee analyses are the fiscal estimate.
+ca,committee_report,yes,committee,word; pdf,most bills heard (88% have analyses),partly,documents (classification analysis; policy committee + floor analyses),pubinfo bill_analysis_tbl (DOCX),no,OpenStates types the analyses application/pdf; the dump holds the same analyses as Word .docx.
+ca,state_text,yes,legislature,xml; html,"every bill, every version",partly,versions (one text/html link: latest version only),pubinfo bill_version_tbl.bill_xml (every version); leginfo billTextClient HTML,no,
+ca,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
+ca,amendment_text,yes,legislature,xml; html; pdf,every amended bill,partly,"versions (""Amended Assembly"", ""Amended Senate"")",pubinfo bill_version_tbl.bill_xml,no,CA has no separate amendment documents: each amendment is a new bill version with redline against the previous one.
+ca,amendment_summary,yes,committee,word; pdf,some (concurrence floor analyses; committee analyses of amended bills),partly,documents (floor analyses),pubinfo bill_analysis_tbl (DOCX),no,"Inside analyses, not separate documents."
+co,state_title,yes,legislature,html; pdf,every bill,partly,title (short title),"bill page HTML (long title ""Concerning ..."")",no,"CO OpenStates title is the short title (""Transportation Funding Adjustments""); the long ""Concerning ..."" title is on the bill page, not stored."
+co,state_tags,yes,legislature,html,every bill (95.2%),yes,subject,OpenStates subject,no,
+co,state_statutes,no,n/a,n/a,,no,,,no,
+co,state_summary,yes,nonpartisan_staff,html,most (88.7%); rewritten for the enacted act,yes,"abstracts (note ""summary"")",OpenStates abstracts,no,
+co,sponsor_statement,no,n/a,n/a,,no,,,no,
+co,fiscal_note,yes,fiscal_office,pdf,most (85%: 607 of 714 have an Initial Fiscal Note),yes,"documents (""Initial Fiscal Note"", ""First Revised Fiscal Note"", ""Final Fiscal Note"")",PDF only,no,
+co,committee_report,yes,committee,html; pdf,most bills heard (639 of 714 have a Committee Report document),partly,"documents (""Committee Report for <committee> on <date>"", text/html + PDF)",OpenStates documents (committee report HTML); hearing summaries https://leg.colorado.gov/committee_meeting_hearing_summary/{id},no,
+co,state_text,no,n/a,n/a,,no,,,no,
+co,pdf_text,yes,legislature,pdf,"every bill, every version",partly,versions (application/pdf),PDF only,no,
+co,amendment_text,yes,legislature,pdf,every amended bill,yes,"documents (""Amendment L.001"" ...)",PDF only,no,
+co,amendment_summary,no,n/a,n/a,,no,,,no,
+ct,state_title,yes,legislature,data; pdf,every bill,yes,title,OpenStates title (bill_info.csv),no,
+ct,state_tags,yes,legislature,data,every bill (99.8%),yes,subject,OpenStates subject (ftp subject.csv),no,
+ct,state_statutes,no,n/a,n/a,,no,,,no,
+ct,state_summary,yes,mixed,data; pdf,"Statement of Purpose: every raised/proposed bill (1,063 in 2026); OLR bill analysis: every file copy (761)",partly,"documents (""Bill Analysis For File Copy N"", PDF); stmt_purp not stored (abstracts 0%)",ftp://ftp.cga.ct.gov/pub/data/bill_info.csv column stmt_purp,no,CT `stmt_purp` (Statement of Purpose) is drafted with raised bills by staff but written by the member on proposed bills; also printed at the end of the bill text.
+ct,sponsor_statement,yes,sponsor,data,"proposed bills only (~25%: 324 of 1,283)",no,,bill_info.csv stmt_purp where the bill is a Proposed Bill,no,Same stmt_purp column as state_summary; on Proposed Bills it is the introducer's own statement.
+ct,fiscal_note,yes,fiscal_office,pdf,every file copy (761) and adopted amendment (~150),yes,"documents (""Fiscal Note For File Copy N"", ""Fiscal Note for HB-N, As Amended by House ""A"""")",PDF only,no,CT document links carry a blank media_type.
+ct,committee_report,yes,committee,pdf,bills reported by a committee (one JFR per report),no,,PDF only,no,
+ct,state_text,yes,legislature,word,"every bill, every version, every public act",pdf_link_only,versions (application/pdf only),https://search.cga.state.ct.us/dl{yr}/TOB/DOC/{yr}{HB|SB}-{nnnnn}-R{nn}-{HB|SB}.DOCX,no,
+ct,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
+ct,amendment_text,yes,legislature,pdf,every amended bill,no,,PDF only,no,
+ct,amendment_summary,yes,nonpartisan_staff,pdf,adopted amendments of bills taken up (~150 analyses),yes,"documents (""Bill Analysis for HB-N, as amended by House ""A"""")",PDF only,no,
+dc,state_title,yes,legislature,json; pdf,every bill,partly,title (official short title),LIMS API title (key); long title PDF only,no,"DC OpenStates title is the short title (""... Amendment Act of 2025""); the ""To amend ..."" long title naming the D.C. Code is only in the bill PDF."
+dc,state_tags,no,n/a,n/a,,no,,,no,
+dc,state_statutes,no,n/a,n/a,,no,,,no,
+dc,state_summary,unsure,unsure,json,unsure,no,,LIMS API LegislationDetails.shortDescription / additionalInformation (key),no,
+dc,sponsor_statement,yes,sponsor,pdf,some (~38%: 333 of 875 B26 Introduction PDFs open with a letter),yes,"versions (""Introduction"", PDF)",PDF only,yes,"The introducer's transmittal letter (Mayor or Councilmember, ""Dear Chairman Mendelson: ..."") is the first pages of the Introduction ""version""."
+dc,fiscal_note,yes,fiscal_office,pdf,bills out of committee,partly,"documents (""Committee Markup"", PDF)",PDF only,no,"The CFO fiscal impact statement is an attachment inside the committee report, not its own document."
+dc,committee_report,yes,committee,pdf,"bills out of committee (~17% have ""Committee Markup"")",partly,"documents (""Committee Markup""; hearing notices)",PDF only,no,
+dc,state_text,no,n/a,n/a,,no,,,no,
+dc,pdf_text,yes,legislature,pdf,"every bill, every version",yes,"versions (Introduction, Engrossment, Enrollment, Signed Act)",PDF only,no,
+dc,amendment_text,yes,legislature,pdf,amended bills,yes,"documents (""Amendment (Mendelson)"", ""Amendment in the Nature of a Substitute"")",PDF only,no,
+dc,amendment_summary,no,n/a,n/a,,no,,,no,
+de,state_title,yes,legislature,data; json; html,every bill,yes,"title (long title); other_titles (note ""short title"")",OpenStates title,no,
+de,state_tags,no,n/a,n/a,,no,,,no,
+de,state_statutes,no,n/a,n/a,,no,,,no,
+de,state_summary,yes,mixed,json; html; pdf,every bill (99.8%),yes,"abstracts (note ""synopsis"")",OpenStates abstracts,no,
+de,sponsor_statement,no,n/a,n/a,,no,,,no,
+de,fiscal_note,yes,fiscal_office,pdf,some (14.3%; where required),yes,"documents (""Fiscal Note"")",PDF only,no,
+de,committee_report,yes,committee,json,bills out of committee (purpose/findings usually empty),no,,POST https://legis.delaware.gov/json/BillDetail/GetCommitteeReportsByLegislationId?legislationId={id},no,
+de,state_text,yes,legislature,html,every bill (original; engrossed and session law too),partly,"versions (""Bill Text"", text/html)",https://legis.delaware.gov/json/BillDetail/GenerateHtmlDocument?legislationId={id}&legislationTypeId=1&docTypeId=2&legislationName={bill},no,
+de,pdf_text,yes,legislature,pdf,every bill,partly,versions (application/pdf),PDF only,no,
+de,amendment_text,yes,legislature,html; pdf,amended bills,partly,"versions (""SA 1 to SB 145"", HTML + PDF; passed only)",GenerateHtmlDocument?legislationId={amdId}&legislationTypeId=5&docTypeId=2 (list: POST GetRelatedAmendmentsByLegislationId),no,
+de,amendment_summary,yes,mixed,html; pdf,amended bills (each amendment),partly,"versions (amendment text, passed only)","amendment HTML (GenerateHtmlDocument legislationTypeId=5), SYNOPSIS paragraph",yes,The amendment list JSON has no synopsis field; it is only at the end of each amendment's text.
+fl,state_title,yes,legislature,html; pdf,every bill,partly,title (catchline),Senate bill text HTML (Senate bills only); House PDF,no,"FL OpenStates title is the short catchline (""Information Technology""); the ""An act relating to ..."" long title is only in the bill text. abstracts start with the catchline."
+fl,state_tags,yes,legislature,pdf,every bill (99.9%),partly,subject,OpenStates subject (parsed from the subject-index PDF),no,"FL latest scrape (2026-08-07) has junk subjects (""subject index"" on 888 of 1,500, ""(vetoed)""); fixed upstream #5938."
+fl,state_statutes,yes,legislature,html,every bill that cites statutes,partly,"citations (citation_type ""proposed""; chapter)",OpenStates citations; bill page Citations tab,no,
+fl,state_summary,yes,nonpartisan_staff,html; pdf,every bill (100%); staff analyses for bills heard (47%),yes,"abstracts (note ""summary""); documents (""Bill Analysis -- <committee>"")",OpenStates abstracts,no,
+fl,sponsor_statement,no,n/a,n/a,,no,,,no,
+fl,fiscal_note,yes,committee,pdf,bills heard in committee (47%),yes,"documents (""Bill Analysis -- <committee> (Post-Meeting)"")",PDF only,no,"FL has no separate fiscal note: the fiscal impact is a section of each staff ""Bill Analysis and Fiscal Impact Statement""."
+fl,committee_report,yes,committee,pdf,bills heard in committee (47%),yes,"documents (""Bill Analysis -- <committee> (Pre-/Post-Meeting) (date)"")",PDF only,no,
+fl,state_text,yes,legislature,html,Senate bills only (892/892 SB vs 1/868 HB),yes,versions (text/html),https://flsenate.gov/Session/Bill/{yr}/{n}/BillText/{Filed|c1|er}/HTML,no,FL HTML text exists for Senate bills only on flsenate.gov.
+fl,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
+fl,amendment_text,yes,legislature,pdf; html,amended bills,yes,"documents (""<n> - Amendment to <version>""; PDF + 584 text/html)",OpenStates documents (HTML where given),no,
+fl,amendment_summary,yes,committee,pdf,bills amended in committee,yes,"documents (""Bill Analysis -- ..."")",PDF only,no,"Inside staff analyses (committee substitute ""statement of changes"" / amendments section), not separate documents."
+ga,state_title,yes,legislature,xml; json,every bill,yes,"abstracts (note ""description"" = long title); title (Caption)",OpenStates abstracts,no,"GA `abstracts` is the long title (""A BILL to be entitled an Act to amend ...""), not a summary; `title` is the short Caption."
+ga,state_tags,yes,legislature,xml; json,some (39.6% of 2025-26 bills; 10.8% of 2026 special session),partly,subject,OpenStates subject; SOAP GetTitles,no,"GA subjects are Georgia Code title names, not topics."
+ga,state_statutes,yes,legislature,xml; json,some (Code title level only),partly,subject (Code title),OpenStates subject,no,"Title level only (""LABOR AND INDUSTRIAL RELATIONS""); sections only in the long title."
+ga,state_summary,no,n/a,n/a,,no,,,no,
+ga,sponsor_statement,no,n/a,n/a,,no,,,no,
+ga,fiscal_note,unsure,fiscal_office,pdf,unsure,no,,,no,
+ga,committee_report,unsure,committee,unsure,unsure,no,,,no,
+ga,state_text,no,n/a,n/a,,no,,,no,
+ga,pdf_text,yes,legislature,pdf,"every bill, every version",yes,"versions (application/pdf; ""LC 112 4304/a"", ""HB 1015/AP"")",PDF only,no,
+ga,amendment_text,unsure,legislature,pdf,unsure,partly,versions (LC drafts and substitutes),,no,
+ga,amendment_summary,unsure,unsure,unsure,unsure,no,,,no,
+gu,state_title,yes,legislature,html,every bill,yes,title,OpenStates title,no,
+gu,state_tags,no,n/a,n/a,,no,,,no,
+gu,state_statutes,no,n/a,n/a,,no,,,no,
+gu,state_summary,no,n/a,n/a,,no,,,no,
+gu,sponsor_statement,no,n/a,n/a,,no,,,no,
+gu,fiscal_note,yes,agency,pdf,"some (bills with a fiscal note, request or waiver)",no,,PDF only,no,
+gu,committee_report,yes,committee,pdf,bills reported out of committee,no,,PDF only,no,
+gu,state_text,no,n/a,n/a,,no,,,no,
+gu,pdf_text,yes,legislature,pdf,every bill,no,,PDF only,no,"GU OpenStates ""versions"" are STATUS sheets (Bill_History_38th/STATUS Bill No. ....pdf), not bill text."
+gu,amendment_text,yes,legislature,pdf,"bills reported ""as amended""",no,,PDF only,no,
+gu,amendment_summary,no,n/a,n/a,,no,,,no,
+hi,state_title,yes,legislature,data; html,every bill,yes,title,OpenStates title,no,
+hi,state_tags,yes,legislature,html,every measure (100%),yes,subject,OpenStates subject,no,"HI subjects are ""Report Title"" keywords, not a controlled list (""Appropriation ($)"" and ""Appropriations ($)"")."
+hi,state_statutes,no,n/a,n/a,,no,,,no,
+hi,state_summary,yes,legislature,data; html; pdf,most (~81%),yes,"abstracts (note ""description"")",OpenStates abstracts,no,"HI Description carries the defective effective date (""Effective 4/23/2057"") and the draft tag ""(SD1)""."
+hi,sponsor_statement,yes,agency,html; pdf,some (Governor's package bills; 2 2026 texts in our repo),yes,versions (inside the bill text),bill text HTML (JUSTIFICATION SHEET block),yes,
+hi,fiscal_note,no,n/a,n/a,,no,,,no,
+hi,committee_report,yes,committee,html; pdf,bills reported out of committee,stopped,"documents (0%; code would write ""Committee Report ..."")",https://data.capitol.hawaii.gov/sessions/session{yr}/CommReports/{bill}_{ver}_{HSCR|SSCR|CCR}{n}_.htm,no,
+hi,state_text,yes,legislature,html,"every bill, every version",yes,versions (text/html),OpenStates versions text/html (data.capitol.hawaii.gov/sessions/session2026/bills/{bill}_{draft}_.HTM),no,
+hi,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
+hi,amendment_text,yes,legislature,html; pdf,amended bills (floor amendments; committee amendments become the next draft),yes,versions (e.g. SB2401_CD1_HFA12),OpenStates versions text/html,no,
+hi,amendment_summary,yes,committee,html; pdf,bills amended in committee,stopped,,committee report HTML (CommReports/*.htm),no,"Inside committee reports (""Your Committee has amended this measure by ...""), not separate."
+ia,state_title,yes,legislature,data; html,every bill,yes,title,OpenStates title,no,
+ia,state_tags,yes,legislature,html,most (98.7%),yes,subject,OpenStates subject,no,
+ia,state_statutes,yes,legislature,html,every bill that amends the Code (per version),no,citations (Acts chapters only),POST https://www.legis.iowa.gov/legislation/BillBook action=getSectionsAffectedInfo,no,
+ia,state_summary,yes,nonpartisan_staff,html; pdf,every bill (300 of 300 sampled introduced texts),partly,versions (inside the text); abstracts 0%,bill text HTML (EXPLANATION section),yes,"IA EXPLANATION starts ""The inclusion of this explanation does not constitute agreement with the explanation's substance by the members of the general assembly""."
+ia,sponsor_statement,yes,agency,pdf,"some (90 Background Statements, department-requested bills)",yes,"documents (""Background Statement"")",PDF only,no,
+ia,fiscal_note,yes,fiscal_office,pdf,some (bills with fiscal impact),yes,"documents (""Fiscal note <date>"")",PDF only,no,
+ia,committee_report,no,n/a,n/a,,no,,,no,
+ia,state_text,yes,legislature,html,"every bill, every version (not ""Reprinted Marked Up"")",yes,versions (text/html),OpenStates versions text/html (/docs/publications/LGI/91/attachments/{bill}.html),no,"IA HTML is a PDF-to-HTML conversion with no strike/underline, so struck Code text reads as plain text."
+ia,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
+ia,amendment_text,yes,legislature,html; pdf,amended bills,pdf_link_only,"versions (""Amendment S-3150"", PDF only)",https://www.legis.iowa.gov/docs/publications/AMDI/{ga}/attachments/{S3150}.html,no,
+ia,amendment_summary,unsure,fiscal_office,unsure,unsure,no,,,no,
+id,state_title,yes,legislature,html; pdf,every bill,yes,"title (the one-line description); other_titles (note ""short title"")",OpenStates title (bill page description line),no,"OpenStates `title` is the bill page's one-sentence description (""HEALTH AND WELFARE – Amends, repeals, and adds to existing law to establish provisions regarding background checks...""), not the long title; the true long title (""RELATING TO ...; AMENDING SECTION ..., IDAHO CODE"") is only in the bill PDF."
+id,state_tags,yes,unsure,html,every bill (regular sessions; specials have none),partly,subject (100%),OpenStates subject; topic index https://legislature.idaho.gov/sessioninfo/2026/legislation/topicind/,no,
+id,state_statutes,no,n/a,n/a,,no,"citations (session-law chapters only, not statutes)",,no,"`citations` (42%) holds Idaho Session Laws chapters + effective dates, not Idaho Code sections."
+id,state_summary,no,n/a,n/a,,no,abstracts (0%),,no,"The ""Statement of Purpose"" looks like a staff summary but is written by the bill's proponent (Joint Rule 18); see sponsor_statement."
+id,sponsor_statement,yes,sponsor,pdf,every bill (introduced version only),yes,"documents (""Statement of Purpose / Fiscal Note"", 817 of 817)",PDF only,no,"Statement of Purpose is the sponsor's, not staff's: Joint Rule 18(f) requires each one to say it is ""prepared by a proponent of the bill"" and is not legislative intent; it covers the bill as introduced only (18(a))."
+id,fiscal_note,yes,sponsor,pdf,every bill (introduced version only),yes,"documents (""Statement of Purpose / Fiscal Note"")",PDF only,no,"Idaho's fiscal note is written by the proponent (Joint Rule 18(b): ""the proponent's full fiscal year projected increase or decrease""), not by a fiscal office; it is in the same PDF as the Statement of Purpose."
+id,committee_report,yes,committee,pdf,"some (bills heard in committee; minutes are per meeting, not per bill)",no,,PDF only,no,
+id,state_text,no,legislature,n/a,,no,,,no,
+id,pdf_text,yes,legislature,pdf,"every bill, every version (bill text, engrossments)",yes,"versions (application/pdf; notes ""Bill Text"", ""Engrossment N"")",PDF only,no,
+id,amendment_text,yes,legislature,pdf,amended bills (54 of 817),yes,"versions (note ""Amendment"")",PDF only,no,"Amendments are filed as `versions`, not as a separate list."
+id,amendment_summary,no,n/a,n/a,,no,,,no,
+il,state_title,yes,legislature,xml; html; pdf,every bill,yes,title (short description),OpenStates title; BillStatus XML <shortdesc>,no,"OpenStates `title` is ILGA's cryptic short description (""MUNICIPALITIES-AUDITS"", ""$DFPR-TECH""), not a long title. The bill's own long title is generic (""AN ACT concerning health."") and only inside the text; the laws changed are named in the synopsis and the statutes list instead."
+il,state_tags,no,n/a,n/a,,no,subject (0%),,no,
+il,state_statutes,yes,nonpartisan_staff,xml; html,bills that amend statutes (115 of 217 in the Oct field audit),no,citations (0%),"BillStatus XML <reference>/<aliasreference> (ftp.ilga.gov/Legislation/104/BillStatus/XML/10400{type}{nnnn}.xml); bill page ""Statutes Amended In Order of Appearance""",no,
+il,state_summary,yes,nonpartisan_staff,xml; html,every bill (217 of 217 in the Oct field audit),stopped,"abstracts (note """"; empty since the 2026-07-13 scrape)","BillStatus XML <SynopsisText> (first one = Synopsis As Introduced); bill page section ""Synopsis As Introduced""",no,"Stopped 2026-07-13: the page heading went from <h5> to <h2 class=""fw-bold h5"">, the scraper's xpath still says h5 (one-word fix). 8,648 bills lost it."
+il,sponsor_statement,no,n/a,n/a,,no,,,no,
+il,fiscal_note,yes,agency,n/a,"some (bills with a note filed: 118 of 20,942 in our raw scrape)",no,,not published online (only 'Fiscal Note Filed' / '... Note Filed' action lines and the daily 'Legislative Notes Filed' report),no,"Notes show up only as action lines (""Fiscal Note Filed"", ""State Mandates Fiscal Note Requested"", ""Racial Impact Note Requested"")."
+il,committee_report,no,n/a,n/a,,no,,,no,
+il,state_text,yes,legislature,html,"every bill, every version (appropriations bills: PDF only, per the scraper's comment)",yes,versions (text/html),OpenStates versions (text/html); bulk https://ftp.ilga.gov/Legislation/104/{type}/10400{type}{nnnn}*.htm,no,"Each printed line is a table row (td.number + td.xsl), so lines must be joined; our *_extracted.txt drops the <u>/<strike> redline."
+il,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
+il,amendment_text,yes,legislature,html; pdf,every filed amendment,yes,"versions (notes ""House Amendment 001"", ""Senate Amendment 001""...)",OpenStates versions (text/html); ftp.ilga.gov/Legislation/104/{type}/10400{type}{nnnn}ham001.htm,no,Amendments are filed as `versions`.
+il,amendment_summary,yes,nonpartisan_staff,xml; html,every filed amendment,no,,BillStatus XML: each later <synopsistitle>House Floor Amendment No. 1</synopsistitle> + <SynopsisText>; bill page under the synopsis,no,
+in,state_title,yes,legislature,data; pdf,every bill,partly,title (short description),OpenStates title (short only),no,"OpenStates `title` is the short description (""Housing matters.""); the long title ""A BILL FOR AN ACT to amend the Indiana Code concerning ..."" is only seen in the version PDFs"
+in,state_tags,yes,unsure,data; json,most (~94%),yes,subject,OpenStates subject,no,"subjects are ""HEADING; sub-heading"" strings (""AGENCIES; Department of Health (IDOH)""), from the latest version only"
+in,state_statutes,unsure,nonpartisan_staff,pdf,unsure,no,,PDF only,no,
+in,state_summary,yes,nonpartisan_staff,json; pdf,every bill,partly,"abstracts (note ""Digest"")","OpenStates abstracts (note ""Digest"")",no,`abstracts` holds only the latest version's Digest; earlier versions' Digests are only on page 1 of each version PDF
+in,sponsor_statement,no,n/a,n/a,,no,,,no,
+in,fiscal_note,yes,fiscal_office,pdf,most (~79%),partly,"documents (""Fiscal Note: <name>"")",PDF only,no,"document links point at api.iga.in.gov ...?format=pdf, which answers 403 without a key; the public copy is iga.in.gov/pdf-documents/.../fiscal-notes/<name>.pdf"
+in,committee_report,yes,committee,pdf,bills out of committee,no,,PDF only,no,"scraper reads latestVersion[""committee-reports""] but the scrape has 0"
+in,state_text,no,legislature,n/a,,no,,,no,
+in,pdf_text,yes,legislature,pdf,every bill,yes,versions (application/pdf),PDF only,no,
+in,amendment_text,yes,legislature,pdf,some,partly,"documents (""Floor Amendment: ..."", ""Committee Amendment: ..."")",PDF only,no,"only the latest version's amendments are listed (1 of 115 bills with an ""Amendment #N prevailed"" action has any); links are keyed API URLs (403)"
+in,amendment_summary,no,n/a,n/a,,no,,,no,
+ks,state_title,yes,legislature,json; html; pdf,every bill,stopped,"title (short title); other_titles (long title, until 2026-05-09)",KLISS API LONGTITLE (https://www.kslegislature.gov/li/api/v13/rev-1/bill_status/SB204/),no,"OpenStates `title` is the short title; the long title (""AN ACT concerning ...; amending K.S.A. ... and repealing the existing sections"", names the statutes) was in `other_titles` until the 2026-05 scraper rewrite"
+ks,state_tags,yes,unsure,html,most (~88%),partly,subject,"bill page ""Subjects"" / /b2025_26/subject-index/",no,"`subject` is polluted: ""Associated Bills"" links share the bill-subject-tag class, so 91 bills carry a bill number as a subject (SB 204's only subject is ""SB 53"")"
+ks,state_statutes,yes,legislature,html,"every bill, but the page list can be incomplete for amended bills (matched the long title in 1 of 3 sampled)",no,,"bill page ""Sections Affected"" (https://www.kslegislature.gov/b2025_26/bills/SB204/)",no,KS 'Sections Affected' on the bill page can miss sections an amendment added; the API LONGTITLE (current version) names them all.
+ks,state_summary,yes,nonpartisan_staff,html; pdf,bills out of committee,yes,"documents (""<version> Supplemental Note"", text/html + pdf)","OpenStates documents (Supplemental Note, text/html)",no,
+ks,sponsor_statement,no,n/a,n/a,,no,,,no,
+ks,fiscal_note,yes,agency,html; pdf,most (~89%),yes,"documents (""As Introduced Fiscal Note"", text/html + pdf)","OpenStates documents (Fiscal Note, text/html)",no,
+ks,committee_report,yes,committee,html; pdf,bills out of committee,no,,"bill page ""Committee Reports"" / ""Conference Committee Reports"" (HTML view)",no,"scraper reads only details.version-row, so the details.amendment-section blocks are skipped"
+ks,state_text,yes,legislature,html,every bill,yes,versions (text/html),"OpenStates versions (text/html, /documents/view-leg/)",no,HTML is one div.leg-line per printed line with line numbers; our data repo's KS *_extracted.txt files are binary garbage
+ks,pdf_text,yes,legislature,pdf,every bill,yes,versions (application/pdf),PDF only,no,
+ks,amendment_text,yes,legislature,html; pdf,some,partly,"versions (""As Amended by ..."")","OpenStates versions (text/html) for committee/COW amendments; bill page ""Floor Amendments"" for the rest",no,
+ks,amendment_summary,yes,nonpartisan_staff,html; pdf,some,partly,"documents (""<version> Supplemental Note"")",OpenStates documents (Supplemental Note); CCR Brief on the bill page,no,
+ky,state_title,yes,legislature,html; pdf,every bill,yes,title,OpenStates title,no,
+ky,state_tags,yes,nonpartisan_staff,html,every bill,partly,subject,"bill page ""Index Headings of Original Version""",no,"`subject` keeps only the heading; the sub-heading phrase after it is dropped; ""Local Mandate"" is a heading; amendments have their own index headings (not stored)"
+ky,state_statutes,yes,nonpartisan_staff,pdf,enacted only,no,,PDF only,no,
+ky,state_summary,yes,nonpartisan_staff,html,every bill,partly,"abstracts (note ""Summary of Original Version"")","OpenStates abstracts + bill page ""Summary of Enacted Version""",no,"`abstracts` is the ""Summary of Original Version"" only: stale for a bill amended later; the ""Summary of Enacted Version"" (enacted bills) is not stored"
+ky,sponsor_statement,no,n/a,n/a,,no,,,no,
+ky,fiscal_note,yes,fiscal_office,pdf,some,partly,"documents (""Fiscal Note"", /LM.pdf only)",PDF only,no,"scraper xpath only matches local-mandate /LM.pdf; Corrections Impact (CI.pdf), other statement types and amendment fiscal notes (HCS1FN.pdf) are missed"
+ky,committee_report,no,n/a,n/a,,no,,,no,
+ky,state_text,no,legislature,n/a,,no,,,no,
+ky,pdf_text,yes,legislature,pdf,every bill,yes,versions (application/pdf),PDF only,no,
+ky,amendment_text,yes,legislature,pdf,some,yes,"documents (""Proposed House Floor Amendment 1"", ...)",PDF only,no,amendment documents have an empty media_type
+ky,amendment_summary,yes,nonpartisan_staff,html,some,no,,"bill page ""Proposed Amendments"" table (https://apps.legislature.ky.gov/record/26RS/hb1.html)",no,
+la,state_title,yes,legislature,html; pdf,every bill,partly,title (keyword + short title),OpenStates title (short only),no,"`title` is ""KEYWORD: Provides relative to ..."": LA's subject keyword plus a short title; the long title (""To amend and reenact R.S. ..."", names the statutes) is only in the version PDFs"
+la,state_tags,yes,unsure,html; pdf,every bill,partly,title (prefix before the colon),"OpenStates title, text before the first colon",no,"the subject keyword is inside `title` (""CIVIL SERVICE/FIRE & POL:""); `subject` is empty"
+la,state_statutes,yes,nonpartisan_staff,html,enacted only,no,,Citator Index to Acts https://www.legis.la.gov/Legis/CitatorIndex.aspx?sid=26RS,no,
+la,state_summary,yes,nonpartisan_staff,pdf,every bill,yes,"documents (""Digest of <bill> <version>"", ""Resume Digest for <bill>"")",PDF only,no,`abstracts` is empty; the digests are linked as PDF documents
+la,sponsor_statement,no,n/a,n/a,,no,,,no,
+la,fiscal_note,yes,fiscal_office,pdf,some,no,,PDF only,no,"scraper skips the ""Notes"" tab"
+la,committee_report,no,n/a,n/a,,no,,,no,
+la,state_text,no,legislature,n/a,,no,,,no,
+la,pdf_text,yes,legislature,pdf,every bill,yes,versions (application/pdf),PDF only,no,
+la,amendment_text,yes,legislature,pdf,some,yes,"versions (""House Committee Amendment, #3442, MPC, Adopted"")",PDF only,no,"amendments are stored as `versions`, drafts and adopted alike (upstream classifies them as amendments since 2026-10-30)"
+la,amendment_summary,yes,nonpartisan_staff,pdf,some,yes,"documents (""Summary of House Amendments to <bill>"", ""Digest of CCR..."")",PDF only,no,
+ma,state_title,yes,legislature,json; html; pdf,every bill,yes,title,OpenStates title; API /api/GeneralCourts/{gc}/Documents/{n} Title,no,
+ma,state_tags,no,n/a,n/a,,no,subject (0%),,no,"The pinslip (`abstracts`) ends with the referral committee's name (""Municipalities and Regional Government.""), which looks like a subject but isn't one."
+ma,state_statutes,no,n/a,n/a,,no,citations (0%),,no,
+ma,state_summary,no,n/a,n/a,,no,"abstracts (note ""summary"", 85%) holds the pinslip, which is not a summary",,no,"MA `abstracts` is filing boilerplate (the pinslip: ""By Representative X of Y, a petition (accompanied by bill, House, No. N) of ... relative to ... [Committee].""), not a staff summary; for reports it is the cover description."
+ma,sponsor_statement,no,n/a,n/a,,no,,,no,"The pinslip is worded as the sponsor's ""petition"" but is clerk boilerplate, not a statement."
+ma,fiscal_note,no,n/a,n/a,,no,,,no,API CommitteeRecommendations[].FiscalAmounts exists but was empty on H4141 and H4000.
+ma,committee_report,yes,committee,json; html,bills reported by committee,partly,"actions (text only, e.g. reported favorably)","API /api/GeneralCourts/{gc}/Documents/{n} CommitteeRecommendations (Action, Committee, Votes)",no,
+ma,state_text,yes,legislature,json; html,most (the FY2026 budget H4000 has no DocumentText),pdf_link_only,versions (application/pdf only),API /api/GeneralCourts/{gc}/Documents/{n} DocumentText (plain text); /Bills/{gc}/{n}/House/Bill/Text (HTML); enacted text /api/SessionLaws/{y}/{chapter} ChapterText,no,"Each bill number has one text (a redraft gets a new number), so there are no versions to diff."
+ma,pdf_text,yes,legislature,pdf,every bill,yes,"versions (note ""Bill Text"", application/pdf)",PDF only,no,
+ma,amendment_text,yes,legislature,json; html,every filed floor amendment,no,"actions only (""Amendment #1 (Walsh) adopted"")","API /api/GeneralCourts/{gc}/Documents/{n}/Branches/{House|Senate}/Amendments/{k} (Text, Sponsor, Action, RollCall)",no,
+ma,amendment_summary,no,n/a,n/a,,no,,,no,"The amendment API's `Title` is a label (""Floor Amendment""), not a summary."
+md,state_title,yes,legislature,json; html; pdf,every bill,yes,title,legislation.json Title; OpenStates title,no,"OpenStates `title` / JSON `Title` is the catchline (""Higher Education - Student Financial Assistance - ... (Maryland Fallen Heroes Tuition Benefits Act)""); the long title (""FOR the purpose of ...; BY repealing and reenacting ... Article - Education Section 15-106.12"") is only in the bill PDF."
+md,state_tags,yes,nonpartisan_staff,json; html,every bill,partly,"subject (2.7%, one letter ""A"")",legislation.json BroadSubjects + NarrowSubjects (code + name),no,"Our 2026-09-29 scrape kept only the first character of the subject (""A""); fixed upstream 2026-10-30 (#6010), not yet in our data (scrapers paused)."
+md,state_statutes,yes,nonpartisan_staff,json; html,"most (2,511 of 2,671 bills)",no,citations (0%),"legislation.json Statutes (Article code + title, Sections)",no,
+md,state_summary,yes,nonpartisan_staff,json; html; pdf,"every bill (2,671 of 2,671)",no,abstracts (0%),legislation.json Synopsis,no,
+md,sponsor_statement,no,sponsor,n/a,some (when the sponsor files written testimony),no,,,no,
+md,fiscal_note,yes,nonpartisan_staff,pdf,most (~92% of bills),yes,"documents (""Fiscal and Policy Note"", ""Fiscal and Policy Note (Revised)"")",PDF only,no,"The ""Racial Equity Impact Note"" (34 bills) is filed under `versions`, not `documents`."
+md,committee_report,yes,committee,json; pdf,bills out of committee,partly,actions (report action as text),legislation.json ReportActionHouseOfOrigin / ReportActionOppositeHouse + report dates; committee vote sheets PDF only,no,
+md,state_text,no,legislature,n/a,,no,,,no,
+md,pdf_text,yes,legislature,pdf,"every bill, every reader (first, third, enrolled, chapter)",yes,"versions (application/pdf; notes ""First - <title>"", ""Third - ..."", ""Enrolled - ..."", ""Chapter - ..."")",PDF only,no,
+md,amendment_text,yes,legislature,pdf,amended bills (committee and floor),no,,PDF only (/2026RS/amds/bil_{nnnn}/{BILL}_{id}.pdf),no,
+md,amendment_summary,no,n/a,n/a,,no,,,no,
+me,state_title,yes,legislature,html; pdf,every bill,yes,title,OpenStates title,no,"OpenStates title-cases it (""An Act To Require The Department Of ...""); the page adds (EMERGENCY) / (GOVERNOR'S BILL)"
+me,state_tags,yes,unsure,html,most (~86%),yes,subject,OpenStates subject,no,
+me,state_statutes,yes,legislature,html,enacted only,no,,"display_ps.asp ""Affected Statute Titles and Sections"" table (https://legislature.maine.gov/legis/bills/display_ps.asp?LD=1&snum=132)",no,
+me,state_summary,yes,nonpartisan_staff,pdf,most (~95%),no,,PDF only,yes,
+me,sponsor_statement,unsure,sponsor,pdf,unsure,no,,,no,
+me,fiscal_note,yes,fiscal_office,html; pdf,most (~70%),pdf_link_only,"documents (""<version> - Fiscal Note"", classification fiscal-note)",/legis/bills/bills_132nd/fiscalnotes/FN{ld4}{nn}.htm,no,
+me,committee_report,yes,committee,html,bills out of committee,partly,"actions (""Reported Out - OTP-AM"")","display_ps.asp ""Status in Committee"" / ""Divided Reports""",no,
+me,state_text,no,legislature,n/a,,no,,,no,
+me,pdf_text,yes,legislature,pdf,every bill,yes,versions (application/pdf),PDF only,no,
+me,amendment_text,yes,legislature,pdf,some,yes,"versions (classification amendment, note ""Amendment C-A (S-9)"")",PDF only,no,amendments are stored as `versions`
+me,amendment_summary,yes,nonpartisan_staff,pdf,some,no,,PDF only,yes,
+mi,state_title,yes,legislature,html; xml; pdf,every bill,yes,title,OpenStates title (bill page 'ObjectSubject' description line); LitWebServices GetBillGeneralInfo <digesttitle>,no,
+mi,state_tags,yes,legislature,html,most (~85%),yes,subject,OpenStates subject (bill page 'Categories'),no,
+mi,state_statutes,yes,legislature,html; xml,most (~71%),yes,citations (citation_type proposed 'MCL 408.962'; chapter 'Public Act 2 of 2025'),OpenStates citations (MCL links in the bill page description),no,
+mi,state_summary,yes,nonpartisan_staff,html; pdf; xml,"some (~37%, mostly bills taken up in committee)",partly,"documents (notes 'Summary as Introduced (01/14/2025)', 'SUMMARY OF BILL REPORTED FROM COMMITTEE (Date Completed ...)')",HFA/SFA analysis HTML https://legislature.mi.gov/documents/2025-2026/billanalysis/{House|Senate}/htm/2025-{HLA|SFA}-{n}-{id}.htm; list via LitWebServices ListAnalysesForBillAsXml,no,"OpenStates links one copy of each analysis, often the PDF (PDF 1306 vs HTML 633 in the sample) although both exist."
+mi,sponsor_statement,no,n/a,n/a,,no,,,no,
+mi,fiscal_note,yes,fiscal_office,html; pdf,"some (~37%, the same analyses)",partly,documents (the HFA/SFA analyses),HFA/SFA analysis HTML (its 'FISCAL IMPACT' section),no,"No separate fiscal note: the fiscal estimate is a 'FISCAL IMPACT' section inside each fiscal agency analysis, so the same document is both state_summary and fiscal_note."
+mi,committee_report,yes,committee,html; pdf,bills out of committee,no,,House/Senate Journal HTML ('Reports of Standing Committees'); per-bill committee actions in the Committee Bill Record (https://legislature.mi.gov/Committees/CBR?committeeID={id}); House meeting minutes PDF only (https://www.house.mi.gov/Document/?DocumentId={id}&DocumentType=CommitteeMeetingMinutes),no,
+mi,state_text,yes,legislature,html,"every bill, every printed version (not substitutes)",yes,versions (text/html),OpenStates versions (text/html) https://legislature.mi.gov/documents/2025-2026/{billintroduced|billengrossed|...}/{House|Senate}/htm/...,no,
+mi,pdf_text,yes,legislature,pdf,"every bill, every version incl. substitutes",yes,versions (application/pdf),PDF only,no,
+mi,amendment_text,yes,legislature,html; pdf,amended bills,partly,"versions ('Substitute (H-1)', 'Substitute (S-1) - 2', PDF)",floor amendments: House/Senate Journal HTML; substitutes: PDF only,no,"Some 'Substitute' version links point at a committee page, not the substitute (HB 5358 'Substitute (H-2)')."
+mi,amendment_summary,yes,nonpartisan_staff,html; pdf,some (substitutes taken up in committee; no per-floor-amendment summary),partly,"documents ('SUMMARY OF SUBSTITUTE BILL IN COMMITTEE (Date Completed ...)', 'Revised Summary ...')",HFA/SFA analysis HTML (same billanalysis path),no,
+mn,state_title,yes,legislature,html; pdf,every bill,partly,"title (the short description, e.g. 'Minnesota Insurance Guarantee Association board allowed to request financial information from insureds.')","long title: first paragraph of the bill HTML ('A bill for an act relating to ...; amending Minnesota Statutes 2024, section 60C.09, subdivision 2.')",yes,"OpenStates `title` is the revisor's short description, not the official title; the official long title (names every statute amended) is only the opening clause of the bill text. The revisor 'Long Description' page was empty for HF 1014."
+mn,state_tags,yes,legislature,html,every bill (~99%),yes,subject,OpenStates subject (revisor status_search.php topic list),no,
+mn,state_statutes,yes,legislature,html,every bill in text markup; as data enacted only,partly,"citations (citation_type final, from the session law page; chapter citation) — enacted bills only (~1%)","bill HTML section headers <h1 class=""bill_sec_header""> ('Minnesota Statutes 2024, section 60C.09, subdivision 2, is amended to read:'); session law page for enacted",no,
+mn,state_summary,yes,nonpartisan_staff,pdf,some (House: 'only prepared for bills that have been scheduled for public hearings'; 99 of HF 1-250 listed),no,,PDF only,no,
+mn,sponsor_statement,no,n/a,n/a,,no,,,no,
+mn,fiscal_note,yes,agency,pdf,some (bills with a state cost; guess),no,,PDF only (guess),no,
+mn,committee_report,yes,committee,html; pdf,bills out of committee,no,,"House Journal HTML (https://www.house.mn.gov/cco/journals/2025-26/J{MMDD}{day}.htm, 'REPORTS OF STANDING COMMITTEES AND DIVISIONS'); House committee minutes HTML per meeting (https://www.house.mn.gov/Committees/minutes/{committee}/{id})",no,
+mn,state_text,yes,legislature,html,"every bill, every engrossment and unofficial engrossment, conference reports",yes,versions (text/html),OpenStates versions (text/html) https://www.revisor.mn.gov/bills/94/{year}/0/{HF|SF}/{n}/versions/{v}/,no,Our downloaded HTML is the whole revisor page; the extracted .txt starts with ~2 KB of site navigation.
+mn,pdf_text,yes,legislature,pdf,"every bill, every version",no,,PDF only,no,
+mn,amendment_text,yes,legislature,html; pdf,amended bills,partly,"versions (engrossments, unofficial engrossments, CCR)",House Journal HTML (committee-report amendments printed in full); A/DE-numbered committee amendments are PDFs on House committee meeting pages (https://www.house.leg.state.mn.us/comm/docs/{hash}.pdf),no,
+mn,amendment_summary,no,n/a,n/a,n/a,no,,,no,
+mo,state_title,yes,legislature,xml; html; pdf,every bill,yes,"title (House: XML <LongTitle>, a one-line description); other_titles (CurrentBillString 'SS SCS HCS HB 1696', note official)",House XML <Title><LongTitle> / Senate bill page header (one-line descriptions); official title PDF only,no,"House XML <LongTitle> is a one-line description ('Modifies provisions relating to the right of sepulcher'), not the official title; the official title that names RSMo sections ('To repeal section 578.024, RSMo, and to enact ...') is only in the bill PDF. In our 2026-09-29 scrape Senate bill titles held the summary text."
+mo,state_tags,yes,legislature,xml; html,every bill (House ~94% collected; Senate 0 in our scrape),partly,subject,House XML <SubjectIndex><SubjectName>; Senate keyword index https://www.senate.mo.gov/BillTracking/bills/keywords?year=2026&session=R,no,
+mo,state_statutes,no,n/a,n/a,,no,,,no,
+mo,state_summary,yes,nonpartisan_staff,html; pdf,Senate bills: every bill (HTML); House bills: most (PDF),partly,"abstracts (note 'abstract', Senate bills only); House summaries as documents ('Bill Summary (Introduced)' PDF)",OpenStates abstracts (Senate 'CURRENT BILL SUMMARY'); House: PDF only,no,"`abstracts` exist only on Senate bills (42.7% = the Senate share), and only the current version's summary is kept although the Senate page lists summaries per version ('Available Summaries'). House summaries are separate PDFs per version."
+mo,sponsor_statement,no,n/a,n/a,,no,,,no,
+mo,fiscal_note,yes,fiscal_office,pdf,most (a note per version),partly,"documents ('Fiscal Note 3999H.01I.ORG', House bills only)",PDF only,no,
+mo,committee_report,yes,committee,pdf,bills out of committee,no,,PDF only,no,
+mo,state_text,no,n/a,n/a,,no,,,no,
+mo,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
+mo,amendment_text,yes,legislature,pdf,amended bills,yes,versions ('Amendment HA 1 (Adopted)'); non-adopted Senate amendments as documents,PDF only,no,
+mo,amendment_summary,no,n/a,n/a,,no,,,no,
+mp,state_title,yes,legislature,html; pdf,every bill,yes,title,OpenStates title (bill page 'Subject/Title'),no,
+mp,state_tags,no,n/a,n/a,,no,,,no,
+mp,state_statutes,no,n/a,n/a,,no,,,no,
+mp,state_summary,no,n/a,n/a,,no,,,no,
+mp,sponsor_statement,no,n/a,n/a,,no,,,no,
+mp,fiscal_note,no,n/a,n/a,,no,,,no,
+mp,committee_report,yes,committee,pdf,bills out of committee,stopped,documents (code tries; 0 collected),PDF only,no,"Report numbers and actions ('SCR 24-4 (HS1)', 'A-5/15/2025') are HTML on the bill page; the reports themselves are PDF."
+mp,state_text,no,n/a,n/a,,no,,,no,
+mp,pdf_text,yes,legislature,pdf,every bill as introduced; public law for enacted,yes,versions (application/pdf),PDF only,no,
+mp,amendment_text,yes,legislature,pdf,amended bills,no,,PDF only,no,
+mp,amendment_summary,no,n/a,n/a,,no,,,no,
+ms,state_title,yes,legislature,xml; html; pdf,every bill,yes,"extras.summary (the long title, 100%); title (short title)",OpenStates extras.summary (bill XML <LONGTITLE>),no,"`extras.summary` is the official long title ('AN ACT TO AMEND SECTION 9-5-13 ... ; AND FOR RELATED PURPOSES'), not a summary; `title` is the short catchline."
+ms,state_tags,no,n/a,n/a,,no,"subject (committee names, not subjects)",,no,"OpenStates `subject` holds committee names ('Appropriations', 'Judiciary B'), on purpose in the scraper ('use committee names as scraped subjects' from //H_NAME, //S_NAME), not subject terms."
+ms,state_statutes,yes,legislature,xml,every bill that touches the Code,no,,bill history XML <CODESECTIONS><AFFECT>A|BF</AFFECT><SECTION>009-0005-0013</SECTION>,no,
+ms,state_summary,yes,legislature,pdf,"some (the bills the House passed that week that it highlights: ~14 named in the week of Feb 9, 2026; 6 weeks posted for 2026)",no,,PDF only,no,"a weekly House newsletter (highlights of passed bills, plus visiting groups), not a per-bill staff summary; no 'prepared by' line"
+ms,sponsor_statement,no,n/a,n/a,,no,,,no,
+ms,fiscal_note,yes,fiscal_office,pdf,some (where FISCALNOTEFLAG = Y),no,,PDF only,no,"The XML always carries a <FISCALNOTEPATH>, even when <FISCALNOTEFLAG> is N (no note)."
+ms,committee_report,yes,committee,html; pdf,some (bills sent to conference),no,,bill XML <CONFRPTS><CR_OTHER> /documents/2026/html/cr/{HB1900}CR.htm,no,
+ms,state_text,yes,legislature,html,"every bill, every version",yes,versions (text/html),OpenStates versions (text/html) /documents/2026/html/{HB}/{range}/{HB0001}{IN|PS|SG}.htm,no,'Current version' duplicates one of the other versions.
+ms,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
+ms,amendment_text,yes,legislature,html; pdf,amended bills,yes,"versions ('Committee Amendment No 1 (Adopted) (Voice Vote)', 'Amendment Report for House Bill No. 1900'; text/html + pdf)","OpenStates versions (amendment HTML, from bill XML <HAM>/<SAM>/<AMRPT>)",no,
+ms,amendment_summary,no,n/a,n/a,,no,,,no,
+mt,state_title,yes,legislature,pdf; json,every bill,partly,title (= draft.shortTitle),PDF only for the long title; short title in api.legmt.gov bills/v1 draft.shortTitle,yes,"MT `title` is the short title, not the long 'AN ACT PROVIDING FOR ... AMENDING SECTIONS ..., MCA' title"
+mt,state_tags,yes,nonpartisan_staff,json,every bill,yes,subject,OpenStates subject; codes + primary flag at api.legmt.gov/bills/v1/subjectCodes and draft.subjects,no,`subject` keeps the description only (code and primary flag dropped)
+mt,state_statutes,yes,legislature,json,most (every bill that changes MCA; SB 191 checked),no,,"api.legmt.gov/bills/v1/affectedMcaBillSections/findByBillId?billId={id} (title, chapter, section, AMEND/REPEAL)",no,"`citations` hold only the session-law chapter, not statutes"
+mt,state_summary,no,n/a,n/a,n/a,no,,,no,"Legal Review Notes and governor veto letters are filed as `versions`, not documents"
+mt,sponsor_statement,no,sponsor,n/a,some,no,,,no,
+mt,fiscal_note,yes,agency,pdf,"some (bills flagged fiscalNote: 733 of 1,759 numbered bills)",yes,documents ('Fiscal Note: <file>.pdf'),PDF only (docs/v1/documents/getBillFiscalNotes),no,
+mt,committee_report,yes,committee,pdf,"bills heard in committee (minutes filed per meeting, not per bill)",no,,PDF only: https://api-public.legmt.gov/docs/v1/documents/getMeetingMinutes?legislatureOrdinal=69&committeeType=STANDING&committeeTypeCode=ST&committeeCode={code}&chamber={HOUSE|SENATE}&meetingDateTime={iso} -> DocumentLink; meetings from committees/v1/standingCommitteeMeetings/search,no,
+mt,state_text,no,n/a,n/a,n/a,no,,,no,
+mt,pdf_text,yes,legislature,pdf,every bill,yes,versions (application/pdf),PDF only,no,"`versions` also hold Amendments-in-Context, Legal Review Notes and veto letters; many identical re-uploads (SB 191: 35 links); dates empty"
+mt,amendment_text,yes,legislature,pdf,bills that were amended,partly,versions (notes '...Amendments-in-Context_final-full/condensed'),"PDF only; metadata JSON at api.legmt.gov/bills/v1/amendments/findByBillId (number, COMMITTEE/FLOOR, version, requester)",no,amendments are filed as `versions` (bill text)
+mt,amendment_summary,no,n/a,n/a,n/a,no,,,no,
+nc,state_title,yes,legislature,xml; html; pdf,every bill,partly,title (short title only; other_titles 0%),FiledBillsFeed XML <longtitle> (ncleg.gov/Legislation/Bills/FiledBillsFeed/{s}/{H|S}),no,NC `title` is the short title ('Iryna's Law.'); the long 'AN ACT TO ...' title is not stored
+nc,state_tags,yes,nonpartisan_staff,html; xml,every bill,yes,subject,OpenStates subject (bill page 'Keywords:'; keyword RSS),no,each `subject` entry can be several NCGA keywords joined with '; '
+nc,state_statutes,yes,legislature,html,most (every bill that cites a statute),no,,bill page HTML 'Statutes:' row (ncleg.gov/BillLookUp/{s}/{bill}),no,
+nc,state_summary,yes,nonpartisan_staff,html; pdf,most,no,,LRS digest HTML: webservices.ncleg.gov/BillDigests/{s}/{bill} -> lrs.sog.unc.edu; Legislative Analysis Division summaries are PDF only,no,"digest is hosted by the UNC School of Government (Legislative Reporting Service), not ncleg.gov"
+nc,sponsor_statement,no,n/a,n/a,n/a,no,,,no,
+nc,fiscal_note,yes,fiscal_office,pdf,some (219 in the 2025 fiscal-note RSS),no,,"PDF only (/Sessions/{s}/FiscalNotes/{House|Senate}/PDF/*.pdf, listed in the bill page edition table and fiscal-note RSS)",no,
+nc,committee_report,no,n/a,n/a,n/a,no,,,no,
+nc,state_text,yes,legislature,html; word,"every bill, every edition",pdf_link_only,versions (application/pdf only),/Sessions/{s}/Bills/{House|Senate}/HTML/{H|S}{n}v{e}.html (also RTF),no,HTML exists at the PDF's path but the bill page links only PDF + RTF
+nc,pdf_text,yes,legislature,pdf,"every bill, every edition",yes,versions (application/pdf),PDF only,no,
+nc,amendment_text,yes,legislature,pdf,every amendment offered (adopted and failed),partly,versions (notes 'A1: Amendment'; adopted only),PDF only (webservices.ncleg.gov/ViewBillDocument/...),no,"adopted amendments are filed as `versions`; failed amendments, PCS and drafts skipped"
+nc,amendment_summary,yes,nonpartisan_staff,html; pdf,amended bills (each new edition),no,,LRS digest HTML (lrs.sog.unc.edu); LAD summaries PDF,no,"described per edition ('Senate amendments to the 3rd edition make the following changes. Amendment #1 ...'), not per amendment document"
+nd,state_title,yes,legislature,json; html; pdf,every bill,yes,title,OpenStates title (= ndlegis.gov API bills[].title),no,"ND `abstracts` (note 'summary', 86%) is only a short title ('Relating to ...'); `title` is the long title"
+nd,state_tags,yes,nonpartisan_staff,html,every bill (guess),no,,subject-index HTML (/assembly/69-2025/regular/subject-index/major-topic.html -> {topic}.html),no,
+nd,state_statutes,yes,nonpartisan_staff,html,enacted only,no,,Session Laws bill-table.html (/assembly/69-2025/session-laws/bill-table.html),no,
+nd,state_summary,no,n/a,n/a,n/a,no,,,no,`abstracts` looks like a summary but is a short title
+nd,sponsor_statement,no,sponsor,n/a,some,no,,,no,not labelled as the sponsor's: match the testifier to the sponsor
+nd,fiscal_note,yes,agency,pdf,some (bills with a $ icon),no,,"PDF only (/fiscal-notes/{lc}-fn.pdf, listed on /bill-index/bi{n}.html)",no,
+nd,committee_report,yes,committee,pdf,bills heard in committee,no,,"PDF only: standing committee reports in the daily journals, linked per action from https://ndlegis.gov/assembly/69-2025/regular/bill-actions/ba{n}.html (e.g. ../journals/sr-dailyjnl-17.pdf#Page323); committee minutes not found online",no,
+nd,state_text,no,n/a,n/a,n/a,no,,,no,
+nd,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
+nd,amendment_text,yes,nonpartisan_staff,pdf,bills with a proposed or adopted amendment,yes,documents (notes 'Adopted by the ... Committee' / 'Prepared by the Legislative Council staff for ...'),PDF only,no,amendments are `documents` named by who adopted or requested them; the {lc}m.pdf shows the whole bill with the change marked
+nd,amendment_summary,yes,nonpartisan_staff,pdf,some (budget bills),no,,"PDF only (Statement of Purpose of Amendment, /documents/{lc}s.pdf)",no,
+ne,state_title,yes,legislature,html; pdf,every bill,partly,title (the one-liner),PDF only for the long title; one-liner in OpenStates title / bill page heading,yes,"NE `title` is the one-liner, not the formal 'A BILL FOR AN ACT relating to ...' title"
+ne,state_tags,no,n/a,n/a,n/a,no,,,no,
+ne,state_statutes,yes,nonpartisan_staff,pdf; html,enacted only,no,,"statute pages HTML reverse lookup (laws/statutes.php?statute={sec}: 'Source: Laws 2025, LB650, § 38'); Revisor's table is PDF only",no,
+ne,state_summary,no,n/a,n/a,n/a,no,,,no,
+ne,sponsor_statement,yes,sponsor,pdf,"most (~70%: Statement of Intent, 962 of 1,500 sampled)",yes,documents ('Statement of Intent'),PDF only (/FloorDocs/{leg}/PDF/SI/LB{n}.pdf),no,
+ne,fiscal_note,yes,fiscal_office,pdf,most (~67%),partly,documents ('Fiscal Note'),"PDF only (/FloorDocs/{leg}/PDF/FN/LB{n}_{stamp}.pdf, listed on view_fiscal.php)",no,"the 'Fiscal Note' link is the HTML list page view_fiscal.php, labelled application/pdf"
+ne,committee_report,yes,committee,pdf,"bills out of committee (~30%: 407 of 1,500 sampled)",yes,documents ('Committee Statement'),PDF only (/FloorDocs/{leg}/PDF/CS/LB{n}.pdf),no,
+ne,state_text,no,n/a,n/a,n/a,no,,,no,
+ne,pdf_text,yes,legislature,pdf,every bill,partly,"versions (Introduced, Final Reading, Slip Law)",PDF only,no,"Engrossed version is never linked (under 'More Documents'; 0 of 1,847 bills)"
+ne,amendment_text,yes,legislature,pdf,every amendment filed,yes,"versions (adopted, '<sponsor> AM###') + documents (others, '<sponsor> FA### (withdrawn)')","PDF only (/FloorDocs/{leg}/PDF/AM/...); number, sponsor, stage, status on view_amend.php HTML",no,"adopted amendments are `versions`, others `documents` with status in the note"
+ne,amendment_summary,no,n/a,n/a,n/a,no,,,no,
+nh,state_title,yes,legislature,text; html; pdf,every bill,yes,title,OpenStates title (from dynamicdatadump LsrsOnly/LSRs.txt),no,
+nh,state_tags,yes,nonpartisan_staff,text,every bill,no,,dynamicdatadump LSRs.txt column 13 + SubjectCodes.txt,no,one subject code per bill
+nh,state_statutes,no,n/a,n/a,n/a,no,,,no,
+nh,state_summary,yes,nonpartisan_staff,html; pdf,most (every version checked has one),pdf_link_only,versions (inside the text),"legacy bs2016 billText.aspx?txtFormat=html HTML, block between 'ANALYSIS' and 'Explanation:'",yes,`abstracts` empty; the analysis is only inside the text
+nh,sponsor_statement,no,n/a,n/a,n/a,no,,,no,
+nh,fiscal_note,yes,fiscal_office,html; pdf,some ('-FN' bills),pdf_link_only,versions (inside the text),legacy bs2016 HTML bill text (fiscal note printed at the end),yes,'-FN' in the bill number flags a fiscal note
+nh,committee_report,yes,committee,html; pdf,bills heard (Senate hearing + committee reports; House reports only in the House Calendar PDF),no,documents (0% in our scrape),legacy bs2016 billText.aspx?txtFormat=report&id={n} HTML (ids in billinfo.aspx 'Committee Reports' list),no,"upstream c43c1866d0 (2026-11-23, after our scrape) adds Senate reports only for docket-path bills"
+nh,state_text,yes,legislature,html; pdf,"every bill, every version",partly,versions (text/html for ~231 carry-overs only),legacy bs2016 billText.aspx?sy={yr}&txtFormat=html&v={HI|HA|SA...}&id={bill},no,"current-year HTML dropped upstream (481d1494d2, 2026-02-05); carry-overs back 2026-08-24"
+nh,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
+nh,amendment_text,yes,legislature,pdf,"every floor/committee amendment (574 of 1,387 bills name one)",stopped,documents ('amendment ...' until 2026-01-27),PDF only (pdf.aspx?q=amendment&id={yr}-{nnnn}{h|s}),no,stopped 2026-01-28: upstream 0872e9b4cf (PR #5576) removed the amendment links
+nh,amendment_summary,yes,mixed,html; pdf,some (amended bills),no,,Senate committee report HTML https://gc.nh.gov/bill_status/legacy/bs2016/billText.aspx?txtFormat=report&id={id} (linked from bill_docket.aspx); House Calendar reports PDF only (not checked),no,
+nj,state_title,yes,legislature,data; html; pdf,every bill,partly,title (= Synopsis),DB{yr}_TEXT.zip MAINBILL.TXT Synopsis; formal title in the bill HTML ('AN ACT concerning ...'),no,NJ `title` is the one-sentence Synopsis; the formal 'AN ACT ...' title is only in the text
+nj,state_tags,yes,nonpartisan_staff,data,every bill,yes,subject,OpenStates subject; full names in DB{yr}_TEXT.zip SUBJHEADINGS.TXT,no,"`subject` holds 12-char SubjectKey abbreviations ('SCH BOARDS', 'AFFORD HOUS')"
+nj,state_statutes,yes,legislature,data,enacted only,no,,DB{yr}_TEXT.zip MAINBILL.TXT Codification,no,MAINBILL.EffectOnStatutes is empty on every bill
+nj,state_summary,no,n/a,n/a,n/a,no,,,no,"MAINBILL 'Abstract' is an index line ('Defibrillators-NJT required to equip trains'), not a summary"
+nj,sponsor_statement,yes,sponsor,html; pdf,every bill (as introduced),yes,"versions (inside the text, text/html)","introduced-version HTML (pub.njleg.state.nj.us/Bills/{yr}/{folder}/{n}_I1.HTM), section after 'STATEMENT'",yes,
+nj,fiscal_note,yes,fiscal_office,html; pdf,some,yes,documents ('Legislative Fiscal Estimate <date>; <version>'),_E{n}.HTM beside the PDF,no,document links have no media_type and no PDF link
+nj,committee_report,yes,committee,html; pdf,bills out of committee,yes,documents ('Statement <cmte> <date>'),_S{n}.HTM beside the PDF,no,
+nj,state_text,yes,legislature,html; pdf,"every bill, every version",yes,versions (text/html),OpenStates versions (pub.njleg.state.nj.us/Bills/.../*.HTM),no,
+nj,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
+nj,amendment_text,yes,legislature,html; pdf,amended bills (reprints),yes,versions ('Reprint <cmte> <date> <n>R'),reprint HTML (_R{n}.HTM),no,no stand-alone amendment documents: changes are marked inside reprints with superscript numbers
+nj,amendment_summary,yes,committee,html; pdf,amended bills,yes,documents ('Statement ...' with its 'COMMITTEE AMENDMENTS' paragraph; 'Floor Statement'),_S{n}.HTM,no,
+nm,state_title,yes,legislature,html; pdf,every bill,partly,"title (short catchline, e.g. 'CRIME OF DEED THEFT')",introduced-version HTML text ('AN ACT RELATING TO ...'),yes,"NM `title` is the short catchline, not the 'AN ACT RELATING TO ...' title"
+nm,state_tags,yes,nonpartisan_staff,data; html,most (89.9%),yes,subject,OpenStates subject (LegInfo TblSubjects via SubjectCode1-3),no,
+nm,state_statutes,no,n/a,n/a,n/a,no,,,no,
+nm,state_summary,yes,nonpartisan_staff,pdf,most (FIR on 538 of 812 bills; LESC Analysis on 43 education bills),yes,"documents ('Fiscal Impact Report', 'LESC Analysis')",PDF only (/Sessions/{s}/firs/{bill}.PDF),no,
+nm,sponsor_statement,no,n/a,n/a,n/a,no,,,no,
+nm,fiscal_note,yes,fiscal_office,pdf,most (538 of 812),yes,documents ('Fiscal Impact Report'),PDF only,no,"agency analyses (/AgencyAnalysis/{bill}_{agency}.pdf, 1,736 files / 572 bills) are not collected"
+nm,committee_report,yes,committee,html; pdf,bills acted on in committee,yes,"documents ('<CMTE> committee report', text/html)",OpenStates documents HTML (/bills/{chamber}/{bill}{CMTE}{n}.HTML),no,
+nm,state_text,yes,legislature,html; pdf,every bill (introduced + committee substitutes),yes,versions (text/html),OpenStates versions HTML,no,Final Version and Amendments in Context are PDF only
+nm,pdf_text,yes,legislature,pdf,every bill,yes,versions (application/pdf),PDF only,no,
+nm,amendment_text,yes,legislature,html; pdf,every amendment offered,partly,documents (adopted floor amendments 'Senate|House Floor Amendment N'; committee amendments inside committee reports),"documents HTML (FS/FH suffix, committee reports); proposed ones PDF only (Committee_Subs_And_Amendments/, Floor_Amendments/)",no,
+nm,amendment_summary,yes,nonpartisan_staff,pdf,some (amended bills that get an updated FIR),yes,documents ('Fiscal Impact Report'),"PDF only (FIR /Sessions/<session>/firs/<BILL>.PDF, 'Synopsis of <committee> Amendment' sections)",no,the FIR file is replaced in place by its latest version; it either adds one 'Synopsis of <cmte> Amendment' per amendment (SB 64) or re-synopsizes the whole bill 'as Amended' (SB 151)
+nv,state_title,yes,legislature,html; pdf,every bill,yes,"other_titles (long title, 100%)",OpenStates other_titles / NELIS Overview tab 'Title',no,NV `title` is the one-line 'Summary' + BDR; the long 'AN ACT relating to ...' title is in `other_titles`
+nv,state_tags,yes,nonpartisan_staff,html,"every bill in the session (1,319 headings)",stopped,subject,Session subject index HTML (/Session/{s}/Reports/TablesAndIndex/Index.html),no,"for sessions >= 2025 the scraper reads the NELIS bill list, which has no subject headings"
+nv,state_statutes,yes,nonpartisan_staff,html,every bill in the session,no,,"TablesAndIndex/Section.html (also Chapter.html, Title.html)",no,
+nv,state_summary,yes,nonpartisan_staff,html; pdf,every bill,no,,NELIS Overview tab HTML 'Digest' (Bill/FillSelectedBillTab?selectedTab=Overview&billKey={key}),no,
+nv,sponsor_statement,no,sponsor,n/a,some,no,documents (exhibit notes '... submitted by <name>'),,no,not labelled as the sponsor's: match the submitter to the sponsor
+nv,fiscal_note,yes,agency,pdf,some (bills with a fiscal effect),stopped,documents,PDF only (/Session/{s}/FiscalNotes/{n}.pdf); 'Effect on Local Government / State' flags in Overview HTML,no,"scraper's tab chain never reached the FiscalNotes tab (fixed upstream #6048, 2026-10-31, after our scrape)"
+nv,committee_report,yes,committee,pdf,bills heard in committee,partly,documents ('<bill> Work Session Document'),PDF only (NELIS Exhibits; committee minutes),no,
+nv,state_text,no,n/a,n/a,n/a,no,,,no,
+nv,pdf_text,yes,legislature,pdf,"every bill, every reprint",yes,versions (application/pdf),PDF only,no,our latest raw scrape holds only the 27-bill 2025 special session
+nv,amendment_text,yes,legislature,pdf,proposed and adopted amendments,yes,versions ('Amendment N'),PDF only (/Session/{s}/Bills/Amendments/A_{bill}_{n}.pdf),no,amendments are `versions`
+nv,amendment_summary,yes,nonpartisan_staff,pdf,some (bills taken up in a work session),partly,documents ('<bill> Work Session Document and Amendment'),PDF only,no,"OpenStates document links to committee exhibits need an NLOA sign-in; fetched anonymously they return a sign-in notice PDF, not the document"
+ny,state_title,yes,legislature,json; html; pdf,every bill,partly,title (one-line description),"Assembly HTML text ('AN ACT to amend the ... law, in relation to ...')",yes,"NY `title` is a one-line description, not the 'AN ACT to amend ...' title"
+ny,state_tags,no,n/a,n/a,n/a,no,,,no,
+ny,state_statutes,yes,legislature,html; json,most (56.5%),yes,citations (citation_type 'proposed'),"OpenStates citations (Assembly page law line 'Amd §365-a, Soc Serv L ...')",no,citations repeat once per print
+ny,state_summary,yes,unsure,html; json,most (85.7%),yes,abstracts (note ''),OpenStates abstracts (= API 'summary'; Assembly page 'Summary'),no,NY `abstracts` is the bill summary; some are only 'Relates to ...'
+ny,sponsor_statement,yes,sponsor,html; json,most Assembly bills (4 of 4 sampled); Senate bills not counted,no,,Assembly page &Memo=Y (Assembly bills); API amendments.items[print].memo (key); nysenate.gov,no,the API response the scraper already fetches carries the memo
+ny,fiscal_note,yes,unsure,html,some (rare: 0 of 6 sampled show one),no,,Assembly page &LFIN=Y section,no,"LFIN is a Local Fiscal Impact Note (cost to local governments), not a general state fiscal note"
+ny,committee_report,no,n/a,n/a,n/a,no,,,no,
+ny,state_text,yes,legislature,html; json,every bill,partly,versions (text/html),Assembly HTML (current print) or API fullText per print (key),no,"the HTML link has no print number, so every print gets the current print's text (S3100's HTML holds 3100--A)"
+ny,pdf_text,yes,legislature,pdf,"every bill, every print",yes,versions (application/pdf),PDF only,no,
+ny,amendment_text,yes,legislature,html; json; pdf,every amended bill (each print),yes,versions (one per print),API per print (key); Assembly HTML for the current print,no,NY amends by reprinting the whole bill (S3100 -> S3100A)
+ny,amendment_summary,no,n/a,n/a,n/a,no,,,no,
+oh,state_title,yes,legislature,json; html; pdf,every bill,yes,abstracts (note 'long title') + other_titles,OpenStates abstracts / other_titles (= LIS API long_title per version),no,"OH `abstracts` is the long title ('To amend sections ...'), not a summary; `title` is the short title"
+oh,state_tags,yes,nonpartisan_staff,json,most (90%),yes,subject,OpenStates subject (LIS API 'subjects'),no,
+oh,state_statutes,no,n/a,n/a,n/a,no,,,no,sections are only prose inside the long title (abstracts/other_titles)
+oh,state_summary,yes,nonpartisan_staff,pdf,"most (Analysis on 1,131 of 1,500 sampled)",yes,documents ('Analysis: As Introduced' ... 'Analysis: Final Analysis'),PDF only,no,
+oh,sponsor_statement,yes,sponsor,pdf,bills with a committee hearing,no,,PDF only (listed on legislature.ohio.gov/legislation/136/{bill}/committee; files under the LIS API committees/.../testimony/),no,testimony is labelled 'Sponsor' on some hearings but the sponsor can also be listed as 'Proponent' (org 'Ohio House of Representatives')
+oh,fiscal_note,yes,fiscal_office,pdf,most,yes,documents ('Fiscal Notes: As Introduced' ...),PDF only,no,
+oh,committee_report,no,n/a,n/a,n/a,no,,,no,
+oh,state_text,yes,legislature,html; pdf,"every bill, every version",yes,versions (text/html),OpenStates versions HTML,no,
+oh,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
+oh,amendment_text,yes,legislature,pdf,"some (floor amendments and the other chamber's amendments, printed in the House/Senate Journals)",no,,PDF only: journals at https://search-prod.lis.state.oh.us/api/v2/general_assembly_<GA>/journals/journal_<h|s>_<YYYYDDMM>/pdf/ (no /html/ variant: 404),no,"committee amendments are not published as documents: they are folded into the 'As Reported' version (LSC's 'Synopsis of Committee Amendments' describes them); the API /amendments/ endpoint returns [] (136th HB 15, SB 1, HB 96; 135th HB 33); journal ids put the day before the month (journal_h_20261811 = 2026-11-18)"
+oh,amendment_summary,yes,nonpartisan_staff,pdf,"some (Synopsis of Committee Amendments ~100; Sub Bill Comparative Synopsis 118 of 1,500)",yes,"documents ('Additional Documents: Synopsis of House/Senate Committee Amendments', 'Sub Bill Comparative Synopsis')",PDF only,no,same-named synopses are folded into one document with several links
+ok,state_title,yes,legislature,html; pdf,every bill,partly,title (catchline),PDF only for the 'An Act relating to ...' title; catchline on BillInfo HTML,yes,"OK `title` is a subject-led catchline list ('Crimes and punishments; ...; effective date.'), not the act's title"
+ok,state_tags,yes,unsure,html,unsure,stopped,subject,https://www.oklegislature.gov/SubjectIndex.aspx?Alpha=<A-Z>&Session=2600 (subject list) -> SubjectIndex.aspx?MainSubject=<subject>&Session=2600,no,`subject` is silently empty: the scraper reads the old WebForm1 subject list; the subject index moved to SubjectIndex.aspx
+ok,state_statutes,no,n/a,n/a,n/a,no,,,no,
+ok,state_summary,yes,nonpartisan_staff,pdf,most (5 of 6 sampled bills have a BILLSUM; 7 of 19 versions),no,,PDF only (cf_pdf/{yr} SUPPORT DOCUMENTS/BILLSUM/{House|Senate}/{bill} {ver} BILLSUM.PDF),no,
+ok,sponsor_statement,no,n/a,n/a,n/a,no,,,no,
+ok,fiscal_note,yes,fiscal_office,pdf,some,no,,PDF only (cf_pdf/{yr} SUPPORT DOCUMENTS/impact statements/fiscal/{chamber}/{bill} {ver} FI.PDF),no,
+ok,committee_report,yes,committee,pdf,bills out of committee,yes,"documents ('House Committee Report', 'Senate Committee Report', conference reports)",PDF only,no,
+ok,state_text,no,n/a,n/a,n/a,no,,,no,
+ok,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
+ok,amendment_text,yes,legislature,pdf,every amendment offered,yes,"versions (floor amendments, committee substitutes)",PDF only (cf_pdf/{yr} FLOOR AMENDMENTS/...),no,amendments are `versions`
+ok,amendment_summary,no,n/a,n/a,n/a,no,,,no,
+or,state_title,yes,legislature,json; pdf,every measure,yes,title (= OData RelatingTo),OData Measures.RelatingTo / RelatingToFull,no,"OR `title` is the relating clause ('Relating to ...; and declaring an emergency.'), short; the one-sentence CatchLine is not stored"
+or,state_tags,no,n/a,n/a,n/a,no,,,no,
+or,state_statutes,yes,legislature,pdf,"some (session-wide table; enacted measures in bold, so it also lists measures not enacted)",no,,"PDF only: https://www.oregonlegislature.gov/AutoPubs/artables<session>.pdf ('ORS SECTIONS AMENDED, REPEALED OR ""ADDED TO""')",no,"indexed by ORS section, not by bill (ORS section, A/R/Add, measure section + measure number + engrossing level, E for emergency): invert it to get one bill's list"
+or,state_summary,yes,nonpartisan_staff,json; pdf,every measure,partly,abstracts (note 'summary'),OData Measures.MeasureSummary (Digest + summary); Staff Measure Summaries PDF via MeasureAnalysisDocuments,no,"OR `abstracts` keeps the summary's own bold/italic/bracket HTML markup, and the scraper strips the plain-language 'Digest:' sentence (with a Flesch score)"
+or,sponsor_statement,no,sponsor,n/a,some,no,,,no,not labelled as the sponsor's: match the submitter to the sponsor
+or,fiscal_note,yes,fiscal_office,pdf; json,bills heard in committee,no,,"PDF via OData MeasureAnalysisDocuments ('Fiscal Impact Statement', 'Revenue Impact Statement'); one-line Measures.FiscalImpact / RevenueImpact",no,
+or,committee_report,no,n/a,n/a,n/a,no,,,no,
+or,state_text,no,n/a,n/a,n/a,no,,,no,
+or,pdf_text,yes,legislature,pdf,"every measure, every version",yes,versions (application/pdf),PDF only,no,
+or,amendment_text,yes,legislature,pdf,every proposed and adopted committee amendment,yes,"versions (adopted, '<CMTE> Amendment -N'); documents ('<date> Proposed Amendment -N')",PDF only (index: OData CommitteeProposedAmendments.ProposedAmendmentUrl),no,"OData `Meaning` is the status (Proposed/Adopted/Combined), not a description"
+or,amendment_summary,yes,nonpartisan_staff,pdf,bills out of committee (measures reported with amendments; adopted amendments only),no,,"PDF only (OData MeasureAnalysisDocuments, DocumentType 'Staff Measure Summary', 'EFFECT OF AMENDMENT' section)",no,one 'EFFECT OF AMENDMENT' section per committee action describes the adopted amendments together (HB 4004 A: -11/-13/-14 as 'The amendment'); proposed amendments that were not adopted get none; footer: 'This summary has not been adopted or officially endorsed by action of the committee.'
+pa,state_title,yes,legislature,xml; html; word; pdf,every bill,yes,title,OpenStates title / Bill History XML <shortTitle>,no,PA `title` is the long 'An Act amending ...' title (the XML calls it shortTitle)
+pa,state_tags,yes,nonpartisan_staff,html,every bill (guess),no,,topic HTML (/legislation/bills/topics/similar-bills-by-topic?...BillNbr={n}),no,
+pa,state_statutes,no,n/a,n/a,n/a,no,,,no,
+pa,state_summary,no,n/a,n/a,n/a,no,,,no,
+pa,sponsor_statement,yes,sponsor,html,"most (memo URL on 4,978 of 5,290 bills)",no,,co-sponsorship memo HTML (URL in Bill History XML cosponsorshipMemo@memoUrl),no,memo is circulated before introduction and can describe an earlier draft or prior-session bill ('Formerly HB1934')
+pa,fiscal_note,yes,committee,pdf,some (682 House + 340 Senate fiscal notes in the 2025-26 XML),yes,"documents ('House Fiscal Note', 'Senate Fiscal Note', 'Actuarial Note PN...')",PDF only,no,
+pa,committee_report,no,n/a,n/a,n/a,no,,,no,
+pa,state_text,yes,legislature,html; word,every printer's number,yes,"versions (text/html, application/msword)",OpenStates versions (Word .docx keeps the redline),no,the 'application/msword' link is really a .docx; the HTM is a PDF-to-HTML render that loses underline
+pa,pdf_text,yes,legislature,pdf,every printer's number,yes,versions (application/pdf),PDF only,no,
+pa,amendment_text,yes,legislature,html,"every amendment (1,253 in the 2025-26 XML)",stopped,versions ('<chamber> Amendment ...'),Bill History XML <amendments> + amendment / AIC HTML (/legislation/amendments/text/{yr}/0/A{n}?amendType=AIC&txtType=HTM),no,"code reads amendments but 0 of 300 sampled bills had any 2025-11-27 to 2026-10-29 (fixed upstream #6034, 2026-10-30)"
+pa,amendment_summary,no,n/a,n/a,n/a,no,,,no,
+pr,state_title,yes,legislature,html; word; pdf,every measure,yes,title,OpenStates title,no,Spanish; the long title ('Para enmendar ...') names the laws and articles changed
+pr,state_tags,no,n/a,n/a,n/a,no,,,no,
+pr,state_statutes,no,n/a,n/a,n/a,no,,,no,
+pr,state_summary,no,n/a,n/a,n/a,no,,,no,
+pr,sponsor_statement,yes,sponsor,word; pdf,every bill,yes,versions (inside the text),"Word versions, block 'EXPOSICIÓN DE MOTIVOS' before 'DECRÉTASE'",yes,
+pr,fiscal_note,yes,fiscal_office,html; pdf; word,"some (measures OPAL evaluates: 182 Informes de Efecto Fiscal so far in FY2027, Jul-Nov 2026, some covering several measures; plus the committee report section for reported bills)",partly,versions (committee reports '1er Informe ...'),OPAL: https://www.opal.pr.gov/informes/informe-<FY>-<n>-<measures> (HTML 'Resumen' + 'Efecto Fiscal' category; full report PDF linked); committee report Word section 'IMPACTO FISCAL ...',no,"OPAL pages are named by report number, not bill: find them in the /informes list by the measure numbers in the title ('Informe 2027-182 | PC 1204, PC 1205 y RCC 350'); OpenStates has only the committee-report section"
+pr,committee_report,yes,committee,word; pdf,bills reported by committee,partly,"versions ('1er Informe Comisión rendido con/sin enmiendas', 'Comisión no recomienda aprobación ...')",Word informe on SUTRA (/SutraFiles/anejos/{medida}/...-inf.docx),no,"committee reports and vote-tally PDFs are filed as `versions`, mixed with bill text"
+pr,state_text,yes,legislature,word,most versions,yes,"versions (application/msword, .docx)",OpenStates versions (Word),no,
+pr,pdf_text,yes,legislature,pdf,"some versions (enrolled text, signed law, some new filings)",yes,versions (application/pdf),PDF only,no,
+pr,amendment_text,yes,legislature,word; pdf,every amended bill,yes,versions ('Entirillado del Informe'),Word 'Entirillado' versions (redline),no,"amendments appear as marked reprints, not amendment documents"
+pr,amendment_summary,no,n/a,n/a,n/a,no,,,no,
+ri,state_title,yes,legislature,html; pdf,every bill,yes,title,OpenStates title,no,"title is the chapter-level act title ('AN ACT RELATING TO ALCOHOLIC BEVERAGES -- LICENSES GENERALLY'): names the General Laws title/chapter, not what changes"
+ri,state_tags,yes,unsure,html,"some (2026: category 'Abortion' 5 bills, 'Zoning' 46, of 3,022 bills/resolutions in our raw scrape; 326 categories)",no,subject (0%),status.rilegislature.gov category search (ASP.NET form POST); enacted laws only: https://webserver.rilegislature.gov/Lawrevision/plshort/pl2026sub.htm,no,"subject code (get_subject_bill_dict) switched off upstream 2024-01-04 (350 POSTs, few subjects assigned)"
+ri,state_statutes,yes,nonpartisan_staff,html,enacted only,no,,POST https://status.rilegislature.gov/section_list.aspx?session=2026 with txtBill=<number> (+ __VIEWSTATE/__EVENTVALIDATION from a GET),no,"searched by bill number only (no H/S); each row gives title, section, action, bill with suffix (S2011A) and public law (law26391)"
+ri,state_summary,yes,nonpartisan_staff,html; pdf,most (~84% of bill texts; resolutions lack it),partly,"abstracts (note ""summary"") holds the status-site one-line description, not the Explanation","bill text .htm beside the PDF, class EXPLAIN ('EXPLANATION BY THE LEGISLATIVE COUNCIL')",yes,"abstracts (note 'summary', ~87%, median 178 chars) is a different, shorter description from the status search; who writes it is not stated"
+ri,sponsor_statement,no,n/a,n/a,n/a,no,,,no,
+ri,fiscal_note,yes,fiscal_office,unsure,some (only bills a finance committee chair requests a note for),no,documents (0%),,no,
+ri,committee_report,no,n/a,n/a,n/a,no,,,no,
+ri,state_text,yes,legislature,html; pdf,every bill (every version; 2022 on),pdf_link_only,versions (application/pdf only),https://webserver.rilegislature.gov/BillText/BillText26/{House|Senate}Text26/{H|S}{n}{suffix}.htm,no,"HTML is one table row per printed line (classes B_SEC, S_SC, LN, EXPLAIN); added words underlined, deletions not seen"
+ri,pdf_text,yes,legislature,pdf,every bill (every version),yes,versions (application/pdf),,no,
+ri,amendment_text,yes,legislature,html; pdf,amended bills,pdf_link_only,versions (e.g. '7127 SUB A as amended'),the substitute version's .htm (e.g. .../H7127Aaa.htm),no,"amendments are whole substitute versions (Sub A, Sub A as amended), not separate amendment documents"
+ri,amendment_summary,no,n/a,n/a,n/a,no,,,no,
+sc,state_title,yes,legislature,html; word,every bill,yes,"abstracts (note ""description"")",OpenStates abstracts,no,"SC `title` is a 2-4 word label (the status page's 'Summary:' field, e.g. 'Electrical Utilities'); the long title ('A BILL TO AMEND ... BY AMENDING SECTION 58-3-140, RELATING TO ..., SO AS TO ...') is in `abstracts`"
+sc,state_tags,yes,unsure,html,"most (at least 51%: 2,631 of 5,180 2025-2026 bills/resolutions sit in just 5 of the 194 terms used; 13 of 20 sampled bills)",no,subject (0%),"https://www.scstatehouse.gov/subjectsearch.php?AORB=B&session=126&indexcode=<term value> (HTML; bill numbers in bold spans, e.g. 'S*0154')",no,"scrape_subjects exists but its call is commented out (upstream line 638); 534 subject terms, only 194 carry bills in 2025-2026 (8,379 bill-term entries); 'RESOLUTIONS' (1,688) is a bill-type term, not a topic; option counts in the term dropdown match the result pages"
+sc,state_statutes,yes,legislature,html; word,every bill,partly,abstracts (long title names the sections); versions (text/html),"bill HTML paragraphs with class scdirectionallanguage ('Section 58-3-140 of the S.C. Code is amended to read:'), sccodifiedsection, scnewcodesection; or parse the long title",yes,"no list field: the classes mark the section paragraphs, the section number is in their text"
+sc,state_summary,no,n/a,n/a,n/a,no,,,no,"the site's 'Legislative Summary' (summary=S) and 'LSA Bill Summary' search options use the short 'Summary:' label (e.g. 'Electrical Utilities'), not a written summary"
+sc,sponsor_statement,no,n/a,n/a,n/a,no,,,no,
+sc,fiscal_note,yes,fiscal_office,pdf,most (one statement per version),no,,PDF only (index https://www.scstatehouse.gov/fiscalimpact.php?type=BILL&session=126&bill_number={n}),no,
+sc,committee_report,yes,committee,html,bills out of committee,partly,"actions (text, e.g. 'Committee report: Favorable with amendment Judiciary')",House/Senate Journal HTML (https://www.scstatehouse.gov/sess126_2025-2026/hj25/{yyyymmdd}.htm),no,"a report is a journal entry (favorable / favorable with amendment / unfavorable) plus the committee amendment's text, not a separate document"
+sc,state_text,yes,legislature,html; word,every bill (every version),yes,versions (text/html every version; .docx for the current 'Filed' text),OpenStates versions (HTML),no,redline in HTML classes scstrike/scstrikered (deleted) and scinsert/scinsertblue (added); our extracted .txt keeps struck words unmarked
+sc,pdf_text,no,n/a,n/a,n/a,no,,,no,
+sc,amendment_text,yes,legislature,html; word,amended bills,partly,"versions (amended printed versions, dated notes like '04/03/2025-A')",House/Senate Journal HTML for each amendment's text; amended versions under /sess126_2025-2026/prever/,no,some amendments show only as 'Amended - Not Printed Bill for the House Amt. No. 1A' versions
+sc,amendment_summary,no,n/a,n/a,n/a,no,,,no,
+sd,state_title,yes,legislature,json,every bill,yes,title,OpenStates title,no,`title` is the API Title ('authorize the provision of ...'): FullTitle without its 'An Act to'
+sd,state_tags,yes,unsure,json,most (~92%),yes,subject,OpenStates subject (API Keywords),no,
+sd,state_statutes,no,n/a,n/a,n/a,no,,,no,
+sd,state_summary,no,n/a,n/a,n/a,no,,,no,
+sd,sponsor_statement,no,n/a,n/a,n/a,no,,,no,
+sd,fiscal_note,yes,fiscal_office,html; pdf,some (17 fiscal notes in 2026),no,documents (0%),https://sdlegislature.gov/api/Bills/FiscalNotes/{BillId} -> https://sdlegislature.gov/api/Bills/HTML/{DocumentId},no,HTML comes inside JSON (field DocumentHtml)
+sd,committee_report,yes,committee,html; pdf,bills heard in committee,no,actions (committee motions only),https://mylrc.sdlegislature.gov/api/Documents/{DocumentId}.html (DocumentId on committee actions in /api/Bills/ActionLog/{BillId}); .pdf too,no,"the committee action's DocumentId is the whole meeting's minutes (every bill heard that day); sdlegislature.gov/api/Bills/HTML/{id} answers 204, the HTML is at mylrc.sdlegislature.gov/api/Documents/{id}.html"
+sd,state_text,yes,legislature,html,every bill (every version),pdf_link_only,versions (text/html = empty JavaScript page + PDF; govbot downloads the PDF),https://sdlegislature.gov/api/Bills/HTML/{DocumentId} (field DocumentHtml),no,the version's text/html link is a JavaScript shell; real HTML only in the API; redline as <strike>/<u>
+sd,pdf_text,yes,legislature,pdf,every bill (every version),yes,versions (application/pdf),,no,
+sd,amendment_text,yes,legislature,html; pdf,every amendment offered,partly,"versions (PDF link only for adopted amendments, from 'Motion to amend' actions)",https://sdlegislature.gov/api/Bills/Amendments/{BillId} -> https://sdlegislature.gov/api/Bills/HTML/{DocumentId},no,
+sd,amendment_summary,no,n/a,n/a,n/a,no,,,no,
+tn,state_title,yes,legislature,html,every bill,no,,BillInfo page 'Show Caption Text' (https://wapp.capitol.tn.gov/apps/BillInfo/Default?BillNumber={bill}&ga=114),no,"TN `title` holds the abstract ('Education - As enacted, requires ... - Amends TCA Title 49.'), not the caption"
+tn,state_tags,yes,unsure,html,every bill,yes,subject (split from the title prefix),OpenStates subject,no,"subject is the first words of the abstract (e.g. 'Memorials, Recognition')"
+tn,state_statutes,no,n/a,n/a,n/a,no,,,no,
+tn,state_summary,yes,nonpartisan_staff,html,every bill,stopped,abstracts (0%): code looks for a BillSummaryArchive link the pages no longer have,"BillInfo page Summary tab (li#tabpanel-summary), 'Bill Summary'",no,"HTML splits words with spaces ('tha t', 'educati o n'); caption bills say only 'Abstract summarizes the bill.'"
+tn,sponsor_statement,no,n/a,n/a,n/a,no,,,no,
+tn,fiscal_note,yes,fiscal_office,pdf; html,most (~57%),partly,"documents (""Fiscal Note"", ""Fiscal Memo for HA0302 (6084)"")",PDF only for the notes; a one-line 'Fiscal Summary' as HTML on the BillInfo page,no,fiscal memos cover amendments; document media_type is blank in our scrape
+tn,committee_report,no,n/a,n/a,n/a,no,,,no,
+tn,state_text,no,n/a,n/a,n/a,no,,,no,
+tn,pdf_text,yes,legislature,pdf,every bill (current version only),yes,"versions (""Current Version"")",,no,"one file per bill (current version), earlier versions not published separately"
+tn,amendment_text,yes,legislature,pdf,amended bills,yes,"versions (""Amendment HA0302"")",PDF only,no,
+tn,amendment_summary,yes,nonpartisan_staff,html,amended bills (OLS updates the abstract for adopted amendments at final passage),stopped,abstracts (0%),"BillInfo Summary tab: paragraphs after 'ON <date>, THE <chamber> ADOPTED AMENDMENT #n'",no,amendment summaries are appended to the bill summary in one block
+tx,state_title,yes,legislature,xml; html,every bill,yes,title,OpenStates title (bill history XML caption),no,
+tx,state_tags,yes,unsure,xml,every bill,yes,subject (100%),OpenStates subject,no,"terms carry codes, e.g. 'Education--Bilingual (I0213)'"
+tx,state_statutes,yes,nonpartisan_staff,html,"most (indexed per bill version: Introduced, House/Senate committee report, Engrossed, Enrolled, Vetoed; not counted)",no,,"LRL Index to Sections Affected: https://lrl.texas.gov/legis/ISAF/searchbill.cfm?billType=HB&billNumber=43&legSession=89-0&status=1 (HTML table: bill section, version, effect, code, article/section); by code: POST https://lrl.texas.gov/legis/ISAF/billsByCode.cfm",no,"kept by the Legislative Reference Library, not TLO or statutes.capitol.texas.gov; the per-bill URL's status=1 comes from the result links (meaning not documented)"
+tx,state_summary,yes,mixed,html; pdf,bills out of committee (Senate Research Center also analyses filed Senate bills),yes,"documents (""Analysis (Introduced)"", ""Analysis (House Committee Report)"", text/html)",OpenStates documents (analysis HTML),no,an analysis mixes a sponsor-voiced section (AUTHOR'S / SPONSOR'S STATEMENT OF INTENT; BACKGROUND AND PURPOSE) with the staff ANALYSIS / SECTION BY SECTION ANALYSIS
+tx,sponsor_statement,yes,sponsor,html; pdf,bills with an analysis,yes,"documents (""Analysis (...)"")",'AUTHOR'S / SPONSOR'S STATEMENT OF INTENT' section of Senate Research Center analyses; 'BACKGROUND AND PURPOSE' of House committee analyses,no,sits inside a staff document; cut that section out
+tx,fiscal_note,yes,fiscal_office,html; pdf,most,yes,"documents (""Fiscal Note (Introduced)"", ""Fiscal Note (Engrossed)""..., text/html)",OpenStates documents (fiscal note HTML),no,
+tx,committee_report,yes,committee,html; xml; pdf,bills out of committee,yes,"versions (""House Committee Report"", ""Senate Committee Report""); documents (""Witness List (...)"", ""Analysis (House Committee Report)"")",OpenStates versions/documents; committee vote counts in the bill history XML committees element,no,"a TX committee report is the reported bill version plus its analysis and witness list; votes are attributes (ayeVotes, nayVotes) in the bill history XML"
+tx,state_text,yes,legislature,html; word,every bill (every version),yes,versions (text/html + application/pdf),OpenStates versions (HTML); Word on the FTP,no,"redline in HTML (<s> deleted, <u> added); our latest scrape is only the 89th 2nd called session (892, 692 bills)"
+tx,pdf_text,yes,legislature,pdf,every bill (every version),yes,versions (application/pdf),,no,
+tx,amendment_text,yes,legislature,html; pdf,every floor amendment,partly,versions (committee substitutes as 'Committee Report' versions); floor amendments not collected,https://capitol.texas.gov/tlodocs/{session}/amendments/html/{bill}{chamber}{n}.HTM (list at /BillLookup/Amendments.aspx?LegSess={s}&Bill={b}),no,floor amendments are not in the bill history XML
+tx,amendment_summary,yes,committee,html; pdf,bills with a committee substitute,yes,"documents (""Analysis (House Committee Report)"")",'COMPARISON OF <version> AND SUBSTITUTE' section of the committee-report analysis HTML,no,"a section of the analysis document, not of the bill text"
+usa,state_title,yes,legislature,xml,every bill,yes,"other_titles (official title, empty note); title = short title",BILLSTATUS titles/item (titleType),no,`title` is the short/display title ('GENIUS Act'); the official 'A bill to ...' title is in other_titles with an empty note
+usa,state_tags,yes,nonpartisan_staff,xml,most,stopped,subject (0%),BILLSTATUS bill/subjects/legislativeSubjects/item + bill/policyArea/name,no,scraper reads the old path bill/subjects/billSubjects/legislativeSubjects/item (BILLSTATUS is schema 3.0.0)
+usa,state_statutes,yes,legislature,xml,every bill with U.S. Code references,partly,"citations (public law numbers only, 0.7%)","bill XML <external-xref legal-doc=""usc"" parsable-cite=""usc/20/1221"">; USLM <ref>",yes,"these are references, not an 'amends' list; the amended sections are in prose ('is amended by striking')"
+usa,state_summary,yes,nonpartisan_staff,xml,most (CRS writes them with a lag),stopped,abstracts (0%),BILLSTATUS bill/summaries/summary (one per version) or BILLSUM bulk https://www.govinfo.gov/bulkdata/BILLSUM/119/{type}/,no,summary text is escaped HTML inside XML; scraper reads the old path bill/summaries/billSummaries/item (still so upstream 2026-11-29)
+usa,sponsor_statement,yes,sponsor,xml; html,some (House bills),no,,BILLSTATUS bill/constitutionalAuthorityStatementText (escaped Congressional Record HTML),no,"it is the House Constitutional Authority Statement: which power the sponsor cites, not a purpose memo"
+usa,fiscal_note,yes,fiscal_office,html; pdf,bills out of committee,yes,"documents (""CBO: ..."" -> cbo.gov HTML)",BILLSTATUS cboCostEstimates/item/url (cbo.gov page),no,
+usa,committee_report,yes,committee,html; text; pdf,bills out of committee,pdf_link_only,"documents (""S. Rept. 119-67"" -> congress.gov CRPT PDF)",https://www.govinfo.gov/content/pkg/CRPT-{congress}{h|s}rpt{n}/html/CRPT-{congress}{h|s}rpt{n}.htm,no,BILLSTATUS committeeReports lists citations only ('H. Rept. 119-162'); GovInfo HTML is plain text in <pre>
+usa,state_text,yes,legislature,xml; html,every bill (every version),yes,versions (text/xml),GovInfo bill XML (bill DTD; USLM for enrolled bills),no,"committee changes marked changed=""added""/""deleted"" in XML, lost in our extracted .txt"
+usa,pdf_text,yes,legislature,pdf,every bill (every version),partly,versions (application/pdf),,no,"for /uslm/ versions the scraper builds the PDF link with url.replace('xml','pdf') -> .../uslm/BILLS-119s1582enr.pdf, which redirects to govinfo.gov/error"
+usa,amendment_text,yes,legislature,html; pdf,every amendment,partly,"documents (""SAMDT 6766"" -> congress.gov amendment page; House Rules Committee PDFs)",congress.gov amendment page (HTML); api.congress.gov amendment text (api.data.gov key),no,BILLSTATUS amendments carry only a text-version count (<textVersions><count>)
+usa,amendment_summary,yes,mixed,xml,some,no,,"BILLSTATUS amendments/amendment/description (House: the House Clerk's floor text, also in clerk.house.gov/floor/<YYYYMMDD>.xml) and /purpose (Senate: the sponsor's stated purpose)",no,Senate purposes are often just 'To improve the bill.'
+ut,state_title,yes,legislature,json; xml,every bill,partly,title (shortTitle),bill JSON shortTitle; the long title is generalProvisions + highlightedProvisions,no,`title` is the short catchline ('Dyed Diesel Fuel Search Amendments'); the bill's LONG TITLE is the General Description + Highlighted Provisions (see state_summary)
+ut,state_tags,yes,unsure,json,every bill,yes,subject (100%),OpenStates subject (subjectList code + description),no,
+ut,state_statutes,yes,legislature,json; xml,every bill,yes,"citations (82%, type 'proposed')","bill JSON sectionAffectedList[].secNo; XML <seclist><sect action=""A"">",no,OpenStates drops the action (amends / enacts / repeals) and stores every citation as 'proposed'
+ut,state_summary,yes,nonpartisan_staff,json; xml; pdf,every bill,no,abstracts (0%),https://le.utah.gov/data/{session}/{bill}.json fields generalProvisions + highlightedProvisions,no,highlightedProvisions holds markup like <hr><ltbullet>; upstream builds bills from this JSON since 2026-10-27 but skips these fields
+ut,sponsor_statement,no,n/a,n/a,n/a,no,,,no,
+ut,fiscal_note,yes,fiscal_office,html; pdf,most (~99%),yes,"documents (""Fiscal Note"": .fn.html + .fn.pdf)",https://pf.utleg.gov/public-web/sessions/{session}/fiscal-notes/{bill}.fn.html,no,the .fn.html link's media_type is text/xml in our scrape
+ut,committee_report,yes,committee,html; pdf,bills heard in committee,partly,"documents (""House Committee Report"", ""Senate Committee Report"", PDF)",committee minutes HTML from bill JSON agendaList[].minutesURL (e.g. https://le.utah.gov/interim/2026/html/00000767.htm),no,"committee reports are PDF; minutes (HTML) record presenter, motion and vote per bill"
+ut,state_text,yes,legislature,xml,every bill (every version),yes,versions (text/xml),OpenStates versions (XML),no,"redline: <amend ea=""erase""> deleted vs <amend ea=""amend""> added; our extracted .txt runs them together"
+ut,pdf_text,yes,legislature,pdf,every bill (every version),yes,versions (application/pdf),,no,
+ut,amendment_text,yes,legislature,pdf; xml,amended bills,yes,"versions (""House Amendment 1"", ""Amended <date>"", ""Amended Excerpts"")",amended bill XML (/bills/amended/AV_*.xml) shows the result; floor amendment documents are PDF only,no,"'Comparison to Original Bill' / 'Comparison to Sub #n' versions are redline PDFs, not amendments"
+ut,amendment_summary,no,n/a,n/a,n/a,no,,,no,
+va,state_title,yes,legislature,data,every bill,partly,title (BILLS.CSV Bill_description),https://lis.blob.core.windows.net/lisfiles/20261/BILLS.CSV Bill_description (short); the long 'A BILL to amend and reenact § ...' title is only in the text,no,"`title` is the short catchline ('Minimum wage; increases', 'Budget Bill.')"
+va,state_tags,unsure,unsure,unsure,unsure,no,subject (0%),,no,
+va,state_statutes,unsure,unsure,unsure,unsure,no,citations (0%),,no,
+va,state_summary,yes,nonpartisan_staff,data; html,every bill,yes,"abstracts (note ""SUMMARY AS INTRODUCED"" etc.)",https://lis.blob.core.windows.net/lisfiles/20261/Summaries.csv,no,"SUMMARY_TEXT is an HTML snippet; one row per stage (as introduced / passed House / passed Senate / passed / enacted with Governor's recommendation); our scrape is only 2026S1 (299 bills), the 2026 regular session is not scraped"
+va,sponsor_statement,no,n/a,n/a,n/a,no,,,no,
+va,fiscal_note,yes,agency,pdf,"most (4,317 statements in 2026)",no,"documents (""Fiscal Impact Statement"") in code, 0 in our data","PDF only (index https://lis.blob.core.windows.net/lisfiles/20261/FiscalImpactStatements.csv, column HST_URL)",no,"scraper keys statements by 'HB1' but looks up 'HB0001', and builds a dead legp604.exe link instead of HST_URL"
+va,committee_report,no,n/a,n/a,n/a,no,,,no,
+va,state_text,yes,legislature,html,every bill (every version),no,versions (text/html links are JS-app pages; 0 of 299 bills have a downloaded text),LIS keyed API (WebAPIKey) HTMLFile links; no public file list,no,legacylis.virginia.gov no longer serves 2026 ('document does not exist')
+va,pdf_text,yes,legislature,pdf,every bill (every version),no,,PDF via the keyed LIS API (lis.blob.core.windows.net/files/...),no,
+va,amendment_text,yes,legislature,html,"amended bills (1,460 amendment rows in 2026)",partly,"documents (""Amendment: <docid>"" -> JS page)",https://lis.blob.core.windows.net/lisfiles/20261/Amendments.csv lists ids; the text only via the JS site or keyed API,no,
+va,amendment_summary,no,n/a,n/a,n/a,no,,,no,
+vi,state_title,yes,legislature,html; data,every bill,stopped,title,https://billtracking.legvi.org/export-csv/ (column Subject),no,"the site's 'Subject' is the long title ('An act amending title 17 Virgin Islands Code, chapter 23...')"
+vi,state_tags,no,n/a,n/a,n/a,no,,,no,
+vi,state_statutes,no,n/a,n/a,n/a,no,,,no,
+vi,state_summary,no,n/a,n/a,n/a,no,,,no,
+vi,sponsor_statement,no,n/a,n/a,n/a,no,,,no,
+vi,fiscal_note,no,n/a,n/a,n/a,no,,,no,
+vi,committee_report,no,n/a,n/a,n/a,no,,,no,
+vi,state_text,no,n/a,n/a,n/a,no,,,no,
+vi,pdf_text,yes,legislature,pdf,most,stopped,versions (application/pdf),PDF only (https://billtracking.legvi.org/pdf/?file_name={base64 server path}),no,"old OpenStates links point at billtracking.legvi.org:8082/preview/..., which times out"
+vi,amendment_text,yes,legislature,pdf,amended bills,no,,"PDF only (amendment number on the detail page, e.g. 'AMEND NO. 36-1020')",no,
+vi,amendment_summary,no,n/a,n/a,n/a,no,,,no,
+vt,state_title,yes,legislature,json; html,every bill,yes,title,OpenStates title,no,
+vt,state_tags,yes,unsure,pdf,every introduced bill,partly,subject (0%),"PDF only ('Subject:' line, page 1 of the introduced PDF; 'Subjects:' in Act Summaries)",yes,
+vt,state_statutes,yes,legislature,json; html,enacted only,no,citations (0%),https://legislature.vermont.gov/bill/loadBillActsAffectingStatutes/{year},no,
+vt,state_summary,yes,nonpartisan_staff,pdf,every introduced bill (Statement of purpose); enacted bills (Act Summary),partly,"versions (""Act Summary"" filed as a version); abstracts 0%",PDF only,yes,"the Act Summary is stored as a bill version, not a document"
+vt,sponsor_statement,no,n/a,n/a,n/a,no,,,no,
+vt,fiscal_note,yes,fiscal_office,pdf,"some (bills with fiscal impact; H.454 has 7, H.1 none)",no,,PDF only (listed on https://legislature.vermont.gov/bill/print/{year}/{bill}/fiscal),no,
+vt,committee_report,yes,committee,pdf; html,bills out of committee,partly,"documents (""Witness List"", ""Committee Meetings"", ""Conference Committee Members"", HTML)",PDF only for reports (House/Senate journals and calendars; /assets/Committee-Of-Conference-Reports/*.pdf); witness and meeting lists HTML at /bill/print/{year}/{bill}/witnesses,no,
+vt,state_text,no,n/a,n/a,n/a,no,,,no,
+vt,pdf_text,yes,legislature,pdf,every bill (every version),yes,versions (application/pdf),,no,version notes end in 'Opens in a new window'
+vt,amendment_text,yes,legislature,pdf,amended bills,yes,"versions (""Senate Proposal of Amendment"", ""House Proposal of Amendment"")",PDF only,no,
+vt,amendment_summary,no,n/a,n/a,n/a,no,,,no,
+wa,state_title,yes,legislature,xml; html,every bill,partly,"title (LongDescription, 'Concerning ...')",GetLegislation LegalTitle ('AN ACT Relating to ...') via https://wslwebservices.leg.wa.gov/legislationservice.asmx/GetLegislation,no,`title` is the LongDescription; ShortDescription ('Residential use/existing') and LegalTitle are not stored
+wa,state_tags,yes,nonpartisan_staff,html,unsure,no,subject (0%),"https://app.leg.wa.gov/bi/topicalindex (search by bill number, initiative or subject; 234 subjects for the default biennium)",no,"scraper's build_subject_mapping call is commented out; its URL apps.leg.wa.gov/billsbytopic/Results.aspx now 404; the index moved to app.leg.wa.gov/bi/topicalindex, whose results load by JavaScript (WSLApp.Bidlr.TopicalIndexController)"
+wa,state_statutes,yes,legislature,xml,every bill that cites RCW,yes,citations (89%: proposed / final / chapter),https://wslwebservices.leg.wa.gov/legislationservice.asmx/GetRcwCitesAffected,no,
+wa,state_summary,yes,nonpartisan_staff,html; pdf,bills heard in committee (~48%),partly,"documents (""Report"", ""Report for Substitute""...; House folder only)","https://lawfilesext.leg.wa.gov/Biennium/2025-26/Htm/Bill%20Reports/{House|Senate}/ (HBA/SBA analyses, HBR/SBR reports)",no,"our scrape has 2,002 House bill reports (1,646 HBA, 356 HBR) and none from the Senate folders, though they exist; 'Report' is the note for both pre-hearing analyses and post-committee reports"
+wa,sponsor_statement,no,n/a,n/a,n/a,no,,,no,
+wa,fiscal_note,yes,agency,pdf,bills with fiscal notes (GetLegislation StateFiscalNote / LocalFiscalNote flags),no,,"PDF only (https://fnspublic.ofm.wa.gov/FNSPublicSearch/Search/bill/{n}/{legislature}, results load by JS); flags in GetLegislation",no,
+wa,committee_report,yes,committee,html; pdf,bills out of committee,partly,"documents (""Report ..."" = HBA/HBR files; House folder only)","https://lawfilesext.leg.wa.gov/Biennium/2025-26/Htm/Bill%20Reports/{House|Senate}/ HBR/SBR: Majority Report, signers, 'Staff Summary of Public Testimony'",no,"same 'Report' note as the pre-hearing analyses; tell HBA from HBR by the file name; our scrape holds no Senate bill reports (SBA/SBR), even for Senate bills: scraper bug: scrapers/wa/bills.py `_load_documents` starts with `self.documents = {}`, and since 2020-12-09 (commit a6a04eaba) scrape() loads Senate then House before scraping any bill, so the House load wipes every Senate-folder document; open upstream PR #5368 removes that line"
+wa,state_text,yes,legislature,html,every bill (every version),yes,"versions (text/html + application/pdf, 100%)",OpenStates versions (HTML),no,"redline: line-through inside WA's ((double parentheses)), new words underlined; our extracted .txt keeps the parentheses, loses the underline, one long line"
+wa,pdf_text,yes,legislature,pdf,every bill (every version),yes,versions (application/pdf),,no,
+wa,amendment_text,yes,legislature,html; pdf,every amendment,partly,"documents (""Amendment ..."", 2,874 House-folder amendments; no Senate-folder amendments)",https://lawfilesext.leg.wa.gov/Biennium/2025-26/Htm/Amendments/{House|Senate}/ ; GetAmendmentsForBiennium,no,"the Senate amendments folder (1,177 files: 1,172 AMS, 5 AMC, for 439 bills) is not in our scrape: scraper bug: scrapers/wa/bills.py `_load_documents` starts with `self.documents = {}`, and since 2020-12-09 (commit a6a04eaba) scrape() loads Senate then House before scraping any bill, so the House load wipes every Senate-folder document; open upstream PR #5368 removes that line"
+wa,amendment_summary,yes,unsure,html; pdf,most amendments (6 of 6 sampled House amendments and 1 of 1 Senate amendment end with an EFFECT: paragraph); Senate amendments not in our scrape (scraper bug),partly,"documents (amendment HTML, House folder only)",'EFFECT:' paragraph at the end of each amendment's HTML,yes,
+wi,state_title,yes,legislature,html; pdf,every bill,yes,title,OpenStates title,no,title keeps the 'Relating to:' prefix
+wi,state_tags,yes,unsure,html,every bill,stopped,subject (0%),https://docs.legis.wisconsin.gov/{session}/related/subject_index/index,no,scraper XPath matches '/document/session/2025/reg/' but links use '/REG/' (case-sensitive)
+wi,state_statutes,yes,legislature,html,every bill,partly,citations (0%); inside versions HTML,"bill/act HTML: relating clause + per-section classes (qsaction_amend, qsaction__law_create, qsx_sect)",yes,
+wi,state_summary,yes,nonpartisan_staff,html; pdf,"every bill (2,423 of 2,425 bill texts)",partly,versions (inside the text HTML); abstracts 0%,bill HTML block 'Analysis by the Legislative Reference Bureau' (classes qsanal_*),yes,
+wi,sponsor_statement,yes,sponsor,pdf,"some (bills with a public hearing; 658 of 1,500 sampled bills link hearing materials; author testimony in 1 of 1 opened)",partly,"documents (""LC Bill Hearing Materials"" -> HTML index page)",PDF only (https://docs.legis.wisconsin.gov/misc/lc/hearing_testimony_and_materials/{session}/{bill}),no,"hearing materials are one combined PDF per hearing ('documents may not be scanned due to volume'); the authors' testimony sits beside lobby testimony and is not labelled 'author's testimony', only by letterhead"
+wi,fiscal_note,yes,agency,pdf,most,yes,"documents (""<bill>: Fiscal Estimate From DFI"" ...)",PDF only (https://docs.legis.wisconsin.gov/{session}/related/fe/{bill}/{bill}_{agency}.pdf),no,document media_type is blank in our scrape
+wi,committee_report,yes,committee,html; pdf,bills heard in committee,yes,"documents (""<bill> ROCP for Committee on ..."", text/html)",OpenStates documents (Record of Committee Proceedings HTML),no,
+wi,state_text,yes,legislature,html,every bill (every version),yes,versions (text/html + application/pdf),OpenStates versions (HTML),no,"deletions marked by line-through spans / qsitem_delet classes; our .txt glues line numbers onto words ('SB759,11Section 1.')"
+wi,pdf_text,yes,legislature,pdf,every bill (every version),yes,versions (application/pdf),,no,
+wi,amendment_text,yes,legislature,html; pdf,amended bills,yes,"versions (""Senate Amendment 1"", ""Assembly Substitute Amendment 1""); documents (""Amendment Histories"")",OpenStates versions (amendment HTML),no,simple amendments are page/line instructions; substitute amendments are full text
+wi,amendment_summary,yes,nonpartisan_staff,pdf,some,yes,"documents (""LC Amendment Memo"")",PDF only (https://docs.legis.wisconsin.gov/document/lcamendmentmemos/...),no,
+wv,state_title,yes,legislature,html; word; pdf,every bill,partly,title (short title from the status page),bill HTML: 'A BILL to amend ... all relating to ...' at the top of the text,yes,`title` is the status page's short title; the official long title is only in the text
+wv,state_tags,yes,unsure,html,most (~92%),yes,subject,OpenStates subject (bill history 'SUBJECT(S)'),no,
+wv,state_statutes,no,n/a,n/a,n/a,no,,,no,
+wv,state_summary,yes,unsure,html; word; pdf,"every introduced bill (2,811 of 2,951 introduced texts)",partly,versions (inside the text); abstracts 0%,bill HTML paragraph 'NOTE: The purpose of this bill is ...' before the strike-through key,yes,the page HTML also carries the whole site navigation after the note
+wv,sponsor_statement,unsure,sponsor,html,unsure,partly,,,yes,
+wv,fiscal_note,yes,unsure,unsure,some (104 of 400 sampled introduced bills are headed 'FISCAL NOTE'),no,documents (0%),,no,
+wv,committee_report,unsure,committee,unsure,unsure,no,,,no,
+wv,state_text,yes,legislature,html; word,every bill (every version),yes,"versions (text/html + docx + pdf, 100%)",OpenStates versions (HTML / Word),no,redline as a CSS class with line-through; our extracted .txt keeps struck words unmarked
+wv,pdf_text,yes,legislature,pdf,every bill (every version),yes,versions (application/pdf),,no,
+wv,amendment_text,yes,legislature,html,amended bills (226 bills),yes,versions (notes like 'hb4471 hfa green and anderson 2-19 _1 revised adopted'),OpenStates versions (amendment HTML),no,"amendments (and some roll-call PDFs) are filed as versions, not documents"
+wv,amendment_summary,no,n/a,n/a,n/a,no,,,no,
+wy,state_title,yes,legislature,json; html; pdf,every bill,yes,other_titles (billTitle 'AN ACT relating to ...'); title = catch title,API billTitle,no,`title` is the catch title; the long title is in other_titles AND in abstracts with note 'digest' (it is not the Bill Digest)
+wy,state_tags,yes,nonpartisan_staff,html,enacted only,no,subject (0%),API summaryHTML 'Subject:' line,no,"a one-sentence description ('Creating the offense of grooming of a minor...'), not a term list"
+wy,state_statutes,no,n/a,n/a,n/a,no,,,no,
+wy,state_summary,yes,nonpartisan_staff,html; pdf,enacted only (110 of 335),yes,"abstracts (note ""summary"")",OpenStates abstracts / API summaryHTML,no,"the abstract with note 'digest' is the long title, not this summary"
+wy,sponsor_statement,no,n/a,n/a,n/a,no,,,no,
+wy,fiscal_note,yes,fiscal_office,html; pdf,every bill (335 of 335 link one),pdf_link_only,"documents (""Fiscal Note"", PDF)",API fiscalNoteHTML (https://lsoservice.wyoleg.gov/api/BillInformation/2026/HB0009?calendarDate=),no,
+wy,committee_report,no,n/a,n/a,n/a,no,,,no,
+wy,state_text,yes,legislature,html,every bill (latest version only),pdf_link_only,versions (application/pdf only),API currentBillHTML (https://lsoservice.wyoleg.gov/api/BillInformation/2026/HB0009?calendarDate=),no,HTML is only the current version; earlier versions are PDF only
+wy,pdf_text,yes,legislature,pdf,every bill (every version),yes,versions (application/pdf),,no,
+wy,amendment_text,yes,legislature,html; pdf,amended bills,pdf_link_only,"versions (""Amendment SF0001HS001 (Standing Committee) - House"", PDF)","API digestHTML reproduces each amendment's text; amendments[] has number, status, sponsor",no,"the 'Bill Digest' is the history of actions, roll calls and amendment texts, not a summary"
+wy,amendment_summary,no,n/a,n/a,n/a,no,,,no,
