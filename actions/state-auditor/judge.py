@@ -510,43 +510,49 @@ def judge(facts, settings_doc, state, now):
 
     # Fleet failures: per shared cause, days in a row back from the newest (a day with no scheduled runs
     # at all is skipped).
-    if fleet_groups:
-        latest = max(fleet_groups)
-        if (now.date() - dt.date.fromisoformat(latest)).days <= 2:
-            groups = sorted(fleet_groups[latest].items(), key=lambda cg: (-len(cg[1]), cg[0]))
-            for c, names in groups:
-                n_days, first_day = 0, latest
-                d = dt.date.fromisoformat(latest)
-                for _ in range(KEEP_DAYS):
-                    ds = d.isoformat()
-                    if c in fleet_groups.get(ds, {}):
-                        n_days, first_day = n_days + 1, ds
-                    elif any_scheduled.get(ds):
-                        break
-                    d -= dt.timedelta(days=1)
-                n_states = len({st for st, n in failed_by_day[latest][c]})
-                label = _cause_label(c)
-                if c == cause_mod.UNREAD:  # grouped by day alone, as before causes were read: not confirmed
-                    line = (f"{len(names)} repos in {n_states} states failed on {latest} ({', '.join(names)}); their "
-                            f"logs weren't read, so a shared cause isn't confirmed; {n_days} day(s) in a row")
-                    what = (f"Fleet: {n_states} states failing on the same days, {n_days} days in a row "
-                            f"({len(names)} repos on {latest}); their logs weren't read, so a shared cause isn't confirmed")
-                elif not cause_mod.specific(c):  # the same way of failing, not the same error (review, second 3)
-                    line = (f"{len(names)} repos in {n_states} states failed on {latest} the same way, {label} "
-                            f"({', '.join(names)}), but a shared cause isn't confirmed; {n_days} day(s) in a row")
-                    what = (f"Fleet: {n_states} states failing the same way, {n_days} days in a row "
-                            f"({len(names)} repos on {latest}): {label}; a shared cause isn't confirmed")
-                else:
-                    line = (f"{len(names)} repos in {n_states} states failed on {latest} with the same error, {label} "
-                            f"({', '.join(names)}): one fleet problem; {n_days} day(s) in a row")
-                    what = (f"Fleet: {n_states} states failing with the same error, {n_days} days in a row "
-                            f"({len(names)} repos on {latest}): {label}")
-                if n_days >= glob["failed_runs_needs_you"]:
-                    candidate(fleet_key(c), repo=None, name="Fleet",
-                              kind="fleet", since=f"{first_day}T00:00:00Z", count=n_days,
-                              what=what, evidence=None, check=_fleet_check(c))
-                else:
-                    report["fleet"].append(line)
+    # Every cause with a fleet day in the last 2 days gets its line or item, not only the newest day's:
+    # their failures are kept out of the states' streaks, so a cause left out here would vanish from both
+    # (review #464, third 1).
+    recent = {}  # cause -> its newest fleet day
+    for d, g in fleet_groups.items():
+        if (now.date() - dt.date.fromisoformat(d)).days <= 2:
+            for c in g:
+                recent[c] = max(recent.get(c, d), d)
+    for c, latest in sorted(recent.items(), key=lambda cd: (-dt.date.fromisoformat(cd[1]).toordinal(),
+                                                             -len(fleet_groups[cd[1]][cd[0]]), cd[0])):
+        names = fleet_groups[latest][c]
+        n_days, first_day = 0, latest
+        d = dt.date.fromisoformat(latest)
+        for _ in range(KEEP_DAYS):
+            ds = d.isoformat()
+            if c in fleet_groups.get(ds, {}):
+                n_days, first_day = n_days + 1, ds
+            elif any_scheduled.get(ds):
+                break
+            d -= dt.timedelta(days=1)
+        n_states = len({st for st, n in failed_by_day[latest][c]})
+        label = _cause_label(c)
+        if c == cause_mod.UNREAD:  # grouped by day alone, as before causes were read: not confirmed
+            line = (f"{len(names)} repos in {n_states} states failed on {latest} ({', '.join(names)}); their "
+                    f"logs weren't read, so a shared cause isn't confirmed; {n_days} day(s) in a row")
+            what = (f"Fleet: {n_states} states failing on the same days, {n_days} days in a row "
+                    f"({len(names)} repos on {latest}); their logs weren't read, so a shared cause isn't confirmed")
+        elif not cause_mod.specific(c):  # the same way of failing, not the same error (review, second 3)
+            line = (f"{len(names)} repos in {n_states} states failed on {latest} the same way, {label} "
+                    f"({', '.join(names)}), but a shared cause isn't confirmed; {n_days} day(s) in a row")
+            what = (f"Fleet: {n_states} states failing the same way, {n_days} days in a row "
+                    f"({len(names)} repos on {latest}): {label}; a shared cause isn't confirmed")
+        else:
+            line = (f"{len(names)} repos in {n_states} states failed on {latest} with the same error, {label} "
+                    f"({', '.join(names)}): one fleet problem; {n_days} day(s) in a row")
+            what = (f"Fleet: {n_states} states failing with the same error, {n_days} days in a row "
+                    f"({len(names)} repos on {latest}): {label}")
+        if n_days >= glob["failed_runs_needs_you"]:
+            candidate(fleet_key(c), repo=None, name="Fleet",
+                      kind="fleet", since=f"{first_day}T00:00:00Z", count=n_days,
+                      what=what, evidence=None, check=_fleet_check(c))
+        else:
+            report["fleet"].append(line)
 
     # The same HTTP status (403, 5xx) from several states' own sites on one day: it could be the sites or
     # it could be us (the runners' addresses, the proxy). Said, never assumed: each failure still counts in

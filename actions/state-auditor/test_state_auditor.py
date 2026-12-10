@@ -774,6 +774,18 @@ class FailureCauses(unittest.TestCase):
             self.assertFalse(cause.specific(c), c)
         self.assertTrue(cause.specific("scrapelib.HTTPError 429 www.akleg.gov"))
 
+    def test_every_recent_fleet_cause_is_reported(self):
+        """Review #464, third 1: a fleet cause whose newest day isn't the newest fleet day is still reported
+        (its failures are out of the streaks, so it would vanish otherwise)."""
+        older = [repo(n, failing(100 * k, 2, "ValueError: older", end="2026-12-09T05:00:00"))
+                 for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        newer = [repo(n, failing(500 + 10 * k, 1, "KeyError: newer")) for k, n in enumerate(["DD", "EE", "FF"], 1)]
+        _, rep = audit(older + newer)
+        self.assertEqual(len(rep["fleet"]), 2, rep["fleet"])
+        self.assertIn("failed on 2026-12-10 with the same error, `KeyError: newer`", rep["fleet"][0])
+        self.assertIn("failed on 2026-12-09 with the same error, `ValueError: older`", rep["fleet"][1])
+        self.assertIn("2 day(s) in a row", rep["fleet"][1])
+
     def test_one_cause_in_three_states_is_one_fleet_line(self):
         err = "ModuleNotFoundError: No module named 'openstates'"
         repos = [repo(n, failing(100 * k, 1, err)) for k, n in enumerate(["AA", "BB", "CC"], 1)]
