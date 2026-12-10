@@ -4,7 +4,8 @@
 Real data: fixtures/history.json (every run of the running scraper repos 2026-09-25 →
 12-05, their summaries and warning histories, fetched read-only). Replayed day by day at 20:00 UTC:
 - October: VI, GU and PA reach "needs you" by their third stale scheduled run;
-- the Oct–Nov outage (all 9 running repos red, Python 3.9): one fleet item, no per-state items;
+- the Oct–Nov outage (all 9 running repos red, Python 3.9; logs unread, so not a confirmed cause): one fleet
+  item, and each state reaching 3 bad runs opens its own item too (Tamara, 12-10);
 - 11-29 → 12-05: GitHub dropped one day's scheduled runs for every repo: one fleet line, no items.
 Hand-made facts cover what those days don't: stuck runs, Ida offline, missed runs, a schedule
 switched off, skipped bills, settings mistakes, new bills.

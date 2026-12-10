@@ -10,8 +10,10 @@ Tamara's notes; build plan decisions 5-8):
 - Streaks count scheduled runs only (a same-day manual rerun replays that day's cached pages).
   Counting is by runs, not calendar days: a day without a run neither adds to a streak nor resets it.
 - A failed run's cause is read from its log (cause.py): the last exception line. A day on which
-  `fleet_min_states` distinct states fail with the same cause is one fleet item; those failures don't open
-  per-state items (and don't clear open ones). Failures with different causes on the same day are each
+  `fleet_min_states` distinct states fail with the same cause is one fleet item. Only a confirmed shared cause
+  (an exception) keeps those failures out of the states' streaks; failures grouped without one (unread logs,
+  the same way of failing) still count in each state's streak (Tamara, 12-10). Failures with different causes
+  on the same day are each
   their own state's problem, and count in its streak (12-08: AK 34, NY 2025-2026 and WI 2025 failed for
   three different reasons and were wrongly called one fleet problem).
 - A day GitHub dropped for every expected repo is one fleet line, never "needs you".

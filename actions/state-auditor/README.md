@@ -66,7 +66,7 @@ this auditor can detect", never "verified".
 - **Fleet:** 3+ **states** failing on the same day **with the same cause** is one fleet item (3 days in a row
   → needs you). Only a confirmed shared cause (one that names an exception) keeps those failures out of the
   states' streaks; failures grouped without one (unread logs, the same way of failing) still count in each
-  state's streak, so a long unconfirmed grouping opens per-state items as well as the fleet item (Tamara,
+  state's streak, so an unconfirmed grouping of any length opens per-state items as well as the fleet item (Tamara,
   12-10: AK 34, NY 2025-2026 and WI 2025 each failed 3 days in a row and no item opened). The cause is the exception's class plus, for
   HTTP errors, the status and the site (`scrapelib.HTTPError 429 www.akleg.gov`), otherwise the message with
   URLs, numbers, memory addresses, temp paths and scraper names taken out; with no exception, the failed step. Only a cause that names an
@@ -175,7 +175,8 @@ jobs:
 `python3 test_state_auditor.py` (offline). `fixtures/history.json` holds every run of the
 running scraper repos 2026-09-25 → 12-05 with their summaries and warning histories (fetched read-only), and
 the tests replay it day by day: VI, GU and PA reach "needs you" by their third stale run in October; the
-Oct–Nov outage is one fleet item; the day GitHub dropped in December is one line; DC's three fallbacks on
-12-01/03/04 are caught. Hand-made facts cover stuck runs, Ida offline, missed runs, a switched-off schedule,
+Oct–Nov outage is one fleet item plus each state's own item (its logs weren't read, so the cause isn't
+confirmed); the day GitHub dropped in December is one line; DC's three fallbacks on 12-01/03/04 bring its
+item back, posted as "Back". Hand-made facts cover stuck runs, Ida offline, missed runs, a switched-off schedule,
 skipped bills, settings mistakes and new bills. `./render-snapshots.sh` writes the messages of four replayed
 days to `__snapshots__/` (checked in CI).
