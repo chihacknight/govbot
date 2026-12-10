@@ -34,6 +34,8 @@ def daily_log(rep):
 
     for line in rep["fleet"]:
         out.append(f"**Fleet:** {line}")
+    for line in rep.get("separate_failures") or []:
+        out.append(f"**Failed, separate causes:** {line}")
     problems = [r for r in rep["runs"] if r["kind"] != "updated"]
     updated = [r for r in rep["runs"] if r["kind"] == "updated"]
     if problems:

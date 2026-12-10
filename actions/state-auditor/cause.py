@@ -1,0 +1,59 @@
+"""What a failed run died of, read from its job log (build plan, progress line 2026-12-10 02:15 UTC).
+
+Pure: text in, text out, so it can be tested on saved logs.
+
+- `last_exception(log)`: the last Python exception line in a job log ("scrapelib.HTTPError: 429 while
+  retrieving https://..."), timestamps stripped, cut to 200 characters; None when there is none.
+- `cause_key(failure)`: the part of a failure that two runs must share to have the same cause. Failures
+  are grouped by it before anything is called a fleet problem: on 2026-12-08 AK 34 and WI 2025 both got a
+  429, but from two different sites, and NY 2025-2026 failed on New York's API change. Three causes, not one.
+"""
+import re
+
+MAX_LINE = 200
+# GitHub's job logs start every line with an ISO timestamp: "2026-12-08T20:49:53.1134676Z ".
+STAMP = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
+# A Python exception line, as the last line of a traceback prints it: "pkg.mod.SomeError: message".
+EXCEPTION = re.compile(r"^((?:[A-Za-z_]\w*\.)*[A-Z]\w*(?:Error|Exception|Exit|Interrupt))(?::\s*(.*))?$")
+URL_HOST = re.compile(r"https?://([^/\s'\"?#]+)")
+URL = re.compile(r"https?://\S+")
+STATUS = re.compile(r"\b([1-5]\d\d)\b")
+NAME_BEFORE_DOT = re.compile(r"\b[A-Z][a-z]+(?:[A-Z][a-z]+)+(?=\.)")  # a scraper class: "NewYork.get_session_list"
+
+
+def last_exception(log):
+    """The last Python exception line in a job log, or None."""
+    found = None
+    for raw in (log or "").splitlines():
+        line = STAMP.sub("", raw).strip()
+        m = EXCEPTION.match(line)
+        if m and m.group(1) != "Error":  # "Error: Process completed with exit code 1" is GitHub's, not Python's
+            found = line
+    if found and len(found) > MAX_LINE:
+        found = found[:MAX_LINE - 1] + "…"
+    return found
+
+
+def cause_key(failure):
+    """The shared part of a failure, from fetch.py's run["failure"]: {"line", "step", "log_error"}.
+
+    HTTP errors: the exception class, the status and the site ("scrapelib.HTTPError 429 www.akleg.gov").
+    Other exceptions: the class and the message with URLs, numbers and scraper class names taken out.
+    No exception in the log: the step that failed. Log not read (or never fetched): "log not read".
+    """
+    failure = failure or {}
+    line = failure.get("line")
+    if line:
+        m = EXCEPTION.match(line.rstrip("…"))
+        cls, msg = (m.group(1), m.group(2) or "") if m else (line, "")
+        host = URL_HOST.search(msg)
+        if host:
+            status = STATUS.search(URL.sub("", msg))
+            return " ".join(x for x in (cls, status and status.group(1), host.group(1).lower()) if x)
+        msg = URL.sub("<url>", msg)
+        msg = NAME_BEFORE_DOT.sub("<scraper>", msg)
+        msg = re.sub(r"\d+", "#", msg)
+        return f"{cls}: {' '.join(msg.split())}".rstrip(": ")
+    if failure.get("step"):
+        return f"no exception; failed in step {failure['step']}"
+    return "log not read"

@@ -9,14 +9,18 @@ Tamara's notes; build plan decisions 5-8):
   overwrite the next day's). Nothing reads as fine without evidence: no result = "unknown".
 - Streaks count scheduled runs only (a same-day manual rerun replays that day's cached pages).
   Counting is by runs, not calendar days: a day without a run neither adds to a streak nor resets it.
-- A day on which `fleet_min_states` repos fail is one fleet item; those failures don't open
-  per-state items (and don't clear open ones).
+- A failed run's cause is read from its log (cause.py): the last exception line. A day on which
+  `fleet_min_states` distinct states fail with the same cause is one fleet item; those failures don't open
+  per-state items (and don't clear open ones). Failures with different causes on the same day are each
+  their own state's problem, and count in its streak (12-08: AK 34, NY 2025-2026 and WI 2025 failed for
+  three different reasons and were wrongly called one fleet problem).
 - A day GitHub dropped for every expected repo is one fleet line, never "needs you".
 """
 import datetime as dt
 import re
 from collections import defaultdict
 
+import cause as cause_mod
 import settings as settings_mod
 
 LIMIT_LINE = ("Limit: these checks catch what *we* lose (runs, updates, bills), not what the OpenStates "
@@ -86,6 +90,7 @@ def read_run(run, wh, wh_day_counts, now, cfg, wh_failed=False):
         v["waiting_self_hosted"] = bool(run.get("waiting_self_hosted"))
         if age > cfg["stuck_run_hours"]:
             v["result"] = "stuck"
+            v["cause"] = "stuck"
             v["reason"] = f"{run['status'].replace('_', ' ')} for {age:.0f} h"
         else:
             v["result"] = "running" if run["status"] == "in_progress" else "queued"
@@ -110,7 +115,13 @@ def read_run(run, wh, wh_day_counts, now, cfg, wh_failed=False):
             (s.get("error_count") or 0) > len(errors) or (s.get("skipped_count") or 0) > len(s.get("skipped_items") or []))
         if conclusion in FAILED_CONCLUSIONS:
             v["result"] = "failed"
-            v["reason"] = words(ft) if ft and ft != "NONE" else "the run failed after the scrape (see its log)"
+            v["reason"] = words(ft) if ft and ft != "NONE" else "the run failed after the scrape"
+            v["cause"] = _cause(run, conclusion, ft)
+            line = (run.get("failure") or {}).get("line")
+            if line:
+                v["reason"] += f": {line}"
+            elif not (ft and ft != "NONE"):
+                v["reason"] += " (see its log)"
         elif fresh and ft == "NONE":
             v["result"] = "updated"
         else:
@@ -124,7 +135,8 @@ def read_run(run, wh, wh_day_counts, now, cfg, wh_failed=False):
         entry = wh.get(day) if (wh and wh_day_counts.get(day) == 1) else None
         if conclusion in FAILED_CONCLUSIONS:
             v["result"] = "failed"
-            base = {"cancelled": "cancelled", "timed_out": "timed out"}.get(conclusion, "failed before recording a result")
+            v["cause"] = _cause(run, conclusion, None)
+            base = {"cancelled": "cancelled", "timed_out": "timed out"}.get(conclusion) or _failure_words(run.get("failure"))
             if entry and entry.get("failure_type") not in (None, "NONE"):
                 v["via"] = "warning_history"
                 base += f" ({words(entry['failure_type'])})"
@@ -156,9 +168,34 @@ def read_run(run, wh, wh_day_counts, now, cfg, wh_failed=False):
     return v
 
 
+def _cause(run, conclusion, ft):
+    """The cause key two failed runs must share to be one fleet problem (cause.py)."""
+    if conclusion in ("cancelled", "timed_out"):
+        return conclusion.replace("_", " ")
+    failure = run.get("failure")
+    if (failure or {}).get("line") or not (ft and ft != "NONE"):
+        return cause_mod.cause_key(failure)
+    return f"failure type {ft}"
+
+
+def _failure_words(failure):
+    """A failed run with no summary, in words: its last exception line, or why there is none."""
+    if failure is None:
+        return "failed before recording a result (its log wasn't read)"
+    if failure.get("line"):
+        return failure["line"]
+    if failure.get("log_error"):
+        return f"failed before recording a result (log not read: {failure['log_error']})"
+    if failure.get("step"):
+        return f"failed in step \"{failure['step']}\", with no exception in its log"
+    return "failed before recording a result"
+
+
 def slim(v):
     # reason and html_url stay: the "stale:" and "unknown:" items read them from the newest bad run.
-    return {k: v.get(k) for k in ("id", "event", "scheduled", "created_at", "result", "final", "reason", "html_url")}
+    # cause stays: fleet days are grouped by it.
+    return {k: v.get(k) for k in ("id", "event", "scheduled", "created_at", "result", "final", "reason", "html_url",
+                                  "cause")}
 
 
 # ---------------------------------------------------------------- schedules
@@ -216,6 +253,7 @@ def judge(facts, settings_doc, state, now):
               "fallback_reads": 0, "runs": [], "manual_only": [], "schedule_off": [],
               "new_bills": [], "format_ran": [], "format_failed": [], "format_running": [],
               "format_not_run": [], "bills_unreadable": [], "bills_no_record": [], "run_problems": [], "fleet": [],
+              "separate_failures": [],
               "proxy": [], "heads_up": [], "new_items": [], "open_items": [], "weekly": None,
               # Inputs that failed: their sections say "not checked", never a quiet result.
               "runs_not_checked": [], "bills_not_checked": [], "proxy_not_checked": [], "cron_not_checked": []}
@@ -263,16 +301,25 @@ def judge(facts, settings_doc, state, now):
                 cur.append(v)
         current[key], fresh_final[key] = cur, new
 
-    # Fleet days: a UTC day on which fleet_min_states repos had a scheduled run fail.
-    failed_by_day = defaultdict(set)
+    # Fleet days: a UTC day on which fleet_min_states distinct states had a scheduled run fail with the
+    # same cause. A verdict judged before causes were read has none: it is never grouped, so it counts in
+    # its own state's streak (calling it a fleet problem would be the guess this rule exists to stop).
+    failed_by_day = defaultdict(lambda: defaultdict(set))  # day -> cause -> {(state, repo name)}
+    failed_any = defaultdict(set)                          # day -> {(state, repo name)}
     for r in repos:
         key = r["scraper"]
         if key in unreadable:
             continue
         for v in list(verdicts.get(key, {}).values()) + current.get(key, []):
             if v["scheduled"] and v["result"] in ("failed", "stuck"):
-                failed_by_day[v["created_at"][:10]].add(r["name"])
-    fleet_days = {d: sorted(n) for d, n in failed_by_day.items() if len(n) >= glob["fleet_min_states"]}
+                failed_any[v["created_at"][:10]].add((r["state"], r["name"]))
+                if v.get("cause"):
+                    failed_by_day[v["created_at"][:10]][v["cause"]].add((r["state"], r["name"]))
+    fleet_groups = {d: {c: sorted(n for _, n in who) for c, who in by_cause.items()
+                        if len({st for st, _ in who}) >= glob["fleet_min_states"]}
+                    for d, by_cause in failed_by_day.items()}
+    fleet_groups = {d: g for d, g in fleet_groups.items() if g}
+    fleet_keys = {(d, c) for d, g in fleet_groups.items() for c in g}
 
     candidates = {}
 
@@ -307,7 +354,7 @@ def judge(facts, settings_doc, state, now):
                 break
             if v["result"] == "unknown":
                 continue
-            if v["result"] in ("failed", "stuck") and v["created_at"][:10] in fleet_days:
+            if v["result"] in ("failed", "stuck") and (v["created_at"][:10], v.get("cause")) in fleet_keys:
                 continue
             n_bad += 1
             first = v
@@ -415,30 +462,53 @@ def judge(facts, settings_doc, state, now):
                 fleet_dropped_reported.add(iso(t0))
                 reported.append(t0)
 
-    # Fleet failures.
-    if fleet_days:
-        # Fleet days in a row, back from the newest; a day with no scheduled runs at all is skipped.
-        latest = max(fleet_days)
-        n_days, first_day = 0, latest
-        d = dt.date.fromisoformat(latest)
-        for _ in range(KEEP_DAYS):
-            ds = d.isoformat()
-            if ds in fleet_days:
-                n_days, first_day = n_days + 1, ds
-            elif any_scheduled.get(ds):
-                break
-            d -= dt.timedelta(days=1)
+    # Fleet failures: per shared cause, days in a row back from the newest (a day with no scheduled runs
+    # at all is skipped).
+    if fleet_groups:
+        latest = max(fleet_groups)
         if (now.date() - dt.date.fromisoformat(latest)).days <= 2:
-            line = (f"{len(fleet_days[latest])} repos failed on {latest} ({', '.join(fleet_days[latest])}): "
-                    f"one fleet problem, not {len(fleet_days[latest])} separate ones; {n_days} day(s) in a row")
-            if n_days >= glob["failed_runs_needs_you"]:
-                candidate("fleet:failing", repo=None, name="Fleet", kind="fleet", since=f"{first_day}T00:00:00Z",
-                          count=n_days, what=f"Fleet: scheduled scrapes failing everywhere, {n_days} days in a row "
-                                             f"({len(fleet_days[latest])} repos on {latest})",
-                          evidence=None, check="a change merged to govbot main just before the first failed day "
-                                               "(the Oct–Nov 2026 outage was Python 3.9 removed from the runners)")
-            else:
-                report["fleet"].append(line)
+            groups = sorted(fleet_groups[latest].items(), key=lambda cg: (-len(cg[1]), cg[0]))
+            for i, (c, names) in enumerate(groups):
+                n_days, first_day = 0, latest
+                d = dt.date.fromisoformat(latest)
+                for _ in range(KEEP_DAYS):
+                    ds = d.isoformat()
+                    if c in fleet_groups.get(ds, {}):
+                        n_days, first_day = n_days + 1, ds
+                    elif any_scheduled.get(ds):
+                        break
+                    d -= dt.timedelta(days=1)
+                n_states = len({st for st, n in failed_by_day[latest][c]})
+                unread = c == "log not read"
+                label = _cause_label(c)
+                if unread:  # grouped by day alone, as before causes were read: say the cause isn't confirmed
+                    line = (f"{len(names)} repos in {n_states} states failed on {latest} ({', '.join(names)}); their "
+                            f"logs weren't read, so a shared cause isn't confirmed; {n_days} day(s) in a row")
+                    what = (f"Fleet: {n_states} states failing on the same days, {n_days} days in a row "
+                            f"({len(names)} repos on {latest}); their logs weren't read, so a shared cause isn't confirmed")
+                else:
+                    line = (f"{len(names)} repos in {n_states} states failed on {latest} with the same error, {label} "
+                            f"({', '.join(names)}): one fleet problem; {n_days} day(s) in a row")
+                    what = (f"Fleet: {n_states} states failing with the same error, {n_days} days in a row "
+                            f"({len(names)} repos on {latest}): {label}")
+                if n_days >= glob["failed_runs_needs_you"]:
+                    candidate("fleet:failing" if i == 0 else f"fleet:failing:{i + 1}", repo=None, name="Fleet",
+                              kind="fleet", since=f"{first_day}T00:00:00Z", count=n_days,
+                              what=what, evidence=None, check=_fleet_check(c))
+                else:
+                    report["fleet"].append(line)
+
+    # Several states failing the same day for different reasons: said once, so a busy day doesn't read
+    # as a coincidence of nothing; each failure has its own line below.
+    if failed_any:
+        newest = max(failed_any)
+        if (now.date() - dt.date.fromisoformat(newest)).days <= 2:
+            grouped = {n for c, names in fleet_groups.get(newest, {}).items() for n in names}
+            own = sorted((st, n) for st, n in failed_any[newest] if n not in grouped)
+            if len({st for st, _ in own}) >= glob["fleet_min_states"]:
+                report["separate_failures"].append(
+                    f"{len(own)} repos failed on {newest} ({', '.join(n for _, n in own)}), each for its own "
+                    f"reason: not a fleet problem; see each one below.")
 
     if ida_waiting:
         ida_waiting.sort()
@@ -615,6 +685,21 @@ def _bills_text(v):
     if b1 < b0:
         return f"updated, but bills went down: {b0:,} → {b1:,}"
     return f"re-scraped, no new bills ({b1:,}, same as before)"
+
+
+def _cause_label(c):
+    if c == "log not read":
+        return "cause unknown (their logs weren't read)"
+    if c.startswith("no exception; failed in step "):
+        return f"a failure in step \"{c[len('no exception; failed in step '):]}\", with no exception in the logs"
+    return f"`{c}`"
+
+
+def _fleet_check(c):
+    if c == "log not read" or c.startswith("no exception"):
+        return ("the failed step in the newest runs' logs, then a change merged to govbot main just before the "
+                "first failed day (the Oct–Nov 2026 outage was Python 3.9 removed from the runners)")
+    return f"what these runs share that gives `{c}`: a change merged to govbot main, a dependency, or the runners"
 
 
 def _run_line(v, repo, cfg):

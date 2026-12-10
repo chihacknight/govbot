@@ -80,7 +80,8 @@ class RealDays(unittest.TestCase):
         days = [d for d in october_to_december() if D("2026-10-30") <= d[0].date() <= D("2026-11-26")]
         items = opened(days)
         self.assertEqual([w for _, w in items if w.startswith("Fleet")],
-                         ["Fleet: scheduled scrapes failing everywhere, 3 days in a row (9 repos on 2026-11-01)"])
+                         ["Fleet: 9 states failing on the same days, 3 days in a row (9 repos on 2026-11-01); "
+                          "their logs weren't read, so a shared cause isn't confirmed"])
         self.assertEqual([i for i in items if not i[1].startswith("Fleet")], [], "no per-state items during the outage")
         lines = [line for _, _, rep in days[:2] for line in rep["fleet"]]
         self.assertEqual(len(lines), 2)  # day 1 and 2: a fleet line in the daily log, not "needs you" yet
@@ -313,7 +314,8 @@ class BadDays(unittest.TestCase):
         self.assertIn("data not updated", item["what"])
         self.assertEqual(item["evidence"], "https://example/run/3")
         self.assertEqual(sorted(s3["verdicts"]["org/vi-scraper"]["3"]),
-                         sorted(["id", "event", "scheduled", "created_at", "result", "final", "reason", "html_url", "via"]))
+                         sorted(["id", "event", "scheduled", "created_at", "result", "final", "reason", "html_url", "via",
+                                 "cause"]))
 
     def test_unreadable_jurisdictions_keeps_everything(self):
         s1, _ = audit([repo("VI", daily(1, 3, lambda k: fallback()))])
@@ -437,6 +439,107 @@ class Settings(unittest.TestCase):
         _, rep = audit([repo("PA", daily(1, 2, lambda k: fallback()))], settings_doc=doc)
         self.assertEqual(rep["new_items"][0]["setting"], "not_updated_needs_you = 2 (state pa)")
         self.assertIn("Custom setting: not_updated_needs_you = 2 (state pa)", render.needs_you(rep))
+
+
+# ------------------------------------------------------------------ failure causes (12-10)
+
+import cause  # noqa: E402
+
+# The last exception lines of the real 12-08 failures (job logs read 2026-12-10).
+AK_429 = "scrapelib.HTTPError: 429 while retrieving https://www.akleg.gov/basis/Journal/Pages/34?Chamber=H&Bill=HB53&Page=00786#AM65"
+WI_429 = "scrapelib.HTTPError: 429 while retrieving https://docs.legis.wisconsin.gov/2025/related/fe/sb23"
+NY_API = "openstates.exceptions.CommandError: no sessions from NewYork.get_session_list()"
+MO_XML = "lxml.etree.XMLSyntaxError: EntityRef: expecting ';', line 11, column 131"
+STEP = "Run scraper action"
+
+
+def failing(i0, days, line, end="2026-12-10T05:00:00"):
+    """Scheduled runs that failed before writing a summary, with this last exception line in their logs."""
+    runs = daily(i0, days, lambda k: None, end=end)
+    for r in runs:
+        r["conclusion"] = "failure"
+        r["failure"] = {"line": line, "step": STEP, "log_error": None}
+    return runs
+
+
+class FailureCauses(unittest.TestCase):
+    def test_last_exception_line(self):
+        log = "\n".join([
+            "2026-12-08T20:49:53.1112425Z Traceback (most recent call last):",
+            "2026-12-08T20:49:53.1134676Z     raise HTTPError(resp)",
+            "2026-12-08T20:49:53.1135716Z " + AK_429,
+            "2026-12-08T20:50:22.1575084Z Removing HTTP extra header",
+            "2026-12-08T20:50:23.0000000Z Error: Process completed with exit code 1.",
+        ])
+        self.assertEqual(cause.last_exception(log), AK_429)
+        self.assertIsNone(cause.last_exception("2026-12-08T20:50:23.0000000Z Error: Process completed with exit code 1."))
+        long = cause.last_exception("ValueError: " + "x" * 500)
+        self.assertEqual(len(long), cause.MAX_LINE)
+        self.assertTrue(long.endswith("…"))
+
+    def test_cause_keys_of_the_real_failures(self):
+        key = lambda line: cause.cause_key({"line": line, "step": STEP})
+        self.assertEqual(key(AK_429), "scrapelib.HTTPError 429 www.akleg.gov")
+        self.assertEqual(key(WI_429), "scrapelib.HTTPError 429 docs.legis.wisconsin.gov")
+        self.assertEqual(key(NY_API), "openstates.exceptions.CommandError: no sessions from <scraper>.get_session_list()")
+        self.assertEqual(key(MO_XML), "lxml.etree.XMLSyntaxError: EntityRef: expecting ';', line #, column #")
+        self.assertEqual(cause.cause_key({"line": None, "step": STEP}), f"no exception; failed in step {STEP}")
+        self.assertEqual(cause.cause_key(None), "log not read")
+
+    def test_three_causes_on_one_day_are_not_a_fleet(self):
+        """12-08: AK 34, NY 2025-2026 and WI 2025 failed for three different reasons."""
+        repos = [repo("AK 34", failing(1, 3, AK_429), state="ak", session="34"),
+                 repo("NY 2025-2026", failing(10, 3, NY_API), state="ny", session="2025-2026"),
+                 repo("WI 2025", failing(20, 3, WI_429), state="wi", session="2025")]
+        _, rep = audit(repos)
+        self.assertEqual(rep["fleet"], [])
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["failed", "failed", "failed"])
+        self.assertIn(AK_429, next(it["what"] for it in rep["new_items"] if it["name"] == "AK 34"))
+        self.assertIn(NY_API, next(it["what"] for it in rep["new_items"] if it["name"] == "NY 2025-2026"))
+        self.assertEqual(rep["separate_failures"],
+                         ["3 repos failed on 2026-12-10 (AK 34, NY 2025-2026, WI 2025), each for its own reason: "
+                          "not a fleet problem; see each one below."])
+        lines = [l for x in rep["runs"] for l in x["lines"]]
+        self.assertTrue(any(l.startswith(f"failed: {WI_429}") for l in lines))
+        self.assertFalse(any("failed before recording a result" in l for l in lines))
+
+    def test_one_cause_in_three_states_is_one_fleet_line(self):
+        err = "ModuleNotFoundError: No module named 'openstates'"
+        repos = [repo(n, failing(100 * k, 1, err)) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        _, rep = audit(repos)
+        self.assertEqual(rep["fleet"], ["3 repos in 3 states failed on 2026-12-10 with the same error, "
+                                        "`ModuleNotFoundError: No module named 'openstates'` (AA, BB, CC): "
+                                        "one fleet problem; 1 day(s) in a row"])
+        self.assertEqual(rep["separate_failures"], [])
+        self.assertEqual(rep["new_items"], [])
+
+    def test_one_states_two_repos_are_not_a_fleet(self):
+        """MO 2025 and MO 2025s1 share a cause, but they're one state's scraper."""
+        repos = [repo("MO 2025", failing(1, 1, MO_XML), state="mo", session="2025"),
+                 repo("MO 2025S1", failing(10, 1, MO_XML), state="mo", session="2025S1"),
+                 repo("KS", failing(20, 1, MO_XML))]
+        _, rep = audit(repos)
+        self.assertEqual(rep["fleet"], [])
+        self.assertEqual(rep["separate_failures"], [])  # 3 repos, but 2 states
+
+    def test_verdicts_from_before_causes_are_never_grouped(self):
+        """A verdict saved before this change has no cause: it counts in its own state's streak."""
+        repos = [repo(n, failing(100 * k, 3, "ValueError: same")) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        state, _ = audit(repos)
+        for runs in state["verdicts"].values():
+            for v in runs.values():
+                v.pop("cause", None)
+        for r in repos:
+            r["runs"] = []
+        _, rep = audit(repos, now=NOW + dt.timedelta(hours=1), state=state)
+        self.assertEqual(rep["fleet"], [])
+        self.assertEqual(sorted(it["name"] for it in rep["open_items"]), ["AA", "BB", "CC"])
+
+    def test_unreadable_log_says_so(self):
+        runs = failing(1, 1, None)
+        runs[0]["failure"] = {"line": None, "step": STEP, "log_error": "HTTP 410: Gone"}
+        _, rep = audit([repo("XX", runs)])
+        self.assertIn("failed before recording a result (log not read: HTTP 410: Gone)", rep["runs"][0]["lines"][0])
 
 
 if __name__ == "__main__":

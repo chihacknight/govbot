@@ -38,7 +38,11 @@ this auditor can detect", never "verified".
    and `insertions`/`deletions` (changed lines, not bills) are never printed.
 3. Skipped bills inside a success: the "Bill X did not scrape due to the page scraping error" lines in
    `errors` (only the first 5 are kept, so more is flagged), plus `skipped_items`.
-4. No summary: a failed run is "failed before recording a result"; otherwise `warning_history.json` as
+4. A run that concluded "failure": its failed job's log is read once (one API call per failed run) and the
+   **last exception line** is kept (`cause.py`), e.g. `scrapelib.HTTPError: 429 while retrieving https://…`.
+   The daily log shows that line. No exception in the log: the step that failed. Log not read: "failed
+   before recording a result (log not read: why)", never a guess.
+5. No summary: a failed run is described by its log as above; otherwise `warning_history.json` as
    above, or **unknown**. Unknown is never "fine" and never "not updated": it doesn't count toward a streak,
    and 3 in a row are their own item ("no readable result").
 
@@ -51,8 +55,16 @@ this auditor can detect", never "verified".
 - **Needs you:** 3 scheduled runs in a row not updated, or failed; a run queued or running over 24 h ("Ida
   offline? …" as one line for everything waiting on a self-hosted runner); no scheduled run for over 54 h
   (over 30 h: a daily-log line); a schedule switched off by GitHub.
-- **Fleet:** 3+ repos failing on the same day is one fleet item (3 days in a row → needs you), and those
-  failures don't open per-state items. Every repo missing the same day (within 24 h; GitHub dropping a day)
+- **Fleet:** 3+ **states** failing on the same day **with the same cause** is one fleet item (3 days in a row
+  → needs you), and those failures don't open per-state items. The cause is the exception's class plus, for
+  HTTP errors, the status and the site (`scrapelib.HTTPError 429 www.akleg.gov`), otherwise the message with
+  URLs, numbers and scraper names taken out; with no exception, the failed step. Failures with different
+  causes on the same day are each their own state's problem and count in its streak; the daily log says
+  "N repos failed on <day>, each for its own reason". (12-08: AK 34, NY 2025-2026 and WI 2025 were wrongly
+  called one fleet problem: two different sites' 429s and New York's API change.) Two repos of one state
+  sharing a cause (MO 2025 and 2025S1) are one state, not a fleet. Verdicts saved before causes were read
+  are never grouped; runs whose logs weren't read are grouped by day, as before, and say the shared cause
+  isn't confirmed. Every repo missing the same day (within 24 h; GitHub dropping a day)
   is one daily-log line, never needs you.
 - **Heads-up** (daily log): the same bill skipped 3 scheduled runs in a row.
 - One item per problem until it clears; back within 2 runs = the same item. Items open over 30 days are

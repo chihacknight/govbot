@@ -12,7 +12,10 @@ replayed. Shape:
 
     run = {"id", "event", "status", "conclusion", "created_at", "html_url", "started_at", "completed_at",
            "runner_name", "waiting_self_hosted", "summary": {...} | null, "summary_error": str | null,
-           "known": bool (already judged: jobs and summary not fetched again),
+           "known": bool (already judged: jobs, summary and log not fetched again),
+           "failure": {"line", "step", "log_error"} for a run that concluded "failure": the last exception
+                      line of its failed job's log, the failed step's name, and why the log couldn't be read
+                      (absent for other runs; see cause.py),
            "fetch_failed": true when the summary read raised (absent otherwise),
            "jobs_failed": true when the jobs read raised: runner and times unknown (absent otherwise)}
 
@@ -26,6 +29,7 @@ from pathlib import Path
 
 import yaml
 
+import cause
 from github_api import ApiError
 
 HERE = Path(__file__).resolve().parent
@@ -76,7 +80,10 @@ def _jobs(api, repo, run_id):
     started = [j["started_at"] for j in jobs if j.get("started_at")]
     completed = [j["completed_at"] for j in jobs if j.get("completed_at")]
     all_done = jobs and all(j.get("status") == "completed" for j in jobs)
+    failed = next((j for j in jobs if j.get("conclusion") == "failure"), None)
+    step = next((st.get("name") for st in (failed or {}).get("steps") or [] if st.get("conclusion") == "failure"), None)
     return {
+        "failed_job_id": failed and failed["id"], "failed_step": step,
         "started_at": min(started) if started else None,
         "completed_at": max(completed) if all_done and completed else None,
         "runner_name": next((j["runner_name"] for j in jobs if j.get("runner_name")), None),
@@ -93,6 +100,21 @@ def _summary(api, repo, run_id):
     if art.get("expired"):
         return None, "audit-summary artifact expired"
     return json.loads(api.artifact_file(repo, art["id"], "audit-summary.json")), None
+
+
+def _failure(api, repo, rec):
+    """What a failed run died of: its failed job's last exception line (one log read per failed run, once:
+    the verdict is final after this). Never a guess: a log that can't be read says why."""
+    out = {"line": None, "step": rec.pop("failed_step", None), "log_error": None}
+    job = rec.pop("failed_job_id", None)
+    if not job:
+        out["log_error"] = "jobs not read" if rec.get("jobs_failed") else "no failed job in the run"
+        return out
+    try:
+        out["line"] = cause.last_exception(api.job_log(repo, job))
+    except ApiError as e:
+        out["log_error"] = str(e)
+    return out
 
 
 def _maybe(fn, *args):
@@ -139,6 +161,10 @@ def fetch_repo(api, repo, now, since, known_ids):
                 rec.update(jobs)
             else:
                 rec["jobs_failed"] = True
+            if run["conclusion"] == "failure":
+                rec["failure"] = _failure(api, scr, rec)
+            rec.pop("failed_job_id", None)  # kept in "failure" only
+            rec.pop("failed_step", None)
             if run["status"] == "completed":
                 got = attempt(f"summary of run {run['id']}", lambda: _summary(api, scr, run["id"]))
                 if got:

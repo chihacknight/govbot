@@ -88,5 +88,19 @@ class GitHub:
                 raise ApiError(e.code, "artifact download") from None
         return zipfile.ZipFile(io.BytesIO(body)).read(name)
 
+    def job_log(self, repo, job_id):
+        """A job's plain-text log. Like artifacts, the API answers with a redirect to blob storage,
+        fetched without our Authorization header."""
+        status, headers, body = self._open(f"{API}/repos/{repo}/actions/jobs/{job_id}/logs", follow=False)
+        if status in (301, 302, 303, 307, 308):
+            location = headers.get("Location") or headers.get("location")
+            self.calls += 1
+            try:
+                with urllib.request.urlopen(location, timeout=self.timeout) as r:
+                    body = r.read()
+            except urllib.error.HTTPError as e:
+                raise ApiError(e.code, "job log download") from None
+        return body.decode("utf-8", "replace")
+
     def post(self, path, body):
         return json.loads(self._open(f"{API}/{path}", method="POST", body=body)[2])

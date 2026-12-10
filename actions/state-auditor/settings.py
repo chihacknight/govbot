@@ -20,7 +20,8 @@ log's health line (and the setting falls back to the less specific value).
 KNOWN_SETTINGS = {
     "not_updated_needs_you": (3, "Scheduled runs in a row that didn't update the data before it needs you."),
     "failed_runs_needs_you": (3, "Scheduled runs in a row that failed before it needs you."),
-    "fleet_min_states": (3, "Repos with a failed scheduled run on the same day that make one fleet item instead of one each."),
+    "fleet_min_states": (3, "Distinct states whose scheduled runs failed on the same day with the same cause (cause.py) that "
+                         "make one fleet item instead of one each."),
     "stuck_run_hours": (24, "A run queued or running this long counts as a failed run."),
     "missed_run_log_hours": (30, "Hours since the last scheduled run was created before the daily log says so."),
     "missed_run_needs_you_hours": (54, "Hours since the last scheduled run was created before it needs you."),
