@@ -1029,13 +1029,15 @@ class FailureCauses(unittest.TestCase):
 
         class Api:
             truncated = False
+            folder = "2025-2026"
+            before = 14647
 
             def get(self, path):
                 calls.append(path)
                 if "/commits?until=2026-12-10T03:02:00Z" in path:
                     return [{"sha": "c0"}]
                 if path.endswith("/contents/country:us/state:ny/sessions?ref=c0"):
-                    return [{"type": "dir", "name": "2025-2026", "sha": "s1"}]
+                    return [{"type": "dir", "name": self.folder, "sha": "s1"}]
                 if path.endswith("/git/trees/s1"):
                     return {"tree": [{"type": "tree", "path": "bills", "sha": "b1"}, {"type": "blob", "path": "x.json"}]}
                 if path.endswith("/git/trees/b1"):
@@ -1057,7 +1059,7 @@ class FailureCauses(unittest.TestCase):
                 raise github_api.ApiError(404, "Not Found")
 
             def artifact_file(self, repo, artifact_id, name):
-                return json.dumps(fresh(before=14647, after=25555))
+                return json.dumps(fresh(before=self.before, after=25555))
 
         ny = repo("NY 2025-2026", [], state="ny", session="2025-2026")
         api = Api()
@@ -1068,6 +1070,21 @@ class FailureCauses(unittest.TestCase):
         r = fetch.fetch_repo(api, ny, NOW, "2026-12-09T00:00:00Z", set())
         self.assertIsNone(r["runs"][0]["data_bills_before"])
         self.assertIn("data repo bill count before run 1: the bills listing is truncated", r["errors"])
+        # Review (12-10), 3: a folder spelled differently from jurisdictions.yml isn't "0 bills before" while the
+        # scraper counted some: named, and the summary's count stays (never "+25,555 (0 → 25,555)").
+        api.truncated, api.folder = False, "20252026"
+        r = fetch.fetch_repo(api, ny, NOW, "2026-12-09T00:00:00Z", set())
+        self.assertIsNone(r["runs"][0]["data_bills_before"])
+        self.assertIn("data repo bill count before run 1: no country:us/state:ny/sessions/2025-2026 at c0, though "
+                      "the scraper counted 14,647 bills before", r["errors"])
+        _, rep = audit([dict(ny, runs=[dict(r["runs"][0], summary=fresh(before=14647, after=25555))])])
+        self.assertIn("NY 2025-2026 (manual) +10,908", render.daily_log(rep))
+        # A fresh pair (nothing before by either count) is 0, with nothing to name.
+        api.before = 0
+        r = fetch.fetch_repo(api, ny, NOW, "2026-12-09T00:00:00Z", set())
+        self.assertEqual(r["runs"][0]["data_bills_before"], 0)
+        self.assertEqual([e for e in r["errors"] if "data repo" in e], [])
+        api.folder, api.before = "2025-2026", 14647
         calls.clear()
         api.event = "schedule"
         r = fetch.fetch_repo(api, ny, NOW, "2026-12-09T00:00:00Z", set())

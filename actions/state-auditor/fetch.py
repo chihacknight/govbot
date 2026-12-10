@@ -163,10 +163,12 @@ def _maybe(fn, *args):
         raise
 
 
-def _data_bills_before(api, data, state, session, before):
+def _data_bills_before(api, data, state, session, before, summary_before=None):
     """Bill folders for this session in the data repo at its last commit before `before` (the count_ours.py
-    definition). 0 when the repo has no commit, or no folder for the session, yet. Raises ValueError when the
-    listing is truncated (a partial count is never used)."""
+    definition). 0 when the repo has no commit yet, or no folder for the session while the scraper's own count
+    before the run (`summary_before`) is 0 too: a fresh pair. Raises ValueError when the listing is truncated, or
+    when the folder isn't where it should be though the scraper counted bills before (a path or session-name
+    mismatch would read as "0 → N"): a partial or wrong count is never used."""
     try:
         commits = api.get(f"repos/{data}/commits?until={before}&per_page=1")
     except ApiError as e:
@@ -176,14 +178,20 @@ def _data_bills_before(api, data, state, session, before):
     if not commits:
         return 0
     sha = commits[0]["sha"]
-    entries = _maybe(api.get, f"repos/{data}/contents/country:us/state:{state}/sessions?ref={sha}")
+    base = f"country:us/state:{state}/sessions"
+
+    def absent(where):  # review (12-10), 3: a missing folder is 0 only for a pair with nothing before
+        if summary_before:
+            raise ValueError(f"no {where} at {sha[:8]}, though the scraper counted {summary_before:,} bills before")
+        return 0
+    entries = _maybe(api.get, f"repos/{data}/contents/{base}?ref={sha}")
     folder = [e for e in entries or [] if e["type"] == "dir" and e["name"].lower() == (session or "").lower()]
     if not folder:
-        return 0
+        return absent(f"{base}/{session}")
     bills = [e for e in api.get(f"repos/{data}/git/trees/{folder[0]['sha']}")["tree"]
              if e["type"] == "tree" and e["path"] == "bills"]
     if not bills:
-        return 0
+        return absent(f"{base}/{folder[0]['name']}/bills")
     tree = api.get(f"repos/{data}/git/trees/{bills[0]['sha']}")
     if tree.get("truncated"):
         raise ValueError("the bills listing is truncated")
@@ -237,7 +245,8 @@ def fetch_repo(api, repo, now, since, known_ids):
                         # 12-10: NY's manual run said +10,908 (14,647 → 25,555); the data repo held 25,503 (+52)
                         rec["data_bills_before"] = attempt(
                             f"data repo bill count before run {run['id']}",
-                            lambda: _data_bills_before(api, data, repo["state"], repo["session"], run["created_at"]))
+                            lambda: _data_bills_before(api, data, repo["state"], repo["session"], run["created_at"],
+                                                       rec["summary"].get("distinct_bills_before")))
                 else:  # the read failed (detail in errors): the judge retries it for a while
                     rec["summary_error"], rec["fetch_failed"] = "summary could not be fetched", True
         r["runs"].append(rec)
