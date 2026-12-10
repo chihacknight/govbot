@@ -1,5 +1,7 @@
 ### Data repos for the site (one commit each, without files/)
 
+Cloned from file://<tmp>/mirror (GOVBOT_CLONE_BASE_URL), not GitHub: "not on GitHub" below means not at that address.
+
 Asked for 6; cloned 1 (<size> on disk); already there 1; required but not on GitHub 1; not on GitHub 1; empty 2; failed 0.
 
 **Already there** (left alone; the site reads the folder as it is, not refreshed):

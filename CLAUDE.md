@@ -245,7 +245,7 @@ names must stay in sync with the keyword fallback in `scripts/dashboard_tags.jso
 in the site build reads them; with them the runner ran out of disk). A clone that fails is named in the step summary; one that
 is missing any file it asked for is moved to `repos.failed/` and not counted; reading an original in those clones fails instead of
 downloading it. Each state's first repo is required (as in `govbot clone`): missing or empty on GitHub, it is an `::error::`.
-Offline test: `scripts/test_clone_data_repos.py` (local repos over `file://`, `CLONE_BASE_URL`; the summary is snapshotted in
+Offline test: `scripts/test_clone_data_repos.py` (local repos over `file://`, `GOVBOT_CLONE_BASE_URL`; the summary is snapshotted in
 `scripts/__snapshots__/clone_data_repos/summary.md`, `UPDATE_SNAPSHOTS=1` rewrites it).
 
 **No page downloads every bill (performance).** `data.json` holds all ~180k bills (~75 MB raw / ~10 MB

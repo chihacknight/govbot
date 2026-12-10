@@ -51,7 +51,7 @@ def mirror(root: Path) -> Path:
 
 
 def run(base: Path, repos_dir: Path, lines, path=None):
-    env = {**ENV, "CLONE_BASE_URL": f"file://{base}"}
+    env = {**ENV, "GOVBOT_CLONE_BASE_URL": f"file://{base}/"}  # the trailing / is dropped
     if path:
         env["PATH"] = f"{path}{os.pathsep}{env['PATH']}"
     return subprocess.run(["bash", str(SCRIPT), str(repos_dir)], input="".join(l + "\n" for l in lines),
