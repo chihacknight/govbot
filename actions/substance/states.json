@@ -1,5 +1,5 @@
 {
- "_about": "Per-state settings for the per-bill evidence file (prototype, 2026-11-29). Says which OpenStates field, document or block of bill text counts as which source, so the program never trusts a field name. Sources the settings don't mention get one status line from source_map.csv. Regexes are Python, matched against the note/label.",
+ "_about": "Per-state settings for the per-bill evidence file (prototype, 2026-11-29). Says which OpenStates field, document or block of bill text counts as which source, so the program never trusts a field name. Sources the settings don't mention get one status line from source_map.csv. Regexes are Python, matched against the note/label. text_notes explain a format's known problems in words; text_caveats name the same problems as caveat codes (build.py CAVEATS), so they are never only a note.",
  "il": {
   "session": "104th",
   "fields": {
@@ -55,6 +55,9 @@
   },
   "text_notes": {
    "html": "The text starts with ilga.gov's page heading ('Full Text of ... Illinois General Assembly'), and line numbers run into the words ('15plants'), because each printed line is a table row on the state's page."
+  },
+  "text_caveats": {
+   "html": ["page_text_mixed_in", "line_numbers_in_text"]
   }
  },
  "tx": {

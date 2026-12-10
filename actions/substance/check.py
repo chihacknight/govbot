@@ -1,5 +1,6 @@
-"""Check every generated substance.jsonl: valid against line.schema.json, one line per source at
-least, ids unique, originals' checksums right (a sample re-hashed from the data repo).
+"""Check every generated substance.jsonl: valid against schemas/govbot.substance.schema.json, one line per
+source at least, ids unique, decision 2's fields filled where they must be, originals' checksums right (a
+sample re-hashed from the data repo).
 usage: python3 check.py <st> --repo <data repo> --out <dir>   (run with the venv that has jsonschema)
 """
 import glob, hashlib, json, os, random, sys, collections
@@ -26,6 +27,14 @@ for f in files:
         ids.add(d["id"]); srcs.add(d["source"])
         if d["status"] == "have" and not (d["text"] or d["items"]):
             problems.append(f"'have' with no content: {f}:{n+1}")
+        # decision 2: words read out of a document always say what wasn't checked, and by what;
+        # a failure always says why.
+        if d["how"] in ("extracted", "cut_from_text") and not d["not_checked"]:
+            problems.append(f"extracted with an empty not_checked: {f}:{n+1}")
+        if (d["how"] in ("extracted", "cut_from_text")) != (d["extractor"] is not None):
+            problems.append(f"extractor doesn't match how={d['how']}: {f}:{n+1}")
+        if d["status"] == "tried_failed" and not d["caveats"]:
+            problems.append(f"tried_failed without a reason: {f}:{n+1}")
         if d["original"] and d["original"].get("bytes"):
             originals.append(d["original"])
     if set(SOURCES) - srcs:

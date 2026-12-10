@@ -14,7 +14,7 @@ usage: python3 -I build.py <st> --repo <data repo> --out <dir> [--originals-on m
   --originals-on: the branch of the repo that holds the originals the lines point to (default main;
                   'files' once the lean layout has moved them there).
 """
-import csv, hashlib, json, os, re, subprocess, sys, collections, datetime
+import csv, hashlib, json, os, platform, re, subprocess, sys, collections, datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))  # states.json and source_map.csv live beside this file
 
@@ -46,7 +46,7 @@ SOURCES = ["state_title", "state_tags", "state_statutes", "state_summary", "spon
 TEXT_SOURCES = {"state_text", "pdf_text", "amendment_text"}
 
 CAVEATS = {
-    "from_pdf": "Read from a PDF with pdftotext. Page headers, line numbers and hyphenation can be mixed into the words, tables can be scrambled, and formatting (bold, struck-through) is lost. Check the original before quoting it.",
+    "from_pdf": "Read from a PDF by govbot's extract step (pdfplumber, or PyPDF2 or PyMuPDF if that found no text). Page headers, line numbers and hyphenation can be mixed into the words, tables can be scrambled, and formatting (bold, struck-through) is lost. Check the original before quoting it.",
     "deleted_words_unmarked": "The original marks words the bill deletes (struck through) and adds (underlined). This plain text keeps the deleted words with no marking, so deleted and new words look the same. Read the original to tell them apart.",
     "words_run_together": "Many words run together because the spaces were lost when the text was read from the PDF (e.g. 'Thisbillprohibits'). Searching for a phrase may miss it.",
     "little_text": "Very little text was found (under 200 characters). The original may be a scan, a cover page or a placeholder.",
@@ -55,6 +55,45 @@ CAVEATS = {
     "from_earlier_scrape": "Copied from an earlier OpenStates scrape, because the current scraper no longer collects it. It is the state's text as of that date.",
     "kept_as_printed": "Kept exactly as printed. Illinois prints some entries with no space between them (e.g. '5-103065 ILCS' is '5-1030' followed by '65 ILCS'), so one entry can hold two cites. The state's bill XML lists them separately (not collected yet).",
     "state_mislabels": "OpenStates stores this under a field whose name suggests something else; see 'state_note'.",
+    "page_text_mixed_in": "Text from the state's web page around the bill (its heading, menus) is mixed into the bill's words.",
+    "line_numbers_in_text": "The printed line numbers are mixed into the words, sometimes with no space between ('15plants'). Searching for a phrase may miss it.",
+    "replaced_characters": "Some characters could not be read and are the replacement mark '\ufffd' (see 'count'): bytes that weren't valid text, replaced by govbot's extract step or when this file was read.",
+    # Why govbot has no text for a version (status tried_failed). The first five are the reasons govbot's
+    # extract step records in metadata.json (_processing.text_extraction_unavailable).
+    "download_failed": "Govbot's extract step could not download the document.",
+    "no_text_layer": "The PDF has no text layer (most likely a scan), and govbot doesn't read text from images.",
+    "parsing_failed": "The document was downloaded but its text could not be read.",
+    "placeholder_only": "The state's page is a placeholder filled in by JavaScript; the downloaded page had no bill text.",
+    "no_versions_found": "Govbot's extract step found no version it could download.",
+    "original_held_no_text": "Govbot holds the original (see 'original') but no text read from it: reading it failed or was never finished.",
+}
+
+# What this program did not check, per kind of line (decision 2: a line only looks clean if we checked it).
+# Never empty for extracted text, so an empty 'caveats' can't be read as "nothing could be wrong".
+NOT_CHECKED = {
+    "scanned_pages": "Pages that are images (scanned) give no text and are left out without a mark; only a PDF with no text at all is detected.",
+    "tables_and_layout": "Tables, columns and indentation were not checked; they can come out scrambled or flattened.",
+    "deleted_words_check_unrecorded": "Govbot's extract step has flagged PDFs with struck-through (deleted) words since 2026-07-20, but doesn't record that it looked: no flag can mean none were found or that the check didn't run.",
+    "other_deletion_markup": "Deleted words are looked for only as <strike>, <s>, <del>, changed=\"deleted\" and line-through, in the first 5 MB; marked any other way, they are not detected.",
+    "extractor_not_recorded": "Govbot's extract step didn't record which tool read this text, or its version (see 'extractor'), so the extraction can't yet be re-run to check it.",
+    "cut_not_compared": "The cut block was not compared with any separate copy the state publishes.",
+    "pattern_may_miss": "Found by a fixed pattern; entries written any other way are not listed.",
+    "not_compared_with_state": "Taken from OpenStates' scrape as it is; not compared with the state's own site.",
+    "content_not_read": "Govbot holds only the link: nothing in the document was read or checked, and the link may have stopped working.",
+    "bill_not_checked": "Comes from what the state publishes in general (govbot's source map), not from looking at this bill.",
+    "reason_per_bill": "Govbot's extract step records one reason per bill, not per version; this version may have failed for another reason.",
+}
+NOT_CHECKED_TEXT = {  # extracted text, by the format it was read from
+    "pdf": ["scanned_pages", "tables_and_layout", "extractor_not_recorded"],
+    "html": ["tables_and_layout", "other_deletion_markup", "extractor_not_recorded"],
+    "xml": ["tables_and_layout", "other_deletion_markup", "extractor_not_recorded"],
+}
+# Which program read the text. Govbot's extract step (actions/extract) doesn't record the tool or its
+# version in the files it writes, so tool_used and version stay null for its texts.
+EXTRACTORS = {
+    "pdf": "pdfplumber, else PyPDF2, else PyMuPDF (the first that returns text)",
+    "html": "BeautifulSoup (html.parser)",
+    "xml": "Python xml.etree.ElementTree",
 }
 
 
@@ -115,7 +154,17 @@ def quality(text, read_from, header, original_bytes):
 
 
 def caveat_list(codes):
-    return [{"code": k, "says": CAVEATS[k]} for k in dict.fromkeys(codes)]
+    """Caveat codes (or ready {code, says, count} dicts) as objects, each code once."""
+    out, seen = [], set()
+    for c in codes:
+        d = c if isinstance(c, dict) else {"code": c, "says": CAVEATS[c]}
+        if d["code"] not in seen:
+            seen.add(d["code"]); out.append(d)
+    return out
+
+
+def extract_step(kind):
+    return {"by": "govbot extract", "tools": EXTRACTORS[kind], "tool_used": None, "version": None}
 
 
 def line(bill, source, row, **kw):
@@ -124,12 +173,16 @@ def line(bill, source, row, **kw):
          "date": None, "written_by": (row or {}).get("written_by") or None,
          "published_as": [x.strip() for x in ((row or {}).get("read_from") or "").replace(",", ";").split(";")
                           if x.strip() and x.strip() != "n/a"],
-         "read_from": None, "how": None, "text": None, "items": None, "original": None, "link": None,
-         "caveats": [], "state_note": None, "where_to_get_it": None, "made_by": MADE_BY}
+         "read_from": None, "how": None, "extractor": None, "text": None, "items": None, "original": None,
+         "link": None, "caveats": [], "not_checked": [], "state_note": None, "where_to_get_it": None, "made_by": MADE_BY}
     for k, v in kw.items():
         d[k] = v
-    if isinstance(d["caveats"], list) and d["caveats"] and isinstance(d["caveats"][0], str):
-        d["caveats"] = caveat_list(d["caveats"])
+    cav = list(d["caveats"])
+    bad = sum(t.count("\ufffd") for t in [d["text"] or ""] + list(d["items"] or []))
+    if bad:  # decision 2: replaced characters are a caveat, with their count
+        cav.append({"code": "replaced_characters", "says": CAVEATS["replaced_characters"], "count": bad})
+    d["caveats"] = caveat_list(cav)
+    d["not_checked"] = [{"code": k, "says": NOT_CHECKED[k]} for k in dict.fromkeys(d["not_checked"])]
     return d
 
 
@@ -160,6 +213,7 @@ def status_line(bill, source, row, looked=False):
     if st == "none_for_this_bill" and row.get("coverage"):
         note = f"Published for: {row['coverage']}." + (f" {note}" if note else "")
     return line(bill, source, row, id=f"{source}:status", status=st, state_note=note,
+                not_checked=["not_compared_with_state"] if looked else ["bill_not_checked"],
                 where_to_get_it=(row.get("best_source") or None) if st in ("not_collected", "stopped", "unsure") else None)
 
 
@@ -199,6 +253,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
     files = f"{bill_dir}/files"
     have_src = collections.defaultdict(list)
     fields = cfg.get("fields", {})
+    unavailable = (md.get("_processing") or {}).get("text_extraction_unavailable")
 
     def add(l):
         have_src[l["source"]].append(l)
@@ -214,7 +269,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             s = spec["source"]
             seen_titles.add(val.strip())
             add(line(bill_key, s, rows[s], id=f"{s}:title", status="have", label=spec["label"], read_from="data",
-                     how="copied", text=val, state_note=spec.get("note")))
+                     how="copied", text=val, state_note=spec.get("note"), not_checked=["not_compared_with_state"]))
         elif fname == "other_titles":
             for i, t in enumerate(val):
                 s = spec["source"]
@@ -222,11 +277,11 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                     continue
                 seen_titles.add(t["title"].strip())
                 add(line(bill_key, s, rows[s], id=f"{s}:other_titles:{i}", status="have", label=spec["label"],
-                         read_from="data", how="copied", text=t["title"]))
+                         read_from="data", how="copied", text=t["title"], not_checked=["not_compared_with_state"]))
         elif fname == "subject":
             s = spec["source"]
             add(line(bill_key, s, rows[s], id=f"{s}:subject", status="have", label=spec["label"], read_from="data",
-                     how="copied", items=list(val)))
+                     how="copied", items=list(val), not_checked=["not_compared_with_state"]))
         elif fname == "abstracts":
             for i, a in enumerate(val):
                 sp = spec.get("by_note", {}).get(a.get("note", ""), spec) if "by_note" in spec else spec
@@ -237,7 +292,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                     continue
                 cav = ["state_mislabels"] if s != "state_summary" else []
                 add(line(bill_key, s, rows[s], id=f"{s}:abstracts:{i}", status="have", label=sp["label"],
-                         read_from="data", how="copied", text=a.get("abstract"), caveats=cav,
+                         read_from="data", how="copied", text=a.get("abstract"), caveats=cav, not_checked=["not_compared_with_state"],
                          state_note=("OpenStates field 'abstracts' (note '%s')" % a.get("note", "")) if cav else None))
 
     # 2. Versions: the text we extracted, pointing at the original.
@@ -263,9 +318,35 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
         if not found:
             lk = (v.get("links") or [{}])[0]
             s = rule["source"] if rule else ("state_text" if kind_of(lk.get("media_type")) in ("xml", "html") else "pdf_text")
-            add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="link_only", label=note, version=note,
-                     date=v.get("date") or None, link=lk.get("url"),
-                     where_to_get_it="the link; govbot's extract step hasn't saved this version"))
+            held = None  # an original saved without its text: extraction was tried and failed (decision 2)
+            for pref in ("xml", "html", "pdf"):
+                for lk2 in v.get("links") or []:
+                    if kind_of(lk2.get("media_type")) == pref and not held:
+                        fn = safe_filename(lk2["url"], note, pref)
+                        for sub in ("", "documents/"):
+                            if not held and os.path.exists(f"{files}/{sub}{fn}"):
+                                held = (lk2, pref, sub + fn)
+            if held:
+                lk2, kind, fn = held
+                ob = open(f"{files}/{fn}", "rb").read()
+                sha = hashlib.sha256(ob).hexdigest()
+                add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="tried_failed", label=note, version=note,
+                         date=v.get("date") or None, read_from=kind, link=lk2.get("url"), caveats=["original_held_no_text"],
+                         original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob),
+                                   "media_type": lk2.get("media_type"), "source_url": lk2.get("url"), "other_formats": []},
+                         where_to_get_it="the original (see 'original'), or the link"))
+            elif unavailable:
+                reasons = [x for x in (unavailable.get("reason") or "").split("+") if x] or ["no_versions_found"]
+                add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="tried_failed", label=note, version=note,
+                         date=v.get("date") or None, link=lk.get("url"),
+                         caveats=[c if c in CAVEATS else {"code": c, "says": f"Govbot's extract step gave the reason '{c}'."} for c in reasons],
+                         not_checked=["reason_per_bill"],
+                         state_note=f"govbot's extract step marked this bill's text unavailable (checked {unavailable.get('checked_at')})",
+                         where_to_get_it="the link"))
+            else:
+                add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="link_only", label=note, version=note,
+                         date=v.get("date") or None, link=lk.get("url"), not_checked=["content_not_read"],
+                         where_to_get_it="the link; govbot's extract step hasn't saved this version"))
             continue
         lk, kind, fn, tn = found
         s = rule["source"] if rule else ("pdf_text" if kind == "pdf" else "state_text")
@@ -275,14 +356,18 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
         cav = quality(text, kind, header, ob if kind != "pdf" else None)
         if s == "amendment_text":  # amendments are often one line ("Page 2-line 4 Delete entirely.")
             cav = [c for c in cav if c != "little_text"]
+        cav += cfg.get("text_caveats", {}).get(kind, [])  # decision 2: known problems as codes, not only a note
+        nc = list(NOT_CHECKED_TEXT[kind])
+        if kind == "pdf" and not header.get("visual_markup"):
+            nc.insert(1, "deleted_words_check_unrecorded")
         others = [{"media_type": x.get("media_type"), "url": x.get("url")} for x in v.get("links") or [] if x is not lk]
         tn_note = cfg.get("text_notes", {}).get(kind)
         add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="have", label=note, version=note,
-                 date=v.get("date") or None, read_from=kind, how="extracted", text=text,
+                 date=v.get("date") or None, read_from=kind, how="extracted", extractor=extract_step(kind), text=text,
                  original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob),
                            "media_type": lk.get("media_type"), "source_url": lk.get("url"), "other_formats": others},
-                 caveats=cav, state_note=tn_note))
-        texts_for_cut.append((note, kind, text, cav, sha))
+                 caveats=cav, not_checked=nc, state_note=tn_note))
+        texts_for_cut.append((note, kind, text, cav, sha, nc))
         for rule2 in cfg.get("items_from_original", []):
             if kind != rule2["kind"]:
                 continue
@@ -290,7 +375,9 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             if got:
                 s2 = rule2["source"]
                 add(line(bill_key, s2, rows[s2], id=f"{s2}:original:{sha}", status="have", label=rule2["label"], version=note,
-                         read_from=kind, how="extracted", items=got, state_note=rule2.get("note"),
+                         read_from=kind, how="extracted", items=got, state_note=rule2.get("note"), not_checked=["pattern_may_miss"],
+                         extractor={"by": "govbot substance builder", "tools": "a fixed pattern on the original's bytes (states.json items_from_original)",
+                                    "tool_used": "Python re", "version": platform.python_version()},
                          original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha}))
 
     # 3. Documents: we hold the state's link only (extract never downloads documents today).
@@ -304,18 +391,18 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
         kind = kind_of(lk.get("media_type"))
         add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="link_only", label=d.get("note"),
                  date=d.get("date") or None, link=lk.get("url"), written_by=rule.get("written_by") or rows[s].get("written_by") or None,
-                 state_note=rule.get("label_note"),
+                 state_note=rule.get("label_note"), not_checked=["content_not_read"],
                  where_to_get_it=f"the link ({kind or lk.get('media_type') or 'unknown format'}); govbot doesn't download documents yet"))
         for inside in cfg.get("also_inside", []):
             if re.search(inside["document_match"], d.get("note", "")):
                 s2 = inside["source"]
                 add(line(bill_key, s2, rows[s2], id=f"{s2}:url:{lk.get('url')}", status="link_only", label=inside["label"],
-                         link=lk.get("url"), state_note=f"inside the document '{d.get('note')}'",
+                         link=lk.get("url"), state_note=f"inside the document '{d.get('note')}'", not_checked=["content_not_read"],
                          where_to_get_it="that section of the linked document; not cut out yet"))
 
     # 4. Blocks cut out of the bill text by a fixed pattern.
     for rule in cfg.get("cut_from_text", []):
-        for note, kind, text, cav, sha in texts_for_cut:
+        for note, kind, text, cav, sha, nc in texts_for_cut:
             if not re.search(rule["versions"], note):
                 continue
             # Three plain searches (start marker, end marker, optional split), never one big lazy
@@ -342,7 +429,8 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                 continue
             keep = [c for c in cav if c in ("from_pdf", "words_run_together", "garbled_characters")]
             add(line(bill_key, s, rows[s], id=f"{s}:cut:{sha}", status="have", label=rule["label"], version=note,
-                     read_from=kind, how="cut_from_text", text=body, caveats=keep + ["cut_by_rule"],
+                     read_from=kind, how="cut_from_text", extractor=extract_step(kind), text=body, caveats=keep + ["cut_by_rule"],
+                     not_checked=nc + ["cut_not_compared"],
                      state_note=f"cut from the '{note}' text: from {rule['start']!r} to {rule['end']!r}" + (f", the statute cite before {rule['split']!r} kept apart" if rule.get("split") else "")))
             stats["cut_ok"][s] += 1
             cite = cite.strip()
@@ -350,8 +438,8 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                 s2 = rule["items_source"]
                 if not re.search(rule.get("items_skip", "^$"), cite):
                     add(line(bill_key, s2, rows[s2], id=f"{s2}:cut:{sha}", status="have", label="statutes cited with the synopsis",
-                             version=note, read_from=kind, how="cut_from_text",
-                             items=[x.strip() for x in re.split(r"\s{2,}", cite) if x.strip()],
+                             version=note, read_from=kind, how="cut_from_text", extractor=extract_step(kind),
+                             not_checked=nc + ["cut_not_compared"], items=[x.strip() for x in re.split(r"\s{2,}", cite) if x.strip()],
                              caveats=["cut_by_rule"] + ([rule["items_caveat"]] if rule.get("items_caveat") else []), state_note="the statute cite printed before the synopsis; a long list is only in the bill's index ('See Index'), not cut"))
 
     # 5. A field the scraper no longer collects, from an earlier scrape (only when nothing else has it).
@@ -371,10 +459,11 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                 for i, a in enumerate(old):
                     add(line(bill_key, s, rows[s], id=f"{s}:earlier:{i}", status="have", label=e["label"],
                              read_from="data", how="earlier_scrape", text=a.get("abstract"), caveats=["from_earlier_scrape"],
+                             not_checked=["not_compared_with_state"],
                              state_note=f"OpenStates scrape of {e['date']} (raw commit {e['commit']}). {e['why']}"))
 
-    looked = {r["source"] for r in cfg.get("cut_from_text", []) if texts_for_cut}
-    looked |= {sp.get("source") for sp in fields.values() if isinstance(sp, dict)}
+    cut_looked = {r["source"] for r in cfg.get("cut_from_text", []) if texts_for_cut}
+    looked = cut_looked | {sp.get("source") for sp in fields.values() if isinstance(sp, dict)}
 
     # 6. One line per source: the evidence lines, or a status line saying why there are none.
     out = []
@@ -386,6 +475,13 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                             state_note="Each version's text was read from a machine-readable copy (see the state_text lines); the PDF links are in their original.other_formats."))
         elif s == "state_text" and have_src["pdf_text"] and (rows[s].get("exists") or "").lower() != "yes":
             out.append(status_line(bill_key, s, rows[s]))
+        elif s in cut_looked:  # decision 2: our pattern found nothing, which is not "the state has none"
+            rs = [r for r in cfg["cut_from_text"] if r["source"] == s]
+            out.append(line(bill_key, s, rows[s], id=f"{s}:status", status="rule_found_nothing",
+                            not_checked=["pattern_may_miss"],
+                            state_note="searched the text of " + ", ".join(f"'{t[0]}'" for t in texts_for_cut)
+                                       + " for " + "; ".join(f"{r['start']!r} … {r['end']!r}" for r in rs) + "; not found",
+                            where_to_get_it=(rows[s].get("best_source") or None)))
         else:
             out.append(status_line(bill_key, s, rows[s], looked=s in looked))
     return out
