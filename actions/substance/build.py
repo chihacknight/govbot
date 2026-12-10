@@ -7,10 +7,12 @@ far to trust it, or why we don't have it. Line format: schemas/govbot.substance.
 Reads a data repo as it is today (files/ on main, *_extracted.txt with a govbot header), the source map
 (which sources each state publishes) and states.json (which field / document / block of text counts as
 which source). Writes one substance.jsonl per bill under <out>/<st>/<session>/<bill>/, plus
-<out>/<st>.stats.json. Read-only on the repo.
+<out>/<st>.stats.json, then checks everything it wrote (check.py) and saves the result as
+<out>/<st>.checks.json; exits 1 if a check fails. Read-only on the repo.
 
 usage: python3 -I build.py <st> --repo <data repo> --out <dir> [--originals-on main|files]
                            [--raw <raw scrape repos>] [--documents <fetched/<repo>.jsonl>] [--limit N]
+                           [--rehash-sample N]
   --originals-on: the branch of the repo that holds the originals the lines point to (default main;
                   'files' once the lean layout has moved them there).
   --documents:    the archive-document fetch's record for this repo (one line per link tried; the bodies
@@ -18,6 +20,8 @@ usage: python3 -I build.py <st> --repo <data repo> --out <dir> [--originals-on m
                   read with govbot extract's own HTML/XML functions, pointing at files/documents/<name> (the
                   path extract uses); <out>/<st>.documents.json lists those files, to be added with the
                   lines. Needs BeautifulSoup (extract's environment).
+  --rehash-sample: re-hash N of the originals the lines point to, at random, instead of all of them.
+Needs jsonschema for the checks.
 """
 import csv, hashlib, importlib.util, json, os, platform, re, subprocess, sys, collections, datetime
 
@@ -678,7 +682,7 @@ def main():
     rel_base = f"country:us/state:{st}/sessions/{sess}/bills"
     bills_dir = f"{REPO}/{rel_base}"
     earlier = load_earlier(cfg)
-    stats = {"state": st, "session": sess, "bills": 0, "lines": 0, "bytes": 0, "text_bytes": 0,
+    stats = {"state": st, "session": sess, "limit": limit, "bills": 0, "lines": 0, "bytes": 0, "text_bytes": 0,
              "status": collections.defaultdict(collections.Counter), "how": collections.Counter(),
              "caveats": collections.Counter(), "cut_ok": collections.Counter(), "cut_absent": collections.Counter(),
              "documents_unmapped": collections.Counter(), "earlier_vs_cut": collections.Counter(),
@@ -688,10 +692,12 @@ def main():
     names = sorted(os.listdir(bills_dir))
     if limit:  # spread the sample across the session, not the first N folders
         names = names[::max(1, len(names) // limit)][:limit]
+    built = set()
     for b in names:
         bd = f"{bills_dir}/{b}"
         if not os.path.exists(f"{bd}/metadata.json"):
             continue
+        built.add(b)
         key = f"{st}~{sess}~{b}"
         lines = build_bill(st, cfg, rows, bd, f"{rel_base}/{b}", key, earlier, stats)
         od = f"{OUT}/{st}/{sess}/{b}"
@@ -715,6 +721,15 @@ def main():
     stats["documents_to_add"] = len(stats["documents_to_add"])
     json.dump(stats, open(f"{OUT}/{st}.stats.json", "w"), indent=1, default=dict)
     print(st, stats["bills"], "bills", stats["lines"], "lines", round(stats["bytes"] / 1e6, 1), "MB")
+    # Step 5: check everything this run wrote, and save the result beside it.
+    sys.path.insert(0, HERE)
+    import check
+    sample = arg("--rehash-sample")
+    result = check.run(st, REPO, OUT, built=built, rehash_sample=int(sample) if sample else None)
+    json.dump(result, open(f"{OUT}/{st}.checks.json", "w"), indent=1)
+    print(check.summary(result))
+    if not result["ok"]:
+        sys.exit(f"{st}: checks failed; see {OUT}/{st}.checks.json")
 
 
 if __name__ == "__main__":
