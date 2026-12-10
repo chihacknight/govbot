@@ -16,16 +16,17 @@
 # to fetch missing files from, so such a command (the checkout included) fails
 # ("could not get object info") instead of downloading the originals.
 #
-# Every repo that doesn't clone is named, in the log, as a ::warning:: and in the
-# step summary. A repo GitHub says doesn't exist (a session pair listed before it was
-# created) is listed apart from real failures, unless it is required: the first repo
-# govbot lists for a state (its history repo, or its only repo), which `govbot clone`
-# stops on. A required repo that isn't on GitHub (renamed, or made private) means a
-# whole state's history is gone from the site: that is an ::error::, not a
-# ::warning::. Without a credential helper (as on the
-# runner), GitHub answers a missing repo by asking for a username, which
-# GIT_TERMINAL_PROMPT=0 turns into "could not read Username ... terminal prompts
-# disabled"; every data repo is public, so that answer means "not on GitHub" too.
+# Every repo that doesn't clone is named in the step summary and in the log, under
+# what happened: not on GitHub, on GitHub but empty, or failed (and why). Required
+# repos are kept apart: the first repo govbot lists for a state (its history repo, or
+# its only repo), which `govbot clone` stops on. A required repo that doesn't clone,
+# for any reason, means the history of its state (or, for a one-repo state, the whole
+# state) is gone from the site: that is an ::error::. Any other repo that doesn't
+# clone (e.g. a session pair listed before it was created) is a ::warning::. Without
+# a credential helper (as on the runner), GitHub answers a missing repo by asking for
+# a username, which GIT_TERMINAL_PROMPT=0 turns into "could not read Username ...
+# terminal prompts disabled"; every data repo is public, so that answer means "not on
+# GitHub" too.
 #
 # Where it clones from: https://github.com/<owner>/<name>.git, for every repo.
 # GOVBOT_REPO_URL_TEMPLATE, which points `govbot clone` at another host, is NOT
@@ -33,11 +34,12 @@
 # https://github.com (e.g. file:///path/to/mirrors, which the offline test uses);
 # the summary still says "GitHub" for that address.
 #
-# Nothing is ever deleted: a folder that already exists (a rerun into the same place;
-# never in CI, which starts empty) is left alone, and the build reads it as it is, not
-# refreshed. It is listed apart, as "already there", because it is in the site. The
-# one exception: a repo that is on GitHub but empty (created, nothing pushed yet) is
-# listed as such and the clone just made of it, which holds no commit, is removed.
+# Nothing that holds data is deleted. A folder that already exists (a rerun into the
+# same place; never in CI, which starts empty) is left alone, and the build reads it
+# as it is, not refreshed: it is listed apart, as "already there", because it is in
+# the site. A clone that fails partway is moved to <repos_dir>.failed/, never deleted.
+# The one thing removed: the clone just made of a repo that is on GitHub but empty
+# (created, nothing pushed yet), after checking it holds no commit and no file.
 #
 # usage: govbot clone --list --json --no-sizes \
 #          | jq -r '.locales[].repos | to_entries[]
