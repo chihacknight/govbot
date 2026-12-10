@@ -551,6 +551,17 @@ class FailureCauses(unittest.TestCase):
                      "openstates.exceptions.EmptyScrape", "lxml.etree.XMLSyntaxError", "StopIteration"):
             self.assertTrue(cause.exception_shaped(name), name)
 
+    def test_addresses_and_temp_paths_dont_split_a_cause(self):
+        """Review #464, third 3: an object's address or a temp file differs every run; one cause stays one."""
+        lines = ["TypeError: 'NoneType' object at 0x7f8b2c1d9e50 is not subscriptable",
+                 "TypeError: 'NoneType' object at 0x7fa01bcde3f0 is not subscriptable"]
+        self.assertEqual({cause.cause_key({"line": x}) for x in lines},
+                         {"TypeError: 'NoneType' object at <addr> is not subscriptable"})
+        paths = ["FileNotFoundError: [Errno 2] No such file or directory: '/tmp/tmpk3j_x9ab/bills.json'",
+                 "FileNotFoundError: [Errno 2] No such file or directory: '/tmp/tmpzq81wcde/bills.json'"]
+        self.assertEqual({cause.cause_key({"line": x}) for x in paths},
+                         {"FileNotFoundError: [Errno #] No such file or directory: '<tmp>'"})
+
     def test_one_word_scraper_names_group(self):
         """Review #464, 3: a core change breaking every session list is one cause, one-word state or not."""
         keys = {cause.cause_key({"line": f"openstates.exceptions.CommandError: no sessions from {n}.get_session_list()"})

@@ -41,6 +41,10 @@ def exception_shaped(name):
 URL_HOST = re.compile(r"https?://([^/\s'\"?#]+)")
 URL = re.compile(r"https?://\S+")
 STATUS = re.compile(r"\b([1-5]\d\d)\b")
+# Run-specific parts of a message: memory addresses ("object at 0x7f8b2c1d9e50") and temporary paths
+# ("/tmp/tmpk3j_x9ab/bills.json"), which differ every run.
+HEX = re.compile(r"\b0x[0-9a-fA-F]+\b")
+TMP_PATH = re.compile(r"(?:/private)?(?:/tmp|/var/folders|/home/runner/work/_temp)/[^\s'\":,)]+")
 # A scraper class before a method call: "NewYork.get_session_list(", "Ohio.get_session_list(".
 NAME_BEFORE_DOT = re.compile(r"\b[A-Z]\w*(?=\.\w+\()")
 
@@ -149,6 +153,8 @@ def cause_key(failure):
                 return f"{cls} {status.group(1)}"
             return " ".join(x for x in (cls, status and status.group(1), host.group(1).lower()) if x)
         msg = URL.sub("<url>", msg)
+        msg = HEX.sub("<addr>", msg)  # before the digits: "0x7f8b2c" would keep its letters (review #464, third 3)
+        msg = TMP_PATH.sub("<tmp>", msg)
         msg = NAME_BEFORE_DOT.sub("<scraper>", msg)
         msg = re.sub(r"\d+", "#", msg)
         return f"{cls}: {' '.join(msg.split())}".rstrip(": ")
