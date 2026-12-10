@@ -39,10 +39,21 @@ for f in files:
             originals.append(d["original"])
     if set(SOURCES) - srcs:
         problems.append(f"missing sources {set(SOURCES) - srcs} in {f}")
+# Fetched documents (build.py --documents) aren't in the repo until they are added with the lines: their
+# originals are re-hashed from the fetch's blobs, by the list build.py wrote.
+to_add = {}
+if os.path.exists(f"{OUT}/{st}.documents.json"):
+    m = json.load(open(f"{OUT}/{st}.documents.json"))
+    to_add = {x["path"]: f"{m['blobs']}/{x['blob']}" for x in m["files"]}
+    if len(to_add) != len(m["files"]):
+        problems.append(f"{len(m['files']) - len(to_add)} documents share a path in {st}.documents.json")
+for o in originals:
+    if not os.path.exists(f"{REPO}/{o['path']}") and o["path"] not in to_add:
+        problems.append(f"original neither in the repo nor to be added: {o['path']}")
 random.seed(1)
 bad = 0
 for o in random.sample(originals, min(200, len(originals))):
-    p = f"{REPO}/{o['path']}"
+    p = to_add.get(o["path"]) or f"{REPO}/{o['path']}"
     if hashlib.sha256(open(p, "rb").read()).hexdigest() != o["sha256"]:
         bad += 1
 print(st, "files", len(files), "schema errors", sum(errs.values()), dict(errs.most_common(3)), "problems", len(problems),

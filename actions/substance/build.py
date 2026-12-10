@@ -10,11 +10,16 @@ which source). Writes one substance.jsonl per bill under <out>/<st>/<session>/<b
 <out>/<st>.stats.json. Read-only on the repo.
 
 usage: python3 -I build.py <st> --repo <data repo> --out <dir> [--originals-on main|files]
-                           [--raw <raw scrape repos>] [--limit N]
+                           [--raw <raw scrape repos>] [--documents <fetched/<repo>.jsonl>] [--limit N]
   --originals-on: the branch of the repo that holds the originals the lines point to (default main;
                   'files' once the lean layout has moved them there).
+  --documents:    the archive-document fetch's record for this repo (one line per link tried; the bodies
+                  in blobs/<sha256> beside it). Each fetched HTML/XML document becomes a line with its text,
+                  read with govbot extract's own HTML/XML functions, pointing at files/documents/<name> (the
+                  path extract uses); <out>/<st>.documents.json lists those files, to be added with the
+                  lines. Needs BeautifulSoup (extract's environment).
 """
-import csv, hashlib, json, os, platform, re, subprocess, sys, collections, datetime
+import csv, hashlib, importlib.util, json, os, platform, re, subprocess, sys, collections, datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))  # states.json and source_map.csv live beside this file
 
@@ -27,6 +32,7 @@ REPO = arg("--repo")  # the data repo to read
 OUT = arg("--out")  # where the per-bill files go
 RAW = arg("--raw")  # the raw scrape repos (only for a state with an earlier_scrape setting)
 ORIGINALS_ON = arg("--originals-on", "main")
+DOCS = arg("--documents")  # the fetch's <repo>.jsonl
 if ORIGINALS_ON not in ("main", "files"):
     sys.exit("--originals-on must be main or files")
 
@@ -66,6 +72,12 @@ CAVEATS = {
     "placeholder_only": "The state's page is a placeholder filled in by JavaScript; the downloaded page had no bill text.",
     "no_versions_found": "Govbot's extract step found no version it could download.",
     "original_held_no_text": "Govbot holds the original (see 'original') but no text read from it: reading it failed or was never finished.",
+    # Documents fetched for the archive repos after their sessions (decision 8, the 2026-12-08 fetch).
+    "fetched_later": "Fetched by govbot from the state's link after the session (see 'original.fetched_at'). The state may have changed or replaced the document since the bill was acted on.",
+    "link_gone": "The state's server says the document is no longer at this link (see 'state_note').",
+    "link_refused": "The state's server refused govbot's request (see 'state_note'); the document may still be there for a browser.",
+    "http_error": "The state's server answered with an error (see 'state_note').",
+    "too_big": "The document is over 20 MB, so govbot didn't keep it.",
 }
 
 # What this program did not check, per kind of line (decision 2: a line only looks clean if we checked it).
@@ -82,6 +94,7 @@ NOT_CHECKED = {
     "content_not_read": "Govbot holds only the link: nothing in the document was read or checked, and the link may have stopped working.",
     "bill_not_checked": "Comes from what the state publishes in general (govbot's source map), not from looking at this bill.",
     "reason_per_bill": "Govbot's extract step records one reason per bill, not per version; this version may have failed for another reason.",
+    "not_fetched_site_skipped": "Not fetched: govbot stopped asking this site after its first answers for this session were all failures (see 'state_note').",
 }
 NOT_CHECKED_TEXT = {  # extracted text, by the format it was read from
     "pdf": ["scanned_pages", "tables_and_layout", "extractor_not_recorded"],
@@ -165,6 +178,36 @@ def caveat_list(codes):
 
 def extract_step(kind):
     return {"by": "govbot extract", "tools": EXTRACTORS[kind], "tool_used": None, "version": None}
+
+
+# Fetched documents: the fetch's record per (bill folder, url), the last try winning, and govbot extract's
+# own HTML/XML functions (actions/extract/utils), so anyone can re-run the reading and get the same text.
+FETCHED = {}
+if DOCS:
+    for raw in open(DOCS, encoding="utf-8"):
+        rec = json.loads(raw)
+        FETCHED[(rec["bill_dir"], rec["url"])] = rec
+    BLOBS = os.path.join(os.path.dirname(os.path.abspath(DOCS)), "blobs")
+
+
+def _extract_fn(module, fn):
+    spec = importlib.util.spec_from_file_location(module, f"{HERE}/../extract/utils/{module}.py")
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return getattr(m, fn)
+
+
+def read_document(kind, body):
+    """(text, extractor) for a fetched document, read the way govbot extract reads a version."""
+    if kind == "xml":
+        got = _extract_fn("xml_extractor", "extract_text_from_xml")(body)
+        tool = {"by": "govbot substance builder", "tools": "govbot extract's extract_text_from_xml (Python xml.etree.ElementTree)",
+                "tool_used": "Python xml.etree.ElementTree", "version": f"Python {platform.python_version()}"}
+    else:
+        import bs4
+        got = _extract_fn("html_extractor", "extract_text_from_html")(body)
+        tool = {"by": "govbot substance builder", "tools": "govbot extract's extract_text_from_html (BeautifulSoup, html.parser)",
+                "tool_used": "BeautifulSoup html.parser", "version": f"beautifulsoup4 {bs4.__version__}"}
+    return (None if "error" in got else got.get("raw_text", "")), tool, got.get("error")
 
 
 def line(bill, source, row, **kw):
@@ -407,19 +450,76 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                                     "tool_used": "Python re", "version": platform.python_version()},
                          original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha}))
 
-    # 3. Documents: we hold the state's link only (extract never downloads documents today).
+    def add_fetched(d, s, common, links, fetched):
+        """A line for a document the archive fetch tried (decision 8)."""
+        stats["documents_fetched"][fetched["outcome"]] += 1
+        lk = next(x for x in links if x.get("url") == fetched["url"])
+        others = [{"media_type": x.get("media_type"), "url": x.get("url")} for x in links if x is not lk]
+        why = f"fetched {fetched['at']}: " + (f"HTTP {fetched['http']}" if fetched.get("http") else (fetched.get("ftp") or fetched.get("why") or fetched.get("error") or fetched["outcome"]))
+        if fetched["outcome"] == "ok":
+            body = open(f"{BLOBS}/{fetched['sha256']}", "rb").read()
+            sha = hashlib.sha256(body).hexdigest()
+            assert sha == fetched["sha256"], f"fetched body changed: {fetched['sha256']}"
+            kind = kind_of(lk.get("media_type")) or kind_of(fetched.get("content_type")) or "html"
+            text, tool, err = read_document(kind, body)
+            name = safe_filename(lk["url"], d.get("note", ""), kind)
+            if name.lower() in used_names:  # two documents with the same name in one bill: keep both
+                stem, ext = name.rsplit(".", 1)
+                name = next(f"{stem}_{i}.{ext}" for i in range(2, 99) if f"{stem}_{i}.{ext}".lower() not in used_names)
+                stats["documents_renamed"][s] += 1
+            used_names.add(name.lower())
+            path = f"{rel_dir}/files/documents/{name}"
+            original = {"branch": ORIGINALS_ON, "path": path, "sha256": sha, "bytes": len(body),
+                        "media_type": lk.get("media_type") or fetched.get("content_type"), "source_url": lk.get("url"),
+                        "other_formats": others, "fetched_at": fetched["at"]}
+            stats["documents_to_add"].append({"path": path, "blob": sha, "bytes": len(body)})
+            if text is None or not text.strip():
+                add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="tried_failed", read_from=kind, link=lk.get("url"),
+                         original=original, caveats=["fetched_later", {"code": "parsing_failed", "says": CAVEATS["parsing_failed"] + (f" ({err})" if err else " (no text in it)")}],
+                         where_to_get_it="the original (see 'original'), or the link", **common))
+                return
+            add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="have", read_from=kind, how="extracted",
+                     extractor=tool, text=text, original=original,
+                     caveats=quality(text, kind, {}, body) + ["fetched_later"],
+                     not_checked=[c for c in NOT_CHECKED_TEXT[kind] if c != "extractor_not_recorded"], **common))
+            return
+        if fetched["outcome"] == "skipped_site":
+            add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="link_only", link=lk.get("url"),
+                     not_checked=["not_fetched_site_skipped", "content_not_read"],
+                     **{**common, "state_note": "; ".join(x for x in (common["state_note"], f"not fetched: {fetched.get('why') or 'site skipped'}") if x)},
+                     where_to_get_it="the link"))
+            return
+        code = {"js_placeholder": "placeholder_only", "too_big": "too_big", "error": "download_failed"}.get(fetched["outcome"])
+        if not code:  # http_<code>
+            http = fetched["outcome"].split("_", 1)[1]
+            code = "link_gone" if http in ("404", "410") else "link_refused" if http in ("401", "403") else "http_error"
+        add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="tried_failed", link=lk.get("url"), caveats=[code],
+                 **{**common, "state_note": "; ".join(x for x in (common["state_note"], why) if x)}, where_to_get_it="the link"))
+        return
+
+    # 3. Documents. Extract doesn't download them; for the archive repos the HTML/XML ones were fetched
+    # (decision 8) and, given --documents, become lines with their text. The rest are the state's link.
+    used_names = set()  # files/documents/ names in this bill, lower-cased (a clone on macOS ignores case)
     for di, d in enumerate(md.get("documents") or []):
         rule = first_match(cfg.get("document_sources", []), d.get("note", ""))
         if not rule or rule.get("skip"):
             stats["documents_unmapped"][d.get("note", "")[:40]] += 1
             continue
-        lk = (d.get("links") or [{}])[0]
         s = rule["source"]
-        kind = kind_of(lk.get("media_type"))
-        add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="link_only", label=d.get("note"),
-                 date=d.get("date") or None, link=lk.get("url"), written_by=rule.get("written_by") or rows[s].get("written_by") or None,
-                 state_note=rule.get("label_note"), not_checked=["content_not_read"],
-                 where_to_get_it=f"the link ({kind or lk.get('media_type') or 'unknown format'}); govbot doesn't download documents yet"))
+        common = dict(label=d.get("note"), date=d.get("date") or None, state_note=rule.get("label_note"),
+                      written_by=rule.get("written_by") or rows[s].get("written_by") or None)
+        links = d.get("links") or [{}]
+        fetched = next((FETCHED[(rel_dir, x.get("url"))] for x in links if (rel_dir, x.get("url")) in FETCHED), None)
+        if fetched:
+            add_fetched(d, s, common, links, fetched)
+        else:
+            lk = links[0]
+            kind = kind_of(lk.get("media_type"))
+            add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="link_only", link=lk.get("url"),
+                     not_checked=["content_not_read"],
+                     where_to_get_it=f"the link ({kind or lk.get('media_type') or 'unknown format'}); govbot doesn't download documents yet",
+                     **common))
+        lk = links[0]  # a section inside the document: still the state's link (not cut out yet)
         for inside in cfg.get("also_inside", []):
             if re.search(inside["document_match"], d.get("note", "")):
                 s2 = inside["source"]
@@ -539,7 +639,8 @@ def main():
              "status": collections.defaultdict(collections.Counter), "how": collections.Counter(),
              "caveats": collections.Counter(), "cut_ok": collections.Counter(), "cut_absent": collections.Counter(),
              "documents_unmapped": collections.Counter(), "earlier_vs_cut": collections.Counter(),
-             "earlier_vs_cut_examples": [], "earlier_bills": len(earlier), "max_bill_bytes": [0, None]}
+             "earlier_vs_cut_examples": [], "earlier_bills": len(earlier), "max_bill_bytes": [0, None],
+             "documents_fetched": collections.Counter(), "documents_renamed": collections.Counter(), "documents_to_add": []}
     names = sorted(os.listdir(bills_dir))
     if limit:  # spread the sample across the session, not the first N folders
         names = names[::max(1, len(names) // limit)][:limit]
@@ -565,6 +666,9 @@ def main():
             if l["text"]:
                 stats["text_bytes"] += len(l["text"].encode())
     stats["made_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    if DOCS:  # the fetched documents the lines point to: added to the repo with them (step 7)
+        json.dump({"blobs": BLOBS, "files": stats["documents_to_add"]}, open(f"{OUT}/{st}.documents.json", "w"), indent=1)
+    stats["documents_to_add"] = len(stats["documents_to_add"])
     json.dump(stats, open(f"{OUT}/{st}.stats.json", "w"), indent=1, default=dict)
     print(st, stats["bills"], "bills", stats["lines"], "lines", round(stats["bytes"] / 1e6, 1), "MB")
 
