@@ -248,12 +248,36 @@ def load_earlier(cfg):
     return out
 
 
+def current_unavailable(proc):
+    """(extract's 'unavailable' record if it is current, else None; the record if it is stale, else None).
+    Extract writes text_extraction_unavailable when a run gets no text and text_extraction_latest_update when
+    a run gets some, and never clears the first: a record older than the last good run is out of date."""
+    rec = proc.get("text_extraction_unavailable")
+    if not rec:
+        return None, None
+    def when(t):
+        try:
+            return datetime.datetime.fromisoformat((t or "").rstrip("Z"))
+        except ValueError:
+            return None
+    good, checked = when(proc.get("text_extraction_latest_update")), when(rec.get("checked_at"))
+    if good and (not checked or good > checked):
+        return None, rec
+    return rec, None
+
+
+def extract_reasons(rec):
+    """extract's recorded reason codes ('download_failed+no_text_layer') as caveats."""
+    reasons = [x for x in (rec.get("reason") or "").split("+") if x] or ["no_versions_found"]
+    return [c if c in CAVEATS else {"code": c, "says": f"Govbot's extract step gave the reason '{c}'."} for c in reasons]
+
+
 def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
     md = json.load(open(f"{bill_dir}/metadata.json"))
     files = f"{bill_dir}/files"
     have_src = collections.defaultdict(list)
     fields = cfg.get("fields", {})
-    unavailable = (md.get("_processing") or {}).get("text_extraction_unavailable")
+    unavailable, stale = current_unavailable(md.get("_processing") or {})
 
     def add(l):
         have_src[l["source"]].append(l)
@@ -331,21 +355,24 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                 ob = open(f"{files}/{fn}", "rb").read()
                 sha = hashlib.sha256(ob).hexdigest()
                 add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="tried_failed", label=note, version=note,
-                         date=v.get("date") or None, read_from=kind, link=lk2.get("url"), caveats=["original_held_no_text"],
+                         date=v.get("date") or None, read_from=kind, link=lk2.get("url"),
+                         caveats=["original_held_no_text"] + (extract_reasons(unavailable) if unavailable else []),
+                         not_checked=["reason_per_bill"] if unavailable else [],
+                         state_note=f"govbot's extract step marked this bill's text unavailable (checked {unavailable.get('checked_at')})" if unavailable else None,
                          original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob),
                                    "media_type": lk2.get("media_type"), "source_url": lk2.get("url"), "other_formats": []},
                          where_to_get_it="the original (see 'original'), or the link"))
             elif unavailable:
-                reasons = [x for x in (unavailable.get("reason") or "").split("+") if x] or ["no_versions_found"]
                 add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="tried_failed", label=note, version=note,
-                         date=v.get("date") or None, link=lk.get("url"),
-                         caveats=[c if c in CAVEATS else {"code": c, "says": f"Govbot's extract step gave the reason '{c}'."} for c in reasons],
+                         date=v.get("date") or None, link=lk.get("url"), caveats=extract_reasons(unavailable),
                          not_checked=["reason_per_bill"],
                          state_note=f"govbot's extract step marked this bill's text unavailable (checked {unavailable.get('checked_at')})",
                          where_to_get_it="the link"))
             else:
                 add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="link_only", label=note, version=note,
                          date=v.get("date") or None, link=lk.get("url"), not_checked=["content_not_read"],
+                         state_note=(f"an older 'unavailable' record (reason '{stale.get('reason')}', checked {stale.get('checked_at')}) "
+                                     "predates govbot's last successful extract run for this bill, so it isn't used") if stale else None,
                          where_to_get_it="the link; govbot's extract step hasn't saved this version"))
             continue
         lk, kind, fn, tn = found
@@ -400,7 +427,9 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                          link=lk.get("url"), state_note=f"inside the document '{d.get('note')}'", not_checked=["content_not_read"],
                          where_to_get_it="that section of the linked document; not cut out yet"))
 
-    # 4. Blocks cut out of the bill text by a fixed pattern.
+    # 4. Blocks cut out of the bill text by a fixed pattern. searched[source]: what each rule actually
+    # searched (only texts of the versions it names) and what came of it, for a rule_found_nothing line.
+    searched = collections.defaultdict(list)
     for rule in cfg.get("cut_from_text", []):
         for note, kind, text, cav, sha, nc in texts_for_cut:
             if not re.search(rule["versions"], note):
@@ -411,6 +440,9 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             e = re.compile(rule["end"], re.M).search(text, a.end()) if a else None
             if not a or not e:
                 stats["cut_absent"][rule["source"]] += 1
+                searched[rule["source"]].append(
+                    f"the '{note}' text for {rule['start']!r} … {rule['end']!r}: "
+                    + ("start not found" if not a else "start found, end not found"))
                 continue
             block, cite = text[a.end():e.start()], ""
             if rule.get("split"):
@@ -419,6 +451,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                     cite, block = parts
             if not block.strip():
                 stats["cut_absent"][rule["source"]] += 1
+                searched[rule["source"]].append(f"the '{note}' text for {rule['start']!r} … {rule['end']!r}: nothing between them")
                 continue
             body = block.strip()
             s = rule["source"]
@@ -462,8 +495,10 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                              not_checked=["not_compared_with_state"],
                              state_note=f"OpenStates scrape of {e['date']} (raw commit {e['commit']}). {e['why']}"))
 
-    cut_looked = {r["source"] for r in cfg.get("cut_from_text", []) if texts_for_cut}
-    looked = cut_looked | {sp.get("source") for sp in fields.values() if isinstance(sp, dict)}
+    cut_rules = collections.defaultdict(list)
+    for r in cfg.get("cut_from_text", []):
+        cut_rules[r["source"]].append(r)
+    looked = {sp.get("source") for sp in fields.values() if isinstance(sp, dict)}
 
     # 6. One line per source: the evidence lines, or a status line saying why there are none.
     out = []
@@ -475,13 +510,17 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                             state_note="Each version's text was read from a machine-readable copy (see the state_text lines); the PDF links are in their original.other_formats."))
         elif s == "state_text" and have_src["pdf_text"] and (rows[s].get("exists") or "").lower() != "yes":
             out.append(status_line(bill_key, s, rows[s]))
-        elif s in cut_looked:  # decision 2: our pattern found nothing, which is not "the state has none"
-            rs = [r for r in cfg["cut_from_text"] if r["source"] == s]
+        elif searched[s]:  # decision 2: our pattern found nothing, which is not "the state has none"
             out.append(line(bill_key, s, rows[s], id=f"{s}:status", status="rule_found_nothing",
                             not_checked=["pattern_may_miss"],
-                            state_note="searched the text of " + ", ".join(f"'{t[0]}'" for t in texts_for_cut)
-                                       + " for " + "; ".join(f"{r['start']!r} … {r['end']!r}" for r in rs) + "; not found",
+                            state_note="searched " + "; ".join(searched[s]),
                             where_to_get_it=(rows[s].get("best_source") or None)))
+        elif cut_rules[s]:  # a rule for it, but no saved text of the versions it reads: nothing was searched
+            l = status_line(bill_key, s, rows[s], looked=s in looked)
+            gap = ("not searched: no saved text of a version the pattern reads ("
+                   + ", ".join(repr(r["versions"]) for r in cut_rules[s]) + ")")
+            l["state_note"] = f"{l['state_note']} {gap[0].upper()}{gap[1:]}." if l["state_note"] else f"{gap[0].upper()}{gap[1:]}."
+            out.append(l)
         else:
             out.append(status_line(bill_key, s, rows[s], looked=s in looked))
     return out
