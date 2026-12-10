@@ -76,15 +76,30 @@ clone_one() {
       return 0
     fi
   done
-  # No hidden downloads (see the top of this file), from here on: the checkout too
-  # fails instead of fetching, if anything it needs is still missing.
+  # No hidden downloads (see the top of this file), from here on: the checks and the
+  # checkout below fail instead of fetching, if anything they need is still missing.
   git -C "$dir" config --unset remote.origin.promisor
   git -C "$dir" config --unset remote.origin.partialclonefilter
+  # Every file asked for must have arrived. A fetch can deliver less than it was asked
+  # for without failing, and git's checkout then only prints "unable to read sha1
+  # file" for each missing file and still exits 0: those bills would be silently
+  # absent from the site while the repo counts as cloned.
+  local asked missing
+  asked=$(wc -l < "$ids" | tr -d ' ')
+  missing=$(git -C "$dir" cat-file --batch-check < "$ids" | awk '$2 == "missing"' | wc -l | tr -d ' ')
+  if [ "$missing" != 0 ]; then
+    set_aside "$repo" "$folder" "$missing of its $asked files outside files/ didn't arrive"
+    return 0
+  fi
   local branch
   branch=$(git -C "$dir" symbolic-ref --short HEAD)
   if ! { git -C "$dir" sparse-checkout set --no-cone '/*' '!files/' \
          && git -C "$dir" checkout -q "$branch"; } 2>> "$log"; then
     set_aside "$repo" "$folder" "the checkout failed: $(tail -1 "$log")"
+    return 0
+  fi
+  if grep -q "unable to read" "$log"; then  # the second guard: see "Every file asked for" above
+    set_aside "$repo" "$folder" "the checkout couldn't read $(grep -c "unable to read" "$log") files"
     return 0
   fi
   echo "$repo" >> "$RESULTS/cloned"
