@@ -16,19 +16,40 @@
 # to fetch missing files from, so such a command (the checkout included) fails
 # ("could not get object info") instead of downloading the originals.
 #
-# Every repo that doesn't clone is named, in the log, as a ::warning:: and in the
-# step summary. A repo GitHub says doesn't exist (a session pair listed before it was
-# created) is listed apart from real failures. Without a credential helper (as on the
-# runner), GitHub answers a missing repo by asking for a username, which
-# GIT_TERMINAL_PROMPT=0 turns into "could not read Username ... terminal prompts
-# disabled"; every data repo is public, so that answer means "not on GitHub" too. Nothing is ever deleted: a folder that
-# already exists is reported and left alone.
+# Every repo that doesn't clone is named in the step summary and in the log, under
+# what happened: not on GitHub, on GitHub but empty, or failed (and why). Required
+# repos are kept apart: the first repo govbot lists for a state (its history repo, or
+# its only repo), which `govbot clone` stops on. A required repo that doesn't clone,
+# for any reason, means the history of its state (or, for a one-repo state, the whole
+# state) is gone from the site: that is an ::error::. Any other repo that doesn't
+# clone (e.g. a session pair listed before it was created) is a ::warning::. Without
+# a credential helper (as on the runner), GitHub answers a missing repo by asking for
+# a username, which GIT_TERMINAL_PROMPT=0 turns into "could not read Username ...
+# terminal prompts disabled"; every data repo is public, so that answer means "not on
+# GitHub" too.
+#
+# Where it clones from: https://github.com/<owner>/<name>.git, for every repo.
+# GOVBOT_REPO_URL_TEMPLATE, which points `govbot clone` at another host, is NOT
+# followed here (the deploy never sets it). GOVBOT_CLONE_BASE_URL replaces
+# https://github.com (e.g. file:///path/to/mirrors, which the offline test uses; a
+# trailing / is dropped). The summary then names that address, and "not on GitHub"
+# in it means "not at that address".
+#
+# Nothing that holds data is deleted. A folder that already exists (a rerun into the
+# same place; never in CI, which starts empty) is left alone, and the build reads it
+# as it is, not refreshed: it is listed apart, as "already there", because it is in
+# the site. A clone that fails partway is moved to <repos_dir>.failed/, never deleted.
+# The one thing removed: the clone just made of a repo that is on GitHub but empty
+# (created, nothing pushed yet), after checking it holds no commit and no file.
 #
 # usage: govbot clone --list --json --no-sizes \
-#          | jq -r '.locales[].repos[] | "\(.repo) \(.folder)"' \
+#          | jq -r '.locales[].repos | to_entries[]
+#                  | "\(.value.repo) \(.value.folder) \(if .key == 0 then "required" else "optional" end)"' \
 #          | bash scripts/clone_data_repos.sh <repos_dir>
 #
-# Input: one "<owner>/<name> <folder>" per line. Clones 4 at a time.
+# Input: one "<owner>/<name> <folder> [required|optional]" per line; a line without the
+# third word counts as required, so a caller that leaves it out gets errors, not
+# silence. Clones 4 at a time.
 # Exit status: 0 even when some repos fail (the caller decides what is enough);
 # not 0 when the folder argument is missing or no repos came in on stdin.
 
@@ -37,25 +58,52 @@ set -uo pipefail
 repos_dir=${1:?usage: clone_data_repos.sh <repos_dir> (repo and folder lines on stdin)}
 mkdir -p "$repos_dir"
 REPOS_DIR=$(cd "$repos_dir" && pwd)
-RESULTS=$(mktemp -d)
+# The per-repo logs and result lists, in $TMPDIR (macOS's mktemp ignores it without a
+# template); removed when the script ends.
+RESULTS=$(mktemp -d "${TMPDIR:-/tmp}/clone_data_repos.XXXXXX")
+trap 'rm -rf "$RESULTS"' EXIT
 # A repo that doesn't exist answers "not found", or asks for a username when there's
-# no credential helper; never wait for a password.
+# no credential helper; never wait for a password. A local or SSH address that doesn't
+# exist answers "does not appear to be a git repository".
 GIT_TERMINAL_PROMPT=0
-export REPOS_DIR RESULTS GIT_TERMINAL_PROMPT
+BASE_URL=${GOVBOT_CLONE_BASE_URL:-https://github.com}
+while [ "${BASE_URL%/}" != "$BASE_URL" ]; do BASE_URL=${BASE_URL%/}; done
+export REPOS_DIR RESULTS GIT_TERMINAL_PROMPT BASE_URL
 
 clone_one() {
-  local repo=$1 folder=$2
+  local repo=$1 folder=$2 need=${3:-required}
   local dir="$REPOS_DIR/$folder" log="$RESULTS/$folder.log"
   if [ -e "$dir" ]; then
-    echo "$repo: the folder $folder already exists; left alone" >> "$RESULTS/failed"
+    echo "$repo (folder $folder)" >> "$RESULTS/already_there"
     return 0
   fi
   if ! git clone -q --depth 1 --filter=blob:none --no-checkout --single-branch \
-        "https://github.com/$repo.git" "$dir" 2> "$log"; then
-    if grep -q -i -e "not found" -e "terminal prompts disabled" "$log"; then
-      echo "$repo" >> "$RESULTS/missing"
+        "$BASE_URL/$repo.git" "$dir" 2> "$log"; then
+    if grep -q -i -e "not found" -e "terminal prompts disabled" \
+         -e "does not appear to be a git repository" "$log"; then
+      if [ "$need" = optional ]; then
+        echo "$repo" >> "$RESULTS/missing"
+      else
+        echo "$repo" >> "$RESULTS/missing_required"
+      fi
     else
-      echo "$repo: $(tail -1 "$log")" >> "$RESULTS/failed"
+      failed "$repo" "$need" "$(tail -1 "$log")"
+    fi
+    return 0
+  fi
+  # An empty repo (created, nothing pushed yet) clones without error but has no commit.
+  # Say so, rather than fail later on a confusing "pathspec did not match", and remove
+  # the clone just made: it holds no commit, and a rerun would set aside another.
+  if ! git -C "$dir" rev-parse -q --verify HEAD > /dev/null; then
+    if [ -z "$(git -C "$dir" rev-list --all 2>/dev/null)" ] \
+       && [ "$(ls -A "$dir")" = .git ] && rm -rf "$dir"; then
+      if [ "$need" = optional ]; then
+        echo "$repo" >> "$RESULTS/empty"
+      else
+        echo "$repo" >> "$RESULTS/empty_required"
+      fi
+    else
+      set_aside "$repo" "$folder" "$need" "it has no commit on its default branch"
     fi
     return 0
   fi
@@ -72,7 +120,7 @@ clone_one() {
     if ! git -C "$dir" -c fetch.negotiationAlgorithm=noop fetch -q origin --no-tags \
          --no-write-fetch-head --recurse-submodules=no --filter=blob:none --stdin \
          < "$chunk" 2>> "$log"; then
-      set_aside "$repo" "$folder" "fetching its files failed: $(tail -1 "$log")"
+      set_aside "$repo" "$folder" "$need" "fetching its files failed: $(tail -1 "$log")"
       return 0
     fi
   done
@@ -88,18 +136,18 @@ clone_one() {
   asked=$(wc -l < "$ids" | tr -d ' ')
   missing=$(git -C "$dir" cat-file --batch-check < "$ids" | awk '$2 == "missing"' | wc -l | tr -d ' ')
   if [ "$missing" != 0 ]; then
-    set_aside "$repo" "$folder" "$missing of its $asked files outside files/ didn't arrive"
+    set_aside "$repo" "$folder" "$need" "$missing of its $asked files outside files/ didn't arrive"
     return 0
   fi
   local branch
   branch=$(git -C "$dir" symbolic-ref --short HEAD)
   if ! { git -C "$dir" sparse-checkout set --no-cone '/*' '!files/' \
          && git -C "$dir" checkout -q "$branch"; } 2>> "$log"; then
-    set_aside "$repo" "$folder" "the checkout failed: $(tail -1 "$log")"
+    set_aside "$repo" "$folder" "$need" "the checkout failed: $(tail -1 "$log")"
     return 0
   fi
   if grep -q "unable to read" "$log"; then  # the second guard: see "Every file asked for" above
-    set_aside "$repo" "$folder" "the checkout couldn't read $(grep -c "unable to read" "$log") files"
+    set_aside "$repo" "$folder" "$need" "the checkout couldn't read $(grep -c "unable to read" "$log") files"
     return 0
   fi
   echo "$repo" >> "$RESULTS/cloned"
@@ -110,17 +158,29 @@ clone_one() {
 # Each one gets a new folder of its own (repos.failed/<folder>.XXXXXX/<folder>), so a
 # rerun into the same place never nests one inside another or fails on a name taken.
 set_aside() {
-  local repo=$1 folder=$2 why=$3 aside
+  local repo=$1 folder=$2 need=$3 why=$4 aside
   if mkdir -p "$REPOS_DIR.failed" \
      && aside=$(mktemp -d "$REPOS_DIR.failed/$folder.XXXXXX") \
      && mv "$REPOS_DIR/$folder" "$aside/"; then
-    echo "$repo: $why (what came down is in $aside/$folder)" >> "$RESULTS/failed"
+    failed "$repo" "$need" "$why (what came down is in $aside/$folder)"
   else
-    echo "$repo: $why; it could NOT be moved out of $REPOS_DIR, so it is still there and wrongly counted as cloned" >> "$RESULTS/failed"
+    failed "$repo" "$need" "$why; it could NOT be moved out of $REPOS_DIR, so it is still there and wrongly counted as cloned"
     echo "::error::$repo: a half clone could not be moved out of $REPOS_DIR and is counted as cloned"
   fi
 }
-export -f clone_one set_aside
+
+# A repo that didn't clone, for any reason other than missing or empty: kept apart when
+# it is required, so it gets an ::error:: (e.g. MA's history repo cut off mid-fetch by a
+# full disk or "Broken pipe", the very failure this script exists for).
+failed() {
+  local repo=$1 need=$2 why=$3
+  if [ "$need" = optional ]; then
+    echo "$repo: $why" >> "$RESULTS/failed"
+  else
+    echo "$repo: $why" >> "$RESULTS/failed_required"
+  fi
+}
+export -f clone_one set_aside failed
 
 input=$(grep -v '^[[:space:]]*$' || true)
 if [ -z "$input" ]; then
@@ -131,28 +191,56 @@ asked=$(printf '%s\n' "$input" | wc -l | tr -d ' ')
 
 df -h "$REPOS_DIR" | tail -1
 printf '%s\n' "$input" \
-  | xargs -P 4 -L 1 bash -c 'clone_one "$1" "$2"' _
+  | xargs -P 4 -L 1 bash -c 'clone_one "$1" "$2" "${3:-}"' _
 df -h "$REPOS_DIR" | tail -1
 
 count() { [ -f "$RESULTS/$1" ] && wc -l < "$RESULTS/$1" | tr -d ' ' || echo 0; }
-cloned=$(count cloned) missing=$(count missing) failed=$(count failed)
+cloned=$(count cloned) already_there=$(count already_there) missing=$(count missing) missing_required=$(count missing_required) empty=$(count empty) empty_required=$(count empty_required)
+empty_all=$((empty + empty_required)) failed=$(count failed) failed_required=$(count failed_required)
+failed_all=$((failed + failed_required))
 
 {
   echo "### Data repos for the site (one commit each, without files/)"
   echo
-  echo "Asked for $asked; cloned $cloned ($(du -sh "$REPOS_DIR" | cut -f1) on disk); not on GitHub $missing; failed $failed."
+  if [ "$BASE_URL" != https://github.com ]; then
+    echo "Cloned from $BASE_URL (GOVBOT_CLONE_BASE_URL), not GitHub: \"not on GitHub\" below means not at that address."
+    echo
+  fi
+  echo "Asked for $asked; cloned $cloned ($(du -sh "$REPOS_DIR" | cut -f1) on disk); already there $already_there; required but not on GitHub $missing_required; not on GitHub $missing; empty $empty_all; failed $failed_all."
+  if [ "$already_there" != 0 ]; then
+    echo
+    echo "**Already there** (left alone; the site reads the folder as it is, not refreshed):"
+    sort "$RESULTS/already_there" | sed 's/^/- /'
+  fi
+  if [ "$missing_required" != 0 ]; then
+    echo
+    echo "**Required but not on GitHub** (a state's history repo or only repo, which \`govbot clone\` stops on; renamed or made private?):"
+    sort "$RESULTS/missing_required" | sed 's/^/- /'
+  fi
   if [ "$missing" != 0 ]; then
     echo
     echo "**Not on GitHub** (listed in jurisdictions.yml or archive-repos.json, but GitHub has no such public repo):"
     sort "$RESULTS/missing" | sed 's/^/- /'
   fi
-  if [ "$failed" != 0 ]; then
+  if [ "$empty_all" != 0 ]; then
+    echo
+    echo "**On GitHub but empty** (created, nothing pushed yet; not in the site):"
+    { [ "$empty_required" = 0 ] || sed 's/$/ (required)/' "$RESULTS/empty_required"
+      [ "$empty" = 0 ] || cat "$RESULTS/empty"; } | sort | sed 's/^/- /'
+  fi
+  if [ "$failed_all" != 0 ]; then
     echo
     echo "**Failed:**"
-    sort "$RESULTS/failed" | sed 's/^/- /'
+    { [ "$failed_required" = 0 ] || sed 's/^\([^:]*\):/\1 (required):/' "$RESULTS/failed_required"
+      [ "$failed" = 0 ] || cat "$RESULTS/failed"; } | sort | sed 's/^/- /'
   fi
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
+[ "$already_there" = 0 ] || sort "$RESULTS/already_there" | sed 's/^/::warning::already there, not refreshed; the site reads it as it is: /'
+[ "$missing_required" = 0 ] || sort "$RESULTS/missing_required" | sed 's/^/::error::a required repo is not on GitHub, so the history of its state (for a one-repo state, the whole state) is missing from the site: /'
 [ "$missing" = 0 ] || sort "$RESULTS/missing" | sed 's/^/::warning::not on GitHub, not in the site: /'
+[ "$empty_required" = 0 ] || sort "$RESULTS/empty_required" | sed 's/^/::error::a required repo is empty on GitHub, so the history of its state (for a one-repo state, the whole state) is missing from the site: /'
+[ "$empty" = 0 ] || sort "$RESULTS/empty" | sed 's/^/::warning::empty on GitHub (nothing pushed yet), not in the site: /'
+[ "$failed_required" = 0 ] || sort "$RESULTS/failed_required" | sed 's/^/::error::a required repo did not clone, so the history of its state (for a one-repo state, the whole state) is missing from the site: /'
 [ "$failed" = 0 ] || sort "$RESULTS/failed" | sed 's/^/::warning::did not clone, not in the site: /'
 exit 0

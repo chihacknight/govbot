@@ -286,9 +286,12 @@ jobs:
           # and govbot-archive) into ${{ runner.temp }}/govbot-data/repos, in the folders
           # `govbot clone` would use. One commit each, without the originals in files/,
           # which nothing here reads; every repo that doesn't clone is named in the step
-          # summary (scripts/clone_data_repos.sh).
+          # summary (scripts/clone_data_repos.sh). Each state's first repo is required,
+          # as in `govbot clone` (the rest are pairs that may not be created yet): if it
+          # isn't on GitHub, that is an ::error::.
           govbot clone --list --json --no-sizes --govbot-dir ${{ runner.temp }}/govbot-data \
-            | jq -r '.locales[].repos[] | "\(.repo) \(.folder)"' \
+            | jq -r '.locales[].repos | to_entries[]
+                     | "\(.value.repo) \(.value.folder) \(if .key == 0 then "required" else "optional" end)"' \
             | bash scripts/clone_data_repos.sh ${{ runner.temp }}/govbot-data/repos \
             || echo "::warning::cloning the data repos reported errors; proceeding with whatever cloned"
 
