@@ -797,7 +797,9 @@ def judge(facts, settings_doc, state, now):
     new_state = {"version": 1, "last_run": (prev_run or now_s) if jur_error else now_s, "verdicts": out_verdicts,
                  "items": dict(sorted(items.items())), "cleared": dict(sorted(cleared.items())),
                  "closed": dict(sorted(closed.items())),
-                 "new_bills_reported": {k: dict(sorted(v.items())) for k, v in sorted(reported_bills.items())},
+                 # a repo no longer listed goes, as its verdicts do (review #467, 5; there before the PR)
+                 "new_bills_reported": {k: dict(sorted(v.items())) for k, v in sorted(reported_bills.items())
+                                        if k in listed or jur_error},
                  "fleet_dropped_reported": sorted(d for d in fleet_dropped_reported
                                                   if ts(d) >= now - dt.timedelta(days=14))}
     # The list this run checked. Unreadable jurisdictions.yml: the last list, kept; with none saved yet, no

@@ -465,6 +465,19 @@ class BadDays(unittest.TestCase):
         self.assertEqual(s3["closed"], {})
         self.assertEqual(rep["list_added"], ["VI"])
 
+    def test_new_bills_reported_goes_with_its_repo(self):
+        """Review #467, 5: a repo no longer listed leaves new_bills_reported; an unreadable list keeps it."""
+        ct = repo("CT 2025", daily(40, 1, lambda k: fresh()), session="2025", state="ct",
+                  new_bills_seen={"2026-12-10": 5})
+        oh = lambda: repo("OH", daily(10, 3, lambda k: fresh()))  # noqa: E731
+        s1, _ = audit([ct, oh()])
+        self.assertIn("org/ct-2025-scraper", s1["new_bills_reported"])
+        facts = {"now": iso(NOW), "jurisdictions_error": "HTTP 502", "repos": []}
+        s2, _ = judge(facts, SETTINGS, s1, NOW + dt.timedelta(hours=12))
+        self.assertIn("org/ct-2025-scraper", s2["new_bills_reported"])
+        s3, _ = audit([oh()], now=NOW + dt.timedelta(days=1), state=s2)
+        self.assertNotIn("org/ct-2025-scraper", s3["new_bills_reported"])
+
     def test_unreadable_list_on_the_first_run_saves_no_list(self):
         """Review #467, 2: jurisdictions.yml unreadable on the very first run saves no list (not an empty one),
         so the next good run saves it instead of naming every repo as added."""
