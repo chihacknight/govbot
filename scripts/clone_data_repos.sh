@@ -226,10 +226,10 @@ failed_all=$((failed + failed_required))
 } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 [ "$already_there" = 0 ] || sort "$RESULTS/already_there" | sed 's/^/::warning::already there, not refreshed; the site reads it as it is: /'
-[ "$missing_required" = 0 ] || sort "$RESULTS/missing_required" | sed 's/^/::error::a required repo is not on GitHub, so its state is missing from the site: /'
+[ "$missing_required" = 0 ] || sort "$RESULTS/missing_required" | sed 's/^/::error::a required repo is not on GitHub, so the history of its state (for a one-repo state, the whole state) is missing from the site: /'
 [ "$missing" = 0 ] || sort "$RESULTS/missing" | sed 's/^/::warning::not on GitHub, not in the site: /'
-[ "$empty_required" = 0 ] || sort "$RESULTS/empty_required" | sed 's/^/::error::a required repo is empty on GitHub, so its state is missing from the site: /'
+[ "$empty_required" = 0 ] || sort "$RESULTS/empty_required" | sed 's/^/::error::a required repo is empty on GitHub, so the history of its state (for a one-repo state, the whole state) is missing from the site: /'
 [ "$empty" = 0 ] || sort "$RESULTS/empty" | sed 's/^/::warning::empty on GitHub (nothing pushed yet), not in the site: /'
-[ "$failed_required" = 0 ] || sort "$RESULTS/failed_required" | sed 's/^/::error::a required repo did not clone, so its state is missing from the site: /'
+[ "$failed_required" = 0 ] || sort "$RESULTS/failed_required" | sed 's/^/::error::a required repo did not clone, so the history of its state (for a one-repo state, the whole state) is missing from the site: /'
 [ "$failed" = 0 ] || sort "$RESULTS/failed" | sed 's/^/::warning::did not clone, not in the site: /'
 exit 0

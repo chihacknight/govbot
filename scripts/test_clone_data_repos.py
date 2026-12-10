@@ -90,9 +90,9 @@ def test_the_cases_and_the_summary():
         assert (repos / "here" / "kept.txt").read_text() == "left alone\n"
         assert sorted(p.name for p in repos.iterdir()) == ["full", "here"]  # the empty clones are gone
         assert not (root / "repos.failed").exists()
-        assert "::error::a required repo is not on GitHub, so its state is missing from the site: own/gone-history" in r.stdout
+        assert "::error::a required repo is not on GitHub, so the history of its state (for a one-repo state, the whole state) is missing from the site: own/gone-history" in r.stdout
         assert "::warning::not on GitHub, not in the site: own/gone-pair" in r.stdout
-        assert "::error::a required repo is empty on GitHub, so its state is missing from the site: own/empty" in r.stdout
+        assert "::error::a required repo is empty on GitHub, so the history of its state (for a one-repo state, the whole state) is missing from the site: own/empty" in r.stdout
 
         got = normalized(r.stdout, root)
         if os.environ.get("UPDATE_SNAPSHOTS"):
@@ -123,11 +123,11 @@ def test_a_failed_clone_is_set_aside_not_counted_and_an_error_when_required():
         assert r.returncode == 0, r.stderr
         assert "cloned 0 " in r.stdout and "failed 4." in r.stdout, r.stdout
         # The same for a clone that fails outright (not "not found"): error if required, warning if not.
-        assert "::error::a required repo did not clone, so its state is missing from the site: own/full: fatal: the remote end hung up" in r.stdout, r.stdout
+        assert "::error::a required repo did not clone, so the history of its state (for a one-repo state, the whole state) is missing from the site: own/full: fatal: the remote end hung up" in r.stdout, r.stdout
         assert "::warning::did not clone, not in the site: own/full: fatal: the remote end hung up" in r.stdout, r.stdout
         assert "- own/full (required): 1 of its 2 files outside files/ didn't arrive" in r.stdout, r.stdout
         # A required repo that fails is an error (its state's history is gone), an optional one a warning.
-        assert "::error::a required repo did not clone, so its state is missing from the site: own/full: 1 of its 2" in r.stdout, r.stdout
+        assert "::error::a required repo did not clone, so the history of its state (for a one-repo state, the whole state) is missing from the site: own/full: 1 of its 2" in r.stdout, r.stdout
         assert "::warning::did not clone, not in the site: own/full: 1 of its 2" in r.stdout, r.stdout
         assert not (repos / "full").exists() and not (repos / "full-pair").exists()
         assert len(list((root / "repos.failed").glob("full.*/full/.git"))) == 1

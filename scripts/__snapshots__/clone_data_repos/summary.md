@@ -15,7 +15,7 @@ Asked for 6; cloned 1 (<size> on disk); already there 1; required but not on Git
 - own/empty
 - own/empty (required)
 ::warning::already there, not refreshed; the site reads it as it is: own/full (folder here)
-::error::a required repo is not on GitHub, so its state is missing from the site: own/gone-history
+::error::a required repo is not on GitHub, so the history of its state (for a one-repo state, the whole state) is missing from the site: own/gone-history
 ::warning::not on GitHub, not in the site: own/gone-pair
-::error::a required repo is empty on GitHub, so its state is missing from the site: own/empty
+::error::a required repo is empty on GitHub, so the history of its state (for a one-repo state, the whole state) is missing from the site: own/empty
 ::warning::empty on GitHub (nothing pushed yet), not in the site: own/empty
