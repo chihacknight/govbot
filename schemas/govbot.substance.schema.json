@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/chihacknight/govbot/schemas/govbot.substance.schema.json",
   "title": "One line of a bill's substance.jsonl",
-  "description": "substance.jsonl: what the bill says, split into its parts (titles, summaries, statutes, fiscal notes, text, and later the topics found in them), one line per part, each saying where it came from and how far to trust it, or why we don't have it. One file per bill, beside metadata.json, action_logs.jsonl and vote_event_logs.jsonl (the bill's procedure); written by actions/substance/build.py. Every key is always present (null when it doesn't apply), so every state and bill reads the same way. Lines are appended, never edited; readers take the last line per id.",
+  "description": "substance.jsonl: what the bill says, split into its parts (titles, summaries, statutes, fiscal notes, text, and later the topics found in them), one line per part, each saying where it came from and how far to trust it, or why we don't have it. One file per bill, beside metadata.json, action_logs.jsonl and vote_event_logs.jsonl (the bill's procedure); written by actions/substance/build.py. Every key is always present (null when it doesn't apply), so every state and bill reads the same way. Each build rewrites the file whole; earlier versions are in the repo's git history.",
   "type": "object",
   "additionalProperties": false,
   "required": ["bill", "id", "source", "status", "label", "version", "date", "written_by", "published_as",
@@ -10,7 +10,7 @@
                "where_to_get_it", "made_by"],
   "properties": {
     "bill": {"type": "string", "description": "state~session~bill id, the key the Govbot website uses (legislation.html#bill=<this>).", "pattern": "^[a-z]{2,3}~[^~]+~[^~]+$"},
-    "id": {"type": "string", "description": "Stable within the bill: '<source>:status', '<source>:sha256:<checksum of the original>', '<source>:url:<link>', '<source>:cut:<checksum>', '<source>:<field>:<n>'. A later line with the same id replaces the earlier one."},
+    "id": {"type": "string", "description": "Stable within the bill: '<source>:status', '<source>:sha256:<checksum of the original>', '<source>:url:<link>', '<source>:cut:<checksum>', '<source>:title', '<source>:subject', '<source>:other_titles:<n>', '<source>:abstracts:<n>', '<source>:original:<sha256>', '<source>:earlier:<n>'. Unique within the file."},
     "source": {"enum": ["state_title", "state_tags", "state_statutes", "state_summary", "sponsor_statement", "fiscal_note",
                         "committee_report", "state_text", "pdf_text", "amendment_text", "amendment_summary", "topics"],
                "description": "What kind of evidence this is. 'topics' is reserved for govbot's own topic tags (not yet)."},

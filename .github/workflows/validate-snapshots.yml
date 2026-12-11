@@ -19,6 +19,7 @@ jobs:
       fleet-monitor: ${{ steps.changes.outputs.fleet-monitor }}
       scrape: ${{ steps.changes.outputs.scrape }}
       state-auditor: ${{ steps.changes.outputs.state-auditor }}
+      substance: ${{ steps.changes.outputs.substance }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -36,6 +37,8 @@ jobs:
             "format:actions/format"
             "scrape:actions/scrape"
             "state-auditor:actions/state-auditor actions/pipeline-manager/jurisdictions.py"
+            # the builder reads extract's HTML/XML readers for fetched documents
+            "substance:actions/substance schemas/govbot.substance.schema.json actions/extract/utils"
             # fleet-monitor also watches pipeline-manager: its render-snapshots.sh
             # smoke-tests the real pipeline-manager config, so config changes there
             # must run the fleet-monitor job too.
@@ -118,6 +121,27 @@ jobs:
           python3 test_archive_repos.py
           python3 archive_repos.py --check
           python3 ../../scripts/build_catalog.py --check
+
+  substance-tests:
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.substance == 'true'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"  # extract's Python, which runs the builder in CI
+
+      - name: Tests (made-up repos)
+        working-directory: actions/substance
+        run: |
+          pip install jsonschema==4.26.0 beautifulsoup4==4.15.0
+          python3 -m unittest test_build test_commit
 
   state-auditor-snapshots:
     runs-on: ubuntu-latest
