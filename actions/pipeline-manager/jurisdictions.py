@@ -225,14 +225,91 @@ SEED_BATCH = 5000  # blobs per fetch request when seeding
 # 28.4 GB (11,137 bill PDFs), so a big seed goes in parts, each well under that.
 SEED_PUSH_BYTES = 1_000_000_000
 SEED_PART = "Seed part "  # subject prefix of a part commit; the last commit is "Seed <rel> from"
+# A seeded repo is a fresh one (briefs/fresh-repos.md): the originals go on its `files` branch, through the
+# same blobless view govbot extract uses, and main gets each bill's substance.jsonl from the substance builder.
+EXTRACT_UTILS = HERE.parent / "extract" / "utils"
+SUBSTANCE = HERE.parent / "substance"
+SUBSTANCE_PYTHON = os.environ.get("SUBSTANCE_PYTHON") or sys.executable  # needs jsonschema
+SEED_FILES_PART = "Seed originals: "  # subject prefix of a files commit
 
 
-def seed_data_repo(pair, old, now=None):
-    """Copy the session's folder from the state's old data repo into the pair's data repo.
+def _files_branch():
+    sys.path.insert(0, str(EXTRACT_UTILS))
+    import files_branch  # noqa: E402
+    return files_branch
+
+
+def is_original(rel_path):
+    """A path under a bill's files/ folder: it belongs on the `files` branch, never on main."""
+    return re.match(r"^country:us/state:[^/]+/sessions/[^/]+/bills/[^/]+/files/", rel_path) is not None
+
+
+def seed_substance(pair, src, dst, rel, tmp, raw=None):
+    """Every seeded bill's substance.jsonl, built from main's data (dst) and the originals in the source
+    checkout (src), written into dst. Stops the seed (nothing pushed yet) when the builder refuses or its
+    checks fail, e.g. a session whose settings read an earlier scrape needs that scrape (--raw)."""
+    out = Path(tmp) / "substance-out"
+    for bill in (src / rel / "bills").glob("*"):  # a bill with no originals: an empty files/ (temporary checkout)
+        if (bill / "metadata.json").is_file():
+            (bill / "files").mkdir(exist_ok=True)
+    r = subprocess.run([SUBSTANCE_PYTHON, "-I", str(SUBSTANCE / "build.py"), pair["state"], "--repo", str(dst),
+                        "--out", str(out), "--session", pair["session"], "--originals-on", "files",
+                        "--files-root", str(src)] + (["--raw", raw] if raw else []), capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit(f"❌ substance for {rel} failed; nothing was pushed: {r.stderr.strip()[-2000:]}")
+    built = 0
+    for f in (out / pair["state"] / pair["session"]).glob("*/substance.jsonl"):
+        shutil.copyfile(f, dst / rel / "bills" / f.parent.name / "substance.jsonl")
+        built += 1
+    print(f"  … substance.jsonl built for {built} bills ({r.stdout.strip().splitlines()[-1][:120] if r.stdout.strip() else ''})")
+    return built
+
+
+def seed_files(target, src, dst, rel, tmp):
+    """The source's originals onto the target's `files` branch, in parts under SEED_PUSH_BYTES, each a commit
+    pushed before the next. Only new files are recorded, so running again after a failed part goes on from
+    there. Returns the number of originals."""
+    fb = _files_branch()
+    view = fb.FilesView.open(Path(tmp) / "files-view", f"{GITHUB}/{target}.git")
+    view.g("config", "http.postBuffer", "2147483648")  # as commit_and_push: big parts
+    sys.path.insert(0, str(SUBSTANCE))
+    import lean  # noqa: E402
+    head = (dst / "README.md").read_text(encoding="utf-8") if (dst / "README.md").exists() else ""
+    m = re.match(r"# (.+)\n", head)
+    title = m.group(1) if m else target
+    readme = lean.files_readme(title, target, f"{rel}/bills", has_documents=False)
+    originals, size, first, name = 0, 0, None, None
+    def push(last):
+        nonlocal size, first
+        if view.pending:
+            view.commit(f"{SEED_FILES_PART}{rel}, bills {first} to {last}\n", readme=None if view.tip else readme)
+            view.push()
+            print(f"  … pushed originals of bills {first} to {last} to files")
+        size, first = 0, None
+    for bill in sorted(p for p in (src / rel / "bills").glob("*") if (p / "files").is_dir()):
+        name = bill.name
+        found = [f for f in (bill / "files").rglob("*") if f.is_file()]
+        originals += len(found)
+        new = view.record(f"{rel}/bills/{bill.name}", bill / "files")
+        if new:
+            first = first or bill.name
+            size += sum((src / p).stat().st_size for p in new)
+        if size >= SEED_PUSH_BYTES:
+            push(bill.name)
+    push(name)
+    return originals
+
+
+def seed_data_repo(pair, old, now=None, raw=None):
+    """Copy the session's folder from the state's old data repo into the pair's data repo, as a fresh repo:
+    the bills' data and each bill's substance.jsonl on main, their originals (files/) on the `files` branch.
 
     Writes only to the pair's data repo (refused if it is an old repo), only while that
     session folder isn't there yet, and adds SEED.md with the source repo and commit. The
     old repo is only read (a sparse, blob-filtered clone of that one folder).
+
+    Order: substance.jsonl is built first (nothing is pushed if that fails), then the originals go to
+    `files` (seed_files), then main. No original is ever staged on main.
 
     A folder over SEED_PUSH_BYTES is pushed in parts (whole bill folders, one commit and
     push each), then a last commit with the rest and SEED.md. If a part's push fails, run
@@ -262,6 +339,8 @@ def seed_data_repo(pair, old, now=None):
         sha = run(["git", "rev-parse", "HEAD"], cwd=src).strip()
         if not (src / rel).is_dir():
             raise SystemExit(f"❌ {source} has no {rel} to seed from")
+        if run(["git", "ls-remote", "--heads", "origin", "files"], cwd=src).strip():
+            raise SystemExit(f"❌ {source} keeps its originals on a files branch: seeding from it isn't supported")
         run(["git", "clone", "--quiet", "--depth", "1", f"{GITHUB}/{target}.git", str(dst)])
         last = run(["git", "log", "-1", "--format=%s"], cwd=dst).strip()
         resume = last.startswith(SEED_PART) and not (dst / "SEED.md").exists()
@@ -270,9 +349,20 @@ def seed_data_repo(pair, old, now=None):
             return False
         if resume:
             print(f"  ↻ {target}: finishing a seed stopped after \"{last}\"")
+            on_main = [p for p in run(["git", "ls-tree", "-r", "--name-only", "HEAD", "--", rel], cwd=dst).split("\n")
+                       if is_original(p)]
+            if on_main:
+                raise SystemExit(f"❌ {target}: an earlier seed put originals on main ({on_main[0]}, ...); "
+                                 "finish or undo it by hand")
             shutil.rmtree(dst / rel)  # relinked from the source below; unchanged files stay unchanged
-        # Hard links, not copies: same folder, and MA's 28 GB would otherwise be on disk twice.
-        shutil.copytree(src / rel, dst / rel, copy_function=os.link)
+        # Hard links, not copies: same folder, and MA's 28 GB would otherwise be on disk twice. main gets no
+        # original: each bill's files/ stays in the source checkout and goes to the files branch.
+        no_originals = lambda folder, names: {"files"} & set(names) if Path(folder).parent.name == "bills" else set()
+        shutil.copytree(src / rel, dst / rel, copy_function=os.link, ignore=no_originals)
+        # 1. substance first: if it fails, nothing is pushed anywhere
+        built = seed_substance(pair, src, dst, rel, tmp, raw=raw)
+        # 2. the originals, on files, before main points at them
+        originals = seed_files(target, src, dst, rel, tmp)
         parts, part, size = [], [], 0
         for bill in sorted(p for p in (dst / rel / "bills").glob("*") if p.is_dir()):
             part.append(bill)
@@ -293,10 +383,18 @@ def seed_data_repo(pair, old, now=None):
             f"[`{sha}`](https://github.com/{source}/tree/{sha}), so this session's bills and\n"
             f"their action and vote logs (with their `first_seen` dates) carry on here. Everything\n"
             f"after that commit comes from this pair's own scraper. The full earlier git history\n"
-            f"stays in `{source}`.\n")
+            f"stays in `{source}`.\n\n"
+            f"Its originals ({originals} files: the documents as the state sent them, and the text read from\n"
+            f"them) are on the `files` branch at the same paths, never on `main`. Each bill's\n"
+            f"`substance.jsonl` ({built} bills) was built from them by govbot's substance builder.\n")
+        def staged_originals():
+            staged = [p for p in run(["git", "diff", "--cached", "--name-only"], cwd=dst).split("\n") if is_original(p)]
+            if staged:
+                raise SystemExit(f"❌ {target}: an original was staged for main ({staged[0]}); nothing pushed")
         for i, folders in enumerate(parts, 1):
             names = [str(f.relative_to(dst)) for f in folders]
             run(["git", "add", "-A", "--pathspec-from-file=-"], cwd=dst, input="\n".join(names) + "\n")
+            staged_originals()
             if not run(["git", "diff", "--cached", "--name-only"], cwd=dst).strip():
                 continue  # pushed before a resume
             commit_and_push(dst, f"{SEED_PART}{i}/{len(parts)}: {rel} ({len(folders)} bills, "
@@ -304,6 +402,7 @@ def seed_data_repo(pair, old, now=None):
                                  f"from {source}@{sha[:8]}")
             print(f"  … pushed part {i}/{len(parts)}")
         run(["git", "add", "-A"], cwd=dst)
+        staged_originals()
         commit_and_push(dst, f"Seed {rel} from {source}@{sha[:8]}")
         print(f"  ✅ seeded {target}: {bills} bills from {source}@{sha[:8]}"
               + (f" in {len(parts) + 1} pushes" if parts else ""))
@@ -338,6 +437,8 @@ def main(argv=None):
     ap.add_argument("-c", "--config", default=str(CONFIG))
     ap.add_argument("-o", "--out", default=str(HERE / "generated" / "jurisdictions"))
     ap.add_argument("--session", action="append", default=[], help="pair key, e.g. tx-90r")
+    ap.add_argument("--raw", help="seed: the folder of raw scrape repos, for a session whose substance settings "
+                                  "read an earlier scrape (actions/substance/states.json earlier_scrape)")
     args = ap.parse_args(argv)
 
     config = yaml.safe_load(Path(args.config).read_text())
@@ -360,7 +461,7 @@ def main(argv=None):
         if args.command == "seed":
             if not pair["seed_from"]:
                 raise SystemExit(f"❌ {pair['key']} has no `seed: true` in jurisdictions.yml")
-            seed_data_repo(pair, old)
+            seed_data_repo(pair, old, raw=args.raw)
             continue
         for full, folder in rendered.items():
             status, detail = moved_mod.repo_status(full)
@@ -383,7 +484,7 @@ def main(argv=None):
                     created = create_repo(full, folder, old, desc)
                     # Seed only a data repo this run just created: never re-seed a live one.
                     if created and full == pair["data_full"] and pair["seed_from"]:
-                        seed_data_repo(pair, old)
+                        seed_data_repo(pair, old, raw=args.raw)
                 else:
                     update_repo(full, folder, old)
         if args.command == "plan" and pair["seed_from"]:
