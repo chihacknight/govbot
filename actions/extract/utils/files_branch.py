@@ -11,6 +11,11 @@ request) into a scratch folder, extract works on them there exactly as it worked
 adds is recorded, then committed on top of the branch with a temporary index. Nothing else is downloaded, and
 nothing on `files` is ever deleted.
 
+No command may download a file the run didn't ask for: every command on the view runs with GIT_NO_LAZY_FETCH=1
+(git 2.44+), and commits are built from trees alone (tree objects written directly), because before 2.44 nothing stops a
+promisor repo from fetching every missing blob it looks at (git 2.37's read-tree on the tip fetched the whole
+branch: MA's 27.5 GB). After each commit and push the view's blobs are counted against the ones it asked for.
+
 Pushing: `files` before main, always (scripts/save.sh), so main never points at an original that isn't on the
 server. Only one extract runs per repo (the workflow's concurrency group), so a rejected `files` push means
 someone else wrote it: our files are re-applied on the new tip when none of their paths changed there, and
@@ -19,12 +24,12 @@ otherwise nothing is pushed and the paths are named.
     python files_branch.py layout --workspace <checkout>          prints two_branch or old_layout, or refuses
     python files_branch.py push --git-dir <view>                  pushes the view's files branch
 """
+import collections
 import os
 import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -32,6 +37,8 @@ BRANCH = "files"
 LOCAL = "refs/heads/files"  # in the view: the branch with our commits
 SERVER = "refs/remotes/origin/files"  # in the view: the server's tip when last fetched
 FETCH_BATCH = 2000  # blobs per request (GitHub refuses one request for tens of thousands)
+MIN_GIT = (2, 37)  # the oldest git these tests ran on (2.37.1; also 2.50.1); GitHub's runners have newer
+NO_LAZY = {"GIT_NO_LAZY_FETCH": "1"}
 ORIGINAL_RE = re.compile(r"^country:us/state:[^/]+/sessions/[^/]+/bills/[^/]+/files/")
 AUTHOR = {"GIT_AUTHOR_NAME": "GitHub Action", "GIT_AUTHOR_EMAIL": "action@github.com",
           "GIT_COMMITTER_NAME": "GitHub Action", "GIT_COMMITTER_EMAIL": "action@github.com"}
@@ -41,13 +48,17 @@ class Refused(Exception):
     """Extract stops: nothing more is written or pushed, and the message says why."""
 
 
+class GitFailed(RuntimeError):
+    """A git command on the view failed (a fetch, a push): extract stops rather than go on without `files`."""
+
+
 def git(*args, cwd=None, git_dir=None, input=None, env=None, text=True, check=True):
     cmd = ["git"] + (["--git-dir", str(git_dir)] if git_dir else []) + list(args)
     r = subprocess.run(cmd, cwd=cwd, input=input, capture_output=True, text=text,
                        env={**os.environ, **(env or {})})
     if check and r.returncode:
         err = r.stderr if text else r.stderr.decode(errors="replace")
-        raise RuntimeError(f"git {' '.join(map(str, args))}: {err.strip()}")
+        raise GitFailed(f"git {' '.join(map(str, args))}: {err.strip()}")
     return r
 
 
@@ -73,6 +84,15 @@ def layout(workspace: Path) -> str:
     return "two_branch"
 
 
+def git_version() -> Tuple[int, ...]:
+    m = re.search(r"(\d+)\.(\d+)", git_version_text())
+    return tuple(map(int, m.groups())) if m else (0, 0)
+
+
+def git_version_text() -> str:
+    return git("--version").stdout.strip().replace("git version ", "")
+
+
 class FilesView:
     """A blobless view of the `files` branch (see the module's notes)."""
 
@@ -82,13 +102,32 @@ class FilesView:
         self.entries: Dict[str, Tuple[str, str]] = {}  # path -> (mode, blob id) at our tip
         self.pending: Dict[str, str] = {}  # path -> blob id, recorded and not yet committed
 
-    def g(self, *args, **kw):
-        return git(*args, git_dir=self.git_dir, **kw)
+        self.held: Optional[set] = None  # the blobs the view holds: listed once, then kept up to date
+
+    def g(self, *args, env=None, **kw):
+        return git(*args, git_dir=self.git_dir, env={**NO_LAZY, **(env or {})}, **kw)
+
+    def blobs_on_disk(self) -> set:
+        """Every blob in the view's object store (a full listing: once per open, commit and push, not per bill)."""
+        out = self.g("cat-file", "--batch-check=%(objecttype) %(objectname)", "--batch-all-objects").stdout.split("\n")
+        return {row.split()[1] for row in out if row.startswith("blob ")}
+
+    def no_unasked_blobs(self, step: str):
+        extra = self.blobs_on_disk() - (self.held or set())
+        if extra:
+            raise Refused(f"the files view holds {len(extra)} file(s) nobody asked for after {step} (git "
+                          f"{git_version_text()}): extract stops before downloading the whole branch fills the disk")
 
     @classmethod
     def open(cls, git_dir: Path, url: str, workspace: Optional[Path] = None) -> "FilesView":
         """Make (or reuse) the view at git_dir and fetch the server's tip of `files`, without its files' bytes.
-        The checkout's credentials (actions/checkout's http.<url>.extraheader) are copied, never a token."""
+        The checkout's auth header (actions/checkout's http.<url>.extraheader, which carries the job's
+        GITHUB_TOKEN) is copied into the view's config, which lives outside the checkout; nothing else is.
+        Refuses a git older than MIN_GIT, and a server that doesn't offer partial fetches (it would send every
+        file's bytes)."""
+        if git_version() < MIN_GIT:
+            raise Refused(f"git {git_version_text()} is older than {'.'.join(map(str, MIN_GIT))}, the oldest the "
+                          "files view was tested on")
         v = cls(git_dir)
         if not (v.git_dir / "HEAD").exists():
             git("init", "-q", "--bare", str(v.git_dir))
@@ -101,8 +140,18 @@ class FilesView:
                 for row in got.splitlines():
                     key, _, value = row.partition(" ")
                     v.g("config", key, value)
+        v.held = v.blobs_on_disk()  # a view reused by a later run keeps what it fetched
+        if not v.offers_filter():
+            raise Refused("the server doesn't offer partial fetches (uploadpack.allowFilter): fetching `files` "
+                          "would download every original")
         v.fetch_tip(reset_local=True)
+        v.no_unasked_blobs("the first fetch")
         return v
+
+    def offers_filter(self) -> bool:
+        """The server says it can filter a fetch (protocol v2 'fetch=... filter', or v0's 'filter' capability)."""
+        r = self.g("ls-remote", "origin", f"refs/heads/{BRANCH}", env={"GIT_TRACE_PACKET": "1"})
+        return any(re.search(r"(fetch=.*\bfilter\b|\0.*\bfilter\b|< filter$)", row) for row in r.stderr.splitlines())
 
     def fetch_tip(self, reset_local=False) -> Optional[str]:
         """The server's tip of `files` (None when the branch doesn't exist yet), its folders and names only."""
@@ -135,12 +184,10 @@ class FilesView:
         return out
 
     def local_blobs(self, oids) -> set:
-        """Which of these blobs the view holds (never fetches one: a check on the object store only)."""
-        want = set(oids)
-        if not want:
-            return set()
-        r = self.g("cat-file", "--batch-check=%(objectname)", "--batch-all-objects")
-        return want & set(r.stdout.split())
+        """Which of these blobs the view holds (never fetches one: from the set kept since open)."""
+        if self.held is None:
+            self.held = self.blobs_on_disk()
+        return set(oids) & self.held
 
     def materialize(self, bill_rel: str, root: Path) -> Path:
         """The bill's files/ as on `files` (plus what's recorded and not committed), written under root at the
@@ -153,6 +200,7 @@ class FilesView:
             self.g("-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q", "origin", "--no-tags",
                    "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin",
                    input="\n".join(missing[i:i + FETCH_BATCH]) + "\n")
+            self.held.update(missing[i:i + FETCH_BATCH])
         folder = Path(root) / bill_rel / "files"
         folder.mkdir(parents=True, exist_ok=True)
         if mine:
@@ -163,12 +211,12 @@ class FilesView:
                 header_end = out.index(b"\n", at)
                 oid, kind, size = out[at:header_end].decode().split()
                 if kind != "blob":
-                    raise RuntimeError(f"{p}: {oid} is a {kind}, not a file")
+                    raise Refused(f"{p}: {oid} is a {kind}, not a file")
                 body = out[header_end + 1:header_end + 1 + int(size)]
                 at = header_end + 1 + int(size) + 1
                 rel = p[len(prefix):]
                 if rel.startswith("/") or ".." in rel.split("/"):
-                    raise RuntimeError(f"unsafe path on files: {p}")
+                    raise Refused(f"unsafe path on files: {p}")
                 dest = folder / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(body)
@@ -183,6 +231,7 @@ class FilesView:
         if not found:
             return []
         oids = self.g("hash-object", "-w", "--stdin-paths", input="".join(f"{p}\n" for p in found)).stdout.split()
+        self.held.update(oids)
         changed = []
         for p, oid in zip(found, oids):
             path = f"{bill_rel}/files/{p.relative_to(folder).as_posix()}"
@@ -198,23 +247,51 @@ class FilesView:
             return None
         tip = self.tip
         if not tip and readme is None:
-            raise RuntimeError("a new files branch needs its README")
-        with tempfile.TemporaryDirectory() as tmp:
-            env = {"GIT_INDEX_FILE": os.path.join(tmp, "index")}
-            rows = [f"100644 {oid}\t{p}\n" for p, oid in sorted(self.pending.items())]
-            if tip:
-                self.g("read-tree", tip, env=env)
-            else:
-                self.g("read-tree", "--empty", env=env)
-                oid = self.g("hash-object", "-w", "--stdin", input=readme, text=False).stdout.decode().strip()
-                rows.append(f"100644 {oid}\tREADME.md\n")
-            self.g("update-index", "--add", "--index-info", input="".join(rows), env=env)
-            tree = self.g("write-tree", "--missing-ok", env=env).stdout.strip()
+            raise Refused("a new files branch needs its README")
+        changes = dict(self.pending)
+        if not tip:
+            oid = self.g("hash-object", "-w", "--stdin", input=readme, text=False).stdout.decode().strip()
+            self.held.add(oid)
+            changes["README.md"] = oid
+        tree = self.build_tree(f"{tip}^{{tree}}" if tip else None, changes)
         commit = self.g("commit-tree", tree, *(["-p", tip] if tip else []), input=message, env=AUTHOR).stdout.strip()
         self.g("update-ref", LOCAL, commit, *([tip] if tip else []))
         self.entries = self.tree(commit)
         self.pending = {}
+        self.no_unasked_blobs("a commit")
         return commit
+
+    def build_tree(self, base: Optional[str], changes: Dict[str, str]) -> str:
+        """The tree `base` with these files (path -> blob id) added or replaced, made from trees alone: only the
+        folders on the changed paths are written, every other subtree is reused by id, and no blob is looked at,
+        so nothing is fetched whatever git's version."""
+        entries = {}  # name -> (mode, type, id)
+        if base:
+            for row in self.g("ls-tree", "-z", base).stdout.split("\0"):
+                if row:
+                    meta, name = row.split("\t", 1)
+                    mode, kind, oid = meta.split()
+                    entries[name] = (mode, kind, oid)
+        below = collections.defaultdict(dict)
+        for path, oid in changes.items():
+            head, _, rest = path.partition("/")
+            if rest:
+                below[head][rest] = oid
+            elif entries.get(head, ("", "blob"))[1] != "blob":
+                raise Refused(f"{path} is a folder on files, not a file")
+            else:
+                entries[head] = ("100644", "blob", oid)
+        for name, sub in below.items():
+            old = entries.get(name)
+            if old and old[1] != "tree":
+                raise Refused(f"{name} is a file on files, not a folder")
+            entries[name] = ("040000", "tree", self.build_tree(old[2] if old else None, sub))
+        # The tree object itself, in git's order (a folder sorts as if its name ended in "/"). Written with
+        # hash-object, which checks the format only: mktree, even with --missing, fetched a blob it didn't hold
+        # on git 2.37.
+        body = b"".join(f"{m.lstrip('0')} {n}".encode() + b"\0" + bytes.fromhex(o) for n, (m, k, o) in
+                        sorted(entries.items(), key=lambda e: e[0].encode() + (b"/" if e[1][1] == "tree" else b"")))
+        return self.g("hash-object", "-t", "tree", "-w", "--stdin", input=body, text=False).stdout.decode().strip()
 
     def ours(self) -> Dict[str, str]:
         """The paths our commits added or changed since the server tip we built on: path -> blob id."""
@@ -242,10 +319,11 @@ class FilesView:
             if r.returncode == 0:
                 self.base = tip
                 self.g("update-ref", SERVER, tip)
+                self.no_unasked_blobs("a push")
                 return "pushed"
             server = self.fetch_tip()
             if server == self.base:  # not a moved tip: a real failure
-                raise RuntimeError(f"pushing files failed: {r.stderr.strip()}")
+                raise GitFailed(f"pushing files failed: {r.stderr.strip()}")
             if server is None:  # the branch we built on is gone: rebuilding it from our files alone would lose it
                 raise Refused("the files branch extract built on is gone from the server. Nothing was pushed; "
                               "it has to come back (from govbot-history or a backup) before extract writes it.")
@@ -267,12 +345,7 @@ class FilesView:
             raise Refused(f"files changed on the server while extract ran, at {len(clash)} of the same paths "
                           f"(e.g. {', '.join(clash[:3])}). Nothing was pushed; the next run starts from the new tip.")
         message = self.g("log", "-1", "--format=%B", tip).stdout
-        with tempfile.TemporaryDirectory() as tmp:
-            env = {"GIT_INDEX_FILE": os.path.join(tmp, "index")}
-            self.g("read-tree", *( [server] if server else ["--empty"]), env=env)
-            self.g("update-index", "--add", "--index-info", env=env,
-                   input="".join(f"100644 {oid}\t{p}\n" for p, oid in sorted(ours.items())))
-            tree = self.g("write-tree", "--missing-ok", env=env).stdout.strip()
+        tree = self.build_tree(f"{server}^{{tree}}" if server else None, ours)
         note = f"\n(Re-applied on {server[:12]}: the branch moved while extract ran.)\n" if server else ""
         commit = self.g("commit-tree", tree, *(["-p", server] if server else []), input=message.rstrip("\n") + "\n" + note,
                         env=AUTHOR).stdout.strip()
@@ -299,6 +372,7 @@ def main(argv=None):
             print(layout(args.workspace))
         else:
             v = FilesView(args.git_dir)
+            v.held = v.blobs_on_disk()  # what the run fetched and wrote: a push must add nothing to it
             v.base = v.g("rev-parse", "--verify", "--quiet", SERVER, check=False).stdout.strip() or None
             print(v.push())
     except Refused as e:

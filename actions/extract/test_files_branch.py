@@ -39,7 +39,7 @@ class Server:
     """A data repo on a local server: main with the data, and (unless new) a files branch with two bills'
     originals."""
 
-    def __init__(self, root: Path, with_files=True, originals_on_main=False):
+    def __init__(self, root: Path, with_files=True, originals_on_main=False, allow_filter=True):
         self.root = root
         self.bare = root / "srv" / "vi.git"
         self.src = root / "src"
@@ -52,8 +52,9 @@ class Server:
         git(self.src, "add", "-A")
         git(self.src, "commit", "-qm", "data")
         git(root, "init", "-q", "--bare", str(self.bare))
-        git(self.bare, "config", "uploadpack.allowFilter", "true")
+        git(self.bare, "config", "uploadpack.allowFilter", "true" if allow_filter else "false")
         git(self.bare, "config", "uploadpack.allowAnySHA1InWant", "true")
+        git(self.bare, "config", "receive.fsckObjects", "true")  # a malformed tree from the view is refused
         git(self.src, "push", "-q", str(self.bare), "main")
         if with_files:
             self.files = root / "files-src"
@@ -120,6 +121,21 @@ class View(unittest.TestCase):
                                                     f"{BILLS}/HB1/files/HB1_Engrossed_extracted.txt"})
         self.assertEqual(git(self.server.bare, "rev-parse", "main"), main_before)
         self.assertEqual(self.view.push(), "nothing")
+        # the view downloaded HB1's two files and nothing else, through the commit and the push
+        self.assertEqual(self.view.blobs_on_disk(), self.view.held)
+        self.assertEqual(len(self.view.held), 4)
+        self.assertFalse(self.view.held & {o for p, (_, o) in self.view.entries.items() if "/HB2/" in p or p == "README.md"})
+
+    def test_a_folder_and_files_named_alike_make_a_valid_tree(self):
+        # git orders a folder as if its name ended in "/": documents.pdf, documents/ , documents0.pdf
+        d = self.view.materialize(f"{BILLS}/HB1", self.scratch)
+        for name in ("documents/a.html", "documents.pdf", "documents-x.pdf", "documents0.pdf", "Documents.pdf"):
+            write(d / name, name)
+        self.view.record(f"{BILLS}/HB1", d)
+        self.view.commit("files: alike\n")
+        self.assertEqual(self.view.push(), "pushed")  # the server checks every object it receives
+        git(self.server.bare, "fsck", "--strict", "--no-progress")
+        self.assertIn(f"{BILLS}/HB1/files/documents/a.html", self.server.files_tree())
 
     def test_unchanged_files_record_nothing_and_nothing_is_deleted(self):
         d = self.view.materialize(f"{BILLS}/HB1", self.scratch)
@@ -144,6 +160,8 @@ class View(unittest.TestCase):
         self.assertIn(f"{BILLS}/HB2/files/HB2_theirs.pdf", tree)
         self.assertEqual(git(self.server.bare, "rev-parse", "files^"), theirs)
         self.assertIn("Re-applied on", git(self.server.bare, "log", "-1", "--format=%B", "files"))
+        self.assertEqual(self.view.blobs_on_disk(), self.view.held)  # their new file wasn't downloaded
+        self.assertEqual(len(self.view.held), 3)
 
     def test_a_moved_tip_with_the_same_path_stops_and_pushes_nothing(self):
         d = self.view.materialize(f"{BILLS}/HB1", self.scratch)
@@ -187,6 +205,27 @@ class View(unittest.TestCase):
         self.assertIn(f"{BILLS}/HB2/files/HB2_new.pdf", self.server.files_tree())
 
 
+class Refusals(unittest.TestCase):
+    def test_a_server_without_partial_fetches_is_refused_before_any_download(self):
+        with tempfile.TemporaryDirectory() as t:
+            server = Server(Path(t), allow_filter=False)
+            with self.assertRaises(fb.Refused) as e:
+                fb.FilesView.open(Path(t) / "view.git", server.url)
+            self.assertIn("doesn't offer partial fetches", str(e.exception))
+            self.assertEqual(fb.FilesView(Path(t) / "view.git").blobs_on_disk(), set())
+
+    def test_a_git_older_than_the_tested_minimum_is_refused(self):
+        real = fb.git_version
+        fb.git_version = lambda: (2, 30)
+        try:
+            with tempfile.TemporaryDirectory() as t:
+                with self.assertRaises(fb.Refused) as e:
+                    fb.FilesView.open(Path(t) / "view.git", "file:///nowhere")
+                self.assertIn("older than 2.37", str(e.exception))
+        finally:
+            fb.git_version = real
+
+
 class NewBranch(unittest.TestCase):
     def test_a_new_repos_first_push_makes_the_branch_with_its_readme(self):
         with tempfile.TemporaryDirectory() as t:
@@ -198,7 +237,7 @@ class NewBranch(unittest.TestCase):
             self.assertEqual(list(d.iterdir()), [])
             write(d / "HB1.pdf", "%PDF first")
             view.record(f"{BILLS}/HB1", d)
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(fb.Refused):
                 view.commit("files: first\n")  # a new branch needs its README
             view.commit("files: first\n", readme=b"# originals\n")
             self.assertEqual(view.push(), "pushed")
