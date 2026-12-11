@@ -313,7 +313,7 @@ class SaveScript(unittest.TestCase):
                                               "text_extraction_from_logs_update": ""})
 
     def test_a_bill_deleted_on_main_stays_deleted(self):
-        # review A finding 2: a modify/delete conflict used to leave the merge open, and the next save brought
+        # a modify/delete conflict used to leave the merge open, and the next save brought
         # the bill back
         other = self.repo.checkout("scraper")
         git(other, "rm", "-rq", f"{BILLS}/HB1")
@@ -459,7 +459,7 @@ class EndToEnd(unittest.TestCase):
         git(self.ws, "push", "-q", "origin", "main")
 
     def test_an_updated_bill_whose_build_fails_is_processed_next_run(self):
-        # review B finding 1: the rerun reads metadata.json, which must not say the update was handled
+        # the rerun reads metadata.json, which must not say the update was handled
         rc, out, last = self.extract()
         self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
         self.push_from_ws("HB2", "updated")
@@ -477,7 +477,7 @@ class EndToEnd(unittest.TestCase):
         self.assertGreater(after["text_extraction_latest_update"], before["text_extraction_latest_update"])
 
     def test_a_stamped_bill_without_substance_is_processed_again(self):
-        # review B finding 3: substance.jsonl missing on main means the bill's extraction wasn't saved there
+        # substance.jsonl missing on main means the bill's extraction wasn't saved there
         rc, out, last = self.extract()
         self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
         self.push_from_ws("HB1", "lost its substance.jsonl")
@@ -490,7 +490,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(len(self.site.asked), asked)  # its originals were on `files`: nothing downloaded again
 
     def test_a_version_format_pushes_before_the_flush_is_extracted_next_run(self):
-        # review A, second round: the stamp is written at the flush, up to 99 bills later; it must still say
+        # the stamp is written at the flush, up to 99 bills later; it must still say
         # when the bill was handled, or format's newer version looks already extracted
         pushed = {}
         def format_pushes(path):
@@ -564,7 +564,7 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("HB1: Already extracted - skipping", out)
 
     def test_a_version_first_logged_after_an_extraction_is_extracted(self):
-        # review A, third round: a version without logs_latest_update is recorded as "", so the first logged
+        # a version without logs_latest_update is recorded as "", so the first logged
         # version differs from it even when its time is earlier than the stamp
         rc, out, last = self.extract()
         self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
@@ -588,7 +588,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(got["text_extraction_from_logs_update"], "2020-01-01T00:00:00Z")
 
     def test_a_run_killed_during_a_flush_saves_no_stamp(self):
-        # review A finding 1: stamps reach main only with their bills' substance.jsonl
+        # stamps reach main only with their bills' substance.jsonl
         hang = self.root / "hanging-builder"
         write(hang, "#!/bin/sh\nsleep 600\n")
         hang.chmod(0o755)

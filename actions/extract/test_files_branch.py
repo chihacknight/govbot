@@ -279,7 +279,7 @@ class Layout(unittest.TestCase):
         self.assertEqual(self.layout(with_files=False, originals_on_main=True, marker=None), "old_layout")
 
     def test_a_repo_with_no_originals_yet_is_not_a_fresh_repo(self):
-        # review A finding 3: va-2027, ca-20272028 ... have none on main; without the marker they stay as they are
+        # va-2027, ca-20272028 ... have none on main; without the marker they stay as they are
         self.assertEqual(self.layout(with_files=False, marker=None), "old_layout")
 
     def test_a_files_branch_without_the_marker_stops(self):

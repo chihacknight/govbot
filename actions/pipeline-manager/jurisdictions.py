@@ -318,7 +318,8 @@ def stopped_seed(target, tmp):
         f"❌ {target}: a seed stopped after \"{subject}\" ({sha[:8]}) and {after} commit(s) came after it, so it "
         f"never finished (no SEED.md; the later parts' bills are missing). seed finishes only from a main whose "
         f"newest commit is that part: stop the pair's workflows, put main back to {sha[:8]} (a force-push, "
-        f"Tamara's call), and run seed again. The commits after it are redone by the next scrape and extract.")
+        f"needs the repo owners' OK), and run seed again. The commits after it are redone by the next scrape "
+        f"and extract.")
 
 
 def seed_data_repo(pair, old, now=None, raw=None):
