@@ -33,6 +33,14 @@ for state in "$@"; do
 
   cd "$repo_dir" || continue
 
+  # A fresh repo keeps its originals on a `files` branch, add-only: nothing here may delete them, and main
+  # has none to clear. Refuse it.
+  if [ -n "$(git ls-remote --heads origin files)" ]; then
+    echo "  REFUSED: ${state}-legislation has a files branch (originals off main); this script is for the old layout"
+    cd - >/dev/null
+    continue
+  fi
+
   file_dirs=$(find . -type d -name "files" -path "*/sessions/*/bills/*" 2>/dev/null)
   count=$(echo "$file_dirs" | grep -c . || true)
   if [ "$count" -eq 0 ]; then

@@ -273,6 +273,12 @@ runs:
           # Commit first (before pulling) to avoid "uncommitted changes" errors
           git commit -m "Automated OpenStates data update for ${{ inputs.state }}"
 
+          # The data repos' workflows check out main only, at depth 1 (a fresh repo's `files` branch holds
+          # the originals and must not be fetched): get main's history, and only main's, before merging.
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            git fetch -q --unshallow origin +refs/heads/main:refs/remotes/origin/main
+          fi
+
           # Now pull and handle conflicts with merge strategy
           echo "📥 Pulling latest changes..."
           if ! git pull --no-rebase origin main 2>&1; then
