@@ -113,6 +113,11 @@ def read_run(run, wh, wh_day_counts, now, cfg, wh_failed=False):
             # A manual run's "before" is the data repo's count (fetch.py): the summary's is the scraper repo's
             # last commit, which a seeded data repo doesn't match (12-10: NY 14,647 there, 25,503 in the data).
             v["bills_before"] = run["data_bills_before"]
+        elif run.get("fetch_failed") and hours(created, now) < RETRY_HOURS:
+            # The data repo's count raised (not the deliberate refusal): don't keep the scraper's "before" for
+            # good. Not final, so the next audit reads it all again; after RETRY_HOURS the scraper's stays.
+            v["final"] = False
+            v["reason"] = "the data repo's bill count couldn't be read; read again next audit"
         v["counts_recorded"] = s.get("bills") is not None
         errors = s.get("errors") or []
         v["skipped"] = [m.group(1) for e in errors for m in [SKIP_LINE.search(e)] if m]

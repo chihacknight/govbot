@@ -1180,6 +1180,62 @@ class FailureCauses(unittest.TestCase):
         self.assertNotIn("data_bills_before", r["runs"][0])
         self.assertFalse(any("/commits?" in c for c in calls))
 
+    def test_failed_data_repo_count_is_read_again(self):
+        """Review #472, 1: a call that failed (5xx) marks the run fetch_failed, so its "before" isn't the
+        scraper's +10,908 for good: the verdict isn't final, and the next audit reads the count again."""
+        import fetch
+        import github_api
+
+        class Api:
+            down = True
+
+            def get(self, path):
+                if "/commits?until=" in path:
+                    if self.down:
+                        raise github_api.ApiError(502, "Bad Gateway")
+                    return [{"sha": "c0"}]
+                if path.endswith("/contents/country:us/state:ny/sessions?ref=c0"):
+                    return [{"type": "dir", "name": "2025-2026", "sha": "s1"}]
+                if path.endswith("/git/trees/s1"):
+                    return {"tree": [{"type": "tree", "path": "bills", "sha": "b1"}]}
+                if path.endswith("/git/trees/b1"):
+                    return {"truncated": False, "tree": [{"type": "tree", "path": "A"}]}
+                if "/artifacts" in path:
+                    return {"artifacts": [{"id": 9, "name": "audit-summary-ny--1", "expired": False}]}
+                if path.endswith("/jobs?filter=latest&per_page=100"):
+                    return {"jobs": []}
+                return {"state": "active"}
+
+            def get_pages(self, path, key, max_pages=5):
+                if "openstates-scrape.yml/runs" in path:
+                    return [{"id": 1, "event": "workflow_dispatch", "status": "completed", "conclusion": "success",
+                             "created_at": "2026-12-10T03:02:00Z", "html_url": "u", "run_started_at": None}]
+                return []
+
+            def raw(self, repo, path, ref=None):
+                raise github_api.ApiError(404, "Not Found")
+
+            def artifact_file(self, repo, artifact_id, name):
+                return json.dumps(fresh(before=14647, after=25555))
+
+        ny = repo("NY 2025-2026", [], state="ny", session="2025-2026")
+        api = Api()
+        r = fetch.fetch_repo(api, ny, NOW, "2026-12-09T00:00:00Z", set())
+        self.assertTrue(r["runs"][0]["fetch_failed"])
+        state, rep = audit([r])
+        self.assertEqual(state["verdicts"]["org/ny-2025-2026-scraper"], {})  # not saved as final
+        api.down = False  # the next audit: the run isn't known, so it is read again
+        r = fetch.fetch_repo(api, ny, NOW + dt.timedelta(days=1), "2026-12-09T00:00:00Z", set())
+        self.assertEqual(r["runs"][0]["data_bills_before"], 1)
+        self.assertNotIn("fetch_failed", r["runs"][0])
+        state, rep = audit([r], now=NOW + dt.timedelta(days=1), state=state)
+        self.assertTrue(state["verdicts"]["org/ny-2025-2026-scraper"]["1"]["final"])
+        # Kept for good only after RETRY_HOURS: then the scraper's count stands.
+        api.down = True
+        r = fetch.fetch_repo(api, ny, NOW + dt.timedelta(days=3), "2026-12-09T00:00:00Z", set())
+        state, _ = audit([r], now=NOW + dt.timedelta(days=3))
+        self.assertTrue(state["verdicts"]["org/ny-2025-2026-scraper"]["1"]["final"])
+
     def test_unread_logs_are_never_a_confirmed_cause(self):
         """Review #464, 1: a log that couldn't be read (the step still known) is "log not read", so three
         states are not one confirmed fleet problem."""
