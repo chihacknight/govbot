@@ -95,8 +95,11 @@ if ! git diff --cached --quiet; then
   git commit -q -m "Extract text for $STATE - $(date -u +%Y-%m-%dT%H:%M:%SZ)${MESSAGE:+ ($MESSAGE)}"
 fi
 
-# 2. Push files first; main waits for it.
-if ! python3 "$HERE/../utils/files_branch.py" push --git-dir "$VIEW"; then
+# 2. Push files first; main waits for it. (No view: extract stopped before opening it, so it recorded nothing
+# on files and wrote no substance.jsonl.)
+if [ ! -d "$VIEW" ]; then
+  echo "No files view at $VIEW: nothing on the files branch to push"
+elif ! python3 "$HERE/../utils/files_branch.py" push --git-dir "$VIEW"; then
   echo "::error::The files branch wasn't pushed, so main isn't either (it would point at originals the server doesn't have)."
   exit 3
 fi

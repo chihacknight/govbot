@@ -184,6 +184,15 @@ class SaveScript(unittest.TestCase):
         self.assertIn(f"{BILLS}/HB2/files/HB2.xml", self.repo.tree("files"))
         self.assertIn(f"{BILLS}/HB2/substance.jsonl", self.repo.tree("main"))
 
+    def test_no_view_means_nothing_on_files_and_main_still_saves(self):
+        md = self.ws / BILLS / "HB2" / "metadata.json"
+        write(md, md.read_text().replace("A made-up bill HB2", "A made-up bill HB2, retitled"))
+        r = save(self.ws, self.root / "no-view.git")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing on the files branch to push", r.stdout)
+        self.assertIn(b"retitled", self.repo.show("main", f"{BILLS}/HB2/metadata.json"))
+        self.assertEqual(git(self.repo.bare, "rev-parse", "files"), self.files)
+
     def scraper_writes(self, files):
         """Another clone (the scraper) pushes to main meanwhile."""
         other = self.repo.checkout("scraper")
