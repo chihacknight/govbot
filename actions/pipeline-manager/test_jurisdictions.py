@@ -223,7 +223,7 @@ class Tool(unittest.TestCase):
             self.assertFalse((out / "country:us/state:il/sessions/104th").exists(), "only the one session")
             seed_md = (out / "SEED.md").read_text()
             self.assertIn("govbot-history/il-legislation-data", seed_md)
-            self.assertIn("1 bills", seed_md)
+            self.assertIn("(1 bills, 2 files) was copied unchanged", seed_md)  # not the built substance.jsonl
             log = (out / "country:us/state:il/sessions/103rd/bills/HB1/action_logs.jsonl").read_text()
             self.assertEqual(log, '{"id": "a1", "first_seen": "2025-01-09"}\n', "copied unchanged")
 
@@ -241,6 +241,9 @@ class Tool(unittest.TestCase):
                 (bill / "metadata.json").write_text(f'{{"identifier": "{b}"}}')
                 (bill / "action_logs.jsonl").write_text(f'{{"id": "{b}-a1", "first_seen": "2025-01-09"}}\n')
                 (bill / "files" / f"{b}.pdf").write_bytes(b"%PDF-1.7 " + b.encode() * 40)
+                if b == "HB1":  # a document fetched after the session
+                    (bill / "files" / "documents").mkdir()
+                    (bill / "files" / "documents" / "fiscal.htm").write_bytes(b"<html>fiscal note</html>")
         (work / "country:us/state:ma/sessions/194th/session.json").write_text("{}")
         git("init", "-q", "-b", "main", cwd=work); git("add", "-A", cwd=work)
         git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "history", cwd=work)
@@ -273,7 +276,7 @@ class Tool(unittest.TestCase):
             def failing_run(cmd, cwd=None, input=None):
                 if "push" in cmd:
                     pushes.append(cmd)
-                    if len(pushes) == 2:  # the second part's push fails once
+                    if len(pushes) == 3:  # after the layout marker and part 1, the second part's push fails once
                         raise subprocess.CalledProcessError(1, cmd, stderr="HTTP 400")
                 return saved[2](cmd, cwd=cwd, input=input)
             tool.run = failing_run
@@ -292,7 +295,9 @@ class Tool(unittest.TestCase):
             self.assertEqual([x.split(":")[0] for x in subjects[1:4]],
                              ["Seed part 3/3", "Seed part 2/3", "Seed part 1/3"])
             self.assertTrue(subjects[0].startswith("Seed country:us/state:ma/sessions/194th from "))
-            self.assertEqual(len(subjects), 5, subjects)
+            self.assertTrue(subjects[4].startswith("Fresh repo: originals on the files branch"), subjects)
+            self.assertEqual(len(subjects), 6, subjects)
+            self.assertEqual(git("show", "main:.windycivi/layout", cwd=dst_bare), "two_branch\n")
             # every file of the session, unchanged: originals on files, the rest on main; and no original on
             # main in any commit
             rel = "country:us/state:ma/sessions/194th"
@@ -306,6 +311,9 @@ class Tool(unittest.TestCase):
                              [f"{rel}/bills/{b}/substance.jsonl" for b in ("HB1", "HB2", "HB3")])
             self.assertFalse([p for p in git("log", "--format=", "--name-only", "main", cwd=dst_bare).split() if "/files/" in p])
             self.assertIn("README.md", git("ls-tree", "--name-only", "files", cwd=dst_bare).split())
+            readme = git("show", "files:README.md", cwd=dst_bare)
+            self.assertNotIn("before they moved here", readme)  # a seeded repo's originals were never on main
+            self.assertIn("files/documents/", readme)  # HB1 has a document
             self.assertEqual(git("rev-list", "--max-parents=0", "files", cwd=dst_bare).count("\n"), 1)
             self.assertNotEqual(subprocess.run(["git", "merge-base", "files", "main"], cwd=dst_bare).returncode, 0,
                                 "files shares no history with main")

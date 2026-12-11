@@ -268,7 +268,7 @@ def seed_substance(pair, src, dst, rel, tmp, raw=None):
 def seed_files(target, src, dst, rel, tmp):
     """The source's originals onto the target's `files` branch, in parts under SEED_PUSH_BYTES, each a commit
     pushed before the next. Only new files are recorded, so running again after a failed part goes on from
-    there. Returns the number of originals."""
+    there. Returns the number of originals and of pushes."""
     fb = _files_branch()
     view = fb.FilesView.open(Path(tmp) / "files-view", f"{GITHUB}/{target}.git")
     view.g("config", "http.postBuffer", "2147483648")  # as commit_and_push: big parts
@@ -277,16 +277,18 @@ def seed_files(target, src, dst, rel, tmp):
     head = (dst / "README.md").read_text(encoding="utf-8") if (dst / "README.md").exists() else ""
     m = re.match(r"# (.+)\n", head)
     title = m.group(1) if m else target
-    readme = lean.files_readme(title, target, f"{rel}/bills", has_documents=False)
-    originals, size, first, name = 0, 0, None, None
+    bills = sorted(p for p in (src / rel / "bills").glob("*") if (p / "files").is_dir())
+    readme = lean.files_readme(title, target, f"{rel}/bills", any((b / "files" / "documents").is_dir() for b in bills))
+    originals, size, first, name, pushes = 0, 0, None, None, 0
     def push(last):
-        nonlocal size, first
+        nonlocal size, first, pushes
         if view.pending:
             view.commit(f"{SEED_FILES_PART}{rel}, bills {first} to {last}\n", readme=None if view.tip else readme)
             view.push()
+            pushes += 1
             print(f"  … pushed originals of bills {first} to {last} to files")
         size, first = 0, None
-    for bill in sorted(p for p in (src / rel / "bills").glob("*") if (p / "files").is_dir()):
+    for bill in bills:
         name = bill.name
         found = [f for f in (bill / "files").rglob("*") if f.is_file()]
         originals += len(found)
@@ -297,7 +299,7 @@ def seed_files(target, src, dst, rel, tmp):
         if size >= SEED_PUSH_BYTES:
             push(bill.name)
     push(name)
-    return originals
+    return originals, pushes
 
 
 def seed_data_repo(pair, old, now=None, raw=None):
@@ -359,10 +361,20 @@ def seed_data_repo(pair, old, now=None, raw=None):
         # original: each bill's files/ stays in the source checkout and goes to the files branch.
         no_originals = lambda folder, names: {"files"} & set(names) if Path(folder).parent.name == "bills" else set()
         shutil.copytree(src / rel, dst / rel, copy_function=os.link, ignore=no_originals)
+        copied = sum(1 for f in (dst / rel).rglob("*") if f.is_file())  # before the builder writes substance.jsonl
         # 1. substance first: if it fails, nothing is pushed anywhere
         built = seed_substance(pair, src, dst, rel, tmp, raw=raw)
         # 2. the originals, on files, before main points at them
-        originals = seed_files(target, src, dst, rel, tmp)
+        originals, pushes = seed_files(target, src, dst, rel, tmp)
+        # 3. main's layout marker, before any of the session's data: an extract run between two parts then
+        # works in two-branch mode (or refuses), never puts originals on main
+        marker = dst / ".windycivi" / "layout"
+        if not marker.exists() or marker.read_text().strip() != "two_branch":
+            marker.parent.mkdir(exist_ok=True)
+            marker.write_text("two_branch\n")
+            run(["git", "add", ".windycivi/layout"], cwd=dst)
+            commit_and_push(dst, "Fresh repo: originals on the files branch, never on main (.windycivi/layout)")
+            pushes += 1
         parts, part, size = [], [], 0
         for bill in sorted(p for p in (dst / rel / "bills").glob("*") if p.is_dir()):
             part.append(bill)
@@ -374,11 +386,10 @@ def seed_data_repo(pair, old, now=None, raw=None):
         if parts and part:
             parts.append(part)
         bills = sum(1 for _ in (dst / rel / "bills").glob("*/metadata.json"))
-        files = sum(1 for f in (dst / rel).rglob("*") if f.is_file())
         when = now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
         (dst / "SEED.md").write_text(
             f"# Seeded from history\n\n"
-            f"`{rel}/` ({bills} bills, {files} files) was copied unchanged on {when} from\n"
+            f"`{rel}/` ({bills} bills, {copied} files) was copied unchanged on {when} from\n"
             f"[`{source}`](https://github.com/{source}) at commit\n"
             f"[`{sha}`](https://github.com/{source}/tree/{sha}), so this session's bills and\n"
             f"their action and vote logs (with their `first_seen` dates) carry on here. Everything\n"
@@ -386,7 +397,8 @@ def seed_data_repo(pair, old, now=None, raw=None):
             f"stays in `{source}`.\n\n"
             f"Its originals ({originals} files: the documents as the state sent them, and the text read from\n"
             f"them) are on the `files` branch at the same paths, never on `main`. Each bill's\n"
-            f"`substance.jsonl` ({built} bills) was built from them by govbot's substance builder.\n")
+            f"`substance.jsonl` ({built} bills) was built from them by govbot's substance builder: those files\n"
+            f"are new here, not copied.\n")
         def staged_originals():
             staged = [p for p in run(["git", "diff", "--cached", "--name-only"], cwd=dst).split("\n") if is_original(p)]
             if staged:
@@ -401,11 +413,13 @@ def seed_data_repo(pair, old, now=None, raw=None):
                                  f"{names[0].rsplit('/', 1)[-1]} to {names[-1].rsplit('/', 1)[-1]}) "
                                  f"from {source}@{sha[:8]}")
             print(f"  … pushed part {i}/{len(parts)}")
+            pushes += 1
         run(["git", "add", "-A"], cwd=dst)
         staged_originals()
         commit_and_push(dst, f"Seed {rel} from {source}@{sha[:8]}")
-        print(f"  ✅ seeded {target}: {bills} bills from {source}@{sha[:8]}"
-              + (f" in {len(parts) + 1} pushes" if parts else ""))
+        pushes += 1
+        print(f"  ✅ seeded {target}: {bills} bills from {source}@{sha[:8]} in {pushes} pushes this run "
+              f"(files and main)")
         return True
 
 
