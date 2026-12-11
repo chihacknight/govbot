@@ -105,11 +105,15 @@ only network use is the one-time model download `govbot tag` already does; no qu
 bill text leaves the machine.
 
 ```
-DOWNLOAD  (Desktop's Data tab, or the MCP tool clone_government_data)
-  govbot clone il
-  govbot index bills --build              ← per repo, on the user's computer
-     text → clean → chunks → BM25 postings + vectors
-     saved in <data folder>/index/<repo>/bills/      (never committed to git)
+DOWNLOAD  (Desktop's Data tab, govbot clone)        unchanged; never indexes
+
+INDEX JOB  govbot index bills                        a separate process, on the user's computer
+  (Desktop starts it after a download; CLI users run it; stop and resume any time)
+  for each repo whose bills changed:
+     text → clean → chunks → BM25 postings     stage 1: minutes, search works at once
+                           → vectors           stage 2: slow, resumable
+  saved in <data folder>/index/<repo>/bills/          (never committed to git)
+  govbot index status                                 per repo: BM25 ready, vectors n of total
 
 QUESTION IN CLAUDE
   govbot-mcp tool search_bill_text
@@ -138,7 +142,30 @@ Rust port must reproduce the cleaning goldens byte for byte and the eval numbers
 | `search/`, `hybrid/`, `dense/search.go` | `query/passages.rs` | identifier shortcut, RRF k=60, bill level, dense weight 2 |
 | `eval/` and `eval/*.jsonl` | stays in Go | gains a searcher that runs `govbot query passages` |
 
-Three things change in the port, on purpose:
+**Indexing is its own job (decided with the lead, Dec 2026).** It runs as sources are
+downloaded, not inside `clone`, and must work on anything from a Raspberry Pi to a
+workstation, using what the machine has. It follows the shape of govbot's contribute daemon
+(`actions/govbot/src/contribute_daemon.rs`):
+
+- **Separate and incremental.** `govbot index bills` walks the repos whose #346 manifest says
+  bills changed, so a new download is picked up the next time the job runs; `clone` stays fast.
+- **Controllable.** One lock per data folder, so two jobs never race; stopping it at any point
+  (SIGTERM, Desktop's Stop) is safe, because files are replaced whole and vectors are written in
+  checkpointed blocks; the next run resumes. Progress goes to `<data folder>/index/events.jsonl`,
+  which `govbot index status` reads.
+- **Staged.** BM25 first, which takes minutes and makes search usable at once; vectors second.
+  Search uses whatever is ready and says which in its caveats.
+- **Sized to the machine.** Defaults come from the core count and free memory, so a Pi gets one
+  or two threads and small embedding batches and a workstation uses its cores; `--jobs` (or
+  govbot's existing `GOVBOT_JOBS`) and a low-priority switch for Desktop override them.
+- **Bounded memory.** This is the binding constraint: the Go build of four states peaked at
+  **8.6 GB** (Dec 2026, this corpus), more than a Pi has, because it holds the whole index in
+  memory. The Rust build streams bills and writes postings in sorted segments merged on disk;
+  search reads a term dictionary and only the postings for the query's terms, and scans
+  vectors in blocks or memory-maps them. Target: one large state built and searched in about
+  1 GB.
+
+Three more things change in the port, on purpose:
 
 - **Jurisdiction scope becomes exact.** Each repo has its own index, so `--jurisdiction il`
   loads only Illinois's. That removes the over-fetch approximation the Phase 7 prototype had to
@@ -453,7 +480,7 @@ snippet — just not by line span.
 | 7 | Go MCP server over the same packages (`cmd/govbot-rag-mcp`) | Prototype; superseded by 8–12 |
 | 8 | Measure for the port: CPU embedding speed, Ollama vs ONNX vectors, index load time | Planned |
 | 9 | Rust: read, clean, chunk (`govbot`), goldens equal to Go's | Planned |
-| 10 | Rust: `govbot index bills --build` (BM25, then vectors) and `govbot query passages`; eval parity with Phase 6 | Planned |
+| 10 | Rust: `govbot index bills` (BM25, then vectors) and `govbot query passages`; eval parity with Phase 6 | Planned |
 | 11 | MCP: `search_bill_text` tool in `govbot-mcp`, server instructions, a scenario | Planned |
 | 12 | Desktop: build the index after each download | Planned |
 | 13 | Read `substance.jsonl` once the data repos use the lean layout (§3.2) | Planned |
@@ -662,7 +689,8 @@ step one PR that also updates this document:
   Ollama's and ONNX's vectors for the same chunks, which says whether Phase 5's dense numbers
   are a fair target; (3) the time to load one state's postings and vectors in a fresh
   process, cold and warm, which decides between plain reads and memory-mapping, since every
-  `govbot` call starts fresh. Before this, the Go baseline is rebuilt on the current data and
+  `govbot` call starts fresh; (4) the same with one thread and peak memory recorded, for
+  Pi-class machines (on a real Pi if one is available). Before this, the Go baseline is rebuilt on the current data and
   `render-snapshots.sh` re-run, so the targets are current.
 - **Phase 9, text.** `index/bills/{corpus,clean,chunk,tokenize}.rs`, ported function by
   function behind the `BillText` seam (§3.2). The Go goldens (`testdata/wy_hb0002*`) are
@@ -670,9 +698,10 @@ step one PR that also updates this document:
   tests are ported (overlap, section boundaries, mid-paragraph headings, Congress `SEC.`). A
   small extracted text is added to `actions/govbot/mocks` so the snapshot tests can index
   something.
-- **Phase 10, index and search.** `govbot index bills --build` writes BM25 (then vectors)
-  under `<data folder>/index/<repo>/bills/`, atomically, and commits #346's manifest only on
-  success. `govbot query passages --text … [--jurisdiction …] [--session …] [--limit …]` does
+- **Phase 10, index and search.** The index job above: `govbot index bills` writes BM25,
+  then vectors, under `<data folder>/index/<repo>/bills/`, atomically, and commits #346's
+  manifest only on success (#346's diff report stays available as a dry run); `govbot index
+  status` reports progress. `govbot query passages --text … [--jurisdiction …] [--session …] [--limit …]` does
   the identifier shortcut, BM25, dense and RRF with Phase 6's settings. Vectors are reused by
   chunk-text hash, building is resumable, chunks cut at 256 tokens are counted, and progress
   goes to stderr. Done when the Go eval, given a searcher that runs `govbot query passages`,
@@ -682,11 +711,14 @@ step one PR that also updates this document:
   only, built like the existing `query` tool. The server instructions (`instructions.ts`) say
   when to use it (what bills *say*) versus `query` (votes, sponsors, lists), that passages are
   excerpts to read and cite, and that a state without an index is not a state without bills.
-  `clone_government_data` builds the index after a clone. Snapshot (`surface.json`), unit
+  Indexing stays out of `clone_government_data`: the search tool reports each repo's index
+  state (none, BM25 only, vectors n of total), so Claude can say a state isn't searchable yet
+  and how to start the job. Snapshot (`surface.json`), unit
   tests, and a scenario (`scenarios/bill-text-search.yml`).
-- **Phase 12, Desktop.** After each download, the app builds the index in the background
-  beside its existing bill-list warm-up (`warm_catalog`); a failure never fails the download.
-  `cli_contract.rs` lists the new command.
+- **Phase 12, Desktop.** After each download the app starts the index job as its own
+  low-priority process (never inside the download, and a failure never fails it), and the Data
+  section shows its status with Stop and Resume. `cli_contract.rs` lists `index bills` and
+  `index status`.
 - **Phase 13, `substance.jsonl`.** The second `BillText` reader, then the Phase 10 eval again.
 
 Scale changes meaning here. The old Phase 7 plan was to index all 56 jurisdictions (~23 GB) on
@@ -696,8 +728,8 @@ named for that plan still matter for answers: Massachusetts (11,287 bills, no re
 roll-call votes) and Alaska (vote totals without member rows), where "no results" must not be
 confused with "nothing happened".
 
-**Risks.** CPU embedding may make a large state's first index slow; then BM25 is built first,
-so search works at once, and vectors follow in the background. Per-call load time may need
+**Risks.** CPU embedding may make a large state's first index slow, on a Pi very slow; BM25
+is built first, so search works at once, and vectors follow in the background. Per-call load time may need
 memory-mapping, a new dependency. The port may drift from Go; the goldens and the eval
 catch it.
 
@@ -722,7 +754,8 @@ piece it touches:
 
 ```bash
 govbot clone il
-govbot index bills --build
+govbot index bills
+govbot index status
 govbot query passages --text "can my landlord raise my rent mid-lease" --jurisdiction il
 govbot query passages --text "HB 304" --jurisdiction il      # that bill first
 cd actions/govbot && cargo test                              # goldens, chunking, BM25, snapshots
@@ -734,10 +767,10 @@ returning cited passages.
 
 ## 7. Open questions
 
-- **For the lead, before Phase 9:** is this what #346's "builders come in follow-up PRs"
-  meant? Command names (`index bills --build`, `query passages`), whether `govbot index bills`
-  should build by default, and whether `clone` (CLI or MCP) should build the index or a
-  separate step should.
+- *Resolved with the lead (Dec 2026):* go ahead, following recent PRs' conventions (PRs
+  auto-deploy and review bots read the context); indexing is a separate, controllable job,
+  graceful from a Raspberry Pi to a large machine (§3.1).
+- Whether a Raspberry Pi is available to measure on, or Phase 8's one-thread numbers stand in.
 - Issue #31 has a volunteer (`@frankies2727`, no PR since May) — worth a comment before
   proposing this upstream, to avoid duplicated work.
 - #31 was filed before extraction landed in `actions/extract/`; confirm the remaining

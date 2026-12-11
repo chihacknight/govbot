@@ -143,7 +143,7 @@
 {"id":"seed-id-142","category":"identifier","text":"show me HJRES 194","relevant":[{"jurisdiction":"usa","session":"119","bill_id":"HJRES 194"}]}
 {"id":"seed-id-143","category":"identifier","text":"show me HR 10001","relevant":[{"jurisdiction":"usa","session":"119","bill_id":"HR 10001"}]}
 {"id":"seed-id-144","category":"identifier","text":"show me HR 10203","relevant":[{"jurisdiction":"usa","session":"119","bill_id":"HR 10203"}]}
-{"id":"seed-id-145","category":"identifier","text":"show me HR 1036","relevant":[{"jurisdiction":"usa","session":"119","bill_id":"HR 1036"}]}
+{"id":"seed-id-145","category":"identifier","text":"show me HR 1036","relevant":[{"jurisdiction":"usa","session":"119","bill_id":"HR 1036"},{"jurisdiction":"il","session":"104th","bill_id":"HR1036"}]}
 {"id":"seed-id-146","category":"identifier","text":"show me HR 1146","relevant":[{"jurisdiction":"usa","session":"119","bill_id":"HR 1146"}]}
 {"id":"seed-id-147","category":"identifier","text":"show me HR 1256","relevant":[{"jurisdiction":"usa","session":"119","bill_id":"HR 1256"}]}
 {"id":"seed-id-148","category":"identifier","text":"show me HR 1366","relevant":[{"jurisdiction":"usa","session":"119","bill_id":"HR 1366"}]}
