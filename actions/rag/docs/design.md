@@ -1,14 +1,21 @@
 # govbot-rag: hybrid search over legislative text
 
-Status: Phases 0–6 built and measured against the real corpus: BM25, an eval harness,
-dense (meaning-based) search, and hybrid search fusing the two. One eval gold set (Gold B)
-awaits label review. Phase 7
-(fusing the two rankings, and scaling to all 56 jurisdictions) are designed, not yet built. This document describes the whole feature — what exists and what's next.
+Status (Dec 2026): Phases 0–6 built in Go and measured against the real corpus: BM25, an
+eval harness, dense (meaning-based) search, and hybrid search fusing the two. One eval gold
+set (Gold B) awaits label review. Phase 7, a Go MCP server over the same packages, was built
+as a prototype and is superseded (§5). **Next: bring hybrid search to Govbot Desktop users by
+porting it into the `govbot` CLI (Rust), where each user's computer indexes the states they
+downloaded, and adding one tool to the `govbot-mcp` server** (§3.1, Phases 8–13). This document
+describes the whole feature: what exists and what's next.
 
 ## 1. Problem
 
 govbot turns legislative data into git repos anyone can clone, and PR #122 ("Govbot MCP
-MVP") made that queryable from Claude Desktop — but only over metadata. Verified in
+MVP") made that queryable from Claude Desktop — but only over metadata. Since then that
+server (`actions/mcp`, TypeScript) has become what **Govbot Desktop** installs and connects to
+Claude Code and Claude Desktop, alongside the `govbot` CLI it runs for every answer. Its
+`query` tool still calls `govbot query bills --text`, so the gap below is still the gap
+people hit: Claude works, but its answers about what bills *say* are not accurate. Verified in
 `actions/govbot/src/selectors.rs::ocd_files_select_default`: the text govbot embeds and
 tags is built from **title, subjects, abstracts, session, organization, and action
 descriptions only**. It never opens a bill's actual body. `govbot query --text` is a
@@ -22,9 +29,9 @@ bill's 0.596.
 
 `actions/rag/` closes that gap: a Go CLI that indexes what bills actually *say* and
 serves ranked, cited passages, addressing open issue #31 ("Extract full bill text from
-PDFs for RAG"). A future MCP server (issue #25, out of scope here) can shell out to it,
-preserving PR #122's principle — the server owns no index and no data model, so anything
-Claude says is reproducible from a terminal.
+PDFs for RAG"). The search reaches Claude through govbot's own MCP server, which runs
+the `govbot` CLI, preserving PR #122's principle: the server owns no index and no data model,
+so anything Claude says is reproducible from a terminal (§3.1).
 
 ## 2. Goals and non-goals
 
@@ -41,8 +48,10 @@ Claude says is reproducible from a terminal.
   the jurisdictions they've cloned.
 - Not a rewrite of govbot's existing tagging/coverage tooling — this is a new,
   independent CLI, not a replacement for anything in `actions/govbot/`.
-- Not a Go MCP server (issue #25) — a separate, later effort this CLI is designed to
-  support.
+- Not a second MCP server. The Go one (Phase 7) was a prototype; the product path is one
+  new tool in the existing `govbot-mcp`, calling the `govbot` CLI (§3.1).
+- Not a new runtime for users to install. Desktop users have no Ollama and no Go program,
+  so the shipped version uses the embedding model `govbot` already runs for tagging.
 
 ## 3. Architecture
 
@@ -69,15 +78,89 @@ QUERY TIME  (govbot-rag search, run fresh per question)
 Package layout (`actions/rag/`):
 
 ```
-cmd/govbot-rag/        CLI: index | search | eval
+cmd/govbot-rag/        CLI: index | embed | search | eval | gold-*
+cmd/govbot-rag-mcp/    Phase 7 prototype MCP server (superseded, see §5)
 internal/corpus/       discover bills, resolve versions, clean text, resolve commits
 internal/chunk/        section-aware windowing
 internal/tokenize/     the one text→term boundary, shared by index and search
-internal/index/        hand-written inverted index (BM25 half); exact vector store (Phase 5)
-internal/search/       BM25 scoring, identifier lookup, RRF (Phase 6), citation assembly
-internal/embed/        embedding model interface (Phase 5)
-internal/eval/         recall/MRR/nDCG harness (Phase 4)
+internal/index/        hand-written inverted index (BM25 half)
+internal/vector/       exact vector store, a flat float32 file (Phase 5)
+internal/embed/        embedding model interface; Ollama and fake backends (Phase 5)
+internal/dense/        embed the corpus, rank by cosine (Phase 5)
+internal/search/       BM25 scoring, identifier match, exact bill lookup, RRF, citations
+internal/hybrid/       BM25 + dense fused by RRF (Phase 6)
+internal/eval/         recall/MRR/nDCG harness and gold-set tooling (Phase 4)
 ```
+
+### 3.1 Getting it to Desktop users: inside `govbot` (Phases 8–13)
+
+The Go code proves the method, but no Desktop user can run it: its dense half needs Ollama,
+and the app ships two programs, the Rust `govbot` CLI and the TypeScript `govbot-mcp` server
+(built by `apps/desktop/scripts/build-sidecars.sh`), not a Go one. So the shipped version is
+a port into `govbot`, and search stays **local**: each user's computer indexes only the
+states they downloaded, with the embedding model `govbot` already runs for tagging
+(all-MiniLM-L6-v2 through ONNX Runtime, the same model family as Phase 5; #345 already made it
+batch, truncate at 256 tokens, mean-pool and L2-normalize, which is what search needs). The
+only network use is the one-time model download `govbot tag` already does; no question or
+bill text leaves the machine.
+
+```
+DOWNLOAD  (Desktop's Data tab, or the MCP tool clone_government_data)
+  govbot clone il
+  govbot index bills --build              ← per repo, on the user's computer
+     text → clean → chunks → BM25 postings + vectors
+     saved in <data folder>/index/<repo>/bills/      (never committed to git)
+
+QUESTION IN CLAUDE
+  govbot-mcp tool search_bill_text
+    → govbot query passages --text "..." [--jurisdiction il]
+        bill-id shortcut → BM25 + dense → RRF → cited passages (JSON)
+```
+
+Why the CLI and not the Go program beside it: Go is not faster here (embedding speed is set by
+the model runtime, load time by the file format, and BM25 is simple loops in either language);
+running the model locally from Go means hugot, "only built/tested on amd64-linux" (§5,
+Phase 5); one Rust program fits Desktop's release, Windows and version machinery as it stands;
+the index storage (`govbot index`, #346, "the bill-vector/BM25 … indexes") is already in
+the CLI; and every answer stays reproducible with a `govbot` command.
+
+What moves where. The Go code stays as the reference implementation and the yardstick: the
+Rust port must reproduce the cleaning goldens byte for byte and the eval numbers within noise.
+
+| Go (`internal/`) | Rust (`actions/govbot/src/`) | Notes |
+|---|---|---|
+| `corpus/` (walk, classify, extracted text, metadata, git) | `index/bills/corpus.rs` | authoritative version, amendments out, commit per repo |
+| `corpus/clean.go` | `index/bills/clean.rs` | equal to `testdata/*.golden.txt` |
+| `chunk/` | `index/bills/chunk.rs` | 110 words, 22 overlap, section-aware, identity header |
+| `tokenize/` | `index/bills/tokenize.rs` | shared by build and search |
+| `index/` (gob) | `index/bills/bm25.rs` | a format that loads fast in a fresh process |
+| `vector/`, `dense/build.go`, `embed/` | `index/bills/vectors.rs` | `embeddings::EmbeddingService::embed_batch` |
+| `search/`, `hybrid/`, `dense/search.go` | `query/passages.rs` | identifier shortcut, RRF k=60, bill level, dense weight 2 |
+| `eval/` and `eval/*.jsonl` | stays in Go | gains a searcher that runs `govbot query passages` |
+
+Three things change in the port, on purpose:
+
+- **Jurisdiction scope becomes exact.** Each repo has its own index, so `--jurisdiction il`
+  loads only Illinois's. That removes the over-fetch approximation the Phase 7 prototype had to
+  state as a caveat. Across several repos, BM25 uses combined statistics (sum `N` and each
+  term's `df`, recompute the average length) so scores stay comparable; cosine already is.
+- **Updates re-embed only what changed.** #346's manifest says which bills changed since the
+  last build; each chunk's vector is kept by the sha256 of its text, so an update embeds only
+  new text. BM25 postings are rebuilt whole (seconds).
+- **No vectors means BM25 with a caveat, not an error.** Phase 6's hybrid fails loudly when
+  Ollama is down, which is right for an experiment; a product must still answer, and say it
+  answered by exact words only.
+
+### 3.2 The bill text is moving: `substance.jsonl`
+
+The corpus reads `files/*_extracted.txt` from each repo's main branch. Upstream is moving
+to a **lean layout** (`actions/substance/lean.py`): originals and their `*_extracted.txt` move
+to a `files` branch, and each bill gets a `substance.jsonl` (#480,
+`schemas/govbot.substance.schema.json`) whose lines carry the bill's parts (full text,
+summaries, statutes, fiscal notes) with a `text` field and where each came from. Not yet
+applied to the data repos. The Rust reader therefore sits behind one `BillText` seam:
+`*_extracted.txt` first, `substance.jsonl` added once repos convert (Phase 13). Its version
+labels (`label`, `version`) replace the `Source: versions - <note>` header §4.1 reads today.
 
 ## 4. Design decisions
 
@@ -183,7 +266,8 @@ internally, which would make "hand-written BM25" not actually true in the one pl
 claimed. Verified there's a lower-level escape hatch (`Index.Advanced()` exposes raw
 term/document frequency for custom scoring), but wiring a custom tokenizer through that
 path is real complexity avoidable at this scale — about a million chunks and 369,062 terms
-(il+usa+wy+ca) fit comfortably in memory. Revisit if Phase 7's full-56-jurisdiction corpus doesn't.
+(il+usa+wy+ca) fit comfortably in memory. Users of the shipped version index only the states
+they download, which is smaller still (§3.1).
 
 ### 4.5 BM25, by hand
 
@@ -340,8 +424,12 @@ optional per-list weight; plain RRF is all ones.
 }
 ```
 
-`mode` is `"identifier"`, `"bm25"`, or (Phase 6) `"hybrid"`; `dense`/`rrf` stay `null`
-until Phases 5–6 fill them in, so the shape never changes under a caller once it exists.
+`mode` is `"identifier"`, `"bm25"`, `"dense"`, `"hybrid"`, or `"lookup"` (an exact bill
+fetched by jurisdiction + session + id, `search.LookupBill`, Phase 7); `dense`/`rrf` stay
+`null` when a method didn't run, so the shape never changes under a caller once it exists.
+The shipped version (Phase 10) keeps this shape as `schemas/govbot.query.passages.schema.json`,
+adding the `bill` key (`state~session~id`, the key Govbot's site and Desktop links use) and a
+coverage list naming which repos were searched and which have no index yet.
 `kind` (`"passage"` or `"identity"`, §4.6) is additive — introduced after this contract
 was first written, without changing anything already in it.
 Every result carries repository + commit + path — a citation without a commit is a
@@ -362,7 +450,13 @@ snippet — just not by line span.
 | 4 | Eval harness — recall@k, MRR, nDCG against gold queries | Built; baseline committed; Gold B labeling pending |
 | 5 | Dense retrieval — embeddings (Ollama) + exact cosine vector store | Built and measured |
 | 6 | RRF fusion + tuning — three-way ablation (BM25/dense/hybrid) | Built and measured |
-| 7 | Scale to all 56 jurisdictions | Designed |
+| 7 | Go MCP server over the same packages (`cmd/govbot-rag-mcp`) | Prototype; superseded by 8–12 |
+| 8 | Measure for the port: CPU embedding speed, Ollama vs ONNX vectors, index load time | Planned |
+| 9 | Rust: read, clean, chunk (`govbot`), goldens equal to Go's | Planned |
+| 10 | Rust: `govbot index bills --build` (BM25, then vectors) and `govbot query passages`; eval parity with Phase 6 | Planned |
+| 11 | MCP: `search_bill_text` tool in `govbot-mcp`, server instructions, a scenario | Planned |
+| 12 | Desktop: build the index after each download | Planned |
+| 13 | Read `substance.jsonl` once the data repos use the lean layout (§3.2) | Planned |
 
 **Phase 0–3, measured on the real full IL+USA+WY corpus**: 30,674 bills, 503,778
 chunks, 339,070 distinct terms, 35s build time, 693MB index on disk. `search "rent"`
@@ -430,7 +524,8 @@ tools' own documentation and measuring:
   compiled separately, build tag `vectors`) and offers flat and IVF indexes. Dropped. The
   vector store is a hand-written exact cosine search over a flat float32 array: about
   1M x 384 x 4 bytes = 1.5 GB, roughly 400M multiply-adds per query spread across cores. Exact
-  means no approximation error to confuse the eval. HNSW stays an option for Phase 7 scale.
+  means no approximation error to confuse the eval. HNSW stays an option if Phase 8's load-time
+measurements call for it.
 - *hugot's pure-Go backend is not the first choice.* Its README calls that backend suited to
   "simpler workloads", recommends a C backend for speed, publishes no numbers, and says the
   library is "only built/tested on amd64-linux"; its fast ONNX backend on Apple Silicon
@@ -482,8 +577,9 @@ about veterans' benefits; the labels just list California bills only. Scoping th
 California moves dense from 0.025 to 0.146, versus BM25's 0.004 to 0.044. So a
 meaning-based search is penalized more than BM25 by a label set that covers one state, and
 the unscoped numbers (`eval-*-ca-subjects-unscoped.json`, from `eval --ignore-scope`)
-understate it. A real user asking about their own state would want scoping too; there is no
-`--jurisdiction` search filter yet.
+understate it. A real user asking about their own state would want scoping too. The Go CLI
+has no `--jurisdiction` search filter; the Phase 7 prototype filters after ranking, and the
+port makes it exact with one index per repo (§3.1).
 
 **Phase 6 results.** Same corpus, gold sets and cutoff as before (`k=10`; Gold A scoped to
 California); the hybrid column is the recommended configuration (`hybrid.Recommended()`: RRF
@@ -534,13 +630,76 @@ gold sets barely test that, and the small title-set decline (MRR 0.985 to 0.972)
 signal. Hybrid needs Ollama for its dense half and fails loudly, rather than quietly falling
 back to BM25, if it is down.
 
-**Phase 7 — scale.** Full 56-jurisdiction clone (~23GB). Report measured bills/
-versions/chunks — not the estimate from GitHub's truncated tree API used early in
-planning, the real count from actually indexing it. Explicit edge-case jurisdictions:
-Wyoming (corrupt vote rows, already handled upstream by PR #122), Massachusetts (11,287
-bills, zero recorded roll-call votes), Alaska (vote totals with no individual member
-rows) — chosen because they're exactly the cases where "no results" must not be
-confused with "nothing happened."
+**Phase 7 — Go MCP prototype (superseded).** `cmd/govbot-rag-mcp` serves the Go packages
+over MCP (stdio, the official Go SDK) with two tools; `__snapshots__/mcp-surface.json` is its
+tool surface:
+
+- `search_legislation(query, jurisdiction?, limit?)`: hybrid when started with `--vectors`
+  (Ollama needed), else BM25. Limit 10 by default, 50 at most. A jurisdiction is filtered
+  *after* ranking: it asks for 5x the limit (at most 500) and says in its caveats that a
+  relevant result below that depth would be missed.
+- `get_bill(jurisdiction, session, bill_id)`: every chunk of one bill in document order, by
+  `search.LookupBill`. All three keys, because ids are not unique (1,447 shared; California's
+  and Illinois's `SB105` are different bills); the bill's identity document is left out.
+
+It loads the index and vectors once at startup (~2.9 GB; reloading per call was the reason not
+to shell out to `govbot-rag`), and guards stdout, since one stray print breaks the MCP
+transport with no error shown. Its tests cover the limit rules, the over-fetch, a dead
+embedder becoming a visible tool error, and `get_bill` disambiguation.
+
+Why it is not the product: Desktop users have no Ollama and no Go program; it would be a
+second server beside `govbot`; and it answers from its own index rather than through the
+`govbot` CLI. What carries over to Phase 11: the two-question split (find by topic versus
+fetch one known bill; `govbot query bill` already does the second), the limit rules,
+stating any approximation in caveats, and turning failures into tool errors.
+
+**Phases 8–13 — the port into `govbot`.** The design is in §3.1. The work, in order, each
+step one PR that also updates this document:
+
+- **Phase 8, measure first.** Three numbers decide the design, so they are measured before
+  any product code: (1) `EmbeddingService::embed_batch` speed on CPU over 1,000 real chunks,
+  which gives first-index time per state (Illinois is about 370k chunks); (2) cosine between
+  Ollama's and ONNX's vectors for the same chunks, which says whether Phase 5's dense numbers
+  are a fair target; (3) the time to load one state's postings and vectors in a fresh
+  process, cold and warm, which decides between plain reads and memory-mapping, since every
+  `govbot` call starts fresh. Before this, the Go baseline is rebuilt on the current data and
+  `render-snapshots.sh` re-run, so the targets are current.
+- **Phase 9, text.** `index/bills/{corpus,clean,chunk,tokenize}.rs`, ported function by
+  function behind the `BillText` seam (§3.2). The Go goldens (`testdata/wy_hb0002*`) are
+  copied to `actions/govbot/tests/fixtures/bill_text/` and must match exactly; the Go chunking
+  tests are ported (overlap, section boundaries, mid-paragraph headings, Congress `SEC.`). A
+  small extracted text is added to `actions/govbot/mocks` so the snapshot tests can index
+  something.
+- **Phase 10, index and search.** `govbot index bills --build` writes BM25 (then vectors)
+  under `<data folder>/index/<repo>/bills/`, atomically, and commits #346's manifest only on
+  success. `govbot query passages --text … [--jurisdiction …] [--session …] [--limit …]` does
+  the identifier shortcut, BM25, dense and RRF with Phase 6's settings. Vectors are reused by
+  chunk-text hash, building is resumable, chunks cut at 256 tokens are counted, and progress
+  goes to stderr. Done when the Go eval, given a searcher that runs `govbot query passages`,
+  scores identifier 1.000 and the other sets within noise of Phase 6's hybrid row, committed
+  as `__snapshots__/eval-govbot-*.json`.
+- **Phase 11, MCP.** `search_bill_text` in `actions/mcp/src/tools.ts` and `index.ts`, read
+  only, built like the existing `query` tool. The server instructions (`instructions.ts`) say
+  when to use it (what bills *say*) versus `query` (votes, sponsors, lists), that passages are
+  excerpts to read and cite, and that a state without an index is not a state without bills.
+  `clone_government_data` builds the index after a clone. Snapshot (`surface.json`), unit
+  tests, and a scenario (`scenarios/bill-text-search.yml`).
+- **Phase 12, Desktop.** After each download, the app builds the index in the background
+  beside its existing bill-list warm-up (`warm_catalog`); a failure never fails the download.
+  `cli_contract.rs` lists the new command.
+- **Phase 13, `substance.jsonl`.** The second `BillText` reader, then the Phase 10 eval again.
+
+Scale changes meaning here. The old Phase 7 plan was to index all 56 jurisdictions (~23 GB) on
+one machine. Each user now indexes only what they downloaded, so the numbers that matter are
+per state: first-index time, disk size, and load time (Phase 8). The edge-case jurisdictions
+named for that plan still matter for answers: Massachusetts (11,287 bills, no recorded
+roll-call votes) and Alaska (vote totals without member rows), where "no results" must not be
+confused with "nothing happened".
+
+**Risks.** CPU embedding may make a large state's first index slow; then BM25 is built first,
+so search works at once, and vectors follow in the background. Per-call load time may need
+memory-mapping, a new dependency. The port may drift from Go; the goldens and the eval
+catch it.
 
 ## 6. Verification
 
@@ -550,16 +709,38 @@ not synthetic golden output) plus hand-run CLI verification:
 
 ```bash
 govbot-rag index --govbot-dir ~/govbot_data --out ./index.gob
+govbot-rag embed --index ./index.gob --out ./vectors.bin          # needs Ollama + all-minilm
 govbot-rag search --index ./index.gob "can my landlord raise my rent mid-lease"
+govbot-rag search --index ./index.gob --mode hybrid --vectors ./vectors.bin "can my landlord raise my rent mid-lease"
 govbot-rag search --index ./index.gob "rent"          # PR's own regression case
 govbot-rag search --index ./index.gob "HB0002"        # identifier lookup
+./render-snapshots.sh                                 # re-derive every committed eval number
 ```
+
+Once the port lands (Phases 9–12), the same checks through `govbot`, plus the tests of each
+piece it touches:
+
+```bash
+govbot clone il
+govbot index bills --build
+govbot query passages --text "can my landlord raise my rent mid-lease" --jurisdiction il
+govbot query passages --text "HB 304" --jurisdiction il      # that bill first
+cd actions/govbot && cargo test                              # goldens, chunking, BM25, snapshots
+cd actions/mcp && npm run build && npm test && ./render-snapshots.sh
+```
+
+and the new scenario run in Claude Desktop, whose trace must show `search_bill_text`
+returning cited passages.
 
 ## 7. Open questions
 
+- **For the lead, before Phase 9:** is this what #346's "builders come in follow-up PRs"
+  meant? Command names (`index bills --build`, `query passages`), whether `govbot index bills`
+  should build by default, and whether `clone` (CLI or MCP) should build the index or a
+  separate step should.
 - Issue #31 has a volunteer (`@frankies2727`, no PR since May) — worth a comment before
   proposing this upstream, to avoid duplicated work.
 - #31 was filed before extraction landed in `actions/extract/`; confirm the remaining
   ask is the retrieval/projection half this builds, not extraction itself.
-- Index artifacts are large and fully derived from source text — confirm they stay
-  gitignored, never committed, in any eventual PR.
+- Index artifacts are large and fully derived from source text. The Go ones stay out of git;
+  the shipped ones live in each user's data folder (`<data folder>/index/`), never in a repo.
