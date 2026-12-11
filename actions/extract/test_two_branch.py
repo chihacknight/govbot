@@ -218,7 +218,8 @@ class SaveScript(unittest.TestCase):
         self.scraper_writes({md: json.dumps(theirs, indent=1), f"{BILLS}/HB1/substance.jsonl": '{"theirs": 1}\n',
                              "README.md": "# Florida: 2027 Regular Session\n\nMore words.\n"})
         ours = json.loads((self.ws / md).read_text())
-        ours["_processing"] = {"text_extraction_latest_update": "2027-02-02T00:00:00Z"}
+        ours["_processing"] = {"text_extraction_latest_update": "2027-02-02T00:00:00Z",
+                               "text_extraction_from_logs_update": "2027-01-20T00:00:00Z"}
         write(self.ws / md, json.dumps(ours, indent=2))
         write(self.ws / BILLS / "HB1" / "substance.jsonl", '{"ours": 1}\n')
         self.assertEqual(git(self.ws, "rev-parse", "--is-shallow-repository"), "true")
@@ -227,7 +228,8 @@ class SaveScript(unittest.TestCase):
         got = json.loads(self.repo.show("main", md))
         self.assertEqual(got["title"], "A retitled bill")
         self.assertEqual(got["_processing"], {"logs_latest_update": "2027-02-01T00:00:00Z",
-                                              "text_extraction_latest_update": "2027-02-02T00:00:00Z"})
+                                              "text_extraction_latest_update": "2027-02-02T00:00:00Z",
+                                              "text_extraction_from_logs_update": "2027-01-20T00:00:00Z"})
         self.assertEqual(self.repo.show("main", f"{BILLS}/HB1/substance.jsonl"), b'{"ours": 1}\n')
         self.assertIn(b"More words.", self.repo.show("main", "README.md"))
         self.assertEqual(git(self.ws, "rev-parse", "--is-shallow-repository"), "false")  # main's history fetched
@@ -491,6 +493,48 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.site.asked.count(f"/{first}-v2.xml"), 1)
         self.assertIn(f"{first}-v2", self.repo.show("main", f"{BILLS}/{first}/substance.jsonl").decode())
 
+    def test_a_version_pushed_after_the_checkout_with_an_earlier_time_is_extracted_next_run(self):
+        # the run's checkout (08:00) has HB1 due; format pushes a newer version scraped at 09:00; the run handles
+        # HB1 at 10:00 from its checkout. The stamp (10:00) is later than the newer version's time, so the clock
+        # rule called it extracted: the recorded version (08:00's) says it isn't.
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        now = lambda: (time.sleep(0.01), datetime.utcnow().isoformat() + "Z")[1]
+        md = self.ws / BILLS / "HB1" / "metadata.json"
+        d = json.loads(md.read_text())
+        due = d["_processing"]["logs_latest_update"] = now()
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(self.ws, "commit", "-qam", "HB1 scraped again (the checkout)")
+        git(self.ws, "push", "-q", "origin", "main")
+        fmt = self.repo.checkout("format")
+        md2 = fmt / BILLS / "HB1" / "metadata.json"
+        d = json.loads(md2.read_text())
+        d["versions"].append({"note": "Amended", "date": "2027-02-01",
+                              "links": [{"url": f"{self.site.url}/HB1-v2.xml", "media_type": "text/xml"}]})
+        newer = d["_processing"]["logs_latest_update"] = now()
+        write(md2, json.dumps(d, indent=2) + "\n")
+        git(fmt, "commit", "-qam", "format: HB1 amended")
+        git(fmt, "push", "-q", "origin", "main")
+        now()
+        rc, out, last = self.extract()  # from the checkout: HB1 as it was at "08:00"
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertIn("HB1: Bill updated since last extraction - processing", out)
+        self.assertEqual(self.site.asked.count("/HB1-v2.xml"), 0)
+        got = json.loads(self.repo.show("main", f"{BILLS}/HB1/metadata.json"))["_processing"]
+        self.assertEqual(got["logs_latest_update"], newer)  # format's version, merged
+        self.assertGreater(got["text_extraction_latest_update"], newer)  # the clock rule would skip it
+        self.assertEqual(got["text_extraction_from_logs_update"], due)  # the version extracted
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertIn("HB1: Bill updated since last extraction - processing", out)
+        self.assertIn("HB2: Already extracted - skipping", out)
+        self.assertEqual(self.site.asked.count("/HB1-v2.xml"), 1)
+        self.assertIn(b"HB1-v2", self.repo.show("main", f"{BILLS}/HB1/substance.jsonl"))
+        got = json.loads(self.repo.show("main", f"{BILLS}/HB1/metadata.json"))["_processing"]
+        self.assertEqual(got["text_extraction_from_logs_update"], newer)
+        rc, out, last = self.extract()  # and then it's done
+        self.assertIn("HB1: Already extracted - skipping", out)
+
     def test_a_run_killed_during_a_flush_saves_no_stamp(self):
         # review A finding 1: stamps reach main only with their bills' substance.jsonl
         hang = self.root / "hanging-builder"
@@ -533,3 +577,46 @@ class EndToEnd(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SkipCheck(unittest.TestCase):
+    """should_skip_bill_for_text_extraction in two-branch mode: versions, not clocks, once the version is known."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.bill = Path(self.tmp.name) / "HB1"
+        write(self.bill / "substance.jsonl", "{}\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def skips(self, processing, two_branch=True):
+        from utils.text_extraction import should_skip_bill_for_text_extraction
+        write(self.bill / "metadata.json", json.dumps({"identifier": "HB1", "_processing": processing}))
+        return should_skip_bill_for_text_extraction(self.bill / "metadata.json", two_branch=two_branch)
+
+    def test_extracted(self):
+        stamp = {"text_extraction_latest_update": "2027-01-10T10:00:00Z"}
+        # the version extracted is the bill's current one
+        self.assertTrue(self.skips({"logs_latest_update": "2027-01-10T09:00:00Z", **stamp,
+                                    "text_extraction_from_logs_update": "2027-01-10T09:00:00Z"}))
+        # another version, though its time is earlier than the stamp
+        self.assertFalse(self.skips({"logs_latest_update": "2027-01-10T09:00:00Z", **stamp,
+                                     "text_extraction_from_logs_update": "2027-01-10T08:00:00Z"}))
+        # extracted before the version was recorded: the clock rule
+        self.assertTrue(self.skips({"logs_latest_update": "2027-01-10T09:00:00Z", **stamp}))
+        self.assertFalse(self.skips({"logs_latest_update": "2027-01-10T11:00:00Z", **stamp}))
+        # the old layout never reads the version
+        os.remove(self.bill / "substance.jsonl")
+        write(self.bill / "files" / "a_extracted.txt", "words")
+        self.assertTrue(self.skips({"logs_latest_update": "2027-01-10T09:00:00Z", **stamp,
+                                    "text_extraction_from_logs_update": "2027-01-10T08:00:00Z"}, two_branch=False))
+
+    def test_unavailable(self):
+        recent = datetime.utcnow().isoformat() + "Z"
+        mark = lambda **v: {"text_extraction_unavailable": {"reason": "dead link", "checked_at": recent, **v}}
+        self.assertTrue(self.skips({"logs_latest_update": "2020-01-10T09:00:00Z",
+                                    **mark(from_logs_update="2020-01-10T09:00:00Z")}))
+        self.assertFalse(self.skips({"logs_latest_update": "2020-01-10T09:00:00Z",
+                                     **mark(from_logs_update="2020-01-10T08:00:00Z")}))
+        self.assertTrue(self.skips({"logs_latest_update": "2020-01-10T09:00:00Z", **mark()}))  # the clock rule

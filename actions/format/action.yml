@@ -294,7 +294,7 @@ runs:
 
               # Extraction's stamp from their side: _processing is top-level in metadata.json (the old
               # `.metadata._processing` path never matched, so extraction's stamp was dropped on every conflict)
-              THEIR_PROCESSING=$(git show :3:"$file" 2>/dev/null | jq -c '._processing // {} | {text_extraction_latest_update, text_extraction_unavailable} | with_entries(select(.value != null))' 2>/dev/null || echo "{}")
+              THEIR_PROCESSING=$(git show :3:"$file" 2>/dev/null | jq -c '._processing // {} | {text_extraction_latest_update, text_extraction_from_logs_update, text_extraction_unavailable} | with_entries(select(.value != null))' 2>/dev/null || echo "{}")
 
               # Keep our version (scraper is source of truth for bill data)
               git checkout --ours "$file"
@@ -338,7 +338,7 @@ runs:
                 # Resolve conflicts intelligently
                 CONFLICTED_FILES=$(git diff --name-only --diff-filter=U | grep metadata.json || true)
                 for file in $CONFLICTED_FILES; do
-                  THEIR_PROCESSING=$(git show :3:"$file" 2>/dev/null | jq -c '._processing // {} | {text_extraction_latest_update, text_extraction_unavailable} | with_entries(select(.value != null))' 2>/dev/null || echo "{}")
+                  THEIR_PROCESSING=$(git show :3:"$file" 2>/dev/null | jq -c '._processing // {} | {text_extraction_latest_update, text_extraction_from_logs_update, text_extraction_unavailable} | with_entries(select(.value != null))' 2>/dev/null || echo "{}")
                   git checkout --ours "$file" 2>/dev/null || true
                   if [ -n "$THEIR_PROCESSING" ] && [ "$THEIR_PROCESSING" != "{}" ]; then
                     jq --argjson proc "$THEIR_PROCESSING" '._processing = ((._processing // {}) + $proc)' "$file" > "$file.tmp" && mv "$file.tmp" "$file"

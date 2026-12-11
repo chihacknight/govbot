@@ -13,12 +13,12 @@
 #   (listed in the view's extract-unbuilt.txt, e.g. a run killed outright) are put back first.
 # - Originals never go on main: a staged bills/*/files/ path stops the save before the commit, and anything
 #   under bills/*/files/ that main would gain from us stops it before the push.
-# - main's conflicts: the scraper's metadata.json with extract's stamp put back (text_extraction_latest_update
-#   and text_extraction_unavailable, top-level _processing); ours for substance.jsonl and .windycivi/. Any other
-#   conflict, including a file deleted on one side (a bill removed from main while extract ran), stops the save
-#   with the merge aborted: a merge is never left open, and an open one is never committed. A merge this script
-#   started and couldn't end (killed) is marked in .git, and the next save aborts it; any other open merge
-#   stops the save.
+# - main's conflicts: the scraper's metadata.json with extract's keys put back (text_extraction_latest_update,
+#   text_extraction_from_logs_update and text_extraction_unavailable, top-level _processing); ours for
+#   substance.jsonl and .windycivi/. Any other conflict, including a file deleted on one side (a bill removed
+#   from main while extract ran), stops the save with the merge aborted: a merge is never left open, and an
+#   open one is never committed. A merge this script started and couldn't end (killed) is marked in .git, and
+#   the next save aborts it; any other open merge stops the save.
 #
 # env: FORCE_UPDATE=true pushes main with --force-with-lease (the action's force-update input).
 # Exit codes: 2 usage, 3 `files` not pushed (main neither), 4 an original on main, 5 main can't be merged (a
@@ -42,7 +42,7 @@ fi
 
 ORIGINALS=':(glob)country:us/**/bills/*/files/**'
 MERGE_MESSAGE="🔄 Auto-merge: kept scraper data + extraction metadata + substance"
-EXTRACT_KEYS='{text_extraction_latest_update, text_extraction_unavailable}'
+EXTRACT_KEYS='{text_extraction_latest_update, text_extraction_from_logs_update, text_extraction_unavailable}'
 
 MARK="$(git rev-parse --git-dir)/govbot-save-merge"  # the commit a merge save.sh started was merging in
 if git rev-parse -q --verify MERGE_HEAD >/dev/null; then

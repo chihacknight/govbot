@@ -596,6 +596,9 @@ def process_bills_in_batch(
                 # Two-branch mode writes the stamp later, at the flush, but it says when the bill was
                 # handled: a newer version format pushes meanwhile must still look newer than the stamp
                 handled_at = datetime.utcnow().isoformat() + "Z"
+                # ...and which version of the bill it was: the skip check compares versions, not clocks (a
+                # version pushed after our checkout can carry an earlier time than handled_at)
+                from_logs = logs_update_of(metadata_file) if two_branch is not None else None
                 if two_branch is not None:
                     files_dir = two_branch.files_dir(metadata_file)
                 else:
@@ -612,7 +615,7 @@ def process_bills_in_batch(
                     success_count += 1
                     # Update processing timestamp
                     if two_branch is not None:
-                        stamp = lambda mf=metadata_file, at=handled_at: update_text_extraction_timestamp(mf, at)
+                        stamp = lambda mf=metadata_file, at=handled_at, v=from_logs: update_text_extraction_timestamp(mf, at, v)
                     else:
                         update_text_extraction_timestamp(metadata_file)
                 elif unavailable_reason:
@@ -623,7 +626,7 @@ def process_bills_in_batch(
                     # periodically in case the source document changes.
                     unavailable_count += 1
                     if two_branch is not None:
-                        stamp = lambda mf=metadata_file, why=unavailable_reason, at=handled_at: mark_bill_unavailable(mf, why, at)
+                        stamp = lambda mf=metadata_file, why=unavailable_reason, at=handled_at, v=from_logs: mark_bill_unavailable(mf, why, at, v)
                     else:
                         mark_bill_unavailable(metadata_file, unavailable_reason)
                     unavailable_bills.append(
@@ -741,7 +744,13 @@ def should_skip_bill_for_text_extraction(metadata_file: Path, two_branch: bool =
         unavailable_info = processing_info.get("text_extraction_unavailable")
         if unavailable_info:
             checked_at = unavailable_info.get("checked_at")
-            if logs_timestamp and checked_at and logs_timestamp > checked_at:
+            checked_version = unavailable_info.get("from_logs_update")
+            if two_branch and checked_version is not None:
+                # the version checked is recorded: compare versions, not clocks
+                if logs_timestamp != checked_version:
+                    print(f"   🔍 {bill_id}: Bill updated since marked unavailable - processing")
+                    return False
+            elif logs_timestamp and checked_at and logs_timestamp > checked_at:
                 print(f"   🔍 {bill_id}: Bill updated since marked unavailable - processing")
                 return False
             if checked_at:
@@ -765,8 +774,15 @@ def should_skip_bill_for_text_extraction(metadata_file: Path, two_branch: bool =
             print(f"   🔍 {bill_id}: No extraction timestamp - processing")
             return False
 
-        # Check if the bill has been updated since last text extraction
-        if logs_timestamp and logs_timestamp > text_extraction_timestamp:
+        # Check if the bill has been updated since last text extraction. Two-branch mode records the version
+        # extracted (text_extraction_from_logs_update) and compares versions; bills extracted before that keep
+        # the clock rule.
+        extracted_version = processing_info.get("text_extraction_from_logs_update")
+        if two_branch and extracted_version is not None:
+            if logs_timestamp != extracted_version:
+                print(f"   🔍 {bill_id}: Bill updated since last extraction - processing")
+                return False
+        elif logs_timestamp and logs_timestamp > text_extraction_timestamp:
             # Bill has been updated since last text extraction - needs processing
             print(f"   🔍 {bill_id}: Bill updated since last extraction - processing")
             return False
@@ -805,13 +821,24 @@ def should_skip_bill_for_text_extraction(metadata_file: Path, two_branch: bool =
         return False
 
 
-def update_text_extraction_timestamp(metadata_file: Path, at: Optional[str] = None) -> None:
+NOT_READ = object()  # old layout: no version recorded
+
+
+def logs_update_of(metadata_file: Path) -> Optional[str]:
+    """The bill's logs_latest_update as the checkout has it now (None if it has none)."""
+    with open(metadata_file, "r", encoding="utf-8") as f:
+        return (json.load(f).get("_processing") or {}).get("logs_latest_update")
+
+
+def update_text_extraction_timestamp(metadata_file: Path, at: Optional[str] = None, from_logs=NOT_READ) -> None:
     """
     Update the text extraction timestamp in the metadata file.
 
     Args:
         metadata_file: Path to the metadata.json file
         at: the time the bill was handled (two-branch mode writes the stamp later); default now
+        from_logs: two-branch mode: the logs_latest_update of the version extracted, kept as
+            text_extraction_from_logs_update (none if that version had none)
     """
     try:
         with open(metadata_file, "r", encoding="utf-8") as f:
@@ -824,6 +851,11 @@ def update_text_extraction_timestamp(metadata_file: Path, at: Optional[str] = No
         metadata["_processing"]["text_extraction_latest_update"] = (
             at or datetime.utcnow().isoformat() + "Z"
         )
+        if from_logs is not NOT_READ:
+            if from_logs is None:
+                metadata["_processing"].pop("text_extraction_from_logs_update", None)
+            else:
+                metadata["_processing"]["text_extraction_from_logs_update"] = from_logs
 
         # Write back to file
         with open(metadata_file, "w", encoding="utf-8") as f:
@@ -833,7 +865,7 @@ def update_text_extraction_timestamp(metadata_file: Path, at: Optional[str] = No
         print(f"   ⚠️ Error updating text extraction timestamp for {metadata_file}: {e}")
 
 
-def mark_bill_unavailable(metadata_file: Path, reason: str, at: Optional[str] = None) -> None:
+def mark_bill_unavailable(metadata_file: Path, reason: str, at: Optional[str] = None, from_logs=NOT_READ) -> None:
     """
     Record that this bill's text is durably unavailable for a content-shaped
     reason (dead link, no text layer, JS-only placeholder) -- not a bug in
@@ -852,6 +884,8 @@ def mark_bill_unavailable(metadata_file: Path, reason: str, at: Optional[str] = 
             "reason": reason,
             "checked_at": at or datetime.utcnow().isoformat() + "Z",
         }
+        if from_logs is not NOT_READ and from_logs is not None:  # two-branch mode: the version checked
+            metadata["_processing"]["text_extraction_unavailable"]["from_logs_update"] = from_logs
 
         with open(metadata_file, "w", encoding="utf-8") as f:
             json.dump(metadata, f, indent=2)
