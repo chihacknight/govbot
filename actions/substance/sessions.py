@@ -1,0 +1,111 @@
+"""Which sessions a data repo holds, a state's settings, and which lines a run can carry over: shared by build,
+check, commit and lean, so the builder works for any repo, not only the session someone wrote settings for.
+
+- A repo's sessions are its `country:us/state:<st>/sessions/<session>/bills` folders. Most repos hold one; the
+  older `<st>-legislation` repos hold several, and each run builds one of them (--session).
+- A state's settings (states.json) apply to every session of the state. `checked_on` names the session someone
+  checked them against; lines for any other session say so in their not_checked. A state with no settings gets
+  empty ones (every rule is optional), and every line says that no one has checked the state's sources.
+"""
+import json, os, re
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def settings(st):
+    """The state's settings from states.json, or {} when it has none."""
+    return json.load(open(f"{HERE}/states.json")).get(st) or {}
+
+
+# A state with no settings: OpenStates' standard fields, read as their names say (state_settings_unchecked on
+# every line says no one checked that they mean that). Abstracts are labelled by their own note.
+DEFAULT_FIELDS = {"title": {"source": "state_title", "label": "title"},
+                  "subject": {"source": "state_tags", "label": "subjects"},
+                  "abstracts": {"source": "state_summary", "label": "abstract", "label_from_note": True}}
+# ... and the fields that aren't read without settings, with the sources their entries could be. A bill with
+# one filled never gets "none for this bill" or "not collected" for those sources: its status says unsure.
+UNSORTED_FIELDS = {"citations": ["state_statutes"],
+                   "documents": ["state_summary", "sponsor_statement", "fiscal_note", "committee_report",
+                                 "amendment_summary"]}
+
+
+def fields(cfg):
+    """Which metadata.json fields are read as which source: the settings', or the defaults with no settings."""
+    return cfg.get("fields", {}) if cfg else DEFAULT_FIELDS
+
+
+def sessions_base(st):
+    return f"country:us/state:{st}/sessions"
+
+
+def bills_base(st, sess):
+    return f"{sessions_base(st)}/{sess}/bills"
+
+
+def any_bills_re(st):
+    """A regex for the bills folder of any of the state's sessions (no trailing slash)."""
+    return rf"{re.escape(sessions_base(st))}/[^/]+/bills"
+
+
+def sessions_in(repo, st):
+    """The sessions the repo's folder holds bills for, sorted."""
+    base = f"{repo}/{sessions_base(st)}"
+    if not os.path.isdir(base):
+        return []
+    return sorted(s for s in os.listdir(base) if os.path.isdir(f"{base}/{s}/bills"))
+
+
+def pick(repo, st, given=None):
+    """The session to build: the one given, which the repo must hold, else the repo's only one.
+    Raises ValueError, saying what the repo holds, when that can't be told."""
+    found = sessions_in(repo, st)
+    if given:
+        if given not in found:
+            raise ValueError(f"the repo has no {bills_base(st, given)} (it holds: {', '.join(found) or 'none'})")
+        return given
+    if len(found) == 1:
+        return found[0]
+    if not found:
+        raise ValueError(f"the repo has no {sessions_base(st)}/<session>/bills folder")
+    raise ValueError(f"the repo holds {len(found)} sessions ({', '.join(found)}): give --session")
+
+
+def run_not_checked(cfg, sess):
+    """What the settings mean for every line of this session: [] when they were checked on it."""
+    if not cfg:
+        return [{"code": "state_settings_unchecked",
+                 "says": "No one has checked this state's bills to say which of its fields and documents count as "
+                         "which source (govbot has no settings for it). Its title, subjects and abstracts are copied from "
+                         "OpenStates' fields of those names (abstracts as summaries, labelled by their note) and its "
+                         "texts are read as they come; its documents and citations aren't sorted into sources, and "
+                         "what the state publishes comes only from govbot's source map."}]
+    checked = cfg.get("checked_on")
+    if checked != sess:
+        return [{"code": "settings_checked_on_other_session",
+                 "says": f"The settings that sorted this state's fields and documents into sources were checked on "
+                         f"its {checked} session, not on this one ({sess}). A field or document named differently "
+                         f"here can be missing or in the wrong source."}]
+    return []
+
+
+# The codes of the archive-document fetch's lines (build.py --documents). download_failed and placeholder_only
+# are on version lines too; a document's line (no version) has them only from the fetch.
+FETCH_CODES = {"fetched_later", "link_gone", "link_refused", "http_error", "too_big", "not_fetched_site_skipped",
+               "download_failed", "placeholder_only"}
+
+
+def fetched_url(line):
+    """The link of a line the archive-document fetch made (a document's line, no version, with a fetch-only
+    code), else None. A document held has its link in original.source_url."""
+    codes = {c["code"] for c in line["caveats"]} | {c["code"] for c in line["not_checked"]}
+    if line["version"] is not None or not codes & FETCH_CODES:
+        return None
+    return line["link"] or (line["original"] or {}).get("source_url")
+
+
+def carried_kind(line):
+    """A line a run without the fetch's record or the raw scrape keeps from the bill's current file
+    (build.py --carry-over): 'documents', 'earlier_scrape', or None."""
+    if line["how"] == "earlier_scrape":
+        return "earlier_scrape"
+    return "documents" if fetched_url(line) else None
