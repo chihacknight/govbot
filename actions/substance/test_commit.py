@@ -177,7 +177,8 @@ class Commit(unittest.TestCase):
         sys.path.insert(0, HERE)
         import lean
         body = lean.files_readme("Texas legislature: 89th Legislature, 2nd Called Session (2025) (892)",
-                                 "govbot-archive/tx-892", "country:us/state:tx/sessions/892/bills", True)
+                                 "govbot-archive/tx-892", "country:us/state:tx/sessions/892/bills", True,
+                                 moved_from_main=True)
         self.assertEqual(hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest(), "923388e53dd44c61f9e4fe73fda2b6393d90bc6c")
 
     def test_readme_on_the_files_side(self):
@@ -191,6 +192,12 @@ class Commit(unittest.TestCase):
         self.assertIn(f"`{BILLS}/{{bill id}}/files/`", text)
         self.assertIn("https://raw.githubusercontent.com/example-org/tx-892/files/{path}", text)
         self.assertNotIn("files/documents/", text)  # no documents on this files side: no line about them
+        self.assertIn("before they moved here", text)  # the lean clone's originals were on main
+        sys.path.insert(0, HERE)
+        import lean as lean_py
+        fresh = lean_py.files_readme("T", "o/r", BILLS, False).decode()
+        self.assertNotIn("before they moved here", fresh)  # a fresh repo's never were
+        self.assertIn("at the paths of their bills' folders on `main`", fresh)
         self.refused(self.run_readme("r1", "r2", "--github", "example-org/tx-892"), "already has a README")
         self.refused(self.run_readme("lean-main", "r3", "--github", "example-org/tx-892"), "not a files side")
         self.refused(self.run_readme("lean-files", "files", "--github", "example-org/tx-892"), "new local --readme-branch")

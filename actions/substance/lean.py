@@ -40,9 +40,12 @@ def fail(why):
     sys.exit(f"lean.py: refused: {why}")
 
 
-def files_readme(title, github, rel_base, has_documents):
-    """The files branch's README.md, as bytes. rel_base: the one session's bills folder, or None for several."""
+def files_readme(title, github, rel_base, has_documents, moved_from_main=False):
+    """The files branch's README.md, as bytes. rel_base: the one session's bills folder, or None for several.
+    moved_from_main: the lean clone's README (the originals were on main before); a fresh repo's never were."""
     folder = (rel_base or "country:us/state:{state}/sessions/{session}/bills").replace("/bills", "/bills/{bill id}/files/")
+    where = ("at the same paths they had on `main` before they moved here" if moved_from_main
+             else "at the paths of their bills' folders on `main`")
     docs = ("- `files/documents/`: documents (analyses, fiscal notes, committee reports) Govbot fetched after the\n"
             "  session from the links the state published; their lines in `substance.jsonl` say when.\n") if has_documents else ""
     return textwrap.dedent(f"""\
@@ -51,7 +54,7 @@ def files_readme(title, github, rel_base, has_documents):
         **Originals only, bytes as received. For the data, use `main`.**
 
         This branch holds the documents behind this session's bills, exactly as the state's sites sent them
-        (PDFs and web pages), at the same paths they had on `main` before they moved here:
+        (PDFs and web pages), {where}:
         `{folder}`.
 
         - Each bill's `substance.jsonl` on `main` says, line by line, which file here its words were read from
@@ -92,7 +95,7 @@ def readme(st, repo, git):
     github = arg("--github") or re.sub(r"\.git$", "", re.sub(r"^.*github\.com[:/]", "", origin))
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", github):
         fail(f"can't tell the GitHub repo from {github!r}: give --github org/repo")
-    body = files_readme(m.group(1), github, rel_base, any("/files/documents/" in p for p in have))
+    body = files_readme(m.group(1), github, rel_base, any("/files/documents/" in p for p in have), moved_from_main=True)
     blob = subprocess.run(["git", "-C", repo, "hash-object", "-w", "--stdin"], input=body, capture_output=True,
                           check=True).stdout.decode().strip()
     with tempfile.TemporaryDirectory() as tmp:
