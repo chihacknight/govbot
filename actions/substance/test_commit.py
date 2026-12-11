@@ -6,6 +6,10 @@
 import hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# No git identity needed on the machine: the commits these tests make (and commit.py/lean.py make) use this one.
+for _k, _v in (("AUTHOR_NAME", "t"), ("AUTHOR_EMAIL", "t@example.org"), ("COMMITTER_NAME", "t"),
+               ("COMMITTER_EMAIL", "t@example.org")):
+    os.environ.setdefault(f"GIT_{_k}", _v)
 SESS = json.load(open(f"{HERE}/states.json"))["tx"]["checked_on"]
 BILLS = f"country:us/state:tx/sessions/{SESS}/bills"
 PDF, PDF_BYTES = "files/HB1_Introduced.pdf", b"%PDF made up"
@@ -44,9 +48,10 @@ class Commit(unittest.TestCase):
                 line["original"] = {"branch": branch, "path": f"{BILLS}/{b}/{PDF.replace('HB1', b)}",
                                     "sha256": sha or hashlib.sha256(PDF_BYTES).hexdigest(), "bytes": len(PDF_BYTES)}
             open(f"{self.out}/tx/{SESS}/{b}/substance.jsonl", "w").write(json.dumps(line) + "\n")
-        json.dump({"bills": len(bills), "limit": None, "repo_commit": self.head, "repo_changes": 0},
+        json.dump({"bills": len(bills), "lines": len(bills), "made_by": "govbot substance builder abc", "limit": None,
+                   "repo_commit": self.head, "repo_changes": 0},
                   open(f"{self.out}/tx.stats.json", "w"))
-        json.dump({"ok": True, "files": len(bills), "originals": {"rehash": "all"},
+        json.dump({"ok": True, "files": len(bills), "lines": len(bills), "originals": {"rehash": "all"},
                    "made_by": ["govbot substance builder abc"]}, open(f"{self.out}/tx.checks.json", "w"))
         if docs:
             os.makedirs(f"{self.out}/blobs", exist_ok=True)
@@ -117,6 +122,16 @@ class Commit(unittest.TestCase):
         st = json.load(open(f"{self.out}/tx.stats.json")); st["repo_commit"] = "0" * 40
         json.dump(st, open(f"{self.out}/tx.stats.json", "w"))
         self.refused(self.run_commit(), "read the repo at")
+
+    def test_checks_from_another_run(self):
+        """Review #480, 1: a checks.json left by an earlier run (build.py crashed before writing a new one)
+        isn't this run's: other builder, or another number of lines."""
+        c = json.load(open(f"{self.out}/tx.checks.json")); c["made_by"] = ["govbot substance builder old"]
+        json.dump(c, open(f"{self.out}/tx.checks.json", "w"))
+        self.refused(self.run_commit(), "not from this run")
+        c["made_by"] = ["govbot substance builder abc"]; c["lines"] = 5
+        json.dump(c, open(f"{self.out}/tx.checks.json", "w"))
+        self.refused(self.run_commit(), "not from this run")
 
     def test_local_changes_in_made_by(self):
         c = json.load(open(f"{self.out}/tx.checks.json")); c["made_by"] = ["govbot substance builder abc +local changes"]

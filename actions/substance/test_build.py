@@ -7,6 +7,10 @@ were checked on, and a repo holding several sessions (sessions.py). Made-up repo
 import hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# No git identity needed on the machine: the commits these tests make (and commit.py/lean.py make) use this one.
+for _k, _v in (("AUTHOR_NAME", "t"), ("AUTHOR_EMAIL", "t@example.org"), ("COMMITTER_NAME", "t"),
+               ("COMMITTER_EMAIL", "t@example.org")):
+    os.environ.setdefault(f"GIT_{_k}", _v)
 TX_CHECKED = json.load(open(f"{HERE}/states.json"))["tx"]["checked_on"]
 PDF = b"%PDF made up"
 # As govbot extract writes it: its header lines, a line of '=', the words.
@@ -61,6 +65,20 @@ class AnyRepo(unittest.TestCase):
 
     def codes(self, l):
         return {c["code"] for c in l["not_checked"]}
+
+    def test_a_crashed_check_leaves_no_old_checks(self):
+        """Review #480, 1: the run's checks.json is removed before the checks run, so a crash in them (here a
+        check.run that raises) can't leave the last run's passing one for commit.py."""
+        make_bill(self.repo, "tx", TX_CHECKED, "HB1")
+        commit_all(self.repo)
+        self.assertEqual(self.build("tx").returncode, 0)
+        self.assertTrue(os.path.exists(f"{self.out}/tx.checks.json"))
+        crash = ("import runpy, sys; sys.path.insert(0, %r); import check; check.run = lambda *a, **k: 1 / 0; "
+                 "sys.argv = [%r, 'tx', '--repo', %r, '--out', %r]; runpy.run_path(sys.argv[0], run_name='__main__')"
+                 % (HERE, f"{HERE}/build.py", self.repo, self.out))
+        r = subprocess.run([sys.executable, "-c", crash], capture_output=True, text=True)
+        self.assertIn("ZeroDivisionError", r.stderr)
+        self.assertFalse(os.path.exists(f"{self.out}/tx.checks.json"))
 
     def test_a_state_with_no_settings(self):
         self.assertNotIn("fl", json.load(open(f"{HERE}/states.json")))

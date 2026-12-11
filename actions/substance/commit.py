@@ -96,6 +96,9 @@ def main():
         fail(f"the repo has uncommitted changes in {rel_base}: the run didn't read what HEAD holds")
     if len(checks["made_by"]) != 1 or "+local changes" in checks["made_by"][0]:
         fail(f"made_by must be one builder commit without local changes, not {checks['made_by']}")
+    if checks["made_by"] != [stats.get("made_by")] or checks["lines"] != stats.get("lines"):
+        fail(f"{out}/{st}.checks.json is not from this run's stats.json (made_by {checks['made_by']} vs "
+             f"{stats.get('made_by')!r}, lines {checks['lines']} vs {stats.get('lines')}): re-run build.py")
     for b in filter(None, (branch, files_branch)):
         if subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{b}"],
                           capture_output=True).returncode == 0:
