@@ -39,7 +39,6 @@ SERVER = "refs/remotes/origin/files"  # in the view: the server's tip when last 
 FETCH_BATCH = 2000  # blobs per request (GitHub refuses one request for tens of thousands)
 MIN_GIT = (2, 37)  # the oldest git these tests ran on (2.37.1; also 2.50.1); GitHub's runners have newer
 NO_LAZY = {"GIT_NO_LAZY_FETCH": "1"}
-ORIGINAL_RE = re.compile(r"^country:us/state:[^/]+/sessions/[^/]+/bills/[^/]+/files/")
 AUTHOR = {"GIT_AUTHOR_NAME": "GitHub Action", "GIT_AUTHOR_EMAIL": "action@github.com",
           "GIT_COMMITTER_NAME": "GitHub Action", "GIT_COMMITTER_EMAIL": "action@github.com"}
 
@@ -62,26 +61,45 @@ def git(*args, cwd=None, git_dir=None, input=None, env=None, text=True, check=Tr
     return r
 
 
+MARKER = ".windycivi/layout"  # on main; "two_branch" in a fresh repo (written by seed and the fresh-repo tool)
+
+
 def layout(workspace: Path) -> str:
-    """Which layout the data repo checked out at `workspace` has:
-    - "two_branch": the server has a `files` branch, or the repo is new (no originals anywhere yet);
-    - "old_layout": no `files` branch and the originals are on main (a repo not moved yet): extract as before.
-    Refuses when main's substance.jsonl points at a `files` branch the server doesn't have: originals never go
-    back on main."""
-    has_files = git("ls-remote", "--heads", "origin", f"refs/heads/{BRANCH}", cwd=workspace).stdout.strip()
-    if has_files:
-        return "two_branch"
-    names = git("ls-tree", "-r", "--name-only", "-z", "HEAD", cwd=workspace).stdout.split("\0")
-    if any(ORIGINAL_RE.match(n) for n in names):
-        return "old_layout"
+    """Which layout the data repo checked out at `workspace` has, from main's marker (MARKER):
+    - "two_branch": the marker says so (the repo was made fresh: seeded, or moved by the fresh-repo tool). Its
+      `files` branch may not exist yet (a new repo: extract's first save makes it), unless main's
+      substance.jsonl already points at it: then it refuses, since originals never go back on main.
+    - "old_layout": no marker (every repo not made fresh, whether or not it has originals on main yet):
+      extract runs as before. Refuses when the server has a `files` branch or main's substance.jsonl points at
+      one anyway: something made the repo two-branch without its marker.
+    A layout is never guessed from what main holds: a repo with no originals yet isn't a fresh repo."""
+    marker_file = Path(workspace) / MARKER
+    marker = marker_file.read_text(encoding="utf-8").strip() if marker_file.exists() else None
+    if marker not in (None, "two_branch"):
+        raise Refused(f"{MARKER} says {marker!r}; the layouts extract knows are two_branch, or none (old layout)")
     pointing = git("grep", "-l", "-F", '"branch": "files"', "HEAD", "--", "*substance.jsonl",
                    cwd=workspace, check=False)
-    if pointing.returncode == 0:
-        first = pointing.stdout.split("\n", 1)[0].split(":", 1)[-1]
-        raise Refused(f"main's substance.jsonl points at originals on a `files` branch the server doesn't have "
-                      f"(e.g. {first}). Extract stops rather than put originals on main; the files branch has to "
-                      f"come back first.")
-    return "two_branch"
+    points = pointing.stdout.split("\n", 1)[0].split(":", 1)[-1] if pointing.returncode == 0 else None
+    try:
+        has_files = bool(git("ls-remote", "--heads", "origin", f"refs/heads/{BRANCH}", cwd=workspace).stdout.strip())
+    except GitFailed as e:
+        if marker is None and not points:  # an old-layout repo: don't let a passing network failure stop it
+            print(f"::warning::couldn't ask the server for a files branch ({e}); no {MARKER}, so the old layout",
+                  file=sys.stderr)
+            return "old_layout"
+        raise
+    if marker == "two_branch":
+        if points and not has_files:
+            raise Refused(f"main's substance.jsonl points at originals on a `files` branch the server doesn't have "
+                          f"(e.g. {points}). Extract stops rather than put originals on main; the files branch has "
+                          f"to come back first.")
+        return "two_branch"
+    if has_files or points:
+        raise Refused(f"main has no {MARKER} marker, but " + ("the server has a `files` branch" if has_files else
+                      f"its substance.jsonl points at a `files` branch (e.g. {points})") + ": the repo was made "
+                      f"two-branch without its marker. Extract stops rather than put originals on main; add the "
+                      f"marker (two_branch) to main if the repo is fresh.")
+    return "old_layout"
 
 
 def git_version() -> Tuple[int, ...]:
@@ -369,7 +387,12 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         if args.cmd == "layout":
-            print(layout(args.workspace))
+            try:
+                print(layout(args.workspace))
+            except GitFailed as e:
+                print(f"::error::Couldn't tell the repo's layout: the server didn't answer ({e}). Nothing was "
+                      "extracted, so nothing can land in the wrong place; the next run tries again.", file=sys.stderr)
+                return 1
         else:
             v = FilesView(args.git_dir)
             v.held = v.blobs_on_disk()  # what the run fetched and wrote: a push must add nothing to it

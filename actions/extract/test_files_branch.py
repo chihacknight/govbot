@@ -39,7 +39,7 @@ class Server:
     """A data repo on a local server: main with the data, and (unless new) a files branch with two bills'
     originals."""
 
-    def __init__(self, root: Path, with_files=True, originals_on_main=False, allow_filter=True):
+    def __init__(self, root: Path, with_files=True, originals_on_main=False, allow_filter=True, marker="two_branch"):
         self.root = root
         self.bare = root / "srv" / "vi.git"
         self.src = root / "src"
@@ -49,6 +49,8 @@ class Server:
             if originals_on_main:
                 write(self.src / BILLS / b / "files" / f"{b}.pdf", f"%PDF {b}")
         write(self.src / "README.md", "# Virgin Islands: 36th Legislature\n")
+        if marker:
+            write(self.src / ".windycivi" / "layout", marker + "\n")
         git(self.src, "add", "-A")
         git(self.src, "commit", "-qm", "data")
         git(root, "init", "-q", "--bare", str(self.bare))
@@ -249,32 +251,65 @@ class NewBranch(unittest.TestCase):
 
 
 class Layout(unittest.TestCase):
-    def check(self, want, **server):
-        with tempfile.TemporaryDirectory() as t:
-            ws = Server(Path(t), **server).checkout()
-            return fb.layout(ws) if want != "refused" else ws
+    """main's .windycivi/layout marker decides; no marker is the old layout, whatever main holds."""
 
-    def test_a_repo_with_a_files_branch(self):
-        self.assertEqual(self.check("two_branch"), "two_branch")
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def layout(self, **server):
+        self.server = Server(self.root, **server)
+        return fb.layout(self.server.checkout())
+
+    def refused(self, **server):
+        with self.assertRaises(fb.Refused) as e:
+            self.layout(**server)
+        return str(e.exception)
+
+    def test_a_fresh_repo_with_its_files_branch(self):
+        self.assertEqual(self.layout(), "two_branch")
+
+    def test_a_fresh_repo_before_its_first_save(self):
+        self.assertEqual(self.layout(with_files=False), "two_branch")
 
     def test_a_repo_not_moved_yet(self):
-        self.assertEqual(self.check("old_layout", with_files=False, originals_on_main=True), "old_layout")
+        self.assertEqual(self.layout(with_files=False, originals_on_main=True, marker=None), "old_layout")
 
-    def test_a_new_repo(self):
-        self.assertEqual(self.check("two_branch", with_files=False), "two_branch")
+    def test_a_repo_with_no_originals_yet_is_not_a_fresh_repo(self):
+        # review A finding 3: va-2027, ca-20272028 ... have none on main; without the marker they stay as they are
+        self.assertEqual(self.layout(with_files=False, marker=None), "old_layout")
+
+    def test_a_files_branch_without_the_marker_stops(self):
+        self.assertIn("the server has a `files` branch", self.refused(marker=None))
+
+    def test_an_unknown_marker_stops(self):
+        self.assertIn("'three_branch'", self.refused(marker="three_branch"))
 
     def test_substance_pointing_at_a_missing_files_branch_stops(self):
-        with tempfile.TemporaryDirectory() as t:
-            server = Server(Path(t), with_files=False)
-            write(server.src / BILLS / "HB1" / "substance.jsonl",
-                  json.dumps({"original": {"branch": "files", "path": "x"}}) + "\n")
-            git(server.src, "add", "-A")
-            git(server.src, "commit", "-qm", "substance")
-            git(server.src, "push", "-q", str(server.bare), "main")
-            ws = server.checkout()
-            with self.assertRaises(fb.Refused) as e:
-                fb.layout(ws)
-            self.assertIn("points at originals on a `files` branch the server doesn't have", str(e.exception))
+        server = Server(self.root, with_files=False)
+        write(server.src / BILLS / "HB1" / "substance.jsonl",
+              json.dumps({"original": {"branch": "files", "path": "x"}}) + "\n")
+        git(server.src, "add", "-A")
+        git(server.src, "commit", "-qm", "substance")
+        git(server.src, "push", "-q", str(server.bare), "main")
+        with self.assertRaises(fb.Refused) as e:
+            fb.layout(server.checkout())
+        self.assertIn("points at originals on a `files` branch the server doesn't have", str(e.exception))
+
+    def test_a_server_that_doesnt_answer(self):
+        # old layout: extraction goes on as before; a fresh repo: stops (it can't tell where files are)
+        for marker, want in ((None, "old_layout"), ("two_branch", fb.GitFailed)):
+            with tempfile.TemporaryDirectory() as t:
+                ws = Server(Path(t), with_files=False, marker=marker).checkout()
+                git(ws, "remote", "set-url", "origin", f"file://{t}/gone.git")
+                if want == "old_layout":
+                    self.assertEqual(fb.layout(ws), "old_layout")
+                else:
+                    with self.assertRaises(want):
+                        fb.layout(ws)
 
 
 if __name__ == "__main__":

@@ -85,8 +85,9 @@ runs:
         ACTION_PATH: ${{ github.action_path }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
-        # Refuses (exit 3, with an ::error:: line) when main's substance.jsonl points at a files branch the
-        # server doesn't have: originals never go back on main.
+        # main's .windycivi/layout marker decides (written by seed and the fresh-repo tool); no marker is the old
+        # layout. Refuses (exit 3, with an ::error:: line) when the layout and the repo disagree, e.g. main's
+        # substance.jsonl points at a files branch the server doesn't have: originals never go back on main.
         LAYOUT=$(python3 "$ACTION_PATH/utils/files_branch.py" layout --workspace .)
         echo "📐 Layout: $LAYOUT"
         if [ "$LAYOUT" != "two_branch" ]; then
@@ -104,13 +105,17 @@ runs:
         TOP=$(git -C "$ACTION_PATH" rev-parse --show-toplevel 2>/dev/null || true)
         if [ -n "$TOP" ] && [ "$TOP" = "$(cd "$ACTION_PATH/../.." && pwd -P)" ]; then
           SHA=$(git -C "$ACTION_PATH" rev-parse HEAD)  # a checkout of govbot itself (`uses: ./actions/extract`)
-        elif [[ "$ACTION_PATH" =~ /_actions/([^/]+)/([^/]+)/([^/]+)/actions/extract/?$ ]]; then
-          OWNER_REPO="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}" REF="${BASH_REMATCH[3]}"
+        elif [[ "$ACTION_PATH" =~ /_actions/([^/]+)/([^/]+)/(.+)/actions/extract/?$ ]]; then
+          OWNER_REPO="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}" REF="${BASH_REMATCH[3]}"  # a branch may hold "/"
           if [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
             SHA="$REF"
           else
-            SHA=$(git ls-remote "https://github.com/$OWNER_REPO" "refs/heads/$REF" "refs/tags/$REF^{}" "refs/tags/$REF" \
-                  | awk 'NR==1 {print $1}')
+            # A branch's commit; for a tag, the commit it names (an annotated tag's line ending in ^{}), not
+            # the tag object.
+            SHA=$(git ls-remote "https://github.com/$OWNER_REPO" "refs/heads/$REF" "refs/tags/$REF" "refs/tags/$REF^{}" \
+                  | awk -v ref="$REF" '$2 == "refs/heads/" ref {head = $1} $2 == "refs/tags/" ref "^{}" {peeled = $1}
+                                       $2 == "refs/tags/" ref {tag = $1}
+                                       END {print head ? head : (peeled ? peeled : tag)}')
           fi
         fi
         if ! [[ "${SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
