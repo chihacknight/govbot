@@ -51,5 +51,9 @@ stops at the first that fails, and prints one line per repo. For each repo, base
 - Links of the form `https://raw.githubusercontent.com/<org>/<repo>/files/<path>` stop working. Use the commit:
   `https://raw.githubusercontent.com/<org>/<repo>/<commit>/<path>`, where `<commit>` is what
   `git ls-remote https://github.com/<org>/<repo> refs/govbot/files` prints.
+- **Before the first fresh repo is archived** (moved to the archive org by a transfer): test on a scratch repo
+  that `refs/govbot/files`, and the files only it reaches, survive a transfer and answer at the new name.
+  The GitHub test made when the ref was adopted left the transfer out: no repo with this ref was being
+  transferred then.
 - Each `substance.jsonl` line still says `"branch": "files"`. In the schema that value now means
   `refs/govbot/files`, so no line changes.
