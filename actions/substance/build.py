@@ -406,19 +406,26 @@ def carried_lines(bill_dir):
 
 def missing_originals(bill_key, bill_dir, files):
     """--files-root: stop when the bill's folder isn't there, or an original its current substance.jsonl names
-    on the files branch isn't (a fetch that failed or got nothing): its text lines would turn into 'link only'
-    while the files branch holds the text."""
+    on the files branch isn't, or the extracted text beside it when the line holds that text (a fetch that failed
+    or got nothing): its lines would turn into 'link only' or 'tried_failed' while the files branch holds them."""
     if not os.path.isdir(files):
         sys.exit(f"{bill_key}: no {files} under --files-root: this bill's originals weren't put there")
     if not os.path.exists(f"{bill_dir}/substance.jsonl"):
         return
     gone = []
     for x in open(f"{bill_dir}/substance.jsonl", encoding="utf-8"):
-        o = (json.loads(x) if x.strip() else {}).get("original") or {}
-        if o.get("branch") == "files" and o.get("path") and not os.path.exists(f"{FILES_ROOT}/{o['path']}"):
-            gone.append(o["path"])
+        l = json.loads(x) if x.strip() else {}
+        o = l.get("original") or {}
+        if o.get("branch") != "files" or not o.get("path"):
+            continue
+        need = [o["path"]]
+        if l.get("status") == "have" and l.get("how") == "extracted" and l.get("version") is not None:
+            # a version's text extract saved beside its original (a fetched document's text is in its line)
+            d, fn = os.path.split(o["path"])
+            need.append(f"{d}/{text_name(fn, l.get('read_from') or '')}")
+        gone += [p for p in need if not os.path.exists(f"{FILES_ROOT}/{p}")]
     if gone:
-        sys.exit(f"{bill_key}: {len(gone)} original(s) its substance.jsonl names on files aren't under --files-root "
+        sys.exit(f"{bill_key}: {len(gone)} file(s) its substance.jsonl names on files aren't under --files-root "
                  f"(e.g. {gone[0]})")
 
 

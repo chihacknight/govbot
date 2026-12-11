@@ -255,8 +255,15 @@ class ForExtract(unittest.TestCase):
         os.remove(f"{self.froot}/{self.base}/HB1/files/HB1_Introduced_extracted.txt")
         r = self.build(f"{self.tmp.name}/out2", "--carry-over")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn(f"original(s) its substance.jsonl names on files aren't under --files-root "
+        self.assertIn(f"file(s) its substance.jsonl names on files aren't under --files-root "
                       f"(e.g. {self.base}/HB1/files/HB1_Introduced.pdf)", r.stderr)
+        # review 2: only the extracted text missing (the line would become tried_failed)
+        write(f"{self.froot}/{self.base}/HB1/files/HB1_Introduced.pdf", PDF)
+        r = self.build(f"{self.tmp.name}/out3", "--carry-over")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"(e.g. {self.base}/HB1/files/HB1_Introduced_extracted.txt)", r.stderr)
+        write(f"{self.froot}/{self.base}/HB1/files/HB1_Introduced_extracted.txt", TEXT)
+        self.assertEqual(self.build(f"{self.tmp.name}/out4", "--carry-over").returncode, 0)
 
     def test_an_empty_bills_list_is_refused_in_one_line(self):
         names = f"{self.tmp.name}/bills.txt"
