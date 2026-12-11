@@ -84,6 +84,8 @@ def main():
     head = git("rev-parse", "HEAD").strip()
     if stats.get("limit"):
         fail(f"the run was a sample (--limit {stats['limit']}), not the whole session")
+    if stats.get("only_bills") or stats.get("files_root"):
+        fail("the run built only some bills (--bills) or read originals outside the repo (--files-root): that's extract's run, not one to commit here")
     if not checks["ok"]:
         fail(f"{out}/{st}.checks.json is not ok")
     if checks["originals"]["rehash"] != "all":

@@ -24,6 +24,16 @@ usage: python3 -I build.py <st> --repo <data repo> --out <dir> [--session S] [--
                   path extract uses); <out>/<st>.documents.json lists those files, to be added with the
                   lines. Needs BeautifulSoup (extract's environment).
   --rehash-sample: re-hash N of the originals the lines point to, at random, instead of all of them.
+For govbot extract's run in CI (fresh repos, two-branch mode):
+  --files-root:   read each bill's files/ under this folder instead of the repo (the originals of the bills
+                  being built, taken from the files branch), at the same relative paths.
+  --bills:        a file with one bill folder name per line: build only those (with --limit, a sample of them).
+  --carry-over:   keep the lines this run can't make again from the bill's current substance.jsonl in the
+                  repo, unchanged: the fetched documents' lines when --documents isn't given, and the earlier
+                  scrape's lines when --raw isn't given. Without it, a state with an earlier_scrape for the
+                  session needs --raw.
+  --made-by:      what made the lines, as 'govbot substance builder <commit> (run <url>)'; by default the
+                  commit of the folder this program runs from.
 Needs jsonschema for the checks.
 """
 import csv, hashlib, importlib.util, json, os, platform, re, subprocess, sys, collections, datetime
@@ -58,7 +68,12 @@ def made_by():
     return f"govbot substance builder {commit or 'unknown commit'}" + (" +local changes" if dirty else "")
 
 
-MADE_BY = made_by()
+FILES_ROOT = arg("--files-root")
+BILLS = arg("--bills")
+CARRY = "--carry-over" in sys.argv
+MADE_BY = arg("--made-by") or made_by()
+if not MADE_BY.startswith("govbot substance builder "):
+    sys.exit("--made-by must start with 'govbot substance builder '")
 SOURCES = ["state_title", "state_tags", "state_statutes", "state_summary", "sponsor_statement",
            "fiscal_note", "committee_report", "state_text", "pdf_text", "amendment_text", "amendment_summary"]
 TEXT_SOURCES = {"state_text", "pdf_text", "amendment_text"}
@@ -321,6 +336,10 @@ def load_earlier(cfg, sess):
     e = cfg.get("earlier_scrape")
     if not e or e.get("session") != sess:
         return {}
+    if RAW is None:
+        if CARRY:  # its lines are kept from each bill's current substance.jsonl
+            return {}
+        sys.exit(f"{e['raw_repo']}: this session's settings read an earlier scrape: give --raw, or --carry-over")
     repo = f"{RAW}/{e['raw_repo']}"
     st = e["raw_repo"].split("-")[0]
     names = subprocess.run(["git", "-C", repo, "ls-tree", "--name-only", e["commit"], f"_data/{st}/"],
@@ -364,9 +383,24 @@ def extract_reasons(rec):
     return [c if c in CAVEATS else {"code": c, "says": f"Govbot's extract step gave the reason '{c}'."} for c in reasons]
 
 
+def carried_lines(bill_dir):
+    """--carry-over: ({link: [lines]} of the fetch's lines, [earlier scrape lines]) from the bill's current
+    substance.jsonl, each only when this run lacks its input (--documents, --raw)."""
+    if not CARRY or not os.path.exists(f"{bill_dir}/substance.jsonl"):
+        return {}, []
+    current = [json.loads(x) for x in open(f"{bill_dir}/substance.jsonl", encoding="utf-8") if x.strip()]
+    docs = collections.defaultdict(list)
+    if not DOCS:
+        for l in current:
+            if sessions.fetched_url(l):
+                docs[sessions.fetched_url(l)].append(l)
+    return docs, ([l for l in current if l["how"] == "earlier_scrape"] if RAW is None else [])
+
+
 def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
     md = json.load(open(f"{bill_dir}/metadata.json"))
-    files = f"{bill_dir}/files"
+    files = f"{FILES_ROOT}/{rel_dir}/files" if FILES_ROOT else f"{bill_dir}/files"
+    carried_docs, carried_earlier = carried_lines(bill_dir)
     have_src = collections.defaultdict(list)
     searched = collections.defaultdict(list)  # source -> what a fixed pattern searched and didn't find (decision 2)
     fields = cfg.get("fields", {})
@@ -620,8 +654,14 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
         links = d.get("links") or [{}]
         fetched = next((FETCHED[(rel_dir, x.get("url"))] for x in links if (rel_dir, x.get("url")) in FETCHED), None)
         held = None  # the document's original, when govbot holds it with its text
+        carried = next((carried_docs.pop(x.get("url")) for x in links if x.get("url") in carried_docs), None)
         if fetched:
             held = add_fetched(d, s, common, links, fetched)
+        elif carried:  # --carry-over: the fetch's lines for this document, as they are
+            for l in carried:
+                add(l)
+            stats["carried_over"]["documents"] += len(carried)
+            held = next((l["original"] for l in carried if l["status"] == "have"), None)
         else:
             lk = links[0]
             kind = kind_of(lk.get("media_type"))
@@ -700,7 +740,11 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
 
     # 5. A field the scraper no longer collects, from an earlier scrape (only when nothing else has it).
     e = cfg.get("earlier_scrape")
-    if e:
+    if e and carried_earlier:  # --carry-over without --raw: this bill's earlier scrape lines, as they are
+        for l in carried_earlier:
+            add(l)
+        stats["carried_over"]["earlier_scrape"] += len(carried_earlier)
+    elif e:
         old = earlier.get(md.get("identifier", "").replace(" ", "")) or earlier.get(os.path.basename(bill_dir))
         s = e["source"]
         if old:
@@ -788,8 +832,15 @@ def main():
              "documents_fetched": collections.Counter(), "documents_renamed": collections.Counter(), "documents_to_add": [],
              "documents_label_differs": collections.Counter(), "duplicate_ids_merged": collections.Counter(),
              "placeholders": collections.Counter(),
-             "abstracts_unmapped": collections.Counter(), "earlier_not_needed": collections.Counter()}
+             "abstracts_unmapped": collections.Counter(), "earlier_not_needed": collections.Counter(),
+             "carried_over": collections.Counter(), "files_root": bool(FILES_ROOT), "only_bills": BILLS is not None}
     names = sorted(os.listdir(bills_dir))
+    if BILLS is not None:  # only these bills (extract's run: the bills it just handled)
+        wanted = {x.strip() for x in open(BILLS, encoding="utf-8") if x.strip()}
+        missing = sorted(wanted - set(names))
+        if missing:
+            sys.exit(f"{st}: --bills names bills the session doesn't have: {', '.join(missing[:5])}")
+        names = [n for n in names if n in wanted]
     if limit:  # spread the sample across the session, not the first N folders
         names = names[::max(1, len(names) // limit)][:limit]
     built = set()
@@ -815,6 +866,7 @@ def main():
                 stats["caveats"][f"{l['source']}:{c['code']}"] += 1
             if l["text"]:
                 stats["text_bytes"] += len(l["text"].encode())
+    stats["made_by"] = MADE_BY
     stats["made_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     # The commit the repo was read at, and whether its session folder had uncommitted changes: step 7 commits
     # only onto that commit, and only from a clean folder (the run reads the files, not the commit).
@@ -833,7 +885,7 @@ def main():
     sys.path.insert(0, HERE)
     import check
     sample = arg("--rehash-sample")
-    result = check.run(st, REPO, OUT, built=built, rehash_sample=int(sample) if sample else None)
+    result = check.run(st, REPO, OUT, built=built, rehash_sample=int(sample) if sample else None, files_root=FILES_ROOT)
     json.dump(result, open(f"{OUT}/{st}.checks.json", "w"), indent=1)
     print(check.summary(result))
     if not result["ok"]:

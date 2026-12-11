@@ -1,5 +1,5 @@
-"""Which sessions a data repo holds, and a state's settings: shared by build, check, commit and lean, so the
-builder works for any repo, not only the session someone wrote settings for.
+"""Which sessions a data repo holds, a state's settings, and which lines a run can carry over: shared by build,
+check, commit and lean, so the builder works for any repo, not only the session someone wrote settings for.
 
 - A repo's sessions are its `country:us/state:<st>/sessions/<session>/bills` folders. Most repos hold one; the
   older `<st>-legislation` repos hold several, and each run builds one of them (--session).
@@ -68,3 +68,26 @@ def run_not_checked(cfg, sess):
                          f"its {checked} session, not on this one ({sess}). A field or document named differently "
                          f"here can be missing or in the wrong source."}]
     return []
+
+
+# The codes of the archive-document fetch's lines (build.py --documents). download_failed and placeholder_only
+# are on version lines too; a document's line (no version) has them only from the fetch.
+FETCH_CODES = {"fetched_later", "link_gone", "link_refused", "http_error", "too_big", "not_fetched_site_skipped",
+               "download_failed", "placeholder_only"}
+
+
+def fetched_url(line):
+    """The link of a line the archive-document fetch made (a document's line, no version, with a fetch-only
+    code), else None. A document held has its link in original.source_url."""
+    codes = {c["code"] for c in line["caveats"]} | {c["code"] for c in line["not_checked"]}
+    if line["version"] is not None or not codes & FETCH_CODES:
+        return None
+    return line["link"] or (line["original"] or {}).get("source_url")
+
+
+def carried_kind(line):
+    """A line a run without the fetch's record or the raw scrape keeps from the bill's current file
+    (build.py --carry-over): 'documents', 'earlier_scrape', or None."""
+    if line["how"] == "earlier_scrape":
+        return "earlier_scrape"
+    return "documents" if fetched_url(line) else None

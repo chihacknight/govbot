@@ -5,7 +5,7 @@ What is checked:
 - every substance.jsonl: valid against schemas/govbot.substance.schema.json; ids unique; every source has a
   line; the bill key and the originals' paths belong to the bill's own folder; decision 2's fields filled
   where they must be ('have' has content, extracted text says what wasn't checked and by what, a failure
-  says why); one made_by for the whole run;
+  says why); one made_by for the whole run (lines kept from an earlier run by --carry-over keep theirs);
 - the files: one per bill this run built, and no other substance.jsonl under the session (a leftover from an
   earlier run would otherwise look like this run's output);
 - <st>.stats.json: its bill and line counts match the files;
@@ -53,8 +53,9 @@ def sha256_of(path):
     return h.hexdigest()
 
 
-def run(st, repo, out, built=None, rehash_sample=None, session=None):
-    """built: the bill folders this run wrote (from build.py); None when run on its own."""
+def run(st, repo, out, built=None, rehash_sample=None, session=None, files_root=None):
+    """built: the bill folders this run wrote (from build.py); None when run on its own.
+    files_root: where the originals are, at their paths, when not in the repo (build.py --files-root)."""
     if rehash_sample is not None and rehash_sample < 1:
         raise ValueError("rehash_sample must be 1 or more (None re-hashes every original)")
     cfg = sessions.settings(st)
@@ -82,7 +83,7 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None):
             problem("file not from this run (a leftover?)", b)
 
     originals = collections.defaultdict(list)  # path -> [(sha256, bytes, where)]
-    made_by, n_lines = collections.Counter(), 0
+    made_by, made_by_carried, n_lines = collections.Counter(), collections.Counter(), 0
     pf = collections.defaultdict(lambda: dict.fromkeys(("held",) + UNREAD, 0))
     repeated = {}  # normalized text's sha256 -> {bills, source, start}
     tf_reasons = collections.defaultdict(collections.Counter)
@@ -98,7 +99,10 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None):
             if d.get("id") in ids:
                 problem("duplicate id", f"{where} {d['id']}")
             ids.add(d.get("id")); srcs.add(d.get("source"))
-            made_by[d.get("made_by")] += 1
+            if sessions.carried_kind(d):  # kept from an earlier run (--carry-over): its own made_by
+                made_by_carried[d.get("made_by")] += 1
+            else:
+                made_by[d.get("made_by")] += 1
             if d.get("bill") != f"{st}~{sess}~{b}":
                 problem("bill key isn't the folder's", f"{where} {d.get('bill')}")
             if d["status"] == "have" and not (d["text"] or d["items"]):
@@ -176,7 +180,7 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None):
     present = []
     for p in paths:  # every original: there, and the right size
         sha, size, where = originals[p][0]
-        f = to_add.get(p) or f"{repo}/{p}"
+        f = to_add.get(p) or f"{files_root or repo}/{p}"
         if not os.path.exists(f):
             problem("original neither in the repo nor to be added", f"{where} {p}")
             continue
@@ -189,7 +193,7 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None):
     rehashed = 0
     for p in present:
         sha, _, where = originals[p][0]
-        if sha256_of(to_add.get(p) or f"{repo}/{p}") != sha:
+        if sha256_of(to_add.get(p) or f"{files_root or repo}/{p}") != sha:
             problem("original's sha256 is wrong", f"{where} {p}")
         rehashed += 1
 
@@ -232,6 +236,7 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None):
         "checked_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "ok": not errs and not n_problems,
         "files": len(files), "lines": n_lines, "made_by": sorted(k for k in made_by if k),
+        "made_by_carried_lines": sorted(k for k in made_by_carried if k),
         "schema_errors": sum(errs.values()), "schema_error_kinds": dict(errs.most_common(20)),
         "problems": n_problems,
         "problem_kinds": {k: {"count": len(x), "first": x[:20]} for k, x in sorted(problems.items())},

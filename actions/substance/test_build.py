@@ -4,7 +4,7 @@ were checked on, and a repo holding several sessions (sessions.py). Made-up repo
 
     cd actions/substance && python3 test_build.py      (needs jsonschema)
 """
-import json, os, subprocess, sys, tempfile, unittest
+import hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TX_CHECKED = json.load(open(f"{HERE}/states.json"))["tx"]["checked_on"]
@@ -142,6 +142,135 @@ class AnyRepo(unittest.TestCase):
         r = self.build("il", "--raw", f"{self.tmp.name}/no-raw-repos-here")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertFalse([l for l in self.lines("il", "103rd", "HB1") if l["how"] == "earlier_scrape"])
+
+
+
+class ForExtract(unittest.TestCase):
+    """The options govbot extract's run uses: --files-root, --bills, --carry-over, --made-by."""
+    MADE_BY = "govbot substance builder 0123456789ab (run https://github.com/o/r/actions/runs/1)"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        t = self.tmp.name
+        self.repo, self.froot = f"{t}/repo", f"{t}/files-root"
+        self.base = f"country:us/state:tx/sessions/{TX_CHECKED}/bills"
+        for b in ("HB1", "HB2"):
+            make_bill(self.froot, "tx", TX_CHECKED, b)  # the originals, as the files branch has them
+            os.makedirs(f"{self.repo}/{self.base}/{b}")  # main: the bill without files/
+            os.replace(f"{self.froot}/{self.base}/{b}/metadata.json", f"{self.repo}/{self.base}/{b}/metadata.json")
+        commit_all(self.repo)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def build(self, out, *more):
+        return subprocess.run([sys.executable, "-I", f"{HERE}/build.py", "tx", "--repo", self.repo, "--out", out,
+                               "--originals-on", "files", "--files-root", self.froot, "--made-by", self.MADE_BY, *more],
+                              capture_output=True, text=True)
+
+    def test_originals_read_from_the_files_root(self):
+        r = self.build(f"{self.tmp.name}/out")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(f"{self.tmp.name}/out/tx/{TX_CHECKED}/HB1/substance.jsonl") as f:
+            ls = [json.loads(x) for x in f]
+        text = [l for l in ls if l["how"] == "extracted"]
+        self.assertEqual(len(text), 1)
+        self.assertEqual(text[0]["original"]["branch"], "files")
+        self.assertEqual({l["made_by"] for l in ls}, {self.MADE_BY})
+        checks = json.load(open(f"{self.tmp.name}/out/tx.checks.json"))
+        self.assertTrue(checks["ok"])
+        self.assertEqual(checks["originals"]["rehashed"], 2)
+        # without the files root, the originals aren't in the repo: no text is read
+        r = subprocess.run([sys.executable, "-I", f"{HERE}/build.py", "tx", "--repo", self.repo, "--out",
+                            f"{self.tmp.name}/out2", "--made-by", self.MADE_BY], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(f"{self.tmp.name}/out2/tx/{TX_CHECKED}/HB1/substance.jsonl") as f:
+            self.assertFalse([l for l in map(json.loads, f) if l["how"] == "extracted"])
+
+    def test_only_the_bills_named(self):
+        names = f"{self.tmp.name}/bills.txt"
+        write(names, "HB2\n")
+        r = self.build(f"{self.tmp.name}/out", "--bills", names)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(os.listdir(f"{self.tmp.name}/out/tx/{TX_CHECKED}"), ["HB2"])
+        write(names, "HB2\nHB9\n")
+        r = self.build(f"{self.tmp.name}/out3", "--bills", names)
+        self.assertIn("--bills names bills the session doesn't have: HB9", r.stderr)
+
+    def test_made_by_must_say_what_made_it(self):
+        r = subprocess.run([sys.executable, "-I", f"{HERE}/build.py", "tx", "--repo", self.repo, "--out",
+                            f"{self.tmp.name}/out", "--made-by", "someone"], capture_output=True, text=True)
+        self.assertIn("--made-by must start with", r.stderr)
+
+    def test_the_fetched_documents_lines_are_carried_over_byte_for_byte(self):
+        bill = f"{self.repo}/{self.base}/HB1"
+        md = json.load(open(f"{bill}/metadata.json"))
+        md["documents"] = [
+            {"note": "Analysis (Introduced)", "date": "", "links": [{"url": "https://example.org/a.html", "media_type": "text/html"}]},
+            {"note": "Fiscal Note (Introduced)", "date": "", "links": [{"url": "https://example.org/f.html", "media_type": "text/html"}]},
+            {"note": "Witness List (House)", "date": "", "links": [{"url": "https://example.org/w.html", "media_type": "text/html"}]},
+            {"note": "Fiscal Note (Engrossed)", "date": "", "links": [{"url": "https://example.org/g.html", "media_type": "text/html"}]}]
+        write(f"{bill}/metadata.json", json.dumps(md))
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qam", "documents")
+        # the archive fetch: the analysis came back, one fiscal note is gone (404), the other an error; the
+        # witness list wasn't tried
+        body = b"<html><body><p>The bill analysis, in words of its own.</p></body></html>"
+        sha = hashlib.sha256(body).hexdigest()
+        fetch = f"{self.tmp.name}/fetched"
+        os.makedirs(f"{fetch}/blobs")
+        write(f"{fetch}/blobs/{sha}", body)
+        rec = lambda url, **kw: json.dumps({"bill_dir": f"{self.base}/HB1", "url": url, "at": "2026-12-08T04:00:00Z",
+                                            "http": None, "content_type": "text/html", **kw})
+        write(f"{fetch}/tx-892.jsonl", rec("https://example.org/a.html", outcome="ok", sha256=sha, bytes=len(body)) + "\n"
+              + rec("https://example.org/f.html", outcome="http_404", http=404) + "\n"
+              + rec("https://example.org/g.html", outcome="error", error="timed out") + "\n")
+        out1 = f"{self.tmp.name}/out1"
+        r = self.build(out1, "--documents", f"{fetch}/tx-892.jsonl")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # as after the move: the document on files (files root), the lines on main
+        for x in json.load(open(f"{out1}/tx.documents.json"))["files"]:
+            os.makedirs(os.path.dirname(f"{self.froot}/{x['path']}"), exist_ok=True)
+            shutil.copy(f"{fetch}/blobs/{x['blob']}", f"{self.froot}/{x['path']}")
+        first = open(f"{out1}/tx/{TX_CHECKED}/HB1/substance.jsonl", "rb").read()
+        write(f"{bill}/substance.jsonl", first)
+        kinds = [(l["source"], l["status"]) for l in map(json.loads, first.decode().splitlines()) if l["version"] is None]
+        self.assertIn(("state_summary", "have"), kinds)
+        self.assertIn(("fiscal_note", "tried_failed"), kinds)
+
+        out2 = f"{self.tmp.name}/out2"  # extract's run: no fetch record, --carry-over
+        r = self.build(out2, "--carry-over")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(open(f"{out2}/tx/{TX_CHECKED}/HB1/substance.jsonl", "rb").read(), first)
+        self.assertEqual(json.load(open(f"{out2}/tx.stats.json"))["carried_over"], {"documents": 3})
+
+        out3 = f"{self.tmp.name}/out3"  # without it, the fetch's lines would be lost
+        r = self.build(out3)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        third = [json.loads(x) for x in open(f"{out3}/tx/{TX_CHECKED}/HB1/substance.jsonl")]
+        self.assertNotIn(("state_summary", "have"), [(l["source"], l["status"]) for l in third if l["version"] is None])
+
+    def test_the_earlier_scrape_is_carried_over_without_raw(self):
+        il = f"{self.tmp.name}/il"
+        make_bill(il, "il", "104th", "HB1")
+        commit_all(il)
+        run = lambda out, *more: subprocess.run([sys.executable, "-I", f"{HERE}/build.py", "il", "--repo", il, "--out",
+                                                 out, "--made-by", self.MADE_BY, *more], capture_output=True, text=True)
+        r = run(f"{self.tmp.name}/il-out0")
+        self.assertIn("give --raw, or --carry-over", r.stderr)
+        r = run(f"{self.tmp.name}/il-out1", "--carry-over")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        bill = f"{il}/country:us/state:il/sessions/104th/bills/HB1"
+        with open(f"{self.tmp.name}/il-out1/il/104th/HB1/substance.jsonl") as f:
+            ls = [json.loads(x) for x in f]
+        # a line an earlier run made from the raw scrape (its made_by is that run's)
+        earlier = dict(ls[0], id="state_summary:earlier:0", source="state_summary", status="have", how="earlier_scrape",
+                       text="A synopsis from the scrape of 2026-07-01.", made_by="govbot substance builder fedcba987654")
+        raw = json.dumps(earlier, ensure_ascii=False)
+        write(f"{bill}/substance.jsonl", "".join(json.dumps(l, ensure_ascii=False) + "\n" for l in ls) + raw + "\n")
+        r = run(f"{self.tmp.name}/il-out2", "--carry-over")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(f"{self.tmp.name}/il-out2/il/104th/HB1/substance.jsonl") as f:
+            self.assertIn(raw + "\n", f.read())
 
 
 if __name__ == "__main__":
