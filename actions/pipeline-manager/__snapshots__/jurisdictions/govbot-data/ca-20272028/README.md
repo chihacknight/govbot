@@ -13,7 +13,18 @@ This enables a few things:
 
 ## How to use
 
-Just `git clone` this repo — everything under `country:us/` is the dataset.
+```
+git clone --single-branch --depth 1 https://github.com/govbot-data/ca-20272028.git
+```
+
+Everything under `country:us/` is the dataset: each bill's data and its action and vote logs, and, in a fresh repo, its `substance.jsonl` (what the bill says, part by part, and where each part came from). `git pull` keeps it current. Leave out `--depth 1` to get the full history.
+
+The documents as the states sent them (PDFs and web pages), and the text read from them, are in each bill's `files/` folder. Where that folder lives depends on the repo:
+
+- **A fresh repo** (its `.windycivi/layout` says `two_branch`) keeps them on the `files` branch, never on `main`. `--single-branch` leaves that branch out, which keeps the copy small; you need it only to check a line against its source.
+  - One file: `https://raw.githubusercontent.com/govbot-data/ca-20272028/files/<path>`, where `<path>` is the `original.path` of a line in `substance.jsonl`.
+  - All of them: `git fetch --depth 1 origin files:files`, then `git show files:<path>`.
+- **An older repo** (no `.windycivi/layout`) keeps them on `main`, so the clone above already has them.
 
 ---
 
@@ -70,7 +81,7 @@ Pulls the latest scraped data from the scraper repo, sanitizes it, formats it in
 
 ### `extract-text.yml` — Text Extraction (8:00 AM UTC daily)
 
-Downloads and extracts full bill text into each bill's `files/` folder. Runs independently of formatting since it can take hours on large states. If a run times out or fails, a follow-up job automatically re-triggers it — incremental processing means it resumes rather than starting over.
+Downloads each bill's documents and extracts their full text into the bill's `files/` folder: on the `files` branch in a fresh repo, which also gets each bill's `substance.jsonl` on `main`; on `main` in an older repo. Runs independently of formatting since it can take hours on large states. If a run times out or fails, a follow-up job automatically re-triggers it — incremental processing means it resumes rather than starting over.
 
 Both can also be run manually via **Actions → [workflow] → Run workflow**.
 
@@ -90,7 +101,8 @@ ca-20272028/
 │               ├── bills/
 │               │   └── {bill_id}/
 │               │       ├── metadata.json      # Bill data + _processing timestamps
-│               │       ├── files/             # Extracted text & documents
+│               │       ├── substance.jsonl    # What the bill says, part by part, with sources (fresh repos)
+│               │       ├── files/             # Documents & extracted text (fresh repos: on the files branch)
 │               │       │   ├── *.pdf          # Original PDFs
 │               │       │   ├── *.xml          # Original XMLs
 │               │       │   ├── *.html         # Original HTML
@@ -108,6 +120,7 @@ ca-20272028/
 │   │   ├── missing_session/         # Bills without session info
 │   │   ├── event_archive/           # Archived event data
 │   │   └── orphaned_placeholders_tracking.json  # Data quality monitoring
+│   ├── layout                       # "two_branch" in a fresh repo; absent in an older one
 │   ├── bill_session_mapping.json    # Bill-to-session mappings
 │   ├── sessions.json                # Session metadata
 │   ├── latest_timestamp_seen.txt    # Last processed timestamp
@@ -129,7 +142,8 @@ Each bill directory contains:
 - `action_logs.jsonl` – every action on the bill, one JSON object per line, appended the night it was first seen (`first_seen`); the last lines are the newest
 - `vote_event_logs.jsonl` – every roll call, one per line; a correction repeats the vote's `id` on a later line
 - (a repo not yet converted to this layout has a `logs/` folder with one file per action or vote instead)
-- `files/` – original documents and extracted text
+- `substance.jsonl` – in a fresh repo: what the bill says, part by part, each line naming the original it came from
+- `files/` – original documents and extracted text (in a fresh repo, on the `files` branch rather than `main`)
 
 **Example `metadata.json` structure:**
 
@@ -155,7 +169,7 @@ Each bill directory contains:
 
 ### Text Extraction Output (`files/`)
 
-When text extraction runs, each bill directory also includes:
+When text extraction runs, each bill directory also gets these, on the `files` branch in a fresh repo and on `main` in an older one:
 
 - `files/` – original documents and extracted text
   - `*.pdf` – Original PDF documents
