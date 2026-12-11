@@ -3,56 +3,47 @@
 A fresh repo keeps its originals in `refs/govbot/files`. That ref isn't a branch, so a clone of the repo
 (and actions/checkout, at any `fetch-depth`) never downloads them. Repos made fresh before this change keep
 them on a `files` branch (`refs/heads/files`) instead. For those, extract, seed and `clear_and_reextract.sh`
-stop with a message naming this page.
+stop, and extract's message names the command below.
 
-The move points `refs/govbot/files` at the branch's commit, then deletes the branch. It changes no commit and
-no file. The originals stay where they are on GitHub, and only the name that reaches them changes. No file's
-bytes are downloaded or uploaded: the fetch below brings the folders and names only (`--filter=blob:none`,
-depth 1).
+The move points `refs/govbot/files` at the branch's commit and deletes the branch. It changes no commit and no
+file. The originals stay where they are on GitHub, and only the name that reaches them changes. No file's bytes
+are downloaded or sent.
 
-**When:** after the change that switched extract to the ref is merged, and before the repo's next extract run.
+## The rollout, in this order
 
-- If the move comes later, that run stops at "Repo layout" and extracts nothing. The next run after the move
-  carries on.
-- If the move comes first, a run of the old extract stops while main's `substance.jsonl` points at a `files`
-  branch the server no longer has. A repo with no `substance.jsonl` yet is the exception: there it would start
-  a new `files` branch. So keep this order.
+From the moment the switch is merged, every repo still on a `files` branch stops at extract's "Repo layout"
+step (a red run, nothing written) until it's moved. Extract runs after every format, not only at 08:00 UTC.
+A repo converted by a tool that still writes `refs/heads/files` would stop the same way.
 
-## The commands
+1. **Pause** the conversion of repos to fresh ones (no batch in flight).
+2. **Merge** the switch.
+3. **Move** every converted repo, right away, with the script (below).
+4. **Switch the conversion tool** to `refs/govbot/files`. It's best to take `REF` from
+   `actions/extract/utils/files_branch.py`, so the two can't disagree.
+5. **Resume** conversions.
 
-Run them with **bash**: zsh reads `$T:r…` as a modifier, hence the `${T}`. Do one repo at a time. They need
-push access to the repo.
+## The command
 
 ```bash
-set -euo pipefail
-R=govbot-data/<repo>
-URL=https://github.com/$R.git
-
-# 0. No extract run going or waiting: both print 0.
-gh run list -R "$R" --workflow extract-text.yml --status in_progress --json databaseId --jq length
-gh run list -R "$R" --workflow extract-text.yml --status queued --json databaseId --jq length
-
-# 1. Where the branch is.
-T=$(git ls-remote "$URL" refs/heads/files | cut -f1)
-[ -n "$T" ] || { echo "$R has no files branch: nothing to move"; exit 0; }
-
-# 2. The same commit at refs/govbot/files. The push sends nothing: the server has the commit already.
-D=$(mktemp -d); git init -q --bare "$D"
-git -C "$D" fetch -q --depth 1 --filter=blob:none "$URL" refs/heads/files
-git -C "$D" push -q "$URL" "${T}:refs/govbot/files"
-
-# 3. Delete the branch, only once the ref is at its commit, and only while the branch is still there
-#    (--force-with-lease: a branch that moved meanwhile is kept, and the push fails).
-[ "$(git ls-remote "$URL" refs/govbot/files | cut -f1)" = "$T" ] || { echo "refs/govbot/files isn't at $T: branch kept"; exit 1; }
-git -C "$D" push -q --force-with-lease="refs/heads/files:${T}" "$URL" :refs/heads/files
-
-# 4. One row: "$T refs/govbot/files".
-git ls-remote "$URL" refs/heads/files refs/govbot/files
+bash actions/extract/scripts/files_ref_move.sh govbot-data/fl-2027 govbot-data/az-58th-1st-regular …
 ```
 
-Step 2 run a second time does nothing: the ref is already at that commit. If the ref is at a different commit,
-the push is refused unless it only moves the ref forward. Check both refs (`git ls-remote "$URL" refs/heads/files
-refs/govbot/files`) before deciding what to do.
+It needs `gh` (logged in) and push access to each repo. Run it with bash. It handles one repo at a time,
+stops at the first that fails, and prints one line per repo. For each repo, based on what the server has:
+
+| The server has | The script |
+|---|---|
+| an extract run going or waiting | changes nothing: run it again after the run |
+| no `files` branch | nothing to do (a moved repo, or one never on a branch) |
+| the branch, no ref | **one atomic push**: the ref at the branch's commit, and the branch deleted. Each part has a lease: the ref must not exist yet, and the branch must still be at that commit. Either both happen or neither does. |
+| the branch at the ref's commit, or behind it | deletes the branch, with a lease. This is a move that stopped halfway, possibly with extract writing to the ref since. |
+| the branch with commits the ref doesn't have | changes nothing, and says so: a person decides |
+
+- Only commits and folder names are fetched (`--filter=blob:none`), into a temporary folder that's removed
+  afterwards.
+- A repo it has moved shows one row in `git ls-remote <url> refs/heads/files refs/govbot/files`:
+  `<commit> refs/govbot/files`.
+- Running it again on a moved repo changes nothing.
 
 ## Afterwards
 

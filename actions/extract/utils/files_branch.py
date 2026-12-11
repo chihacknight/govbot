@@ -77,9 +77,10 @@ def layout(workspace: Path) -> str:
     - "old_layout": no marker (every repo not made fresh, whether or not it has originals on main yet):
       extract runs as before. Refuses when the server has REF or main's substance.jsonl points at it anyway:
       something made the repo two-branch without its marker.
-    Either way it refuses while the server has a `files` branch (OLD_BRANCH) that REF doesn't match: the
-    one-time move (actions/extract/docs/files-ref-move.md) comes first. A branch at REF's own commit (the move's last step,
-    deleting it, not done yet) is only warned about.
+    Either way it refuses while the server has a `files` branch (OLD_BRANCH) that REF doesn't match, naming
+    the command that moves it (scripts/files_ref_move.sh): not moved yet, or a move that stopped halfway after
+    which extract wrote to REF. A branch at REF's own commit (stopped halfway, nothing written since) is only
+    warned about.
     A layout is never guessed from what main holds: a repo with no originals yet isn't a fresh repo."""
     marker_file = Path(workspace) / MARKER
     marker = marker_file.read_text(encoding="utf-8").strip() if marker_file.exists() else None
@@ -99,11 +100,9 @@ def layout(workspace: Path) -> str:
     has_files = REF in refs
     if OLD_BRANCH in refs:
         if refs[OLD_BRANCH] != refs.get(REF):
-            raise Refused(f"the server keeps originals on a `files` branch ({refs[OLD_BRANCH][:12]})" +
-                          (f" that {REF} ({refs[REF][:12]}) doesn't match" if has_files else f", not at {REF}") +
-                          ". Extract stops: the one-time move (actions/extract/docs/files-ref-move.md) comes first.")
-        print(f"::warning::the `files` branch is still on the server, at {REF}'s commit: the move's last step "
-              f"(deleting the branch) isn't done", file=sys.stderr)
+            raise Refused(not_moved(refs, cwd=workspace))
+        print(f"::warning::the `files` branch is still on the server, at {REF}'s commit: the move stopped before "
+              f"deleting it. {move_command(cwd=workspace)} finishes it.", file=sys.stderr)
     if marker == "two_branch":
         if points and not has_files:
             raise Refused(f"main's substance.jsonl points at originals in {REF}, which the server doesn't have "
@@ -116,6 +115,25 @@ def layout(workspace: Path) -> str:
                       f"two-branch without its marker. Extract stops rather than put originals on main; add the "
                       f"marker (two_branch) to main if the repo is fresh.")
     return "old_layout"
+
+
+def move_command(cwd=None, git_dir=None) -> str:
+    """The command that moves (or finishes moving) this repo's originals to REF."""
+    url = git("remote", "get-url", "origin", cwd=cwd, git_dir=git_dir, check=False).stdout.strip()
+    repo = re.sub(r"\.git$", "", re.sub(r"^.*github\.com[:/]", "", url)) if "github.com" in url else "<org/repo>"
+    return f"`bash actions/extract/scripts/files_ref_move.sh {repo}` (actions/extract/docs/files-ref-move.md)"
+
+
+def not_moved(refs: Dict[str, str], cwd=None, git_dir=None) -> str:
+    """Why extract stops on a server whose `files` branch REF doesn't match, and what finishes the move."""
+    branch, ref = refs[OLD_BRANCH][:12], refs.get(REF, "")[:12]
+    if not ref:
+        why = f"the server keeps the originals on a `files` branch ({branch}), not at {REF}: the one-time move"
+    else:
+        why = (f"the server has both a `files` branch ({branch}) and {REF} ({ref}): a move that stopped halfway, "
+               f"and extract wrote to {REF} since? The move's script deletes the branch when {REF} holds all of "
+               f"it, and otherwise stops for a person to look")
+    return f"{why}. Extract stops; nothing was written. Run {move_command(cwd=cwd, git_dir=git_dir)}."
 
 
 def server_refs(cwd=None, git_dir=None) -> Dict[str, str]:
@@ -197,8 +215,7 @@ class FilesView:
         """The server's tip of REF (None when it doesn't exist yet), its folders and names only."""
         refs = server_refs(git_dir=self.git_dir)
         if OLD_BRANCH in refs and refs[OLD_BRANCH] != refs.get(REF):
-            raise Refused(f"the server keeps originals on a `files` branch that {REF} doesn't match: the one-time "
-                          f"move (actions/extract/docs/files-ref-move.md) comes first")
+            raise Refused(not_moved(refs, git_dir=self.git_dir))
         if REF in refs:
             self.g("fetch", "-q", "--depth", "1", "--filter=blob:none", "--no-tags", "origin", f"+{REF}:{SERVER}")
             server = self.g("rev-parse", SERVER).stdout.strip()
