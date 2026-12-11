@@ -84,7 +84,7 @@ class Repo:
         write(files / BILLS / "HB1" / "files" / self.filed.replace(".xml", "_extracted.txt"), "The filed text\n")
         git(files, "add", "-A")
         git(files, "commit", "-qm", "originals")
-        git(files, "push", "-q", str(self.bare), "files")
+        git(files, "push", "-q", str(self.bare), f"files:{fb.REF}")
         self.url = f"file://{self.bare}"
 
     def checkout(self, name="ws"):
@@ -152,7 +152,7 @@ class SaveScript(unittest.TestCase):
         self.ws = self.repo.checkout()
         self.view = fb.FilesView.open(self.root / "view.git", self.repo.url, self.ws)
         self.main = git(self.repo.bare, "rev-parse", "main")
-        self.files = git(self.repo.bare, "rev-parse", "files")
+        self.files = git(self.repo.bare, "rev-parse", fb.REF)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -164,7 +164,7 @@ class SaveScript(unittest.TestCase):
         write(self.ws / BILLS / "HB2" / "files" / "HB2.pdf", "%PDF")
         r = save(self.ws, self.view.git_dir)
         self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
-        self.assertIn("they belong on the files branch", r.stdout)
+        self.assertIn("they belong in refs/govbot/files", r.stdout)
         self.unchanged()
 
     def test_an_original_committed_on_main_stops_the_push(self):
@@ -183,7 +183,7 @@ class SaveScript(unittest.TestCase):
         self.view.commit("files: HB2\n")
         write(self.ws / BILLS / "HB2" / "substance.jsonl", "{}\n")
         hook = self.repo.bare / "hooks" / "pre-receive"
-        write(hook, "#!/bin/sh\nwhile read old new ref; do [ \"$ref\" = refs/heads/files ] && exit 1; done; exit 0\n")
+        write(hook, "#!/bin/sh\nwhile read old new ref; do [ \"$ref\" = refs/govbot/files ] && exit 1; done; exit 0\n")
         hook.chmod(0o755)
         r = save(self.ws, self.view.git_dir)
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
@@ -192,7 +192,7 @@ class SaveScript(unittest.TestCase):
         hook.unlink()
         r = save(self.ws, self.view.git_dir)  # the next save pushes both, files first
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn(f"{BILLS}/HB2/files/HB2.xml", self.repo.tree("files"))
+        self.assertIn(f"{BILLS}/HB2/files/HB2.xml", self.repo.tree(fb.REF))
         self.assertIn(f"{BILLS}/HB2/substance.jsonl", self.repo.tree("main"))
 
     def test_no_view_means_nothing_on_files_and_main_still_saves(self):
@@ -200,9 +200,9 @@ class SaveScript(unittest.TestCase):
         write(md, md.read_text().replace("A made-up bill HB2", "A made-up bill HB2, retitled"))
         r = save(self.ws, self.root / "no-view.git")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("nothing on the files branch to push", r.stdout)
+        self.assertIn("nothing for refs/govbot/files to push", r.stdout)
         self.assertIn(b"retitled", self.repo.show("main", f"{BILLS}/HB2/metadata.json"))
-        self.assertEqual(git(self.repo.bare, "rev-parse", "files"), self.files)
+        self.assertEqual(git(self.repo.bare, "rev-parse", fb.REF), self.files)
 
     def scraper_writes(self, files):
         """Another clone (the scraper) pushes to main meanwhile."""
@@ -236,7 +236,7 @@ class SaveScript(unittest.TestCase):
         self.assertEqual(self.repo.show("main", f"{BILLS}/HB1/substance.jsonl"), b'{"ours": 1}\n')
         self.assertIn(b"More words.", self.repo.show("main", "README.md"))
         self.assertEqual(git(self.ws, "rev-parse", "--is-shallow-repository"), "false")  # main's history fetched
-        self.assertEqual(git(self.repo.bare, "rev-parse", "files"), self.files)  # nothing of ours on files
+        self.assertEqual(git(self.repo.bare, "rev-parse", fb.REF), self.files)  # nothing of ours on files
 
     def metadata_conflict(self):
         """The scraper retitles HB1 on main; extract stamps it here. Returns HB1's metadata path."""
@@ -397,14 +397,14 @@ class EndToEnd(unittest.TestCase):
         return r.returncode, out, r2
 
     def test_originals_go_to_files_and_substance_to_main(self):
-        files_before = self.repo.tree("files")
+        files_before = self.repo.tree(fb.REF)
         rc, out, last = self.extract(EXTRACT_BUILD_EVERY="1", EXTRACT_CHECKPOINT_SECONDS="0")
         self.assertEqual(rc, 0, out)
         self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
         self.assertIn("main pushed", out)  # saved at the checkpoints, not only at the end
         self.assertEqual(sorted(self.site.asked), ["/HB1.xml", "/HB2.xml"])  # the filed version wasn't asked for
 
-        files = self.repo.tree("files")
+        files = self.repo.tree(fb.REF)
         self.assertEqual({p: o for p, o in files.items() if p in files_before}, files_before)  # nothing changed
         for b in ("HB1", "HB2"):
             name = create_safe_filename(f"{self.site.url}/{b}.xml", "Introduced", "xml")
@@ -423,17 +423,17 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual(len(held), 2 if b == "HB1" else 1)
             for o in held:  # every original a line names is on the pushed files branch, same bytes
                 self.assertEqual(o["branch"], "files")
-                self.assertEqual(hashlib.sha256(self.repo.show("files", o["path"])).hexdigest(), o["sha256"])
+                self.assertEqual(hashlib.sha256(self.repo.show(fb.REF, o["path"])).hexdigest(), o["sha256"])
             texts = [l for l in lines if l["status"] == "have" and l["how"] == "extracted"]
             self.assertEqual(len(texts), 2 if b == "HB1" else 1)
 
         # the next run: nothing to do, nothing asked for, nothing pushed
-        main, files_tip = git(self.repo.bare, "rev-parse", "main"), git(self.repo.bare, "rev-parse", "files")
+        main, files_tip = git(self.repo.bare, "rev-parse", "main"), git(self.repo.bare, "rev-parse", fb.REF)
         rc, out, last = self.extract()
         self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
         self.assertIn("Already extracted - skipping", out)
         self.assertEqual(len(self.site.asked), 2)
-        self.assertEqual((git(self.repo.bare, "rev-parse", "main"), git(self.repo.bare, "rev-parse", "files")),
+        self.assertEqual((git(self.repo.bare, "rev-parse", "main"), git(self.repo.bare, "rev-parse", fb.REF)),
                          (main, files_tip))
         self.assertFalse(list((self.root / "scratch").rglob("*.*")), "scratch copies left behind")
 
@@ -442,7 +442,7 @@ class EndToEnd(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("Extraction stopped", out)
         self.assertNotIn(f"{BILLS}/HB1/substance.jsonl", self.repo.tree("main"))
-        self.assertEqual(len([p for p in self.repo.tree("files") if "/HB1/" in p]), 2)  # only the filed version
+        self.assertEqual(len([p for p in self.repo.tree(fb.REF) if "/HB1/" in p]), 2)  # only the filed version
         for b in ("HB1", "HB2"):  # and no stamp: the next run handles them again
             md = json.loads(self.repo.show("main", f"{BILLS}/{b}/metadata.json"))
             self.assertNotIn("_processing", md)

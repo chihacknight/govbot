@@ -21,9 +21,9 @@ Everything under `country:us/` is the dataset: each bill's data and its action a
 
 The documents as the states sent them (PDFs and web pages), and the text read from them, are in each bill's `files/` folder. Where that folder lives depends on the repo:
 
-- **A fresh repo** (its `.windycivi/layout` says `two_branch`) keeps them on the `files` branch, never on `main`. `--single-branch` leaves that branch out, which keeps the copy small; you need it only to check a line against its source.
-  - One file: `https://raw.githubusercontent.com/govbot-data/ny-2025-2026/files/<path>`, where `<path>` is the `original.path` of a line in `substance.jsonl`.
-  - All of them: `git fetch --depth 1 origin files:files`, then `git show files:<path>`.
+- **A fresh repo** (its `.windycivi/layout` says `two_branch`) keeps them in `refs/govbot/files`, never on `main`. That isn't a branch, so no clone downloads it, which keeps the copy small; you need it only to check a line against its source.
+  - One file: `https://raw.githubusercontent.com/govbot-data/ny-2025-2026/<commit>/<path>`, where `<commit>` is what `git ls-remote https://github.com/govbot-data/ny-2025-2026 refs/govbot/files` prints and `<path>` is the `original.path` of a line in `substance.jsonl`.
+  - All of them: `git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`, then `git show refs/govbot/files:<path>`.
 - **An older repo** (no `.windycivi/layout`) keeps them on `main`, so the clone above already has them.
 
 ---
@@ -81,7 +81,7 @@ Pulls the latest scraped data from the scraper repo, sanitizes it, formats it in
 
 ### `extract-text.yml` — Text Extraction (8:00 AM UTC daily)
 
-Downloads each bill's documents and extracts their full text into the bill's `files/` folder: on the `files` branch in a fresh repo, which also gets each bill's `substance.jsonl` on `main`; on `main` in an older repo. Runs independently of formatting since it can take hours on large states. If a run times out or fails, a follow-up job automatically re-triggers it — incremental processing means it resumes rather than starting over.
+Downloads each bill's documents and extracts their full text into the bill's `files/` folder: in `refs/govbot/files` in a fresh repo, which also gets each bill's `substance.jsonl` on `main`; on `main` in an older repo. Runs independently of formatting since it can take hours on large states. If a run times out or fails, a follow-up job automatically re-triggers it — incremental processing means it resumes rather than starting over.
 
 Both can also be run manually via **Actions → [workflow] → Run workflow**.
 
@@ -102,7 +102,7 @@ ny-2025-2026/
 │               │   └── {bill_id}/
 │               │       ├── metadata.json      # Bill data + _processing timestamps
 │               │       ├── substance.jsonl    # What the bill says, part by part, with sources (fresh repos)
-│               │       ├── files/             # Documents & extracted text (fresh repos: on the files branch)
+│               │       ├── files/             # Documents & extracted text (fresh repos: in refs/govbot/files)
 │               │       │   ├── *.pdf          # Original PDFs
 │               │       │   ├── *.xml          # Original XMLs
 │               │       │   ├── *.html         # Original HTML
@@ -143,7 +143,7 @@ Each bill directory contains:
 - `vote_event_logs.jsonl` – every roll call, one per line; a correction repeats the vote's `id` on a later line
 - (a repo not yet converted to this layout has a `logs/` folder with one file per action or vote instead)
 - `substance.jsonl` – in a fresh repo: what the bill says, part by part, each line naming the original it came from
-- `files/` – original documents and extracted text (in a fresh repo, on the `files` branch rather than `main`)
+- `files/` – original documents and extracted text (in a fresh repo, in `refs/govbot/files` rather than on `main`)
 
 **Example `metadata.json` structure:**
 
@@ -169,7 +169,7 @@ Each bill directory contains:
 
 ### Text Extraction Output (`files/`)
 
-When text extraction runs, each bill directory also gets these, on the `files` branch in a fresh repo and on `main` in an older one:
+When text extraction runs, each bill directory also gets these, in `refs/govbot/files` in a fresh repo and on `main` in an older one:
 
 - `files/` – original documents and extracted text
   - `*.pdf` – Original PDF documents

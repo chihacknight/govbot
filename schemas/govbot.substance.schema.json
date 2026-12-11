@@ -35,7 +35,7 @@
     "text": {"type": ["string", "null"], "description": "The words, for summaries, titles and full text. Exactly as read, with govbot's old file header removed."},
     "items": {"type": ["array", "null"], "items": {"type": "string"}, "description": "A list, for subject terms and statutes."},
     "original": {"type": ["object", "null"], "description": "The file this was read from, byte for byte as the state sent it: on the repo's 'main' branch today, on its 'files' branch once the originals move there (the lean layout).",
-                 "properties": {"branch": {"enum": ["main", "files"], "description": "The branch of this same repo that holds the original at 'path'."}, "path": {"type": "string"}, "sha256": {"type": "string"}, "bytes": {"type": "integer"},
+                 "properties": {"branch": {"enum": ["main", "files"], "description": "Where in this same repo the original at 'path' is: 'main', or 'files': the ref refs/govbot/files (not a branch, so a clone doesn't download it)."}, "path": {"type": "string"}, "sha256": {"type": "string"}, "bytes": {"type": "integer"},
                                 "media_type": {"type": ["string", "null"]}, "source_url": {"type": ["string", "null"]},
                                 "other_formats": {"type": "array"},
                                 "fetched_at": {"type": "string", "description": "For a document govbot fetched itself after the session (the archive repos' documents): when."}}},

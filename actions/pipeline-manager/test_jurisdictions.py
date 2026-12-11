@@ -206,8 +206,8 @@ class Tool(unittest.TestCase):
                 self.assertIn("nothing was pushed", str(e.exception))
                 self.assertEqual(subprocess.run(["git", "rev-parse", "main"], cwd=dst_bare, capture_output=True,
                                                 text=True).stdout, main_before)
-                self.assertEqual(subprocess.run(["git", "branch", "--list", "files"], cwd=dst_bare, capture_output=True,
-                                                text=True).stdout, "")
+                self.assertEqual(subprocess.run(["git", "for-each-ref", "refs/govbot/files", "refs/heads/files"],
+                                                cwd=dst_bare, capture_output=True, text=True).stdout, "")
                 pair = {**pair, "session": "103rd"}
                 self.assertTrue(tool.seed_data_repo(pair, {"govbot-history/il-legislation-data"}, now="2026-11-28"))
                 self.assertFalse(tool.seed_data_repo(pair, set(), now="2026-11-28"), "never seeds twice")
@@ -295,7 +295,7 @@ class Tool(unittest.TestCase):
             self.assertEqual([x.split(":")[0] for x in subjects[1:4]],
                              ["Seed part 3/3", "Seed part 2/3", "Seed part 1/3"])
             self.assertTrue(subjects[0].startswith("Seed country:us/state:ma/sessions/194th from "))
-            self.assertTrue(subjects[4].startswith("Fresh repo: originals on the files branch"), subjects)
+            self.assertTrue(subjects[4].startswith("Fresh repo: originals in refs/govbot/files"), subjects)
             self.assertEqual(len(subjects), 6, subjects)
             self.assertEqual(git("show", "main:.windycivi/layout", cwd=dst_bare), "two_branch\n")
             # every file of the session, unchanged: originals on files, the rest on main; and no original on
@@ -303,20 +303,21 @@ class Tool(unittest.TestCase):
             rel = "country:us/state:ma/sessions/194th"
             ls = lambda bare, ref: dict(row.split("\t", 1)[::-1] for row in git(
                 "ls-tree", "-r", "--format=%(objectname)\t%(path)", ref, "--", rel, cwd=bare).splitlines())
-            history, main, files = ls(src_bare, "main"), ls(dst_bare, "main"), ls(dst_bare, "files")
+            history, main, files = ls(src_bare, "main"), ls(dst_bare, "main"), ls(dst_bare, "refs/govbot/files")
             self.assertEqual({p: o for p, o in history.items() if "/files/" in p}, files)
             self.assertEqual({p: o for p, o in history.items() if "/files/" not in p},
                              {p: o for p, o in main.items() if not p.endswith("/substance.jsonl")})
             self.assertEqual(sorted(p for p in main if p.endswith("/substance.jsonl")),
                              [f"{rel}/bills/{b}/substance.jsonl" for b in ("HB1", "HB2", "HB3")])
             self.assertFalse([p for p in git("log", "--format=", "--name-only", "main", cwd=dst_bare).split() if "/files/" in p])
-            self.assertIn("README.md", git("ls-tree", "--name-only", "files", cwd=dst_bare).split())
-            readme = git("show", "files:README.md", cwd=dst_bare)
+            self.assertIn("README.md", git("ls-tree", "--name-only", "refs/govbot/files", cwd=dst_bare).split())
+            readme = git("show", "refs/govbot/files:README.md", cwd=dst_bare)
             self.assertNotIn("before they moved here", readme)  # a seeded repo's originals were never on main
             self.assertIn("files/documents/", readme)  # HB1 has a document
-            self.assertEqual(git("rev-list", "--max-parents=0", "files", cwd=dst_bare).count("\n"), 1)
-            self.assertNotEqual(subprocess.run(["git", "merge-base", "files", "main"], cwd=dst_bare).returncode, 0,
-                                "files shares no history with main")
+            self.assertEqual(git("rev-list", "--max-parents=0", "refs/govbot/files", cwd=dst_bare).count("\n"), 1)
+            self.assertNotEqual(subprocess.run(["git", "merge-base", "refs/govbot/files", "main"], cwd=dst_bare).returncode,
+                                0, "files shares no history with main")
+            self.assertEqual(git("for-each-ref", "refs/heads/files", cwd=dst_bare), "")  # no branch: the ref only
 
     def test_seed_never_finishes_into_a_folder_something_else_wrote(self):
         with tempfile.TemporaryDirectory() as tmp:

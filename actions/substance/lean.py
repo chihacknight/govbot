@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The lean layout for a data repo: its originals move to a `files` branch, at the same paths. Every session
+"""The lean layout for a data repo: its originals move off main into refs/govbot/files, at the same paths. Every session
 the repo holds moves (most hold one; the older <st>-legislation repos several).
 Made with git plumbing (temporary indexes, never a checkout), as two new local branches; nothing is pushed.
 
@@ -10,7 +10,7 @@ usage: lean.py <state> --repo <data repo> --files-branch <new local branch> --ma
 From the repo's HEAD (main), it makes:
 - the files commit: a tree holding only the session's bill folders' files/ (the originals and their
   *_extracted.txt), every file the same git object at the same path. Its parent is HEAD, so its history
-  says where they came from. Pushed later as `files`.
+  says where they came from. Pushed later to refs/govbot/files (`git push origin <it>:refs/govbot/files`).
 - the lean main commit: HEAD without those files and nothing else. Its parent is HEAD. Pushed later as
   `main`, after `files`.
 
@@ -19,7 +19,7 @@ checks its own commits: main only deletes, exactly the moved files; the files co
 files, each the same object (mode and blob) as on HEAD. main, the working tree and the repo's index are
 never touched.
 
-With --readme-onto, it adds the files branch's own README (client-compat section 4: "Originals only, bytes as
+With --readme-onto, it adds the originals' own README (client-compat section 4: "Originals only, bytes as
 received. For the data, use `main`.") as one add-only commit on the files side's tip, last, after
 commit.py's documents: the title is main's README heading, the GitHub name comes from the `origin` remote
 (or --github), and the line on fetched documents is there only if the branch has files/documents/.
@@ -41,7 +41,7 @@ def fail(why):
 
 
 def files_readme(title, github, rel_base, has_documents, moved_from_main=False):
-    """The files branch's README.md, as bytes. rel_base: the one session's bills folder, or None for several.
+    """The README.md at the top of the originals (refs/govbot/files), as bytes. rel_base: the one session's bills folder, or None for several.
     moved_from_main: the lean clone's README (the originals were on main before); a fresh repo's never were."""
     folder = (rel_base or "country:us/state:{state}/sessions/{session}/bills").replace("/bills", "/bills/{bill id}/files/")
     where = ("at the same paths they had on `main` before they moved here" if moved_from_main
@@ -53,8 +53,8 @@ def files_readme(title, github, rel_base, has_documents, moved_from_main=False):
 
         **Originals only, bytes as received. For the data, use `main`.**
 
-        This branch holds the documents behind this session's bills, exactly as the state's sites sent them
-        (PDFs and web pages), {where}:
+        This is `refs/govbot/files`: the documents behind this session's bills, exactly as the state's sites
+        sent them (PDFs and web pages), {where}:
         `{folder}`.
 
         - Each bill's `substance.jsonl` on `main` says, line by line, which file here its words were read from
@@ -62,10 +62,14 @@ def files_readme(title, github, rel_base, has_documents, moved_from_main=False):
         - `*_extracted.txt`: the text Govbot's extract step read from each document, kept beside it.
         """).encode() + docs.encode() + textwrap.dedent(f"""\
 
-        **Getting one file:** `https://raw.githubusercontent.com/{github}/files/{{path}}`.
-        **Getting them all:** `git fetch origin files`, or clone with `--branch files --depth 1`.
+        It isn't a branch, so a clone of the repo doesn't download it; fetch it by name when you need it.
 
-        Nothing else is on this branch. Data: CC BY 4.0. Credit "Govbot (Chi Hack Night)".
+        **Getting one file:** `https://raw.githubusercontent.com/{github}/{{commit}}/{{path}}`, where
+        `{{commit}}` is what `git ls-remote https://github.com/{github} refs/govbot/files` prints.
+        **Getting them all:** `git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`, then
+        `git show refs/govbot/files:{{path}}`.
+
+        Nothing else is here. Data: CC BY 4.0. Credit "Govbot (Chi Hack Night)".
         """).encode()
 
 

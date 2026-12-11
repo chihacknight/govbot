@@ -1,8 +1,12 @@
-"""The data repo's `files` branch, seen from govbot extract's run without downloading its originals.
+"""The data repo's originals under `refs/govbot/files`, seen from govbot extract's run without downloading them.
 
-Fresh repos (briefs/fresh-repos.md): `main` holds the data and each bill's substance.jsonl, and never an original;
-`files` holds the originals (the documents as the state sent them, and their *_extracted.txt) at the paths main
-used to have them, `.../bills/<bill>/files/`, and is never merged into main.
+Fresh repos: `main` holds the data and each bill's substance.jsonl, and never an original; the ref
+`refs/govbot/files` ("files" in substance.jsonl's `original.branch`) holds the originals (the documents as the
+state sent them, and their *_extracted.txt) at the paths main used to have them, `.../bills/<bill>/files/`, and is
+never merged into main. It is a ref outside refs/heads/ and refs/tags/, so a clone, a `git fetch` of the branches
+and actions/checkout's `fetch-depth: 0` never download it: only a fetch that names it does. A repo that still
+keeps them on a `files` branch (refs/heads/files, before the switch) is refused until the one-time move
+(actions/extract/docs/files-ref-move.md).
 
 A runner can't hold every original (MA's are 27.5 GB on a ~14 GB disk), so extract keeps a *view* of `files`: a
 bare repo beside the checkout with the branch's newest commit, all its folders and file names, and none of the
@@ -22,7 +26,7 @@ someone else wrote it: our files are re-applied on the new tip when none of thei
 otherwise nothing is pushed and the paths are named.
 
     python files_branch.py layout --workspace <checkout>          prints two_branch or old_layout, or refuses
-    python files_branch.py push --git-dir <view>                  pushes the view's files branch
+    python files_branch.py push --git-dir <view>                  pushes the view's files to refs/govbot/files
 """
 import collections
 import os
@@ -33,9 +37,10 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-BRANCH = "files"
-LOCAL = "refs/heads/files"  # in the view: the branch with our commits
-SERVER = "refs/remotes/origin/files"  # in the view: the server's tip when last fetched
+REF = "refs/govbot/files"  # on the server: the originals (not a branch, so no clone downloads them)
+OLD_BRANCH = "refs/heads/files"  # on the server: where they were before the switch to REF
+LOCAL = "refs/heads/files"  # in the view: our commits
+SERVER = "refs/remotes/origin/files"  # in the view: the server's tip of REF when last fetched
 FETCH_BATCH = 2000  # blobs per request (GitHub refuses one request for tens of thousands)
 MIN_GIT = (2, 37)  # the oldest git these tests ran on (2.37.1; also 2.50.1); GitHub's runners have newer
 NO_LAZY = {"GIT_NO_LAZY_FETCH": "1"}
@@ -67,11 +72,14 @@ MARKER = ".windycivi/layout"  # on main; "two_branch" in a fresh repo (written b
 def layout(workspace: Path) -> str:
     """Which layout the data repo checked out at `workspace` has, from main's marker (MARKER):
     - "two_branch": the marker says so (the repo was made fresh: seeded, or moved by the fresh-repo tool). Its
-      `files` branch may not exist yet (a new repo: extract's first save makes it), unless main's
-      substance.jsonl already points at it: then it refuses, since originals never go back on main.
+      REF may not exist yet (a new repo: extract's first save makes it), unless main's substance.jsonl already
+      points at it: then it refuses, since originals never go back on main.
     - "old_layout": no marker (every repo not made fresh, whether or not it has originals on main yet):
-      extract runs as before. Refuses when the server has a `files` branch or main's substance.jsonl points at
-      one anyway: something made the repo two-branch without its marker.
+      extract runs as before. Refuses when the server has REF or main's substance.jsonl points at it anyway:
+      something made the repo two-branch without its marker.
+    Either way it refuses while the server has a `files` branch (OLD_BRANCH) that REF doesn't match: the
+    one-time move (actions/extract/docs/files-ref-move.md) comes first. A branch at REF's own commit (the move's last step,
+    deleting it, not done yet) is only warned about.
     A layout is never guessed from what main holds: a repo with no originals yet isn't a fresh repo."""
     marker_file = Path(workspace) / MARKER
     marker = marker_file.read_text(encoding="utf-8").strip() if marker_file.exists() else None
@@ -81,25 +89,39 @@ def layout(workspace: Path) -> str:
                    cwd=workspace, check=False)
     points = pointing.stdout.split("\n", 1)[0].split(":", 1)[-1] if pointing.returncode == 0 else None
     try:
-        has_files = bool(git("ls-remote", "--heads", "origin", f"refs/heads/{BRANCH}", cwd=workspace).stdout.strip())
+        refs = server_refs(cwd=workspace)
     except GitFailed as e:
         if marker is None and not points:  # an old-layout repo: don't let a passing network failure stop it
-            print(f"::warning::couldn't ask the server for a files branch ({e}); no {MARKER}, so the old layout",
+            print(f"::warning::couldn't ask the server for {REF} ({e}); no {MARKER}, so the old layout",
                   file=sys.stderr)
             return "old_layout"
         raise
+    has_files = REF in refs
+    if OLD_BRANCH in refs:
+        if refs[OLD_BRANCH] != refs.get(REF):
+            raise Refused(f"the server keeps originals on a `files` branch ({refs[OLD_BRANCH][:12]})" +
+                          (f" that {REF} ({refs[REF][:12]}) doesn't match" if has_files else f", not at {REF}") +
+                          ". Extract stops: the one-time move (actions/extract/docs/files-ref-move.md) comes first.")
+        print(f"::warning::the `files` branch is still on the server, at {REF}'s commit: the move's last step "
+              f"(deleting the branch) isn't done", file=sys.stderr)
     if marker == "two_branch":
         if points and not has_files:
-            raise Refused(f"main's substance.jsonl points at originals on a `files` branch the server doesn't have "
-                          f"(e.g. {points}). Extract stops rather than put originals on main; the files branch has "
-                          f"to come back first.")
+            raise Refused(f"main's substance.jsonl points at originals in {REF}, which the server doesn't have "
+                          f"(e.g. {points}). Extract stops rather than put originals on main; {REF} has to come "
+                          f"back first.")
         return "two_branch"
     if has_files or points:
-        raise Refused(f"main has no {MARKER} marker, but " + ("the server has a `files` branch" if has_files else
-                      f"its substance.jsonl points at a `files` branch (e.g. {points})") + ": the repo was made "
+        raise Refused(f"main has no {MARKER} marker, but " + (f"the server has {REF}" if has_files else
+                      f"its substance.jsonl points at {REF} (e.g. {points})") + ": the repo was made "
                       f"two-branch without its marker. Extract stops rather than put originals on main; add the "
                       f"marker (two_branch) to main if the repo is fresh.")
     return "old_layout"
+
+
+def server_refs(cwd=None, git_dir=None) -> Dict[str, str]:
+    """REF and OLD_BRANCH as the server has them: ref -> commit, for those that exist."""
+    out = git("ls-remote", "origin", REF, OLD_BRANCH, cwd=cwd, git_dir=git_dir).stdout
+    return {ref: oid for oid, ref in (row.split("\t") for row in out.splitlines() if row)}
 
 
 def git_version() -> Tuple[int, ...]:
@@ -112,7 +134,7 @@ def git_version_text() -> str:
 
 
 class FilesView:
-    """A blobless view of the `files` branch (see the module's notes)."""
+    """A blobless view of the server's REF (see the module's notes)."""
 
     def __init__(self, git_dir: Path):
         self.git_dir = Path(git_dir)
@@ -138,7 +160,7 @@ class FilesView:
 
     @classmethod
     def open(cls, git_dir: Path, url: str, workspace: Optional[Path] = None) -> "FilesView":
-        """Make (or reuse) the view at git_dir and fetch the server's tip of `files`, without its files' bytes.
+        """Make (or reuse) the view at git_dir and fetch the server's tip of REF, without its files' bytes.
         The checkout's auth header (actions/checkout's http.<url>.extraheader, which carries the job's
         GITHUB_TOKEN) is copied into the view's config, which lives outside the checkout; nothing else is.
         Refuses a git older than MIN_GIT, and a server that doesn't offer partial fetches (it would send every
@@ -160,7 +182,7 @@ class FilesView:
                     v.g("config", key, value)
         v.held = v.blobs_on_disk()  # a view reused by a later run keeps what it fetched
         if not v.offers_filter():
-            raise Refused("the server doesn't offer partial fetches (uploadpack.allowFilter): fetching `files` "
+            raise Refused(f"the server doesn't offer partial fetches (uploadpack.allowFilter): fetching {REF} "
                           "would download every original")
         v.fetch_tip(reset_local=True)
         v.no_unasked_blobs("the first fetch")
@@ -168,15 +190,17 @@ class FilesView:
 
     def offers_filter(self) -> bool:
         """The server says it can filter a fetch (protocol v2 'fetch=... filter', or v0's 'filter' capability)."""
-        r = self.g("ls-remote", "origin", f"refs/heads/{BRANCH}", env={"GIT_TRACE_PACKET": "1"})
+        r = self.g("ls-remote", "origin", REF, env={"GIT_TRACE_PACKET": "1"})
         return any(re.search(r"(fetch=.*\bfilter\b|\0.*\bfilter\b|< filter$)", row) for row in r.stderr.splitlines())
 
     def fetch_tip(self, reset_local=False) -> Optional[str]:
-        """The server's tip of `files` (None when the branch doesn't exist yet), its folders and names only."""
-        heads = self.g("ls-remote", "--heads", "origin", f"refs/heads/{BRANCH}").stdout.split()
-        if heads:
-            self.g("fetch", "-q", "--depth", "1", "--filter=blob:none", "--no-tags", "origin",
-                   f"+refs/heads/{BRANCH}:{SERVER}")
+        """The server's tip of REF (None when it doesn't exist yet), its folders and names only."""
+        refs = server_refs(git_dir=self.git_dir)
+        if OLD_BRANCH in refs and refs[OLD_BRANCH] != refs.get(REF):
+            raise Refused(f"the server keeps originals on a `files` branch that {REF} doesn't match: the one-time "
+                          f"move (actions/extract/docs/files-ref-move.md) comes first")
+        if REF in refs:
+            self.g("fetch", "-q", "--depth", "1", "--filter=blob:none", "--no-tags", "origin", f"+{REF}:{SERVER}")
             server = self.g("rev-parse", SERVER).stdout.strip()
         else:
             server = None
@@ -265,7 +289,7 @@ class FilesView:
             return None
         tip = self.tip
         if not tip and readme is None:
-            raise Refused("a new files branch needs its README")
+            raise Refused(f"a new {REF} needs its README")
         changes = dict(self.pending)
         if not tip:
             oid = self.g("hash-object", "-w", "--stdin", input=readme, text=False).stdout.decode().strip()
@@ -327,13 +351,13 @@ class FilesView:
         return out
 
     def push(self, attempts: int = 3) -> str:
-        """Push our tip of `files`. On a moved server tip, re-apply our files on it when none of our paths
+        """Push our tip to REF. On a moved server tip, re-apply our files on it when none of our paths
         changed there; else refuse, naming them, with nothing pushed. Returns "pushed" or "nothing"."""
         for _ in range(attempts):
             tip = self.tip
             if not tip or tip == self.base:
                 return "nothing"
-            r = self.g("push", "-q", "origin", f"{LOCAL}:refs/heads/{BRANCH}", check=False)
+            r = self.g("push", "-q", "origin", f"{LOCAL}:{REF}", check=False)
             if r.returncode == 0:
                 self.base = tip
                 self.g("update-ref", SERVER, tip)
@@ -342,8 +366,8 @@ class FilesView:
             server = self.fetch_tip()
             if server == self.base:  # not a moved tip: a real failure
                 raise GitFailed(f"pushing files failed: {r.stderr.strip()}")
-            if server is None:  # the branch we built on is gone: rebuilding it from our files alone would lose it
-                raise Refused("the files branch extract built on is gone from the server. Nothing was pushed; "
+            if server is None:  # the ref we built on is gone: rebuilding it from our files alone would lose it
+                raise Refused(f"the {REF} extract built on is gone from the server. Nothing was pushed; "
                               "it has to come back (from govbot-history or a backup) before extract writes it.")
             self.reapply(server, tip)
         raise Refused(f"pushing files was rejected {attempts} times: someone else keeps writing it")

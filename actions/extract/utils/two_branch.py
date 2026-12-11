@@ -1,4 +1,5 @@
-"""govbot extract in a fresh repo (two-branch mode): originals on `files`, data and substance.jsonl on main.
+"""govbot extract in a fresh repo (two-branch mode): originals in refs/govbot/files (`files`), data and substance.jsonl
+on main.
 
 Per bill (process_bills_in_batch):
 1. the skip check reads main only: the timestamps as before, plus "the bill has a substance.jsonl" in place of
@@ -161,19 +162,19 @@ class TwoBranch:
                              f"bills was committed: {r.stderr.strip()[-3000:]}")
 
     def readme(self) -> bytes:
-        """The new `files` branch's README: lean's text, titled from main's README, named from origin."""
+        """The new refs/govbot/files's README: lean's text, titled from main's README, named from origin."""
         sys.path.insert(0, str(SUBSTANCE))
         import lean  # noqa: E402
         import sessions  # noqa: E402
         head = (self.workspace / "README.md").read_text(encoding="utf-8") if (self.workspace / "README.md").exists() else ""
         m = re.match(r"# (.+)\n", head)
         if not m:
-            raise Refused("main's README.md doesn't start with a '# ' heading to title the new files branch's README")
+            raise Refused("main's README.md doesn't start with a '# ' heading to title the originals' README")
         origin = subprocess.run(["git", "-C", str(self.workspace), "remote", "get-url", "origin"],
                                 capture_output=True, text=True).stdout.strip()
         github = re.sub(r"\.git$", "", re.sub(r"^.*github\.com[:/]", "", origin))
         if not re.fullmatch(r"[\w.-]+/[\w.-]+", github):
-            raise Refused(f"can't tell the GitHub repo from origin ({origin!r}) for the files branch's README")
+            raise Refused(f"can't tell the GitHub repo from origin ({origin!r}) for the originals' README")
         held = {BILL_RE.match(b).groups()[:2] for b in self.touched}
         rel_base = sessions.bills_base(*held.pop()) if len(held) == 1 else None
         return lean.files_readme(m.group(1), github, rel_base, has_documents=False)

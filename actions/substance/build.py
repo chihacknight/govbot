@@ -26,7 +26,7 @@ usage: python3 -I build.py <st> --repo <data repo> --out <dir> [--session S] [--
   --rehash-sample: re-hash N of the originals the lines point to, at random, instead of all of them.
 For govbot extract's run in CI (fresh repos, two-branch mode):
   --files-root:   read each bill's files/ under this folder instead of the repo (the originals of the bills
-                  being built, taken from the files branch), at the same relative paths.
+                  being built, taken from refs/govbot/files), at the same relative paths.
   --bills:        a file with one bill folder name per line: build only those (with --limit, a sample of them).
   --carry-over:   keep the lines this run can't make again from the bill's current substance.jsonl in the
                   repo, unchanged: the fetched documents' lines when --documents isn't given, and the earlier
@@ -406,8 +406,8 @@ def carried_lines(bill_dir):
 
 def missing_originals(bill_key, bill_dir, files):
     """--files-root: stop when the bill's folder isn't there, or an original its current substance.jsonl names
-    on the files branch isn't, or the extracted text beside it when the line holds that text (a fetch that failed
-    or got nothing): its lines would turn into 'link only' or 'tried_failed' while the files branch holds them."""
+    in refs/govbot/files isn't, or the extracted text beside it when the line holds that text (a fetch that failed
+    or got nothing): its lines would turn into 'link only' or 'tried_failed' while refs/govbot/files holds them."""
     if not os.path.isdir(files):
         sys.exit(f"{bill_key}: no {files} under --files-root: this bill's originals weren't put there")
     if not os.path.exists(f"{bill_dir}/substance.jsonl"):
