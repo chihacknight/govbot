@@ -61,6 +61,21 @@ def _latest(selector: str) -> str:
     return f"last_over_time({selector}[{LOOKBACK}])"
 
 
+def latest_age(selector: str, window: str) -> str:
+    """An age-in-hours gauge, as of now rather than as of its last sample.
+
+    The gauge is the age at the moment it was sampled. With sweeps a day apart,
+    last_over_time alone returns that age up to a day (or, in the alert's 38h
+    window, 38h) too fresh. So this adds the sample's own age: now minus the
+    timestamp of the sample last_over_time picked, in hours. The subquery steps
+    at 1m, inside Prometheus's 5-minute staleness lookback, so every sample is
+    seen. Both sides carry the same labels, so they match one to one."""
+    return (
+        f"last_over_time({selector}[{window}]) "
+        f"+ (time() - last_over_time(timestamp({selector})[{window}:1m])) / 3600"
+    )
+
+
 def _datasource_variable(name: str, plugin: str, label: str, default: str) -> dict:
     """A datasource picker, so the JSON carries no stack-specific UID."""
     return {
@@ -422,8 +437,9 @@ def _freshness_table(panel_id: int, y: int, height: int) -> dict:
             {
                 "datasource": METRICS,
                 "editorMode": "code",
-                "expr": _latest(
-                    'fleet_repo_data_commit_age_hours{state=~"$state", org=~"$org"}'
+                "expr": latest_age(
+                    'fleet_repo_data_commit_age_hours{state=~"$state", org=~"$org"}',
+                    LOOKBACK,
                 ),
                 "format": "table",
                 "instant": True,
