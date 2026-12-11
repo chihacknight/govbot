@@ -8,7 +8,7 @@ import re
 import time
 import random
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Optional
 import json
 from datetime import datetime
 
@@ -593,6 +593,9 @@ def process_bills_in_batch(
 
                 # Get the files directory for this bill (two-branch mode: a scratch copy of its files/ on
                 # the `files` branch; nothing is ever written under main's bill folder but metadata.json)
+                # Two-branch mode writes the stamp later, at the flush, but it says when the bill was
+                # handled: a newer version format pushes meanwhile must still look newer than the stamp
+                handled_at = datetime.utcnow().isoformat() + "Z"
                 if two_branch is not None:
                     files_dir = two_branch.files_dir(metadata_file)
                 else:
@@ -609,7 +612,7 @@ def process_bills_in_batch(
                     success_count += 1
                     # Update processing timestamp
                     if two_branch is not None:
-                        stamp = lambda mf=metadata_file: update_text_extraction_timestamp(mf)
+                        stamp = lambda mf=metadata_file, at=handled_at: update_text_extraction_timestamp(mf, at)
                     else:
                         update_text_extraction_timestamp(metadata_file)
                 elif unavailable_reason:
@@ -620,7 +623,7 @@ def process_bills_in_batch(
                     # periodically in case the source document changes.
                     unavailable_count += 1
                     if two_branch is not None:
-                        stamp = lambda mf=metadata_file, why=unavailable_reason: mark_bill_unavailable(mf, why)
+                        stamp = lambda mf=metadata_file, why=unavailable_reason, at=handled_at: mark_bill_unavailable(mf, why, at)
                     else:
                         mark_bill_unavailable(metadata_file, unavailable_reason)
                     unavailable_bills.append(
@@ -802,12 +805,13 @@ def should_skip_bill_for_text_extraction(metadata_file: Path, two_branch: bool =
         return False
 
 
-def update_text_extraction_timestamp(metadata_file: Path) -> None:
+def update_text_extraction_timestamp(metadata_file: Path, at: Optional[str] = None) -> None:
     """
     Update the text extraction timestamp in the metadata file.
 
     Args:
         metadata_file: Path to the metadata.json file
+        at: the time the bill was handled (two-branch mode writes the stamp later); default now
     """
     try:
         with open(metadata_file, "r", encoding="utf-8") as f:
@@ -818,7 +822,7 @@ def update_text_extraction_timestamp(metadata_file: Path) -> None:
             metadata["_processing"] = {}
 
         metadata["_processing"]["text_extraction_latest_update"] = (
-            datetime.utcnow().isoformat() + "Z"
+            at or datetime.utcnow().isoformat() + "Z"
         )
 
         # Write back to file
@@ -829,7 +833,7 @@ def update_text_extraction_timestamp(metadata_file: Path) -> None:
         print(f"   ⚠️ Error updating text extraction timestamp for {metadata_file}: {e}")
 
 
-def mark_bill_unavailable(metadata_file: Path, reason: str) -> None:
+def mark_bill_unavailable(metadata_file: Path, reason: str, at: Optional[str] = None) -> None:
     """
     Record that this bill's text is durably unavailable for a content-shaped
     reason (dead link, no text layer, JS-only placeholder) -- not a bug in
@@ -846,7 +850,7 @@ def mark_bill_unavailable(metadata_file: Path, reason: str) -> None:
 
         metadata["_processing"]["text_extraction_unavailable"] = {
             "reason": reason,
-            "checked_at": datetime.utcnow().isoformat() + "Z",
+            "checked_at": at or datetime.utcnow().isoformat() + "Z",
         }
 
         with open(metadata_file, "w", encoding="utf-8") as f:

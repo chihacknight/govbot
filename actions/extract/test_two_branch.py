@@ -11,6 +11,7 @@ import hashlib
 import http.server
 import signal
 import time
+from datetime import datetime
 import json
 import os
 import subprocess
@@ -107,12 +108,16 @@ class Site:
 
     def __init__(self):
         self.asked = []
-        pages = {"/HB1.xml": xml("HB1 as introduced"), "/HB2.xml": xml("HB2 as introduced")}
+        self.on_get = None  # called with each path before it's served (another writer acting meanwhile)
+        pages = {"/HB1.xml": xml("HB1 as introduced"), "/HB2.xml": xml("HB2 as introduced"),
+                 "/HB1-v2.xml": xml("HB1 as amended"), "/HB2-v2.xml": xml("HB2 as amended")}
         site = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
                 site.asked.append(self.path)
+                if site.on_get:
+                    site.on_get(self.path)
                 body = pages.get(self.path)
                 self.send_response(200 if body else 404)
                 self.send_header("Content-Type", "text/xml")
@@ -228,6 +233,55 @@ class SaveScript(unittest.TestCase):
         self.assertEqual(git(self.ws, "rev-parse", "--is-shallow-repository"), "false")  # main's history fetched
         self.assertEqual(git(self.repo.bare, "rev-parse", "files"), self.files)  # nothing of ours on files
 
+    def metadata_conflict(self):
+        """The scraper retitles HB1 on main; extract stamps it here. Returns HB1's metadata path."""
+        md = f"{BILLS}/HB1/metadata.json"
+        theirs = json.loads((self.ws / md).read_text())
+        theirs["title"] = "A retitled bill"
+        self.scraper_writes({md: json.dumps(theirs, indent=1)})
+        ours = json.loads((self.ws / md).read_text())
+        ours["_processing"] = {"text_extraction_latest_update": "2027-02-02T00:00:00Z"}
+        write(self.ws / md, json.dumps(ours, indent=2))
+        return md
+
+    def test_a_merge_a_killed_save_left_open_is_aborted_by_the_next_save(self):
+        md = self.metadata_conflict()
+        git(self.ws, "commit", "-qam", "Extract text (a checkpoint's save, killed while merging)")
+        git(self.ws, "fetch", "-q", "--unshallow", "origin", "+refs/heads/main:refs/remotes/origin/main")
+        mark = self.ws / ".git" / "govbot-save-merge"
+        write(mark, git(self.ws, "rev-parse", "origin/main") + "\n")
+        git(self.ws, "merge", "origin/main", check=False)
+        self.assertEqual(subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=self.ws,
+                                        stdout=subprocess.DEVNULL).returncode, 0)
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("An earlier save's merge was left open", r.stdout)
+        got = json.loads(self.repo.show("main", md))
+        self.assertEqual((got["title"], got["_processing"]["text_extraction_latest_update"]),
+                         ("A retitled bill", "2027-02-02T00:00:00Z"))
+        self.assertFalse(mark.exists())
+
+    def test_a_save_cancelled_while_merging_leaves_no_merge_open(self):
+        # the runner's SIGTERM, under the bash the machine has (3.2 on macOS ran no EXIT trap on it before)
+        self.metadata_conflict()
+        bin_dir, flag = self.root / "slow-bin", self.root / "resolving"
+        jq = subprocess.run(["which", "jq"], capture_output=True, text=True).stdout.strip()
+        write(bin_dir / "jq", f"#!/bin/sh\ntouch '{flag}'\nsleep 2\nexec '{jq}' \"$@\"\n")
+        (bin_dir / "jq").chmod(0o755)
+        p = subprocess.Popen(["bash", str(SAVE), "--state", ST, "--view", str(self.view.git_dir)], cwd=self.ws,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"})
+        deadline = time.time() + 60
+        while not flag.exists() and time.time() < deadline:
+            time.sleep(0.1)
+        self.assertTrue(flag.exists(), "never got to the conflict")
+        p.send_signal(signal.SIGTERM)
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 143, out)
+        self.assertNotEqual(subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=self.ws).returncode, 0)
+        self.assertFalse((self.ws / ".git" / "govbot-save-merge").exists())
+        self.unchanged_but_for_the_scraper()
+
     def test_a_bill_deleted_on_main_stays_deleted(self):
         # review A finding 2: a modify/delete conflict used to leave the merge open, and the next save brought
         # the bill back
@@ -243,6 +297,7 @@ class SaveScript(unittest.TestCase):
             r = save(self.ws, self.view.git_dir)
             self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
             self.assertIn("deleted on one side", r.stdout)
+            self.assertIn("Every save of main in this run stops here", r.stdout)
             self.assertNotEqual(subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=self.ws).returncode, 0)
             self.assertEqual(git(self.repo.bare, "rev-parse", "main"), main)
         self.assertNotIn(f"{BILLS}/HB1/metadata.json", self.repo.tree("main"))
@@ -403,6 +458,38 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("HB2: Already extracted - skipping", out)
         self.assertIn(f"{BILLS}/HB1/substance.jsonl", self.repo.tree("main"))
         self.assertEqual(len(self.site.asked), asked)  # its originals were on `files`: nothing downloaded again
+
+    def test_a_version_format_pushes_before_the_flush_is_extracted_next_run(self):
+        # review A, second round: the stamp is written at the flush, up to 99 bills later; it must still say
+        # when the bill was handled, or format's newer version looks already extracted
+        pushed = {}
+        def format_pushes(path):
+            if len(self.site.asked) != 2 or pushed:
+                return  # on the second bill's download: the first is handled, not flushed yet
+            first = self.site.asked[0].strip("/").split(".")[0]
+            fmt = self.repo.checkout("format")
+            md = fmt / BILLS / first / "metadata.json"
+            d = json.loads(md.read_text())
+            d["versions"].append({"note": "Amended", "date": "2027-02-01",
+                                  "links": [{"url": f"{self.site.url}/{first}-v2.xml", "media_type": "text/xml"}]})
+            d.setdefault("_processing", {})["logs_latest_update"] = datetime.utcnow().isoformat() + "Z"
+            write(md, json.dumps(d, indent=2) + "\n")
+            git(fmt, "commit", "-qam", f"format: {first} amended")
+            git(fmt, "push", "-q", "origin", "main")
+            pushed[first] = d["_processing"]["logs_latest_update"]
+            time.sleep(0.05)
+        self.site.on_get = format_pushes
+        rc, out, last = self.extract(EXTRACT_BUILD_EVERY="2", EXTRACT_CHECKPOINT_SECONDS="100000")
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        [(first, at)] = pushed.items()
+        md = json.loads(self.repo.show("main", f"{BILLS}/{first}/metadata.json"))
+        self.assertEqual(md["_processing"]["logs_latest_update"], at)  # format's version, merged
+        self.assertLess(md["_processing"]["text_extraction_latest_update"], at)  # handled before it
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertIn(f"{first}: Bill updated since last extraction - processing", out)
+        self.assertEqual(self.site.asked.count(f"/{first}-v2.xml"), 1)
+        self.assertIn(f"{first}-v2", self.repo.show("main", f"{BILLS}/{first}/substance.jsonl").decode())
 
     def test_a_run_killed_during_a_flush_saves_no_stamp(self):
         # review A finding 1: stamps reach main only with their bills' substance.jsonl

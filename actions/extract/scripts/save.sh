@@ -16,7 +16,9 @@
 # - main's conflicts: the scraper's metadata.json with extract's stamp put back (text_extraction_latest_update
 #   and text_extraction_unavailable, top-level _processing); ours for substance.jsonl and .windycivi/. Any other
 #   conflict, including a file deleted on one side (a bill removed from main while extract ran), stops the save
-#   with the merge aborted: a merge is never left open, and an open one is never committed.
+#   with the merge aborted: a merge is never left open, and an open one is never committed. A merge this script
+#   started and couldn't end (killed) is marked in .git, and the next save aborts it; any other open merge
+#   stops the save.
 #
 # env: FORCE_UPDATE=true pushes main with --force-with-lease (the action's force-update input).
 # Exit codes: 2 usage, 3 `files` not pushed (main neither), 4 an original on main, 5 main can't be merged (a
@@ -42,12 +44,21 @@ ORIGINALS=':(glob)country:us/**/bills/*/files/**'
 MERGE_MESSAGE="🔄 Auto-merge: kept scraper data + extraction metadata + substance"
 EXTRACT_KEYS='{text_extraction_latest_update, text_extraction_unavailable}'
 
+MARK="$(git rev-parse --git-dir)/govbot-save-merge"  # the commit a merge save.sh started was merging in
 if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
-  echo "::error::A merge is already open in the checkout; save.sh never commits one it didn't resolve. Nothing was saved."
-  exit 5
+  if [ -f "$MARK" ] && [ "$(cat "$MARK")" = "$(git rev-parse MERGE_HEAD)" ]; then
+    echo "⚠️ An earlier save's merge was left open (that save was killed); aborting it"
+    git merge --abort
+  else
+    echo "::error::A merge is already open in the checkout; save.sh never commits one it didn't resolve. Nothing was saved."
+    exit 5
+  fi
 fi
-# From here on, a merge this script starts is aborted on any failure.
-trap 'rc=$?; if [ $rc -ne 0 ] && git rev-parse -q --verify MERGE_HEAD >/dev/null; then git merge --abort || true; fi' EXIT
+rm -f "$MARK"
+# From here on, a merge this script starts is aborted on any failure, a cancelled run's SIGTERM included.
+trap 'rc=$?; if [ $rc -ne 0 ] && git rev-parse -q --verify MERGE_HEAD >/dev/null; then git merge --abort || true; fi; rm -f "$MARK"' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 
 refuse_originals() {  # $1: what the paths are, $2: the paths
   echo "::error::Originals $1 main; they belong on the files branch. Nothing was pushed. First ones:"
@@ -88,9 +99,16 @@ resolve() {
   if [ -n "$left" ]; then
     echo "Conflicts save.sh doesn't resolve:"
     printf '%s' "$left" | head -10
+    case "$left" in
+      *"(deleted on one side)"*)
+        echo "::warning::A bill was deleted on main while extract had it. Every save of main in this run stops here"
+        echo "  too (the files branch is still pushed); the next run starts from main without that bill and does"
+        echo "  this run's other bills again." ;;
+    esac
     unresolved "conflicts"
   fi
   git commit -q --no-edit -m "$MERGE_MESSAGE"
+  rm -f "$MARK"
 }
 
 pull_main() {
@@ -101,7 +119,9 @@ pull_main() {
   else
     git fetch -q origin +refs/heads/main:refs/remotes/origin/main
   fi
+  git rev-parse origin/main > "$MARK"
   if git merge -q --no-edit -m "$MERGE_MESSAGE" origin/main; then
+    rm -f "$MARK"
     return 0
   fi
   if [ -z "$(git diff --name-only --diff-filter=U)" ]; then
@@ -115,8 +135,11 @@ pull_main() {
 if [ -f "$VIEW/extract-unbuilt.txt" ]; then
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    git checkout HEAD -- "$f" 2>/dev/null || true
-    echo "  ↩ put back $f (its bill's substance.jsonl wasn't built)"
+    if git checkout HEAD -- "$f" 2>/dev/null; then
+      echo "  ↩ put back $f (its bill's substance.jsonl wasn't built)"
+    else
+      echo "::warning::couldn't put back $f (not on main?): its bill's substance.jsonl wasn't built"
+    fi
   done < "$VIEW/extract-unbuilt.txt"
   rm -f "$VIEW/extract-unbuilt.txt"
 fi
