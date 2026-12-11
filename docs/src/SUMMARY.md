@@ -1,6 +1,7 @@
 [Home](./readme.md)
 
 - [Download](./download/index.md)
+- [Catalog](./catalog/index.md)
 - [Made With Govbot](./made-with/index.md)
 - [How It Works](./how-it-works/index.md)
 - [About](./about/index.md)
