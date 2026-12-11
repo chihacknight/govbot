@@ -243,10 +243,14 @@ def fetch_repo(api, repo, now, since, known_ids):
                     rec["summary"], rec["summary_error"] = got
                     if run["event"] != "schedule" and repo["kind"] == "pair" and rec["summary"]:
                         # 12-10: NY's manual run said +10,908 (14,647 → 25,555); the data repo held 25,503 (+52)
-                        rec["data_bills_before"] = attempt(
-                            f"data repo bill count before run {run['id']}",
-                            lambda: _data_bills_before(api, data, repo["state"], repo["session"], run["created_at"],
-                                                       rec["summary"].get("distinct_bills_before")))
+                        def count(rec=rec, run=run):
+                            try:
+                                return _data_bills_before(api, data, repo["state"], repo["session"], run["created_at"],
+                                                          rec["summary"].get("distinct_bills_before"))
+                            except ApiError:  # the call failed: read again later. (A ValueError, a count that
+                                rec["fetch_failed"] = True  # was refused on purpose, would fail the same way again.)
+                                raise
+                        rec["data_bills_before"] = attempt(f"data repo bill count before run {run['id']}", count)
                 else:  # the read failed (detail in errors): the judge retries it for a while
                     rec["summary_error"], rec["fetch_failed"] = "summary could not be fetched", True
         r["runs"].append(rec)
