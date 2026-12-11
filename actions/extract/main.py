@@ -7,6 +7,8 @@ import json
 sys.path.append(str(Path(__file__).parent))
 
 from utils.text_extraction import process_bills_in_batch
+from utils.files_branch import FilesView, GitFailed, Refused
+from utils.two_branch import StepFailed, TwoBranch
 
 
 @click.command()
@@ -26,7 +28,28 @@ from utils.text_extraction import process_bills_in_batch
     is_flag=True,
     help="Enable incremental processing - only extract text for bills that haven't been processed or have been updated.",
 )
-def main(state: str, data_folder: Path, incremental: bool = False):
+@click.option(
+    "--files-view",
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Two-branch mode (a fresh repo: originals on its `files` branch, never on main): where to keep the "
+    "blobless view of `files` (outside the checkout, e.g. $RUNNER_TEMP/files-view).",
+)
+@click.option(
+    "--scratch",
+    type=click.Path(file_okay=False, path_type=Path),
+    help="Two-branch mode: where the bills being handled get their files/ (outside the checkout).",
+)
+@click.option(
+    "--made-by",
+    help="Two-branch mode: what made the substance lines, 'govbot substance builder <commit> (run <url>)'.",
+)
+@click.option(
+    "--save-script",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Two-branch mode: scripts/save.sh, run every 30 minutes (pushes files, then main).",
+)
+def main(state: str, data_folder: Path, incremental: bool = False, files_view: Path = None,
+         scratch: Path = None, made_by: str = None, save_script: Path = None):
     """
     Extract text from PDFs and XMLs in processed bill data.
 
@@ -50,12 +73,37 @@ def main(state: str, data_folder: Path, incremental: bool = False):
 
     print(f"📄 Found {len(bill_folders)} bill folders to process")
 
+    two_branch = None
+    if files_view:
+        if not scratch:
+            print("::error::--files-view needs --scratch")
+            sys.exit(1)
+        for p in (files_view, scratch):
+            if p.resolve().is_relative_to(data_folder.resolve()):
+                print(f"::error::{p} is inside the checkout: originals would end up on main")
+                sys.exit(1)
+        import subprocess
+        url = subprocess.run(["git", "-C", str(data_folder), "remote", "get-url", "origin"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        try:
+            view = FilesView.open(files_view, url, data_folder)
+        except (Refused, GitFailed) as e:
+            print(f"::error::Can't read the files branch: {e}")
+            sys.exit(1)
+        print(f"🌿 Two-branch mode: files branch at {view.tip or '(none yet: the first save makes it)'}, "
+              f"{len(view.entries)} files listed, none downloaded")
+        import signal  # a cancelled or timed-out job's SIGTERM: unwind, so a flush in progress is undone
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+        two_branch = TwoBranch(data_folder, view, scratch, made_by=made_by, save_script=save_script,
+                               save_args=["--state", state, "--view", str(files_view)])
+
     # Run text extraction
     try:
         stats = process_bills_in_batch(
             data_folder,
             state=state,
             incremental=incremental,
+            two_branch=two_branch,
         )
 
         print(f"\n📊 Text Extraction Complete!")
@@ -87,6 +135,9 @@ def main(state: str, data_folder: Path, incremental: bool = False):
             print("✅ All bills processed successfully!")
             sys.exit(0)
 
+    except (StepFailed, Refused, GitFailed) as e:
+        print(f"::error::Extraction stopped: {e}")
+        sys.exit(1)
     except Exception as e:
         print(f"❌ Error during text extraction: {e}")
         sys.exit(1)

@@ -72,12 +72,69 @@ runs:
         python --version
         pipenv install --deploy --python "$(which python)"
 
+    # Fresh repos (two-branch mode) keep their originals on a `files` branch, never on main; repos not moved
+    # yet keep them in files/ on main and are extracted exactly as before (old_layout). See
+    # utils/files_branch.py and utils/two_branch.py.
+    - name: Repo layout
+      id: layout
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        PIPENV_VENV_IN_PROJECT: "1"
+        PIPENV_PIPFILE: ${{ github.action_path }}/Pipfile
+        ACTION_PATH: ${{ github.action_path }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        # main's .windycivi/layout marker decides (written by seed and the fresh-repo tool); no marker is the old
+        # layout. Refuses (exit 3, with an ::error:: line) when the layout and the repo disagree, e.g. main's
+        # substance.jsonl points at a files branch the server doesn't have: originals never go back on main.
+        LAYOUT=$(python3 "$ACTION_PATH/utils/files_branch.py" layout --workspace .)
+        echo "📐 Layout: $LAYOUT"
+        if [ "$LAYOUT" != "two_branch" ]; then
+          echo "layout=$LAYOUT" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        # The substance builder's checks need jsonschema (two-branch mode only; Pipfile.lock unchanged).
+        (cd "$ACTION_PATH" && pipenv run pip install -q -r ../substance/requirements.txt)
+
+        # made_by on every substance line: the govbot commit this action came from, resolved once, here, plus
+        # this run's URL (a run's log expires; the lines don't). The runner keeps the action at
+        # _actions/<owner>/<repo>/<ref>/actions/extract, without .git. A ref that isn't a commit is looked up
+        # on GitHub; it can have moved between the action's download and this lookup (seconds), the one gap.
+        TOP=$(git -C "$ACTION_PATH" rev-parse --show-toplevel 2>/dev/null || true)
+        if [ -n "$TOP" ] && [ "$TOP" = "$(cd "$ACTION_PATH/../.." && pwd -P)" ]; then
+          SHA=$(git -C "$ACTION_PATH" rev-parse HEAD)  # a checkout of govbot itself (`uses: ./actions/extract`)
+        elif [[ "$ACTION_PATH" =~ /_actions/([^/]+)/([^/]+)/(.+)/actions/extract/?$ ]]; then
+          OWNER_REPO="${BASH_REMATCH[1]}/${BASH_REMATCH[2]}" REF="${BASH_REMATCH[3]}"  # a branch may hold "/"
+          if [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
+            SHA="$REF"
+          else
+            # A branch's commit; for a tag, the commit it names (an annotated tag's line ending in ^{}), not
+            # the tag object.
+            SHA=$(git ls-remote "https://github.com/$OWNER_REPO" "refs/heads/$REF" "refs/tags/$REF" "refs/tags/$REF^{}" \
+                  | awk -v ref="$REF" '$2 == "refs/heads/" ref {head = $1} $2 == "refs/tags/" ref "^{}" {peeled = $1}
+                                       $2 == "refs/tags/" ref {tag = $1}
+                                       END {print head ? head : (peeled ? peeled : tag)}')
+          fi
+        fi
+        if ! [[ "${SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::Can't tell which govbot commit this action is ($ACTION_PATH): substance lines must name it. Nothing was extracted."
+          exit 1
+        fi
+        echo "made-by=govbot substance builder ${SHA:0:12} (run $RUN_URL)" >> "$GITHUB_OUTPUT"
+        echo "layout=two_branch" >> "$GITHUB_OUTPUT"  # last: the steps that save run only once all this worked
+        echo "🏷️ Lines made by govbot ${SHA:0:12}, run $RUN_URL"
+
     - name: Extract Text from PDFs and XMLs
       id: extract
       shell: bash
       working-directory: ${{ github.action_path }}/../..
       env:
         PIPENV_VENV_IN_PROJECT: "1"
+        LAYOUT: ${{ steps.layout.outputs.layout }}
+        MADE_BY: ${{ steps.layout.outputs.made-by }}
+        FORCE_UPDATE: ${{ inputs.force-update }}
       run: |
         echo "📄 Extracting text from PDFs and XMLs for ${{ inputs.state }}"
 
@@ -109,8 +166,11 @@ runs:
           echo "⚠️ Pull failed, continuing with current checkout"
         }
 
-        # Create a flag file to control the auto-commit loop
-        touch /tmp/text_extraction_running
+        # Create a flag file to control the auto-commit loop (old layout only: in two-branch mode extract
+        # saves itself every 30 minutes, files first, through scripts/save.sh, and the loop below ends at once)
+        if [ "$LAYOUT" = "old_layout" ]; then
+          touch /tmp/text_extraction_running
+        fi
 
         # Start background process for periodic commits (every 30 minutes)
         (
@@ -266,12 +326,17 @@ runs:
         # zero progress in the log until the entire thing finished (or hung),
         # making a slow-but-working run indistinguishable from a stuck one.
         export PYTHONUNBUFFERED=1
+        TWO_BRANCH_ARGS=()
+        if [ "$LAYOUT" = "two_branch" ]; then
+          TWO_BRANCH_ARGS=(--files-view "$RUNNER_TEMP/files-view" --scratch "$RUNNER_TEMP/files-scratch"
+                           --made-by "$MADE_BY" --save-script "$ACTION_DIR/scripts/save.sh")
+        fi
         EXTRACTION_LOG="$(mktemp)"
         set +e
         (cd "$ACTION_DIR" && pipenv run python main.py \
           --state "${{ inputs.state }}" \
           --data-folder "${{ github.workspace }}" \
-          --incremental 2>&1) | tee "$EXTRACTION_LOG"
+          --incremental "${TWO_BRANCH_ARGS[@]}" 2>&1) | tee "$EXTRACTION_LOG"
         EXIT_CODE=${PIPESTATUS[0]}
         set -e
         EXTRACTION_OUTPUT=$(cat "$EXTRACTION_LOG")
@@ -362,6 +427,7 @@ runs:
         fi
 
     - name: Commit Changes
+      # Old layout only (files/ on main); a fresh repo's last save is the next step.
       # Without this, a nonzero exit from the extraction step above (which
       # happens on every run that hits even one permanently-failing bill --
       # e.g. a dead PDF link or an unparseable scanned document -- see
@@ -370,7 +436,7 @@ runs:
       # 30-min auto-save. Confirmed happening live 2026-08-08 on ma-legislation:
       # a 14-minute run's entire output was lost this way, only caught and
       # recovered by hand because someone was actively watching.
-      if: always()
+      if: always() && steps.layout.outputs.layout == 'old_layout'
       shell: bash
       run: |
         echo "📝 Committing extracted text files"
@@ -494,3 +560,14 @@ runs:
 
           echo "✅ Changes committed and pushed"
         fi
+
+    - name: Commit Changes (files branch, then main)
+      # Two-branch mode: the last save, also after a failed or timed-out extraction (always()), so nothing
+      # saved since the last 30-minute checkpoint is lost. Pushes `files` first and main only if that worked.
+      if: always() && steps.layout.outputs.layout == 'two_branch'
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        FORCE_UPDATE: ${{ inputs.force-update }}
+      run: |
+        bash "${{ github.action_path }}/scripts/save.sh" --state "${{ inputs.state }}" --view "$RUNNER_TEMP/files-view"

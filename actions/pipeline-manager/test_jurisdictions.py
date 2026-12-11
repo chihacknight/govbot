@@ -164,7 +164,7 @@ class Tool(unittest.TestCase):
             tool.push_files = saved
 
     def test_seed_copies_one_session_with_provenance_and_never_twice(self):
-        import subprocess
+        import subprocess  # noqa: F811
         def git(*a, cwd=None):
             subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True)
         with tempfile.TemporaryDirectory() as tmp:
@@ -190,12 +190,25 @@ class Tool(unittest.TestCase):
                     git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init", cwd=seed_work)
                     git("push", "-q", str(bare), "main", cwd=seed_work)
                 git("config", "uploadpack.allowFilter", "true", cwd=bare)
+            # IL 104th's substance settings read an earlier scrape, which a seed has only with --raw: refused
+            # before anything is pushed (the general case is tested on the 103rd)
             pair = {"data_full": "govbot-data/il-104th", "seed_from": "govbot-history/il-legislation-data",
                     "state": "il", "session": "104th", "key": "il-104th"}
             saved, saved_batch = tool.GITHUB, tool.SEED_BATCH
             tool.GITHUB = "file://" + str(base)
             tool.SEED_BATCH = 1  # the folder's two files then take two fetches: batching is exercised
+            dst_bare = base / "govbot-data/il-104th.git"
+            main_before = subprocess.run(["git", "rev-parse", "main"], cwd=dst_bare, capture_output=True, text=True).stdout
             try:
+                with self.assertRaises(SystemExit) as e:
+                    tool.seed_data_repo(pair, {"govbot-history/il-legislation-data"}, now="2026-11-28")
+                self.assertIn("give --raw", str(e.exception))
+                self.assertIn("nothing was pushed", str(e.exception))
+                self.assertEqual(subprocess.run(["git", "rev-parse", "main"], cwd=dst_bare, capture_output=True,
+                                                text=True).stdout, main_before)
+                self.assertEqual(subprocess.run(["git", "branch", "--list", "files"], cwd=dst_bare, capture_output=True,
+                                                text=True).stdout, "")
+                pair = {**pair, "session": "103rd"}
                 self.assertTrue(tool.seed_data_repo(pair, {"govbot-history/il-legislation-data"}, now="2026-11-28"))
                 self.assertFalse(tool.seed_data_repo(pair, set(), now="2026-11-28"), "never seeds twice")
                 with self.assertRaises(SystemExit):  # never into an old repo
@@ -205,12 +218,13 @@ class Tool(unittest.TestCase):
                 tool.GITHUB, tool.SEED_BATCH = saved, saved_batch
             out = base / "check"
             git("clone", "-q", str(base / "govbot-data/il-104th.git"), str(out))
-            self.assertTrue((out / "country:us/state:il/sessions/104th/bills/HB1/action_logs.jsonl").is_file())
-            self.assertFalse((out / "country:us/state:il/sessions/103rd").exists(), "only the one session")
+            self.assertTrue((out / "country:us/state:il/sessions/103rd/bills/HB1/action_logs.jsonl").is_file())
+            self.assertTrue((out / "country:us/state:il/sessions/103rd/bills/HB1/substance.jsonl").is_file())
+            self.assertFalse((out / "country:us/state:il/sessions/104th").exists(), "only the one session")
             seed_md = (out / "SEED.md").read_text()
             self.assertIn("govbot-history/il-legislation-data", seed_md)
-            self.assertIn("1 bills", seed_md)
-            log = (out / "country:us/state:il/sessions/104th/bills/HB1/action_logs.jsonl").read_text()
+            self.assertIn("(1 bills, 2 files) was copied unchanged", seed_md)  # not the built substance.jsonl
+            log = (out / "country:us/state:il/sessions/103rd/bills/HB1/action_logs.jsonl").read_text()
             self.assertEqual(log, '{"id": "a1", "first_seen": "2025-01-09"}\n', "copied unchanged")
 
     def _seed_fixture(self, base, bills=("HB1", "HB2", "HB3")):
@@ -227,6 +241,9 @@ class Tool(unittest.TestCase):
                 (bill / "metadata.json").write_text(f'{{"identifier": "{b}"}}')
                 (bill / "action_logs.jsonl").write_text(f'{{"id": "{b}-a1", "first_seen": "2025-01-09"}}\n')
                 (bill / "files" / f"{b}.pdf").write_bytes(b"%PDF-1.7 " + b.encode() * 40)
+                if b == "HB1":  # a document fetched after the session
+                    (bill / "files" / "documents").mkdir()
+                    (bill / "files" / "documents" / "fiscal.htm").write_bytes(b"<html>fiscal note</html>")
         (work / "country:us/state:ma/sessions/194th/session.json").write_text("{}")
         git("init", "-q", "-b", "main", cwd=work); git("add", "-A", cwd=work)
         git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "history", cwd=work)
@@ -259,7 +276,7 @@ class Tool(unittest.TestCase):
             def failing_run(cmd, cwd=None, input=None):
                 if "push" in cmd:
                     pushes.append(cmd)
-                    if len(pushes) == 2:  # the second part's push fails once
+                    if len(pushes) == 3:  # after the layout marker and part 1, the second part's push fails once
                         raise subprocess.CalledProcessError(1, cmd, stderr="HTTP 400")
                 return saved[2](cmd, cwd=cwd, input=input)
             tool.run = failing_run
@@ -278,8 +295,28 @@ class Tool(unittest.TestCase):
             self.assertEqual([x.split(":")[0] for x in subjects[1:4]],
                              ["Seed part 3/3", "Seed part 2/3", "Seed part 1/3"])
             self.assertTrue(subjects[0].startswith("Seed country:us/state:ma/sessions/194th from "))
-            self.assertEqual(len(subjects), 5, subjects)
-            self.assertEqual(tree(src_bare, "main"), tree(dst_bare, "main"), "identical to history")
+            self.assertTrue(subjects[4].startswith("Fresh repo: originals on the files branch"), subjects)
+            self.assertEqual(len(subjects), 6, subjects)
+            self.assertEqual(git("show", "main:.windycivi/layout", cwd=dst_bare), "two_branch\n")
+            # every file of the session, unchanged: originals on files, the rest on main; and no original on
+            # main in any commit
+            rel = "country:us/state:ma/sessions/194th"
+            ls = lambda bare, ref: dict(row.split("\t", 1)[::-1] for row in git(
+                "ls-tree", "-r", "--format=%(objectname)\t%(path)", ref, "--", rel, cwd=bare).splitlines())
+            history, main, files = ls(src_bare, "main"), ls(dst_bare, "main"), ls(dst_bare, "files")
+            self.assertEqual({p: o for p, o in history.items() if "/files/" in p}, files)
+            self.assertEqual({p: o for p, o in history.items() if "/files/" not in p},
+                             {p: o for p, o in main.items() if not p.endswith("/substance.jsonl")})
+            self.assertEqual(sorted(p for p in main if p.endswith("/substance.jsonl")),
+                             [f"{rel}/bills/{b}/substance.jsonl" for b in ("HB1", "HB2", "HB3")])
+            self.assertFalse([p for p in git("log", "--format=", "--name-only", "main", cwd=dst_bare).split() if "/files/" in p])
+            self.assertIn("README.md", git("ls-tree", "--name-only", "files", cwd=dst_bare).split())
+            readme = git("show", "files:README.md", cwd=dst_bare)
+            self.assertNotIn("before they moved here", readme)  # a seeded repo's originals were never on main
+            self.assertIn("files/documents/", readme)  # HB1 has a document
+            self.assertEqual(git("rev-list", "--max-parents=0", "files", cwd=dst_bare).count("\n"), 1)
+            self.assertNotEqual(subprocess.run(["git", "merge-base", "files", "main"], cwd=dst_bare).returncode, 0,
+                                "files shares no history with main")
 
     def test_seed_never_finishes_into_a_folder_something_else_wrote(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -299,6 +336,44 @@ class Tool(unittest.TestCase):
             finally:
                 tool.GITHUB = saved
             self.assertEqual(log()[0], "Automated OpenStates data update")
+
+    def test_a_seed_stopped_and_then_committed_over_is_an_error(self):
+        # a part's push fails, then extract (or a scrape) commits to main before seed runs again
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            pair, git, src_bare, dst_bare, tree, log = self._seed_fixture(base)
+            saved = (tool.GITHUB, tool.SEED_PUSH_BYTES, tool.commit_and_push)
+            tool.GITHUB, tool.SEED_PUSH_BYTES = "file://" + str(base), 1  # one bill per part
+            parts = []
+            def failing(repo, message):
+                if message.startswith(tool.SEED_PART):
+                    parts.append(message)
+                    if len(parts) == 2:
+                        raise SystemExit("push refused")
+                saved[2](repo, message)
+            tool.commit_and_push = failing
+            try:
+                with self.assertRaises(SystemExit):
+                    tool.seed_data_repo(pair, set(), now="2026-11-28")
+            finally:
+                tool.commit_and_push = saved[2]
+            self.assertTrue(log()[0].startswith(tool.SEED_PART), log())
+            work = base / "extracted"
+            git("clone", "-q", str(dst_bare), str(work))
+            md = work / "country:us/state:ma/sessions/194th/bills/HB1/metadata.json"
+            md.write_text('{"identifier": "HB1", "_processing": {"text_extraction_latest_update": "x"}}')
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Extract text", cwd=work)
+            git("push", "-q", "origin", "main", cwd=work)
+            main = git("rev-parse", "main", cwd=dst_bare)
+            try:
+                with self.assertRaises(SystemExit) as e:
+                    tool.seed_data_repo(pair, set(), now="2026-11-28")
+            finally:
+                tool.GITHUB, tool.SEED_PUSH_BYTES = saved[:2]
+            self.assertIn("a seed stopped after \"Seed part 1/", str(e.exception))
+            self.assertIn("1 commit(s) came after it", str(e.exception))
+            self.assertIn("run seed again", str(e.exception))
+            self.assertEqual(git("rev-parse", "main", cwd=dst_bare), main, "nothing pushed")
 
     def test_seed_flag_is_read_from_the_file(self):
         pairs, _ = tool.load_pairs(NEW)

@@ -1,0 +1,693 @@
+#!/usr/bin/env python3
+"""Offline tests for govbot extract in a fresh repo (two-branch mode): scripts/save.sh, and extract end to end
+against a made-up state site, with the data repo on a local server that allows partial fetches (as GitHub does).
+
+    cd actions/extract && python3 -m unittest test_two_branch
+
+Needs extract's packages and jq; the substance builder also needs jsonschema (SUBSTANCE_PYTHON can name another
+Python that has it).
+"""
+import hashlib
+import http.server
+import signal
+import time
+from datetime import datetime
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).parent
+sys.path.insert(0, str(HERE))
+from utils import files_branch as fb  # noqa: E402
+from utils.text_extraction import create_safe_filename  # noqa: E402
+
+ST, SESS = "fl", "2027"
+BILLS = f"country:us/state:{ST}/sessions/{SESS}/bills"
+ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.org",
+       "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.org"}
+SAVE = HERE / "scripts" / "save.sh"
+MADE_BY = "govbot substance builder 0123456789ab (run https://github.com/o/r/actions/runs/1)"
+
+
+def git(cwd, *a, check=True):
+    r = subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True, env={**os.environ, **ENV})
+    if check and r.returncode:
+        raise RuntimeError(f"git {a}: {r.stderr}")
+    return r.stdout.strip()
+
+
+def write(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data if isinstance(data, bytes) else data.encode())
+
+
+def xml(words):
+    return f"<?xml version='1.0'?><bill><text>{words} " + "in more than a few words, " * 8 + "</text></bill>"
+
+
+class Repo:
+    """A fresh repo on a local server: main with two bills' data, `files` with HB1's first version."""
+
+    def __init__(self, root: Path, site: str):
+        self.root, self.site = root, site
+        self.bare = root / "srv" / "fl-2027.git"
+        src = root / "src"
+        git(root, "init", "-q", "-b", "main", str(src))
+        write(src / "README.md", "# Florida: 2027 Regular Session\n")
+        write(src / ".windycivi" / "layout", "two_branch\n")
+        for b in ("HB1", "HB2"):
+            versions = [{"note": "Introduced", "date": "2027-01-10",
+                         "links": [{"url": f"{site}/{b}.xml", "media_type": "text/xml"}]}]
+            if b == "HB1":  # extracted by an earlier run: on files, never asked for again (the site has no copy)
+                versions.insert(0, {"note": "Filed", "date": "2027-01-02",
+                                    "links": [{"url": f"{site}/{b}-filed.xml", "media_type": "text/xml"}]})
+            write(src / BILLS / b / "metadata.json", json.dumps(
+                {"identifier": b, "title": f"A made-up bill {b}", "abstracts": [], "subject": [], "documents": [],
+                 "versions": versions}, indent=2))
+        git(src, "add", "-A")
+        git(src, "commit", "-qm", "data")
+        git(root, "init", "-q", "--bare", str(self.bare))
+        git(self.bare, "config", "uploadpack.allowFilter", "true")
+        git(self.bare, "config", "uploadpack.allowAnySHA1InWant", "true")
+        git(src, "push", "-q", str(self.bare), "main")
+        files = root / "files-src"
+        git(root, "init", "-q", "-b", "files", str(files))
+        write(files / "README.md", "# Florida: 2027 Regular Session: originals\n")
+        self.filed = create_safe_filename(f"{site}/HB1-filed.xml", "Filed", "xml")
+        write(files / BILLS / "HB1" / "files" / self.filed, xml("The filed text"))
+        write(files / BILLS / "HB1" / "files" / self.filed.replace(".xml", "_extracted.txt"), "The filed text\n")
+        git(files, "add", "-A")
+        git(files, "commit", "-qm", "originals")
+        git(files, "push", "-q", str(self.bare), "files")
+        self.url = f"file://{self.bare}"
+
+    def checkout(self, name="ws"):
+        """As the new templates check out: main only, depth 1."""
+        ws = self.root / name
+        git(self.root, "clone", "-q", "--depth", "1", "--branch", "main", self.url, str(ws))
+        git(ws, "config", "user.name", "GitHub Action")
+        git(ws, "config", "user.email", "action@github.com")
+        return ws
+
+    def tree(self, rev):
+        out = git(self.bare, "ls-tree", "-r", "--format=%(objectname)\t%(path)", rev)
+        return dict(row.split("\t", 1)[::-1] for row in out.splitlines())
+
+    def show(self, rev, path):
+        return subprocess.run(["git", "-C", str(self.bare), "show", f"{rev}:{path}"], capture_output=True).stdout
+
+
+class Site:
+    """A made-up state site: serves the bills' XML and counts every request."""
+
+    def __init__(self):
+        self.asked = []
+        self.on_get = None  # called with each path before it's served (another writer acting meanwhile)
+        pages = {"/HB1.xml": xml("HB1 as introduced"), "/HB2.xml": xml("HB2 as introduced"),
+                 "/HB1-v2.xml": xml("HB1 as amended"), "/HB2-v2.xml": xml("HB2 as amended")}
+        site = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                site.asked.append(self.path)
+                if site.on_get:
+                    site.on_get(self.path)
+                body = pages.get(self.path)
+                self.send_response(200 if body else 404)
+                self.send_header("Content-Type", "text/xml")
+                self.end_headers()
+                if body:
+                    self.wfile.write(body.encode())
+
+            def log_message(self, *a):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+
+    def close(self):
+        self.httpd.shutdown()
+
+
+SAVE_MERGE = "🔄 Auto-merge: kept scraper data + extraction metadata + substance"  # save.sh's merge message
+
+
+def save(ws, view, **env):
+    return subprocess.run(["bash", str(SAVE), "--state", ST, "--view", str(view)], cwd=ws, capture_output=True,
+                          text=True, env={**os.environ, **env})
+
+
+class SaveScript(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.repo = Repo(self.root, "https://example.org")
+        self.ws = self.repo.checkout()
+        self.view = fb.FilesView.open(self.root / "view.git", self.repo.url, self.ws)
+        self.main = git(self.repo.bare, "rev-parse", "main")
+        self.files = git(self.repo.bare, "rev-parse", "files")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def unchanged(self):
+        self.assertEqual(git(self.repo.bare, "rev-parse", "main"), self.main, "main was pushed")
+
+    def test_a_staged_original_stops_the_save(self):
+        write(self.ws / BILLS / "HB2" / "files" / "HB2.pdf", "%PDF")
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertIn("they belong on the files branch", r.stdout)
+        self.unchanged()
+
+    def test_an_original_committed_on_main_stops_the_push(self):
+        write(self.ws / BILLS / "HB2" / "files" / "HB2.pdf", "%PDF")
+        git(self.ws, "add", "-A")
+        git(self.ws, "commit", "-qm", "an original, committed by hand")
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
+        self.assertIn("would be added to main", r.stdout)
+        self.unchanged()
+
+    def test_main_waits_for_files(self):
+        d = self.view.materialize(f"{BILLS}/HB2", self.root / "scratch")
+        write(d / "HB2.xml", "<bill/>")
+        self.view.record(f"{BILLS}/HB2", d)
+        self.view.commit("files: HB2\n")
+        write(self.ws / BILLS / "HB2" / "substance.jsonl", "{}\n")
+        hook = self.repo.bare / "hooks" / "pre-receive"
+        write(hook, "#!/bin/sh\nwhile read old new ref; do [ \"$ref\" = refs/heads/files ] && exit 1; done; exit 0\n")
+        hook.chmod(0o755)
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn("so main isn't either", r.stdout)
+        self.unchanged()
+        hook.unlink()
+        r = save(self.ws, self.view.git_dir)  # the next save pushes both, files first
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"{BILLS}/HB2/files/HB2.xml", self.repo.tree("files"))
+        self.assertIn(f"{BILLS}/HB2/substance.jsonl", self.repo.tree("main"))
+
+    def test_no_view_means_nothing_on_files_and_main_still_saves(self):
+        md = self.ws / BILLS / "HB2" / "metadata.json"
+        write(md, md.read_text().replace("A made-up bill HB2", "A made-up bill HB2, retitled"))
+        r = save(self.ws, self.root / "no-view.git")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing on the files branch to push", r.stdout)
+        self.assertIn(b"retitled", self.repo.show("main", f"{BILLS}/HB2/metadata.json"))
+        self.assertEqual(git(self.repo.bare, "rev-parse", "files"), self.files)
+
+    def scraper_writes(self, files):
+        """Another clone (the scraper) pushes to main meanwhile."""
+        other = self.repo.checkout("scraper")
+        for path, text in files.items():
+            write(other / path, text)
+        git(other, "add", "-A")
+        git(other, "commit", "-qm", "scraper")
+        git(other, "push", "-q", "origin", "main")
+
+    def test_conflicts_keep_the_scrapers_data_our_time_and_our_substance(self):
+        md = f"{BILLS}/HB1/metadata.json"
+        theirs = json.loads((self.ws / md).read_text())
+        theirs["title"] = "A retitled bill"
+        theirs["_processing"] = {"logs_latest_update": "2027-02-01T00:00:00Z"}
+        self.scraper_writes({md: json.dumps(theirs, indent=1), f"{BILLS}/HB1/substance.jsonl": '{"theirs": 1}\n',
+                             "README.md": "# Florida: 2027 Regular Session\n\nMore words.\n"})
+        ours = json.loads((self.ws / md).read_text())
+        ours["_processing"] = {"text_extraction_latest_update": "2027-02-02T00:00:00Z",
+                               "text_extraction_from_logs_update": "2027-01-20T00:00:00Z"}
+        write(self.ws / md, json.dumps(ours, indent=2))
+        write(self.ws / BILLS / "HB1" / "substance.jsonl", '{"ours": 1}\n')
+        self.assertEqual(git(self.ws, "rev-parse", "--is-shallow-repository"), "true")
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        got = json.loads(self.repo.show("main", md))
+        self.assertEqual(got["title"], "A retitled bill")
+        self.assertEqual(got["_processing"], {"logs_latest_update": "2027-02-01T00:00:00Z",
+                                              "text_extraction_latest_update": "2027-02-02T00:00:00Z",
+                                              "text_extraction_from_logs_update": "2027-01-20T00:00:00Z"})
+        self.assertEqual(self.repo.show("main", f"{BILLS}/HB1/substance.jsonl"), b'{"ours": 1}\n')
+        self.assertIn(b"More words.", self.repo.show("main", "README.md"))
+        self.assertEqual(git(self.ws, "rev-parse", "--is-shallow-repository"), "false")  # main's history fetched
+        self.assertEqual(git(self.repo.bare, "rev-parse", "files"), self.files)  # nothing of ours on files
+
+    def metadata_conflict(self):
+        """The scraper retitles HB1 on main; extract stamps it here. Returns HB1's metadata path."""
+        md = f"{BILLS}/HB1/metadata.json"
+        theirs = json.loads((self.ws / md).read_text())
+        theirs["title"] = "A retitled bill"
+        self.scraper_writes({md: json.dumps(theirs, indent=1)})
+        ours = json.loads((self.ws / md).read_text())
+        ours["_processing"] = {"text_extraction_latest_update": "2027-02-02T00:00:00Z"}
+        write(self.ws / md, json.dumps(ours, indent=2))
+        return md
+
+    def test_a_merge_a_killed_save_left_open_is_aborted_by_the_next_save(self):
+        md = self.metadata_conflict()
+        git(self.ws, "commit", "-qam", "Extract text (a checkpoint's save, killed while merging)")
+        git(self.ws, "fetch", "-q", "--unshallow", "origin", "+refs/heads/main:refs/remotes/origin/main")
+        mark = self.ws / ".git" / "govbot-save-merge"
+        write(mark, git(self.ws, "rev-parse", "origin/main") + "\n")
+        git(self.ws, "merge", "-m", "other", "origin/main", check=False)  # marked, but not save.sh's merge
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertIn("A merge is already open", r.stdout)
+        git(self.ws, "merge", "--abort")
+        git(self.ws, "merge", "-m", SAVE_MERGE, "origin/main", check=False)  # save.sh's, left open
+        self.assertEqual(subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=self.ws,
+                                        stdout=subprocess.DEVNULL).returncode, 0)
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("An earlier save's merge was left open", r.stdout)
+        got = json.loads(self.repo.show("main", md))
+        self.assertEqual((got["title"], got["_processing"]["text_extraction_latest_update"]),
+                         ("A retitled bill", "2027-02-02T00:00:00Z"))
+        self.assertFalse(mark.exists())
+
+    def test_a_save_cancelled_while_merging_leaves_no_merge_open(self):
+        # the runner's SIGTERM, under the bash the machine has (3.2 on macOS ran no EXIT trap on it before)
+        self.metadata_conflict()
+        bin_dir, flag = self.root / "slow-bin", self.root / "resolving"
+        jq = subprocess.run(["which", "jq"], capture_output=True, text=True).stdout.strip()
+        write(bin_dir / "jq", f"#!/bin/sh\ntouch '{flag}'\nsleep 2\nexec '{jq}' \"$@\"\n")
+        (bin_dir / "jq").chmod(0o755)
+        p = subprocess.Popen(["bash", str(SAVE), "--state", ST, "--view", str(self.view.git_dir)], cwd=self.ws,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"})
+        deadline = time.time() + 60
+        while not flag.exists() and time.time() < deadline:
+            time.sleep(0.1)
+        self.assertTrue(flag.exists(), "never got to the conflict")
+        p.send_signal(signal.SIGTERM)
+        out, _ = p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 143, out)
+        self.assertNotEqual(subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=self.ws).returncode, 0)
+        self.assertFalse((self.ws / ".git" / "govbot-save-merge").exists())
+        self.unchanged_but_for_the_scraper()
+
+    def test_an_unavailable_mark_extract_cleared_stays_cleared(self):
+        md = f"{BILLS}/HB1/metadata.json"
+        theirs = json.loads((self.ws / md).read_text())
+        theirs["title"] = "A retitled bill"
+        theirs["_processing"] = {"logs_latest_update": "2027-02-01T00:00:00Z",
+                                 "text_extraction_latest_update": "2027-01-01T00:00:00Z",
+                                 "text_extraction_unavailable": {"reason": "dead link", "checked_at": "2027-01-01"}}
+        self.scraper_writes({md: json.dumps(theirs, indent=1)})
+        ours = json.loads((self.ws / md).read_text())
+        ours["_processing"] = {"text_extraction_latest_update": "2027-02-02T00:00:00Z",
+                               "text_extraction_from_logs_update": ""}  # extracted; the mark cleared
+        write(self.ws / md, json.dumps(ours, indent=2))
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        got = json.loads(self.repo.show("main", md))
+        self.assertEqual(got["title"], "A retitled bill")
+        self.assertEqual(got["_processing"], {"logs_latest_update": "2027-02-01T00:00:00Z",
+                                              "text_extraction_latest_update": "2027-02-02T00:00:00Z",
+                                              "text_extraction_from_logs_update": ""})
+
+    def test_a_bill_deleted_on_main_stays_deleted(self):
+        # a modify/delete conflict used to leave the merge open, and the next save brought
+        # the bill back
+        other = self.repo.checkout("scraper")
+        git(other, "rm", "-rq", f"{BILLS}/HB1")
+        git(other, "commit", "-qm", "HB1 removed")
+        git(other, "push", "-q", "origin", "main")
+        main = git(self.repo.bare, "rev-parse", "main")
+        md = self.ws / BILLS / "HB1" / "metadata.json"
+        write(md, md.read_text().replace('"HB1"', '"HB1", "_processing": {"text_extraction_latest_update": "x"}', 1))
+        write(self.ws / BILLS / "HB1" / "substance.jsonl", "{}\n")
+        for attempt in (1, 2):  # the checkpoint's save, then the last step's
+            r = save(self.ws, self.view.git_dir)
+            self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+            self.assertIn("deleted on one side", r.stdout)
+            self.assertIn("Every save of main in this run stops here", r.stdout)
+            self.assertNotEqual(subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=self.ws).returncode, 0)
+            self.assertEqual(git(self.repo.bare, "rev-parse", "main"), main)
+        self.assertNotIn(f"{BILLS}/HB1/metadata.json", self.repo.tree("main"))
+
+    def test_an_open_merge_is_never_committed(self):
+        self.scraper_writes({"README.md": "# theirs\n"})
+        write(self.ws / "README.md", "# ours\n")
+        git(self.ws, "commit", "-qam", "ours")
+        git(self.ws, "fetch", "-q", "--unshallow", "origin", "main")
+        git(self.ws, "merge", "origin/main", check=False)  # left open by someone
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertIn("A merge is already open", r.stdout)
+        self.unchanged_but_for_the_scraper()
+
+    def unchanged_but_for_the_scraper(self):
+        self.assertEqual(git(self.repo.bare, "log", "-1", "--format=%s", "main"), "scraper")
+
+    def test_main_rewritten_on_the_server_is_its_own_error(self):
+        fresh = self.root / "rewritten"
+        git(self.root, "init", "-q", "-b", "main", str(fresh))
+        write(fresh / "README.md", "# rebuilt\n")
+        git(fresh, "add", "-A")
+        git(fresh, "commit", "-qm", "rebuilt")
+        git(fresh, "push", "-q", "--force", str(self.repo.bare), "main")
+        write(self.ws / BILLS / "HB2" / "substance.jsonl", "{}\n")
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertIn("don't merge, though nothing conflicts", r.stdout)
+        self.assertNotIn("with conflicts; resolving", r.stdout)
+        self.assertEqual(git(self.repo.bare, "log", "-1", "--format=%s", "main"), "rebuilt")
+
+    def test_a_conflict_it_doesnt_know_stops_without_pushing(self):
+        self.scraper_writes({"README.md": "# Florida: theirs\n"})
+        write(self.ws / "README.md", "# Florida: ours\n")
+        git(self.ws, "add", "-A")
+        git(self.ws, "commit", "-qm", "ours")
+        main = git(self.repo.bare, "rev-parse", "main")
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertIn("README.md", r.stdout)
+        self.assertEqual(git(self.repo.bare, "rev-parse", "main"), main)
+        self.assertEqual(git(self.ws, "status", "--porcelain"), "")  # the merge was aborted, nothing half-done
+
+
+@unittest.skipUnless(os.environ.get("SUBSTANCE_PYTHON") or __import__("importlib").util.find_spec("jsonschema"),
+                     "the substance builder needs jsonschema (or SUBSTANCE_PYTHON naming a Python with it)")
+class EndToEnd(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.site = Site()
+        self.repo = Repo(self.root, self.site.url)
+        self.ws = self.repo.checkout()
+
+    def tearDown(self):
+        self.site.close()
+        self.tmp.cleanup()
+
+    def extract(self, **env):
+        r = subprocess.run([sys.executable, str(HERE / "main.py"), "--state", ST, "--data-folder", str(self.ws),
+                            "--incremental", "--files-view", str(self.root / "view.git"), "--scratch",
+                            str(self.root / "scratch"), "--made-by", MADE_BY, "--save-script", str(SAVE)],
+                           capture_output=True, text=True, env={**os.environ, **env})
+        out = r.stdout + r.stderr
+        r2 = save(self.ws, self.root / "view.git")  # the action's last step
+        return r.returncode, out, r2
+
+    def test_originals_go_to_files_and_substance_to_main(self):
+        files_before = self.repo.tree("files")
+        rc, out, last = self.extract(EXTRACT_BUILD_EVERY="1", EXTRACT_CHECKPOINT_SECONDS="0")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        self.assertIn("main pushed", out)  # saved at the checkpoints, not only at the end
+        self.assertEqual(sorted(self.site.asked), ["/HB1.xml", "/HB2.xml"])  # the filed version wasn't asked for
+
+        files = self.repo.tree("files")
+        self.assertEqual({p: o for p, o in files.items() if p in files_before}, files_before)  # nothing changed
+        for b in ("HB1", "HB2"):
+            name = create_safe_filename(f"{self.site.url}/{b}.xml", "Introduced", "xml")
+            self.assertIn(f"{BILLS}/{b}/files/{name}", files)
+            self.assertIn(f"{BILLS}/{b}/files/{name.replace('.xml', '_extracted.txt')}", files)
+
+        # main: no original in any commit, ever; each bill's substance.jsonl and extraction time
+        ever = git(self.repo.bare, "log", "--format=", "--name-only", "main").splitlines()
+        self.assertFalse([p for p in ever if "/files/" in p])
+        for b in ("HB1", "HB2"):
+            md = json.loads(self.repo.show("main", f"{BILLS}/{b}/metadata.json"))
+            self.assertIn("text_extraction_latest_update", md["_processing"])
+            lines = [json.loads(x) for x in self.repo.show("main", f"{BILLS}/{b}/substance.jsonl").decode().splitlines()]
+            self.assertEqual({l["made_by"] for l in lines}, {MADE_BY})
+            held = [l["original"] for l in lines if l["original"]]
+            self.assertEqual(len(held), 2 if b == "HB1" else 1)
+            for o in held:  # every original a line names is on the pushed files branch, same bytes
+                self.assertEqual(o["branch"], "files")
+                self.assertEqual(hashlib.sha256(self.repo.show("files", o["path"])).hexdigest(), o["sha256"])
+            texts = [l for l in lines if l["status"] == "have" and l["how"] == "extracted"]
+            self.assertEqual(len(texts), 2 if b == "HB1" else 1)
+
+        # the next run: nothing to do, nothing asked for, nothing pushed
+        main, files_tip = git(self.repo.bare, "rev-parse", "main"), git(self.repo.bare, "rev-parse", "files")
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertIn("Already extracted - skipping", out)
+        self.assertEqual(len(self.site.asked), 2)
+        self.assertEqual((git(self.repo.bare, "rev-parse", "main"), git(self.repo.bare, "rev-parse", "files")),
+                         (main, files_tip))
+        self.assertFalse(list((self.root / "scratch").rglob("*.*")), "scratch copies left behind")
+
+    def test_a_failing_builder_stops_extract_and_commits_nothing_of_its_bills(self):
+        rc, out, last = self.extract(EXTRACT_BUILD_EVERY="1", SUBSTANCE_PYTHON=sys.executable + "-missing")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("Extraction stopped", out)
+        self.assertNotIn(f"{BILLS}/HB1/substance.jsonl", self.repo.tree("main"))
+        self.assertEqual(len([p for p in self.repo.tree("files") if "/HB1/" in p]), 2)  # only the filed version
+        for b in ("HB1", "HB2"):  # and no stamp: the next run handles them again
+            md = json.loads(self.repo.show("main", f"{BILLS}/{b}/metadata.json"))
+            self.assertNotIn("_processing", md)
+
+    def push_from_ws(self, bill, change):
+        md = self.ws / BILLS / bill / "metadata.json"
+        if change == "updated":  # the scraper saw a newer log
+            d = json.loads(md.read_text())
+            d["_processing"]["logs_latest_update"] = "2999-01-01T00:00:00Z"
+            write(md, json.dumps(d, indent=2) + "\n")
+        else:
+            (self.ws / BILLS / bill / "substance.jsonl").unlink()
+        git(self.ws, "commit", "-qam", f"{bill} {change}")
+        git(self.ws, "push", "-q", "origin", "main")
+
+    def test_an_updated_bill_whose_build_fails_is_processed_next_run(self):
+        # the rerun reads metadata.json, which must not say the update was handled
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.push_from_ws("HB2", "updated")
+        before = json.loads(self.repo.show("main", f"{BILLS}/HB2/metadata.json"))["_processing"]
+        rc, out, last = self.extract(SUBSTANCE_PYTHON=sys.executable + "-missing")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("HB2: Bill updated since last extraction - processing", out)
+        self.assertEqual(json.loads(self.repo.show("main", f"{BILLS}/HB2/metadata.json"))["_processing"], before)
+        self.assertEqual(json.loads((self.ws / BILLS / "HB2" / "metadata.json").read_text())["_processing"], before)
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertIn("HB2: Bill updated since last extraction - processing", out)
+        self.assertNotIn("HB2: Already extracted", out)
+        after = json.loads(self.repo.show("main", f"{BILLS}/HB2/metadata.json"))["_processing"]
+        self.assertGreater(after["text_extraction_latest_update"], before["text_extraction_latest_update"])
+
+    def test_a_stamped_bill_without_substance_is_processed_again(self):
+        # substance.jsonl missing on main means the bill's extraction wasn't saved there
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.push_from_ws("HB1", "lost its substance.jsonl")
+        asked = len(self.site.asked)
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertIn("HB1: No substance.jsonl - processing", out)
+        self.assertIn("HB2: Already extracted - skipping", out)
+        self.assertIn(f"{BILLS}/HB1/substance.jsonl", self.repo.tree("main"))
+        self.assertEqual(len(self.site.asked), asked)  # its originals were on `files`: nothing downloaded again
+
+    def test_a_version_format_pushes_before_the_flush_is_extracted_next_run(self):
+        # the stamp is written at the flush, up to 99 bills later; it must still say
+        # when the bill was handled, or format's newer version looks already extracted
+        pushed = {}
+        def format_pushes(path):
+            if len(self.site.asked) != 2 or pushed:
+                return  # on the second bill's download: the first is handled, not flushed yet
+            first = self.site.asked[0].strip("/").split(".")[0]
+            fmt = self.repo.checkout("format")
+            md = fmt / BILLS / first / "metadata.json"
+            d = json.loads(md.read_text())
+            d["versions"].append({"note": "Amended", "date": "2027-02-01",
+                                  "links": [{"url": f"{self.site.url}/{first}-v2.xml", "media_type": "text/xml"}]})
+            d.setdefault("_processing", {})["logs_latest_update"] = datetime.utcnow().isoformat() + "Z"
+            write(md, json.dumps(d, indent=2) + "\n")
+            git(fmt, "commit", "-qam", f"format: {first} amended")
+            git(fmt, "push", "-q", "origin", "main")
+            pushed[first] = d["_processing"]["logs_latest_update"]
+            time.sleep(0.05)
+        self.site.on_get = format_pushes
+        rc, out, last = self.extract(EXTRACT_BUILD_EVERY="2", EXTRACT_CHECKPOINT_SECONDS="100000")
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        [(first, at)] = pushed.items()
+        md = json.loads(self.repo.show("main", f"{BILLS}/{first}/metadata.json"))
+        self.assertEqual(md["_processing"]["logs_latest_update"], at)  # format's version, merged
+        self.assertLess(md["_processing"]["text_extraction_latest_update"], at)  # handled before it
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertIn(f"{first}: Bill updated since last extraction - processing", out)
+        self.assertEqual(self.site.asked.count(f"/{first}-v2.xml"), 1)
+        self.assertIn(f"{first}-v2", self.repo.show("main", f"{BILLS}/{first}/substance.jsonl").decode())
+
+    def test_a_version_pushed_after_the_checkout_with_an_earlier_time_is_extracted_next_run(self):
+        # the run's checkout (08:00) has HB1 due; format pushes a newer version scraped at 09:00; the run handles
+        # HB1 at 10:00 from its checkout. The stamp (10:00) is later than the newer version's time, so the clock
+        # rule called it extracted: the recorded version (08:00's) says it isn't.
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        now = lambda: (time.sleep(0.01), datetime.utcnow().isoformat() + "Z")[1]
+        md = self.ws / BILLS / "HB1" / "metadata.json"
+        d = json.loads(md.read_text())
+        due = d["_processing"]["logs_latest_update"] = now()
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(self.ws, "commit", "-qam", "HB1 scraped again (the checkout)")
+        git(self.ws, "push", "-q", "origin", "main")
+        fmt = self.repo.checkout("format")
+        md2 = fmt / BILLS / "HB1" / "metadata.json"
+        d = json.loads(md2.read_text())
+        d["versions"].append({"note": "Amended", "date": "2027-02-01",
+                              "links": [{"url": f"{self.site.url}/HB1-v2.xml", "media_type": "text/xml"}]})
+        newer = d["_processing"]["logs_latest_update"] = now()
+        write(md2, json.dumps(d, indent=2) + "\n")
+        git(fmt, "commit", "-qam", "format: HB1 amended")
+        git(fmt, "push", "-q", "origin", "main")
+        now()
+        rc, out, last = self.extract()  # from the checkout: HB1 as it was at "08:00"
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertIn("HB1: Bill updated since last extraction - processing", out)
+        self.assertEqual(self.site.asked.count("/HB1-v2.xml"), 0)
+        got = json.loads(self.repo.show("main", f"{BILLS}/HB1/metadata.json"))["_processing"]
+        self.assertEqual(got["logs_latest_update"], newer)  # format's version, merged
+        self.assertGreater(got["text_extraction_latest_update"], newer)  # the clock rule would skip it
+        self.assertEqual(got["text_extraction_from_logs_update"], due)  # the version extracted
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertIn("HB1: Bill updated since last extraction - processing", out)
+        self.assertIn("HB2: Already extracted - skipping", out)
+        self.assertEqual(self.site.asked.count("/HB1-v2.xml"), 1)
+        self.assertIn(b"HB1-v2", self.repo.show("main", f"{BILLS}/HB1/substance.jsonl"))
+        got = json.loads(self.repo.show("main", f"{BILLS}/HB1/metadata.json"))["_processing"]
+        self.assertEqual(got["text_extraction_from_logs_update"], newer)
+        rc, out, last = self.extract()  # and then it's done
+        self.assertIn("HB1: Already extracted - skipping", out)
+
+    def test_a_version_first_logged_after_an_extraction_is_extracted(self):
+        # a version without logs_latest_update is recorded as "", so the first logged
+        # version differs from it even when its time is earlier than the stamp
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        got = json.loads(self.repo.show("main", f"{BILLS}/HB1/metadata.json"))["_processing"]
+        self.assertEqual(got["text_extraction_from_logs_update"], "")
+        fmt = self.repo.checkout("format")
+        md = fmt / BILLS / "HB1" / "metadata.json"
+        d = json.loads(md.read_text())
+        d["versions"].append({"note": "Amended", "date": "2027-02-01",
+                              "links": [{"url": f"{self.site.url}/HB1-v2.xml", "media_type": "text/xml"}]})
+        d["_processing"]["logs_latest_update"] = "2020-01-01T00:00:00Z"  # earlier than the stamp
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(fmt, "commit", "-qam", "format: HB1 amended, first logged")
+        git(fmt, "push", "-q", "origin", "main")
+        git(self.ws, "pull", "-q", "--no-rebase", "origin", "main")
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertIn("HB1: Bill updated since last extraction - processing", out)
+        self.assertEqual(self.site.asked.count("/HB1-v2.xml"), 1)
+        got = json.loads(self.repo.show("main", f"{BILLS}/HB1/metadata.json"))["_processing"]
+        self.assertEqual(got["text_extraction_from_logs_update"], "2020-01-01T00:00:00Z")
+
+    def test_a_run_killed_during_a_flush_saves_no_stamp(self):
+        # stamps reach main only with their bills' substance.jsonl
+        hang = self.root / "hanging-builder"
+        write(hang, "#!/bin/sh\nsleep 600\n")
+        hang.chmod(0o755)
+        view = self.root / "view.git"
+        for how in (signal.SIGKILL, signal.SIGTERM):  # killed outright; cancelled (the runner's SIGTERM)
+            p = subprocess.Popen([sys.executable, str(HERE / "main.py"), "--state", ST, "--data-folder", str(self.ws),
+                                  "--incremental", "--files-view", str(view), "--scratch", str(self.root / "scratch"),
+                                  "--made-by", MADE_BY, "--save-script", str(SAVE)], start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 env={**os.environ, "SUBSTANCE_PYTHON": str(hang), "EXTRACT_BUILD_EVERY": "2"})
+            deadline = time.time() + 60
+            while not (view / "extract-unbuilt.txt").exists() and time.time() < deadline:
+                time.sleep(0.2)
+            self.assertTrue((view / "extract-unbuilt.txt").exists(), "the flush never started")
+            stamped = json.loads((self.ws / BILLS / "HB1" / "metadata.json").read_text())
+            self.assertIn("text_extraction_latest_update", stamped["_processing"])  # on disk, mid-flush
+            if how == signal.SIGKILL:
+                os.killpg(p.pid, how)
+            else:
+                p.send_signal(how)
+            p.wait(timeout=60)
+            if how == signal.SIGTERM:
+                os.killpg(p.pid, signal.SIGKILL) if p.poll() is None else None
+                self.assertFalse((view / "extract-unbuilt.txt").exists(), "SIGTERM: the flush undid itself")
+            r = save(self.ws, view)  # the action's last step
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            for b in ("HB1", "HB2"):
+                self.assertNotIn("_processing", json.loads(self.repo.show("main", f"{BILLS}/{b}/metadata.json")), how)
+                self.assertNotIn(f"{BILLS}/{b}/substance.jsonl", self.repo.tree("main"))
+        rc, out, last = self.extract()  # the next run handles both bills again
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertNotIn("Already extracted", out)
+        self.assertEqual(out.count("No extraction timestamp - processing"), 2, out)
+        for b in ("HB1", "HB2"):
+            self.assertIn("text_extraction_latest_update", json.loads(self.repo.show("main", f"{BILLS}/{b}/metadata.json"))["_processing"])
+            self.assertIn(f"{BILLS}/{b}/substance.jsonl", self.repo.tree("main"))
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class SkipCheck(unittest.TestCase):
+    """should_skip_bill_for_text_extraction in two-branch mode: versions, not clocks, once the version is known."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.bill = Path(self.tmp.name) / "HB1"
+        write(self.bill / "substance.jsonl", "{}\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def skips(self, processing, two_branch=True):
+        from utils.text_extraction import should_skip_bill_for_text_extraction
+        write(self.bill / "metadata.json", json.dumps({"identifier": "HB1", "_processing": processing}))
+        return should_skip_bill_for_text_extraction(self.bill / "metadata.json", two_branch=two_branch)
+
+    def test_extracted(self):
+        stamp = {"text_extraction_latest_update": "2027-01-10T10:00:00Z"}
+        # the version extracted is the bill's current one
+        self.assertTrue(self.skips({"logs_latest_update": "2027-01-10T09:00:00Z", **stamp,
+                                    "text_extraction_from_logs_update": "2027-01-10T09:00:00Z"}))
+        # another version, though its time is earlier than the stamp
+        self.assertFalse(self.skips({"logs_latest_update": "2027-01-10T09:00:00Z", **stamp,
+                                     "text_extraction_from_logs_update": "2027-01-10T08:00:00Z"}))
+        # a version without a logs time is recorded as "": the same, or a first logged one
+        self.assertTrue(self.skips({**stamp, "text_extraction_from_logs_update": ""}))
+        self.assertFalse(self.skips({"logs_latest_update": "2027-01-10T09:00:00Z", **stamp,
+                                     "text_extraction_from_logs_update": ""}))
+        # extracted before the version was recorded: the clock rule
+        self.assertTrue(self.skips({"logs_latest_update": "2027-01-10T09:00:00Z", **stamp}))
+        self.assertFalse(self.skips({"logs_latest_update": "2027-01-10T11:00:00Z", **stamp}))
+        # the old layout never reads the version
+        os.remove(self.bill / "substance.jsonl")
+        write(self.bill / "files" / "a_extracted.txt", "words")
+        self.assertTrue(self.skips({"logs_latest_update": "2027-01-10T09:00:00Z", **stamp,
+                                    "text_extraction_from_logs_update": "2027-01-10T08:00:00Z"}, two_branch=False))
+
+    def test_unavailable(self):
+        recent = datetime.utcnow().isoformat() + "Z"
+        mark = lambda **v: {"text_extraction_unavailable": {"reason": "dead link", "checked_at": recent, **v}}
+        self.assertTrue(self.skips({"logs_latest_update": "2020-01-10T09:00:00Z",
+                                    **mark(from_logs_update="2020-01-10T09:00:00Z")}))
+        self.assertFalse(self.skips({"logs_latest_update": "2020-01-10T09:00:00Z",
+                                     **mark(from_logs_update="2020-01-10T08:00:00Z")}))
+        self.assertTrue(self.skips({"logs_latest_update": "2020-01-10T09:00:00Z", **mark()}))  # the clock rule
+        self.assertTrue(self.skips(mark(from_logs_update="")))
+        self.assertFalse(self.skips({"logs_latest_update": "2020-01-10T09:00:00Z", **mark(from_logs_update="")}))
+
+    def test_a_successful_extraction_clears_the_unavailable_mark(self):
+        from utils.text_extraction import update_text_extraction_timestamp, mark_bill_unavailable
+        md = self.bill / "metadata.json"
+        for two_branch in (True, False):
+            write(md, json.dumps({"identifier": "HB1"}))
+            mark_bill_unavailable(md, "dead link", "2027-01-01T00:00:00Z", *([None] if two_branch else []))
+            got = json.loads(md.read_text())["_processing"]["text_extraction_unavailable"]
+            self.assertEqual(got.get("from_logs_update"), "" if two_branch else None)
+            update_text_extraction_timestamp(md, "2027-01-02T00:00:00Z", *([None] if two_branch else []))
+            got = json.loads(md.read_text())["_processing"]
+            # two-branch mode clears it; the old layout is left as it was
+            self.assertEqual("text_extraction_unavailable" in got, not two_branch)

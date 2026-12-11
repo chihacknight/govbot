@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# Save govbot extract's work in a fresh repo (two-branch mode): commit main, push `files`, then push main.
+#
+#   save.sh --state <st> --view <the files view's git dir> [--message <text>]
+#
+# Run in the data repo's checkout. Used by extract's 30-minute checkpoints (utils/two_branch.py) and by the
+# action's last step. Repos in the old layout (files/ on main) keep the action's own bash until they're moved.
+#
+# - `files` is pushed before main, every time, and main isn't pushed when `files` wasn't: main never points at
+#   an original the server doesn't have (utils/files_branch.py re-applies our files on a moved `files` tip, or
+#   stops naming the paths both sides wrote).
+# - A bill's extraction stamp is saved only with its substance.jsonl: stamps a flush made and didn't finish
+#   (listed in the view's extract-unbuilt.txt, e.g. a run killed outright) are put back first.
+# - Originals never go on main: a staged bills/*/files/ path stops the save before the commit, and anything
+#   under bills/*/files/ that main would gain from us stops it before the push.
+# - main's conflicts: the scraper's metadata.json with extract's keys put back (text_extraction_latest_update,
+#   text_extraction_from_logs_update and text_extraction_unavailable, top-level _processing); ours for
+#   substance.jsonl and .windycivi/. Any other conflict, including a file deleted on one side (a bill removed
+#   from main while extract ran), stops the save with the merge aborted: a merge is never left open, and an
+#   open one is never committed. A merge this script started and couldn't end (killed) is marked in .git, and
+#   the next save aborts it; any other open merge stops the save.
+#
+# env: FORCE_UPDATE=true pushes main with --force-with-lease (the action's force-update input).
+# Exit codes: 2 usage, 3 `files` not pushed (main neither), 4 an original on main, 5 main can't be merged (a
+# conflict it doesn't resolve, histories that don't join, or a merge already open), 1 anything else.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STATE="" VIEW="" MESSAGE=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --state) STATE="$2"; shift 2 ;;
+    --view) VIEW="$2"; shift 2 ;;
+    --message) MESSAGE="$2"; shift 2 ;;
+    *) echo "::error::save.sh: unknown argument $1"; exit 2 ;;
+  esac
+done
+if [ -z "$STATE" ] || [ -z "$VIEW" ]; then
+  echo "::error::save.sh needs --state and --view"
+  exit 2
+fi
+
+ORIGINALS=':(glob)country:us/**/bills/*/files/**'
+MERGE_MESSAGE="🔄 Auto-merge: kept scraper data + extraction metadata + substance"
+EXTRACT_KEYS='{text_extraction_latest_update, text_extraction_from_logs_update, text_extraction_unavailable}'
+
+MARK="$(git rev-parse --git-dir)/govbot-save-merge"  # the commit a merge save.sh started was merging in
+if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+  if [ -f "$MARK" ] && [ "$(cat "$MARK")" = "$(git rev-parse MERGE_HEAD)" ] &&
+     [ "$(head -1 "$(git rev-parse --git-dir)/MERGE_MSG" 2>/dev/null)" = "$MERGE_MESSAGE" ]; then
+    echo "⚠️ An earlier save's merge was left open (that save was killed); aborting it"
+    git merge --abort
+  else
+    echo "::error::A merge is already open in the checkout; save.sh never commits one it didn't resolve. Nothing was saved."
+    exit 5
+  fi
+fi
+rm -f "$MARK"
+# From here on, a merge this script starts is aborted on any failure, a cancelled run's SIGTERM included.
+trap 'rc=$?; if [ $rc -ne 0 ] && git rev-parse -q --verify MERGE_HEAD >/dev/null; then git merge --abort || true; fi; rm -f "$MARK"' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+
+refuse_originals() {  # $1: what the paths are, $2: the paths
+  echo "::error::Originals $1 main; they belong on the files branch. Nothing was pushed. First ones:"
+  echo "$2" | head -5
+  exit 4
+}
+
+unresolved() {  # $1: why
+  git merge --abort || true
+  echo "::error::main can't be merged ($1); nothing was pushed to main. The next run starts from the server's main."
+  exit 5
+}
+
+resolve() {
+  local f stages ours left=""
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    stages=$(git ls-files -u -- "$f" | awk '{print $3}' | sort -u | tr -d '\n')
+    case "$stages" in
+      *2*3*) ;;
+      *) left="$left$f (deleted on one side)"$'\n'; continue ;;
+    esac
+    case "$f" in
+      */metadata.json)
+        ours=$(git show ":2:$f" | jq -c "._processing // {} | $EXTRACT_KEYS | with_entries(select(.value != null))")
+        git checkout --theirs -- "$f"
+        if [ "$ours" != "{}" ]; then  # extract's keys are ours as a whole: one we removed stays removed
+          jq --argjson ours "$ours" '._processing = (((._processing // {}) | del(.text_extraction_latest_update, .text_extraction_from_logs_update, .text_extraction_unavailable)) + $ours)' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+          echo "  ✓ kept extract's stamp in $f"
+        fi
+        git add -- "$f" ;;
+      */substance.jsonl|.windycivi/*)
+        git checkout --ours -- "$f"
+        git add -- "$f" ;;
+      *) left="$left$f"$'\n' ;;
+    esac
+  done < <(git diff --name-only --diff-filter=U)
+  if [ -n "$left" ]; then
+    echo "Conflicts save.sh doesn't resolve:"
+    printf '%s' "$left" | head -10
+    case "$left" in
+      *"(deleted on one side)"*)
+        echo "::warning::A bill was deleted on main while extract had it. Every save of main in this run stops here"
+        echo "  too (the files branch is still pushed); the next run starts from main without that bill and does"
+        echo "  this run's other bills again." ;;
+    esac
+    unresolved "conflicts"
+  fi
+  git commit -q --no-edit -m "$MERGE_MESSAGE"
+  rm -f "$MARK"
+}
+
+pull_main() {
+  # The checkout is main only, at depth 1. A merge works at that depth; main's history (small on a fresh repo,
+  # main only, never `files`) is fetched anyway so a merge never depends on where the shallow boundary fell.
+  if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+    git fetch -q --unshallow origin +refs/heads/main:refs/remotes/origin/main
+  else
+    git fetch -q origin +refs/heads/main:refs/remotes/origin/main
+  fi
+  git rev-parse origin/main > "$MARK"
+  if git merge -q --no-edit -m "$MERGE_MESSAGE" origin/main; then
+    rm -f "$MARK"
+    return 0
+  fi
+  if [ -z "$(git diff --name-only --diff-filter=U)" ]; then
+    unresolved "the server's main and this run's don't merge, though nothing conflicts: was main rewritten?"
+  fi
+  echo "⚠️ main changed on the server with conflicts; resolving"
+  resolve
+}
+
+# 0. Stamps a flush made and didn't finish go back to what main has: their bills' substance wasn't written.
+if [ -f "$VIEW/extract-unbuilt.txt" ]; then
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if git checkout HEAD -- "$f" 2>/dev/null; then
+      echo "  ↩ put back $f (its bill's substance.jsonl wasn't built)"
+    else
+      echo "::warning::couldn't put back $f (not on main?): its bill's substance.jsonl wasn't built"
+    fi
+  done < "$VIEW/extract-unbuilt.txt"
+  rm -f "$VIEW/extract-unbuilt.txt"
+fi
+
+# 1. Commit main (never an original).
+git add country:us/
+[ -d .windycivi ] && git add .windycivi/
+[ -f .extraction_unavailable.json ] && git add .extraction_unavailable.json
+staged=$(git diff --cached --name-only -- "$ORIGINALS")
+[ -z "$staged" ] || refuse_originals "were staged for" "$staged"
+if ! git diff --cached --quiet; then
+  git commit -q -m "Extract text for $STATE - $(date -u +%Y-%m-%dT%H:%M:%SZ)${MESSAGE:+ ($MESSAGE)}"
+fi
+
+# 2. Push files first; main waits for it. (No view: extract stopped before opening it, so it recorded nothing
+# on files and wrote no substance.jsonl.)
+if [ ! -d "$VIEW" ]; then
+  echo "No files view at $VIEW: nothing on the files branch to push"
+elif ! python3 "$HERE/../utils/files_branch.py" push --git-dir "$VIEW"; then
+  echo "::error::The files branch wasn't pushed, so main isn't either (it would point at originals the server doesn't have)."
+  exit 3
+fi
+
+# 3. Push main.
+git fetch -q origin +refs/heads/main:refs/remotes/origin/main
+if [ "$(git rev-list --count origin/main..HEAD)" = "0" ]; then
+  echo "No changes to main"
+  exit 0
+fi
+for i in 1 2 3; do
+  pull_main
+  gained=$(git diff --name-only --diff-filter=AM origin/main HEAD -- "$ORIGINALS")
+  [ -z "$gained" ] || refuse_originals "would be added to" "$gained"
+  if [ "${FORCE_UPDATE:-false}" = "true" ]; then
+    git push -q --force-with-lease origin HEAD:main && { echo "✅ main pushed (attempt $i)"; exit 0; }
+  else
+    git push -q origin HEAD:main && { echo "✅ main pushed (attempt $i)"; exit 0; }
+  fi
+  echo "⚠️ pushing main failed (attempt $i)"
+  sleep 2
+done
+echo "::error::pushing main failed 3 times"
+exit 1

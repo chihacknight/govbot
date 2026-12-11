@@ -1,0 +1,4 @@
+# The substance builder's one package beyond Python's own, for its checks (check.py). govbot extract installs
+# this into its environment in two-branch mode (actions/extract/action.yml); the version the builder was
+# tested with.
+jsonschema==4.26.0
