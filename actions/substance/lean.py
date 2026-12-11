@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The lean layout for one session's data repo: its originals move to a `files` branch, at the same paths.
+"""The lean layout for a data repo: its originals move to a `files` branch, at the same paths. Every session
+the repo holds moves (most hold one; the older <st>-legislation repos several).
 Made with git plumbing (temporary indexes, never a checkout), as two new local branches; nothing is pushed.
 
 usage: lean.py <state> --repo <data repo> --files-branch <new local branch> --main-branch <new local branch>
@@ -25,6 +26,9 @@ commit.py's documents: the title is main's README heading, the GitHub name comes
 """
 import collections, json, os, re, subprocess, sys, tempfile, textwrap
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sessions
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -37,8 +41,8 @@ def fail(why):
 
 
 def files_readme(title, github, rel_base, has_documents):
-    """The files branch's README.md, as bytes."""
-    folder = rel_base.replace("/bills", "/bills/{bill id}/files/")
+    """The files branch's README.md, as bytes. rel_base: the one session's bills folder, or None for several."""
+    folder = (rel_base or "country:us/state:{state}/sessions/{session}/bills").replace("/bills", "/bills/{bill id}/files/")
     docs = ("- `files/documents/`: documents (analyses, fiscal notes, committee reports) Govbot fetched after the\n"
             "  session from the links the state published; their lines in `substance.jsonl` say when.\n") if has_documents else ""
     return textwrap.dedent(f"""\
@@ -62,7 +66,7 @@ def files_readme(title, github, rel_base, has_documents):
         """).encode()
 
 
-def readme(st, repo, rel_base, git):
+def readme(st, repo, git):
     onto, branch = arg("--readme-onto"), arg("--readme-branch")
     if not (onto and branch) or branch.lower() in ("main", "master", "files"):
         fail("--readme-onto and a new local --readme-branch (not main, master or files) are needed")
@@ -74,8 +78,11 @@ def readme(st, repo, rel_base, git):
     if subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", head, tip]).returncode:
         fail(f"{onto} isn't built on HEAD {head[:12]}")
     have = [p for p in git("ls-tree", "-r", "--name-only", "-z", tip).split("\0") if p]
-    if any(p.lower() != "readme.md" and (not p.startswith(rel_base + "/") or "/files/" not in p) for p in have):
+    files_re = re.compile(rf"^{sessions.any_bills_re(st)}/[^/]+/files/")
+    if any(p.lower() != "readme.md" and not files_re.match(p) for p in have):
         fail(f"{onto} holds more than the bills' files/: not a files side")
+    held = {p.split("/")[3] for p in have if files_re.match(p)}  # country:us/state:<st>/sessions/<session>/...
+    rel_base = sessions.bills_base(st, held.pop()) if len(held) == 1 else None
     if any(p.lower() == "readme.md" for p in have):
         fail(f"{onto} already has a README")
     m = re.match(r"# (.+)\n", git("show", f"{head}:README.md"))
@@ -108,23 +115,20 @@ def main():
     st = sys.argv[1]
     repo, fb, mb = arg("--repo"), arg("--files-branch"), arg("--main-branch")
     if "--readme-onto" in sys.argv:
-        sess = json.load(open(f"{HERE}/states.json"))[st]["session"]
-
         def git(*a, env=None, input=None):
             r = subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True, input=input,
                                env={**os.environ, **(env or {})})
             if r.returncode:
                 fail(f"git {' '.join(a)}: {r.stderr.strip()}")
             return r.stdout
-        return readme(st, repo, f"country:us/state:{st}/sessions/{sess}/bills", git)
+        return readme(st, repo, git)
     if not (repo and fb and mb) or fb == mb:
         fail("--repo, --files-branch and --main-branch (two different names) are all needed")
     for b in (fb, mb):
         if b.lower() in ("main", "master", "files"):
             fail(f"the branches must be new local ones, not {b!r} (they're pushed to main and files later)")
-    sess = json.load(open(f"{HERE}/states.json"))[st]["session"]
-    rel_base = f"country:us/state:{st}/sessions/{sess}/bills"
-    moved_re = re.compile(rf"^{re.escape(rel_base)}/[^/]+/files/")
+    rel_base = sessions.sessions_base(st)
+    moved_re = re.compile(rf"^{sessions.any_bills_re(st)}/[^/]+/files/")
 
     def git(*a, env=None, input=None):
         r = subprocess.run(["git", "-C", repo, *a], capture_output=True, text=True, input=input,
@@ -148,7 +152,7 @@ def main():
             rows[path] = meta
     moved = {p: m for p, m in rows.items() if moved_re.match(p)}
     if not moved:
-        fail(f"nothing under {rel_base}/*/files/ at {head[:12]}")
+        fail(f"nothing under {rel_base}/*/bills/*/files/ at {head[:12]}")
     if any(not m.startswith("100644 blob") for m in moved.values()):
         fail("a file to move isn't a plain file (100644 blob)")
     stray = [p for p in rows if "/files/" in p and p not in moved]
@@ -167,8 +171,10 @@ def main():
             input="".join(f"0 {'0' * 40}\t{p}\n" for p in sorted(moved)))
         main_tree = git("write-tree", env=env).strip()
 
-    n_bills = len({p[len(rel_base) + 1:].split("/")[0] for p in moved})
-    files_msg = (f"files: the originals of this session's bills, moved off main\n\n"
+    sess = sorted({p.split("/")[3] for p in moved})
+    n_bills = len({"/".join(p.split("/")[:6]) for p in moved})  # country:us/state:<st>/sessions/<s>/bills/<bill>
+    whose = "this session's bills" if len(sess) == 1 else f"the bills of {len(sess)} sessions"
+    files_msg = (f"files: the originals of {whose}, moved off main\n\n"
                  f"The {len(moved)} files under the {n_bills} bill folders' files/ (the documents as the state sent "
                  f"them, and their *_extracted.txt), at the same paths, as they were on main at {head[:12]}. "
                  f"main no longer holds them; each bill's substance.jsonl says which file on this branch "
@@ -194,7 +200,7 @@ def main():
 
     git("update-ref", f"refs/heads/{fb}", files_commit, "")
     git("update-ref", f"refs/heads/{mb}", main_commit, "")
-    print(json.dumps({"state": st, "session": sess, "repo": repo, "parent": head,
+    print(json.dumps({"state": st, "sessions": sess, "repo": repo, "parent": head,
                       "files_commit": files_commit, "files_branch": fb,
                       "main_commit": main_commit, "main_branch": mb,
                       "moved": len(moved), "bills": n_bills, "pushed": False}, indent=1))

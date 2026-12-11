@@ -6,7 +6,7 @@
 import hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SESS = json.load(open(f"{HERE}/states.json"))["tx"]["session"]
+SESS = json.load(open(f"{HERE}/states.json"))["tx"]["checked_on"]
 BILLS = f"country:us/state:tx/sessions/{SESS}/bills"
 PDF, PDF_BYTES = "files/HB1_Introduced.pdf", b"%PDF made up"
 

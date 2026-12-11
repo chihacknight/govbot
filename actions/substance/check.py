@@ -30,6 +30,9 @@ usage: python3 check.py <st> --repo <data repo> --out <dir> [--rehash-sample N]
        (run with the venv that has jsonschema; exits 1 when a check fails)
 """
 import glob, hashlib, json, os, random, re, sys, collections, datetime
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sessions
 import jsonschema
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -50,13 +53,16 @@ def sha256_of(path):
     return h.hexdigest()
 
 
-def run(st, repo, out, built=None, rehash_sample=None):
+def run(st, repo, out, built=None, rehash_sample=None, session=None):
     """built: the bill folders this run wrote (from build.py); None when run on its own."""
     if rehash_sample is not None and rehash_sample < 1:
         raise ValueError("rehash_sample must be 1 or more (None re-hashes every original)")
-    cfg = json.load(open(f"{HERE}/states.json"))[st]
-    sess = cfg["session"]
-    rel_base = f"country:us/state:{st}/sessions/{sess}/bills"
+    cfg = sessions.settings(st)
+    stats_path = f"{out}/{st}.stats.json"
+    stats = json.load(open(stats_path)) if os.path.exists(stats_path) else None
+    # The session build.py ran on (its stats say); on its own, the repo's only session.
+    sess = (stats or {}).get("session") or sessions.pick(repo, st, session)
+    rel_base = sessions.bills_base(st, sess)
     schema = json.load(open(f"{HERE}/../../schemas/govbot.substance.schema.json"))
     v = jsonschema.Draft202012Validator(schema)
     errs = collections.Counter()
@@ -67,8 +73,6 @@ def run(st, repo, out, built=None, rehash_sample=None):
 
     files = sorted(glob.glob(f"{out}/{st}/{sess}/*/substance.jsonl"))
     on_disk = {f.split("/")[-2] for f in files}
-    stats_path = f"{out}/{st}.stats.json"
-    stats = json.load(open(stats_path)) if os.path.exists(stats_path) else None
     if built is None and stats is not None and not stats.get("limit"):  # on its own: every bill with metadata.json
         built = {b for b in os.listdir(f"{repo}/{rel_base}") if os.path.exists(f"{repo}/{rel_base}/{b}/metadata.json")}
     if built is not None:
@@ -257,7 +261,8 @@ if __name__ == "__main__":
     st = sys.argv[1]
     sample = int(sys.argv[sys.argv.index("--rehash-sample") + 1]) if "--rehash-sample" in sys.argv else None
     out = sys.argv[sys.argv.index("--out") + 1]
-    r = run(st, sys.argv[sys.argv.index("--repo") + 1], out, rehash_sample=sample)
+    session = sys.argv[sys.argv.index("--session") + 1] if "--session" in sys.argv else None
+    r = run(st, sys.argv[sys.argv.index("--repo") + 1], out, rehash_sample=sample, session=session)
     json.dump(r, open(f"{out}/{st}.checks.json", "w"), indent=1)
     print(summary(r))
     sys.exit(0 if r["ok"] else 1)

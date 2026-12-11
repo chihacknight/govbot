@@ -1,4 +1,4 @@
-"""Build each bill's substance.jsonl for one state's session.
+"""Build each bill's substance.jsonl for one session of a state's data repo.
 
 substance.jsonl: what the bill says, split into its parts (titles, summaries, statutes, fiscal notes,
 text, and later the topics found in them), one line per part, each saying where it came from and how
@@ -10,9 +10,12 @@ which source). Writes one substance.jsonl per bill under <out>/<st>/<session>/<b
 <out>/<st>.stats.json, then checks everything it wrote (check.py) and saves the result as
 <out>/<st>.checks.json; exits 1 if a check fails. Read-only on the repo.
 
-usage: python3 -I build.py <st> --repo <data repo> --out <dir> [--originals-on main|files]
+usage: python3 -I build.py <st> --repo <data repo> --out <dir> [--session S] [--originals-on main|files]
                            [--raw <raw scrape repos>] [--documents <fetched/<repo>.jsonl>] [--limit N]
                            [--rehash-sample N]
+  --session:      the session to build; needed only when the repo holds several. One --out per session.
+                  The state's settings (states.json) apply to every session; a state with none gets empty
+                  settings, and its lines say so (sessions.py).
   --originals-on: the branch of the repo that holds the originals the lines point to (default main;
                   'files' once the lean layout has moved them there).
   --documents:    the archive-document fetch's record for this repo (one line per link tried; the bodies
@@ -24,6 +27,9 @@ usage: python3 -I build.py <st> --repo <data repo> --out <dir> [--originals-on m
 Needs jsonschema for the checks.
 """
 import csv, hashlib, importlib.util, json, os, platform, re, subprocess, sys, collections, datetime
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sessions
 
 HERE = os.path.dirname(os.path.abspath(__file__))  # states.json and source_map.csv live beside this file
 
@@ -263,8 +269,13 @@ def line(bill, source, row, **kw):
     if bad:  # decision 2: replaced characters are a caveat, with their count
         cav.append({"code": "replaced_characters", "says": CAVEATS["replaced_characters"], "count": bad})
     d["caveats"] = caveat_list(cav)
-    d["not_checked"] = [{"code": k, "says": NOT_CHECKED[k]} for k in dict.fromkeys(d["not_checked"])]
+    nc = [k if isinstance(k, dict) else {"code": k, "says": NOT_CHECKED[k]} for k in list(d["not_checked"]) + RUN_NOT_CHECKED]
+    d["not_checked"] = list({c["code"]: c for c in nc}.values())  # each code once
     return d
+
+
+# What this run's settings leave unchecked, on every line (sessions.run_not_checked): set by main().
+RUN_NOT_CHECKED = []
 
 
 def status_line(bill, source, row, looked=False):
@@ -305,10 +316,10 @@ def first_match(rules, note):
     return None
 
 
-def load_earlier(cfg):
-    """{identifier without spaces: [abstract dicts]} from one raw scrape commit."""
+def load_earlier(cfg, sess):
+    """{identifier without spaces: [abstract dicts]} from one raw scrape commit, for the session it names."""
     e = cfg.get("earlier_scrape")
-    if not e:
+    if not e or e.get("session") != sess:
         return {}
     repo = f"{RAW}/{e['raw_repo']}"
     st = e["raw_repo"].split("-")[0]
@@ -756,13 +767,20 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
 def main():
     st = sys.argv[1]
     limit = int(sys.argv[sys.argv.index("--limit") + 1]) if "--limit" in sys.argv else None
-    cfg = json.load(open(f"{HERE}/states.json"))[st]
+    try:
+        sess = sessions.pick(REPO, st, arg("--session"))
+    except ValueError as e:
+        sys.exit(f"{st}: {e}")
+    cfg = sessions.settings(st)
+    RUN_NOT_CHECKED[:] = sessions.run_not_checked(cfg, sess)
     rows = {r["source"]: r for r in csv.DictReader(open(f"{HERE}/source_map.csv", encoding="utf-8")) if r["state"] == st}
-    sess = cfg["session"]
-    rel_base = f"country:us/state:{st}/sessions/{sess}/bills"
+    for s in SOURCES:  # a source the map has no row for: its status lines say "unsure"
+        rows.setdefault(s, {"state": st, "source": s})
+    rel_base = sessions.bills_base(st, sess)
     bills_dir = f"{REPO}/{rel_base}"
-    earlier = load_earlier(cfg)
-    stats = {"state": st, "session": sess, "limit": limit, "bills": 0, "lines": 0, "bytes": 0, "text_bytes": 0,
+    earlier = load_earlier(cfg, sess)
+    stats = {"state": st, "session": sess, "settings": "checked on this session" if not RUN_NOT_CHECKED
+             else RUN_NOT_CHECKED[0]["code"], "limit": limit, "bills": 0, "lines": 0, "bytes": 0, "text_bytes": 0,
              "status": collections.defaultdict(collections.Counter), "how": collections.Counter(),
              "caveats": collections.Counter(), "cut_ok": collections.Counter(), "cut_absent": collections.Counter(),
              "documents_unmapped": collections.Counter(), "earlier_vs_cut": collections.Counter(),

@@ -30,6 +30,9 @@ don't exist, and never moves main, the working tree or the repo's own index.
 """
 import collections, glob, hashlib, json, os, re, subprocess, sys, tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import sessions
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -50,8 +53,15 @@ def main():
     for b in filter(None, (branch, files_branch)):
         if b.lower() in ("main", "master", "files"):  # "MAIN" too: on macOS or Windows it's the same ref file
             fail(f"the branch must be a new local one, not {b!r}")
-    sess = json.load(open(f"{HERE}/states.json"))[st]["session"]
-    rel_base = f"country:us/state:{st}/sessions/{sess}/bills"
+    if not os.path.exists(f"{out}/{st}.stats.json"):
+        fail(f"no {out}/{st}.stats.json: run build.py first")
+    stats = json.load(open(f"{out}/{st}.stats.json"))
+    # The session the run built (its stats say); a run from before they did: the repo's only session.
+    try:
+        sess = stats.get("session") or sessions.pick(repo, st)
+    except ValueError as e:
+        fail(str(e))
+    rel_base = sessions.bills_base(st, sess)
     moved_re = re.compile(rf"^{re.escape(rel_base)}/[^/]+/files/")
 
     def git(*a, env=None, input=None, text=True):
@@ -70,7 +80,6 @@ def main():
         return rows
 
     # 1. The run: complete, checked, from this commit.
-    stats = json.load(open(f"{out}/{st}.stats.json"))
     checks = json.load(open(f"{out}/{st}.checks.json"))
     head = git("rev-parse", "HEAD").strip()
     if stats.get("limit"):

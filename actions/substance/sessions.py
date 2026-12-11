@@ -1,0 +1,70 @@
+"""Which sessions a data repo holds, and a state's settings: shared by build, check, commit and lean, so the
+builder works for any repo, not only the session someone wrote settings for.
+
+- A repo's sessions are its `country:us/state:<st>/sessions/<session>/bills` folders. Most repos hold one; the
+  older `<st>-legislation` repos hold several, and each run builds one of them (--session).
+- A state's settings (states.json) apply to every session of the state. `checked_on` names the session someone
+  checked them against; lines for any other session say so in their not_checked. A state with no settings gets
+  empty ones (every rule is optional), and every line says that no one has checked the state's sources.
+"""
+import json, os, re
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def settings(st):
+    """The state's settings from states.json, or {} when it has none."""
+    return json.load(open(f"{HERE}/states.json")).get(st) or {}
+
+
+def sessions_base(st):
+    return f"country:us/state:{st}/sessions"
+
+
+def bills_base(st, sess):
+    return f"{sessions_base(st)}/{sess}/bills"
+
+
+def any_bills_re(st):
+    """A regex for the bills folder of any of the state's sessions (no trailing slash)."""
+    return rf"{re.escape(sessions_base(st))}/[^/]+/bills"
+
+
+def sessions_in(repo, st):
+    """The sessions the repo's folder holds bills for, sorted."""
+    base = f"{repo}/{sessions_base(st)}"
+    if not os.path.isdir(base):
+        return []
+    return sorted(s for s in os.listdir(base) if os.path.isdir(f"{base}/{s}/bills"))
+
+
+def pick(repo, st, given=None):
+    """The session to build: the one given, which the repo must hold, else the repo's only one.
+    Raises ValueError, saying what the repo holds, when that can't be told."""
+    found = sessions_in(repo, st)
+    if given:
+        if given not in found:
+            raise ValueError(f"the repo has no {bills_base(st, given)} (it holds: {', '.join(found) or 'none'})")
+        return given
+    if len(found) == 1:
+        return found[0]
+    if not found:
+        raise ValueError(f"the repo has no {sessions_base(st)}/<session>/bills folder")
+    raise ValueError(f"the repo holds {len(found)} sessions ({', '.join(found)}): give --session")
+
+
+def run_not_checked(cfg, sess):
+    """What the settings mean for every line of this session: [] when they were checked on it."""
+    if not cfg:
+        return [{"code": "state_settings_unchecked",
+                 "says": "No one has checked this state's bills to say which of its fields and documents count as "
+                         "which source (govbot has no settings for it). Its titles and texts are read as they come, "
+                         "summaries and other documents aren't sorted into sources, and what the state publishes "
+                         "comes only from govbot's source map."}]
+    checked = cfg.get("checked_on")
+    if checked != sess:
+        return [{"code": "settings_checked_on_other_session",
+                 "says": f"The settings that sorted this state's fields and documents into sources were checked on "
+                         f"its {checked} session, not on this one ({sess}). A field or document named differently "
+                         f"here can be missing or in the wrong source."}]
+    return []
