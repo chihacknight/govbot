@@ -14,7 +14,7 @@ import re
 
 import yaml
 
-from dashboard import DASHBOARD_UID, STALE_HOURS
+from dashboard import DASHBOARD_UID, STALE_HOURS, latest_age
 
 # ceil(1.5 × the rounded-up 25h observed maximum).
 ALERT_LOOKBACK = "38h"
@@ -240,8 +240,7 @@ def build_rule_group() -> dict:
             _rule(
                 STALE_UID,
                 "Fleet data stale",
-                "last_over_time("
-                f'fleet_repo_data_commit_age_hours{{paused="false"}}[{ALERT_LOOKBACK}])',
+                latest_age('fleet_repo_data_commit_age_hours{paused="false"}', ALERT_LOOKBACK),
                 {"type": "gt", "params": [STALE_HOURS]},
                 summary=(
                     f"{{{{ $labels.state }}}}: no data commit in over {STALE_HOURS}h"

@@ -79,7 +79,8 @@ groups:
       datasourceUid: $GRAFANA_METRICS_DATASOURCE_UID
       model:
         editorMode: code
-        expr: last_over_time(fleet_repo_data_commit_age_hours{paused="false"}[38h])
+        expr: last_over_time(fleet_repo_data_commit_age_hours{paused="false"}[38h]) + (time() - last_over_time(timestamp(fleet_repo_data_commit_age_hours{paused="false"})[38h:1m]))
+          / 3600
         instant: true
         intervalMs: 1000
         maxDataPoints: 43200

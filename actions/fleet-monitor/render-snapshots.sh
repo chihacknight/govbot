@@ -1577,8 +1577,12 @@ for panel in metric_panels:
     target = panel["targets"][0]
     expr = target["expr"]
     assert expr.startswith("last_over_time("), (panel["title"], expr)
-    window = re.search(r"\[(\d+)([smh])\]\)$", expr)
-    assert window, (panel["title"], expr)
+    # The freshness table adds the sample's own age (see latest_age): the window
+    # then appears twice, the second time as the subquery's `[26h:1m]`.
+    windows = re.findall(r"\[(\d+)([smh])(?::1m)?\]", expr)
+    assert windows and len(set(windows)) == 1, (panel["title"], expr)
+    window = re.match(r"(\d+)([smh])", "".join(windows[0]))
+    assert re.search(r"\[(\d+)([smh])\]\)$", expr) or panel["title"] == "Data freshness", (panel["title"], expr)
     hours = int(window.group(1)) * {"s": 1 / 3600, "m": 1 / 60, "h": 1}[window.group(2)]
     assert hours >= OBSERVED_MAX_SWEEP_GAP_HOURS + 1, (panel["title"], expr, hours)
     # Still an instant vector, so the table transformations and the stat
@@ -1667,6 +1671,10 @@ assert fresh["gridPos"]["w"] == 24, fresh["gridPos"]
 target = fresh["targets"][0]
 assert "fleet_repo_data_commit_age_hours{" in target["expr"], target["expr"]
 assert target["instant"] is True and target["format"] == "table", target
+# The age is as of now, not as of the sample (#471): the sample's own age is added, so a sweep a day
+# ago can't make a repo look a day fresher than it is.
+assert target["expr"].count("last_over_time(") == 2 and "time() - last_over_time(timestamp(" in target["expr"], target["expr"]
+assert target["expr"].endswith(") / 3600"), target["expr"]
 # No paused filter: one query covers the fleet.
 assert "paused=" not in target["expr"], target["expr"]
 # ...and the paused label survives as a column rather than being dropped.
@@ -2022,6 +2030,8 @@ assert "paused" not in dead_expr and "state" not in dead_expr, dead_expr
 #    wants to see, and the thing that must not drift from the dashboard.
 assert condition(rules[RUN_FAILED_UID]) == {"type": "lt", "params": [1]}, rules[RUN_FAILED_UID]
 assert condition(rules[STALE_UID]) == {"type": "gt", "params": [STALE_HOURS]}, rules[STALE_UID]
+stale_expr = rules[STALE_UID]["data"][0]["model"]["expr"]
+assert "time() - last_over_time(timestamp(" in stale_expr and stale_expr.endswith(") / 3600"), stale_expr
 assert condition(rules[HEARTBEAT_UID]) == {"type": "gt", "params": [0]}, rules[HEARTBEAT_UID]
 assert condition(rules[COVERAGE_UID]) == {"type": "gt", "params": [COVERAGE_TOLERANCE]}, \
     rules[COVERAGE_UID]
