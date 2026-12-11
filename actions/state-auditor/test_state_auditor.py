@@ -1109,6 +1109,24 @@ class FailureCauses(unittest.TestCase):
             _, rep = audit(ny(missing))
             self.assertIn("+10,908", render.daily_log(rep))
 
+    def test_a_recreated_data_repo_never_reads_as_zero_before(self):
+        """The fresh-repos plan (12-10): each data repo is replaced by a new one with the same name, one commit
+        dated the move day. A manual run made before the move and audited after it finds no commit before it:
+        that is "couldn't read", never "0 before" (the whole repo would read as new bills)."""
+        import fetch
+
+        class Api:
+            def get(self, path):
+                assert "/commits?until=" in path
+                return []
+
+        with self.assertRaisesRegex(ValueError, "no commit before the run, though the scraper counted 25,503 bills"):
+            fetch._data_bills_before(Api(), "govbot-data/ny-2025-2026", "ny", "2025-2026", "2026-12-14T23:00:00Z",
+                                     summary_before=25503)
+        # A pair with nothing before (a new data repo, a scraper that counted 0): 0 is right.
+        self.assertEqual(fetch._data_bills_before(Api(), "govbot-data/xx-2027", "xx", "2027", "2026-12-14T23:00:00Z",
+                                                  summary_before=0), 0)
+
     def test_data_repo_count_reads_the_commit_before_the_run(self):
         """fetch.py counts bill folders at the data repo's last commit before a manual run; never a partial
         count, and nothing extra for a scheduled run."""

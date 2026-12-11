@@ -176,6 +176,11 @@ def _data_bills_before(api, data, state, session, before, summary_before=None):
             return 0
         raise
     if not commits:
+        # A recreated repo (the fresh-repos plan: one commit, dated the move day) has no commit before a run made
+        # before the move: "0 before" would read as the whole repo new. Only a fresh pair starts from 0.
+        if summary_before:
+            raise ValueError(f"no commit before the run, though the scraper counted {summary_before:,} bills before "
+                             f"(the data repo was created or replaced after it?)")
         return 0
     sha = commits[0]["sha"]
     base = f"country:us/state:{state}/sessions"
