@@ -956,6 +956,9 @@ def main():
     elif os.path.exists(f"{OUT}/{st}.documents.json"):  # an earlier run's list: not this run's output
         os.remove(f"{OUT}/{st}.documents.json")
     stats["documents_to_add"] = len(stats["documents_to_add"])
+    # An earlier run's checks are not this run's: if the checks below crash, none is left for commit.py to trust.
+    if os.path.exists(f"{OUT}/{st}.checks.json"):
+        os.remove(f"{OUT}/{st}.checks.json")
     json.dump(stats, open(f"{OUT}/{st}.stats.json", "w"), indent=1, default=dict)
     print(st, stats["bills"], "bills", stats["lines"], "lines", round(stats["bytes"] / 1e6, 1), "MB")
     # Step 5: check everything this run wrote, and save the result beside it.
