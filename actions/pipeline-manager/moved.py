@@ -8,6 +8,7 @@ confirms a 404.
 """
 
 import json
+import re
 import subprocess
 from typing import Callable, Optional, Tuple
 
@@ -51,17 +52,45 @@ def repo_status(full_repo: str, gh_run: Optional[GhRun] = None) -> Tuple[str, st
     return "redirects", full_name
 
 
-def refuse_to_create(full_repo: str, gh_run: Optional[GhRun] = None) -> Optional[str]:
+FRESH_SUFFIX = re.compile(r"-pre-fresh-\d{4}-\d{2}-\d{2}$")
+
+
+def fresh_history_name(full_repo: str, date: str) -> str:
+    """Where a live govbot-data repo goes when a fresh repo takes its name (2026-12-10 decision):
+    govbot-history/<name>-pre-fresh-<YYYY-MM-DD>, the move's UTC date, like the 07-21
+    `-pre-rebuild-` copies, so it never clashes with the history repos already there."""
+    owner, name = full_repo.split("/")
+    if owner != "govbot-data" or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+        raise ValueError(f"no fresh-repo history name for {full_repo} on {date!r}")
+    return f"govbot-history/{name}-pre-fresh-{date}"
+
+
+def refuse_to_create(full_repo: str, gh_run: Optional[GhRun] = None,
+                     replacing: Optional[str] = None) -> Optional[str]:
     """
     Why `full_repo` must not be created, or None if it's safe.
 
     Only a confirmed 404 is safe. A name that redirects is refused, since creating it
     would end the redirect. A name that already exists, or an answer we can't read, is
     refused too: we can't confirm the name is free.
+
+    `replacing` is the one exception: a fresh govbot-data repo taking the name of the repo
+    it replaces, which moved to govbot-history as `<name>-pre-fresh-<date>`. Allowed only
+    when the name redirects to exactly that repo; ending that redirect is the decision.
     """
     status, detail = repo_status(full_repo, gh_run)
     if status == "missing":
         return None
+    if status == "redirects" and replacing:
+        owner, name = full_repo.split("/")
+        expected = owner == "govbot-data" and replacing.lower().startswith(f"govbot-history/{name.lower()}-pre-fresh-") \
+            and FRESH_SUFFIX.search(replacing)
+        if expected and detail.lower() == replacing.lower():
+            return None
+        return (
+            f"{full_repo} redirects to {detail}, not to the fresh-repo history copy {replacing}: "
+            f"not creating it."
+        )
     if status == "redirects":
         return (
             f"{full_repo} redirects to {detail}: creating it would end that redirect "
