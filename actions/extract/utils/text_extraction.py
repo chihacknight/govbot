@@ -28,6 +28,7 @@ from .common import (
 # Import specialized extractors
 from .xml_extractor import extract_text_from_xml
 from .html_extractor import download_html_content, extract_text_from_html
+from .extractor_info import header_lines as extractor_header_lines
 from .pdf_extractor import extract_pdf
 
 
@@ -316,6 +317,7 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                     content = None
                     is_binary_content = False
                     has_visual_markup = False
+                    pdf_tool = None
 
                     if "xml" in media_type.lower():
                         content = download_bill_text(url)
@@ -337,6 +339,7 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                                     f"flagged for full-fidelity review"
                                 )
                             extracted_text = pdf_result["text"]
+                            pdf_tool = pdf_result["tool"]
                     else:
                         print(f"   ⚠️ Unsupported media type: {media_type}")
                         continue
@@ -466,6 +469,9 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                             )
                             f.write(f"Source: {array_name} - {item_note}\n")
                             f.write(f"Media Type: {media_type}\n")
+                            # Which tool read this text, and its version, so it can be
+                            # re-run and checked. Texts saved before this don't say.
+                            f.write(extractor_header_lines(media_type, pdf_tool))
                             if has_visual_markup:
                                 f.write(
                                     "Visual Markup Detected: true -- this document likely "
