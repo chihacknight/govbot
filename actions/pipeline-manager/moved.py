@@ -7,6 +7,7 @@ new repo takes the old name. jurisdictions.py creates a repo only after this mod
 confirms a 404.
 """
 
+import datetime
 import json
 import re
 import subprocess
@@ -52,7 +53,6 @@ def repo_status(full_repo: str, gh_run: Optional[GhRun] = None) -> Tuple[str, st
     return "redirects", full_name
 
 
-FRESH_SUFFIX = re.compile(r"-pre-fresh-\d{4}-\d{2}-\d{2}$")
 
 
 def fresh_history_name(full_repo: str, date: str) -> str:
@@ -60,9 +60,24 @@ def fresh_history_name(full_repo: str, date: str) -> str:
     govbot-history/<name>-pre-fresh-<YYYY-MM-DD>, the move's UTC date, like the 07-21
     `-pre-rebuild-` copies, so it never clashes with the history repos already there."""
     owner, name = full_repo.split("/")
-    if owner != "govbot-data" or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+    hist = f"govbot-history/{name}-pre-fresh-{date}"
+    if owner != "govbot-data" or not is_fresh_history_name(full_repo, hist):
         raise ValueError(f"no fresh-repo history name for {full_repo} on {date!r}")
-    return f"govbot-history/{name}-pre-fresh-{date}"
+    return hist
+
+
+def is_fresh_history_name(full_repo: str, replacing: str) -> bool:
+    """True only if `replacing` is govbot-history/<full_repo's name>-pre-fresh-<a real date> and
+    `full_repo` is in govbot-data (case ignored, as GitHub does)."""
+    owner, _, name = full_repo.partition("/")
+    m = re.fullmatch(rf"govbot-history/{re.escape(name)}-pre-fresh-(\d{{4}}-\d{{2}}-\d{{2}})", replacing, re.I)
+    if owner.lower() != "govbot-data" or not m:
+        return False
+    try:
+        datetime.date.fromisoformat(m.group(1))
+    except ValueError:
+        return False
+    return True
 
 
 def refuse_to_create(full_repo: str, gh_run: Optional[GhRun] = None,
@@ -82,10 +97,7 @@ def refuse_to_create(full_repo: str, gh_run: Optional[GhRun] = None,
     if status == "missing":
         return None
     if status == "redirects" and replacing:
-        owner, name = full_repo.split("/")
-        expected = owner == "govbot-data" and replacing.lower().startswith(f"govbot-history/{name.lower()}-pre-fresh-") \
-            and FRESH_SUFFIX.search(replacing)
-        if expected and detail.lower() == replacing.lower():
+        if is_fresh_history_name(full_repo, replacing) and detail.lower() == replacing.lower():
             return None
         return (
             f"{full_repo} redirects to {detail}, not to the fresh-repo history copy {replacing}: "

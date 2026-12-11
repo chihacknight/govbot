@@ -86,7 +86,12 @@ class RefuseToCreate(unittest.TestCase):
         self.assertIn("not to the fresh-repo history copy", moved.refuse_to_create("govbot-data/tx-90r", gh_run=run, replacing=hist))
         # names that don't follow the rule: refused even when the redirect matches
         for bad in ("govbot-history/tx-90r", "govbot-history/tx-legislation-data", "govbot-archive/tx-90r-pre-fresh-2026-12-11",
-                    "govbot-history/tx-90r-pre-fresh-latest", "govbot-history/tx-89r-pre-fresh-2026-12-11"):
+                    "govbot-history/tx-90r-pre-fresh-latest", "govbot-history/tx-89r-pre-fresh-2026-12-11",
+                    "govbot-history/tx-90r-pre-fresh-x-pre-fresh-2026-12-11",  # a doubled suffix
+                    "govbot-history/tx-90r-pre-fresh-2026-13-45",  # not a date
+                    "govbot-history/tx-90r-pre-fresh-2026-02-30",
+                    "govbot-history/tx-90r-pre-fresh-2026-12-11-extra",
+                    "govbot-history/tx-90rx-pre-fresh-2026-12-11"):
             run = gh({"govbot-data/tx-90r": found(bad)})
             self.assertIsNotNone(moved.refuse_to_create("govbot-data/tx-90r", gh_run=run, replacing=bad), bad)
         # only for govbot-data
@@ -99,10 +104,16 @@ class RefuseToCreate(unittest.TestCase):
         run = gh({"govbot-data/tx-90r": (1, "", "connection reset")})
         self.assertIn("couldn't confirm", moved.refuse_to_create("govbot-data/tx-90r", gh_run=run, replacing=hist))
 
+    def test_fresh_override_ignores_case_like_github(self):
+        hist = "govbot-history/TX-90R-Pre-Fresh-2026-12-11"
+        run = gh({"govbot-data/tx-90r": found("govbot-history/tx-90r-pre-fresh-2026-12-11")})
+        self.assertIsNone(moved.refuse_to_create("govbot-data/tx-90r", gh_run=run, replacing=hist))
+
     def test_fresh_history_name(self):
         self.assertEqual(moved.fresh_history_name("govbot-data/dc-legislation", "2026-12-11"),
                          "govbot-history/dc-legislation-pre-fresh-2026-12-11")
-        for repo, date in (("govbot-archive/x", "2026-12-11"), ("govbot-data/x", "12-11"), ("govbot-data/x", "")):
+        for repo, date in (("govbot-archive/x", "2026-12-11"), ("govbot-data/x", "12-11"), ("govbot-data/x", ""),
+                           ("govbot-data/x", "2026-13-45"), ("govbot-data/x", "2026-12-11-pre-fresh-2026-12-11")):
             with self.assertRaises(ValueError):
                 moved.fresh_history_name(repo, date)
 
