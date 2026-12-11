@@ -17,6 +17,23 @@ def settings(st):
     return json.load(open(f"{HERE}/states.json")).get(st) or {}
 
 
+# A state with no settings: OpenStates' standard fields, read as their names say (state_settings_unchecked on
+# every line says no one checked that they mean that). Abstracts are labelled by their own note.
+DEFAULT_FIELDS = {"title": {"source": "state_title", "label": "title"},
+                  "subject": {"source": "state_tags", "label": "subjects"},
+                  "abstracts": {"source": "state_summary", "label": "abstract", "label_from_note": True}}
+# ... and the fields that aren't read without settings, with the sources their entries could be. A bill with
+# one filled never gets "none for this bill" or "not collected" for those sources: its status says unsure.
+UNSORTED_FIELDS = {"citations": ["state_statutes"],
+                   "documents": ["state_summary", "sponsor_statement", "fiscal_note", "committee_report",
+                                 "amendment_summary"]}
+
+
+def fields(cfg):
+    """Which metadata.json fields are read as which source: the settings', or the defaults with no settings."""
+    return cfg.get("fields", {}) if cfg else DEFAULT_FIELDS
+
+
 def sessions_base(st):
     return f"country:us/state:{st}/sessions"
 
@@ -58,9 +75,10 @@ def run_not_checked(cfg, sess):
     if not cfg:
         return [{"code": "state_settings_unchecked",
                  "says": "No one has checked this state's bills to say which of its fields and documents count as "
-                         "which source (govbot has no settings for it). Its titles and texts are read as they come, "
-                         "summaries and other documents aren't sorted into sources, and what the state publishes "
-                         "comes only from govbot's source map."}]
+                         "which source (govbot has no settings for it). Its title, subjects and abstracts are copied from "
+                         "OpenStates' fields of those names (abstracts as summaries, labelled by their note) and its "
+                         "texts are read as they come; its documents and citations aren't sorted into sources, and "
+                         "what the state publishes comes only from govbot's source map."}]
     checked = cfg.get("checked_on")
     if checked != sess:
         return [{"code": "settings_checked_on_other_session",

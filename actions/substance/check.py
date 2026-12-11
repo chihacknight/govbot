@@ -99,7 +99,9 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None, files_root=
             if d.get("id") in ids:
                 problem("duplicate id", f"{where} {d['id']}")
             ids.add(d.get("id")); srcs.add(d.get("source"))
-            if sessions.carried_kind(d):  # kept from an earlier run (--carry-over): its own made_by
+            # kept from an earlier run (--carry-over): its own made_by. Only a line of a kind a run carries whose
+            # made_by isn't this run's: a line this run made still has to say this run made it.
+            if sessions.carried_kind(d) and d.get("made_by") != (stats or {}).get("made_by"):
                 made_by_carried[d.get("made_by")] += 1
             else:
                 made_by[d.get("made_by")] += 1
@@ -228,6 +230,15 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None, files_root=
         flags.append(f"{st}: the same text in {len(r['bills'])} bills ({', '.join(r['sources'])}): {r['start']!r}")
     if len(reps) > 5:
         flags.append(f"{st}: {len(reps) - 5} more texts repeated in {REPEAT_BILLS}+ bills (see repeated_texts)")
+    # --carry-over: lines kept from the bill's current file that this run left out, named (not a failure: the
+    # bill's data changed). A dropped document line can leave an original on files that no line names now.
+    carried_out = {k: (stats or {}).get(k) or [] for k in ("carried_over_superseded", "carried_over_dropped")}
+    if carried_out["carried_over_superseded"]:
+        flags.append(f"{st}: {len(carried_out['carried_over_superseded'])} carried earlier-scrape lines left out: the "
+                     f"bill's own data has that source now (e.g. {carried_out['carried_over_superseded'][0]})")
+    if carried_out["carried_over_dropped"]:
+        flags.append(f"{st}: {len(carried_out['carried_over_dropped'])} carried document lines left out: the document "
+                     f"isn't listed at that link any more (e.g. {carried_out['carried_over_dropped'][0]})")
     for note, n in sorted(((stats or {}).get("abstracts_unmapped") or {}).items()):
         flags.append(f"{st}: {n} abstracts with the note {note!r}, which states.json doesn't name: they have no line")
     n_problems = sum(len(x) for x in problems.values())
@@ -237,6 +248,7 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None, files_root=
         "ok": not errs and not n_problems,
         "files": len(files), "lines": n_lines, "made_by": sorted(k for k in made_by if k),
         "made_by_carried_lines": sorted(k for k in made_by_carried if k),
+        "carried_left_out": carried_out,
         "schema_errors": sum(errs.values()), "schema_error_kinds": dict(errs.most_common(20)),
         "problems": n_problems,
         "problem_kinds": {k: {"count": len(x), "first": x[:20]} for k, x in sorted(problems.items())},
@@ -267,7 +279,10 @@ if __name__ == "__main__":
     sample = int(sys.argv[sys.argv.index("--rehash-sample") + 1]) if "--rehash-sample" in sys.argv else None
     out = sys.argv[sys.argv.index("--out") + 1]
     session = sys.argv[sys.argv.index("--session") + 1] if "--session" in sys.argv else None
-    r = run(st, sys.argv[sys.argv.index("--repo") + 1], out, rehash_sample=sample, session=session)
+    try:
+        r = run(st, sys.argv[sys.argv.index("--repo") + 1], out, rehash_sample=sample, session=session)
+    except ValueError as e:  # e.g. a repo with several sessions and neither --session nor the run's stats
+        sys.exit(f"{st}: {e}")
     json.dump(r, open(f"{out}/{st}.checks.json", "w"), indent=1)
     print(summary(r))
     sys.exit(0 if r["ok"] else 1)

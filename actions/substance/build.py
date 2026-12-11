@@ -69,6 +69,9 @@ def made_by():
 
 
 FILES_ROOT = arg("--files-root")
+if FILES_ROOT is not None and not os.path.isdir(FILES_ROOT):
+    sys.exit(f"--files-root {FILES_ROOT} doesn't exist: without the originals every held text would read as "
+             "'link only'")
 BILLS = arg("--bills")
 CARRY = "--carry-over" in sys.argv
 MADE_BY = arg("--made-by") or made_by()
@@ -269,8 +272,10 @@ def read_document(kind, body):
     return (None if "error" in got else got.get("raw_text", "")), tool, got.get("error")
 
 
-def line(bill, source, row, **kw):
-    """Every key always present, so every state and bill reads the same way."""
+def line(bill, source, row, by_settings=False, **kw):
+    """Every key always present, so every state and bill reads the same way.
+    by_settings: a rule in the state's settings made this line (its source, label, a cut, a caveat), so a run on
+    a session the settings weren't checked on says so in its not_checked."""
     d = {"bill": bill, "id": None, "source": source, "status": None, "label": None, "version": None,
          "date": None, "written_by": (row or {}).get("written_by") or None,
          "published_as": [x.strip() for x in ((row or {}).get("read_from") or "").replace(",", ";").split(";")
@@ -284,7 +289,8 @@ def line(bill, source, row, **kw):
     if bad:  # decision 2: replaced characters are a caveat, with their count
         cav.append({"code": "replaced_characters", "says": CAVEATS["replaced_characters"], "count": bad})
     d["caveats"] = caveat_list(cav)
-    nc = [k if isinstance(k, dict) else {"code": k, "says": NOT_CHECKED[k]} for k in list(d["not_checked"]) + RUN_NOT_CHECKED]
+    nc = [k if isinstance(k, dict) else {"code": k, "says": NOT_CHECKED[k]} for k in list(d["not_checked"]) + [
+          c for c in RUN_NOT_CHECKED if by_settings or c["code"] != "settings_checked_on_other_session"]]
     d["not_checked"] = list({c["code"]: c for c in nc}.values())  # each code once
     return d
 
@@ -293,9 +299,10 @@ def line(bill, source, row, **kw):
 RUN_NOT_CHECKED = []
 
 
-def status_line(bill, source, row, looked=False):
+def status_line(bill, source, row, looked=False, by_settings=None):
     """No bill-level evidence for this source: say why, from the source map.
-    looked: this program checked this bill for it (a field or a block of text), so absence is the bill's."""
+    looked: this program checked this bill for it (a field or a block of text), so absence is the bill's.
+    by_settings (default: looked): a setting decided this line (see line())."""
     ex = (row.get("exists") or "").lower()
     coll = (row.get("collected_now") or "").lower()
     if ex == "no":
@@ -319,7 +326,7 @@ def status_line(bill, source, row, looked=False):
     note = row.get("state_quirk") or None
     if st == "none_for_this_bill" and row.get("coverage"):
         note = f"Published for: {row['coverage']}." + (f" {note}" if note else "")
-    return line(bill, source, row, id=f"{source}:status", status=st, state_note=note,
+    return line(bill, source, row, by_settings=looked if by_settings is None else by_settings, id=f"{source}:status", status=st, state_note=note,
                 not_checked=["not_compared_with_state"] if looked else ["bill_not_checked"],
                 where_to_get_it=(row.get("best_source") or None) if st in ("not_collected", "stopped", "unsure") else None)
 
@@ -397,13 +404,33 @@ def carried_lines(bill_dir):
     return docs, ([l for l in current if l["how"] == "earlier_scrape"] if RAW is None else [])
 
 
+def missing_originals(bill_key, bill_dir, files):
+    """--files-root: stop when the bill's folder isn't there, or an original its current substance.jsonl names
+    on the files branch isn't (a fetch that failed or got nothing): its text lines would turn into 'link only'
+    while the files branch holds the text."""
+    if not os.path.isdir(files):
+        sys.exit(f"{bill_key}: no {files} under --files-root: this bill's originals weren't put there")
+    if not os.path.exists(f"{bill_dir}/substance.jsonl"):
+        return
+    gone = []
+    for x in open(f"{bill_dir}/substance.jsonl", encoding="utf-8"):
+        o = (json.loads(x) if x.strip() else {}).get("original") or {}
+        if o.get("branch") == "files" and o.get("path") and not os.path.exists(f"{FILES_ROOT}/{o['path']}"):
+            gone.append(o["path"])
+    if gone:
+        sys.exit(f"{bill_key}: {len(gone)} original(s) its substance.jsonl names on files aren't under --files-root "
+                 f"(e.g. {gone[0]})")
+
+
 def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
     md = json.load(open(f"{bill_dir}/metadata.json"))
     files = f"{FILES_ROOT}/{rel_dir}/files" if FILES_ROOT else f"{bill_dir}/files"
+    if FILES_ROOT:
+        missing_originals(bill_key, bill_dir, files)
     carried_docs, carried_earlier = carried_lines(bill_dir)
     have_src = collections.defaultdict(list)
     searched = collections.defaultdict(list)  # source -> what a fixed pattern searched and didn't find (decision 2)
-    fields = cfg.get("fields", {})
+    fields = sessions.fields(cfg)
     unavailable, stale = current_unavailable(md.get("_processing") or {})
 
     def add(l):
@@ -429,7 +456,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
         if fname == "title":
             s = spec["source"]
             seen_titles.add(val.strip())
-            add(line(bill_key, s, rows[s], id=f"{s}:title", status="have", label=spec["label"], read_from="data",
+            add(line(bill_key, s, rows[s], id=f"{s}:title", status="have", label=spec["label"], by_settings=True, read_from="data",
                      how="copied", text=val, state_note=spec.get("note"), not_checked=["not_compared_with_state"]))
         elif fname == "other_titles":
             for i, t in enumerate(val):
@@ -438,10 +465,10 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                     continue
                 seen_titles.add(t["title"].strip())
                 add(line(bill_key, s, rows[s], id=f"{s}:other_titles:{i}", status="have", label=spec["label"],
-                         read_from="data", how="copied", text=t["title"], not_checked=["not_compared_with_state"]))
+                         by_settings=True, read_from="data", how="copied", text=t["title"], not_checked=["not_compared_with_state"]))
         elif fname == "subject":
             s = spec["source"]
-            add(line(bill_key, s, rows[s], id=f"{s}:subject", status="have", label=spec["label"], read_from="data",
+            add(line(bill_key, s, rows[s], id=f"{s}:subject", status="have", label=spec["label"], by_settings=True, read_from="data",
                      how="copied", items=list(val), not_checked=["not_compared_with_state"]))
         elif fname == "abstracts":
             for i, a in enumerate(val):
@@ -453,8 +480,9 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                 if sp.get("skip_if_same_as") and a.get("abstract", "").strip() in seen_titles:
                     continue
                 cav = ["state_mislabels"] if s != "state_summary" else []
-                add(line(bill_key, s, rows[s], id=f"{s}:abstracts:{i}", status="have", label=sp["label"],
-                         read_from="data", how="copied", text=a.get("abstract"), caveats=cav, not_checked=["not_compared_with_state"],
+                label = (a.get("note") or sp["label"]) if sp.get("label_from_note") else sp["label"]
+                add(line(bill_key, s, rows[s], id=f"{s}:abstracts:{i}", status="have", label=label,
+                         by_settings=True, read_from="data", how="copied", text=a.get("abstract"), caveats=cav, not_checked=["not_compared_with_state"],
                          state_note=("OpenStates field 'abstracts' (note '%s')" % a.get("note", "")) if cav else None))
 
     # 2. Versions: the text we extracted, pointing at the original.
@@ -501,7 +529,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                 ob = open(f"{files}/{fn}", "rb").read()
                 sha = hashlib.sha256(ob).hexdigest()
                 add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="tried_failed", label=note, version=note,
-                         date=v.get("date") or None, read_from=kind, link=lk2.get("url"),
+                         by_settings=bool(rule), date=v.get("date") or None, read_from=kind, link=lk2.get("url"),
                          caveats=["original_held_no_text"] + (extract_reasons(unavailable) if unavailable else []),
                          not_checked=["reason_per_bill"] if unavailable else [],
                          state_note=f"govbot's extract step marked this bill's text unavailable (checked {unavailable.get('checked_at')})" if unavailable else None,
@@ -510,13 +538,13 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                          where_to_get_it="the original (see 'original'), or the link"))
             elif unavailable:
                 add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="tried_failed", label=note, version=note,
-                         date=v.get("date") or None, link=lk.get("url"), caveats=extract_reasons(unavailable),
+                         by_settings=bool(rule), date=v.get("date") or None, link=lk.get("url"), caveats=extract_reasons(unavailable),
                          not_checked=["reason_per_bill"],
                          state_note=f"govbot's extract step marked this bill's text unavailable (checked {unavailable.get('checked_at')})",
                          where_to_get_it="the link"))
             else:
                 add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="link_only", label=note, version=note,
-                         date=v.get("date") or None, link=lk.get("url"), not_checked=["content_not_read"],
+                         by_settings=bool(rule), date=v.get("date") or None, link=lk.get("url"), not_checked=["content_not_read"],
                          state_note=(f"an older 'unavailable' record (reason '{stale.get('reason')}', checked {stale.get('checked_at')}) "
                                      "predates govbot's last successful extract run for this bill, so it isn't used") if stale else None,
                          where_to_get_it="the link; govbot's extract step hasn't saved this version"))
@@ -531,7 +559,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             pdf = next((x for x in v.get("links") or [] if kind_of(x.get("media_type")) == "pdf"), None)
             stats["placeholders"][s] += 1
             add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="tried_failed", label=note, version=note,
-                     date=v.get("date") or None, read_from=kind, link=(pdf or lk).get("url"), caveats=["placeholder_only"],
+                     by_settings=True, date=v.get("date") or None, read_from=kind, link=(pdf or lk).get("url"), caveats=["placeholder_only"],
                      original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob),
                                "media_type": lk.get("media_type"), "source_url": lk.get("url"),
                                "other_formats": [{"media_type": x.get("media_type"), "url": x.get("url")} for x in v.get("links") or [] if x is not lk]},
@@ -554,6 +582,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
         others = [{"media_type": x.get("media_type"), "url": x.get("url")} for x in v.get("links") or [] if x is not lk]
         tn_note = cfg.get("text_notes", {}).get(kind)
         add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="have", label=note, version=note,
+                 by_settings=bool(rule) or bool(cfg.get("text_caveats", {}).get(kind)) or bool(tn_note),
                  date=v.get("date") or None, read_from=kind, how="extracted", extractor=ext, text=text,
                  original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob),
                            "media_type": lk.get("media_type"), "source_url": lk.get("url"), "other_formats": others},
@@ -568,7 +597,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             if got:
                 s2 = rule2["source"]
                 add(line(bill_key, s2, rows[s2], id=f"{s2}:original:{sha}", status="have", label=rule2["label"], version=note,
-                         read_from=kind, how="extracted", items=got, state_note=rule2.get("note"), not_checked=["pattern_may_miss"],
+                         read_from=kind, how="extracted", items=got, state_note=rule2.get("note"), not_checked=["pattern_may_miss"], by_settings=True,
                          extractor={"by": "govbot substance builder", "tools": "a fixed pattern on the original's bytes (states.json items_from_original)",
                                     "tool_used": "Python re", "version": platform.python_version()},
                          original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob)}))
@@ -640,6 +669,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
 
     # 3. Documents. Extract doesn't download them; for the archive repos the HTML/XML ones were fetched
     # (decision 8) and, given --documents, become lines with their text. The rest are the state's link.
+    carried_used = {}  # url -> the carried lines given to its first listing (a document listed twice)
     used_names = set()  # files/documents/ names in this bill, lower-cased (a clone on macOS ignores case)
     url_paths = {}  # a fetched document's url -> its path, so a document listed twice is one file
     sha_paths = {}  # ... and its sha256 -> its path, so two links to the same bytes are one file too
@@ -649,19 +679,25 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             stats["documents_unmapped"][d.get("note", "")[:40]] += 1
             continue
         s = rule["source"]
-        common = dict(label=d.get("note"), date=d.get("date") or None, state_note=rule.get("label_note"),
+        common = dict(by_settings=True, label=d.get("note"), date=d.get("date") or None, state_note=rule.get("label_note"),
                       written_by=rule.get("written_by") or rows[s].get("written_by") or None)
         links = d.get("links") or [{}]
         fetched = next((FETCHED[(rel_dir, x.get("url"))] for x in links if (rel_dir, x.get("url")) in FETCHED), None)
         held = None  # the document's original, when govbot holds it with its text
-        carried = next((carried_docs.pop(x.get("url")) for x in links if x.get("url") in carried_docs), None)
+        again = next((x.get("url") for x in links if x.get("url") in carried_used), None)
+        carried = None if again else next((x.get("url") for x in links if x.get("url") in carried_docs), None)
         if fetched:
             held = add_fetched(d, s, common, links, fetched)
+        elif again:  # listed again: its carried lines are already in (the run that made them merged the listings
+            # into one line saying "listed again"; kept byte for byte, so a listing new since then is only counted)
+            stats["carried_over"]["listed_again"] += 1
+            held = next((l["original"] for l in carried_used[again] if l["status"] == "have"), None)
         elif carried:  # --carry-over: the fetch's lines for this document, as they are
-            for l in carried:
+            carried_used[carried] = carried_docs.pop(carried)
+            for l in carried_used[carried]:
                 add(l)
-            stats["carried_over"]["documents"] += len(carried)
-            held = next((l["original"] for l in carried if l["status"] == "have"), None)
+            stats["carried_over"]["documents"] += len(carried_used[carried])
+            held = next((l["original"] for l in carried_used[carried] if l["status"] == "have"), None)
         else:
             lk = links[0]
             kind = kind_of(lk.get("media_type"))
@@ -674,13 +710,16 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             if re.search(inside["document_match"], d.get("note", "")):
                 s2 = inside["source"]
                 if held:  # govbot holds the document: the section's words are in its line
-                    add(line(bill_key, s2, rows[s2], id=f"{s2}:url:{lk.get('url')}", status="not_needed", label=inside["label"],
+                    add(line(bill_key, s2, rows[s2], id=f"{s2}:url:{lk.get('url')}", status="not_needed", label=inside["label"], by_settings=True,
                              link=lk.get("url"), original=held, not_checked=["section_not_cut"],
                              state_note=f"inside the document '{d.get('note')}', which govbot holds: its text is in the {s} line with this original; the section isn't cut out yet"))
                 else:
-                    add(line(bill_key, s2, rows[s2], id=f"{s2}:url:{lk.get('url')}", status="link_only", label=inside["label"],
+                    add(line(bill_key, s2, rows[s2], id=f"{s2}:url:{lk.get('url')}", status="link_only", label=inside["label"], by_settings=True,
                              link=lk.get("url"), state_note=f"inside the document '{d.get('note')}'", not_checked=["content_not_read"],
                              where_to_get_it="that section of the linked document; not cut out yet"))
+
+    for ls in carried_docs.values():  # documents gone from metadata.json, or listed at another URL now
+        stats["carried_over_dropped"].extend(f"{bill_key} {l['id']}" for l in ls)
 
     # 4. Blocks cut out of the bill text by a fixed pattern. searched[source]: what each rule actually
     # searched (only texts of the versions it names) and what came of it, for a rule_found_nothing line.
@@ -720,7 +759,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                 dup["state_note"] += f"; the same text is printed in the '{note}' version"
                 continue
             keep = [c for c in cav if c in ("from_pdf", "words_run_together", "garbled_characters")]
-            add(line(bill_key, s, rows[s], id=f"{s}:cut:{sha}", status="have", label=rule["label"], version=note,
+            add(line(bill_key, s, rows[s], id=f"{s}:cut:{sha}", status="have", label=rule["label"], version=note, by_settings=True,
                      read_from=kind, how="cut_from_text", extractor=ext, text=body, caveats=keep + ["cut_by_rule"],
                      not_checked=nc + ["cut_not_compared"],
                      state_note=f"cut from the '{note}' text: from {rule['start']!r} to {rule['end']!r}" + (f", the statute cite before {rule['split']!r} kept apart" if rule.get("split") else "")))
@@ -733,14 +772,17 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                 if re.search(rule.get("items_skip", "^$"), cite):
                     searched[s2].append(f"the '{note}' text before the {rule['label']!r}: only {cite!r} (the list is in the bill's index, not cut)")
                 else:
-                    add(line(bill_key, s2, rows[s2], id=f"{s2}:cut:{sha}", status="have", label="statutes cited with the synopsis",
+                    add(line(bill_key, s2, rows[s2], id=f"{s2}:cut:{sha}", status="have", label="statutes cited with the synopsis", by_settings=True,
                              version=note, read_from=kind, how="cut_from_text", extractor=ext,
                              not_checked=nc + ["cut_not_compared"], items=[x.strip() for x in re.split(r"\s{2,}", cite) if x.strip()],
                              caveats=["cut_by_rule"] + ([rule["items_caveat"]] if rule.get("items_caveat") else []), state_note="the statute cite printed before the synopsis; a long list is only in the bill's index ('See Index'), not cut"))
 
     # 5. A field the scraper no longer collects, from an earlier scrape (only when nothing else has it).
     e = cfg.get("earlier_scrape")
-    if e and carried_earlier:  # --carry-over without --raw: this bill's earlier scrape lines, as they are
+    if carried_earlier and (not e or any(l["status"] == "have" for l in have_src[e["source"]])):
+        # superseded: the bill's own data (a field, a cut, a fetched document) has it now, or no setting reads it
+        stats["carried_over_superseded"].extend(f"{bill_key} {l['id']}" for l in carried_earlier)
+    elif e and carried_earlier:  # --carry-over without --raw: this bill's earlier scrape lines, as they are
         for l in carried_earlier:
             add(l)
         stats["carried_over"]["earlier_scrape"] += len(carried_earlier)
@@ -759,7 +801,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                     stats["earlier_vs_cut_examples"].append({"bill": bill_key, "earlier": a[:300], "cut": b[:300]})
             else:
                 for i, a in enumerate(old):
-                    add(line(bill_key, s, rows[s], id=f"{s}:earlier:{i}", status="have", label=e["label"],
+                    add(line(bill_key, s, rows[s], id=f"{s}:earlier:{i}", status="have", label=e["label"], by_settings=True,
                              read_from="data", how="earlier_scrape", text=a.get("abstract"), caveats=["from_earlier_scrape"],
                              not_checked=["not_compared_with_state"],
                              state_note=f"OpenStates scrape of {e['date']} (raw commit {e['commit']}). {e['why']}"))
@@ -791,12 +833,12 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
         elif s == "state_text" and have_src["pdf_text"] and (rows[s].get("exists") or "").lower() != "yes":
             out.append(status_line(bill_key, s, rows[s]))
         elif searched[s]:  # decision 2: our pattern found nothing, which is not "the state has none"
-            out.append(line(bill_key, s, rows[s], id=f"{s}:status", status="rule_found_nothing",
+            out.append(line(bill_key, s, rows[s], id=f"{s}:status", status="rule_found_nothing", by_settings=True,
                             not_checked=["pattern_may_miss"],
                             state_note="searched " + "; ".join(searched[s]),
                             where_to_get_it=(rows[s].get("best_source") or None)))
         elif unsearched[s]:  # a pattern for it, but nothing saved for it to read: nothing was searched
-            l = status_line(bill_key, s, rows[s], looked=s in looked)
+            l = status_line(bill_key, s, rows[s], looked=s in looked, by_settings=True)  # the pattern is a setting
             gap = "not searched: " + "; ".join(dict.fromkeys(unsearched[s]))
             note = (l["state_note"] or "").rstrip()
             if note and not note.endswith((".", "!", "?")):
@@ -805,7 +847,30 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             out.append(l)
         else:
             out.append(status_line(bill_key, s, rows[s], looked=s in looked))
+    if not cfg:
+        unsorted_fields(md, out)
     return out
+
+
+def unsorted_fields(md, out):
+    """No settings: a status line saying the bill has none of a source, or that govbot doesn't collect it, is
+    false when a field the builder doesn't read without settings is filled and could hold it. Unsure instead."""
+    why = collections.defaultdict(list)
+    for fname, srcs in sessions.UNSORTED_FIELDS.items():
+        val = md.get(fname) or []
+        if not val:
+            continue
+        eg = [str(x.get("note") or x.get("citation") or "") for x in val[:3] if isinstance(x, dict)]
+        eg = ", ".join(repr(x) for x in eg if x)
+        for src in srcs:
+            why[src].append(f"the bill's '{fname}' field has {len(val)} entr{'y' if len(val) == 1 else 'ies'}"
+                            + (f" ({eg})" if eg else ""))
+    for l in out:
+        if l["id"] == f"{l['source']}:status" and l["source"] in why and l["status"] in ("none_for_this_bill", "not_collected"):
+            l["status"] = "unsure"
+            l["state_note"] = ("; ".join(why[l["source"]]) + ". With no settings for this state they weren't sorted "
+                               "into sources, so this may be among them.")
+            l["where_to_get_it"] = "the bill's metadata.json"
 
 
 def main():
@@ -833,13 +898,18 @@ def main():
              "documents_label_differs": collections.Counter(), "duplicate_ids_merged": collections.Counter(),
              "placeholders": collections.Counter(),
              "abstracts_unmapped": collections.Counter(), "earlier_not_needed": collections.Counter(),
-             "carried_over": collections.Counter(), "files_root": bool(FILES_ROOT), "only_bills": BILLS is not None}
+             "carried_over": collections.Counter(), "carried_over_superseded": [], "carried_over_dropped": [],
+             "files_root": bool(FILES_ROOT), "only_bills": BILLS is not None}
     names = sorted(os.listdir(bills_dir))
     if BILLS is not None:  # only these bills (extract's run: the bills it just handled)
         wanted = {x.strip() for x in open(BILLS, encoding="utf-8") if x.strip()}
+        if not wanted:
+            sys.exit(f"{st}: --bills {BILLS} names no bills: nothing to build")
         missing = sorted(wanted - set(names))
         if missing:
-            sys.exit(f"{st}: --bills names bills the session doesn't have: {', '.join(missing[:5])}")
+            near = {n.lower(): n for n in names}
+            hint = [f"{m} (did you mean {near[m.lower()]}? names match exactly)" for m in missing[:5] if m.lower() in near]
+            sys.exit(f"{st}: --bills names bills the session doesn't have: {', '.join(hint or missing[:5])}")
         names = [n for n in names if n in wanted]
     if limit:  # spread the sample across the session, not the first N folders
         names = names[::max(1, len(names) // limit)][:limit]

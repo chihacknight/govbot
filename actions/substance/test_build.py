@@ -82,15 +82,62 @@ class AnyRepo(unittest.TestCase):
         self.assertEqual((text[0]["source"], text[0]["extractor"]["tool_used"]), ("pdf_text", "pdfplumber"))
         self.assertTrue(json.load(open(f"{self.out}/fl.checks.json"))["ok"])
 
+    def test_no_settings_never_says_a_filled_field_is_missing(self):
+        # review finding 1: fl and az had "not_collected" titles and "none_for_this_bill" summaries next to a
+        # metadata.json that has them
+        make_bill(self.repo, "fl", "2027", "SB32")
+        d = f"{self.repo}/country:us/state:fl/sessions/2027/bills/SB32"
+        md = json.load(open(f"{d}/metadata.json"))
+        md.update(subject=["Claims"], abstracts=[{"note": "summary", "abstract": "Relief of someone made up."}],
+                  citations=[{"citation": "Chapter 2027-1", "publication": "Laws of Florida"}],
+                  documents=[{"note": "Bill Analysis (Fiscal Policy)", "date": "", "links": [
+                      {"url": "https://example.org/a.pdf", "media_type": "application/pdf"}]}])
+        write(f"{d}/metadata.json", json.dumps(md))
+        commit_all(self.repo)
+        r = self.build("fl")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        ls = self.lines("fl", "2027", "SB32")
+        by = {}
+        for l in ls:
+            by.setdefault(l["source"], []).append(l)
+            self.assertIn("state_settings_unchecked", self.codes(l))
+        for src, want in (("state_title", "A made-up bill SB32"), ("state_summary", "Relief of someone made up.")):
+            self.assertEqual([(l["status"], l["text"]) for l in by[src]], [("have", want)], src)
+        self.assertEqual(by["state_summary"][0]["label"], "summary")  # labelled by its note
+        self.assertEqual([(l["status"], l["items"]) for l in by["state_tags"]], [("have", ["Claims"])])
+        # citations and documents aren't read without settings: their sources are unsure, never "none"
+        for src in ("state_statutes", "fiscal_note", "committee_report"):
+            self.assertEqual([l["status"] for l in by[src]], ["unsure"], src)
+        self.assertIn("'citations' field has 1 entry", by["state_statutes"][0]["state_note"])
+        self.assertIn("'Bill Analysis (Fiscal Policy)'", by["fiscal_note"][0]["state_note"])
+        says = next(c["says"] for c in ls[0]["not_checked"] if c["code"] == "state_settings_unchecked")
+        self.assertIn("title, subjects and abstracts are copied", says)
+        self.assertTrue(json.load(open(f"{self.out}/fl.checks.json"))["ok"])
+
+    def test_check_on_its_own_refuses_in_one_line(self):
+        make_bill(self.repo, "tx", "891", "HB1")
+        make_bill(self.repo, "tx", TX_CHECKED, "HB7")
+        commit_all(self.repo)
+        os.makedirs(self.out)
+        r = subprocess.run([sys.executable, "-I", f"{HERE}/check.py", "tx", "--repo", self.repo, "--out", self.out],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stderr.strip(), f"tx: the repo holds 2 sessions (891, {TX_CHECKED}): give --session")
+
     def test_a_session_other_than_the_one_checked(self):
         make_bill(self.repo, "tx", "891", "HB1")
         commit_all(self.repo)
         r = self.build("tx")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        for l in self.lines("tx", "891", "HB1"):
-            self.assertIn("settings_checked_on_other_session", self.codes(l))
-            says = next(c["says"] for c in l["not_checked"] if c["code"] == "settings_checked_on_other_session")
-            self.assertIn(f"its {TX_CHECKED} session, not on this one (891)", says)
+        ls = {l["id"]: l for l in self.lines("tx", "891", "HB1")}
+        # made by a setting (TX's title field): says the settings were checked on another session
+        says = next(c["says"] for c in ls["state_title:title"]["not_checked"] if c["code"] == "settings_checked_on_other_session")
+        self.assertIn(f"its {TX_CHECKED} session, not on this one (891)", says)
+        # from the source map alone (no setting looked): no such note
+        plain = [l for l in ls.values() if "bill_not_checked" in self.codes(l)]
+        self.assertTrue(plain)
+        for l in plain:
+            self.assertNotIn("settings_checked_on_other_session", self.codes(l), l["id"])
         self.assertEqual(json.load(open(f"{self.out}/tx.stats.json"))["settings"], "settings_checked_on_other_session")
 
     def test_the_session_the_settings_were_checked_on_says_nothing_extra(self):
@@ -187,6 +234,41 @@ class ForExtract(unittest.TestCase):
         with open(f"{self.tmp.name}/out2/tx/{TX_CHECKED}/HB1/substance.jsonl") as f:
             self.assertFalse([l for l in map(json.loads, f) if l["how"] == "extracted"])
 
+    def test_a_missing_files_root_is_refused(self):
+        # review finding 2: held texts would silently become "link only"
+        r = subprocess.run([sys.executable, "-I", f"{HERE}/build.py", "tx", "--repo", self.repo, "--out",
+                            f"{self.tmp.name}/out", "--originals-on", "files", "--files-root", f"{self.tmp.name}/nowhere",
+                            "--made-by", self.MADE_BY], capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--files-root", r.stderr)
+        self.assertIn("doesn't exist", r.stderr)
+        shutil.rmtree(f"{self.froot}/{self.base}/HB2")  # one bill's originals weren't put there
+        r = self.build(f"{self.tmp.name}/out2")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"HB2: no {self.froot}/{self.base}/HB2/files under --files-root", r.stderr)
+
+    def test_an_original_the_current_lines_name_must_be_under_the_files_root(self):
+        out1 = f"{self.tmp.name}/out1"
+        self.assertEqual(self.build(out1).returncode, 0)
+        shutil.copy(f"{out1}/tx/{TX_CHECKED}/HB1/substance.jsonl", f"{self.repo}/{self.base}/HB1/substance.jsonl")
+        os.remove(f"{self.froot}/{self.base}/HB1/files/HB1_Introduced.pdf")  # a fetch that got nothing
+        os.remove(f"{self.froot}/{self.base}/HB1/files/HB1_Introduced_extracted.txt")
+        r = self.build(f"{self.tmp.name}/out2", "--carry-over")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"original(s) its substance.jsonl names on files aren't under --files-root "
+                      f"(e.g. {self.base}/HB1/files/HB1_Introduced.pdf)", r.stderr)
+
+    def test_an_empty_bills_list_is_refused_in_one_line(self):
+        names = f"{self.tmp.name}/bills.txt"
+        write(names, "\n")
+        r = self.build(f"{self.tmp.name}/out", "--bills", names)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn("names no bills: nothing to build", r.stderr)
+        write(names, "hb1\n")
+        r = self.build(f"{self.tmp.name}/out", "--bills", names)
+        self.assertIn("hb1 (did you mean HB1? names match exactly)", r.stderr)
+
     def test_only_the_bills_named(self):
         names = f"{self.tmp.name}/bills.txt"
         write(names, "HB2\n")
@@ -242,6 +324,31 @@ class ForExtract(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(open(f"{out2}/tx/{TX_CHECKED}/HB1/substance.jsonl", "rb").read(), first)
         self.assertEqual(json.load(open(f"{out2}/tx.stats.json"))["carried_over"], {"documents": 3})
+        # the run that made the fetch lines made them all: none counts as carried (review nit)
+        checks1 = json.load(open(f"{out1}/tx.checks.json"))
+        self.assertEqual((checks1["made_by"], checks1["made_by_carried_lines"]), ([self.MADE_BY], []))
+
+        # review finding 3b: the analysis listed twice is one held document, never also "link only"
+        # 3c: the 404 fiscal note gone from metadata.json: its carried line is left out, and named
+        md["documents"] = [md["documents"][0], md["documents"][2], md["documents"][3], dict(md["documents"][0], note="Analysis (Again)")]
+        write(f"{bill}/metadata.json", json.dumps(md))
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qam", "documents changed")
+        out4 = f"{self.tmp.name}/out4"
+        r = self.build(out4, "--carry-over")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        fourth = [json.loads(x) for x in open(f"{out4}/tx/{TX_CHECKED}/HB1/substance.jsonl")]
+        a = [l for l in fourth if "https://example.org/a.html" in (l["link"], (l["original"] or {}).get("source_url"))]
+        # held (its line, and the section inside it pointing at it), never "link only"
+        self.assertEqual(sorted((l["source"], l["status"]) for l in a), [("sponsor_statement", "not_needed"), ("state_summary", "have")])
+        old = {l["id"]: json.dumps(l, ensure_ascii=False) for l in map(json.loads, first.decode().splitlines())}
+        held = next(l for l in a if l["status"] == "have")
+        self.assertEqual(json.dumps(held, ensure_ascii=False), old[held["id"]])  # still byte for byte
+        stats = json.load(open(f"{out4}/tx.stats.json"))
+        self.assertEqual(stats["carried_over"], {"documents": 2, "listed_again": 1})
+        gone = [i for i in old if "f.html" in i]
+        self.assertEqual(stats["carried_over_dropped"], [f"tx~{TX_CHECKED}~HB1 {gone[0]}"])
+        flags = json.load(open(f"{out4}/tx.checks.json"))["flags"]
+        self.assertTrue([f for f in flags if "1 carried document lines left out" in f], flags)
 
         out3 = f"{self.tmp.name}/out3"  # without it, the fetch's lines would be lost
         r = self.build(out3)
@@ -271,6 +378,17 @@ class ForExtract(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         with open(f"{self.tmp.name}/il-out2/il/104th/HB1/substance.jsonl") as f:
             self.assertIn(raw + "\n", f.read())
+        # review finding 3a: once the bill's own data has a synopsis, the earlier one is left out (and named)
+        md = json.load(open(f"{bill}/metadata.json"))
+        md["abstracts"] = [{"note": "Synopsis As Introduced", "abstract": "A new synopsis."}]
+        write(f"{bill}/metadata.json", json.dumps(md))
+        r = run(f"{self.tmp.name}/il-out3", "--carry-over")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(f"{self.tmp.name}/il-out3/il/104th/HB1/substance.jsonl") as f:
+            ls = [json.loads(x) for x in f]
+        self.assertEqual([(l["status"], l["text"]) for l in ls if l["source"] == "state_summary"], [("have", "A new synopsis.")])
+        stats = json.load(open(f"{self.tmp.name}/il-out3/il.stats.json"))
+        self.assertEqual(stats["carried_over_superseded"], ["il~104th~HB1 state_summary:earlier:0"])
 
 
 if __name__ == "__main__":
