@@ -92,6 +92,8 @@ def main(state: str, data_folder: Path, incremental: bool = False, files_view: P
             sys.exit(1)
         print(f"🌿 Two-branch mode: files branch at {view.tip or '(none yet: the first save makes it)'}, "
               f"{len(view.entries)} files listed, none downloaded")
+        import signal  # a cancelled or timed-out job's SIGTERM: unwind, so a flush in progress is undone
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
         two_branch = TwoBranch(data_folder, view, scratch, made_by=made_by, save_script=save_script,
                                save_args=["--state", state, "--view", str(files_view)])
 

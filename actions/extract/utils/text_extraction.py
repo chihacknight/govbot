@@ -604,10 +604,14 @@ def process_bills_in_batch(
                     metadata_file, files_dir
                 )
 
+                stamp = None  # two-branch mode: written in the flush that builds the bill's substance.jsonl
                 if success:
                     success_count += 1
                     # Update processing timestamp
-                    update_text_extraction_timestamp(metadata_file)
+                    if two_branch is not None:
+                        stamp = lambda mf=metadata_file: update_text_extraction_timestamp(mf)
+                    else:
+                        update_text_extraction_timestamp(metadata_file)
                 elif unavailable_reason:
                     # A content-shaped failure (dead link, no text layer,
                     # JS-only placeholder) -- durably mark it so future runs
@@ -615,7 +619,10 @@ def process_bills_in_batch(
                     # tracked separately from real errors and re-checked
                     # periodically in case the source document changes.
                     unavailable_count += 1
-                    mark_bill_unavailable(metadata_file, unavailable_reason)
+                    if two_branch is not None:
+                        stamp = lambda mf=metadata_file, why=unavailable_reason: mark_bill_unavailable(mf, why)
+                    else:
+                        mark_bill_unavailable(metadata_file, unavailable_reason)
                     unavailable_bills.append(
                         {
                             "bill_id": metadata_file.parent.name,
@@ -627,7 +634,7 @@ def process_bills_in_batch(
                     error_count += 1
 
                 if two_branch is not None:
-                    two_branch.done(metadata_file)
+                    two_branch.done(metadata_file, stamp=stamp)
 
                 processed_count += 1
 

@@ -9,15 +9,18 @@
 # - `files` is pushed before main, every time, and main isn't pushed when `files` wasn't: main never points at
 #   an original the server doesn't have (utils/files_branch.py re-applies our files on a moved `files` tip, or
 #   stops naming the paths both sides wrote).
+# - A bill's extraction stamp is saved only with its substance.jsonl: stamps a flush made and didn't finish
+#   (listed in the view's extract-unbuilt.txt, e.g. a run killed outright) are put back first.
 # - Originals never go on main: a staged bills/*/files/ path stops the save before the commit, and anything
 #   under bills/*/files/ that main would gain from us stops it before the push.
-# - main's conflicts: the scraper's metadata.json with our text_extraction_latest_update put back; ours for
-#   substance.jsonl (only extract writes it) and .windycivi/; any other conflict stops the save, naming it,
-#   rather than committing conflict markers.
+# - main's conflicts: the scraper's metadata.json with extract's stamp put back (text_extraction_latest_update
+#   and text_extraction_unavailable, top-level _processing); ours for substance.jsonl and .windycivi/. Any other
+#   conflict, including a file deleted on one side (a bill removed from main while extract ran), stops the save
+#   with the merge aborted: a merge is never left open, and an open one is never committed.
 #
 # env: FORCE_UPDATE=true pushes main with --force-with-lease (the action's force-update input).
-# Exit codes: 2 usage, 3 `files` not pushed (main neither), 4 an original on main, 5 a conflict it can't
-# resolve, 1 anything else.
+# Exit codes: 2 usage, 3 `files` not pushed (main neither), 4 an original on main, 5 main can't be merged (a
+# conflict it doesn't resolve, histories that don't join, or a merge already open), 1 anything else.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,6 +40,14 @@ fi
 
 ORIGINALS=':(glob)country:us/**/bills/*/files/**'
 MERGE_MESSAGE="🔄 Auto-merge: kept scraper data + extraction metadata + substance"
+EXTRACT_KEYS='{text_extraction_latest_update, text_extraction_unavailable}'
+
+if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+  echo "::error::A merge is already open in the checkout; save.sh never commits one it didn't resolve. Nothing was saved."
+  exit 5
+fi
+# From here on, a merge this script starts is aborted on any failure.
+trap 'rc=$?; if [ $rc -ne 0 ] && git rev-parse -q --verify MERGE_HEAD >/dev/null; then git merge --abort || true; fi' EXIT
 
 refuse_originals() {  # $1: what the paths are, $2: the paths
   echo "::error::Originals $1 main; they belong on the files branch. Nothing was pushed. First ones:"
@@ -44,46 +55,71 @@ refuse_originals() {  # $1: what the paths are, $2: the paths
   exit 4
 }
 
+unresolved() {  # $1: why
+  git merge --abort || true
+  echo "::error::main can't be merged ($1); nothing was pushed to main. The next run starts from the server's main."
+  exit 5
+}
+
 resolve() {
-  local f ts left
+  local f stages ours left=""
   while IFS= read -r f; do
     [ -n "$f" ] || continue
+    stages=$(git ls-files -u -- "$f" | awk '{print $3}' | sort -u | tr -d '\n')
+    case "$stages" in
+      *2*3*) ;;
+      *) left="$left$f (deleted on one side)"$'\n'; continue ;;
+    esac
     case "$f" in
       */metadata.json)
-        ts=$(git show ":2:$f" 2>/dev/null | jq -c '._processing.text_extraction_latest_update // empty' 2>/dev/null || true)
+        ours=$(git show ":2:$f" | jq -c "._processing // {} | $EXTRACT_KEYS | with_entries(select(.value != null))")
         git checkout --theirs -- "$f"
-        if [ -n "$ts" ]; then
-          jq --argjson t "$ts" '._processing = ((._processing // {}) + {text_extraction_latest_update: $t})' \
-            "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-          echo "  ✓ kept our extraction time in $f"
+        if [ "$ours" != "{}" ]; then
+          jq --argjson ours "$ours" '._processing = ((._processing // {}) + $ours)' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+          echo "  ✓ kept extract's stamp in $f"
         fi
         git add -- "$f" ;;
       */substance.jsonl|.windycivi/*)
         git checkout --ours -- "$f"
         git add -- "$f" ;;
+      *) left="$left$f"$'\n' ;;
     esac
   done < <(git diff --name-only --diff-filter=U)
-  left=$(git diff --name-only --diff-filter=U)
   if [ -n "$left" ]; then
-    git merge --abort || true
-    echo "::error::main has conflicts save.sh doesn't resolve; nothing was pushed to main:"
-    echo "$left" | head -10
-    exit 5
+    echo "Conflicts save.sh doesn't resolve:"
+    printf '%s' "$left" | head -10
+    unresolved "conflicts"
   fi
   git commit -q --no-edit -m "$MERGE_MESSAGE"
 }
 
 pull_main() {
+  # The checkout is main only, at depth 1. A merge works at that depth; main's history (small on a fresh repo,
+  # main only, never `files`) is fetched anyway so a merge never depends on where the shallow boundary fell.
   if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-    git fetch -q --unshallow origin +refs/heads/main:refs/remotes/origin/main  # main's history only
+    git fetch -q --unshallow origin +refs/heads/main:refs/remotes/origin/main
   else
     git fetch -q origin +refs/heads/main:refs/remotes/origin/main
   fi
-  if ! git merge -q --no-edit -m "$MERGE_MESSAGE" origin/main; then
-    echo "⚠️ main changed on the server with conflicts; resolving"
-    resolve
+  if git merge -q --no-edit -m "$MERGE_MESSAGE" origin/main; then
+    return 0
   fi
+  if [ -z "$(git diff --name-only --diff-filter=U)" ]; then
+    unresolved "the server's main and this run's don't merge, though nothing conflicts: was main rewritten?"
+  fi
+  echo "⚠️ main changed on the server with conflicts; resolving"
+  resolve
 }
+
+# 0. Stamps a flush made and didn't finish go back to what main has: their bills' substance wasn't written.
+if [ -f "$VIEW/extract-unbuilt.txt" ]; then
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    git checkout HEAD -- "$f" 2>/dev/null || true
+    echo "  ↩ put back $f (its bill's substance.jsonl wasn't built)"
+  done < "$VIEW/extract-unbuilt.txt"
+  rm -f "$VIEW/extract-unbuilt.txt"
+fi
 
 # 1. Commit main (never an original).
 git add country:us/

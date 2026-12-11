@@ -9,6 +9,8 @@ Python that has it).
 """
 import hashlib
 import http.server
+import signal
+import time
 import json
 import os
 import subprocess
@@ -57,6 +59,7 @@ class Repo:
         src = root / "src"
         git(root, "init", "-q", "-b", "main", str(src))
         write(src / "README.md", "# Florida: 2027 Regular Session\n")
+        write(src / ".windycivi" / "layout", "two_branch\n")
         for b in ("HB1", "HB2"):
             versions = [{"note": "Introduced", "date": "2027-01-10",
                          "links": [{"url": f"{site}/{b}.xml", "media_type": "text/xml"}]}]
@@ -225,6 +228,53 @@ class SaveScript(unittest.TestCase):
         self.assertEqual(git(self.ws, "rev-parse", "--is-shallow-repository"), "false")  # main's history fetched
         self.assertEqual(git(self.repo.bare, "rev-parse", "files"), self.files)  # nothing of ours on files
 
+    def test_a_bill_deleted_on_main_stays_deleted(self):
+        # review A finding 2: a modify/delete conflict used to leave the merge open, and the next save brought
+        # the bill back
+        other = self.repo.checkout("scraper")
+        git(other, "rm", "-rq", f"{BILLS}/HB1")
+        git(other, "commit", "-qm", "HB1 removed")
+        git(other, "push", "-q", "origin", "main")
+        main = git(self.repo.bare, "rev-parse", "main")
+        md = self.ws / BILLS / "HB1" / "metadata.json"
+        write(md, md.read_text().replace('"HB1"', '"HB1", "_processing": {"text_extraction_latest_update": "x"}', 1))
+        write(self.ws / BILLS / "HB1" / "substance.jsonl", "{}\n")
+        for attempt in (1, 2):  # the checkpoint's save, then the last step's
+            r = save(self.ws, self.view.git_dir)
+            self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+            self.assertIn("deleted on one side", r.stdout)
+            self.assertNotEqual(subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=self.ws).returncode, 0)
+            self.assertEqual(git(self.repo.bare, "rev-parse", "main"), main)
+        self.assertNotIn(f"{BILLS}/HB1/metadata.json", self.repo.tree("main"))
+
+    def test_an_open_merge_is_never_committed(self):
+        self.scraper_writes({"README.md": "# theirs\n"})
+        write(self.ws / "README.md", "# ours\n")
+        git(self.ws, "commit", "-qam", "ours")
+        git(self.ws, "fetch", "-q", "--unshallow", "origin", "main")
+        git(self.ws, "merge", "origin/main", check=False)  # left open by someone
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertIn("A merge is already open", r.stdout)
+        self.unchanged_but_for_the_scraper()
+
+    def unchanged_but_for_the_scraper(self):
+        self.assertEqual(git(self.repo.bare, "log", "-1", "--format=%s", "main"), "scraper")
+
+    def test_main_rewritten_on_the_server_is_its_own_error(self):
+        fresh = self.root / "rewritten"
+        git(self.root, "init", "-q", "-b", "main", str(fresh))
+        write(fresh / "README.md", "# rebuilt\n")
+        git(fresh, "add", "-A")
+        git(fresh, "commit", "-qm", "rebuilt")
+        git(fresh, "push", "-q", "--force", str(self.repo.bare), "main")
+        write(self.ws / BILLS / "HB2" / "substance.jsonl", "{}\n")
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertIn("don't merge, though nothing conflicts", r.stdout)
+        self.assertNotIn("with conflicts; resolving", r.stdout)
+        self.assertEqual(git(self.repo.bare, "log", "-1", "--format=%s", "main"), "rebuilt")
+
     def test_a_conflict_it_doesnt_know_stops_without_pushing(self):
         self.scraper_writes({"README.md": "# Florida: theirs\n"})
         write(self.ws / "README.md", "# Florida: ours\n")
@@ -308,6 +358,90 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("Extraction stopped", out)
         self.assertNotIn(f"{BILLS}/HB1/substance.jsonl", self.repo.tree("main"))
         self.assertEqual(len([p for p in self.repo.tree("files") if "/HB1/" in p]), 2)  # only the filed version
+        for b in ("HB1", "HB2"):  # and no stamp: the next run handles them again
+            md = json.loads(self.repo.show("main", f"{BILLS}/{b}/metadata.json"))
+            self.assertNotIn("_processing", md)
+
+    def push_from_ws(self, bill, change):
+        md = self.ws / BILLS / bill / "metadata.json"
+        if change == "updated":  # the scraper saw a newer log
+            d = json.loads(md.read_text())
+            d["_processing"]["logs_latest_update"] = "2999-01-01T00:00:00Z"
+            write(md, json.dumps(d, indent=2) + "\n")
+        else:
+            (self.ws / BILLS / bill / "substance.jsonl").unlink()
+        git(self.ws, "commit", "-qam", f"{bill} {change}")
+        git(self.ws, "push", "-q", "origin", "main")
+
+    def test_an_updated_bill_whose_build_fails_is_processed_next_run(self):
+        # review B finding 1: the rerun reads metadata.json, which must not say the update was handled
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.push_from_ws("HB2", "updated")
+        before = json.loads(self.repo.show("main", f"{BILLS}/HB2/metadata.json"))["_processing"]
+        rc, out, last = self.extract(SUBSTANCE_PYTHON=sys.executable + "-missing")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("HB2: Bill updated since last extraction - processing", out)
+        self.assertEqual(json.loads(self.repo.show("main", f"{BILLS}/HB2/metadata.json"))["_processing"], before)
+        self.assertEqual(json.loads((self.ws / BILLS / "HB2" / "metadata.json").read_text())["_processing"], before)
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertIn("HB2: Bill updated since last extraction - processing", out)
+        self.assertNotIn("HB2: Already extracted", out)
+        after = json.loads(self.repo.show("main", f"{BILLS}/HB2/metadata.json"))["_processing"]
+        self.assertGreater(after["text_extraction_latest_update"], before["text_extraction_latest_update"])
+
+    def test_a_stamped_bill_without_substance_is_processed_again(self):
+        # review B finding 3: substance.jsonl missing on main means the bill's extraction wasn't saved there
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.push_from_ws("HB1", "lost its substance.jsonl")
+        asked = len(self.site.asked)
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertIn("HB1: No substance.jsonl - processing", out)
+        self.assertIn("HB2: Already extracted - skipping", out)
+        self.assertIn(f"{BILLS}/HB1/substance.jsonl", self.repo.tree("main"))
+        self.assertEqual(len(self.site.asked), asked)  # its originals were on `files`: nothing downloaded again
+
+    def test_a_run_killed_during_a_flush_saves_no_stamp(self):
+        # review A finding 1: stamps reach main only with their bills' substance.jsonl
+        hang = self.root / "hanging-builder"
+        write(hang, "#!/bin/sh\nsleep 600\n")
+        hang.chmod(0o755)
+        view = self.root / "view.git"
+        for how in (signal.SIGKILL, signal.SIGTERM):  # killed outright; cancelled (the runner's SIGTERM)
+            p = subprocess.Popen([sys.executable, str(HERE / "main.py"), "--state", ST, "--data-folder", str(self.ws),
+                                  "--incremental", "--files-view", str(view), "--scratch", str(self.root / "scratch"),
+                                  "--made-by", MADE_BY, "--save-script", str(SAVE)], start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 env={**os.environ, "SUBSTANCE_PYTHON": str(hang), "EXTRACT_BUILD_EVERY": "2"})
+            deadline = time.time() + 60
+            while not (view / "extract-unbuilt.txt").exists() and time.time() < deadline:
+                time.sleep(0.2)
+            self.assertTrue((view / "extract-unbuilt.txt").exists(), "the flush never started")
+            stamped = json.loads((self.ws / BILLS / "HB1" / "metadata.json").read_text())
+            self.assertIn("text_extraction_latest_update", stamped["_processing"])  # on disk, mid-flush
+            if how == signal.SIGKILL:
+                os.killpg(p.pid, how)
+            else:
+                p.send_signal(how)
+            p.wait(timeout=60)
+            if how == signal.SIGTERM:
+                os.killpg(p.pid, signal.SIGKILL) if p.poll() is None else None
+                self.assertFalse((view / "extract-unbuilt.txt").exists(), "SIGTERM: the flush undid itself")
+            r = save(self.ws, view)  # the action's last step
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            for b in ("HB1", "HB2"):
+                self.assertNotIn("_processing", json.loads(self.repo.show("main", f"{BILLS}/{b}/metadata.json")), how)
+                self.assertNotIn(f"{BILLS}/{b}/substance.jsonl", self.repo.tree("main"))
+        rc, out, last = self.extract()  # the next run handles both bills again
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertNotIn("Already extracted", out)
+        self.assertEqual(out.count("No extraction timestamp - processing"), 2, out)
+        for b in ("HB1", "HB2"):
+            self.assertIn("text_extraction_latest_update", json.loads(self.repo.show("main", f"{BILLS}/{b}/metadata.json"))["_processing"])
+            self.assertIn(f"{BILLS}/{b}/substance.jsonl", self.repo.tree("main"))
 
 
 if __name__ == "__main__":

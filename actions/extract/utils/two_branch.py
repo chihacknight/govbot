@@ -14,6 +14,12 @@ into its bill's folder on main, so main never points at an original that isn't c
 scratch copies are deleted (disk use stays at BUILD_EVERY bills, not the whole session: MA's originals are
 27.5 GB on a ~14 GB runner).
 
+A bill's extraction stamp (metadata.json's _processing: text_extraction_latest_update, or the unavailable
+record) is written only in the flush that builds its substance.jsonl, just before the build (the builder reads
+it): a run that stops before then leaves no stamp, so the next run handles the bill again. While a flush runs,
+the stamped files are listed in UNBUILT; on any failure they're put back, and scripts/save.sh puts back any it
+still finds listed (a run killed outright), so a stamp is never saved without its bill's substance.
+
 Every CHECKPOINT_SECONDS (the old background loop's 30 minutes) the flush is followed by scripts/save.sh, which
 pushes `files` before main and main only if `files` went through. The action's last step runs save.sh once more.
 """
@@ -36,6 +42,7 @@ CHECKPOINT_SECONDS = int(os.environ.get("EXTRACT_CHECKPOINT_SECONDS", 1800))
 # The builder runs in extract's own environment (with actions/substance/requirements.txt added); another
 # Python only for local tests whose environments are split.
 BUILDER_PYTHON = os.environ.get("SUBSTANCE_PYTHON") or sys.executable
+UNBUILT = "extract-unbuilt.txt"  # in the view's folder: the metadata.json files a flush has stamped, until it ends
 BILL_RE = re.compile(r"^country:us/state:([^/]+)/sessions/([^/]+)/bills/([^/]+)$")
 
 
@@ -56,6 +63,7 @@ class TwoBranch:
         self.build_every = build_every
         self.checkpoint_seconds = checkpoint_seconds
         self.touched: List[str] = []  # bills handled since the last flush, in order
+        self.stamps = {}  # bill -> what extract would have written in its metadata.json, held until the flush
         self.last_save = time.monotonic()
         self.counts = collections.Counter()
 
@@ -69,10 +77,13 @@ class TwoBranch:
         """The folder extract works in for this bill: its files/ as on `files`, in the scratch folder."""
         return self.view.materialize(self.rel(metadata_file), self.scratch)
 
-    def done(self, metadata_file: Path):
-        """Extract has handled the bill (whatever came of it): record its files, and flush or save when due."""
+    def done(self, metadata_file: Path, stamp=None):
+        """Extract has handled the bill (whatever came of it): record its files, hold its stamp (a function
+        writing metadata.json's _processing) for the flush, and flush or save when due."""
         bill = self.rel(metadata_file)
         self.view.record(bill, self.scratch / bill / "files")
+        if stamp is not None:
+            self.stamps[bill] = stamp
         if bill not in self.touched:
             self.touched.append(bill)
         try:
@@ -92,6 +103,7 @@ class TwoBranch:
         except Refused:
             return
         if bill not in self.touched:
+            self.stamps.pop(bill, None)
             self.view.release(bill, self.scratch)
 
     def flush(self):
@@ -101,6 +113,26 @@ class TwoBranch:
         for bill in self.touched:
             st, sess, name = BILL_RE.match(bill).groups()
             groups[(st, sess)].append(name)
+        journal = self.view.git_dir / UNBUILT
+        before = {b: (self.workspace / b / "metadata.json").read_bytes() for b in self.touched}
+        journal.write_text("".join(f"{b}/metadata.json\n" for b in self.touched), encoding="utf-8")
+        try:
+            self._flush(groups)
+        except BaseException:  # a failure, Ctrl-C or SIGTERM: no stamp stays without its substance
+            for b, data in before.items():
+                (self.workspace / b / "metadata.json").write_bytes(data)
+            journal.unlink(missing_ok=True)
+            raise
+        journal.unlink(missing_ok=True)
+        for bill in self.touched:
+            self.view.release(bill, self.scratch)
+        self.touched = []
+
+    def _flush(self, groups):
+        for bill in self.touched:
+            stamp = self.stamps.pop(bill, None)
+            if stamp is not None:
+                stamp()
         with tempfile.TemporaryDirectory() as out:
             for (st, sess), names in groups.items():
                 self.build(Path(out), st, sess, names)
@@ -113,9 +145,6 @@ class TwoBranch:
                     src = Path(out) / f"{st}-{sess}" / st / sess / name / "substance.jsonl"
                     shutil.copyfile(src, self.workspace / f"country:us/state:{st}/sessions/{sess}/bills/{name}" / "substance.jsonl")
             self.counts["substance_written"] += len(self.touched)
-        for bill in self.touched:
-            self.view.release(bill, self.scratch)
-        self.touched = []
 
     def build(self, out: Path, st: str, sess: str, names: List[str]):
         bills = out / f"{st}-{sess}.bills"
