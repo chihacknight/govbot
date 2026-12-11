@@ -46,7 +46,8 @@ EXTRACT_KEYS='{text_extraction_latest_update, text_extraction_from_logs_update, 
 
 MARK="$(git rev-parse --git-dir)/govbot-save-merge"  # the commit a merge save.sh started was merging in
 if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
-  if [ -f "$MARK" ] && [ "$(cat "$MARK")" = "$(git rev-parse MERGE_HEAD)" ]; then
+  if [ -f "$MARK" ] && [ "$(cat "$MARK")" = "$(git rev-parse MERGE_HEAD)" ] &&
+     [ "$(head -1 "$(git rev-parse --git-dir)/MERGE_MSG" 2>/dev/null)" = "$MERGE_MESSAGE" ]; then
     echo "⚠️ An earlier save's merge was left open (that save was killed); aborting it"
     git merge --abort
   else
@@ -85,8 +86,8 @@ resolve() {
       */metadata.json)
         ours=$(git show ":2:$f" | jq -c "._processing // {} | $EXTRACT_KEYS | with_entries(select(.value != null))")
         git checkout --theirs -- "$f"
-        if [ "$ours" != "{}" ]; then
-          jq --argjson ours "$ours" '._processing = ((._processing // {}) + $ours)' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+        if [ "$ours" != "{}" ]; then  # extract's keys are ours as a whole: one we removed stays removed
+          jq --argjson ours "$ours" '._processing = (((._processing // {}) | del(.text_extraction_latest_update, .text_extraction_from_logs_update, .text_extraction_unavailable)) + $ours)' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
           echo "  ✓ kept extract's stamp in $f"
         fi
         git add -- "$f" ;;

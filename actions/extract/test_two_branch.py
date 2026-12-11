@@ -136,6 +136,9 @@ class Site:
         self.httpd.shutdown()
 
 
+SAVE_MERGE = "🔄 Auto-merge: kept scraper data + extraction metadata + substance"  # save.sh's merge message
+
+
 def save(ws, view, **env):
     return subprocess.run(["bash", str(SAVE), "--state", ST, "--view", str(view)], cwd=ws, capture_output=True,
                           text=True, env={**os.environ, **env})
@@ -252,7 +255,12 @@ class SaveScript(unittest.TestCase):
         git(self.ws, "fetch", "-q", "--unshallow", "origin", "+refs/heads/main:refs/remotes/origin/main")
         mark = self.ws / ".git" / "govbot-save-merge"
         write(mark, git(self.ws, "rev-parse", "origin/main") + "\n")
-        git(self.ws, "merge", "origin/main", check=False)
+        git(self.ws, "merge", "-m", "other", "origin/main", check=False)  # marked, but not save.sh's merge
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertIn("A merge is already open", r.stdout)
+        git(self.ws, "merge", "--abort")
+        git(self.ws, "merge", "-m", SAVE_MERGE, "origin/main", check=False)  # save.sh's, left open
         self.assertEqual(subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=self.ws,
                                         stdout=subprocess.DEVNULL).returncode, 0)
         r = save(self.ws, self.view.git_dir)
@@ -283,6 +291,26 @@ class SaveScript(unittest.TestCase):
         self.assertNotEqual(subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=self.ws).returncode, 0)
         self.assertFalse((self.ws / ".git" / "govbot-save-merge").exists())
         self.unchanged_but_for_the_scraper()
+
+    def test_an_unavailable_mark_extract_cleared_stays_cleared(self):
+        md = f"{BILLS}/HB1/metadata.json"
+        theirs = json.loads((self.ws / md).read_text())
+        theirs["title"] = "A retitled bill"
+        theirs["_processing"] = {"logs_latest_update": "2027-02-01T00:00:00Z",
+                                 "text_extraction_latest_update": "2027-01-01T00:00:00Z",
+                                 "text_extraction_unavailable": {"reason": "dead link", "checked_at": "2027-01-01"}}
+        self.scraper_writes({md: json.dumps(theirs, indent=1)})
+        ours = json.loads((self.ws / md).read_text())
+        ours["_processing"] = {"text_extraction_latest_update": "2027-02-02T00:00:00Z",
+                               "text_extraction_from_logs_update": ""}  # extracted; the mark cleared
+        write(self.ws / md, json.dumps(ours, indent=2))
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        got = json.loads(self.repo.show("main", md))
+        self.assertEqual(got["title"], "A retitled bill")
+        self.assertEqual(got["_processing"], {"logs_latest_update": "2027-02-01T00:00:00Z",
+                                              "text_extraction_latest_update": "2027-02-02T00:00:00Z",
+                                              "text_extraction_from_logs_update": ""})
 
     def test_a_bill_deleted_on_main_stays_deleted(self):
         # review A finding 2: a modify/delete conflict used to leave the merge open, and the next save brought
@@ -535,6 +563,30 @@ class EndToEnd(unittest.TestCase):
         rc, out, last = self.extract()  # and then it's done
         self.assertIn("HB1: Already extracted - skipping", out)
 
+    def test_a_version_first_logged_after_an_extraction_is_extracted(self):
+        # review A, third round: a version without logs_latest_update is recorded as "", so the first logged
+        # version differs from it even when its time is earlier than the stamp
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        got = json.loads(self.repo.show("main", f"{BILLS}/HB1/metadata.json"))["_processing"]
+        self.assertEqual(got["text_extraction_from_logs_update"], "")
+        fmt = self.repo.checkout("format")
+        md = fmt / BILLS / "HB1" / "metadata.json"
+        d = json.loads(md.read_text())
+        d["versions"].append({"note": "Amended", "date": "2027-02-01",
+                              "links": [{"url": f"{self.site.url}/HB1-v2.xml", "media_type": "text/xml"}]})
+        d["_processing"]["logs_latest_update"] = "2020-01-01T00:00:00Z"  # earlier than the stamp
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(fmt, "commit", "-qam", "format: HB1 amended, first logged")
+        git(fmt, "push", "-q", "origin", "main")
+        git(self.ws, "pull", "-q", "--no-rebase", "origin", "main")
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertIn("HB1: Bill updated since last extraction - processing", out)
+        self.assertEqual(self.site.asked.count("/HB1-v2.xml"), 1)
+        got = json.loads(self.repo.show("main", f"{BILLS}/HB1/metadata.json"))["_processing"]
+        self.assertEqual(got["text_extraction_from_logs_update"], "2020-01-01T00:00:00Z")
+
     def test_a_run_killed_during_a_flush_saves_no_stamp(self):
         # review A finding 1: stamps reach main only with their bills' substance.jsonl
         hang = self.root / "hanging-builder"
@@ -603,6 +655,10 @@ class SkipCheck(unittest.TestCase):
         # another version, though its time is earlier than the stamp
         self.assertFalse(self.skips({"logs_latest_update": "2027-01-10T09:00:00Z", **stamp,
                                      "text_extraction_from_logs_update": "2027-01-10T08:00:00Z"}))
+        # a version without a logs time is recorded as "": the same, or a first logged one
+        self.assertTrue(self.skips({**stamp, "text_extraction_from_logs_update": ""}))
+        self.assertFalse(self.skips({"logs_latest_update": "2027-01-10T09:00:00Z", **stamp,
+                                     "text_extraction_from_logs_update": ""}))
         # extracted before the version was recorded: the clock rule
         self.assertTrue(self.skips({"logs_latest_update": "2027-01-10T09:00:00Z", **stamp}))
         self.assertFalse(self.skips({"logs_latest_update": "2027-01-10T11:00:00Z", **stamp}))
@@ -620,3 +676,18 @@ class SkipCheck(unittest.TestCase):
         self.assertFalse(self.skips({"logs_latest_update": "2020-01-10T09:00:00Z",
                                      **mark(from_logs_update="2020-01-10T08:00:00Z")}))
         self.assertTrue(self.skips({"logs_latest_update": "2020-01-10T09:00:00Z", **mark()}))  # the clock rule
+        self.assertTrue(self.skips(mark(from_logs_update="")))
+        self.assertFalse(self.skips({"logs_latest_update": "2020-01-10T09:00:00Z", **mark(from_logs_update="")}))
+
+    def test_a_successful_extraction_clears_the_unavailable_mark(self):
+        from utils.text_extraction import update_text_extraction_timestamp, mark_bill_unavailable
+        md = self.bill / "metadata.json"
+        for two_branch in (True, False):
+            write(md, json.dumps({"identifier": "HB1"}))
+            mark_bill_unavailable(md, "dead link", "2027-01-01T00:00:00Z", *([None] if two_branch else []))
+            got = json.loads(md.read_text())["_processing"]["text_extraction_unavailable"]
+            self.assertEqual(got.get("from_logs_update"), "" if two_branch else None)
+            update_text_extraction_timestamp(md, "2027-01-02T00:00:00Z", *([None] if two_branch else []))
+            got = json.loads(md.read_text())["_processing"]
+            # two-branch mode clears it; the old layout is left as it was
+            self.assertEqual("text_extraction_unavailable" in got, not two_branch)
