@@ -108,6 +108,25 @@ class Commit(unittest.TestCase):
                                             (f"{BILLS}/HB1/files/documents/a.htm", b"2")])
         self.refused(self.run_commit(), "differ from another only in case")
 
+    def test_a_rebuild_is_refused_as_not_a_first_commit(self):
+        # one file per bill, replaced on rebuild: commit.py makes a session's first commit only
+        self.make_out(("HB1", "HB2"), branch="main")
+        r = self.run_commit()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        git(self.repo, "merge", "-q", "--ff-only", "substance-pilot")  # the first commit is on main now
+        self.head = git(self.repo, "rev-parse", "HEAD")
+        self.make_out(("HB1", "HB2"), branch="main")  # rebuilt
+        self.refused(self.run_commit("rebuild"), "commit.py makes first commits only")
+
+    def test_originals_on_an_unknown_branch(self):
+        self.make_out(("HB1", "HB2"), branch="elsewhere")
+        self.refused(self.run_commit(), "only main or files is known")
+
+    def test_nothing_to_commit(self):
+        shutil.rmtree(f"{self.out}/tx")
+        self.make_out(())
+        self.refused(self.run_commit(), "nothing to commit")
+
     def test_path_already_there(self):
         self.make_out(("HB1", "HB2"), docs=[(f"{BILLS}/HB1/metadata.json", b"{}\n")])
         self.refused(self.run_commit(), "already in")
