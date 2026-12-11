@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""Offline tests for utils/files_branch.py: the blobless view of a data repo's `files` branch.
+
+The server is a local bare repo that allows partial fetches (as GitHub does), reached over file://.
+
+    cd actions/extract && python3 -m unittest test_files_branch
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from utils import files_branch as fb  # noqa: E402
+
+BILLS = "country:us/state:vi/sessions/36/bills"
+ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.org",
+       "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.org"}
+
+
+def git(cwd, *a, input=None):
+    r = subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True, input=input,
+                       env={**os.environ, **ENV})
+    if r.returncode:
+        raise RuntimeError(f"git {a}: {r.stderr}")
+    return r.stdout.strip()
+
+
+def write(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data if isinstance(data, bytes) else data.encode())
+
+
+class Server:
+    """A data repo on a local server: main with the data, and (unless new) a files branch with two bills'
+    originals."""
+
+    def __init__(self, root: Path, with_files=True, originals_on_main=False):
+        self.root = root
+        self.bare = root / "srv" / "vi.git"
+        self.src = root / "src"
+        git(root, "init", "-q", "-b", "main", str(self.src))
+        for b in ("HB1", "HB2"):
+            write(self.src / BILLS / b / "metadata.json", json.dumps({"identifier": b}))
+            if originals_on_main:
+                write(self.src / BILLS / b / "files" / f"{b}.pdf", f"%PDF {b}")
+        write(self.src / "README.md", "# Virgin Islands: 36th Legislature\n")
+        git(self.src, "add", "-A")
+        git(self.src, "commit", "-qm", "data")
+        git(root, "init", "-q", "--bare", str(self.bare))
+        git(self.bare, "config", "uploadpack.allowFilter", "true")
+        git(self.bare, "config", "uploadpack.allowAnySHA1InWant", "true")
+        git(self.src, "push", "-q", str(self.bare), "main")
+        if with_files:
+            self.files = root / "files-src"
+            git(root, "init", "-q", "-b", "files", str(self.files))
+            write(self.files / "README.md", "# originals\n")
+            for b in ("HB1", "HB2"):
+                write(self.files / BILLS / b / "files" / f"{b}.pdf", f"%PDF {b} " + "x" * 5000)
+                write(self.files / BILLS / b / "files" / f"{b}_extracted.txt", f"words of {b}")
+            git(self.files, "add", "-A")
+            git(self.files, "commit", "-qm", "originals")
+            git(self.files, "push", "-q", str(self.bare), "files")
+        self.url = f"file://{self.bare}"
+
+    def checkout(self):
+        """The workspace a run checks out (main)."""
+        ws = self.root / "ws"
+        git(self.root, "clone", "-q", self.url, str(ws))
+        return ws
+
+    def files_tree(self):
+        return dict(row.split("\t", 1)[::-1] for row in
+                    git(self.bare, "ls-tree", "-r", "--format=%(objectname)\t%(path)", "files").splitlines())
+
+
+class View(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.server = Server(self.root)
+        self.view = fb.FilesView.open(self.root / "view.git", self.server.url)
+        self.scratch = self.root / "scratch"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_the_view_holds_names_but_no_bytes(self):
+        self.assertEqual(len(self.view.entries), 5)  # README + 2 bills x 2
+        self.assertEqual(self.view.local_blobs(oid for _, oid in self.view.entries.values()), set())
+
+    def test_a_bill_is_materialised_alone(self):
+        d = self.view.materialize(f"{BILLS}/HB1", self.scratch)
+        self.assertEqual(sorted(p.name for p in d.iterdir()), ["HB1.pdf", "HB1_extracted.txt"])
+        self.assertTrue((d / "HB1.pdf").read_bytes().startswith(b"%PDF HB1 "))
+        held = self.view.local_blobs(oid for _, oid in self.view.entries.values())
+        hb2 = {oid for p, (_, oid) in self.view.entries.items() if "/HB2/" in p}
+        self.assertEqual(len(held), 2)
+        self.assertFalse(held & hb2, "another bill's originals were downloaded")
+
+    def test_new_files_are_committed_on_the_tip_and_pushed(self):
+        before = self.server.files_tree()
+        main_before = git(self.server.bare, "rev-parse", "main")
+        d = self.view.materialize(f"{BILLS}/HB1", self.scratch)
+        write(d / "HB1_Engrossed.pdf", "%PDF engrossed")
+        write(d / "HB1_Engrossed_extracted.txt", "engrossed words")
+        self.assertEqual(self.view.record(f"{BILLS}/HB1", d),
+                         [f"{BILLS}/HB1/files/HB1_Engrossed.pdf", f"{BILLS}/HB1/files/HB1_Engrossed_extracted.txt"])
+        tip = self.view.tip
+        c = self.view.commit("files: HB1 engrossed\n")
+        self.assertEqual(git(self.view.git_dir, "rev-parse", f"{c}^"), tip)
+        self.assertEqual(self.view.push(), "pushed")
+        after = self.server.files_tree()
+        self.assertEqual({p: o for p, o in after.items() if p in before}, before, "an original changed")
+        self.assertEqual(set(after) - set(before), {f"{BILLS}/HB1/files/HB1_Engrossed.pdf",
+                                                    f"{BILLS}/HB1/files/HB1_Engrossed_extracted.txt"})
+        self.assertEqual(git(self.server.bare, "rev-parse", "main"), main_before)
+        self.assertEqual(self.view.push(), "nothing")
+
+    def test_unchanged_files_record_nothing_and_nothing_is_deleted(self):
+        d = self.view.materialize(f"{BILLS}/HB1", self.scratch)
+        (d / "HB1.pdf").unlink()
+        self.assertEqual(self.view.record(f"{BILLS}/HB1", d), [])
+        self.assertIsNone(self.view.commit("nothing\n"))
+        self.assertIn(f"{BILLS}/HB1/files/HB1.pdf", self.server.files_tree())
+
+    def test_a_moved_tip_with_other_paths_is_built_on(self):
+        d = self.view.materialize(f"{BILLS}/HB1", self.scratch)
+        write(d / "HB1_new.pdf", "%PDF mine")
+        self.view.record(f"{BILLS}/HB1", d)
+        self.view.commit("files: mine\n")
+        write(self.server.files / BILLS / "HB2" / "files" / "HB2_theirs.pdf", "%PDF theirs")
+        git(self.server.files, "add", "-A")
+        git(self.server.files, "commit", "-qm", "theirs")
+        git(self.server.files, "push", "-q", str(self.server.bare), "files")
+        theirs = git(self.server.bare, "rev-parse", "files")
+        self.assertEqual(self.view.push(), "pushed")
+        tree = self.server.files_tree()
+        self.assertIn(f"{BILLS}/HB1/files/HB1_new.pdf", tree)
+        self.assertIn(f"{BILLS}/HB2/files/HB2_theirs.pdf", tree)
+        self.assertEqual(git(self.server.bare, "rev-parse", "files^"), theirs)
+        self.assertIn("Re-applied on", git(self.server.bare, "log", "-1", "--format=%B", "files"))
+
+    def test_a_moved_tip_with_the_same_path_stops_and_pushes_nothing(self):
+        d = self.view.materialize(f"{BILLS}/HB1", self.scratch)
+        write(d / "HB1_new.pdf", "%PDF mine")
+        self.view.record(f"{BILLS}/HB1", d)
+        self.view.commit("files: mine\n")
+        write(self.server.files / BILLS / "HB1" / "files" / "HB1_new.pdf", "%PDF theirs")
+        git(self.server.files, "add", "-A")
+        git(self.server.files, "commit", "-qm", "theirs")
+        git(self.server.files, "push", "-q", str(self.server.bare), "files")
+        theirs = git(self.server.bare, "rev-parse", "files")
+        with self.assertRaises(fb.Refused) as e:
+            self.view.push()
+        self.assertIn("HB1_new.pdf", str(e.exception))
+        self.assertEqual(git(self.server.bare, "rev-parse", "files"), theirs)
+
+    def test_a_files_branch_gone_from_the_server_is_not_rebuilt_from_our_files(self):
+        d = self.view.materialize(f"{BILLS}/HB1", self.scratch)
+        write(d / "HB1_new.pdf", "%PDF mine")
+        self.view.record(f"{BILLS}/HB1", d)
+        self.view.commit("files: mine\n")
+        git(self.server.bare, "update-ref", "-d", "refs/heads/files")
+        # a push refused for another reason (a server hook here), so the view looks again and finds no branch
+        hook = self.server.bare / "hooks" / "pre-receive"
+        write(hook, "#!/bin/sh\necho no >&2\nexit 1\n")
+        hook.chmod(0o755)
+        with self.assertRaises(fb.Refused) as e:
+            self.view.push()
+        self.assertIn("is gone from the server", str(e.exception))
+        hook.unlink()
+        self.assertNotIn("files", git(self.server.bare, "branch", "--list", "files"))
+
+    def test_push_from_the_command_line(self):
+        d = self.view.materialize(f"{BILLS}/HB2", self.scratch)
+        write(d / "HB2_new.pdf", "%PDF new")
+        self.view.record(f"{BILLS}/HB2", d)
+        self.view.commit("files: HB2\n")
+        r = subprocess.run([sys.executable, str(Path(fb.__file__)), "push", "--git-dir", str(self.view.git_dir)],
+                           capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "pushed"), r.stderr)
+        self.assertIn(f"{BILLS}/HB2/files/HB2_new.pdf", self.server.files_tree())
+
+
+class NewBranch(unittest.TestCase):
+    def test_a_new_repos_first_push_makes_the_branch_with_its_readme(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            server = Server(root, with_files=False)
+            view = fb.FilesView.open(root / "view.git", server.url)
+            self.assertIsNone(view.tip)
+            d = view.materialize(f"{BILLS}/HB1", root / "scratch")
+            self.assertEqual(list(d.iterdir()), [])
+            write(d / "HB1.pdf", "%PDF first")
+            view.record(f"{BILLS}/HB1", d)
+            with self.assertRaises(RuntimeError):
+                view.commit("files: first\n")  # a new branch needs its README
+            view.commit("files: first\n", readme=b"# originals\n")
+            self.assertEqual(view.push(), "pushed")
+            self.assertEqual(set(server.files_tree()), {"README.md", f"{BILLS}/HB1/files/HB1.pdf"})
+            self.assertEqual(git(server.bare, "rev-list", "--count", "files"), "1")  # no history shared with main
+            shared = subprocess.run(["git", "-C", str(server.bare), "merge-base", "files", "main"],
+                                    capture_output=True)
+            self.assertEqual(shared.returncode, 1, "files shares history with main")
+
+
+class Layout(unittest.TestCase):
+    def check(self, want, **server):
+        with tempfile.TemporaryDirectory() as t:
+            ws = Server(Path(t), **server).checkout()
+            return fb.layout(ws) if want != "refused" else ws
+
+    def test_a_repo_with_a_files_branch(self):
+        self.assertEqual(self.check("two_branch"), "two_branch")
+
+    def test_a_repo_not_moved_yet(self):
+        self.assertEqual(self.check("old_layout", with_files=False, originals_on_main=True), "old_layout")
+
+    def test_a_new_repo(self):
+        self.assertEqual(self.check("two_branch", with_files=False), "two_branch")
+
+    def test_substance_pointing_at_a_missing_files_branch_stops(self):
+        with tempfile.TemporaryDirectory() as t:
+            server = Server(Path(t), with_files=False)
+            write(server.src / BILLS / "HB1" / "substance.jsonl",
+                  json.dumps({"original": {"branch": "files", "path": "x"}}) + "\n")
+            git(server.src, "add", "-A")
+            git(server.src, "commit", "-qm", "substance")
+            git(server.src, "push", "-q", str(server.bare), "main")
+            ws = server.checkout()
+            with self.assertRaises(fb.Refused) as e:
+                fb.layout(ws)
+            self.assertIn("points at originals on a `files` branch the server doesn't have", str(e.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()
