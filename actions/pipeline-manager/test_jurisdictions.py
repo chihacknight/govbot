@@ -337,6 +337,44 @@ class Tool(unittest.TestCase):
                 tool.GITHUB = saved
             self.assertEqual(log()[0], "Automated OpenStates data update")
 
+    def test_a_seed_stopped_and_then_committed_over_is_an_error(self):
+        # a part's push fails, then extract (or a scrape) commits to main before seed runs again
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            pair, git, src_bare, dst_bare, tree, log = self._seed_fixture(base)
+            saved = (tool.GITHUB, tool.SEED_PUSH_BYTES, tool.commit_and_push)
+            tool.GITHUB, tool.SEED_PUSH_BYTES = "file://" + str(base), 1  # one bill per part
+            parts = []
+            def failing(repo, message):
+                if message.startswith(tool.SEED_PART):
+                    parts.append(message)
+                    if len(parts) == 2:
+                        raise SystemExit("push refused")
+                saved[2](repo, message)
+            tool.commit_and_push = failing
+            try:
+                with self.assertRaises(SystemExit):
+                    tool.seed_data_repo(pair, set(), now="2026-11-28")
+            finally:
+                tool.commit_and_push = saved[2]
+            self.assertTrue(log()[0].startswith(tool.SEED_PART), log())
+            work = base / "extracted"
+            git("clone", "-q", str(dst_bare), str(work))
+            md = work / "country:us/state:ma/sessions/194th/bills/HB1/metadata.json"
+            md.write_text('{"identifier": "HB1", "_processing": {"text_extraction_latest_update": "x"}}')
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Extract text", cwd=work)
+            git("push", "-q", "origin", "main", cwd=work)
+            main = git("rev-parse", "main", cwd=dst_bare)
+            try:
+                with self.assertRaises(SystemExit) as e:
+                    tool.seed_data_repo(pair, set(), now="2026-11-28")
+            finally:
+                tool.GITHUB, tool.SEED_PUSH_BYTES = saved[:2]
+            self.assertIn("a seed stopped after \"Seed part 1/", str(e.exception))
+            self.assertIn("1 commit(s) came after it", str(e.exception))
+            self.assertIn("run seed again", str(e.exception))
+            self.assertEqual(git("rev-parse", "main", cwd=dst_bare), main, "nothing pushed")
+
     def test_seed_flag_is_read_from_the_file(self):
         pairs, _ = tool.load_pairs(NEW)
         seeded = sorted(p["key"] for p in pairs if p["seed_from"])

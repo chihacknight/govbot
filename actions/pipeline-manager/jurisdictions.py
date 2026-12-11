@@ -302,6 +302,25 @@ def seed_files(target, src, dst, rel, tmp):
     return originals, pushes
 
 
+def stopped_seed(target, tmp):
+    """The folder is there without SEED.md. If main's history has a seed part, a seed stopped and something
+    committed after it (a scrape, or extract between two parts): `seed` can't finish it, and saying "already
+    has it" would leave bills missing with no error. Stops with how to finish; otherwise returns."""
+    hist = Path(tmp) / "history.git"  # commits only, no trees or files: main's whole history is small
+    run(["git", "clone", "--quiet", "--bare", "--filter=tree:0", "--single-branch", "--branch", "main",
+         f"{GITHUB}/{target}.git", str(hist)])
+    log = [row.split(" ", 1) for row in run(["git", "log", "--format=%H %s", "main"], cwd=hist).splitlines()]
+    after = next((i for i, (_, subject) in enumerate(log) if subject.startswith(SEED_PART)), None)
+    if after is None:
+        return
+    sha, subject = log[after]
+    raise SystemExit(
+        f"❌ {target}: a seed stopped after \"{subject}\" ({sha[:8]}) and {after} commit(s) came after it, so it "
+        f"never finished (no SEED.md; the later parts' bills are missing). seed finishes only from a main whose "
+        f"newest commit is that part: stop the pair's workflows, put main back to {sha[:8]} (a force-push, "
+        f"Tamara's call), and run seed again. The commits after it are redone by the next scrape and extract.")
+
+
 def seed_data_repo(pair, old, now=None, raw=None):
     """Copy the session's folder from the state's old data repo into the pair's data repo, as a fresh repo:
     the bills' data and each bill's substance.jsonl on main, their originals (files/) on the `files` branch.
@@ -347,6 +366,8 @@ def seed_data_repo(pair, old, now=None, raw=None):
         last = run(["git", "log", "-1", "--format=%s"], cwd=dst).strip()
         resume = last.startswith(SEED_PART) and not (dst / "SEED.md").exists()
         if (dst / rel).exists() and not resume:
+            if not (dst / "SEED.md").exists():
+                stopped_seed(target, tmp)
             print(f"  ℹ️  {target} already has {rel}: not seeding again")
             return False
         if resume:
