@@ -1298,5 +1298,162 @@ class FailureCauses(unittest.TestCase):
         self.assertIn("failed before recording a result (log not read: HTTP 410: Gone)", rep["runs"][0]["lines"][0])
 
 
+# ------------------------------------------------------------------ a fixed audit time (Tamara, 12-10)
+
+class FixedTime(unittest.TestCase):
+    """Ida's cron starts the audit at a fixed time; GitHub's schedule is a backup that may start hours late."""
+
+    def test_each_run_belongs_to_the_day_of_the_newest_audit_time(self):
+        import auditor
+        day = lambda now: auditor.audit_day(at(now), "23:37")
+        self.assertEqual(day("2026-12-13T23:37:20"), "2026-12-13")  # Ida's run, on time
+        self.assertEqual(day("2026-12-13T23:25:00"), "2026-12-13")  # a little early still counts
+        self.assertEqual(day("2026-12-13T23:15:00"), "2026-12-12")
+        self.assertEqual(day("2026-12-14T10:02:00"), "2026-12-13")  # the backup, next morning: Sunday's audit
+        self.assertEqual(auditor.audit_day(at("2026-12-14T10:02:00")), "2026-12-14")  # no fixed time: today
+        self.assertEqual(auditor.audit_day(at("2026-12-14T00:01:00"), "00:05"), "2026-12-14")
+
+    def test_ida_and_the_backup_skip_a_day_already_posted_and_by_hand_never(self):
+        import auditor, os, tempfile
+        done = {"audit_day": "2026-12-13", "last_run": "2026-12-13T23:37:41Z"}
+        self.assertTrue(auditor.already_done(done, "2026-12-13", "backup"))
+        self.assertTrue(auditor.already_done(done, "2026-12-13", "ida"))  # Ida late, after the backup
+        self.assertFalse(auditor.already_done(done, "2026-12-13", "hand"))
+        self.assertFalse(auditor.already_done(done, "2026-12-14", "backup"))
+        self.assertFalse(auditor.already_done(None, "2026-12-13", "backup"))
+        # The skip happens before anything is read or posted: no token, no network, no output, state untouched.
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / "state.json"
+            state.write_text(json.dumps(done))
+            env = {k: os.environ.pop(k) for k in ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_STEP_SUMMARY") if k in os.environ}
+            try:
+                code = auditor.main(["run", "--settings", str(Path(d) / "none.yml"), "--state", str(state),
+                                     "--out", str(Path(d) / "out"), "--now", "2026-12-14T10:02:00Z",
+                                     "--audit-time", "23:37", "--started-by", "backup", "--post", "--repo", "o/r"])
+            finally:
+                os.environ.update(env)
+            self.assertEqual(code, 0)
+            self.assertFalse((Path(d) / "out").exists())
+            self.assertEqual(json.loads(state.read_text()), done)
+
+    def test_the_backup_says_whether_ida_started_the_audit(self):
+        import auditor
+        from github_api import ApiError
+
+        class Api:
+            def __init__(self, runs=None, error=None): self.runs, self.error, self.paths = runs, error, []
+            def get(self, path):
+                self.paths.append(path)
+                if self.error:
+                    raise self.error
+                return {"workflow_runs": self.runs}
+
+        now = at("2026-12-14T10:02:00")
+        none = auditor.backup_note(Api([]), "o/r", now, "23:37")
+        self.assertIn("GitHub's backup schedule at 12-14 10:02 UTC, as no audit had posted for 2026-12-13", none)
+        self.assertIn("Ida didn't start it at 23:37 UTC", none)
+        failed = {"created_at": "2026-12-13T23:37:05Z", "status": "completed", "conclusion": "failure",
+                  "html_url": "https://example/run/9"}
+        older = dict(failed, created_at="2026-12-13T09:00:00Z", conclusion="success")  # before the audit time
+        one = auditor.backup_note(Api([older, failed]), "o/r", now, "23:37")
+        self.assertIn("Started by Ida or by hand since 23:37 UTC, none posted: 23:37 UTC, failure (https://example/run/9).", one)
+        self.assertNotIn("09:00", one)
+        self.assertNotIn("didn't start", one)
+        cut = auditor.backup_note(Api(error=ApiError(403, "Resource not accessible by integration")), "o/r", now, "23:37")
+        self.assertIn("Couldn't check whether Ida started it at 23:37 UTC (HTTP 403", cut)
+
+    def test_a_backup_on_monday_morning_is_sundays_audit_with_its_weekly(self):
+        import auditor
+        facts = {"now": "2026-12-14T10:02:00Z", "jurisdictions_error": None,
+                 "repos": [repo("OH", daily(10, 3, lambda k: fresh(), end="2026-12-13T05:00:00"))]}
+        now = at("2026-12-14T10:02:00")
+        state, rep, texts = auditor.outputs(facts, SETTINGS, [], None, now, day="2026-12-13", note="**Started by:** X")
+        self.assertTrue(texts["daily-log.md"].startswith("### Daily log, 2026-12-13 (audit run 12-14 10:02 UTC)\n\n"
+                                                         "**Auditor:** ran 10:02 UTC"))
+        self.assertIn("\n**Started by:** X\n", texts["daily-log.md"])
+        self.assertTrue(texts["weekly.md"].startswith("### Weekly summary, 2026-12-13"))
+        self.assertEqual((state["audit_day"], state["weekly_for"]), ("2026-12-13", "2026-12-13"))
+        # The same Sunday again (a run by hand): no second weekly. Monday's own audit: none either.
+        _, _, again = auditor.outputs(facts, SETTINGS, [], state, now + dt.timedelta(hours=2), day="2026-12-13")
+        self.assertIsNone(again["weekly.md"])
+        monday, _, texts = auditor.outputs(facts, SETTINGS, [], state, at("2026-12-14T23:37:30"), day="2026-12-14")
+        self.assertIsNone(texts["weekly.md"])
+        self.assertTrue(texts["daily-log.md"].startswith("### Daily log, 2026-12-14 (23:37 UTC)"))
+        self.assertEqual(monday["weekly_for"], "2026-12-13")
+        # Without a fixed time (the workflow before the switch), no audit day is recorded, so Ida's first start
+        # that evening isn't skipped as "already posted".
+        before, _, _ = auditor.outputs(facts, SETTINGS, [], None, now)
+        self.assertNotIn("audit_day", before)
+
+    def test_two_backup_days_in_a_row_need_you_and_idas_start_clears_it(self):
+        """Review fixed-time, 2: an expired token stops Ida's starts; the daily log alone says so quietly."""
+        import auditor
+        facts = lambda now: {"now": iso(now), "jurisdictions_error": None,
+                             "repos": [repo("OH", daily(10, 3, lambda k: fresh(), end=iso(now - dt.timedelta(hours=6))[:-1]))]}
+        run_ = lambda state, now, day, by: auditor.outputs(facts(now), SETTINGS, [], state, now, day=day,
+                                                           started_by=by, audit_repo="govbot-data/auditor")
+        s1, r1, t1 = run_(None, at("2026-12-15T10:00:00"), "2026-12-14", "backup")
+        self.assertEqual((r1["new_items"], t1["needs-you.md"]), ([], None))  # one backup day: the daily log only
+        s2, r2, t2 = run_(s1, at("2026-12-16T09:00:00"), "2026-12-15", "backup")
+        self.assertEqual([it["what"] for it in r2["new_items"]],
+                         ["The audit wasn't posted at its fixed time for 2 days in a row (since 2026-12-14); "
+                          "GitHub's backup schedule posted it, hours late"])
+        self.assertIn("journalctl --user -u govbot-auditor-start", t2["needs-you.md"])
+        self.assertIn("https://github.com/govbot-data/auditor/actions/workflows/state-auditor.yml", t2["needs-you.md"])
+        s3, r3, _ = run_(s2, at("2026-12-16T12:00:00"), "2026-12-15", "hand")  # by hand: still open
+        self.assertIn("ida:clock", s3["items"])
+        s4, r4, t4 = run_(s3, at("2026-12-16T23:37:30"), "2026-12-16", "ida")
+        self.assertNotIn("ida:clock", s4["items"])
+        self.assertNotIn("backup_days", s4)
+        self.assertIn("**Cleared:** The audit wasn't posted at its fixed time", t4["daily-log.md"])
+        # The fixed time turned off (no started_by): the count goes, so the item can't stay open for ever.
+        s5, _, _ = run_(s3, at("2026-12-16T20:07:00"), None, None)
+        self.assertNotIn("ida:clock", s5["items"])
+        self.assertNotIn("backup_days", s5)
+
+    def test_the_format_window_starts_at_the_last_audit(self):
+        """Review fixed-time, 1: Ida posted 12-13 at 23:37, missed 12-14, and the backup ran 12-15 10:00.
+        A format run at 12-14 05:00 was in neither audit's last 24 h."""
+        r = repo("OH", daily(10, 3, lambda k: fresh(), end="2026-12-14T04:00:00"),
+                 format_runs=[{"created_at": "2026-12-14T05:00:00Z", "status": "completed", "conclusion": "success"}])
+        state = {"last_run": "2026-12-13T23:37:40Z"}
+        _, rep = audit([r], now=at("2026-12-15T10:00:00"), state=state)
+        self.assertEqual((rep["format_ran"], rep["format_not_run"]), (["OH"], []))
+        # An audit rerun an hour after the last still looks back 24 h.
+        _, rep = audit([copy.deepcopy(r)], now=at("2026-12-14T23:00:00"), state={"last_run": "2026-12-14T22:00:00Z"})
+        self.assertEqual(rep["format_ran"], ["OH"])
+
+
+    def test_new_bills_dont_change_which_day_the_weekly_is_for(self):
+        """#474's CI: the new-bills loop's `day` overwrote the audit day, so a Sunday with new bills posted no
+        weekly, and a Thursday whose newest bills were from a Sunday posted one."""
+        def oh(seen):
+            return repo("OH", daily(10, 3, lambda k: fresh(), end="2026-12-13T05:00:00"), new_bills_seen=seen)
+        _, rep = audit([oh({"2026-12-12": 5})], now=at("2026-12-13T23:37:30"))  # Sunday; new bills on Saturday
+        self.assertEqual([nb[:3] for nb in rep["new_bills"]], [("OH", "2026-12-12", 5)])
+        self.assertIsNotNone(rep["weekly"])
+        _, rep = audit([oh({"2026-12-13": 5})], now=at("2026-12-17T23:37:30"))  # Thursday; new bills on Sunday
+        self.assertIsNone(rep["weekly"])
+
+    def test_the_weekly_covers_the_time_since_the_last_weekly(self):
+        """Review fixed-time, 4: last week's weekly was posted by a late backup (Mon 10:00), this one by Ida
+        (Sun 23:37), under 7 days later. An item cleared by that backup audit was listed then, not again."""
+        def cleared(what, at_):
+            return {"repo": None, "name": "x", "kind": "x", "what": what, "since": "2026-12-01T00:00:00Z",
+                    "opened_at": "2026-12-01T00:00:00Z", "last_seen": at_, "cleared_at": at_, "cleared_after_run": at_,
+                    "check": "x"}
+        state = {"last_run": "2026-12-19T23:37:00Z", "weekly_for": "2026-12-13", "weekly_at": "2026-12-14T10:00:00Z",
+                 "cleared": {"a": cleared("listed last week", "2026-12-14T10:00:00Z"),
+                             "b": cleared("cleared on Tuesday", "2026-12-15T23:37:00Z")}}
+        new, rep = audit([repo("OH", daily(10, 3, lambda k: fresh(), end="2026-12-20T05:00:00"))],
+                         now=at("2026-12-20T23:37:30"), state=state)
+        self.assertEqual([c["what"] for c in rep["weekly"]["cleared"]], ["cleared on Tuesday"])
+        self.assertEqual(new["weekly_at"], "2026-12-20T23:37:30Z")
+        # No weekly before (the first after the switch): the last 7 days, as before.
+        _, rep = audit([repo("OH", daily(10, 3, lambda k: fresh(), end="2026-12-20T05:00:00"))],
+                       now=at("2026-12-20T23:37:30"), state=dict(state, weekly_at=None))
+        self.assertEqual(sorted(c["what"] for c in rep["weekly"]["cleared"]), ["cleared on Tuesday", "listed last week"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
