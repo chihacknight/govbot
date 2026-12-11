@@ -1,0 +1,1515 @@
+#!/usr/bin/env python3
+"""Offline tests for the state auditor. Run: cd actions/state-auditor && python3 test_state_auditor.py
+
+Real data: fixtures/history.json (every run of the running scraper repos 2026-09-25 →
+12-05, their summaries and warning histories, fetched read-only). Replayed day by day at 20:00 UTC:
+- October: VI, GU and PA reach "needs you" by their third stale scheduled run;
+- the Oct–Nov outage (all 9 running repos red, Python 3.9; logs unread, so not a confirmed cause): one fleet
+  item, and each state reaching 3 bad runs opens its own item too (Tamara, 12-10);
+- 11-29 → 12-05: GitHub dropped one day's scheduled runs for every repo: one fleet line, no items.
+Hand-made facts cover what those days don't: stuck runs, Ida offline, missed runs, a schedule
+switched off, skipped bills, settings mistakes, new bills.
+"""
+import copy
+import datetime as dt
+import json
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import yaml  # noqa: E402
+
+import render  # noqa: E402
+import settings as settings_mod  # noqa: E402
+from judge import iso, judge, ts  # noqa: E402
+from replay import facts_at, replay  # noqa: E402
+
+HISTORY = json.loads((HERE / "fixtures/history.json").read_text())
+SETTINGS = yaml.safe_load((HERE / "audit-settings.example.yml").read_text())
+EVIDENCE_STARTS = "2026-10-02T00:00:00Z"  # warning_history entries begin 10-02
+D = dt.date.fromisoformat
+
+
+def at(s):
+    return ts(s if s.endswith("Z") else s + "Z")
+
+
+_october = None
+
+
+def october_to_december():
+    """One replay 10-02 → 12-05, shared by the tests that read it."""
+    global _october
+    if _october is None:
+        _october = replay(HISTORY, SETTINGS, D("2026-10-02"), D("2026-12-05"), since=EVIDENCE_STARTS)
+    return _october
+
+
+def opened(days, prefix=""):
+    return [(t.date().isoformat(), it["what"]) for t, _, rep in days for it in rep["new_items"]
+            if it["what"].startswith(prefix)]
+
+
+class RealDays(unittest.TestCase):
+    def test_october_vi_gu_pa_by_third_stale_run(self):
+        days = [d for d in october_to_december() if d[0].date() <= D("2026-10-29")]
+        for name in ("VI", "GU", "PA"):
+            first = next(((t, it) for t, _, rep in days for it in rep["new_items"]
+                          if it.get("name") == name and it["kind"] in ("not_updated", "failed")), None)
+            self.assertIsNotNone(first, f"{name} never reached needs you")
+            t, it = first
+            # opened at the first 20:00 audit after its third stale scheduled run had finished
+            self.assertGreaterEqual(it["count"], 3, name)
+            prev = [rep for tt, _, rep in days if tt == t - dt.timedelta(days=1)]
+            if prev:
+                row = next((r for r in prev[0]["runs"] if r["name"] == name), None)
+                self.assertTrue(row is None or row["streak"][0] < 3, f"{name} should have opened a day earlier")
+
+    def test_october_lists_every_other_item(self):
+        """Everything else October raises, for Tamara to check against silent-failures-audit.md."""
+        items = opened([d for d in october_to_december() if d[0].date() <= D("2026-10-29")])
+        names = sorted({w.split(":")[0] for _, w in items})
+        self.assertEqual(names, ["DC", "GU", "MI", "MP", "NJ", "OH", "PA", "USA", "VI"])
+        unknown = sorted({w.split(":")[0] for _, w in items if "no readable result" in w})
+        # warning_history has entries for only a few October days in these repos; their summaries expired
+        self.assertEqual(unknown, ["DC", "MI", "MP", "NJ", "OH", "USA"])
+
+    def test_outage_is_one_fleet_item_and_each_states_own(self):
+        """The 10-30 to 11-01 outage (9 states, logs unread): one fleet item, which says a shared cause isn't
+        confirmed. Tamara, 12-10 (the strict rule): an unconfirmed grouping keeps no failure out of a state's
+        streak, so each state that reaches 3 bad runs needs you too, on the day it does."""
+        days = [d for d in october_to_december() if D("2026-10-30") <= d[0].date() <= D("2026-11-26")]
+        items = opened(days)
+        self.assertEqual([w for _, w in items if w.startswith("Fleet")],
+                         ["Fleet: 9 states failing on the same days, 3 days in a row (9 repos on 2026-11-01); "
+                          "their logs weren't read, so a shared cause isn't confirmed"])
+        self.assertEqual([(d, w.split(":")[0]) for d, w in items if not w.startswith("Fleet")],
+                         [("2026-10-30", "MI"), ("2026-10-31", "DC"), ("2026-10-31", "NJ"),
+                          ("2026-11-01", "MP"), ("2026-11-01", "OH"), ("2026-11-01", "USA")])
+        self.assertTrue(all("its log wasn't read" in w for _, w in items if not w.startswith("Fleet")))
+        lines = [line for _, _, rep in days[:2] for line in rep["fleet"]]
+        self.assertEqual(len(lines), 2)  # day 1 and 2: a fleet line in the daily log, not a fleet item yet
+
+    def test_fleet_item_clears_after_the_outage(self):
+        days = october_to_december()
+        state = next(s for t, s, _ in days if t.date() == D("2026-11-30"))
+        self.assertEqual([k for k in state["items"] if k.startswith("fleet:")], [])
+
+    def test_dropped_day_is_one_fleet_line(self):
+        days = [d for d in october_to_december() if d[0].date() >= D("2026-11-29")]
+        lines = [(t.date(), line) for t, _, rep in days for line in rep["fleet"] if "dropped for everyone" in line]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertEqual([w for _, w in opened(days) if "no scheduled run" in w], [])
+
+    def test_dc_three_fallbacks_in_december(self):
+        """DC fell back to its old data on 12-01, 12-03 and 12-04 (green runs), then updated 12-05. Under the
+        strict rule (Tamara, 12-10) DC's item opened in the outage (10-31) and cleared with its 11-28 update; the
+        December fallbacks bring it back on 12-04 as the same item (back within 2 runs), not a new one."""
+        days = october_to_december()
+        dec4 = next(s for t, s, _ in days if t.date() == D("2026-12-04"))
+        it = dec4["items"]["stale:govbot-openstates-scrapers/dc-legislation"]
+        self.assertEqual(it["what"], "DC: data not updated for 3 scheduled runs in a row: error not recorded; kept the last data")
+        self.assertEqual(it["opened_at"][:10], "2026-10-31")
+        nov28 = next(s for t, s, _ in days if t.date() == D("2026-11-28"))
+        self.assertNotIn("stale:govbot-openstates-scrapers/dc-legislation", nov28["items"])
+        self.assertNotIn("stale:govbot-openstates-scrapers/dc-legislation", days[-1][1]["items"])
+
+
+class Determinism(unittest.TestCase):
+    def test_same_inputs_same_output(self):
+        t = at("2026-12-05T20:00:00")
+        state = next(s for tt, s, _ in october_to_december() if tt.date() == D("2026-12-02"))
+        a = judge(facts_at(HISTORY, t, EVIDENCE_STARTS), SETTINGS, copy.deepcopy(state), t)
+        b = judge(facts_at(HISTORY, t, EVIDENCE_STARTS), SETTINGS, copy.deepcopy(state), t)
+        self.assertEqual(json.dumps(a, sort_keys=True, default=str), json.dumps(b, sort_keys=True, default=str))
+        self.assertEqual(render.daily_log(a[1]), render.daily_log(b[1]))
+
+    def test_three_days_late_equals_three_daily_runs(self):
+        days = october_to_december()
+        start = next(s for t, s, _ in days if t.date() == D("2026-11-30"))
+        daily = next(s for t, s, _ in days if t.date() == D("2026-12-03"))
+        t = at("2026-12-03T20:00:00")
+        late, _ = judge(facts_at(HISTORY, t, EVIDENCE_STARTS), SETTINGS, copy.deepcopy(start), t)
+        self.assertEqual({k: (v["since"], v["count"]) for k, v in late["items"].items()},
+                         {k: (v["since"], v["count"]) for k, v in daily["items"].items()})
+        self.assertEqual({k: sorted(v) for k, v in late["verdicts"].items()},
+                         {k: sorted(v) for k, v in daily["verdicts"].items()})
+
+
+# ------------------------------------------------------------------ hand-made facts
+
+NOW = at("2026-12-10T20:00:00")
+
+
+def run(i, created, event="schedule", status="completed", conclusion="success", summary=None, hours_long=1.0,
+        runner="GitHub Actions 1", waiting=False):
+    c = at(created)
+    done = c + dt.timedelta(hours=hours_long)
+    return {"id": i, "event": event, "status": status, "conclusion": conclusion if status == "completed" else None,
+            "created_at": iso(c), "html_url": f"https://example/run/{i}", "started_at": iso(c),
+            "completed_at": iso(done) if status == "completed" else None, "runner_name": runner,
+            "waiting_self_hosted": waiting, "summary": summary, "summary_error": None if summary else "no audit-summary artifact",
+            "known": False}
+
+
+def fresh(before=100, after=100, **kw):
+    s = {"source": "🕷️ Fresh scrape", "status": "✅ Success", "failure_type": "NONE", "bills": after,
+         "error_count": 0, "errors": [], "skipped_count": 0, "skipped_items": [],
+         "distinct_bills_before": before, "distinct_bills_after": after}
+    s.update(kw)
+    return s
+
+
+def fallback(ft="UNKNOWN"):
+    return {"source": "📦 Nightly fallback", "status": "✅ Success", "failure_type": ft, "bills": 0,
+            "error_count": 3, "errors": ["Traceback (most recent call last):"], "skipped_count": 0,
+            "skipped_items": [], "distinct_bills_before": 100, "distinct_bills_after": 100}
+
+
+def repo(name, runs, runner="github", schedule="0 4 * * *", state=None, session=None, **kw):
+    st = state or name.split()[0].lower()
+    r = {"name": name, "state": st, "session": session, "kind": "pair" if session else "old",
+         "scraper": f"org/{name.lower().replace(' ', '-')}-scraper", "data": f"data/{name.lower().replace(' ', '-')}",
+         "schedule": schedule, "runner": runner, "seeded": False, "cron_live": [schedule] if schedule != "manual" else [],
+         "workflow_state": "active", "runs": runs, "warning_history": None, "new_bills_seen": {},
+         "format_runs": [], "errors": []}
+    r.update(kw)
+    return r
+
+
+def daily(i0, days, summary_fn, end="2026-12-10T05:00:00"):
+    e = at(end)
+    return [run(i0 + k, iso(e - dt.timedelta(days=days - 1 - k))[:-1], summary=summary_fn(k)) for k in range(days)]
+
+
+def audit(repos, now=NOW, settings_doc=SETTINGS, state=None):
+    return judge({"now": iso(now), "jurisdictions_error": None, "repos": repos}, settings_doc, state, now)
+
+
+class HandMade(unittest.TestCase):
+    def healthy(self, n):
+        return [repo(f"H{k}", daily(1000 * (k + 1), 4, lambda _: fresh())) for k in range(n)]
+
+    def test_skipped_bills_line_and_heads_up(self):
+        pa_errors = [f"12:32:55 ERROR openstates: Bill {b} did not scrape due to the page scraping error. Skip"
+                     for b in ("SB 64", "SB 806", "HB 193", "HB 2408")]
+        s = lambda k: fresh(5276, 5284, error_count=4, errors=pa_errors)  # noqa: E731
+        _, rep = audit([repo("PA", daily(1, 3, s))] + self.healthy(2))
+        text = render.daily_log(rep)
+        self.assertIn("PA: updated, 4 bills skipped (page errors): SB 64, SB 806, HB 193, HB 2408", text)
+        self.assertIn("PA: skipped 3 scheduled runs in a row: HB 193, HB 2408, SB 64, SB 806 (page errors)", text)
+        self.assertNotIn("deletions", text)
+        self.assertEqual(rep["new_items"], [])  # a heads-up, not "needs you"
+
+    def test_skips_beyond_five_lines_are_flagged(self):
+        errs = [f"ERROR openstates: Bill HB {n} did not scrape due to the page scraping error. Skip" for n in range(5)]
+        _, rep = audit([repo("PA", daily(1, 1, lambda k: fresh(errors=errs, error_count=9)))])
+        self.assertIn("possibly more (only the first 5 error lines are kept)", render.daily_log(rep))
+
+    def test_counts_not_recorded_is_never_zero(self):
+        s = lambda k: fresh(2688, 2688, bills=None, duration="N/A")  # noqa: E731
+        _, rep = audit([repo("OH", daily(1, 1, s))])
+        text = render.daily_log(rep)
+        self.assertIn("OH: counts not recorded", text)
+        self.assertIn("OH no new bills", text)
+        self.assertNotIn("likely", text)  # never the summary's guesses
+
+    def test_three_fallbacks_need_you_manual_runs_dont_count(self):
+        runs = daily(1, 3, lambda k: fallback("H4_SERVER_DOWN"))
+        runs.append(run(99, "2026-12-10T08:00:00", event="workflow_dispatch", summary=fresh(100, 101)))
+        _, rep = audit([repo("PA", runs)])
+        self.assertEqual([it["what"] for it in rep["new_items"]],
+                         ["PA: data not updated for at least 3 scheduled runs in a row: the site was down (server errors); kept the last data"])
+
+    def test_failed_runs_and_unknown(self):
+        failed = daily(1, 3, lambda k: None)
+        for r in failed:
+            r["conclusion"] = "failure"
+        _, rep = audit([repo("CT 2025", failed, session="2025", state="ct")])
+        self.assertEqual(rep["new_items"][0]["kind"], "failed")
+        self.assertIn("failed before recording a result", rep["new_items"][0]["what"])
+        _, rep = audit([repo("XX", daily(10, 3, lambda k: None))])
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["unknown"])
+
+    def test_stuck_run_and_ida_offline(self):
+        ida = repo("MA 194th", [run(1, "2026-12-09T10:00:00", event="workflow_dispatch", status="queued", runner=None,
+                                    waiting=True)], runner="self-hosted", schedule="manual", session="194th", state="ma")
+        fl = repo("FL 2027", [run(2, "2026-12-09T12:00:00", event="workflow_dispatch", status="queued", runner=None,
+                                  waiting=True)], runner="self-hosted", schedule="manual", session="2027", state="fl")
+        gh = repo("NJ", [run(3, "2026-12-09T05:00:00", status="in_progress")])
+        _, rep = audit([ida, fl, gh])
+        whats = sorted(it["what"] for it in rep["new_items"])
+        self.assertEqual(len(whats), 2)
+        self.assertTrue(whats[0].startswith("Ida offline? FL 2027, MA 194th waiting for a self-hosted runner since 2026-12-09 10:00"))
+        self.assertTrue(whats[1].startswith("NJ: run in progress for 39 h"))
+
+    def test_missed_runs_30_and_54_hours(self):
+        late40 = repo("AA", daily(1, 3, lambda k: fresh(), end="2026-12-09T04:00:00"))
+        late60 = repo("BB", daily(10, 3, lambda k: fresh(), end="2026-12-08T08:00:00"))
+        _, rep = audit([late40, late60] + self.healthy(3))
+        self.assertIn("AA: no scheduled run for 40 h", rep["run_problems"])
+        self.assertEqual([it["what"] for it in rep["new_items"]], ["BB: no scheduled run for 60 h"])
+
+    def test_every_repo_late_is_one_fleet_line(self):
+        repos = [repo(f"R{k}", daily(100 * k, 3, lambda _: fresh(), end="2026-12-08T04:00:00")) for k in range(4)]
+        _, rep = audit(repos)
+        self.assertEqual(rep["new_items"], [])
+        self.assertEqual(len(rep["fleet"]), 1)
+        self.assertIn("No scheduled scrape was created for any of the 4", rep["fleet"][0])
+
+    def test_schedule_switched_off_by_github(self):
+        _, rep = audit([repo("GU", daily(1, 2, lambda k: fresh()), workflow_state="disabled_inactivity")])
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["disabled"])
+        self.assertIn("60 days without repository activity", rep["new_items"][0]["what"])
+
+    def test_same_item_when_it_comes_back_within_two_runs(self):
+        bad = lambda k: fallback()  # noqa: E731
+        runs = daily(1, 3, bad, end="2026-12-07T05:00:00")
+        s1, rep1 = audit([repo("VI", runs)], now=at("2026-12-07T20:00:00"))
+        self.assertEqual(len(rep1["new_items"]), 1)
+        runs2 = runs + [run(10, "2026-12-08T05:00:00", summary=fresh())]
+        s2, rep2 = audit([repo("VI", runs2)], now=at("2026-12-08T20:00:00"), state=s1)
+        self.assertEqual(s2["items"], {})
+        runs3 = runs2 + daily(20, 3, bad, end="2026-12-11T05:00:00")
+        s3, rep3 = audit([repo("VI", runs3)], now=at("2026-12-11T20:00:00"), state=s2)
+        self.assertEqual(rep3["new_items"], [])  # the same item, not announced again
+        self.assertEqual(list(s3["items"].values())[0]["since"], runs[0]["created_at"])
+
+    def test_new_bills_never_zero_without_knowing(self):
+        a = repo("VA 2027", daily(1, 1, lambda k: fresh(489, 490)), session="2027", state="va",
+                 new_bills_seen={"2026-12-10": 1}, format_runs=[{"created_at": "2026-12-10T06:00:00Z", "status": "completed", "conclusion": "success"}])
+        b = repo("NC 2025", daily(10, 1, lambda k: fresh()), session="2025", state="nc",
+                 format_runs=[{"created_at": "2026-12-10T06:00:00Z", "status": "completed", "conclusion": "success"}])
+        c = repo("OK 2027", daily(20, 1, lambda k: fresh()), session="2027", state="ok", format_runs=[])
+        d = repo("TX 90R", daily(30, 1, lambda k: fresh(0, 1855)), session="90R", state="tx", new_bills_seen={"2026-12-10": 1855})
+        e = repo("CT 2025", daily(40, 1, lambda k: fresh()), session="2025", state="ct", new_bills_seen=None)
+        _, rep = audit([a, b, c, d, e])
+        text = render.daily_log(rep)
+        self.assertIn("VA 2027 +1", text)
+        self.assertIn("TX 90R +1,855 (first run: every bill counts as new)", text)
+        self.assertIn("no new bills (format ran): NC 2025", text)
+        self.assertIn("format didn't run: OK 2027", text)
+        self.assertIn("no new-bill record yet (format hasn't written one): CT 2025", text)
+        self.assertNotRegex(text, r"\+0\b")
+
+    def test_proxy_time_not_cost(self):
+        r = repo("AR 2027", daily(1, 1, lambda k: fresh(), ), runner="proxy", session="2027", state="ar")
+        r["runs"][0]["completed_at"] = iso(at(r["runs"][0]["started_at"]) + dt.timedelta(minutes=90))
+        ida = repo("TX 89R", [run(5, "2026-12-10T03:00:00", event="workflow_dispatch", summary=fresh(), runner="ida-3")],
+                   runner="proxy", session="89R", state="tx", schedule="manual")
+        _, rep = audit([r, ida])
+        self.assertIn("**Proxy:** 1 runs, 1.5 h (AR 2027 1.5 h). Time, not cost.", render.daily_log(rep))
+
+    def test_cron_mismatch_is_a_health_line(self):
+        _, rep = audit([repo("NC 2025", daily(1, 1, lambda k: fresh()), schedule="27 4 * * *", cron_live=["0 4 * * *"])])
+        self.assertIn("NC 2025: live `0 4 * * *`, jurisdictions.yml `27 4 * * *`", render.daily_log(rep))
+
+    def test_unreadable_repo_is_named_and_keeps_its_items(self):
+        s1, _ = audit([repo("VI", daily(1, 3, lambda k: fallback()))])
+        broken = repo("VI", [], errors=["run history: HTTP 502: Server Error"])
+        s2, rep = audit([broken], now=NOW + dt.timedelta(days=1), state=s1)
+        self.assertIn("VI: run history: HTTP 502: Server Error", rep["unreadable"])
+        self.assertEqual(list(s2["items"]), list(s1["items"]))
+
+
+class BadDays(unittest.TestCase):
+    def test_streak_items_survive_slimmed_verdicts(self):
+        """The newest bad run is 10+ days old: its verdict is stored slim, the items still build."""
+        s1, rep1 = audit([repo("VI", daily(1, 3, lambda k: fallback()))])
+        self.assertEqual(len(rep1["new_items"]), 1)
+        s2, _ = audit([repo("VI", [])], now=NOW + dt.timedelta(days=10), state=s1)
+        s3, rep3 = audit([repo("VI", [])], now=NOW + dt.timedelta(days=11), state=s2)
+        self.assertEqual(rep3["new_items"], [])
+        item = s3["items"]["stale:org/vi-scraper"]
+        self.assertIn("data not updated", item["what"])
+        self.assertEqual(item["evidence"], "https://example/run/3")
+        self.assertEqual(sorted(s3["verdicts"]["org/vi-scraper"]["3"]),
+                         sorted(["id", "event", "scheduled", "created_at", "result", "final", "reason", "html_url", "via",
+                                 "cause"]))
+
+    def test_unreadable_jurisdictions_keeps_everything(self):
+        s1, _ = audit([repo("VI", daily(1, 3, lambda k: fallback()))])
+        facts = {"now": iso(NOW), "jurisdictions_error": "HTTP 502", "repos": []}
+        s2, rep = judge(facts, SETTINGS, s1, NOW + dt.timedelta(days=1))
+        for key in ("items", "cleared", "verdicts"):
+            self.assertEqual(s2[key], s1[key])
+        self.assertEqual(s2["last_run"], s1["last_run"])
+        self.assertEqual(rep["new_items"], [])
+        self.assertIn("Couldn't read jurisdictions.yml", render.daily_log(rep))
+
+    def test_failed_summary_fetch_is_retried(self):
+        r = run(1, "2026-12-10T05:00:00")
+        r["summary_error"], r["fetch_failed"] = "summary could not be fetched", True
+        s1, rep1 = audit([repo("VI", [r])])
+        self.assertEqual(s1["verdicts"].get("org/vi-scraper"), {})  # not final: nothing saved as unknown
+        self.assertIn("result unknown", " ".join(l for x in rep1["runs"] for l in x["lines"]))
+        r2 = dict(r, summary=fresh(), summary_error=None, fetch_failed=False)
+        s2, _ = audit([repo("VI", [r2])], now=NOW + dt.timedelta(hours=24), state=s1)
+        self.assertEqual(s2["verdicts"]["org/vi-scraper"]["1"]["result"], "updated")
+        # after two days the unknown is kept as final, so it stops being fetched
+        s3, _ = audit([repo("VI", [r])], now=NOW + dt.timedelta(hours=60))
+        self.assertTrue(s3["verdicts"]["org/vi-scraper"]["1"]["final"])
+
+    def test_unreadable_jurisdictions_day_says_not_checked(self):
+        """Nothing was read: no section may look like a quiet day, the open items stay open."""
+        s1, _ = audit([repo("VI", daily(1, 3, lambda k: fallback()))])
+        sunday = NOW + dt.timedelta(days=(6 - NOW.weekday()) % 7 or 7)
+        facts = {"now": iso(sunday), "jurisdictions_error": "HTTP 502: Bad Gateway", "repos": []}
+        s2, rep = judge(facts, SETTINGS, s1, sunday)
+        log = render.daily_log(rep)
+        lines = {l.split(":**")[0].strip("*- "): l for l in log.splitlines() if l.startswith("**")}
+        for section in ("Needs you", "Runs", "New bills (recorded by format)", "Proxy", "Health"):
+            self.assertIn("not checked", lines[section], section)
+        self.assertIn("1 open from before, kept open", lines["Needs you"])
+        for quiet in ("none finished", "nothing to report", "no runs through the proxy", "every live cron matches",
+                      "all inputs read", "nothing new"):
+            self.assertNotIn(quiet, log)
+        self.assertEqual(list(s2["items"]), ["stale:org/vi-scraper"])
+        self.assertIsNone(render.needs_you(rep))
+        week = render.weekly(rep)
+        self.assertIn("not checked today", week)
+        self.assertIn("data not updated", week)
+
+    def test_failed_inputs_say_not_checked(self):
+        """One repo's run history, one workflow file, one proxy run's jobs unreadable: each section names them."""
+        ok = repo("OH", daily(1, 1, lambda k: fresh()))
+        no_history = repo("PA", [], errors=["run history: HTTP 502: Bad Gateway"])
+        no_cron = repo("NJ", daily(10, 1, lambda k: fresh()), cron_live=None,
+                       errors=["workflow file: HTTP 502: Bad Gateway"])
+        jobs_lost = daily(20, 1, lambda k: fresh())
+        jobs_lost[0].update(runner_name=None, jobs_failed=True)
+        proxy = repo("AR 2027", jobs_lost, runner="proxy", session="2027", state="ar",
+                     errors=["jobs of run 20: HTTP 502: Bad Gateway"])
+        _, rep = audit([ok, no_history, no_cron, proxy])
+        log = render.daily_log(rep)
+        self.assertIn("**Runs not checked** (run history unreadable; their open items kept): PA", log)
+        self.assertIn("not checked (run history unreadable): PA", log)
+        self.assertIn("Not checked (run or job history unreadable): AR 2027", log)
+        self.assertNotIn("no runs through the proxy since the last log", log)
+        health = next(l for l in log.splitlines() if l.startswith("**Health:**"))
+        self.assertIn("some inputs unreadable", health)
+        self.assertIn("live cron not checked (workflow file unreadable): NJ", health)
+        self.assertIn("every other live cron matches", health)
+        self.assertNotIn("all inputs read", health)
+
+    def test_unreadable_warning_history_is_retried(self):
+        """No summary and warning_history.json unreadable: not saved as a final unknown for 48 h."""
+        r = run(1, "2026-12-10T05:00:00")
+        bad = dict(errors=["warning_history.json: HTTP 502: Bad Gateway"])
+        s1, rep1 = audit([repo("VI", [r], **bad)])
+        self.assertEqual(s1["verdicts"].get("org/vi-scraper"), {})
+        self.assertIn("warning_history.json couldn't be read", " ".join(l for x in rep1["runs"] for l in x["lines"]))
+        wh = {"2026-12-10": {"failure_type": "NONE"}}
+        s2, _ = audit([repo("VI", [r], warning_history=wh)], now=NOW + dt.timedelta(hours=24), state=s1)
+        self.assertEqual(s2["verdicts"]["org/vi-scraper"]["1"]["result"], "updated")
+        s3, _ = audit([repo("VI", [r], **bad)], now=NOW + dt.timedelta(hours=60))
+        self.assertTrue(s3["verdicts"]["org/vi-scraper"]["1"]["final"])
+
+    def test_removed_repo_items_close_as_no_longer_checked(self):
+        """A repo dropped from jurisdictions.yml: named in the log, its item closed, never "cleared"."""
+        sunday = NOW + dt.timedelta(days=(6 - NOW.weekday()) % 7 or 7)
+        morning = iso(sunday - dt.timedelta(hours=15))[:-1]
+        oh = lambda: repo("OH", daily(10, 3, lambda k: fresh()) + daily(40, 1, lambda k: fresh(), end=morning))
+        nj = lambda: repo("NJ", daily(20, 1, lambda k: fresh(), end=morning))
+        s1, _ = audit([repo("VI", daily(1, 3, lambda k: fallback())), repo("OH", daily(10, 3, lambda k: fresh()))])
+        self.assertIn("stale:org/vi-scraper", s1["items"])
+        s2, rep = audit([oh(), nj()], now=sunday, state=s1)
+        log = render.daily_log(rep)
+        self.assertIn("**The auditor's list from jurisdictions.yml, since the last run:** added: NJ; "
+                      "no longer listed, not checked: VI.", log)
+        self.assertIn("Closed, not fixed: VI: data not updated", log)
+        self.assertIn("no longer checked (not in the auditor's list from jurisdictions.yml)", log)  # review #467, 4
+        self.assertNotIn("removed from jurisdictions.yml", log)
+        self.assertEqual(s2["items"], {})
+        self.assertEqual(s2["cleared"], {})
+        self.assertIn("stale:org/vi-scraper", s2["closed"])
+        week = render.weekly(rep)
+        self.assertNotIn("Cleared this week", week)
+        self.assertIn("No longer checked this week** (not in the auditor's list from jurisdictions.yml", week)
+        self.assertEqual(sorted(s2["repos"]), ["org/nj-scraper", "org/oh-scraper"])
+        # the next day: nothing to repeat
+        _, rep3 = audit([oh(), nj()], now=sunday + dt.timedelta(hours=12), state=s2)
+        self.assertEqual((rep3["list_added"], rep3["list_removed"]), ([], []))
+
+    def test_no_list_changes_from_a_state_without_a_repo_list(self):
+        """Review #467, 1: the live state.json has no "repos", and its verdicts include sessions archived days
+        before (#451, #459). Today's list is saved and nothing is compared; the next run compares."""
+        archived = repo("AZ 57th", daily(30, 2, lambda k: fresh(), end="2026-12-06T05:00:00"))
+        s1, _ = audit([repo("VI", daily(1, 3, lambda k: fallback())), repo("OH", daily(10, 3, lambda k: fresh())),
+                       archived])
+        del s1["repos"]
+        s2, rep = audit([repo("OH", daily(10, 3, lambda k: fresh())), repo("NJ", daily(20, 1, lambda k: fresh()))],
+                        now=NOW + dt.timedelta(days=1), state=s1)
+        self.assertEqual((rep["list_added"], rep["list_removed"]), ([], []))
+        self.assertEqual(rep["list_first"], 2)
+        self.assertIn("the auditor's list (2 repos) is saved for the first time", render.daily_log(rep))
+        # VI and AZ aren't checked today, whatever the last list was: their open items close, not fixed
+        self.assertEqual(sorted(it["name"] for it in rep["closed_items"]), ["AZ 57th", "VI"])
+        self.assertEqual(sorted(s2["repos"]), ["org/nj-scraper", "org/oh-scraper"])
+        _, rep = audit([repo("OH", daily(10, 3, lambda k: fresh()))], now=NOW + dt.timedelta(days=2), state=s2)
+        self.assertEqual((rep["list_added"], rep["list_removed"], rep["list_first"]), ([], ["NJ"], None))
+
+    def test_no_list_changes_when_jurisdictions_unreadable(self):
+        s1, _ = audit([repo("VI", daily(1, 3, lambda k: fallback()))])
+        facts = {"now": iso(NOW), "jurisdictions_error": "HTTP 502", "repos": []}
+        s2, rep = judge(facts, SETTINGS, s1, NOW + dt.timedelta(days=1))
+        self.assertEqual((rep["list_added"], rep["list_removed"], rep["closed_items"]), ([], [], []))
+        self.assertEqual(s2["repos"], s1["repos"])
+        self.assertEqual(s2["closed"], {})
+
+    def test_a_repo_put_back_reopens_its_closed_item(self):
+        """Review #467, 3: removed, then put back within 14 days with the same problem: its item reopens with
+        its old opened_at and since, isn't posted as new, and isn't left under "No longer checked"."""
+        vi = lambda end: repo("VI", daily(1, 3, lambda k: fallback(), end=end))  # noqa: E731
+        oh = lambda: repo("OH", daily(10, 3, lambda k: fresh()))  # noqa: E731
+        s1, _ = audit([vi("2026-12-10T05:00:00"), oh()])
+        first = s1["items"]["stale:org/vi-scraper"]
+        s2, _ = audit([oh()], now=NOW + dt.timedelta(days=1), state=s1)
+        self.assertIn("stale:org/vi-scraper", s2["closed"])
+        back = repo("VI", daily(1, 3, lambda k: fallback(), end="2026-12-10T05:00:00")
+                    + daily(50, 2, lambda k: fallback(), end="2026-12-13T05:00:00"))
+        s3, rep = audit([back, oh()], now=NOW + dt.timedelta(days=3), state=s2)
+        it = s3["items"]["stale:org/vi-scraper"]
+        self.assertEqual((it["opened_at"], it["since"]), (first["opened_at"], first["since"]))
+        self.assertNotIn("VI", [i["name"] for i in rep["new_items"]])
+        self.assertEqual(s3["closed"], {})
+        self.assertEqual(rep["list_added"], ["VI"])
+        # Tamara, 12-10: still broken when it's checked again, so it needs fixing now: posted as "Back".
+        self.assertEqual([i["name"] for i in rep["back_items"]], ["VI"])
+        self.assertIn("- Back: **VI: data not updated", render.needs_you(rep))
+        self.assertIn("(back since at least 2026-12-08;", render.needs_you(rep))  # unchecked while off the list
+
+    def test_a_problem_back_after_clearing_is_posted_as_back(self):
+        """Tamara, 12-10: Needs you is only what needs fixing now. A problem that clears (fixed itself: daily
+        log and weekly summary only) and comes back within 2 runs is the same item, not a new one, but it needs
+        fixing again: the Needs-you post lists it as "Back", with when it came back and when it first opened.
+        (DC on 12-04 and PA on 12-02 came back with no post.)"""
+        bad = lambda i0, end: failing(i0, 3, "ValueError: broken", end=end)  # noqa: E731
+        runs = bad(1, "2026-12-03T05:00:00")
+        s1, rep = audit([repo("XX", runs)], now=at("2026-12-03T20:00:00"))
+        self.assertEqual([i["name"] for i in rep["new_items"]], ["XX"])
+        opened_at = s1["items"]["stale:org/xx-scraper"]["opened_at"]
+        runs += daily(10, 1, lambda _: fresh(), end="2026-12-04T05:00:00")
+        s2, rep = audit([repo("XX", runs)], now=at("2026-12-04T20:00:00"), state=s1)
+        self.assertEqual(rep["open_items"], [])
+        self.assertIsNone(render.needs_you(rep))  # cleared: no post
+        # Tamara, 12-10: named in the daily log on the day it clears ("cleared": the auditor can't tell who fixed it)
+        cleared_line = ("**Cleared:** XX: failed at least 3 scheduled runs in a row: `ValueError: broken` (open since "
+                        "2026-12-03); no longer in Needs you.")
+        self.assertIn(cleared_line, render.daily_log(rep))
+        runs += bad(20, "2026-12-07T05:00:00")
+        for day, n in (("2026-12-05", 5), ("2026-12-06", 6)):  # 1 and 2 failures back: not a streak yet
+            s2, rep = audit([repo("XX", runs[:n])], now=at(f"{day}T20:00:00"), state=s2)
+            self.assertIsNone(render.needs_you(rep))
+            self.assertNotIn("**Cleared:**", render.daily_log(rep))  # only on the day it clears
+        s3, rep = audit([repo("XX", runs)], now=at("2026-12-07T20:00:00"), state=s2)
+        self.assertEqual(rep["new_items"], [])
+        back, = rep["back_items"]
+        self.assertEqual((back["name"], back["opened_at"], back["back_since"][:10]), ("XX", opened_at, "2026-12-05"))
+        post = render.needs_you(rep)
+        self.assertIn("- Back: **XX: failed 3 scheduled runs in a row: `ValueError: broken`** "
+                      "(back since 2026-12-05; first opened 2026-12-03)", post)
+        self.assertIn("**Needs you:** 1 back, 1 open (see the Needs you issue).", render.daily_log(rep))
+        # The next day it's simply still open: no second post.
+        runs += bad(30, "2026-12-08T05:00:00")[-1:]
+        _, rep = audit([repo("XX", runs)], now=at("2026-12-08T20:00:00"), state=s3)
+        self.assertEqual(rep["back_items"], [])
+        self.assertIsNone(render.needs_you(rep))
+
+    def test_new_bills_reported_goes_with_its_repo(self):
+        """Review #467, 5: a repo no longer listed leaves new_bills_reported; an unreadable list keeps it."""
+        ct = repo("CT 2025", daily(40, 1, lambda k: fresh()), session="2025", state="ct",
+                  new_bills_seen={"2026-12-10": 5})
+        oh = lambda: repo("OH", daily(10, 3, lambda k: fresh()))  # noqa: E731
+        s1, _ = audit([ct, oh()])
+        self.assertIn("org/ct-2025-scraper", s1["new_bills_reported"])
+        facts = {"now": iso(NOW), "jurisdictions_error": "HTTP 502", "repos": []}
+        s2, _ = judge(facts, SETTINGS, s1, NOW + dt.timedelta(hours=12))
+        self.assertIn("org/ct-2025-scraper", s2["new_bills_reported"])
+        s3, _ = audit([oh()], now=NOW + dt.timedelta(days=1), state=s2)
+        self.assertNotIn("org/ct-2025-scraper", s3["new_bills_reported"])
+
+    def test_unreadable_list_on_the_first_run_saves_no_list(self):
+        """Review #467, 2: jurisdictions.yml unreadable on the very first run saves no list (not an empty one),
+        so the next good run saves it instead of naming every repo as added."""
+        facts = {"now": iso(NOW), "jurisdictions_error": "HTTP 502", "repos": []}
+        s1, _ = judge(facts, SETTINGS, None, NOW)
+        self.assertNotIn("repos", s1)
+        s2, rep = audit([repo("OH", daily(10, 3, lambda k: fresh())), repo("NJ", daily(20, 1, lambda k: fresh()))],
+                        now=NOW + dt.timedelta(days=1), state=s1)
+        self.assertEqual((rep["list_added"], rep["list_removed"], rep["list_first"]), ([], [], 2))
+        self.assertEqual(sorted(s2["repos"]), ["org/nj-scraper", "org/oh-scraper"])
+
+    def test_daily_log_is_posted_last(self):
+        import auditor
+
+        class Api:
+            def __init__(self): self.posts = []
+            def get(self, path):
+                return [{"number": 1 if "daily-log" in path else 2}]
+            def post(self, path, body): self.posts.append((path, body["body"]))
+
+        api = Api()
+        auditor.post(api, "o/r", {"daily-log.md": "LOG", "needs-you.md": "NEEDS", "weekly.md": "WEEK"})
+        self.assertEqual([b for _, b in api.posts], ["NEEDS", "WEEK", "LOG"])
+
+
+class Settings(unittest.TestCase):
+    def test_example_file_is_clean(self):
+        self.assertEqual(settings_mod.check(SETTINGS), [])
+
+    def test_mistakes_are_reported_not_skipped(self):
+        doc = {"defaults": {"missed_run_log_hours": 30}, "groups": {"g": {"quiet_days": 9}},
+               "states": {"gu": {"groups": ["nope"], "quiet_dayz": 3}, "mp": {"quiet_days": "21", "why": "x"}}}
+        problems = settings_mod.check(doc)
+        self.assertIn("group g: sets quiet_days without a `why`", problems)
+        self.assertIn("state gu: unknown setting `quiet_dayz`", problems)
+        self.assertIn("state gu: unknown group `nope`", problems)
+        self.assertIn("state mp: `quiet_days` has the wrong type ('21')", problems)
+
+    def test_resolution_order_and_runner_group(self):
+        vals, src = settings_mod.resolve(SETTINGS, "gu", None, "proxy")
+        self.assertEqual(vals["quiet_days"], 45)
+        self.assertEqual(src["quiet_days"], "group slow-territory")
+        self.assertTrue(vals["report_proxy_use"])
+        vals, src = settings_mod.resolve(SETTINGS, "mp", None, "github")
+        self.assertEqual((vals["quiet_days"], src["quiet_days"]), (21, "state mp"))
+        self.assertFalse(vals["report_proxy_use"])
+        vals, _ = settings_mod.resolve(SETTINGS, "ma", "194th", "self-hosted")
+        self.assertEqual(vals["missed_run_note"], "Ida offline?")
+
+    def test_custom_value_is_shown_where_it_changes_the_outcome(self):
+        doc = copy.deepcopy(SETTINGS)
+        doc["states"]["pa"] = {"not_updated_needs_you": 2, "why": "test"}
+        _, rep = audit([repo("PA", daily(1, 2, lambda k: fallback()))], settings_doc=doc)
+        self.assertEqual(rep["new_items"][0]["setting"], "not_updated_needs_you = 2 (state pa)")
+        self.assertIn("Custom setting: not_updated_needs_you = 2 (state pa)", render.needs_you(rep))
+
+
+# ------------------------------------------------------------------ failure causes (12-10)
+
+import cause  # noqa: E402
+
+# The last exception lines of the real 12-08 failures (job logs read 2026-12-10).
+AK_429 = "scrapelib.HTTPError: 429 while retrieving https://www.akleg.gov/basis/Journal/Pages/34?Chamber=H&Bill=HB53&Page=00786#AM65"
+WI_429 = "scrapelib.HTTPError: 429 while retrieving https://docs.legis.wisconsin.gov/2025/related/fe/sb23"
+NY_API = "openstates.exceptions.CommandError: no sessions from NewYork.get_session_list()"
+MO_XML = "lxml.etree.XMLSyntaxError: EntityRef: expecting ';', line 11, column 131"
+STEP = "Run scraper action"
+
+
+def failing(i0, days, line, end="2026-12-10T05:00:00"):
+    """Scheduled runs that failed before writing a summary, with this last exception line in their logs."""
+    runs = daily(i0, days, lambda k: None, end=end)
+    for r in runs:
+        r["conclusion"] = "failure"
+        r["failure"] = {"line": line, "step": STEP, "log_error": None}
+    return runs
+
+
+class FailureCauses(unittest.TestCase):
+    def test_last_exception_line(self):
+        log = "\n".join([
+            "2026-12-08T20:49:53.1112425Z Traceback (most recent call last):",
+            "2026-12-08T20:49:53.1134676Z     raise HTTPError(resp)",
+            "2026-12-08T20:49:53.1135716Z " + AK_429,
+            "2026-12-08T20:50:22.1575084Z Removing HTTP extra header",
+            "2026-12-08T20:50:23.0000000Z Error: Process completed with exit code 1.",
+        ])
+        self.assertEqual(cause.last_exception(log), AK_429)
+        self.assertIsNone(cause.last_exception("2026-12-08T20:50:23.0000000Z Error: Process completed with exit code 1."))
+        long = cause.last_exception("ValueError: " + "x" * 5000)
+        self.assertEqual(len(long), cause.MAX_KEEP)
+        self.assertEqual(len(cause.short(long)), cause.MAX_LINE)
+        self.assertTrue(cause.short(long).endswith("…"))
+
+    def test_exceptions_without_error_in_their_names(self):
+        """Review #464, 2: the line that ends a traceback, whatever the exception is called; a handled error
+        logged earlier doesn't win."""
+        def tb(*end):
+            return "\n".join(["2026-12-08T10:00:00.0000000Z ValueError: handled earlier, logged and skipped",
+                              "2026-12-08T10:00:01.0000000Z Traceback (most recent call last):",
+                              '2026-12-08T10:00:01.0000000Z   File "/opt/x.py", line 3, in <module>',
+                              "2026-12-08T10:00:01.0000000Z     raise Boom()"] + [f"2026-12-08T10:00:01.0000000Z {e}" for e in end]
+                             + ["2026-12-08T10:00:02.0000000Z Error: Process completed with exit code 1."])
+        self.assertEqual(cause.last_exception(tb("openstates.exceptions.EmptyScrape")), "openstates.exceptions.EmptyScrape")
+        self.assertEqual(cause.last_exception(tb("requests.exceptions.ReadTimeout: HTTPSConnectionPool(host='x.gov', port=443): Read timed out.")),
+                         "requests.exceptions.ReadTimeout: HTTPSConnectionPool(host='x.gov', port=443): Read timed out.")
+        self.assertEqual(cause.last_exception(tb("socket.timeout: timed out")), "socket.timeout: timed out")
+        self.assertEqual(cause.last_exception(tb("requests.exceptions.TooManyRedirects: Exceeded 30 redirects.")),
+                         "requests.exceptions.TooManyRedirects: Exceeded 30 redirects.")
+        interleaved = tb("04:59:26 INFO openstates: save bill SB 806", "scrapelib.HTTPError: 500 while retrieving https://x.gov/a")
+        self.assertEqual(cause.last_exception(interleaved), "scrapelib.HTTPError: 500 while retrieving https://x.gov/a")
+        self.assertEqual(cause.cause_key({"line": "socket.timeout: timed out"}), "socket.timeout: timed out")
+        self.assertEqual(cause.cause_key({"line": "openstates.exceptions.EmptyScrape"}), "openstates.exceptions.EmptyScrape")
+
+    def test_only_the_failed_steps_lines_are_read(self):
+        """Review #464, second 2: a traceback the scrape step caught and logged is not the cause of a later
+        step's failure (a rejected push). The window comes from the failed step's times in the jobs API."""
+        import fetch
+        log = "\n".join([
+            "2026-12-09T10:00:01.1000000Z ##[group]Run chihacknight/govbot/actions/scrape@main",
+            "2026-12-09T10:02:00.1000000Z Traceback (most recent call last):",
+            '2026-12-09T10:02:00.1000000Z   File "/opt/x.py", line 3, in <module>',
+            "2026-12-09T10:02:00.1000000Z ValueError: caught, logged and skipped",
+            "2026-12-09T10:04:59.9000000Z scrape finished",
+            "2026-12-09T10:05:00.2000000Z ##[group]Run git push",
+            "2026-12-09T10:05:03.0000000Z  ! [rejected]        main -> main (fetch first)",
+            "2026-12-09T10:05:03.0000000Z error: failed to push some refs",
+            "2026-12-09T10:05:03.1000000Z ##[error]Process completed with exit code 1.",
+        ])
+        self.assertEqual(cause.last_exception(log), "ValueError: caught, logged and skipped")
+        self.assertIsNone(cause.last_exception(log, ("2026-12-09T10:05:00", "2026-12-09T10:05:03")))
+        self.assertEqual(cause.last_exception(log, ("2026-12-09T10:00:01", "2026-12-09T10:05:00")),
+                         "ValueError: caught, logged and skipped")
+
+        class Api:
+            def get(self, path):
+                return {"jobs": [{"id": 7, "status": "completed", "conclusion": "failure", "started_at": None,
+                                  "completed_at": None, "runner_name": None, "labels": [], "steps": [
+                                      {"name": "Run scraper action", "conclusion": "success",
+                                       "started_at": "2026-12-09T10:00:01Z", "completed_at": "2026-12-09T10:05:00Z"},
+                                      {"name": "Push", "conclusion": "failure",
+                                       "started_at": "2026-12-09T10:05:00Z", "completed_at": "2026-12-09T10:05:03Z"}]}]}
+
+            def job_log(self, repo, job_id):
+                return log
+        rec = fetch._jobs(Api(), "o/r", 1)
+        self.assertEqual(rec["failed_window"], ("2026-12-09T10:05:00", "2026-12-09T10:05:03", True))
+        failure = fetch._failure(Api(), "o/r", rec)
+        self.assertEqual(failure, {"line": None, "step": "Push", "log_error": None, "retry": False})
+        self.assertEqual(cause.cause_key(failure), "no exception; failed in step Push")
+
+    def test_log_lines_inside_a_traceback_are_not_the_exception(self):
+        """Review #464, second 6: "WARNING:scrapelib:sleeping 10 s" printed inside a traceback isn't the
+        exception; the line that is still is."""
+        log = "\n".join(["2026-12-08T10:00:01.0000000Z Traceback (most recent call last):",
+                         '2026-12-08T10:00:01.0000000Z   File "/opt/x.py", line 3, in <module>',
+                         "2026-12-08T10:00:01.0000000Z WARNING:scrapelib:sleeping for 10 seconds before retry",
+                         "2026-12-08T10:00:01.0000000Z INFO:openstates:save bill SB 806",
+                         "2026-12-08T10:00:11.0000000Z 10:00:11 INFO scrapelib: GET - https://x.gov/a",
+                         "2026-12-08T10:00:12.0000000Z scrapelib.HTTPError: 500 while retrieving https://x.gov/a"])
+        self.assertEqual(cause.last_exception(log), "scrapelib.HTTPError: 500 while retrieving https://x.gov/a")
+        for name in ("WARNING", "INFO", "Retrying", "openstates.scrape"):
+            self.assertFalse(cause.exception_shaped(name), name)
+        for name in ("scrapelib.HTTPError", "socket.timeout", "socket.gaierror", "KeyError", "SystemExit",
+                     "openstates.exceptions.EmptyScrape", "lxml.etree.XMLSyntaxError", "StopIteration"):
+            self.assertTrue(cause.exception_shaped(name), name)
+
+    def test_addresses_and_temp_paths_dont_split_a_cause(self):
+        """Review #464, third 3: an object's address or a temp file differs every run; one cause stays one."""
+        lines = ["TypeError: 'NoneType' object at 0x7f8b2c1d9e50 is not subscriptable",
+                 "TypeError: 'NoneType' object at 0x7fa01bcde3f0 is not subscriptable"]
+        self.assertEqual({cause.cause_key({"line": x}) for x in lines},
+                         {"TypeError: 'NoneType' object at <addr> is not subscriptable"})
+        paths = ["FileNotFoundError: [Errno 2] No such file or directory: '/tmp/tmpk3j_x9ab/bills.json'",
+                 "FileNotFoundError: [Errno 2] No such file or directory: '/tmp/tmpzq81wcde/bills.json'"]
+        self.assertEqual({cause.cause_key({"line": x}) for x in paths},
+                         {"FileNotFoundError: [Errno #] No such file or directory: '<tmp>'"})
+
+    def test_githubs_error_line_never_ends_a_traceback(self):
+        """Review #464, third 4: after a traceback whose exception is a __main__ class, or isn't readable,
+        GitHub's "Error: Process completed with exit code 1." is never taken for the cause."""
+        def tb(*lines):
+            return "\n".join(["2026-12-08T10:00:01.0000000Z Traceback (most recent call last):",
+                              '2026-12-08T10:00:01.0000000Z   File "/opt/scrape.py", line 9, in <module>',
+                              "2026-12-08T10:00:01.0000000Z     raise ScrapeAbort('no bills found')"]
+                             + [f"2026-12-08T10:00:01.0000000Z {x}" for x in lines]
+                             + ["2026-12-08T10:00:02.0000000Z ##[error]Process completed with exit code 1.",
+                                "2026-12-08T10:00:02.0000000Z Error: Process completed with exit code 1."])
+        self.assertEqual(cause.last_exception(tb("ScrapeAbort: no bills found")), "ScrapeAbort: no bills found")
+        self.assertIsNone(cause.last_exception(tb("killed")))
+        caught_first = ("2026-12-08T09:00:00.0000000Z Traceback (most recent call last):\n"
+                        "2026-12-08T09:00:00.0000000Z ValueError: caught earlier\n") + tb("killed")
+        self.assertIsNone(cause.last_exception(caught_first))
+
+    def test_the_step_befores_last_second_isnt_read(self):
+        """Review #464, third 5: times are whole seconds; a traceback caught in the scrape step's last second
+        (the push step's first) doesn't name the push's failure."""
+        log = "\n".join(["2026-12-09T10:05:00.1000000Z Traceback (most recent call last):",
+                         "2026-12-09T10:05:00.1000000Z ValueError: caught in the scrape step's last second",
+                         "2026-12-09T10:05:00.6000000Z ##[group]Run git push",
+                         "2026-12-09T10:05:03.0000000Z error: failed to push some refs"])
+        self.assertEqual(cause.last_exception(log, ("2026-12-09T10:05:00", "2026-12-09T10:05:03")),
+                         "ValueError: caught in the scrape step's last second")
+        self.assertIsNone(cause.last_exception(log, ("2026-12-09T10:05:00", "2026-12-09T10:05:03", True)))
+        import fetch
+
+        class Api:
+            def get(self, path):
+                return {"jobs": [{"id": 7, "status": "completed", "conclusion": "failure", "steps": [
+                    {"name": "Set up job", "conclusion": "success",
+                     "started_at": "2026-12-09T10:00:00Z", "completed_at": "2026-12-09T10:00:01Z"},
+                    {"name": "Push", "conclusion": "failure",
+                     "started_at": "2026-12-09T10:00:02Z", "completed_at": "2026-12-09T10:00:03Z"}]}]}
+        self.assertEqual(fetch._jobs(Api(), "o/r", 1)["failed_window"],
+                         ("2026-12-09T10:00:02", "2026-12-09T10:00:03", False))  # a gap: the second is read
+
+    def test_one_word_scraper_names_group(self):
+        """Review #464, 3: a core change breaking every session list is one cause, one-word state or not."""
+        keys = {cause.cause_key({"line": f"openstates.exceptions.CommandError: no sessions from {n}.get_session_list()"})
+                for n in ("Alaska", "Ohio", "Texas", "NewYork", "NorthCarolina")}
+        self.assertEqual(keys, {"openstates.exceptions.CommandError: no sessions from <scraper>.get_session_list()"})
+        # a dotted module path isn't a scraper name
+        self.assertEqual(cause.cause_key({"line": "ModuleNotFoundError: No module named 'scrapers.ohio'"}),
+                         "ModuleNotFoundError: No module named 'scrapers.ohio'")
+
+    def test_a_network_error_reading_a_log_never_stops_the_audit(self):
+        """Review #464, 4: a reset connection, a timeout or a redirect with no location is a read error."""
+        import fetch
+        import github_api
+        from unittest import mock
+
+        class Api:
+            calls = 0
+
+            def get(self, path):
+                if path.endswith("/jobs?filter=latest&per_page=100"):
+                    return {"jobs": [{"id": 7, "status": "completed", "conclusion": "failure", "started_at": None,
+                                      "completed_at": None, "runner_name": None, "labels": [],
+                                      "steps": [{"name": STEP, "conclusion": "failure",
+                                                 "started_at": "2026-12-10T04:00:10Z",
+                                                 "completed_at": "2026-12-10T04:30:00Z"}]}]}
+                if "/artifacts" in path:
+                    return {"artifacts": []}
+                return {"state": "active"}
+
+            def get_pages(self, path, key, max_pages=5):
+                if "openstates-scrape.yml/runs" in path:
+                    return [{"id": 1, "event": "schedule", "status": "completed", "conclusion": "failure",
+                             "created_at": "2026-12-10T04:00:00Z", "html_url": "u", "run_started_at": None}]
+                return []
+
+            def raw(self, repo, path, ref=None):
+                raise github_api.ApiError(404, "Not Found")
+
+            def job_log(self, repo, job_id):
+                raise ConnectionResetError(54, "Connection reset by peer")
+
+        r = fetch.fetch_repo(Api(), repo("XX", []), NOW, "2026-12-09T00:00:00Z", set())
+        self.assertEqual(r["runs"][0]["failure"]["log_error"], "ConnectionResetError: [Errno 54] Connection reset by peer")
+
+        gh = github_api.GitHub(token=None)
+        with mock.patch.object(gh, "_open", return_value=(302, {}, b"")):
+            with self.assertRaises(github_api.ApiError):
+                gh.job_log("o/r", 7)
+        with mock.patch.object(gh, "_open", return_value=(302, {"Location": "https://blob/x"}, b"")), \
+                mock.patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")):
+            with self.assertRaises(github_api.ApiError):
+                gh.job_log("o/r", 7)
+
+    def test_a_cut_artifact_download_never_stops_the_audit(self):
+        """Review #464, second 7: a dropped connection or a truncated zip reading a summary is a read error."""
+        import http.client
+        import io
+        import zipfile
+        import github_api
+        from unittest import mock
+        gh = github_api.GitHub(token=None)
+        moved = (302, {"Location": "https://blob/x"}, b"")
+        with mock.patch.object(gh, "_open", return_value=moved), \
+                mock.patch("urllib.request.urlopen", side_effect=ConnectionResetError(54, "reset")):
+            with self.assertRaises(github_api.ApiError):
+                gh.artifact_file("o/r", 1, "audit-summary.json")
+        with mock.patch.object(gh, "_open", return_value=moved), \
+                mock.patch("urllib.request.urlopen", side_effect=http.client.IncompleteRead(b"PK")):
+            with self.assertRaises(github_api.ApiError):
+                gh.artifact_file("o/r", 1, "audit-summary.json")
+        whole = io.BytesIO()
+        with zipfile.ZipFile(whole, "w") as z:
+            z.writestr("audit-summary.json", "{}" * 1000)
+        for body in (whole.getvalue()[:60], b"not a zip"):
+            with mock.patch.object(gh, "_open", return_value=(200, {}, body)):
+                with self.assertRaises(github_api.ApiError):
+                    gh.artifact_file("o/r", 1, "audit-summary.json")
+        with mock.patch.object(gh, "_open", return_value=(200, {}, whole.getvalue())):
+            self.assertEqual(gh.artifact_file("o/r", 1, "audit-summary.json"), b"{}" * 1000)
+
+    def test_fleet_items_keep_their_cause_when_counts_change(self):
+        """Review #464, 5: two fleet causes whose sizes swap keep their own items and start dates."""
+        import judge as judge_mod
+        e1, e2 = "ValueError: one", "KeyError: two"
+        days1 = {n: e1 for n in ["AA", "BB", "CC", "DD"]} | {n: e2 for n in ["EE", "FF", "GG"]}
+        days2 = {n: e1 for n in ["AA", "BB", "CC"]} | {n: e2 for n in ["DD", "EE", "FF", "GG"]}
+        def repos_for(plan, i0, end):
+            return [repo(n, failing(i0 + 10 * k, 3, line, end=end)) for k, (n, line) in enumerate(sorted(plan.items()))]
+        state, _ = audit(repos_for(days1, 1000, "2026-12-07T05:00:00"), now=at("2026-12-07T20:00:00"))
+        keys = {k: v["since"] for k, v in state["items"].items() if k.startswith("fleet:")}
+        self.assertEqual(set(keys), {judge_mod.fleet_key(e1), judge_mod.fleet_key(e2)})
+        state, _ = audit(repos_for(days2, 5000, "2026-12-10T05:00:00"), state=state)
+        for e in (e1, e2):
+            self.assertEqual(state["items"][judge_mod.fleet_key(e)]["since"], keys[judge_mod.fleet_key(e)])
+        self.assertIn("ValueError: one", state["items"][judge_mod.fleet_key(e1)]["what"])
+
+    def test_a_dead_proxy_through_connect_is_one_fleet_problem(self):
+        """Review #464, second 5: requests' ProxyError has no https:// and its 407 comes after 200 characters;
+        three states behind the same dead proxy are one cause."""
+        def proxy_line(host, path):
+            return (f"requests.exceptions.ProxyError: HTTPSConnectionPool(host='{host}', port=443): Max retries "
+                    f"exceeded with url: {path} (Caused by ProxyError('Unable to connect to proxy', "
+                    f"OSError('Tunnel connection failed: 407 Proxy Authentication Required')))")
+        lines = {"AA": proxy_line("www.akleg.gov", "/basis/Bill/Detail/34?Root=HB%20%201"),
+                 "BB": proxy_line("docs.legis.wisconsin.gov", "/2025/related/proposals/sb20"),
+                 "CC": proxy_line("legislature.ohio.gov", "/legislation/136/hb1")}
+        self.assertGreater(min(len(x) for x in lines.values()), cause.MAX_LINE)
+        found = {n: cause.last_exception("2026-12-10T05:00:00.0000000Z " + x) for n, x in lines.items()}
+        self.assertEqual({cause.cause_key({"line": x}) for x in found.values()}, {"requests.exceptions.ProxyError 407"})
+        self.assertEqual(cause.cause_key({"line": "requests.exceptions.ProxyError: HTTPSConnectionPool(host='a.gov', "
+                                                  "port=443): (Caused by ProxyError('Cannot connect to proxy.'))"}),
+                         "requests.exceptions.ProxyError (proxy)")
+        repos = [repo(n, failing(100 * k, 1, found[n])) for k, n in enumerate(sorted(found), 1)]
+        _, rep = audit(repos)
+        line, = rep["fleet"]
+        self.assertIn("with the same error, `requests.exceptions.ProxyError 407` (AA, BB, CC): one fleet problem", line)
+        shown = rep["runs"][0]["lines"][0]
+        self.assertIn("…`", shown)  # the daily log shows 200 characters
+        self.assertNotIn("Tunnel connection failed", shown)
+
+    def test_shared_network_failures(self):
+        """Review #464, 6: a dead proxy (407) is one fleet problem; the same 403 from three different sites is
+        reported as possibly shared, not confirmed, and each still counts in its own streak."""
+        sites = {"AA": "www.aa.gov", "BB": "legis.bb.gov", "CC": "cc.state.us"}
+        proxy = [repo(n, failing(100 * k, 1, f"scrapelib.HTTPError: 407 while retrieving https://{h}/bills"))
+                 for k, (n, h) in enumerate(sorted(sites.items()), 1)]
+        _, rep = audit(proxy)
+        self.assertEqual(len(rep["fleet"]), 1)
+        self.assertIn("`scrapelib.HTTPError 407`", rep["fleet"][0])
+        blocked = [repo(n, failing(100 * k, 3, f"scrapelib.HTTPError: 403 while retrieving https://{h}/bills"))
+                   for k, (n, h) in enumerate(sorted(sites.items()), 1)]
+        _, rep = audit(blocked)
+        self.assertEqual(rep["fleet"], [])
+        self.assertEqual(len(rep["possibly_shared"]), 1)
+        self.assertIn("got `scrapelib.HTTPError` 403 from 3 different sites", rep["possibly_shared"][0])
+        self.assertIn("not confirmed", rep["possibly_shared"][0])
+        self.assertEqual(sorted(it["name"] for it in rep["new_items"]), ["AA", "BB", "CC"])
+        self.assertIn("not shown to be separate either: the same status from different sites, above",
+                      rep["separate_failures"][0])  # review #464, 9
+
+    def test_cause_keys_of_the_real_failures(self):
+        key = lambda line: cause.cause_key({"line": line, "step": STEP})
+        self.assertEqual(key(AK_429), "scrapelib.HTTPError 429 www.akleg.gov")
+        self.assertEqual(key(WI_429), "scrapelib.HTTPError 429 docs.legis.wisconsin.gov")
+        self.assertEqual(key(NY_API), "openstates.exceptions.CommandError: no sessions from <scraper>.get_session_list()")
+        self.assertEqual(key(MO_XML), "lxml.etree.XMLSyntaxError: EntityRef: expecting ';', line #, column #")
+        self.assertEqual(cause.cause_key({"line": None, "step": STEP}), f"no exception; failed in step {STEP}")
+        self.assertEqual(cause.cause_key(None), "log not read")
+
+    def test_three_causes_on_one_day_are_not_a_fleet(self):
+        """12-08: AK 34, NY 2025-2026 and WI 2025 failed for three different reasons."""
+        repos = [repo("AK 34", failing(1, 3, AK_429), state="ak", session="34"),
+                 repo("NY 2025-2026", failing(10, 3, NY_API), state="ny", session="2025-2026"),
+                 repo("WI 2025", failing(20, 3, WI_429), state="wi", session="2025")]
+        _, rep = audit(repos)
+        self.assertEqual(rep["fleet"], [])
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["failed", "failed", "failed"])
+        self.assertIn(AK_429, next(it["what"] for it in rep["new_items"] if it["name"] == "AK 34"))
+        self.assertIn(NY_API, next(it["what"] for it in rep["new_items"] if it["name"] == "NY 2025-2026"))
+        self.assertEqual(rep["separate_failures"],
+                         ["3 repos failed on 2026-12-10 (AK 34, NY 2025-2026, WI 2025), each for its own reason: "
+                          "not a fleet problem; see each one below."])
+        lines = [l for x in rep["runs"] for l in x["lines"]]
+        self.assertTrue(any(l.startswith(f"failed: `{WI_429}`") for l in lines))
+        self.assertFalse(any("failed before recording a result" in l for l in lines))
+
+    def test_each_for_its_own_reason_only_when_shown(self):
+        """Review #464, 9: "each for its own reason" needs every cause known and none shared; two states
+        sharing one (below the fleet threshold) or a log not read says so instead."""
+        two_share = [repo("AA", failing(1, 1, "ValueError: same")), repo("BB", failing(10, 1, "ValueError: same")),
+                     repo("CC", failing(20, 1, "KeyError: other"))]
+        _, rep = audit(two_share)
+        self.assertEqual(rep["fleet"], [])
+        line, = rep["separate_failures"]
+        self.assertNotIn("each for its own reason", line)
+        self.assertIn("AA, BB share `ValueError: same` (2 states, under the 3 for a fleet problem)", line)
+        unread = [repo("AA", failing(1, 1, "ValueError: one")), repo("BB", failing(10, 1, "KeyError: two")),
+                  repo("CC", failing(20, 1, None))]
+        unread[2]["runs"][0]["failure"] = {"line": None, "step": STEP, "log_error": "HTTP 403: Forbidden"}
+        _, rep = audit(unread)
+        line, = rep["separate_failures"]
+        self.assertNotIn("each for its own reason", line)
+        self.assertIn("cause unknown (their logs weren't read): CC", line)
+        distinct = [repo("AA", failing(1, 1, "ValueError: one")), repo("BB", failing(10, 1, "KeyError: two")),
+                    repo("CC", failing(20, 1, "OSError: three"))]
+        _, rep = audit(distinct)
+        self.assertIn("each for its own reason", rep["separate_failures"][0])
+
+    def test_exception_lines_are_code(self):
+        """Review #464, 10: an exception line is shown as written, never as markdown."""
+        line = "KeyError: '__VIEWSTATE' on bill #123 for @someone"
+        _, rep = audit([repo("XX", failing(1, 1, line))])
+        self.assertIn(f"`{line}`", rep["runs"][0]["lines"][0])
+        self.assertIn(f"`{line}`", render.daily_log(rep))
+        self.assertEqual(cause.code("ValueError: a `b` c"), "``ValueError: a `b` c``")
+        self.assertEqual(cause.code("`x`"), "`` `x` ``")
+        self.assertEqual(cause.code("a\nb"), "`a b`")
+        repos = [repo(n, failing(100 * k, 1, line)) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        _, rep = audit(repos)
+        self.assertIn(f"`{cause.cause_key({'line': line})}`", rep["fleet"][0])  # the key: digits taken out
+
+    def test_generic_causes_are_never_a_confirmed_fleet_problem(self):
+        """Review #464, second 3: three states failing the same way (no exception in the same step,
+        cancelled, timed out, the same failure type) aren't shown to share an error."""
+        for key, how in [(None, 'a failure in step "Run scraper action", with no exception in the logs'),
+                         ("cancelled", "runs cancelled"), ("timed_out", "runs timed out")]:
+            repos = [repo(n, failing(100 * k, 1, None)) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+            if key:
+                for r in repos:
+                    r["runs"][0]["conclusion"] = key
+            _, rep = audit(repos)
+            line, = rep["fleet"]
+            self.assertNotIn("same error", line)
+            self.assertNotIn("one fleet problem", line)
+            self.assertIn(f"failed on 2026-12-10 the same way, {how} (AA, BB, CC), but a shared cause isn't confirmed", line)
+        repos = [repo(n, failing(100 * k, 3, None)) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        state, rep = audit(repos)
+        it, = [i for i in rep["new_items"] if i["kind"] == "fleet"]
+        self.assertIn("failing the same way", it["what"])
+        self.assertIn("a shared cause isn't confirmed", it["what"])
+        # Tamara, 12-10: an unconfirmed grouping keeps no failure out of a streak, so each state needs you too.
+        self.assertEqual(sorted((i["name"], i["count"]) for i in rep["new_items"] if i["kind"] != "fleet"),
+                         [("AA", 3), ("BB", 3), ("CC", 3)])
+        for c in ("stuck", "cancelled", "timed out", "failure type SCRAPE_FAILED", cause.UNREAD,
+                  "no exception; failed in step X"):
+            self.assertFalse(cause.specific(c), c)
+        self.assertTrue(cause.specific("scrapelib.HTTPError 429 www.akleg.gov"))
+
+    def test_every_recent_fleet_cause_is_reported(self):
+        """Review #464, third 1: a fleet cause whose newest day isn't the newest fleet day is still reported
+        (its failures are out of the streaks, so it would vanish otherwise)."""
+        older = [repo(n, failing(100 * k, 2, "ValueError: older", end="2026-12-09T05:00:00"))
+                 for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        newer = [repo(n, failing(500 + 10 * k, 1, "KeyError: newer")) for k, n in enumerate(["DD", "EE", "FF"], 1)]
+        _, rep = audit(older + newer)
+        self.assertEqual(len(rep["fleet"]), 2, rep["fleet"])
+        self.assertIn("failed on 2026-12-10 with the same error, `KeyError: newer`", rep["fleet"][0])
+        self.assertIn("failed on 2026-12-09 with the same error, `ValueError: older`", rep["fleet"][1])
+        self.assertIn("2 day(s) in a row", rep["fleet"][1])
+
+    def test_one_cause_in_three_states_is_one_fleet_line(self):
+        err = "ModuleNotFoundError: No module named 'openstates'"
+        repos = [repo(n, failing(100 * k, 1, err)) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        _, rep = audit(repos)
+        self.assertEqual(rep["fleet"], ["3 repos in 3 states failed on 2026-12-10 with the same error, "
+                                        "`ModuleNotFoundError: No module named 'openstates'` (AA, BB, CC): "
+                                        "one fleet problem; 1 day(s) in a row"])
+        self.assertEqual(rep["separate_failures"], [])
+        self.assertEqual(rep["new_items"], [])
+
+    def test_one_states_two_repos_are_not_a_fleet(self):
+        """MO 2025 and MO 2025s1 share a cause, but they're one state's scraper."""
+        repos = [repo("MO 2025", failing(1, 1, MO_XML), state="mo", session="2025"),
+                 repo("MO 2025S1", failing(10, 1, MO_XML), state="mo", session="2025S1"),
+                 repo("KS", failing(20, 1, MO_XML))]
+        _, rep = audit(repos)
+        self.assertEqual(rep["fleet"], [])
+        self.assertEqual(rep["separate_failures"], [])  # 3 repos, but 2 states
+
+    def test_state_from_before_causes_is_migrated(self):
+        """Review #464, 8: verdicts saved before causes were read are "log not read" (grouped by day, not
+        confirmed), and the old fleet item keeps its start under that cause, so the first audit after the
+        change doesn't drop it. Unconfirmed, its failures still count in each state's streak (Tamara, 12-10), so
+        the states' own items open the same day. When the next failures have their own causes, the old item
+        closes and the log says why."""
+        import judge as judge_mod
+        repos = [repo(n, failing(100 * k, 3, "ValueError: same")) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        state, _ = audit(repos)
+        for runs in state["verdicts"].values():
+            for v in runs.values():
+                v.pop("cause")
+        (old_key, old_item), = [(k, v) for k, v in state["items"].items() if k.startswith("fleet:")]
+        state["items"] = {judge_mod.OLD_FLEET_KEY: dict(old_item, what="Fleet: 3 states failing on the same days")}
+        for r in repos:
+            r["runs"] = []
+        state, rep = audit(repos, now=NOW + dt.timedelta(hours=1), state=state)
+        self.assertEqual(sorted((it["name"], it["kind"], it["count"]) for it in rep["new_items"]),
+                         [("AA", "failed", 3), ("BB", "failed", 3), ("CC", "failed", 3)])
+        self.assertEqual(sorted(it["name"] for it in rep["open_items"]), ["AA", "BB", "CC", "Fleet"])
+        new_key = judge_mod.fleet_key(cause.UNREAD)
+        self.assertEqual(state["items"][new_key]["since"], old_item["since"])
+        self.assertIn("a shared cause isn't confirmed", state["items"][new_key]["what"])
+
+        own = {"AA": "ValueError: one", "BB": "KeyError: two", "CC": "OSError: three"}
+        for k, r in enumerate(repos, 1):
+            r["runs"] = failing(900 + k, 1, own[r["name"]], end="2026-12-13T05:00:00")
+        state, rep = audit(repos, now=at("2026-12-13T20:00:00"), state=state)  # a fleet day is held 2 days
+        self.assertNotIn(new_key, state["items"])
+        self.assertTrue(any("is closed: it grouped failures by day before their logs were read" in line
+                            for line in rep["fleet"]), rep["fleet"])
+        self.assertEqual(rep["new_items"], [])  # each state's item was already open: the same item, not a new one
+
+    def test_closed_message_only_for_the_migrated_item(self):
+        """Review #464, second 4: an unread-logs fleet item of today's code closes without the migration's
+        "grouped failures by day before their logs were read" message."""
+        unread = {"line": None, "step": STEP, "log_error": "HTTP 500: Server Error", "retry": False}
+        repos = []
+        for k, n in enumerate(["AA", "BB", "CC"], 1):
+            runs = failing(100 * k, 3, None)
+            for r in runs:
+                r["failure"] = dict(unread)
+            repos.append(repo(n, runs))
+        state, rep = audit(repos)
+        self.assertEqual(sorted(it["kind"] for it in rep["new_items"]), ["failed", "failed", "failed", "fleet"])
+        for k, r in enumerate(repos, 1):
+            r["runs"] = daily(900 + 10 * k, 1, lambda _: fresh(), end="2026-12-13T05:00:00")
+        state, rep = audit(repos, now=at("2026-12-13T20:00:00"), state=state)
+        self.assertFalse(any(k.startswith("fleet:") for k in state["items"]))
+        self.assertFalse(any("is closed" in line for line in rep["fleet"]), rep["fleet"])
+
+    def test_unconfirmed_fleet_days_still_count_in_each_streak(self):
+        """12-10, the first audit after #464: AK, NY and WI failed 12-07, 12-08 and 12-09. The 12-07/08 logs
+        weren't read (verdicts from before causes), so those days were an unconfirmed 2-day grouping; 12-09 had
+        each state's own cause. Each state failed 3 scheduled runs in a row, so each needs you, though the
+        grouping kept them out before (Tamara: only a confirmed shared cause keeps a failure out of a streak)."""
+        unread = {"line": None, "step": STEP, "log_error": None, "retry": False}
+        own = {"AK 34": "scrapelib.HTTPError: 429 while retrieving https://www.akleg.gov/basis/Journal",
+               "NY 2025-2026": "openstates.exceptions.CommandError: no sessions from NewYork.get_session_list()",
+               "WI 2025": "scrapelib.HTTPError: 429 while retrieving https://docs.legis.wisconsin.gov/2025/x"}
+        repos = []
+        for k, (n, line) in enumerate(own.items(), 1):
+            runs = failing(100 * k, 3, line, end="2026-12-09T18:00:00")
+            for r in runs[:2]:
+                r["failure"] = dict(unread, log_error="job log download: HTTP 500")
+            st, sess = n.split()
+            repos.append(repo(n, runs, state=st.lower(), session=sess))
+        state, rep = audit(repos)
+        self.assertIn("3 repos in 3 states failed on 2026-12-08 (AK 34, NY 2025-2026, WI 2025)", rep["fleet"][0])
+        self.assertIn("a shared cause isn't confirmed; 2 day(s) in a row", rep["fleet"][0])
+        self.assertEqual(sorted((it["name"], it["kind"], it["count"]) for it in rep["new_items"]),
+                         [("AK 34", "failed", 3), ("NY 2025-2026", "failed", 3), ("WI 2025", "failed", 3)])
+        self.assertFalse(any(k.startswith("fleet:") for k in state["items"]))
+        # A confirmed shared cause still counts once, as the fleet's: the same 3 days with one exception.
+        for r in repos:
+            for run in r["runs"]:
+                run["failure"] = {"line": "ModuleNotFoundError: No module named 'openstates'", "step": STEP,
+                                  "log_error": None}
+        state, rep = audit(repos)
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["fleet"])
+
+    def test_a_manual_runs_before_is_the_data_repos_count(self):
+        """12-10: NY 2025-2026's first good run (manual) said +10,908 (14,647 → 25,555): the summary's "before"
+        counts the scraper repo's last commit, but the data repo, seeded 12-06, held 25,503. Its format run
+        recorded +52."""
+        def ny(data_before):
+            r = run(1, "2026-12-10T03:02:00", event="workflow_dispatch", summary=fresh(before=14647, after=25555))
+            if data_before is not ...:
+                r["data_bills_before"] = data_before
+            return [repo("NY 2025-2026", [r], state="ny", session="2025-2026", schedule="0 15 * * *")]
+        import judge as judge_mod
+        state, rep = audit(ny(25503))
+        text = render.daily_log(rep)
+        self.assertIn("NY 2025-2026 (manual) +52", text)
+        self.assertNotIn("10,908", text)
+        v = state["verdicts"]["org/ny-2025-2026-scraper"]["1"]
+        self.assertEqual(judge_mod._bills_text(v), "updated, +52 bills (25,503 → 25,555)")
+        # Not read (a scheduled run, or the read failed: named under "Couldn't read"): the summary's, as before.
+        for missing in (..., None):
+            _, rep = audit(ny(missing))
+            self.assertIn("+10,908", render.daily_log(rep))
+
+    def test_data_repo_count_reads_the_commit_before_the_run(self):
+        """fetch.py counts bill folders at the data repo's last commit before a manual run; never a partial
+        count, and nothing extra for a scheduled run."""
+        import fetch
+        import github_api
+        calls = []
+
+        class Api:
+            truncated = False
+            folder = "2025-2026"
+            before = 14647
+
+            def get(self, path):
+                calls.append(path)
+                if "/commits?until=2026-12-10T03:02:00Z" in path:
+                    return [{"sha": "c0"}]
+                if path.endswith("/contents/country:us/state:ny/sessions?ref=c0"):
+                    return [{"type": "dir", "name": self.folder, "sha": "s1"}]
+                if path.endswith("/git/trees/s1"):
+                    return {"tree": [{"type": "tree", "path": "bills", "sha": "b1"}, {"type": "blob", "path": "x.json"}]}
+                if path.endswith("/git/trees/b1"):
+                    return {"truncated": self.truncated,
+                            "tree": [{"type": "tree", "path": f"A{i}"} for i in range(3)] + [{"type": "blob", "path": "f"}]}
+                if "/artifacts" in path:
+                    return {"artifacts": [{"id": 9, "name": "audit-summary-ny--1", "expired": False}]}
+                if path.endswith("/jobs?filter=latest&per_page=100"):
+                    return {"jobs": []}
+                return {"state": "active"}
+
+            def get_pages(self, path, key, max_pages=5):
+                if "openstates-scrape.yml/runs" in path:
+                    return [{"id": 1, "event": self.event, "status": "completed", "conclusion": "success",
+                             "created_at": "2026-12-10T03:02:00Z", "html_url": "u", "run_started_at": None}]
+                return []
+
+            def raw(self, repo, path, ref=None):
+                raise github_api.ApiError(404, "Not Found")
+
+            def artifact_file(self, repo, artifact_id, name):
+                return json.dumps(fresh(before=self.before, after=25555))
+
+        ny = repo("NY 2025-2026", [], state="ny", session="2025-2026")
+        api = Api()
+        api.event = "workflow_dispatch"
+        r = fetch.fetch_repo(api, ny, NOW, "2026-12-09T00:00:00Z", set())
+        self.assertEqual(r["runs"][0]["data_bills_before"], 3)
+        api.truncated = True
+        r = fetch.fetch_repo(api, ny, NOW, "2026-12-09T00:00:00Z", set())
+        self.assertIsNone(r["runs"][0]["data_bills_before"])
+        self.assertIn("data repo bill count before run 1: the bills listing is truncated", r["errors"])
+        # Review (12-10), 3: a folder spelled differently from jurisdictions.yml isn't "0 bills before" while the
+        # scraper counted some: named, and the summary's count stays (never "+25,555 (0 → 25,555)").
+        api.truncated, api.folder = False, "20252026"
+        r = fetch.fetch_repo(api, ny, NOW, "2026-12-09T00:00:00Z", set())
+        self.assertIsNone(r["runs"][0]["data_bills_before"])
+        self.assertIn("data repo bill count before run 1: no country:us/state:ny/sessions/2025-2026 at c0, though "
+                      "the scraper counted 14,647 bills before", r["errors"])
+        _, rep = audit([dict(ny, runs=[dict(r["runs"][0], summary=fresh(before=14647, after=25555))])])
+        self.assertIn("NY 2025-2026 (manual) +10,908", render.daily_log(rep))
+        # A fresh pair (nothing before by either count) is 0, with nothing to name.
+        api.before = 0
+        r = fetch.fetch_repo(api, ny, NOW, "2026-12-09T00:00:00Z", set())
+        self.assertEqual(r["runs"][0]["data_bills_before"], 0)
+        self.assertEqual([e for e in r["errors"] if "data repo" in e], [])
+        api.folder, api.before = "2025-2026", 14647
+        calls.clear()
+        api.event = "schedule"
+        r = fetch.fetch_repo(api, ny, NOW, "2026-12-09T00:00:00Z", set())
+        self.assertNotIn("data_bills_before", r["runs"][0])
+        self.assertFalse(any("/commits?" in c for c in calls))
+
+    def test_failed_data_repo_count_is_read_again(self):
+        """Review #472, 1: a call that failed (5xx) marks the run fetch_failed, so its "before" isn't the
+        scraper's +10,908 for good: the verdict isn't final, and the next audit reads the count again."""
+        import fetch
+        import github_api
+
+        class Api:
+            down = True
+
+            def get(self, path):
+                if "/commits?until=" in path:
+                    if self.down:
+                        raise github_api.ApiError(502, "Bad Gateway")
+                    return [{"sha": "c0"}]
+                if path.endswith("/contents/country:us/state:ny/sessions?ref=c0"):
+                    return [{"type": "dir", "name": "2025-2026", "sha": "s1"}]
+                if path.endswith("/git/trees/s1"):
+                    return {"tree": [{"type": "tree", "path": "bills", "sha": "b1"}]}
+                if path.endswith("/git/trees/b1"):
+                    return {"truncated": False, "tree": [{"type": "tree", "path": "A"}]}
+                if "/artifacts" in path:
+                    return {"artifacts": [{"id": 9, "name": "audit-summary-ny--1", "expired": False}]}
+                if path.endswith("/jobs?filter=latest&per_page=100"):
+                    return {"jobs": []}
+                return {"state": "active"}
+
+            def get_pages(self, path, key, max_pages=5):
+                if "openstates-scrape.yml/runs" in path:
+                    return [{"id": 1, "event": "workflow_dispatch", "status": "completed", "conclusion": "success",
+                             "created_at": "2026-12-10T03:02:00Z", "html_url": "u", "run_started_at": None}]
+                return []
+
+            def raw(self, repo, path, ref=None):
+                raise github_api.ApiError(404, "Not Found")
+
+            def artifact_file(self, repo, artifact_id, name):
+                return json.dumps(fresh(before=14647, after=25555))
+
+        ny = repo("NY 2025-2026", [], state="ny", session="2025-2026")
+        api = Api()
+        r = fetch.fetch_repo(api, ny, NOW, "2026-12-09T00:00:00Z", set())
+        self.assertTrue(r["runs"][0]["fetch_failed"])
+        state, rep = audit([r])
+        self.assertEqual(state["verdicts"]["org/ny-2025-2026-scraper"], {})  # not saved as final
+        api.down = False  # the next audit: the run isn't known, so it is read again
+        r = fetch.fetch_repo(api, ny, NOW + dt.timedelta(days=1), "2026-12-09T00:00:00Z", set())
+        self.assertEqual(r["runs"][0]["data_bills_before"], 1)
+        self.assertNotIn("fetch_failed", r["runs"][0])
+        state, rep = audit([r], now=NOW + dt.timedelta(days=1), state=state)
+        self.assertTrue(state["verdicts"]["org/ny-2025-2026-scraper"]["1"]["final"])
+        # Kept for good only after RETRY_HOURS: then the scraper's count stands.
+        api.down = True
+        r = fetch.fetch_repo(api, ny, NOW + dt.timedelta(days=3), "2026-12-09T00:00:00Z", set())
+        state, _ = audit([r], now=NOW + dt.timedelta(days=3))
+        self.assertTrue(state["verdicts"]["org/ny-2025-2026-scraper"]["1"]["final"])
+
+    def test_unread_logs_are_never_a_confirmed_cause(self):
+        """Review #464, 1: a log that couldn't be read (the step still known) is "log not read", so three
+        states are not one confirmed fleet problem."""
+        unread = {"line": None, "step": STEP, "log_error": "HTTP 403: Resource not accessible by integration"}
+        self.assertEqual(cause.cause_key(unread), "log not read")
+        repos = []
+        for k, n in enumerate(["AA", "BB", "CC"], 1):
+            runs = failing(100 * k, 1, None)
+            runs[0]["failure"] = dict(unread)
+            repos.append(repo(n, runs))
+        _, rep = audit(repos)
+        self.assertEqual(len(rep["fleet"]), 1)
+        self.assertIn("a shared cause isn't confirmed", rep["fleet"][0])
+        self.assertNotIn("same error", rep["fleet"][0])
+
+    def test_an_unread_log_is_read_again(self):
+        """Review #464, first 7 and second 1: a failure whose log couldn't be read is final at once (it counts
+        in the streak and is shown once), but is fetched again until RETRY_HOURS, refreshing only its cause.
+        A log that's gone (404, 410) or refused (401, 403) isn't read again."""
+        import judge as judge_mod
+        timeout = {"line": None, "step": STEP, "log_error": "job log download: timed out", "retry": True}
+
+        def first(failure, now):
+            runs = failing(1, 1, None)
+            runs[0]["failure"] = dict(failure)
+            state, rep = audit([repo("XX", runs)], now=now)
+            return state, rep, state["verdicts"]["org/xx-scraper"]["1"]
+        soon, late = NOW, at("2026-12-10T05:00:00") + dt.timedelta(hours=judge_mod.RETRY_HOURS + 2)
+        state, rep, v = first(timeout, soon)
+        self.assertTrue(v["final"])
+        self.assertEqual(v["cause"], cause.UNREAD)
+        self.assertEqual(judge_mod.known_ids(state, soon), {"org/xx-scraper": []})  # fetched again
+        self.assertEqual(judge_mod.known_ids(state, late), {"org/xx-scraper": [1]})
+        self.assertNotIn("log_retry_until", first(timeout, late)[2])
+        gone = {"line": None, "step": STEP, "log_error": "HTTP 410: Gone", "retry": False}
+        self.assertNotIn("log_retry_until", first(gone, soon)[2])
+
+        # The next audit reads it: the cause is refreshed, and the run isn't shown a second time.
+        runs = failing(1, 1, "ValueError: found it")
+        state, rep = audit([repo("XX", runs)], now=soon + dt.timedelta(hours=1), state=state)
+        v = state["verdicts"]["org/xx-scraper"]["1"]
+        self.assertEqual(v["cause"], "ValueError: found it")
+        self.assertIn("`ValueError: found it`", v["reason"])
+        self.assertNotIn("log_retry_until", v)
+        self.assertEqual(rep["runs"], [])
+
+        # Three days of unread logs: a "needs you" item at once, not 2 days later.
+        runs = failing(1, 3, None)
+        for r in runs:
+            r["failure"] = dict(timeout)
+        _, rep = audit([repo("XX", runs)])
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["failed"])
+
+        import fetch
+        import github_api
+
+        class Api:
+            def __init__(self, err):
+                self.err = err
+
+            def job_log(self, repo, job_id):
+                raise self.err
+        rec = {"failed_job_id": 7, "failed_step": STEP, "failed_window": ("2026-12-10T04:00:10", "2026-12-10T04:30:00")}
+        retry = lambda err, r=rec: fetch._failure(Api(err), "o/r", dict(r))["retry"]  # noqa: E731
+        self.assertTrue(retry(github_api.ApiError(0, "job log download: timed out")))
+        self.assertTrue(retry(github_api.ApiError(403, "API rate limit exceeded for installation")))
+        self.assertFalse(retry(github_api.ApiError(403, "Resource not accessible by integration")))
+        self.assertFalse(retry(github_api.ApiError(410, "Gone")))
+        self.assertTrue(retry(None, {"jobs_failed": True}))
+        self.assertFalse(retry(None, {}))
+
+    def test_no_failed_step_means_the_log_isnt_searched(self):
+        """Review #464, third 2: a failed job with no failed step (the runner lost contact) isn't searched
+        as a whole log, where a caught traceback could be named; it says so."""
+        import fetch
+
+        class Api:
+            def job_log(self, repo, job_id):
+                raise AssertionError("the log must not be read")
+        failure = fetch._failure(Api(), "o/r", {"failed_job_id": 7, "failed_step": None, "failed_window": None})
+        self.assertEqual(failure, {"line": None, "step": None, "log_error": None, "retry": False, "no_failed_step": True})
+        self.assertEqual(cause.cause_key(failure), cause.NO_FAILED_STEP)
+        self.assertFalse(cause.specific(cause.NO_FAILED_STEP))
+        no_times = fetch._failure(Api(), "o/r", {"failed_job_id": 7, "failed_step": STEP, "failed_window": None})
+        self.assertEqual(cause.cause_key(no_times), cause.UNREAD)
+        runs = failing(1, 1, None)
+        runs[0]["failure"] = failure
+        _, rep = audit([repo("XX", runs)])
+        self.assertIn("no step of its failed job concluded \"failure\"", rep["runs"][0]["lines"][0])
+        repos = [repo(n, failing(100 * k, 1, None)) for k, n in enumerate(["AA", "BB", "CC"], 1)]
+        for r in repos:
+            r["runs"][0]["failure"] = dict(failure)
+        _, rep = audit(repos)
+        self.assertIn("the same way, failed jobs with no failed step", rep["fleet"][0])
+        self.assertNotIn("same error", rep["fleet"][0])
+
+    def test_a_run_with_no_failed_job_says_so(self):
+        """Review #464, second 8: a failed run whose job was cancelled (timeout-minutes) has no log to read;
+        that isn't "log not read"."""
+        import fetch
+        failure = fetch._failure(None, "o/r", {})
+        self.assertEqual(failure, {"line": None, "step": None, "log_error": None, "retry": False, "no_failed_job": True})
+        self.assertEqual(cause.cause_key(failure), cause.NO_FAILED_JOB)
+        self.assertFalse(cause.specific(cause.NO_FAILED_JOB))
+        runs = failing(1, 1, None)
+        runs[0]["failure"] = failure
+        _, rep = audit([repo("XX", runs)])
+        shown = rep["runs"][0]["lines"][0]
+        self.assertIn('none of its jobs concluded "failure"', shown)
+        self.assertNotIn("log not read", shown)
+
+    def test_unreadable_log_says_so(self):
+        runs = failing(1, 1, None)
+        runs[0]["failure"] = {"line": None, "step": STEP, "log_error": "HTTP 410: Gone"}
+        _, rep = audit([repo("XX", runs)])
+        self.assertIn("failed before recording a result (log not read: HTTP 410: Gone)", rep["runs"][0]["lines"][0])
+
+
+# ------------------------------------------------------------------ a fixed audit time (Tamara, 12-10)
+
+class FixedTime(unittest.TestCase):
+    """Ida's cron starts the audit at a fixed time; GitHub's schedule is a backup that may start hours late."""
+
+    def test_each_run_belongs_to_the_day_of_the_newest_audit_time(self):
+        import auditor
+        day = lambda now: auditor.audit_day(at(now), "23:37")
+        self.assertEqual(day("2026-12-13T23:37:20"), "2026-12-13")  # Ida's run, on time
+        self.assertEqual(day("2026-12-13T23:25:00"), "2026-12-13")  # a little early still counts
+        self.assertEqual(day("2026-12-13T23:15:00"), "2026-12-12")
+        self.assertEqual(day("2026-12-14T10:02:00"), "2026-12-13")  # the backup, next morning: Sunday's audit
+        self.assertEqual(auditor.audit_day(at("2026-12-14T10:02:00")), "2026-12-14")  # no fixed time: today
+        self.assertEqual(auditor.audit_day(at("2026-12-14T00:01:00"), "00:05"), "2026-12-14")
+
+    def test_ida_and_the_backup_skip_a_day_already_posted_and_by_hand_never(self):
+        import auditor, os, tempfile
+        done = {"audit_day": "2026-12-13", "last_run": "2026-12-13T23:37:41Z"}
+        self.assertTrue(auditor.already_done(done, "2026-12-13", "backup"))
+        self.assertTrue(auditor.already_done(done, "2026-12-13", "ida"))  # Ida late, after the backup
+        self.assertFalse(auditor.already_done(done, "2026-12-13", "hand"))
+        self.assertFalse(auditor.already_done(done, "2026-12-14", "backup"))
+        self.assertFalse(auditor.already_done(None, "2026-12-13", "backup"))
+        # The skip happens before anything is read or posted: no token, no network, no output, state untouched.
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / "state.json"
+            state.write_text(json.dumps(done))
+            env = {k: os.environ.pop(k) for k in ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_STEP_SUMMARY") if k in os.environ}
+            try:
+                code = auditor.main(["run", "--settings", str(Path(d) / "none.yml"), "--state", str(state),
+                                     "--out", str(Path(d) / "out"), "--now", "2026-12-14T10:02:00Z",
+                                     "--audit-time", "23:37", "--started-by", "backup", "--post", "--repo", "o/r"])
+            finally:
+                os.environ.update(env)
+            self.assertEqual(code, 0)
+            self.assertFalse((Path(d) / "out").exists())
+            self.assertEqual(json.loads(state.read_text()), done)
+
+    def test_the_backup_says_whether_ida_started_the_audit(self):
+        import auditor
+        from github_api import ApiError
+
+        class Api:
+            def __init__(self, runs=None, error=None): self.runs, self.error, self.paths = runs, error, []
+            def get(self, path):
+                self.paths.append(path)
+                if self.error:
+                    raise self.error
+                return {"workflow_runs": self.runs}
+
+        now = at("2026-12-14T10:02:00")
+        none = auditor.backup_note(Api([]), "o/r", now, "23:37")
+        self.assertIn("GitHub's backup schedule at 12-14 10:02 UTC, as no audit had posted for 2026-12-13", none)
+        self.assertIn("Ida didn't start it at 23:37 UTC", none)
+        failed = {"created_at": "2026-12-13T23:37:05Z", "status": "completed", "conclusion": "failure",
+                  "html_url": "https://example/run/9"}
+        older = dict(failed, created_at="2026-12-13T09:00:00Z", conclusion="success")  # before the audit time
+        one = auditor.backup_note(Api([older, failed]), "o/r", now, "23:37")
+        self.assertIn("Started by Ida or by hand since 23:37 UTC, none posted: 23:37 UTC, failure (https://example/run/9).", one)
+        self.assertNotIn("09:00", one)
+        self.assertNotIn("didn't start", one)
+        cut = auditor.backup_note(Api(error=ApiError(403, "Resource not accessible by integration")), "o/r", now, "23:37")
+        self.assertIn("Couldn't check whether Ida started it at 23:37 UTC (HTTP 403", cut)
+
+    def test_a_backup_on_monday_morning_is_sundays_audit_with_its_weekly(self):
+        import auditor
+        facts = {"now": "2026-12-14T10:02:00Z", "jurisdictions_error": None,
+                 "repos": [repo("OH", daily(10, 3, lambda k: fresh(), end="2026-12-13T05:00:00"))]}
+        now = at("2026-12-14T10:02:00")
+        state, rep, texts = auditor.outputs(facts, SETTINGS, [], None, now, day="2026-12-13", note="**Started by:** X")
+        self.assertTrue(texts["daily-log.md"].startswith("### Daily log, 2026-12-13 (audit run 12-14 10:02 UTC)\n\n"
+                                                         "**Auditor:** ran 10:02 UTC"))
+        self.assertIn("\n**Started by:** X\n", texts["daily-log.md"])
+        self.assertTrue(texts["weekly.md"].startswith("### Weekly summary, 2026-12-13"))
+        self.assertEqual((state["audit_day"], state["weekly_for"]), ("2026-12-13", "2026-12-13"))
+        # The same Sunday again (a run by hand): no second weekly. Monday's own audit: none either.
+        _, _, again = auditor.outputs(facts, SETTINGS, [], state, now + dt.timedelta(hours=2), day="2026-12-13")
+        self.assertIsNone(again["weekly.md"])
+        monday, _, texts = auditor.outputs(facts, SETTINGS, [], state, at("2026-12-14T23:37:30"), day="2026-12-14")
+        self.assertIsNone(texts["weekly.md"])
+        self.assertTrue(texts["daily-log.md"].startswith("### Daily log, 2026-12-14 (23:37 UTC)"))
+        self.assertEqual(monday["weekly_for"], "2026-12-13")
+        # Without a fixed time (the workflow before the switch), no audit day is recorded, so Ida's first start
+        # that evening isn't skipped as "already posted".
+        before, _, _ = auditor.outputs(facts, SETTINGS, [], None, now)
+        self.assertNotIn("audit_day", before)
+
+    def test_two_backup_days_in_a_row_need_you_and_idas_start_clears_it(self):
+        """Review fixed-time, 2: an expired token stops Ida's starts; the daily log alone says so quietly."""
+        import auditor
+        facts = lambda now: {"now": iso(now), "jurisdictions_error": None,
+                             "repos": [repo("OH", daily(10, 3, lambda k: fresh(), end=iso(now - dt.timedelta(hours=6))[:-1]))]}
+        run_ = lambda state, now, day, by: auditor.outputs(facts(now), SETTINGS, [], state, now, day=day,
+                                                           started_by=by, audit_repo="govbot-data/auditor")
+        s1, r1, t1 = run_(None, at("2026-12-15T10:00:00"), "2026-12-14", "backup")
+        self.assertEqual((r1["new_items"], t1["needs-you.md"]), ([], None))  # one backup day: the daily log only
+        s2, r2, t2 = run_(s1, at("2026-12-16T09:00:00"), "2026-12-15", "backup")
+        self.assertEqual([it["what"] for it in r2["new_items"]],
+                         ["The audit wasn't posted at its fixed time for 2 days in a row (since 2026-12-14); "
+                          "GitHub's backup schedule posted it, hours late"])
+        self.assertIn("journalctl --user -u govbot-auditor-start", t2["needs-you.md"])
+        self.assertIn("https://github.com/govbot-data/auditor/actions/workflows/state-auditor.yml", t2["needs-you.md"])
+        s3, r3, _ = run_(s2, at("2026-12-16T12:00:00"), "2026-12-15", "hand")  # by hand: still open
+        self.assertIn("ida:clock", s3["items"])
+        s4, r4, t4 = run_(s3, at("2026-12-16T23:37:30"), "2026-12-16", "ida")
+        self.assertNotIn("ida:clock", s4["items"])
+        self.assertNotIn("backup_days", s4)
+        self.assertIn("**Cleared:** The audit wasn't posted at its fixed time", t4["daily-log.md"])
+        # The fixed time turned off (no started_by): the count goes, so the item can't stay open for ever.
+        s5, _, _ = run_(s3, at("2026-12-16T20:07:00"), None, None)
+        self.assertNotIn("ida:clock", s5["items"])
+        self.assertNotIn("backup_days", s5)
+
+    def test_the_format_window_starts_at_the_last_audit(self):
+        """Review fixed-time, 1: Ida posted 12-13 at 23:37, missed 12-14, and the backup ran 12-15 10:00.
+        A format run at 12-14 05:00 was in neither audit's last 24 h."""
+        r = repo("OH", daily(10, 3, lambda k: fresh(), end="2026-12-14T04:00:00"),
+                 format_runs=[{"created_at": "2026-12-14T05:00:00Z", "status": "completed", "conclusion": "success"}])
+        state = {"last_run": "2026-12-13T23:37:40Z"}
+        _, rep = audit([r], now=at("2026-12-15T10:00:00"), state=state)
+        self.assertEqual((rep["format_ran"], rep["format_not_run"]), (["OH"], []))
+        # An audit rerun an hour after the last still looks back 24 h.
+        _, rep = audit([copy.deepcopy(r)], now=at("2026-12-14T23:00:00"), state={"last_run": "2026-12-14T22:00:00Z"})
+        self.assertEqual(rep["format_ran"], ["OH"])
+
+
+    def test_new_bills_dont_change_which_day_the_weekly_is_for(self):
+        """#474's CI: the new-bills loop's `day` overwrote the audit day, so a Sunday with new bills posted no
+        weekly, and a Thursday whose newest bills were from a Sunday posted one."""
+        def oh(seen):
+            return repo("OH", daily(10, 3, lambda k: fresh(), end="2026-12-13T05:00:00"), new_bills_seen=seen)
+        _, rep = audit([oh({"2026-12-12": 5})], now=at("2026-12-13T23:37:30"))  # Sunday; new bills on Saturday
+        self.assertEqual([nb[:3] for nb in rep["new_bills"]], [("OH", "2026-12-12", 5)])
+        self.assertIsNotNone(rep["weekly"])
+        _, rep = audit([oh({"2026-12-13": 5})], now=at("2026-12-17T23:37:30"))  # Thursday; new bills on Sunday
+        self.assertIsNone(rep["weekly"])
+
+    def test_the_weekly_covers_the_time_since_the_last_weekly(self):
+        """Review fixed-time, 4: last week's weekly was posted by a late backup (Mon 10:00), this one by Ida
+        (Sun 23:37), under 7 days later. An item cleared by that backup audit was listed then, not again."""
+        def cleared(what, at_):
+            return {"repo": None, "name": "x", "kind": "x", "what": what, "since": "2026-12-01T00:00:00Z",
+                    "opened_at": "2026-12-01T00:00:00Z", "last_seen": at_, "cleared_at": at_, "cleared_after_run": at_,
+                    "check": "x"}
+        state = {"last_run": "2026-12-19T23:37:00Z", "weekly_for": "2026-12-13", "weekly_at": "2026-12-14T10:00:00Z",
+                 "cleared": {"a": cleared("listed last week", "2026-12-14T10:00:00Z"),
+                             "b": cleared("cleared on Tuesday", "2026-12-15T23:37:00Z")}}
+        new, rep = audit([repo("OH", daily(10, 3, lambda k: fresh(), end="2026-12-20T05:00:00"))],
+                         now=at("2026-12-20T23:37:30"), state=state)
+        self.assertEqual([c["what"] for c in rep["weekly"]["cleared"]], ["cleared on Tuesday"])
+        self.assertEqual(new["weekly_at"], "2026-12-20T23:37:30Z")
+        # No weekly before (the first after the switch): the last 7 days, as before.
+        _, rep = audit([repo("OH", daily(10, 3, lambda k: fresh(), end="2026-12-20T05:00:00"))],
+                       now=at("2026-12-20T23:37:30"), state=dict(state, weekly_at=None))
+        self.assertEqual(sorted(c["what"] for c in rep["weekly"]["cleared"]), ["cleared on Tuesday", "listed last week"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

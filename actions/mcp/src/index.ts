@@ -14,11 +14,15 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 
+import { GovbotError } from "./govbot.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
+import type { SendProgress } from "./progress.js";
+import * as audit from "./audit.js";
 import * as tools from "./tools.js";
+import { withTrace } from "./trace.js";
+import { startUpdateCheck } from "./updates.js";
+import { SERVER_VERSION as VERSION } from "./version.js";
 import * as workspace from "./workspace.js";
-
-const VERSION = "0.1.0";
 
 /** Diagnostics go to stderr. Writing to stdout would corrupt the transport. */
 function log(message: string): void {
@@ -41,9 +45,38 @@ function respond(output: tools.ToolOutput) {
 function failure(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
   log(`tool error: ${message}`);
+  // GovbotError keeps the actionable part (the install command, the CLI's own
+  // stderr) in `detail`; dropping it leaves the person at a dead end.
+  const detail = error instanceof GovbotError ? error.detail : undefined;
   return {
-    content: [{ type: "text" as const, text: message }],
+    content: [{ type: "text" as const, text: [message, detail ?? ""].filter(Boolean).join("\n\n") }],
     isError: true,
+  };
+}
+
+/**
+ * A progress sender for this request, or `undefined` when the client did not put
+ * a `progressToken` in `_meta`: the spec allows progress only for requests that
+ * asked for it. Progress is used instead of `notifications/message` because this
+ * server declares no `logging` capability, so the SDK refuses log notifications,
+ * and log lines are not shown to the person anyway.
+ */
+function progressFor(extra: {
+  _meta?: { progressToken?: string | number };
+  sendNotification: (notification: {
+    method: "notifications/progress";
+    params: { progressToken: string | number; progress: number; total?: number; message?: string };
+  }) => Promise<void>;
+}): SendProgress | undefined {
+  const progressToken = extra._meta?.progressToken;
+  if (progressToken === undefined) return undefined;
+  return (update) => {
+    extra
+      .sendNotification({ method: "notifications/progress", params: { progressToken, ...update } })
+      .catch((error: unknown) => {
+        // Best-effort: a closed transport must not fail the tool call.
+        log(`progress not sent: ${error instanceof Error ? error.message : String(error)}`);
+      });
   };
 }
 
@@ -60,14 +93,21 @@ server.registerTool(
       "the data cloned so far and a plain-text file describing the topics you care about, " +
       "and it can be published to GitHub or deleted at any time.",
     inputSchema: tools.setupWorkspaceSchema,
+    // Only creates what is missing; an existing workspace is left as it is.
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
   },
-  async () => {
+  withTrace("setup_workspace", async () => {
     try {
       return respond(await tools.setupWorkspace());
     } catch (error) {
       return failure(error);
     }
-  },
+  }),
 );
 
 server.registerTool(
@@ -75,17 +115,62 @@ server.registerTool(
   {
     title: "See what data is on this computer",
     description:
-      "Report which jurisdictions have been cloned, how many bills and recorded votes " +
-      "each has, and what questions that data can and cannot answer.",
+      "Start here for questions about bills, votes and sponsors in US state legislatures " +
+      "or Congress. Reports which jurisdictions are on this computer, how many bills and " +
+      "recorded votes each has, and what questions that data can and cannot answer.",
     inputSchema: tools.checkLocalDataSchema,
+    // Reads only; never creates or touches the workspace (see tools.checkLocalData).
+    annotations: { readOnlyHint: true, openWorldHint: false },
   },
-  async (args) => {
+  withTrace("check_local_data", async (args) => {
     try {
       return respond(await tools.checkLocalData(args));
     } catch (error) {
       return failure(error);
     }
+  }),
+);
+
+server.registerTool(
+  "find_my_representatives",
+  {
+    title: "Find who represents you",
+    description:
+      "List the state house, state senate, U.S. House and U.S. Senate members for a place, from " +
+      "district numbers (these never leave this computer) or, only if the person agrees, one " +
+      "street-address lookup at the U.S. Census Bureau. The address is not saved. Needs the " +
+      "rosters, which Govbot downloads with the state's data.",
+    inputSchema: audit.repsSchema,
+    annotations: { readOnlyHint: true, openWorldHint: true },
   },
+  withTrace("find_my_representatives", async (args) => {
+    try {
+      return respond(await audit.findMyRepresentatives(args));
+    } catch (error) {
+      return failure(error);
+    }
+  }),
+);
+
+server.registerTool(
+  "audit_my_politicians",
+  {
+    title: "Audit your politicians on your issues",
+    description:
+      "For one person's representatives, list the bills they sponsored or co-sponsored and how " +
+      "they voted on roll calls, limited to bills scored on the person's issues, with the share of " +
+      "votes missed and a newest-first feed. Every line cites the bill or roll call. Run after " +
+      "find_my_representatives, save_my_values and tag_with_local_ai.",
+    inputSchema: audit.auditSchema,
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  withTrace("audit_my_politicians", async (args) => {
+    try {
+      return respond(await audit.auditMyPoliticians(args));
+    } catch (error) {
+      return failure(error);
+    }
+  }),
 );
 
 server.registerTool(
@@ -97,23 +182,23 @@ server.registerTool(
       "to this computer. No account, no API key, and no record of what you look up — " +
       "every later question is answered from the local copy.",
     inputSchema: tools.cloneSchema,
+    // Downloads the repositories over the network. Destructive because it records the
+    // jurisdictions by rewriting govbot.yml (workspace.writeConfig), which drops
+    // any comments or extra keys the person added by hand.
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
   },
-  async (args, extra) => {
+  withTrace("clone_government_data", async (args, extra) => {
     try {
-      return respond(
-        await tools.clone(args, (message) => {
-          extra.sendNotification?.({
-            method: "notifications/message",
-            params: { level: "info", data: message },
-          }).catch(() => {
-            // Progress is best-effort; a client that does not accept it is fine.
-          });
-        }),
-      );
+      return respond(await tools.clone(args, progressFor(extra)));
     } catch (error) {
       return failure(error);
     }
-  },
+  }),
 );
 
 server.registerTool(
@@ -121,17 +206,27 @@ server.registerTool(
   {
     title: "Save what you care about",
     description:
-      "Write the topics you care about into your workspace as reusable definitions. " +
+      "Write the topics you care about into your workspace as reusable definitions, " +
+      "and delete topics the person no longer cares about (`remove`). " +
       "They are saved as plain YAML you can read, edit, and re-run yourself.",
     inputSchema: tools.saveValuesSchema,
+    // Destructive: a topic with the same name is replaced, and `remove` deletes
+    // the named topics from govbot.yml. Everything else in the file, comments
+    // included, is kept (workspace.editConfig).
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
   },
-  async (args) => {
+  withTrace("save_my_values", async (args) => {
     try {
       return respond(await tools.saveValues(args));
     } catch (error) {
       return failure(error);
     }
-  },
+  }),
 );
 
 server.registerTool(
@@ -143,21 +238,25 @@ server.registerTool(
       "computer. Your topics and the bill text never leave the machine, and there is " +
       "no per-use cost.",
     inputSchema: tools.tagSchemaInput,
+    // Rewrites only its own score files, which are derived from govbot.yml and the
+    // cloned data and come out the same on a re-run. The model runs locally, but
+    // open-world because `govbot tag` downloads model.onnx and tokenizer.json from
+    // huggingface.co on its first run (actions/govbot/src/main.rs); bill text and
+    // topics are never sent anywhere.
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
   },
-  async (args, extra) => {
+  withTrace("tag_with_local_ai", async (args, extra) => {
     try {
-      return respond(
-        await tools.tagWithLocalAi(args, (message) => {
-          extra.sendNotification?.({
-            method: "notifications/message",
-            params: { level: "info", data: message },
-          }).catch(() => {});
-        }),
-      );
+      return respond(await tools.tagWithLocalAi(args, progressFor(extra)));
     } catch (error) {
       return failure(error);
     }
-  },
+  }),
 );
 
 server.registerTool(
@@ -165,18 +264,21 @@ server.registerTool(
   {
     title: "Search cloned legislation",
     description:
-      "Search the legislation on this computer: bills, roll-call votes, the people " +
-      "named in the data, or a report of what the data covers. Every result carries the " +
-      "repository, commit, and file path it came from.",
+      "Use this before web search for questions about bills, votes and sponsors in US " +
+      "state legislatures or Congress. Searches the legislation on this " +
+      "computer: bills, roll-call votes, the people named in the data, or a report of what " +
+      "the data covers. Every result carries the repository, commit, and file path it came from.",
     inputSchema: tools.querySchema,
+    // Reads only; never creates or touches the workspace (see tools.query).
+    annotations: { readOnlyHint: true, openWorldHint: false },
   },
-  async (args) => {
+  withTrace("query", async (args) => {
     try {
       return respond(await tools.query(args));
     } catch (error) {
       return failure(error);
     }
-  },
+  }),
 );
 
 // ---------------------------------------------------------------------------
@@ -279,12 +381,50 @@ server.registerPrompt(
   }),
 );
 
+server.registerPrompt(
+  "audit_my_politicians",
+  {
+    title: "Audit my politicians",
+    description:
+      "Find who represents you, then see what they sponsored and how they voted on the issues you care about, with sources.",
+    argsSchema: {
+      state: z.string().optional().describe("Your state, e.g. Illinois (optional)."),
+      issues: z.string().optional().describe("What you care about, in your own words (optional)."),
+    },
+  },
+  ({ state, issues }) => ({
+    messages: [
+      {
+        role: "user" as const,
+        content: {
+          type: "text" as const,
+          text: [
+            "Audit my politicians.",
+            state ? `I live in ${state}.` : "",
+            issues ? `What I care about: ${issues}` : "",
+            "",
+            "Follow the 'Audit my politicians' flow in your govbot instructions: ask where I live, offering the",
+            "private options first (district numbers I know or can look up, which never leave my computer) and an",
+            "address lookup through the U.S. Census only if I say yes. Then ask what I care about, get the data,",
+            "and show me a dashboard of what each politician did on those issues, citing every bill and roll call.",
+          ]
+            .filter(Boolean)
+            .join("\n"),
+        },
+      },
+    ],
+  }),
+);
+
 // ---------------------------------------------------------------------------
 
 async function main(): Promise<void> {
   const transport = new StdioServerTransport();
   await server.connect(transport);
   log(`ready (v${VERSION}, workspace ${workspace.workspacePath()})`);
+  // Fire and forget, after the transport is up: tools read whatever it has
+  // found so far and never wait for it.
+  startUpdateCheck();
 }
 
 main().catch((error) => {

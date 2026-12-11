@@ -1,0 +1,924 @@
+# yaml-language-server: $schema=./jurisdictions.schema.json
+# The single source of truth for every jurisdiction's repos (repo reorg, step 5). Edited by
+# hand; `jurisdictions.py` renders and creates the session pairs from it, and the govbot CLI
+# (`just generate`), the site build, the fleet monitor and the audits read it.
+# Generated on 2026-11-27 from the old chn-openstates-*.yml configs (PR #327), which are gone.
+#
+# Per state:
+#   name, scrape_cron (its daily time, UTC), labels ("working" = in `govbot clone all`)
+#   runner: github | proxy (GitHub-hosted through tinyproxy; a manual run can pick
+#           self-hosted) | self-hosted (always the home runner)
+#   scrapers (default bills), scrape_timeout_minutes, docker_image, toolkit_branch
+#   repo_secrets: repo-level secrets a new pair's scraper repo needs set by hand
+#   sessions: one entry per session pair:
+#       id        OpenStates session identifier, exactly as in scrapers/<st>/__init__.py
+#       schedule  optional: a cron, or "manual" (no schedule); default: the state's scrape_cron
+#       seed      optional: true = on creation, copy this session's folder (bills + logs) from
+#                 the state's old data repo into the new one, with a provenance note
+#       anything else = an override of the state's settings, only where the session differs
+#     -> govbot-openstates-scrapers/<st>-<id>-scraper + govbot-data/<st>-<id>
+#        (lower-cased; characters outside [a-z0-9._-] become "-")
+#   old_repos: the one-repo-per-state pair. status: history (moved to govbot-history,
+#              read-only for the tool) or manual (still running, managed by hand).
+#              jurisdictions.py never writes to either.
+orgs:
+  scraper: govbot-openstates-scrapers
+  data: govbot-data
+defaults:
+  toolkit_branch: main
+  runner: github
+  scrape_timeout_minutes: 720
+  docker_image: openstates/scrapers:latest
+  scrapers: bills
+states:
+  ak:
+    name: Alaska
+    scrape_cron: 3 8 * * *
+    runner: proxy
+    labels:
+    - working
+    sessions:
+    - id: '34'
+      seed: true
+      runner: self-hosted
+      # Catch-up (2026-12-06): paused since 09-29; OpenStates has 2 bills with newer actions.
+      # Daily until the session is archived (12-06 rule).
+      # runner: self-hosted (Ida) is a test (2026-12-10): on GitHub, akleg.gov answered 429 within
+      # minutes on 12-07 to 12-09, and it now sits behind a Cloudflare browser challenge. If Ida
+      # also gets challenge pages, no runner helps (a challenge isn't an address block): AK 34
+      # becomes a named gap.
+    old_repos:
+      status: history
+      scraper: govbot-history/ak-legislation-scraper
+      data: govbot-history/ak-legislation-data
+  al:
+    name: Alabama
+    scrape_cron: 3 5 * * *
+    labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/al-legislation-scraper
+      data: govbot-history/al-legislation-data
+  ar:
+    name: Arkansas
+    scrape_cron: 5 5 * * *
+    runner: proxy
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: '2027'
+    old_repos:
+      status: history
+      scraper: govbot-history/ar-legislation-scraper
+      data: govbot-history/ar-legislation-data
+  az:
+    name: Arizona
+    scrape_cron: 3 6 * * *
+    runner: proxy
+    labels:
+    - working
+    sessions:
+    - id: 58th-1st-regular
+      schedule: manual
+    old_repos:
+      status: history
+      scraper: govbot-history/az-legislation-scraper
+      data: govbot-history/az-legislation-data
+  ca:
+    name: California
+    scrape_cron: 3 7 * * *
+    labels:
+    - working
+    sessions:
+    - id: '20252026'
+      seed: true
+      # Catch-up (2026-12-06): paused since 09-29; 515 bills have newer actions (to the 11-30 end).
+      # Daily until the session is archived (12-06 rule).
+    - id: '20272028'
+      # New session (2026-12-08): began 2026-12-07; found by the auditor in session with no
+      # scraper. No `seed: true`: no old data repo holds it. Daily until the session is
+      # archived (12-06 rule).
+    old_repos:
+      status: history
+      scraper: govbot-history/ca-legislation-scraper
+      data: govbot-history/ca-legislation-data
+  co:
+    name: Colorado
+    scrape_cron: 5 6 * * *
+    labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/co-legislation-scraper
+      data: govbot-history/co-legislation-data
+  ct:
+    name: Connecticut
+    scrape_cron: 3 4 * * *
+    runner: proxy
+    scrapers: bills votes
+    labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/ct-legislation-scraper
+      data: govbot-history/ct-legislation-data
+  dc:
+    name: District of Columbia
+    scrape_cron: 5 4 * * *
+    repo_secrets:
+    - DC_API_KEY
+    labels:
+    - working
+    sessions: []
+    old_repos:
+      status: manual
+      scraper: govbot-openstates-scrapers/dc-legislation
+      data: govbot-data/dc-legislation
+  de:
+    name: Delaware
+    scrape_cron: 7 4 * * *
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/de-legislation-scraper
+      data: govbot-history/de-legislation-data
+  fl:
+    name: Florida
+    scrape_cron: 9 4 * * *
+    scrape_timeout_minutes: 2520
+    runner: self-hosted
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: '2027'
+      schedule: manual
+    old_repos:
+      status: history
+      scraper: govbot-history/fl-legislation-scraper
+      data: govbot-history/fl-legislation-data
+  ga:
+    name: Georgia
+    scrape_cron: 11 4 * * *
+    runner: proxy
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/ga-legislation-scraper
+      data: govbot-history/ga-legislation-data
+  gu:
+    name: Guam
+    scrape_cron: 3 14 * * *
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: manual
+      scraper: govbot-openstates-scrapers/gu-legislation
+      data: govbot-data/gu-legislation
+  hi:
+    name: Hawaii
+    scrape_cron: 3 10 * * *
+    runner: proxy
+    labels:
+    - working
+    sessions:
+    - id: '2025'
+      schedule: manual
+      runner: github
+      # Catch-up (2026-12-06): archived (govbot-archive/hi-2025), 1 bill behind (GM 21, 2025-12-05).
+      # One last scrape for a correction commit to the archive repo. No seed: that copy came from
+      # the raw scrape history, and hi-legislation-data doesn't hold 2025.
+      # runner: github is a test: no address block is recorded for HI's proxy. It goes back to
+      # the proxy only if a GitHub run with a cold cache proves one.
+    old_repos:
+      status: history
+      scraper: govbot-history/hi-legislation-scraper
+      data: govbot-history/hi-legislation-data
+  ia:
+    name: Iowa
+    scrape_cron: 7 5 * * *
+    scrapers: bills votes
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: '2025-2026'
+      seed: true
+      # Catch-up (2026-12-06): paused since 09-29; 7 bills have newer actions.
+      # Daily until the session is archived (12-06 rule).
+    old_repos:
+      status: history
+      scraper: govbot-history/ia-legislation-scraper
+      data: govbot-history/ia-legislation-data
+  id:
+    name: Idaho
+    scrape_cron: 7 6 * * *
+    labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/id-legislation-scraper
+      data: govbot-history/id-legislation-data
+  il:
+    name: Illinois
+    scrape_cron: 9 5 * * *
+    # GitHub's runner again (2026-12-05): the 403s that sent IL to the proxy were ilga.gov refusing
+    # the scraper's default User-Agent, not GitHub's addresses (the home runner got them too).
+    runner: github
+    # ilga.gov refuses the scraper's default User-Agent (403 since 2026-09-25); set by hand.
+    repo_secrets:
+    - USER_AGENT
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: 104th
+      schedule: manual
+      seed: true
+    old_repos:
+      status: history
+      scraper: govbot-history/il-legislation-scraper
+      data: govbot-history/il-legislation-data
+  in:
+    name: Indiana
+    scrape_cron: 13 4 * * *
+    runner: proxy
+    repo_secrets:
+    - INDIANA_API_KEY
+    - USER_AGENT
+    labels:
+    - working
+    sessions:
+    - id: '2027'
+    old_repos:
+      status: history
+      scraper: govbot-history/in-legislation-scraper
+      data: govbot-history/in-legislation-data
+  ks:
+    name: Kansas
+    scrape_cron: 11 5 * * *
+    scrapers: bills votes
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/ks-legislation-scraper
+      data: govbot-history/ks-legislation-data
+  ky:
+    name: Kentucky
+    scrape_cron: 17 4 * * *
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/ky-legislation-scraper
+      data: govbot-history/ky-legislation-data
+  la:
+    name: Louisiana
+    scrape_cron: 13 5 * * *
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/la-legislation-scraper
+      data: govbot-history/la-legislation-data
+  ma:
+    name: Massachusetts
+    scrape_cron: 19 4 * * *
+    scrape_timeout_minutes: 1440
+    runner: self-hosted
+    scrapers: bills votes
+    labels:
+    - working
+    sessions:
+    - id: 194th
+      schedule: manual
+      seed: true
+      extract_runner: self-hosted
+    old_repos:
+      status: history
+      scraper: govbot-history/ma-legislation-scraper
+      data: govbot-history/ma-legislation-data
+  md:
+    name: Maryland
+    scrape_cron: 21 4 * * *
+    scrapers: bills votes
+    labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/md-legislation-scraper
+      data: govbot-history/md-legislation-data
+  me:
+    name: Maine
+    scrape_cron: 23 4 * * *
+    labels:
+    - working
+    sessions:
+    - id: '133'
+      # New session (2026-12-08): the 133rd Legislature began 2026-12-02; found by the auditor
+      # in session with no scraper. No `seed: true`: no old data repo holds it. Daily until
+      # the session is archived (12-06 rule).
+    old_repos:
+      status: history
+      scraper: govbot-history/me-legislation-scraper
+      data: govbot-history/me-legislation-data
+  mi:
+    name: Michigan
+    scrape_cron: 25 4 * * *
+    runner: proxy
+    labels:
+    - working
+    sessions: []
+    old_repos:
+      status: manual
+      scraper: govbot-openstates-scrapers/mi-legislation
+      data: govbot-data/mi-legislation
+  mn:
+    name: Minnesota
+    scrape_cron: 17 5 * * *
+    runner: proxy
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/mn-legislation-scraper
+      data: govbot-history/mn-legislation-data
+  mo:
+    name: Missouri
+    scrape_cron: 19 5 * * *
+    runner: proxy
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: '2025'
+      schedule: manual
+      runner: github
+      # Catch-up (2026-12-06): archived (govbot-archive/mo-2025) from the July 2025 snapshot; 7 bills
+      # behind (the September 2025 veto session). One last scrape for a correction commit to the
+      # archive repo. No seed: mo-legislation-data doesn't hold 2025.
+      # runner: github is a test: no address block is recorded for MO's proxy. It goes back to
+      # the proxy only if a GitHub run with a cold cache proves one.
+    - id: '2025S1'
+      schedule: manual
+      runner: github
+      # Never held anywhere (29 bills, OpenStates' latest action 2025-06-16): one run, then archive.
+      # runner: github is a test: no address block is recorded for MO's proxy. It goes back to
+      # the proxy only if a GitHub run with a cold cache proves one.
+    old_repos:
+      status: history
+      scraper: govbot-history/mo-legislation-scraper
+      data: govbot-history/mo-legislation-data
+  mp:
+    name: Northern Mariana Islands
+    scrape_cron: 5 14 * * *
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: manual
+      scraper: govbot-openstates-scrapers/mp-legislation
+      data: govbot-data/mp-legislation
+  ms:
+    name: Mississippi
+    scrape_cron: 21 5 * * *
+    labels:
+    - working
+    sessions:
+    - id: '20262E'
+      # New session (2026-12-08): the 2026 Second Extraordinary Session began 2026-12-02
+      # (OpenStates' end date, 12-05, is marked TODO); found by the auditor in session with no
+      # scraper. No `seed: true`: no old data repo holds it. Daily until the session is
+      # archived (12-06 rule).
+    old_repos:
+      status: history
+      scraper: govbot-history/ms-legislation-scraper
+      data: govbot-history/ms-legislation-data
+  mt:
+    name: Montana
+    scrape_cron: 9 6 * * *
+    runner: proxy
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: '2027'
+    old_repos:
+      status: history
+      scraper: govbot-history/mt-legislation-scraper
+      data: govbot-history/mt-legislation-data
+  nc:
+    name: North Carolina
+    scrape_cron: 27 4 * * *
+    runner: proxy
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: '2025'
+      seed: true
+    old_repos:
+      status: history
+      scraper: govbot-history/nc-legislation-scraper
+      data: govbot-history/nc-legislation-data
+  nd:
+    name: North Dakota
+    scrape_cron: 23 5 * * *
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/nd-legislation-scraper
+      data: govbot-history/nd-legislation-data
+  ne:
+    name: Nebraska
+    scrape_cron: 25 5 * * *
+    runner: proxy
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: '109'
+      seed: true
+      runner: github
+      # Catch-up (2026-12-06): paused since 09-29; 4 bills have newer actions.
+      # Daily until the session is archived (12-06 rule).
+      # runner: github is a test: no address block is recorded for NE's proxy. It goes back to
+      # the proxy only if a GitHub run with a cold cache proves one.
+    old_repos:
+      status: history
+      scraper: govbot-history/ne-legislation-scraper
+      data: govbot-history/ne-legislation-data
+  nh:
+    name: New Hampshire
+    scrape_cron: 29 4 * * *
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: '2026'
+      schedule: manual
+      seed: true
+      # Catch-up (2026-12-06): archived (govbot-archive/nh-2026), 151 bills behind. One last scrape
+      # for a correction commit to the archive repo. Start it at night only: gc.nh.gov blocks
+      # scraping 6am-9pm ET (run between 02:00 and 11:00 UTC). scrape.sh already drops --fastmode.
+    old_repos:
+      status: history
+      scraper: govbot-history/nh-legislation-scraper
+      data: govbot-history/nh-legislation-data
+  nj:
+    name: New Jersey
+    scrape_cron: 31 4 * * *
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: '221'
+      schedule: manual
+      # Catch-up (2026-12-06): ended 2026-01-13, so one last scrape, then archive. Our last real
+      # change is 2025-11-24 (48 daily scrapes to 2026-01-13 changed nothing); 1,016 bills have
+      # newer actions and OpenStates lists 332 we never had. No `seed: true`: no old data repo
+      # holds 221. Seeded by hand after apply and before its run, from the completeness audit's
+      # restore (nj-legislation's raw scrapes with first_seen filled in), as MA's seed was.
+    old_repos:
+      status: manual
+      scraper: govbot-openstates-scrapers/nj-legislation
+      data: govbot-data/nj-legislation
+  nm:
+    name: New Mexico
+    scrape_cron: 11 6 * * *
+    runner: proxy
+    scrapers: bills votes
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/nm-legislation-scraper
+      data: govbot-history/nm-legislation-data
+  nv:
+    name: Nevada
+    scrape_cron: 5 7 * * *
+    runner: proxy
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: '84'
+    old_repos:
+      status: history
+      scraper: govbot-history/nv-legislation-scraper
+      data: govbot-history/nv-legislation-data
+  ny:
+    name: New York
+    scrape_cron: 33 4 * * *
+    runner: proxy
+    repo_secrets:
+    - NEW_YORK_API_KEY
+    labels:
+    - working
+    sessions:
+    - id: '2025-2026'
+      seed: true
+      runner: github
+      # Catch-up (2026-12-06): paused since 09-29; 243 bills have newer actions.
+      # Daily until the session is archived (12-06 rule).
+      # The first run is also a test of NY's 12-01 API change (openstates/issues#1461).
+      # runner: github is a test: no address block is recorded for NY's proxy. It goes back to
+      # the proxy only if a GitHub run with a cold cache proves one.
+    old_repos:
+      status: history
+      scraper: govbot-history/ny-legislation-scraper
+      data: govbot-history/ny-legislation-data
+  oh:
+    name: Ohio
+    scrape_cron: 35 4 * * *
+    runner: proxy
+    labels:
+    - working
+    sessions: []
+    old_repos:
+      status: manual
+      scraper: govbot-openstates-scrapers/oh-legislation
+      data: govbot-data/oh-legislation
+  ok:
+    name: Oklahoma
+    scrape_cron: 27 5 * * *
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: '2027'
+    old_repos:
+      status: history
+      scraper: govbot-history/ok-legislation-scraper
+      data: govbot-history/ok-legislation-data
+  or:
+    name: Oregon
+    scrape_cron: 7 7 * * *
+    runner: proxy
+    scrapers: bills votes
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/or-legislation-scraper
+      data: govbot-history/or-legislation-data
+  pa:
+    name: Pennsylvania
+    scrape_cron: 37 4 * * *
+    runner: proxy
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: manual
+      scraper: govbot-openstates-scrapers/pa-legislation
+      data: govbot-data/pa-legislation
+  pr:
+    name: Puerto Rico
+    scrape_cron: 39 4 * * *
+    runner: proxy
+    scrapers: bills votes
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: '2025-2028'
+      seed: true
+      runner: github
+      # Catch-up (2026-12-06): in session, paused since 10-01; 1,331-1,337 bills have newer actions.
+      # Daily until the session is archived (12-06 rule).
+      # runner: github is a test: no address block is recorded for PR's proxy. It goes back to
+      # the proxy only if a GitHub run with a cold cache proves one.
+    old_repos:
+      status: history
+      scraper: govbot-history/pr-legislation-scraper
+      data: govbot-history/pr-legislation-data
+  ri:
+    name: Rhode Island
+    scrape_cron: 41 4 * * *
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: '2026'
+      schedule: manual
+      seed: true
+      # Catch-up (2026-12-06): archived (govbot-archive/ri-2026), 7 bills behind. One last scrape for
+      # a correction commit to the archive repo.
+    old_repos:
+      status: history
+      scraper: govbot-history/ri-legislation-scraper
+      data: govbot-history/ri-legislation-data
+  sc:
+    name: South Carolina
+    scrape_cron: 43 4 * * *
+    runner: proxy
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/sc-legislation-scraper
+      data: govbot-history/sc-legislation-data
+  sd:
+    name: South Dakota
+    scrape_cron: 29 5 * * *
+    labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/sd-legislation-scraper
+      data: govbot-history/sd-legislation-data
+  tn:
+    name: Tennessee
+    scrape_cron: 31 5 * * *
+    runner: proxy
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: '115'
+    old_repos:
+      status: history
+      scraper: govbot-history/tn-legislation-scraper
+      data: govbot-history/tn-legislation-data
+  tx:
+    name: Texas
+    scrape_cron: 33 5 * * *
+    scrapers: bills votes
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: 90R
+      schedule: manual
+      # TX's bill text and witness lists come over FTP (ftp.legis.state.tx.us), which doesn't go
+      # through the proxy: GitHub's runner and the proxy runs were reset there (2026-11-28); the
+      # home runner Ida reaches it fine (2026-12-05, 1,855 bills).
+      runner: self-hosted
+      # Bills only until the session opens (2027-01-12): before there are journals, TX's votes
+      # scraper returns nothing and OpenStates fails the whole run ("no objects returned from
+      # TXVoteScraper"). Back to the state's "bills votes" after the first session day.
+      scrapers: bills
+    old_repos:
+      status: history
+      scraper: govbot-history/tx-legislation-scraper
+      data: govbot-history/tx-legislation-data
+  usa:
+    name: United States
+    scrape_cron: 47 4 * * *
+    runner: proxy
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: manual
+      scraper: govbot-openstates-scrapers/usa-legislation
+      data: govbot-data/usa-legislation
+  ut:
+    name: Utah
+    scrape_cron: 13 6 * * *
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/ut-legislation-scraper
+      data: govbot-history/ut-legislation-data
+  va:
+    name: Virginia
+    scrape_cron: 49 4 * * *
+    runner: proxy
+    scrapers: csv_bills
+    labels:
+    - working
+    sessions:
+    - id: '2026S1'
+      seed: true
+      runner: github
+      # Catch-up (2026-12-06): paused since 09-29; 12 bills have newer actions.
+      # Daily until the session is archived (12-06 rule).
+      # runner: github is a test: no address block is recorded for VA's proxy. It goes back to
+      # the proxy only if a GitHub run with a cold cache proves one.
+    - id: '2027'
+    old_repos:
+      status: history
+      scraper: govbot-history/va-legislation-scraper
+      data: govbot-history/va-legislation-data
+  vi:
+    name: U.S. Virgin Islands
+    scrape_cron: 51 4 * * *
+    runner: proxy
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: manual
+      scraper: govbot-openstates-scrapers/vi-legislation
+      data: govbot-data/vi-legislation
+  vt:
+    name: Vermont
+    scrape_cron: 53 4 * * *
+    runner: proxy
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/vt-legislation-scraper
+      data: govbot-history/vt-legislation-data
+  wa:
+    name: Washington
+    scrape_cron: 9 7 * * *
+    runner: proxy
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/wa-legislation-scraper
+      data: govbot-history/wa-legislation-data
+  wi:
+    name: Wisconsin
+    scrape_cron: 35 5 * * *
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: '2025'
+      seed: true
+      runner: self-hosted
+      # Catch-up (2026-12-06): last complete scrape 09-26; 3 bills have newer actions.
+      # Daily until the session is archived (12-06 rule).
+      # runner: self-hosted (Ida), 2026-12-10: docs.legis.wisconsin.gov throttles GitHub's runner
+      # (429 on 12-08 and 12-09, H3_RATE_LIMITED, not a block); the same pages answer from
+      # elsewhere.
+    old_repos:
+      status: history
+      scraper: govbot-history/wi-legislation-scraper
+      data: govbot-history/wi-legislation-data
+  wv:
+    name: West Virginia
+    scrape_cron: 55 4 * * *
+    runner: proxy
+    repo_secrets:
+    - PROXY_URL
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions: []
+    old_repos:
+      status: history
+      scraper: govbot-history/wv-legislation-scraper
+      data: govbot-history/wv-legislation-data
+  wy:
+    name: Wyoming
+    scrape_cron: 17 6 * * *
+    labels:
+    - working
+    scraper_labels:
+    - working
+    sessions:
+    - id: '2027'
+      schedule: manual
+    old_repos:
+      status: history
+      scraper: govbot-history/wy-legislation-scraper
+      data: govbot-history/wy-legislation-data
+test_fleet:
+  org: govbot-test
+  template: openstates-to-ocd-files
+  toolkit_branch: feat/session-scoped-repo-lifecycle
+  states:
+  - ak
+  - al
+  - ar
+  - az
+  - ca
+  - co
+  - ct
+  - dc
+  - de
+  - fl
+  - ga
+  - gu
+  - hi
+  - ia
+  - id
+  - il
+  - in
+  - ks
+  - ky
+  - la
+  - ma
+  - md
+  - me
+  - mi
+  - mn
+  - mo
+  - mp
+  - ms
+  - mt
+  - nc
+  - nd
+  - ne
+  - nh
+  - nj
+  - nm
+  - nv
+  - ny
+  - oh
+  - ok
+  - or
+  - pa
+  - pr
+  - ri
+  - sc
+  - sd
+  - tn
+  - tx
+  - usa
+  - ut
+  - va
+  - vi
+  - vt
+  - wa
+  - wi
+  - wv
+  - wy

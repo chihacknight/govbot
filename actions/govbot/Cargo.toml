@@ -1,6 +1,6 @@
 [package]
 name = "govbot"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Streaming pipeline log government events from distributed government data"
 authors = ["sartaj"]
@@ -38,12 +38,20 @@ anyhow = "1.0"
 pathdiff = "0.2"
 
 # Git operations
-git2 = { version = "0.18" }
+# OpenSSL is compiled into the binary ("vendored-openssl"). Without it the macOS nightly
+# linked Homebrew's libssl and would not start on a Mac without Homebrew. HTTPS only:
+# govbot never clones over SSH, so libssh2 is left out too.
+git2 = { version = "0.18", default-features = false, features = ["https", "vendored-openssl"] }
 
 # Text similarity and embeddings (lightweight, no external models)
 # Using ONNX Runtime + tokenizers for semantic embeddings
-ort = { version = "2.0.0-rc.10", default-features = true, features = ["ndarray"] }
-tokenizers = "0.19"
+# Default features minus "copy-dylibs": the libraries are linked statically, and on Windows
+# that step panics copying them into a target/*/examples folder that doesn't exist yet.
+ort = { version = "2.0.0-rc.10", default-features = false, features = ["std", "ndarray", "tracing", "download-binaries"] }
+# Default features minus "esaxx_fast": that builds a C++ suffix array (only used to train
+# tokenizers) against the static C runtime, and on Windows it then fails to link with
+# ONNX Runtime, which uses the DLL one.
+tokenizers = { version = "0.19", default-features = false, features = ["progressbar", "onig"] }
 ndarray = "0.15"
 toml = "0.8"
 # HTTP client for downloading models
@@ -54,6 +62,12 @@ sha2 = "0.10"
 chrono = { version = "0.4", features = ["serde"] }
 # RSS feed generation
 rss = "2.0"
+# P2P signed messages (signing.rs) and result packages (contribute.rs)
+ed25519-dalek = "2"
+getrandom = "0.2"
+base64 = "0.22"
+flate2 = "1"
+tar = "0.4"
 
 [[bin]]
 name = "govbot"
@@ -68,3 +82,7 @@ tokio-test = "0.4"
 insta = { version = "1.39", features = ["json"] }
 tempfile = "3"
 
+
+[profile.release]
+# Debug symbols are about half of the binary, and it ships inside the Claude Desktop bundle.
+strip = true

@@ -1,0 +1,575 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/chihacknight/govbot/schemas/govbot.audit.schema.json",
+  "title": "govbot audit",
+  "description": "Output of `govbot audit`: for each politician from `govbot reps`, the bills they sponsored or co-sponsored and the roll calls they voted in, limited to bills tagged with the person's issues, plus a newest-first feed. Every item carries a citation (repo, commit, file path, official page). A vote is only listed when its roll-call row exists and the name match meets the confidence shown; names that cannot be matched safely are listed under `unmatched`, never guessed. `coverage` says what the data cannot see.",
+  "type": "object",
+  "required": [
+    "schema",
+    "generated_at",
+    "state",
+    "tags",
+    "since",
+    "politicians",
+    "feed",
+    "coverage"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "state": {
+      "type": "string",
+      "pattern": "^[a-z]{2}$"
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The issues asked for (govbot tags)."
+    },
+    "since": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Earliest date included (YYYY-MM-DD), or null for everything downloaded."
+    },
+    "politicians": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/audited"
+      }
+    },
+    "feed": {
+      "type": "array",
+      "description": "Newest first, across all politicians.",
+      "items": {
+        "$ref": "#/definitions/feed_item"
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "required": [
+        "sessions",
+        "bills_scanned",
+        "bills_tagged",
+        "tagged_fraction",
+        "notes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "\"il/104th\", \"usa/119\"."
+        },
+        "bills_scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bills_tagged": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Bills carrying any of the asked tags."
+        },
+        "tagged_fraction": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Share of scanned bills that have been scored for these tags at all (null if no tag files)."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unscored": {
+          "type": "array",
+          "description": "Issue and session pairs with no scores yet (machine-readable twin of the plain notes).",
+          "items": {
+            "type": "object",
+            "required": [
+              "tag",
+              "session"
+            ],
+            "properties": {
+              "tag": {
+                "type": "string"
+              },
+              "session": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "bill_ref": {
+      "type": "object",
+      "required": [
+        "jurisdiction",
+        "session",
+        "identifier",
+        "title",
+        "deep_link"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "jurisdiction": {
+          "type": "string",
+          "description": "\"il\" or \"usa\"."
+        },
+        "session": {
+          "type": "string"
+        },
+        "identifier": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "deep_link": {
+          "type": "string",
+          "description": "govbot://bill/<state>/<session>/<bill>, opens the bill panel."
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "tag",
+              "score"
+            ],
+            "properties": {
+              "tag": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "latest_action": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "latest_action_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "citation": {
+      "type": "object",
+      "required": [
+        "repo",
+        "path"
+      ],
+      "properties": {
+        "repo": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "source_url": {
+          "type": "string"
+        }
+      }
+    },
+    "match": {
+      "type": "object",
+      "required": [
+        "confidence",
+        "method"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "confidence": {
+          "enum": [
+            "exact",
+            "high",
+            "medium"
+          ]
+        },
+        "method": {
+          "type": "string",
+          "description": "bioguide, exact_name, reversed_name, unique_surname, surname_initial, surname_only_spelling."
+        },
+        "as_written": {
+          "type": "string",
+          "description": "The name exactly as the record wrote it."
+        }
+      }
+    },
+    "sponsorship": {
+      "type": "object",
+      "required": [
+        "bill",
+        "role",
+        "match",
+        "citation"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "bill": {
+          "$ref": "#/definitions/bill_ref"
+        },
+        "role": {
+          "enum": [
+            "primary",
+            "cosponsor"
+          ]
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Introduction date."
+        },
+        "match": {
+          "$ref": "#/definitions/match"
+        },
+        "citation": {
+          "$ref": "#/definitions/citation"
+        }
+      }
+    },
+    "vote": {
+      "type": "object",
+      "required": [
+        "bill",
+        "vote",
+        "label",
+        "date",
+        "motion",
+        "chamber",
+        "outcome",
+        "counts",
+        "match",
+        "citation"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "bill": {
+          "$ref": "#/definitions/bill_ref"
+        },
+        "vote": {
+          "enum": [
+            "yes",
+            "no",
+            "not_voting",
+            "other"
+          ],
+          "description": "other: present, abstain, excused, paired."
+        },
+        "label": {
+          "type": "string",
+          "description": "Plain: \"Voted yes\", \"Voted no\", \"Didn't vote\", \"Voted present\"."
+        },
+        "date": {
+          "type": "string"
+        },
+        "motion": {
+          "type": "string"
+        },
+        "chamber": {
+          "enum": [
+            "lower",
+            "upper"
+          ]
+        },
+        "outcome": {
+          "enum": [
+            "pass",
+            "fail",
+            "unknown"
+          ],
+          "description": "Result of the roll call itself."
+        },
+        "counts": {
+          "type": "object",
+          "properties": {
+            "yes": {
+              "type": "integer"
+            },
+            "no": {
+              "type": "integer"
+            },
+            "not_voting": {
+              "type": "integer"
+            },
+            "other": {
+              "type": "integer"
+            }
+          }
+        },
+        "match": {
+          "$ref": "#/definitions/match"
+        },
+        "citation": {
+          "$ref": "#/definitions/citation"
+        }
+      }
+    },
+    "audited": {
+      "type": "object",
+      "required": [
+        "politician",
+        "sponsored",
+        "votes",
+        "missed",
+        "by_tag"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "politician": {
+          "$ref": "#/definitions/politician"
+        },
+        "sponsored": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/sponsorship"
+          }
+        },
+        "votes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/vote"
+          }
+        },
+        "missed": {
+          "type": "object",
+          "required": [
+            "roll_calls",
+            "not_voting",
+            "share"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "roll_calls": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Roll calls on tagged bills the politician's chamber held and that list this person's row."
+            },
+            "not_voting": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "share": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "description": "not_voting / roll_calls, 0..1; null when roll_calls is 0."
+            }
+          }
+        },
+        "by_tag": {
+          "type": "object",
+          "description": "Counts per issue, so the card can show a row per chip.",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "sponsored",
+              "cosponsored",
+              "yes",
+              "no",
+              "not_voting"
+            ],
+            "properties": {
+              "sponsored": {
+                "type": "integer"
+              },
+              "cosponsored": {
+                "type": "integer"
+              },
+              "yes": {
+                "type": "integer"
+              },
+              "no": {
+                "type": "integer"
+              },
+              "not_voting": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "unmatched": {
+          "type": "array",
+          "description": "Roll-call or sponsor names that could be this person but were too uncertain to attribute.",
+          "items": {
+            "type": "object",
+            "required": [
+              "as_written",
+              "reason"
+            ],
+            "properties": {
+              "as_written": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "e.g. \"No roll-call votes are published for Illinois committee hearings.\""
+        }
+      }
+    },
+    "feed_item": {
+      "type": "object",
+      "required": [
+        "date",
+        "kind",
+        "politician_id",
+        "text",
+        "bill",
+        "citation"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "introduced",
+            "sponsored",
+            "voted",
+            "signed"
+          ]
+        },
+        "politician_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string",
+          "description": "One plain sentence, e.g. \"Rep. Jane Doe voted yes on HB 3\"."
+        },
+        "bill": {
+          "$ref": "#/definitions/bill_ref"
+        },
+        "vote": {
+          "enum": [
+            "yes",
+            "no",
+            "not_voting",
+            "other"
+          ],
+          "description": "Only for kind=voted."
+        },
+        "citation": {
+          "$ref": "#/definitions/citation"
+        },
+        "match": {
+          "$ref": "#/definitions/match",
+          "description": "How the name was matched, same as on the sponsorship or vote the item comes from."
+        }
+      }
+    },
+    "politician": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "party",
+        "office",
+        "office_label",
+        "chamber",
+        "district",
+        "state"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Open States person id (ocd-person/...). Stable key used by `govbot audit`."
+        },
+        "name": {
+          "type": "string"
+        },
+        "party": {
+          "type": "string"
+        },
+        "office": {
+          "$ref": "#/definitions/office"
+        },
+        "office_label": {
+          "type": "string",
+          "description": "Plain label: \"State House\", \"State Senate\", \"U.S. House\", \"U.S. Senate\"."
+        },
+        "chamber": {
+          "enum": [
+            "lower",
+            "upper"
+          ]
+        },
+        "district": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "null for a U.S. senator."
+        },
+        "state": {
+          "type": "string",
+          "pattern": "^[a-z]{2}$"
+        },
+        "start": {
+          "type": "string"
+        },
+        "bioguide": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "photo_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Official photo if known (bioguide for Congress); null otherwise. Never fetched by govbot."
+        }
+      }
+    },
+    "office": {
+      "enum": [
+        "state_house",
+        "state_senate",
+        "us_house",
+        "us_senate"
+      ]
+    }
+  }
+}

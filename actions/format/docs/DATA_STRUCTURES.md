@@ -26,7 +26,8 @@ Complete specification of all data formats produced by the Windy Civi legislativ
 │       └── sessions/{session_id}/
 │           ├── bills/{bill_id}/
 │           │   ├── metadata.json            # Bill metadata
-│           │   ├── logs/                    # Action/vote logs
+│           │   ├── action_logs.jsonl        # Every action, one per line, append-only
+│           │   ├── vote_event_logs.jsonl    # Every roll call, one per line, append-only
 │           │   └── files/                   # Bill text
 │           └── events/                      # Committee hearings
 │               └── {timestamp}_{event}.json
@@ -278,116 +279,171 @@ The primary data structure for all bills. Includes all bill information plus pro
 
 ---
 
-## 📝 Action Log (`logs/*.json`)
+## 📝 Action and vote logs (`action_logs.jsonl`, `vote_event_logs.jsonl`)
 
-Individual action logs are saved as separate files in the `logs/` directory. Each file is timestamped and named based on the action description.
+Every night's scrape is the whole dataset. These two files, one pair per bill, mark
+what is **new**: each action or roll call is appended once, the first night the
+pipeline sees it. They are **append-only**: lines are never edited, reordered or
+removed. So:
 
-### Filename Format
+- `git diff` of a night's commit lists exactly the bills with new activity, and the
+  added lines are exactly the new entries.
+- The last lines of a file are the newest activity on that bill.
+- "What's new since yesterday" = lines whose `first_seen` is after yesterday.
 
-```
-{ISO8601_timestamp}_{slugified_description}.json
-```
+Written by `actions/format/utils/log_jsonl.py`; line schemas in
+`actions/format/schemas/action_log.schema.json` and `vote_event_log.schema.json`.
 
-Example: `20250409T040000Z_introduced_in_senate.json`
+### Fields on every line
 
-### Schema
+| Field | Meaning |
+|---|---|
+| `id` | Stable id within the file. It is the old per-entry filename minus `.json` (e.g. `20250114T210515Z.classification.introduction.upper`), with a `~<hash>` suffix when two different entries would otherwise share it. |
+| `first_seen` | When the raw scrape that first contained the entry was committed to the scraper repo (ISO 8601). Not the formatter's run time, so a backfill from the raw history gets the right night. `null` for entries converted from the old layout with no record of when they were first seen. |
+| `chamber` | Plain chamber (`upper`, `lower`, `legislature`, `executive`, …) decoded from the `~{"classification": …}` string beside it. `null` when there is none. |
+| `bill_id` | The bill identifier. |
 
-```json
-{
-  "bill_identifier": "string (required)",
-  "action": {
-    "description": "string (required)",
-    "date": "ISO 8601 datetime (required)",
-    "organization_id": "string",
-    "classification": ["array of strings"],
-    "related_entities": [
-      {
-        "name": "string",
-        "entity_type": "string"
-      }
-    ]
-  }
-}
-```
-
-### Example
+### `action_logs.jsonl`
 
 ```json
-{
-  "bill_identifier": "S 1379",
-  "action": {
-    "description": "Introduced in Senate",
-    "date": "2025-04-09T04:00:00+00:00",
-    "organization_id": "~{\"classification\": \"upper\"}",
-    "classification": ["introduction"],
-    "related_entities": []
-  }
-}
+{"id": "20250131T030931Z.classification.introduction.lower", "first_seen": "2025-11-25T00:00:00+00:00", "chamber": "lower",
+ "action": {"description": "H Introduced and Referred to H05", "occurred_at": "2025-01-31T03:09:31+00:00",
+            "jurisdiction_id": "~{\"classification\": \"lower\"}", "session_id": "2025", "entity_type": "bill",
+            "classifications": ["introduction", "referral-committee"], "related_entities": [],
+            "sources": [{"url": "https://wyoleg.gov/Legislation/2025/HB0001", "note": ""}]},
+ "bill_id": "HB0001"}
 ```
 
----
+(Shown wrapped; in the file each entry is one line.) `action.occurred_at` is the
+government's date. `action.sources` is the bill's official page, copied onto every
+action on purpose so a log line passed around on its own always leads back to the bill.
 
-## 🗳️ Vote Event Log (`logs/*.json`)
+**Same action:** same `occurred_at`, same description ignoring whitespace (some
+scrapers start emitting line breaks inside descriptions), same `jurisdiction_id`.
+An action already in the file is never written again.
 
-Vote events are saved in the bill's `logs/` directory with a specific naming pattern.
+**Reworded actions:** when a scraper rewords an action it already published (MT,
+2026-08-10: "(H) First Reading" → "(H) 1st Reading" on every past bill), the new
+wording is appended under the **same `id`**, so it isn't logged as a new action.
+The writer compares the bill's previous scrape (its `metadata.json`) with tonight's,
+per date and chamber: when both have the same number of actions there and the
+actions whose wording didn't change are in the same order, the changed ones pair
+slot by slot. Otherwise the new wording is logged as a new action. No
+text-similarity matching. Readers show the last line per `id` (the current
+wording) with the **first** line's `first_seen`, since a rewording isn't news. An
+`id` repeats only within one date and chamber.
 
-### Filename Format
+**Every bill, every night.** Each bill in the scrape is processed every night, and
+every scraped action is checked against the bill's `action_logs.jsonl` (not against
+`metadata.json`), so only what the log lacks is appended. (Until Nov 2026 a bill whose
+action count matched `metadata.json` was skipped, which lost new cosponsors, versions
+and title fixes, and missed rewordings.) `metadata.json` is rewritten from tonight's
+scrape only when it changed, so a quiet night leaves it byte-for-byte untouched, with
+three guards (`utils/bill_guards.py`, `merge_actions` in `utils/processing_tracker.py`):
 
-```
-{ISO8601_timestamp}_vote_event_{result}.json
-```
+- **(a) An empty field never replaces a filled one.** For `title`, `sponsorships`,
+  `actions`, `versions`, `documents`, `abstracts`, `other_titles`, `subject` and
+  `sources`, a field tonight's scrape has empty (or missing) keeps last night's value
+  until it comes back. Each bill and field kept is listed in
+  `.windycivi/errors/kept_empty_fields.json` (`{"<session>/<bill>": {"<field>":
+  {"first_kept": …}}}`, the commit time of the scrape it was first kept on). Only the
+  first night is recorded, so the file changes when a field is first kept or comes
+  back, not every night it stays missing (each night prints a "Kept last night's …"
+  line instead). Removed when nothing is kept. IL's scrape has had no abstracts since 2026-07-13, KY's no sponsors
+  since 2026-08-20.
+- **(b) Whitespace-only description changes are the same action** in `metadata.json`
+  too, so the action keeps its `_processing.log_file_created`. A reworded action takes
+  tonight's wording and keeps the stamp of the action it rewords.
+- **(c) A field vanishing from most bills in one night is flagged.** When more than 50%
+  of the bills that had a field (at least 20 bills) have it empty tonight, the run
+  prints a GitHub `::warning::` and writes `.windycivi/errors/field_regressions.json`:
+  a list, one entry per field, `{"state", "night", "field", "bills_lost",
+  "bills_had"}`, removed on a night nothing fires. The run carries on (guard (a) kept
+  the data). The threshold is `FIELD_REGRESSION_THRESHOLD`, measured on the raw
+  history of eight states: real failures lose 69–100% of a field, everything else
+  under 20%.
 
-Example: `20250415T143000Z_vote_event_passed.json`
-
-### Schema
+### `vote_event_logs.jsonl`
 
 ```json
-{
-  "bill_identifier": "string (required)",
-  "identifier": "string (optional)",
-  "motion_text": "string",
-  "start_date": "ISO 8601 datetime (required)",
-  "result": "string (required)",
-  "organization": {
-    "name": "string",
-    "classification": "string"
-  },
-  "votes": [
-    {
-      "option": "string (yes/no/abstain/etc)",
-      "voter_name": "string",
-      "note": "string (optional)"
-    }
-  ],
-  "counts": [
-    {
-      "option": "string",
-      "value": "integer"
-    }
-  ]
-}
+{"id": "20250205T173055Z_vote_event_fail", "first_seen": "2025-11-25T00:00:00+00:00", "chamber": "upper",
+ "vote_event": {"identifier": "", "motion_text": "SF0001S2002: Amendment failed", "start_date": "2025-02-05T17:30:55+00:00",
+                "result": "fail", "organization": "~{\"classification\": \"upper\"}", "bill_identifier": "SF0001",
+                "votes": [{"option": "yes", "voter_name": "Anderson", "voter_id": "~{\"name\": \"Anderson\"}", "note": ""}, "…"],
+                "counts": [{"option": "yes", "value": 9}, "…"], "sources": ["…"], "extras": {}},
+ "bill_id": "SF0001"}
 ```
 
-### Example
+`vote_event` is the OpenStates vote event as published (minus the scraper's `_id`
+and `scraped_at`).
 
-```json
-{
-  "bill_identifier": "HR 1234",
-  "identifier": "vote-12345",
-  "motion_text": "On Passage",
-  "start_date": "2025-04-15T14:30:00+00:00",
-  "result": "passed",
-  "organization": {
-    "name": "House of Representatives",
-    "classification": "lower"
-  },
-  "counts": [
-    { "option": "yes", "value": 235 },
-    { "option": "no", "value": 195 },
-    { "option": "abstain", "value": 5 }
-  ]
-}
-```
+**Same vote:** same roll-call `identifier`, `start_date` and motion when both have an
+identifier (the identifier alone isn't enough: VA puts the bill's document number on
+every procedural entry, MT gives a committee vote and the floor vote one id); otherwise same
+`start_date`, motion, chamber and counts (date + motion + chamber alone is not
+unique: PA HB 1549 had two roll calls on one motion at the same moment).
+
+**Corrections:** when a later scrape changes a vote's substance (result, counts,
+member votes), the corrected vote is appended as a new line with the
+**same `id`**. The last line for an `id` is current; earlier ones are the history,
+so the last line must match the latest scrape. Each bill's votes are checked once
+per scrape, all together:
+
+1. If the scrape holds the version that's already the vote's last line, nothing is
+   logged. Some scrapes hold two versions of one vote (OH HB 14 as both `pass` and
+   `fail`), which used to log A, B, A, B… every night (TN: 13,276 lines).
+2. Otherwise a version that differs from the last line is logged (one per vote per
+   night), even if it repeats an earlier version: a real revert (A → B → A) shows.
+
+Known per-state scraper failures are treated as not scraped (`SCRAPER_FAILURES` in
+`utils/log_jsonl.py`): `nd`, a voter named "Service Unavailable" or "Proxy Error"
+(the site was down; an explicit list of error-page titles); `tn`, an empty roll call when the last logged version has voters. Each entry
+is a stopgap for an OpenStates bug and is deleted once that's fixed.
+Changes that aren't substance (source URL format, a roll-call number filled in
+later, voter row order, the scraper's internal bill UUID) are not corrections.
+
+Every vote in each scrape is checked, whatever its date. (The old formatter only
+took votes newer than the newest it had seen, and its filenames let one vote
+overwrite another; together they lost 23% of votes in a 14-state check on
+2026-11-24.)
+
+### The old layout and converting a repo
+
+Before 2026-11, each bill had a `logs/` folder with one file per action or vote
+(`{timestamp}_{slug}.json`, `{timestamp}.classification.{c}.{chamber}.json`,
+`{timestamp}.vote_event.pass.{chamber}.json`, `{timestamp}_vote_event_{result}.json`),
+plus a symlink to each under `sessions/{session}/logs/`. For a few days in Sept 2026 the formatter wrote 118 IL bills' actions
+as `logs/action_logs.jsonl` instead (one old-file object per line); the converter folds
+those lines in the same way. Old action files hold either
+the current action shape or OpenStates' own (`date`, `organization_id`,
+`classification`); both convert to the current shape.
+
+A repo is converted in two steps, on a full-history clone:
+
+1. `python3 actions/format/backfill_logs.py <repo> <raw-scraper-repo> --report-dir <dir>`
+   replays the raw scraper repo's history (every commit to `_data/<state>/`, oldest
+   first) into the two `.jsonl` files with the nightly writer's rules, each entry
+   stamped with the commit time of the scrape that first held it. It writes only
+   into existing bill folders (bills with no folder are listed in the report) and
+   touches nothing but the two log files. The last scrape replayed is recorded in
+   `<dir>/log_backfill-<state>.json`, outside the repo, so a re-run resumes instead
+   of replaying a corrected vote's history twice.
+2. `python3 actions/format/convert_logs.py <repo>` folds in the old files
+   (idempotent; unrecognised files are kept and listed). Where an old file and a
+   backfilled line are the same entry, the backfilled line stays, with the earlier
+   `first_seen` of the two and the old file's id. Old entries the raw history
+   doesn't have go first; an old vote whose content matches none of a backfilled
+   vote's versions goes first under that vote's id, as its earliest version.
+
+The formatter refuses to write to a repo that still has old-style `logs/` folders,
+so a bill is never split across layouts.
+
+**Any change to a vote's member rows is a correction, renames included** (decided
+2026-11-24). On 2026-01-01 GA's scraper renamed one voter from "ISLAM PARKES" to
+"PARKES" across past roll calls, which gave 756 GA votes a second line with nothing
+else changed; KY's 116 corrections are its scraper dropping duplicate House member
+rows (101–102 rows down to 100). The rule stays simple: what the legislature
+publishes about who voted how is substance, and readers take the last line per `id`.
 
 ---
 
@@ -846,7 +902,8 @@ path = ... / f"state:{state_abbr}" / ...
 ├── country:us/state:{state}/sessions/{session}/
 │   ├── bills/{bill_id}/
 │   │   ├── metadata.json           ← Main bill data
-│   │   ├── logs/*.json             ← Actions, votes
+│   │   ├── action_logs.jsonl       ← Actions (append-only, one per line)
+│   │   ├── vote_event_logs.jsonl   ← Roll calls (append-only, one per line)
 │   │   └── files/*                 ← Bill text (PDF, XML, extracted)
 │   └── events/*.json               ← Committee hearings
 │

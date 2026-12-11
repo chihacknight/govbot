@@ -2,12 +2,13 @@ import xml.etree.ElementTree as ET
 from typing import Dict
 
 
-def extract_text_from_xml(xml_content: str) -> Dict[str, str]:
+def extract_text_from_xml(xml_content) -> Dict[str, str]:
     """
     Extract clean text from XML bill content.
 
     Args:
-        xml_content: XML content as string
+        xml_content: XML as downloaded (bytes; the parser follows the file's own
+            encoding declaration) or as a string
 
     Returns:
         Dictionary with extracted text components

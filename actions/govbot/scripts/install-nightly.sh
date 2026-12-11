@@ -61,8 +61,12 @@ detect_platform() {
       "Linux-x86_64"|"Linux-amd64")
         ASSET="govbot-linux-x86_64"
         ;;
-      "MINGW64_NT-10.0-64"|"MSYS_NT-10.0-64")
-        ASSET="govbot-windows-x86_64.exe"
+      MINGW64_NT-*|MSYS_NT-*)
+        # Windows gets a zip (govbot.exe and the Visual C++ runtime DLLs it needs), which
+        # install-nightly.ps1 installs.
+        echo "On Windows, install govbot from PowerShell:" >&2
+        echo "  irm https://raw.githubusercontent.com/${REPO}/main/actions/govbot/scripts/install-nightly.ps1 | iex" >&2
+        exit 1
         ;;
       *)
         echo "Unsupported platform: ${os}-${arch}" >&2
@@ -73,11 +77,32 @@ detect_platform() {
 }
 
 latest_nightly_tag() {
-  # Verify the nightly release exists
-  if ! curl -fsSL "https://api.github.com/repos/${REPO}/releases/tags/nightly" >/dev/null 2>&1; then
-    echo "Unable to find nightly release" >&2
-    exit 1
+  # `govbot update` passes GOVBOT_TAG (a release such as v0.2.19) to install that release
+  # instead of the nightly; its existence was just read from github.com.
+  if [[ -n "${GOVBOT_TAG:-}" && "${GOVBOT_TAG}" != "nightly" ]]; then
+    LATEST_TAG="${GOVBOT_TAG}"
+    return
   fi
+  # Check that the nightly release exists, so a missing release reads as that
+  # and not as a failed download. The API allows an address only 60 anonymous
+  # calls an hour, and GitHub's own runners share addresses, so the check is
+  # authenticated when a token is at hand (GITHUB_TOKEN or GH_TOKEN) and a
+  # rate-limited answer (HTTP 403/429) is not read as "no release": the
+  # download below, served from github.com rather than the API, decides.
+  local auth=() code
+  if [[ -n "${GITHUB_TOKEN:-${GH_TOKEN:-}}" ]]; then
+    auth=(-H "Authorization: Bearer ${GITHUB_TOKEN:-${GH_TOKEN}}")
+  fi
+  code="$(curl -sSL ${auth[@]+"${auth[@]}"} -o /dev/null -w '%{http_code}' "https://api.github.com/repos/${REPO}/releases/tags/nightly" 2>/dev/null || echo 000)"
+  case "${code}" in
+    200) ;;
+    403|429) log "GitHub API rate-limited this address (HTTP ${code}); trying the download anyway" ;;
+    404)
+      echo "Unable to find nightly release" >&2
+      exit 1
+      ;;
+    *) log "Could not check the nightly release (HTTP ${code}); trying the download anyway" ;;
+  esac
   LATEST_TAG="nightly"
 }
 
@@ -115,21 +140,12 @@ download_binary() {
     fi
   fi
 
-  if [[ "${ASSET}" == *.exe ]]; then
-    if [[ -f "${INSTALL_PATH}.exe" ]]; then
-      log "Overwriting existing binary at ${INSTALL_PATH}.exe"
-    fi
-    mv -f "${temp_file}" "${INSTALL_PATH}.exe"
-    chmod +x "${INSTALL_PATH}.exe"
-    INSTALLED_PATH="${INSTALL_PATH}.exe"
-  else
-    if [[ -f "${INSTALL_PATH}" ]]; then
-      log "Overwriting existing binary at ${INSTALL_PATH}"
-    fi
-    mv -f "${temp_file}" "${INSTALL_PATH}"
-    chmod +x "${INSTALL_PATH}"
-    INSTALLED_PATH="${INSTALL_PATH}"
+  if [[ -x "${INSTALL_PATH}" ]]; then
+    log "Replacing $("${INSTALL_PATH}" --version 2>/dev/null || echo "the existing binary") at ${INSTALL_PATH}"
   fi
+  mv -f "${temp_file}" "${INSTALL_PATH}"
+  chmod +x "${INSTALL_PATH}"
+  INSTALLED_PATH="${INSTALL_PATH}"
 }
 
 ensure_path_entry() {

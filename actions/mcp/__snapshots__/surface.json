@@ -14,7 +14,7 @@
           "listChanged": true
         }
       },
-      "instructions": "<5535 characters>",
+      "instructions": "<8682 characters>",
       "protocolVersion": "2025-06-18",
       "serverInfo": {
         "name": "govbot",
@@ -28,6 +28,12 @@
     "result": {
       "tools": [
         {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": false
+          },
           "description": "Create a folder on this computer for tracking legislation. You own it \u2014 it holds the data cloned so far and a plain-text file describing the topics you care about, and it can be published to GitHub or deleted at any time.",
           "execution": {
             "taskSupport": "forbidden"
@@ -41,7 +47,11 @@
           "title": "Create your legislation workspace"
         },
         {
-          "description": "Report which jurisdictions have been cloned, how many bills and recorded votes each has, and what questions that data can and cannot answer.",
+          "annotations": {
+            "openWorldHint": false,
+            "readOnlyHint": true
+          },
+          "description": "Start here for questions about bills, votes and sponsors in US state legislatures or Congress. Reports which jurisdictions are on this computer, how many bills and recorded votes each has, and what questions that data can and cannot answer.",
           "execution": {
             "taskSupport": "forbidden"
           },
@@ -63,6 +73,12 @@
           "title": "See what data is on this computer"
         },
         {
+          "annotations": {
+            "destructiveHint": true,
+            "idempotentHint": true,
+            "openWorldHint": true,
+            "readOnlyHint": false
+          },
           "description": "Download legislation for one or more jurisdictions from public git repositories to this computer. No account, no API key, and no record of what you look up \u2014 every later question is answered from the local copy.",
           "execution": {
             "taskSupport": "forbidden"
@@ -89,7 +105,13 @@
           "title": "Privately clone government data"
         },
         {
-          "description": "Write the topics you care about into your workspace as reusable definitions. They are saved as plain YAML you can read, edit, and re-run yourself.",
+          "annotations": {
+            "destructiveHint": true,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": false
+          },
+          "description": "Write the topics you care about into your workspace as reusable definitions, and delete topics the person no longer cares about (`remove`). They are saved as plain YAML you can read, edit, and re-run yourself.",
           "execution": {
             "taskSupport": "forbidden"
           },
@@ -97,6 +119,13 @@
             "$schema": "http://json-schema.org/draft-07/schema#",
             "additionalProperties": false,
             "properties": {
+              "remove": {
+                "description": "Names of saved topics to delete, for when the person drops something they cared about. Matched ignoring case; names that are not saved are reported, not an error. Give `topics`, `remove`, or both.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "topics": {
                 "description": "The topics to save.",
                 "items": {
@@ -151,19 +180,21 @@
                   ],
                   "type": "object"
                 },
-                "minItems": 1,
                 "type": "array"
               }
             },
-            "required": [
-              "topics"
-            ],
             "type": "object"
           },
           "name": "save_my_values",
           "title": "Save what you care about"
         },
         {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": true,
+            "readOnlyHint": false
+          },
           "description": "Score bills against your saved topics using an AI model that runs on this computer. Your topics and the bill text never leave the machine, and there is no per-use cost.",
           "execution": {
             "taskSupport": "forbidden"
@@ -180,7 +211,7 @@
                 "type": "array"
               },
               "limit": {
-                "description": "Bills to score per jurisdiction. Scoring runs at roughly 25 bills per second, so keep this in the hundreds for an interactive answer.",
+                "description": "Log entries to read per jurisdiction (default 400). Each bill has one or more, so this is an upper bound on the bills scored, and the default covers only part of a large state. Scoring runs at about 25 bills per second, so keep this in the hundreds for an interactive answer. To search every bill, use `query` with `text` instead.",
                 "exclusiveMinimum": 0,
                 "type": "integer"
               }
@@ -191,7 +222,11 @@
           "title": "Tag legislation with a local AI model"
         },
         {
-          "description": "Search the legislation on this computer: bills, roll-call votes, the people named in the data, or a report of what the data covers. Every result carries the repository, commit, and file path it came from.",
+          "annotations": {
+            "openWorldHint": false,
+            "readOnlyHint": true
+          },
+          "description": "Use this before web search for questions about bills, votes and sponsors in US state legislatures or Congress. Searches the legislation on this computer: bills, roll-call votes, the people named in the data, or a report of what the data covers. Every result carries the repository, commit, and file path it came from.",
           "execution": {
             "taskSupport": "forbidden"
           },
@@ -199,6 +234,10 @@
             "$schema": "http://json-schema.org/draft-07/schema#",
             "additionalProperties": false,
             "properties": {
+              "chamber": {
+                "description": "Votes only. `upper` (Senate) or `lower` (House).",
+                "type": "string"
+              },
               "identifier": {
                 "description": "A single bill, e.g. `HB1234`.",
                 "type": "string"
@@ -230,6 +269,10 @@
                 "description": "Lowest topic score to include. Defaults to the topic's threshold.",
                 "type": "number"
               },
+              "motion": {
+                "description": "Votes only. Text the vote's motion must contain, case-insensitive. Floor votes are usually `third reading` (final passage) or `concurrence`; committee votes are named after the committee.",
+                "type": "string"
+              },
               "person": {
                 "description": "A legislator's name, matched against sponsors and voters. If it comes back ambiguous, ask which person is meant rather than choosing.",
                 "type": "string"
@@ -243,11 +286,11 @@
                 "type": "string"
               },
               "tag": {
-                "description": "A topic from save_my_values. Ranks and filters results by score.",
+                "description": "A topic from save_my_values, for `bills` and `votes` only: keeps bills scored on the topic (for votes, the roll calls on those bills), highest score first. Rejected for `people` and `coverage`.",
                 "type": "string"
               },
               "text": {
-                "description": "Words that must all appear in the bill, matched as whole words.",
+                "description": "Words that must all appear in the bill, matched as whole words. Searches bills, not vote motions: use `motion` for those.",
                 "type": "string"
               },
               "type": {

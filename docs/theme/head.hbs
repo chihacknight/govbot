@@ -1,0 +1,9 @@
+<!-- Civic shell: light by default; honor the shared govbot-theme choice (light | dark | system) before any paint (no flash). -->
+<script>
+  (function () {
+    var t = "light";
+    try { t = localStorage.getItem("govbot-theme") || "light"; } catch (e) {}
+    if (t === "system") t = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", t === "dark" ? "dark" : "light");
+  })();
+</script>

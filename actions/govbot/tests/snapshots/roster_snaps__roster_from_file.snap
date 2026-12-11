@@ -1,0 +1,6 @@
+---
+source: tests/roster_snaps.rs
+expression: out
+---
+installed wy: 5 current legislators (upper 2, lower 3)
+installed us: 2 current legislators (upper 1, lower 1), 2 with a bioguide id

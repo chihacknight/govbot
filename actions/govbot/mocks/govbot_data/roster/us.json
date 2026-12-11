@@ -1,0 +1,9 @@
+{
+ "generated_at": "2026-01-01T00:00:00Z",
+ "people": [
+  {"bioguide": "X000001", "chamber": "lower", "district": "at-large", "family": "Atlarge", "given": "Ada", "name": "Ada Atlarge", "ocd_person": "ocd-person/00000000-0000-0000-0000-0000000000a1", "other_names": [], "party": "Republican", "start": "2025-01-03", "state": "wy"},
+  {"bioguide": "X000002", "chamber": "upper", "district": null, "family": "Senator", "given": "Sam", "name": "Sam Senator", "ocd_person": "ocd-person/00000000-0000-0000-0000-0000000000a2", "other_names": [], "party": "Republican", "start": "2025-01-03", "state": "wy"}
+ ],
+ "schema": 1,
+ "state": "us"
+}

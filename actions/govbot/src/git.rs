@@ -17,10 +17,10 @@ use std::path::{Path, PathBuf};
 //
 // To use a custom URL template, set the environment variable:
 //   export GOVBOT_REPO_URL_TEMPLATE="https://gitlab.com/myorg/{locale}-data.git"
-// govbot-data is the maintained data org. The former org (chn-openstates-files,
-// since renamed to govbot-archive) has been archived and its format workflows
-// disabled, so it no longer receives fresh scraped data -- clone must not point
-// there. Override with GOVBOT_REPO_URL_TEMPLATE for a custom host/org.
+// govbot-data is the maintained data org. The former org's repos
+// (chn-openstates-files, renamed to govbot-archive, now in govbot-history) are
+// archived with their format workflows disabled, so they no longer receive fresh
+// scraped data -- clone must not point there. Override with GOVBOT_REPO_URL_TEMPLATE for a custom host/org.
 const DEFAULT_REPO_URL_TEMPLATE: &str =
     "https://github.com/govbot-data/{locale}-legislation.git";
 
@@ -92,6 +92,134 @@ pub fn build_repo_path(locale: &str) -> String {
     format!("{}/{}", org, repo_name)
 }
 
+/// One git repository to clone into one local folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoTarget {
+    pub url: String,
+    /// Folder under repos/: `<locale>-legislation` for the old repo, the repo's own name
+    /// for a session pair.
+    pub folder: String,
+    /// owner/name, for messages
+    pub path: String,
+    /// A session pair listed in jurisdictions.yml may not be created yet; a missing one is
+    /// skipped instead of failing the whole locale.
+    pub optional: bool,
+}
+
+/// Every repository a locale is cloned from. By default these come from
+/// pipeline-manager's jurisdictions.yml and archive-repos.json (see
+/// locale_generated::data_repos): the old one-repo-per-state repo (moved to govbot-history
+/// for most states), each session pair, and each finished session's govbot-archive repo. Setting GOVBOT_REPO_URL_TEMPLATE keeps the old one-repo-per-locale behaviour
+/// for a custom host.
+pub fn repo_targets(spec: &str) -> Vec<RepoTarget> {
+    let (locale, part) = split_part(spec);
+    let targets = all_repo_targets(locale);
+    match part {
+        None => targets,
+        Some(part) => {
+            let mut kept: Vec<RepoTarget> = targets
+                .into_iter()
+                .filter(|t| part_of(&t.path) == part)
+                .collect();
+            // The first repo of the part is the one that must exist (`optional` was set
+            // for the whole locale, where only the archive was required): a network error
+            // on it is an error, not "not available yet".
+            if let Some(first) = kept.first_mut() {
+                first.optional = false;
+            }
+            kept
+        }
+    }
+}
+
+/// Which part of a locale's data a repository holds: `archive` for the read-only records of
+/// earlier sessions (the govbot-history repo and each finished session's govbot-archive
+/// repo), `current` for everything still updated (a live one-repo locale like dc, or a
+/// session pair like govbot-data/il-104th).
+pub fn part_of(repo_path: &str) -> &'static str {
+    if repo_path.starts_with("govbot-history/") || repo_path.starts_with("govbot-archive/") {
+        "archive"
+    } else {
+        "current"
+    }
+}
+
+/// Split `il:archive` / `il:current` into the locale and the part (plain `il` is both).
+/// Lets `govbot clone` and `govbot delete` work on one part, e.g. only the current
+/// session, without downloading the archive. An unknown part is left in the locale, so
+/// validation rejects it.
+pub fn split_part(spec: &str) -> (&str, Option<&'static str>) {
+    match spec.split_once(':') {
+        Some((locale, "archive")) => (locale, Some("archive")),
+        Some((locale, "current")) => (locale, Some("current")),
+        _ => (spec, None),
+    }
+}
+
+fn all_repo_targets(locale: &str) -> Vec<RepoTarget> {
+    let listed = crate::locale_generated::data_repos(locale);
+    if std::env::var("GOVBOT_REPO_URL_TEMPLATE").is_ok() || listed.is_empty() {
+        return vec![RepoTarget {
+            url: build_clone_url(locale),
+            folder: build_repo_name(locale),
+            path: build_repo_path(locale),
+            optional: false,
+        }];
+    }
+    listed
+        .iter()
+        .enumerate()
+        .map(|(i, (full, folder))| RepoTarget {
+            url: format!("https://github.com/{}.git", full),
+            folder: folder.to_string(),
+            path: full.to_string(),
+            optional: i > 0,
+        })
+        .collect()
+}
+
+/// The local folders of a locale's repositories (cloned or not).
+pub fn repo_folders(locale: &str) -> Vec<String> {
+    repo_targets(locale).into_iter().map(|t| t.folder).collect()
+}
+
+/// Session folders whose data a session pair also holds, so readers must skip them.
+///
+/// A locale's old one-repo-per-state folder (`<locale>-legislation`) keeps every session it
+/// ever scraped. When a session gets its own pair (seeded from that history, then kept
+/// current), the pair's folder holds the same session: it is the live copy, and the old
+/// folder's `country:us/state:<x>/sessions/<id>` is shadowed. Only cloned folders count.
+pub fn shadowed_session_dirs(repos_dir: &Path) -> std::collections::HashSet<std::path::PathBuf> {
+    let mut shadowed = std::collections::HashSet::new();
+    for locale in crate::locale_generated::WorkingLocale::all() {
+        let folders = repo_folders(locale.as_lowercase());
+        let Some((old, pairs)) = folders.split_first() else { continue };
+        for pair in pairs {
+            let Ok(states) = std::fs::read_dir(repos_dir.join(pair).join(crate::layout::country_us())) else { continue };
+            for state in states.flatten() {
+                let Ok(sessions) = std::fs::read_dir(state.path().join("sessions")) else { continue };
+                for session in sessions.flatten() {
+                    let old_dir = repos_dir
+                        .join(old)
+                        .join(crate::layout::country_us())
+                        .join(state.file_name())
+                        .join("sessions")
+                        .join(session.file_name());
+                    if old_dir.is_dir() {
+                        shadowed.insert(old_dir);
+                    }
+                }
+            }
+        }
+    }
+    shadowed
+}
+
+/// True when `path` lies inside one of the shadowed session folders.
+pub fn is_shadowed(path: &Path, shadowed: &std::collections::HashSet<std::path::PathBuf>) -> bool {
+    !shadowed.is_empty() && path.ancestors().any(|a| shadowed.contains(a))
+}
+
 /// Get the default repos directory: $CWD/govbot_data/repos
 pub fn default_repos_dir() -> Result<PathBuf> {
     let cwd = std::env::current_dir()
@@ -100,13 +228,23 @@ pub fn default_repos_dir() -> Result<PathBuf> {
     Ok(cwd.join("govbot_data").join("repos"))
 }
 
+/// Whether a credential request from this URL may be answered with the GitHub token.
+fn sends_token_to(url: &str) -> bool {
+    url.strip_prefix("https://")
+        .and_then(|rest| rest.split('/').next())
+        .map(|host| host.rsplit('@').next().unwrap_or(host))
+        .is_some_and(|host| host.eq_ignore_ascii_case("github.com"))
+}
+
 /// Build callbacks for git operations with optional token authentication
 fn build_callbacks(token: Option<&str>, show_progress: bool) -> RemoteCallbacks<'_> {
     let mut callbacks = RemoteCallbacks::new();
     let token = token.map(|t| t.to_string());
 
-    callbacks.credentials(move |_url, _username, _allowed| {
-        if let Some(ref token) = token {
+    callbacks.credentials(move |url, _username, _allowed| {
+        // The token goes only to github.com: another host (a redirect, a data repo's remote)
+        // must not get it.
+        if let Some(token) = token.as_ref().filter(|_| sends_token_to(url)) {
             // For GitHub, use "x-access-token" as username with token as password
             // This is the standard GitHub PAT authentication method
             git2::Cred::userpass_plaintext("x-access-token", token)
@@ -148,19 +286,68 @@ fn build_callbacks(token: Option<&str>, show_progress: bool) -> RemoteCallbacks<
     callbacks
 }
 
-/// Clone or pull a repository for a given locale with quiet option
-/// Returns action: "clone", "pulled", or "no_updates"
+/// Clone or pull every repository of a locale (see repo_targets).
+/// Returns the strongest action taken: "recloned", "clone", "pulled" or "no_updates".
 pub fn clone_or_pull_repo_quiet(
     locale: &str,
     repos_dir: &Path,
     token: Option<&str>,
     quiet: bool,
 ) -> Result<&'static str> {
-    let clone_url = build_clone_url(locale);
-    let repo_name = build_repo_name(locale);
-    let repo_path = build_repo_path(locale);
+    let rank = |a: &str| match a {
+        "recloned" => 3,
+        "clone" => 2,
+        "pulled" => 1,
+        _ => 0,
+    };
+    let mut action = "no_updates";
+    for target in repo_targets(locale) {
+        match clone_or_pull_target(&target, repos_dir, token, quiet) {
+            Ok(a) => {
+                if rank(a) > rank(action) {
+                    action = a;
+                }
+            }
+            Err(e) if target.optional && !repos_dir.join(&target.folder).exists() => {
+                // A session pair named in jurisdictions.yml but not created yet.
+                if !quiet {
+                    eprintln!("Skipping {} (not available yet): {}", target.path, e);
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(action)
+}
+
+/// Clone or pull one repository into its folder.
+/// Returns action: "clone", "recloned", "pulled", or "no_updates"
+fn clone_or_pull_target(
+    target: &RepoTarget,
+    repos_dir: &Path,
+    token: Option<&str>,
+    quiet: bool,
+) -> Result<&'static str> {
+    let clone_url = target.url.clone();
+    let repo_name = target.folder.clone();
+    let repo_path = target.path.clone();
     let target_dir = repos_dir.join(&repo_name);
     let mut is_reclone = false;
+
+    // On Windows, a clone that isn't govbot's layout (made by git, or whose first write
+    // never finished) has no usable files: start over.
+    if cfg!(windows) {
+        if let Ok(repo) = Repository::open(&target_dir) {
+            if !crate::checkout::is_windows_layout(&repo) {
+                drop(repo);
+                if !quiet {
+                    eprintln!("{} isn't a complete govbot clone; cloning it again...", repo_name);
+                }
+                delete_folder(&repo_name, repos_dir)?;
+                is_reclone = true;
+            }
+        }
+    }
 
     // Check if repository already exists
     if target_dir.exists() && Repository::open(&target_dir).is_ok() {
@@ -197,7 +384,7 @@ pub fn clone_or_pull_repo_quiet(
                     }
 
                     // Delete the repository
-                    delete_repo(locale, repos_dir)?;
+                    delete_folder(&repo_name, repos_dir)?;
 
                     // Mark that we're doing a reclone
                     is_reclone = true;
@@ -232,7 +419,17 @@ pub fn clone_or_pull_repo_quiet(
     let mut builder = RepoBuilder::new();
     builder.fetch_options(fetch_options);
 
-    builder.clone(&clone_url, &target_dir).map_err(|e| {
+    // The Windows layout clones bare into <folder>/.git, and govbot writes the files
+    // itself (see checkout.rs): git can't check out the ':' names there.
+    let windows_layout = cfg!(windows);
+    builder.bare(windows_layout);
+    let clone_into = if windows_layout { target_dir.join(".git") } else { target_dir.clone() };
+    if windows_layout {
+        // libgit2 makes only the last folder of the path on Windows.
+        std::fs::create_dir_all(&target_dir)?;
+    }
+
+    builder.clone(&clone_url, &clone_into).map_err(|e| {
         Error::Config(format!(
             "Failed to shallow clone repository {}: {}",
             repo_path, e
@@ -283,6 +480,7 @@ pub fn clone_or_pull_repo_quiet(
     };
 
     // Set HEAD to the default branch if it's not already set correctly
+    let mut checked_out = false;
     if let Ok(head) = repo.head() {
         if let Some(head_name) = head.name() {
             if head_name != format!("refs/heads/{}", default_branch) {
@@ -291,10 +489,10 @@ pub fn clone_or_pull_repo_quiet(
                     .map_err(|e| {
                         Error::Config(format!("Failed to set HEAD to {}: {}", default_branch, e))
                     })?;
-                repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))
-                    .map_err(|e| {
-                        Error::Config(format!("Failed to checkout {}: {}", default_branch, e))
-                    })?;
+                checkout_head(&repo).map_err(|e| {
+                    Error::Config(format!("Failed to checkout {}: {}", default_branch, e))
+                })?;
+                checked_out = true;
             }
         }
     } else {
@@ -303,8 +501,13 @@ pub fn clone_or_pull_repo_quiet(
             .map_err(|e| {
                 Error::Config(format!("Failed to set HEAD to {}: {}", default_branch, e))
             })?;
-        repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))
+        checkout_head(&repo)
             .map_err(|e| Error::Config(format!("Failed to checkout {}: {}", default_branch, e)))?;
+        checked_out = true;
+    }
+    // A normal clone has checked its files out already; the Windows layout writes them now.
+    if windows_layout && !checked_out {
+        checkout_head(&repo).map_err(|e| Error::Config(format!("Failed to write {}: {}", repo_path, e)))?;
     }
 
     // Explicitly drop the repository to ensure all file handles are closed
@@ -497,7 +700,7 @@ fn pull_repo_internal(repo: &Repository, token: Option<&str>, quiet: bool) -> Re
                     target_local_branch, e
                 ))
             })?;
-        repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))
+        checkout_head(repo)
             .map_err(|e| {
                 Error::Config(format!("Failed to checkout {}: {}", target_local_branch, e))
             })?;
@@ -508,7 +711,10 @@ fn pull_repo_internal(repo: &Repository, token: Option<&str>, quiet: bool) -> Re
         .map_err(|e| Error::Config(format!("Failed to analyze merge: {}", e)))?;
 
     if analysis.0.is_up_to_date() {
-        // Already up to date
+        // Already up to date. On Windows the files may not be: finish a write that stopped.
+        if cfg!(windows) {
+            checkout_head(repo).map_err(|e| Error::Config(format!("Failed to write the files: {}", e)))?;
+        }
         return Ok(false);
     } else if analysis.0.is_fast_forward() {
         // Fast-forward merge
@@ -520,7 +726,7 @@ fn pull_repo_internal(repo: &Repository, token: Option<&str>, quiet: bool) -> Re
             .map_err(|e| Error::Config(format!("Failed to update reference: {}", e)))?;
         repo.set_head(reference.name().unwrap())
             .map_err(|e| Error::Config(format!("Failed to set HEAD: {}", e)))?;
-        repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))
+        checkout_head(repo)
             .map_err(|e| Error::Config(format!("Failed to checkout: {}", e)))?;
 
         // Updates were made
@@ -532,6 +738,15 @@ fn pull_repo_internal(repo: &Repository, token: Option<&str>, quiet: bool) -> Re
                 .to_string(),
         ));
     }
+}
+
+/// Make the files on disk match HEAD: git's own forced checkout, or on Windows govbot
+/// writes them (checkout.rs).
+fn checkout_head(repo: &Repository) -> Result<()> {
+    if cfg!(windows) {
+        return crate::checkout::write_head(repo);
+    }
+    Ok(repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))?)
 }
 
 /// Pull a repository for a given locale
@@ -546,9 +761,15 @@ pub fn pull_repo_quiet(
     token: Option<&str>,
     quiet: bool,
 ) -> Result<()> {
-    let repo_name = build_repo_name(locale);
-    let repo_path = build_repo_path(locale);
-    let target_dir = repos_dir.join(&repo_name);
+    for target in repo_targets(locale) {
+        pull_target(&target, repos_dir, token, quiet)?;
+    }
+    Ok(())
+}
+
+fn pull_target(target: &RepoTarget, repos_dir: &Path, token: Option<&str>, quiet: bool) -> Result<()> {
+    let repo_path = target.path.clone();
+    let target_dir = repos_dir.join(&target.folder);
 
     let repo = match Repository::open(&target_dir) {
         Ok(repo) => repo,
@@ -559,6 +780,13 @@ pub fn pull_repo_quiet(
             return Ok(());
         }
     };
+
+    if cfg!(windows) && !crate::checkout::is_windows_layout(&repo) {
+        return Err(Error::Config(format!(
+            "{} isn't a complete govbot clone; run `govbot clone` to clone it again",
+            repo_path
+        )));
+    }
 
     // Pull the latest changes (credentials will be used if token is provided)
     if !quiet {
@@ -655,8 +883,10 @@ pub fn get_remote_repo_size_estimate(
     let token = token.map(|t| t.to_string());
 
     let mut callbacks = RemoteCallbacks::new();
-    callbacks.credentials(move |_url, _username, _allowed| {
-        if let Some(ref token) = token {
+    callbacks.credentials(move |url, _username, _allowed| {
+        // The token goes only to github.com: another host (a redirect, a data repo's remote)
+        // must not get it.
+        if let Some(token) = token.as_ref().filter(|_| sends_token_to(url)) {
             git2::Cred::userpass_plaintext("x-access-token", token)
         } else {
             git2::Cred::default()
@@ -734,6 +964,11 @@ pub fn get_available_locales(repos_dir: &Path) -> Result<Vec<String>> {
                         continue;
                     }
                 }
+                // A session pair's folder (e.g. tx-90r) belongs to its state's locale
+                if let Some(locale) = crate::locale_generated::locale_for_folder(dir_name) {
+                    locales.push(locale.to_string());
+                    continue;
+                }
                 // Fallback to old format for backward compatibility
                 if let Some(locale) = dir_name.strip_suffix("-data-pipeline") {
                     locales.push(locale.to_string());
@@ -742,11 +977,29 @@ pub fn get_available_locales(repos_dir: &Path) -> Result<Vec<String>> {
         }
     }
 
+    locales.sort();
+    locales.dedup();
     Ok(locales)
 }
 
 /// Recursively remove a directory and all its contents
 /// This is more robust than remove_dir_all on macOS
+/// Clear read-only bits so a stubborn file or folder can be deleted (git marks pack files
+/// read-only). Unix opens the mode up; Windows clears the read-only attribute.
+fn make_writable(path: &Path) {
+    let Ok(m) = std::fs::metadata(path) else { return };
+    let mut perms = m.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        perms.set_mode(0o777);
+    }
+    #[cfg(not(unix))]
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    let _ = std::fs::set_permissions(path, perms);
+}
+
 fn remove_dir_all_robust(path: &Path) -> std::io::Result<()> {
     if !path.exists() {
         return Ok(());
@@ -754,12 +1007,7 @@ fn remove_dir_all_robust(path: &Path) -> std::io::Result<()> {
 
     if path.is_file() {
         // Make file writable before removing
-        let _ = std::fs::metadata(path).and_then(|m| {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = m.permissions();
-            perms.set_mode(0o777);
-            std::fs::set_permissions(path, perms)
-        });
+        make_writable(path);
         return std::fs::remove_file(path);
     }
 
@@ -771,12 +1019,7 @@ fn remove_dir_all_robust(path: &Path) -> std::io::Result<()> {
         let entry_path = entry.path();
 
         // Make writable before trying to remove
-        let _ = std::fs::metadata(&entry_path).and_then(|m| {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = m.permissions();
-            perms.set_mode(0o777);
-            std::fs::set_permissions(&entry_path, perms)
-        });
+        make_writable(&entry_path);
 
         if entry_path.is_dir() {
             // Recursively remove subdirectory
@@ -803,24 +1046,14 @@ fn remove_dir_all_robust(path: &Path) -> std::io::Result<()> {
             }
             if !removed {
                 // Last resort: try to make it writable again and remove
-                let _ = std::fs::metadata(&entry_path).and_then(|m| {
-                    use std::os::unix::fs::PermissionsExt;
-                    let mut perms = m.permissions();
-                    perms.set_mode(0o777);
-                    std::fs::set_permissions(&entry_path, perms)
-                });
+                make_writable(&entry_path);
                 let _ = std::fs::remove_file(&entry_path);
             }
         }
     }
 
     // Make directory writable before removing
-    let _ = std::fs::metadata(path).and_then(|m| {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = m.permissions();
-        perms.set_mode(0o777);
-        std::fs::set_permissions(path, perms)
-    });
+    make_writable(path);
 
     // Now try to remove the directory itself
     // Retry multiple times for macOS
@@ -849,10 +1082,17 @@ fn remove_dir_all_robust(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Delete a repository for a given locale
+/// Delete every local clone of a locale (its local folders only; nothing remote)
 pub fn delete_repo(locale: &str, repos_dir: &Path) -> Result<()> {
-    let repo_name = build_repo_name(locale);
-    let target_dir = repos_dir.join(&repo_name);
+    for folder in repo_folders(locale) {
+        delete_folder(&folder, repos_dir)?;
+    }
+    Ok(())
+}
+
+/// Delete one local clone folder under repos_dir
+fn delete_folder(repo_name: &str, repos_dir: &Path) -> Result<()> {
+    let target_dir = repos_dir.join(repo_name);
 
     if !target_dir.exists() {
         return Ok(()); // Repository doesn't exist, nothing to delete
@@ -880,36 +1120,72 @@ pub fn delete_repo(locale: &str, repos_dir: &Path) -> Result<()> {
     }
 
     // Use robust removal that handles macOS edge cases
-    if let Err(e) = remove_dir_all_robust(&target_dir) {
-        // If robust removal fails, try using shell command as fallback
-        // This is often more reliable on macOS for stubborn directories
-        let output = std::process::Command::new("rm")
-            .arg("-rf")
-            .arg(&target_dir)
-            .output();
+    let Err(e) = remove_dir_all_robust(&target_dir) else { return Ok(()) };
+    // Windows has no `rm`, and nothing to gain from a shell there: give the error as is.
+    if cfg!(windows) {
+        return Err(Error::Config(format!("Failed to delete repository {}: {}", repo_name, e)));
+    }
+    // If robust removal fails, try using shell command as fallback
+    // This is often more reliable on macOS for stubborn directories
+    match std::process::Command::new("rm").arg("-rf").arg(&target_dir).output() {
+        Ok(result) if result.status.success() => Ok(()),
+        Ok(result) => Err(Error::Config(format!(
+            "Failed to delete repository {}: {} (shell fallback also failed: {})",
+            repo_name,
+            e,
+            String::from_utf8_lossy(&result.stderr)
+        ))),
+        Err(shell_err) => Err(Error::Config(format!(
+            "Failed to delete repository {}: {} (shell fallback unavailable: {})",
+            repo_name, e, shell_err
+        ))),
+    }
+}
 
-        match output {
-            Ok(result) if result.status.success() => {
-                // Successfully removed via shell command
-                Ok(())
-            }
-            Ok(result) => {
-                // Shell command failed, return original error with shell error info
-                let shell_err = String::from_utf8_lossy(&result.stderr);
-                Err(Error::Config(format!(
-                    "Failed to delete repository {}: {} (shell fallback also failed: {})",
-                    repo_name, e, shell_err
-                )))
-            }
-            Err(shell_err) => {
-                // Couldn't execute shell command, return original error
-                Err(Error::Config(format!(
-                    "Failed to delete repository {}: {} (shell fallback unavailable: {})",
-                    repo_name, e, shell_err
-                )))
-            }
+#[cfg(test)]
+mod part_tests {
+    use super::*;
+
+    #[test]
+    fn the_token_goes_only_to_github_com() {
+        assert!(sends_token_to("https://github.com/chihacknight/vi-legislation.git"));
+        assert!(sends_token_to("https://GitHub.com/x/y"));
+        for other in [
+            "http://github.com/x/y",
+            "https://github.com.evil.example/x/y",
+            "https://evil.example/github.com/x/y",
+            "https://github.com@evil.example/x/y",
+            "git@github.com:x/y.git",
+            "ssh://github.com/x/y",
+            "",
+        ] {
+            assert!(!sends_token_to(other), "{other}");
         }
-    } else {
-        Ok(())
+    }
+
+    #[test]
+    fn a_part_suffix_picks_current_or_archive_repos() {
+        assert_eq!(split_part("il:archive"), ("il", Some("archive")));
+        assert_eq!(split_part("il:current"), ("il", Some("current")));
+        assert_eq!(split_part("il"), ("il", None));
+        assert_eq!(split_part("il:bogus"), ("il:bogus", None));
+
+        // Illinois: an archive repo plus the 104th session pair.
+        let all: Vec<String> = repo_targets("il").into_iter().map(|t| t.path).collect();
+        let current: Vec<String> = repo_targets("il:current").into_iter().map(|t| t.path).collect();
+        let archive: Vec<String> = repo_targets("il:archive").into_iter().map(|t| t.path).collect();
+        assert!(archive.iter().all(|p| part_of(p) == "archive") && !archive.is_empty());
+        assert!(current.iter().all(|p| part_of(p) == "current") && !current.is_empty());
+        assert_eq!(part_of("govbot-archive/tx-891"), "archive");
+        assert_eq!(part_of("govbot-history/tx-legislation-data"), "archive");
+        assert_eq!(part_of("govbot-data/tx-90r"), "current");
+        assert_eq!(current.len() + archive.len(), all.len());
+        // The repo a part is cloned from is required: a failure there is an error.
+        assert!(!repo_targets("il:current")[0].optional);
+        assert!(!repo_targets("il:archive")[0].optional);
+
+        // A live one-repo locale is all current.
+        assert!(repo_targets("dc:archive").is_empty());
+        assert_eq!(repo_targets("dc:current").len(), repo_targets("dc").len());
     }
 }

@@ -67,6 +67,10 @@ tags:
       - Resolution honoring local high school sports teams
 ```
 
+## Embedding vectors
+
+`EmbeddingService` truncates each text to 256 tokens (the model's trained length), mean-pools over the attention mask, L2-normalises the result and embeds in padded batches of 32 (`embed_batch`). Tag scores are unchanged for texts under 256 tokens (cosine similarity already divides by the norms); only longer texts, which used to be embedded in full, now score on their first 256 tokens. Measured on one machine (debug build): about 274 texts/s one at a time, 355 texts/s batched.
+
 ## Getting the Model Files
 
 To use embedding mode, you need:
@@ -98,7 +102,12 @@ Each `{tag_name}.tag.json` file contains:
 - `metadata`: Model info, last run timestamp, hash of the tag config
 - `tag_config`: The tag definition as used on the last run
 - `text_cache`: Deduplicated bill/log texts keyed by content hash
-- `bills`: Map of bill identifiers to their `ScoreBreakdown`
+- `bills`: Map of bill identifiers to their `ScoreBreakdown`, for bills that matched
+- `scored_bills`: Every bill identifier scored for this tag in this session, matched or
+  not. A session that was scored but matched nothing still gets a tag file, with empty
+  `bills`. `govbot query bills --tag` uses this to report partial coverage; files written
+  before this field existed have no `scored_bills`, and their coverage is reported as
+  unknown.
 
 `ScoreBreakdown` includes:
 

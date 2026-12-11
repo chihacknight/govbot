@@ -1,0 +1,15 @@
+---
+source: tests/query_bill_snaps.rs
+expression: "out[\"summary\"]"
+---
+{
+  "based_on": "the bill text",
+  "disclaimer": "Written by an AI model from the bill's text. It can be wrong or leave things out: read the bill itself before relying on it.",
+  "generated_at": "2026-12-05T00:00:00Z",
+  "generated_by": "AI",
+  "headline": "Sets a rule",
+  "label": "AI summary",
+  "model": "fake",
+  "summary": "It sets a rule.",
+  "truncated": false
+}

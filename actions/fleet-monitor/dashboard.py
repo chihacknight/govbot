@@ -18,21 +18,11 @@ DASHBOARD_UID = "fleet-monitor-overview"
 # re-renders and diffs to prove it still matches this module.
 DASHBOARD_PATH = "dashboards/fleet-overview.json"
 
-# The workflow's cron says hourly. GitHub does not honour it: scheduled runs are
-# best-effort and queue behind everything else, and on a fork's non-default
-# branch they drift badly. Measured over 25 consecutive sweeps (2026-07-22..25):
-# median gap 2.0h, MAX 3.6h, with 4 of 24 gaps past three hours.
-#
-# Size the look-back against that, never against the cron expression — a 3h
-# window read "No data" for the ~30 minutes after each long gap, which is
-# exactly how the board went blank the second time.
-OBSERVED_MAX_SWEEP_GAP_HOURS = 3.6
+# The largest gap in the available Fleet Metrics run history was 24.9742h,
+# rounded up here to 25h. The dashboard uses a 26h look-back, giving about
+# one hour of headroom. Samples older than 26h are treated as missing.
+OBSERVED_MAX_SWEEP_GAP_HOURS = 25
 
-# ~1.7x the worst observed gap. The cost of a wider window is that a displayed
-# value can be up to this old: a data-commit age can under-report by one window,
-# so a repo at 43h reads green when it has really crossed the 48h line. Against
-# a 48h threshold that is tolerable; a much wider window would not be.
-#
 # An instant query resolves against Prometheus's 5-minute staleness lookback, so
 # a bare selector finds nothing between sweeps whatever the schedule — hence
 # last_over_time, which stays an instant vector, leaving the table
@@ -46,7 +36,7 @@ OBSERVED_MAX_SWEEP_GAP_HOURS = 3.6
 # something now out of session. The same lag applies to a workflow dropped from
 # expected_workflows. It settles on its own; it is the price of a board that
 # renders at all between sweeps.
-LOOKBACK = "6h"
+LOOKBACK = "26h"
 
 # This fleet's own stack, so an import renders immediately instead of making
 # someone hunt through pickers. The import screen never asks (that prompt needs
@@ -69,6 +59,21 @@ SCRAPE_WORKFLOW = "openstates-scrape.yml"
 def _latest(selector: str) -> str:
     """The last sample of a selector within the look-back, as an instant vector."""
     return f"last_over_time({selector}[{LOOKBACK}])"
+
+
+def latest_age(selector: str, window: str) -> str:
+    """An age-in-hours gauge, as of now rather than as of its last sample.
+
+    The gauge is the age at the moment it was sampled. With sweeps a day apart,
+    last_over_time alone returns that age up to a day (or, in the alert's 38h
+    window, 38h) too fresh. So this adds the sample's own age: now minus the
+    timestamp of the sample last_over_time picked, in hours. The subquery steps
+    at 1m, inside Prometheus's 5-minute staleness lookback, so every sample is
+    seen. Both sides carry the same labels, so they match one to one."""
+    return (
+        f"last_over_time({selector}[{window}]) "
+        f"+ (time() - last_over_time(timestamp({selector})[{window}:1m])) / 3600"
+    )
 
 
 def _datasource_variable(name: str, plugin: str, label: str, default: str) -> dict:
@@ -95,7 +100,9 @@ def _datasource_variable(name: str, plugin: str, label: str, default: str) -> di
 FLEET_STREAMS = '{state=~".+"}'
 
 
-def _label_variable(name: str, datasource: dict, query: dict, definition: str, label: str) -> dict:
+def _label_variable(
+    name: str, datasource: dict, query: dict, definition: str, label: str
+) -> dict:
     """A multi-select picker fed by the datasource's own label values.
 
     Label-driven rather than a hardcoded list: a jurisdiction or workflow added
@@ -169,9 +176,14 @@ def _templating() -> dict:
     return {
         "list": [
             _datasource_variable(
-                "metrics", "prometheus", "Metrics datasource", DEFAULT_METRICS_DATASOURCE
+                "metrics",
+                "prometheus",
+                "Metrics datasource",
+                DEFAULT_METRICS_DATASOURCE,
             ),
-            _datasource_variable("logs", "loki", "Logs datasource", DEFAULT_LOGS_DATASOURCE),
+            _datasource_variable(
+                "logs", "loki", "Logs datasource", DEFAULT_LOGS_DATASOURCE
+            ),
             _metrics_picker("state", "Jurisdiction"),
             _metrics_picker("org", "Org"),
             _metrics_picker("workflow", "Workflow"),
@@ -238,8 +250,15 @@ PAUSED_MAPPINGS = {
 TILE_TEXT_SIZE = 18
 
 
-def _status_grid(panel_id: int, title: str, workflow_matcher: str, y: int, height: int,
-                 description: str, repeat: str = None) -> dict:
+def _status_grid(
+    panel_id: int,
+    title: str,
+    workflow_matcher: str,
+    y: int,
+    height: int,
+    description: str,
+    repeat: str = None,
+) -> dict:
     """One tile per jurisdiction, coloured by its latest completed run.
 
     A stat panel rather than a table because the question it answers is
@@ -267,6 +286,7 @@ def _status_grid(panel_id: int, title: str, workflow_matcher: str, y: int, heigh
     flattens their colour and rewords their mapping, which is the only way
     Grafana will colour some tiles by value and others not.
     """
+
     def target(ref_id: str, paused: str) -> dict:
         return {
             "datasource": METRICS,
@@ -297,10 +317,14 @@ def _status_grid(panel_id: int, title: str, workflow_matcher: str, y: int, heigh
                 {
                     "matcher": {"id": "byFrameRefID", "options": "B"},
                     "properties": [
-                        {"id": "color", "value": {"fixedColor": "text", "mode": "fixed"}},
-                        {"id": "mappings", "value": [
-                            {"options": PAUSED_MAPPINGS, "type": "value"}
-                        ]},
+                        {
+                            "id": "color",
+                            "value": {"fixedColor": "text", "mode": "fixed"},
+                        },
+                        {
+                            "id": "mappings",
+                            "value": [{"options": PAUSED_MAPPINGS, "type": "value"}],
+                        },
                     ],
                 }
             ],
@@ -371,7 +395,9 @@ def _freshness_table(panel_id: int, y: int, height: int) -> dict:
             "overrides": [
                 {
                     "matcher": {"id": "byName", "options": AGE_FIELD},
-                    "properties": [{"id": "displayName", "value": "Hours since data commit"}],
+                    "properties": [
+                        {"id": "displayName", "value": "Hours since data commit"}
+                    ],
                 },
                 {
                     # The paused column is a label, not a measurement — colouring
@@ -380,13 +406,26 @@ def _freshness_table(panel_id: int, y: int, height: int) -> dict:
                     "properties": [
                         {"id": "displayName", "value": "In session"},
                         {"id": "custom.cellOptions", "value": {"type": "auto"}},
-                        {"id": "mappings", "value": [{
-                            "options": {
-                                "false": {"color": "text", "index": 0, "text": "yes"},
-                                "true": {"color": "text", "index": 1, "text": "paused"},
-                            },
-                            "type": "value",
-                        }]},
+                        {
+                            "id": "mappings",
+                            "value": [
+                                {
+                                    "options": {
+                                        "false": {
+                                            "color": "text",
+                                            "index": 0,
+                                            "text": "yes",
+                                        },
+                                        "true": {
+                                            "color": "text",
+                                            "index": 1,
+                                            "text": "paused",
+                                        },
+                                    },
+                                    "type": "value",
+                                }
+                            ],
+                        },
                     ],
                 },
             ],
@@ -398,8 +437,9 @@ def _freshness_table(panel_id: int, y: int, height: int) -> dict:
             {
                 "datasource": METRICS,
                 "editorMode": "code",
-                "expr": _latest(
-                    'fleet_repo_data_commit_age_hours{state=~"$state", org=~"$org"}'
+                "expr": latest_age(
+                    'fleet_repo_data_commit_age_hours{state=~"$state", org=~"$org"}',
+                    LOOKBACK,
                 ),
                 "format": "table",
                 "instant": True,
@@ -416,10 +456,16 @@ def _freshness_table(panel_id: int, y: int, height: int) -> dict:
             {"id": "organize", "options": {"excludeByName": {"Time": True}}},
             # In-session first ("false" sorts before "true"), worst staleness at
             # the top of each group.
-            {"id": "sortBy", "options": {"fields": {}, "sort": [
-                {"desc": False, "field": "paused"},
-                {"desc": True, "field": AGE_FIELD},
-            ]}},
+            {
+                "id": "sortBy",
+                "options": {
+                    "fields": {},
+                    "sort": [
+                        {"desc": False, "field": "paused"},
+                        {"desc": True, "field": AGE_FIELD},
+                    ],
+                },
+            },
         ],
         "type": "table",
     }

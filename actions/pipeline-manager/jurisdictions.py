@@ -1,0 +1,396 @@
+#!/usr/bin/env python3
+"""
+Session repo pairs from jurisdictions.yml (repo reorg, step 5). Replaces apply.py.
+
+Every `sessions:` entry of a state in jurisdictions.yml is one pair:
+
+    govbot-openstates-scrapers/<st>-<id>-scraper   runs the OpenStates scrapers with session=<id>
+    govbot-data/<st>-<id>                          the formatted bills for that session
+
+    python3 jurisdictions.py plan  [--session tx-90r ...]   dry run; reads GitHub, writes nothing
+    python3 jurisdictions.py render [-o DIR]                render every pair's files (offline)
+    python3 jurisdictions.py apply --session tx-90r ...     create or update the named pairs
+
+What it will and won't do:
+- It only ever writes to the session pairs it generates. A state's `old_repos` (status
+  `history` or `manual`) are never written: the tool refuses any target that is one of them.
+- It never deletes a repository. There is no delete code in this file (a test checks).
+  Updating a pair replaces its `.github/` folder with the rendered one; data is untouched.
+- It creates a repo only after moved.refuse_to_create confirms the name is free (a 404),
+  so a name that redirects to a moved repo is never taken. Repos are created public: the
+  orgs' secrets are shared with public repos.
+- It updates a repo only when GitHub answers with exactly that name (no redirect).
+"""
+
+import argparse
+import contextlib
+import datetime
+import importlib.util
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import yaml
+
+HERE = Path(__file__).resolve().parent
+CONFIG = HERE / "jurisdictions.yml"
+GITHUB = "https://github.com"  # clone base; the tests point it at local repos
+MARKER_OPEN, MARKER_CLOSE = "✏️{", "}✏️"
+SESSION_ID = re.compile(r"^[A-Za-z0-9._-]+$")
+SCRAPERS = re.compile(r"^[a-z_]+( [a-z_]+)*$")
+CRON = re.compile(r"^\S+ \S+ \S+ \S+ \S+$")
+RUNNERS = {  # jurisdictions.yml runner -> the templates' (runner, force_self_hosted)
+    "github": ("ubuntu-latest", "false"),
+    "proxy": ("self-hosted", "false"),
+    "self-hosted": ("self-hosted", "true"),
+}
+OVERRIDABLE = {"scrapers", "runner", "scrape_timeout_minutes", "docker_image", "toolkit_branch",
+               "extract_runner"}
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+render_mod = _load("render")
+moved_mod = _load("moved")
+
+
+def pair_key(state, session_id):
+    """<state>-<id> lower-cased; characters outside [a-z0-9._-] become '-'."""
+    return re.sub(r"[^a-z0-9._-]", "-", f"{state}-{session_id}".lower())
+
+
+class ConfigError(SystemExit):
+    pass
+
+
+def load_pairs(config):
+    """Every session pair in the config, fully resolved; raises ConfigError on bad input."""
+    orgs, defaults = config["orgs"], config["defaults"]
+    old = set()
+    for st, entry in config["states"].items():
+        for kind in ("scraper", "data"):
+            old.add(entry["old_repos"][kind].lower())
+    pairs, seen = [], set()
+    for st, entry in config["states"].items():
+        for sess in entry.get("sessions") or []:
+            sid = str(sess["id"])
+            where = f"{st} {sid}"
+            if not SESSION_ID.match(sid):
+                raise ConfigError(f"❌ {where}: session id has characters a repo name can't hold")
+            unknown = set(sess) - OVERRIDABLE - {"id", "schedule", "seed"}
+            if unknown:
+                raise ConfigError(f"❌ {where}: unknown session fields {sorted(unknown)}")
+            s = {**defaults, **{k: v for k, v in entry.items() if k in OVERRIDABLE},
+                 **{k: v for k, v in sess.items() if k in OVERRIDABLE}}
+            schedule = sess.get("schedule", entry.get("scrape_cron"))
+            if schedule != "manual" and not (schedule and CRON.match(str(schedule))):
+                raise ConfigError(f"❌ {where}: schedule must be a 5-field cron or 'manual'")
+            if not SCRAPERS.match(str(s["scrapers"])):
+                raise ConfigError(f"❌ {where}: scrapers must be space-separated scraper names")
+            if s["runner"] not in RUNNERS:
+                raise ConfigError(f"❌ {where}: runner must be one of {sorted(RUNNERS)}")
+            key = pair_key(st, sid)
+            scraper_full, data_full = f"{orgs['scraper']}/{key}-scraper", f"{orgs['data']}/{key}"
+            for full in (scraper_full, data_full):
+                if full.lower() in old:
+                    raise ConfigError(f"❌ {where}: {full} is an old repo; the tool never writes to those")
+                if full.lower() in seen:
+                    raise ConfigError(f"❌ {where}: {full} is generated twice")
+                seen.add(full.lower())
+            pairs.append({
+                "key": key, "state": st, "session": sid, "name": entry["name"],
+                "schedule": schedule, "settings": s,
+                "repo_secrets": entry.get("repo_secrets") or [],
+                # seed: true = start the data repo from this session's folder in the state's
+                # old data repo (history), so its bills and logs (first_seen) carry on.
+                "seed_from": entry["old_repos"]["data"] if sess.get("seed") else None,
+                "scraper_full": scraper_full, "data_full": data_full, "data_org": orgs["data"],
+            })
+    return pairs, old
+
+
+def render_pair(pair, out_dir):
+    """Render both repos of a pair into out_dir/<owner>/<repo>/; returns {full name: folder}."""
+    s = pair["settings"]
+    runner, force = RUNNERS[s["runner"]]
+    extract_runner = RUNNERS[s.get("extract_runner", "github")][0]
+    manual = pair["schedule"] == "manual"
+    extra = [
+        f"name={pair['name']} ({pair['session']})",
+        f"label={pair['state']} {pair['session']}",
+        f"scrape_session={pair['session']}",
+        f"scrapers={'' if s['scrapers'] == 'bills' else s['scrapers']}",
+        f"scrape_cron={'' if manual else pair['schedule']}",
+        f"scrape_timeout_minutes={s['scrape_timeout_minutes']}",
+        f"data_org={pair['data_org']}",
+        f"data_repo={pair['key']}",
+        f"scraper_repo={pair['scraper_full']}",
+        "config_file=jurisdictions.yml",
+        "config_tool=jurisdictions.py",
+    ]
+    plan = [
+        (pair["scraper_full"], "openstates-scrape-paused" if manual else "openstates-scrape", runner),
+        (pair["data_full"], "openstates-to-ocd-files", extract_runner),
+    ]
+    out = {}
+    for full, template, run_on in plan:
+        folder = Path(out_dir) / full
+        if folder.exists():
+            shutil.rmtree(folder)
+        tdir = HERE / "templates" / template
+        for src in sorted(p for p in tdir.rglob("*") if p.is_file() and not p.name.startswith(".")):
+            dest = folder / src.relative_to(tdir)
+            if dest.suffix == ".j2":
+                dest = dest.with_suffix("")
+            with contextlib.redirect_stdout(io.StringIO()):
+                render_mod.render_template(str(src), str(dest), pair["state"], s["toolkit_branch"],
+                                           "true", run_on, force, s["docker_image"], extra,
+                                           MARKER_OPEN, MARKER_CLOSE)
+        leftover = [str(p) for p in folder.rglob("*") if p.is_file() and MARKER_OPEN in p.read_text()]
+        if leftover:
+            raise ConfigError(f"❌ unrendered template markers in {leftover}")
+        out[full] = folder
+    return out
+
+
+def run(cmd, cwd=None, input=None):
+    """Run a command (a list, never a shell string); raise on failure."""
+    return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True,
+                          input=input).stdout
+
+
+def check_target(full, old):
+    """Refuse to write anywhere but a generated pair."""
+    if full.lower() in old:
+        raise SystemExit(f"❌ {full} is an old repo (history or manual); refusing to write to it")
+
+
+def create_repo(full, folder, old, description, gh_run=None):
+    check_target(full, old)
+    reason = moved_mod.refuse_to_create(full, gh_run=gh_run)
+    if reason:
+        print(f"  ❌ not creating {full}: {reason}")
+        return False
+    run(["gh", "repo", "create", full, "--public", "--description", description])
+    push_files(full, folder, "Initial files from jurisdictions.yml")
+    print(f"  ✅ created {full}")
+    return True
+
+
+def update_repo(full, folder, old, gh_run=None):
+    check_target(full, old)
+    status, detail = moved_mod.repo_status(full, gh_run)
+    if status != "exists":
+        print(f"  ❌ not updating {full}: GitHub says {status} {detail}".rstrip())
+        return False
+    push_files(full, folder, "chore: update workflow files from jurisdictions.yml")
+    return True
+
+
+def push_files(full, folder, message):
+    """Copy the rendered files into the repo; .github/ is replaced as a whole."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp) / "repo"
+        run(["git", "clone", "--depth", "1", "--quiet", f"https://github.com/{full}.git", str(repo)])
+        if (repo / ".github").exists():
+            shutil.rmtree(repo / ".github")
+        for src in folder.rglob("*"):
+            if src.is_file():
+                dest = repo / src.relative_to(folder)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+        run(["git", "add", "-A"], cwd=repo)
+        if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=repo).returncode == 0:
+            print(f"  ℹ️  {full}: no changes")
+            return
+        run(["git", "-c", "user.name=github-actions[bot]",
+             "-c", "user.email=github-actions[bot]@users.noreply.github.com",
+             "commit", "-q", "-m", message], cwd=repo)
+        run(["git", "push", "-q", "origin", "HEAD:main"], cwd=repo)
+        print(f"  ✅ pushed {full}")
+
+
+SEED_BATCH = 5000  # blobs per fetch request when seeding
+# Most bytes of bill files per seed push. GitHub refuses a push over 2 GB; MA 194th's folder is
+# 28.4 GB (11,137 bill PDFs), so a big seed goes in parts, each well under that.
+SEED_PUSH_BYTES = 1_000_000_000
+SEED_PART = "Seed part "  # subject prefix of a part commit; the last commit is "Seed <rel> from"
+
+
+def seed_data_repo(pair, old, now=None):
+    """Copy the session's folder from the state's old data repo into the pair's data repo.
+
+    Writes only to the pair's data repo (refused if it is an old repo), only while that
+    session folder isn't there yet, and adds SEED.md with the source repo and commit. The
+    old repo is only read (a sparse, blob-filtered clone of that one folder).
+
+    A folder over SEED_PUSH_BYTES is pushed in parts (whole bill folders, one commit and
+    push each), then a last commit with the rest and SEED.md. If a part's push fails, run
+    `seed` again: a repo whose newest commit is a seed part is finished, never a repo that
+    has anything else in that folder.
+    """
+    target, source = pair["data_full"], pair["seed_from"]
+    check_target(target, old)
+    rel = f"country:us/state:{pair['state']}/sessions/{pair['session']}"
+    with tempfile.TemporaryDirectory() as tmp:
+        src, dst = Path(tmp) / "src", Path(tmp) / "dst"
+        run(["git", "clone", "--quiet", "--depth", "1", "--filter=blob:none", "--no-checkout",
+             f"{GITHUB}/{source}.git", str(src)])
+        # Fetch the folder's files in batches before the checkout: left to itself, git
+        # fetches a blob-filtered clone's files one request each (12,800 IL bills took 7 h
+        # and were half done), and GitHub refuses one request for all 64,000 (HTTP 400).
+        # No auto gc either: it repacked between those fetches.
+        run(["git", "config", "gc.auto", "0"], cwd=src)
+        blobs = run(["git", "ls-tree", "-r", "--object-only", "HEAD", "--", rel], cwd=src).split()
+        for i in range(0, len(blobs), SEED_BATCH):
+            run(["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "--quiet", "origin",
+                 "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no",
+                 "--filter=blob:none", "--stdin"], cwd=src,
+                input="\n".join(blobs[i:i + SEED_BATCH]) + "\n")
+        run(["git", "sparse-checkout", "set", "--no-cone", f"/{rel}/"], cwd=src)
+        run(["git", "checkout", "--quiet"], cwd=src)
+        sha = run(["git", "rev-parse", "HEAD"], cwd=src).strip()
+        if not (src / rel).is_dir():
+            raise SystemExit(f"❌ {source} has no {rel} to seed from")
+        run(["git", "clone", "--quiet", "--depth", "1", f"{GITHUB}/{target}.git", str(dst)])
+        last = run(["git", "log", "-1", "--format=%s"], cwd=dst).strip()
+        resume = last.startswith(SEED_PART) and not (dst / "SEED.md").exists()
+        if (dst / rel).exists() and not resume:
+            print(f"  ℹ️  {target} already has {rel}: not seeding again")
+            return False
+        if resume:
+            print(f"  ↻ {target}: finishing a seed stopped after \"{last}\"")
+            shutil.rmtree(dst / rel)  # relinked from the source below; unchanged files stay unchanged
+        # Hard links, not copies: same folder, and MA's 28 GB would otherwise be on disk twice.
+        shutil.copytree(src / rel, dst / rel, copy_function=os.link)
+        parts, part, size = [], [], 0
+        for bill in sorted(p for p in (dst / rel / "bills").glob("*") if p.is_dir()):
+            part.append(bill)
+            size += sum(f.stat().st_size for f in bill.rglob("*") if f.is_file())
+            if size >= SEED_PUSH_BYTES:
+                parts.append(part); part, size = [], 0
+        # With parts, every bill folder goes in a part commit; the last commit adds the rest
+        # (session-level files) and SEED.md. A seed under SEED_PUSH_BYTES stays one commit.
+        if parts and part:
+            parts.append(part)
+        bills = sum(1 for _ in (dst / rel / "bills").glob("*/metadata.json"))
+        files = sum(1 for f in (dst / rel).rglob("*") if f.is_file())
+        when = now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        (dst / "SEED.md").write_text(
+            f"# Seeded from history\n\n"
+            f"`{rel}/` ({bills} bills, {files} files) was copied unchanged on {when} from\n"
+            f"[`{source}`](https://github.com/{source}) at commit\n"
+            f"[`{sha}`](https://github.com/{source}/tree/{sha}), so this session's bills and\n"
+            f"their action and vote logs (with their `first_seen` dates) carry on here. Everything\n"
+            f"after that commit comes from this pair's own scraper. The full earlier git history\n"
+            f"stays in `{source}`.\n")
+        for i, folders in enumerate(parts, 1):
+            names = [str(f.relative_to(dst)) for f in folders]
+            run(["git", "add", "-A", "--pathspec-from-file=-"], cwd=dst, input="\n".join(names) + "\n")
+            if not run(["git", "diff", "--cached", "--name-only"], cwd=dst).strip():
+                continue  # pushed before a resume
+            commit_and_push(dst, f"{SEED_PART}{i}/{len(parts)}: {rel} ({len(folders)} bills, "
+                                 f"{names[0].rsplit('/', 1)[-1]} to {names[-1].rsplit('/', 1)[-1]}) "
+                                 f"from {source}@{sha[:8]}")
+            print(f"  … pushed part {i}/{len(parts)}")
+        run(["git", "add", "-A"], cwd=dst)
+        commit_and_push(dst, f"Seed {rel} from {source}@{sha[:8]}")
+        print(f"  ✅ seeded {target}: {bills} bills from {source}@{sha[:8]}"
+              + (f" in {len(parts) + 1} pushes" if parts else ""))
+        return True
+
+
+def commit_and_push(repo, message):
+    run(["git", "-c", "user.name=github-actions[bot]",
+         "-c", "user.email=github-actions[bot]@users.noreply.github.com",
+         "commit", "-q", "-m", message], cwd=repo)
+    # A 2 GB buffer: NC 2025's seed (with its 6,191 bill PDFs) is bigger than 500 MB, and
+    # GitHub answered the larger push HTTP 400.
+    run(["git", "-c", "http.postBuffer=2147483648", "push", "-q", "origin", "HEAD:main"], cwd=repo)
+
+
+WANTED = re.compile(
+    r"^\s*(name: (OpenStates Scrape|Format Data|Text Extraction)|- cron:|STATE_CODE:|SCRAPER_REPO:|"
+    r"session: \$|scrapers:|owner:|repositories:|gh api \"repos/.*dispatches|workflows: \[|"
+    r"timeout-minutes:|uses: chihacknight)")
+
+
+def describe(folder):
+    for wf in sorted((folder / ".github" / "workflows").glob("*.yml")):
+        text = wf.read_text()
+        yield wf.name, [l.strip() for l in text.splitlines() if WANTED.match(l)], \
+            sorted(set(re.findall(r"secrets\.([A-Z_]+)", text)))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("command", choices=["plan", "render", "apply", "seed"])
+    ap.add_argument("-c", "--config", default=str(CONFIG))
+    ap.add_argument("-o", "--out", default=str(HERE / "generated" / "jurisdictions"))
+    ap.add_argument("--session", action="append", default=[], help="pair key, e.g. tx-90r")
+    args = ap.parse_args(argv)
+
+    config = yaml.safe_load(Path(args.config).read_text())
+    pairs, old = load_pairs(config)
+    if args.session:
+        unknown = set(args.session) - {p["key"] for p in pairs}
+        if unknown:
+            raise SystemExit(f"❌ no such session pair: {sorted(unknown)}")
+        pairs = [p for p in pairs if p["key"] in args.session]
+    elif args.command in ("apply", "seed"):
+        raise SystemExit(f"❌ {args.command} needs --session for each pair")
+
+    for pair in pairs:
+        rendered = render_pair(pair, args.out)
+        print(f"\n═══ {pair['key']}: {pair['name']}, session {pair['session']}")
+        if args.command == "render":
+            for full, folder in rendered.items():
+                print(f"  {full}: {folder}")
+            continue
+        if args.command == "seed":
+            if not pair["seed_from"]:
+                raise SystemExit(f"❌ {pair['key']} has no `seed: true` in jurisdictions.yml")
+            seed_data_repo(pair, old)
+            continue
+        for full, folder in rendered.items():
+            status, detail = moved_mod.repo_status(full)
+            if args.command == "plan":
+                if status == "missing":
+                    what = "name free (404) → would create, public"
+                elif status == "exists":
+                    what = "exists → would update .github/ and README"
+                else:
+                    what = f"would NOT touch: {status} {detail}"
+                print(f"\n  {full}  [{what}]")
+                for name, lines, secrets in describe(folder):
+                    print(f"    {name}:")
+                    for line in lines:
+                        print(f"      {line}")
+                    print(f"      secrets: {', '.join(secrets)}")
+            else:
+                desc = f"🏛️ {pair['name']}, session {pair['session']}"
+                if status == "missing":
+                    created = create_repo(full, folder, old, desc)
+                    # Seed only a data repo this run just created: never re-seed a live one.
+                    if created and full == pair["data_full"] and pair["seed_from"]:
+                        seed_data_repo(pair, old)
+                else:
+                    update_repo(full, folder, old)
+        if args.command == "plan" and pair["seed_from"]:
+            print(f"\n  on creation: seed {pair['data_full']} with sessions/{pair['session']} from {pair['seed_from']}")
+        if args.command == "plan" and pair["repo_secrets"]:
+            print(f"\n  set by hand on {pair['scraper_full']}: {', '.join(pair['repo_secrets'])}")
+
+
+if __name__ == "__main__":
+    main()

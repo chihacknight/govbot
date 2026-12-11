@@ -1,0 +1,288 @@
+"""Gather one day's facts from GitHub: the only part of the auditor that touches the network.
+
+The output ("facts") is plain JSON, so judge.py can be tested offline on saved facts and a run can be
+replayed. Shape:
+
+    {"now": iso, "jurisdictions_error": str|null,
+     "repos": [{"name", "state", "session", "kind" (old|pair), "scraper", "data", "schedule" (cron|manual),
+                "runner", "seeded", "cron_live": [cron...] | null, "workflow_state": str | null,
+                "runs": [run...], "warning_history": {date: entry} | null,
+                "new_bills_seen": {date: n} | null, "format_runs": [{created_at, status, conclusion}] | null,
+                "errors": ["what couldn't be read: why", ...]}]}
+
+    run = {"id", "event", "status", "conclusion", "created_at", "html_url", "started_at", "completed_at",
+           "runner_name", "waiting_self_hosted", "summary": {...} | null, "summary_error": str | null,
+           "known": bool (already judged: jobs, summary and log not fetched again),
+           "failure": {"line", "step", "log_error", "retry", ["no_failed_job"]} for a run that concluded
+                      "failure": the last exception line of its failed job's log, the failed step's name, why
+                      the log couldn't be read, whether reading it again could work, no_failed_job: true
+                      when no job concluded "failure", no_failed_step: true when the failed job has no
+                      failed step (its log isn't searched) (absent for other runs; see cause.py),
+           "fetch_failed": true when the summary read raised (absent otherwise),
+           "jobs_failed": true when the jobs read raised: runner and times unknown (absent otherwise),
+           "data_bills_before": bill folders in the data repo just before a manual run of a pair (its "before":
+                      the summary's counts the scraper repo's last commit, which a seeded or caught-up data repo
+                      doesn't match); null when it couldn't be read whole (absent for other runs)}
+
+Only the scraper repos' public files and run history are read; nothing is written anywhere.
+"""
+import datetime as dt
+import importlib.util
+import json
+import re
+from pathlib import Path
+
+import yaml
+
+import cause
+from github_api import ApiError
+
+HERE = Path(__file__).resolve().parent
+WORKFLOW = "openstates-scrape.yml"
+CRON_LINE = re.compile(r"""^\s*-?\s*cron:\s*["']?([^"'#\n]+?)["']?\s*(#.*)?$""", re.M)
+
+
+def _jurisdictions_module():
+    """pipeline-manager's own loader, so the repo-naming rule exists once (load_pairs)."""
+    path = HERE.parent / "pipeline-manager" / "jurisdictions.py"
+    spec = importlib.util.spec_from_file_location("jurisdictions", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def repos_from_jurisdictions(text):
+    """The scraper repos expected to run: every session pair, and the old repos with status manual.
+    Old repos with status history are skipped (read-only, moved to govbot-history)."""
+    config = yaml.safe_load(text)
+    pairs, _ = _jurisdictions_module().load_pairs(config)
+    repos = []
+    for p in pairs:
+        repos.append({
+            "name": f"{p['state'].upper()} {p['session']}", "state": p["state"], "session": p["session"],
+            "kind": "pair", "scraper": p["scraper_full"], "data": p["data_full"], "schedule": p["schedule"],
+            "runner": p["settings"]["runner"], "seeded": bool(p["seed_from"]),
+        })
+    default_runner = config["defaults"]["runner"]
+    for st, entry in config["states"].items():
+        old = entry.get("old_repos") or {}
+        if old.get("status") != "manual":
+            continue
+        repos.append({
+            "name": st.upper(), "state": st, "session": None, "kind": "old",
+            "scraper": old["scraper"], "data": old["data"], "schedule": entry.get("scrape_cron") or "manual",
+            "runner": entry.get("runner", default_runner), "seeded": False,
+        })
+    return sorted(repos, key=lambda r: r["scraper"])
+
+
+def _iso(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _utc_seconds(s):
+    """An API time as "YYYY-MM-DDTHH:MM:SS" UTC, the form a job log's line stamps start with."""
+    return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _jobs(api, repo, run_id):
+    jobs = api.get(f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100")["jobs"]
+    started = [j["started_at"] for j in jobs if j.get("started_at")]
+    completed = [j["completed_at"] for j in jobs if j.get("completed_at")]
+    all_done = jobs and all(j.get("status") == "completed" for j in jobs)
+    failed = next((j for j in jobs if j.get("conclusion") == "failure"), None)
+    steps = (failed or {}).get("steps") or []
+    i = next((k for k, st in enumerate(steps) if st.get("conclusion") == "failure"), None)
+    step = steps[i] if i is not None else None
+    window = None
+    if step and step.get("started_at") and step.get("completed_at"):
+        start = _utc_seconds(step["started_at"])
+        before = steps[i - 1].get("completed_at") if i > 0 else None
+        # Times are whole seconds: when the step before ended in this step's first second, that second's
+        # lines may be the step before's, so it's left out (review #464, third 5).
+        window = (start, _utc_seconds(step["completed_at"]), bool(before) and _utc_seconds(before) == start)
+    return {
+        "failed_job_id": failed and failed["id"], "failed_step": step and step.get("name"), "failed_window": window,
+        "started_at": min(started) if started else None,
+        "completed_at": max(completed) if all_done and completed else None,
+        "runner_name": next((j["runner_name"] for j in jobs if j.get("runner_name")), None),
+        "waiting_self_hosted": any(j.get("status") in ("queued", "waiting", "pending") and not j.get("runner_name")
+                                   and "self-hosted" in (j.get("labels") or []) for j in jobs),
+    }
+
+
+def _summary(api, repo, run_id):
+    arts = api.get(f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100")["artifacts"]
+    art = next((a for a in arts if a["name"].startswith("audit-summary")), None)
+    if art is None:
+        return None, "no audit-summary artifact"
+    if art.get("expired"):
+        return None, "audit-summary artifact expired"
+    return json.loads(api.artifact_file(repo, art["id"], "audit-summary.json")), None
+
+
+def _failure(api, repo, rec):
+    """What a failed run died of: its failed job's last exception line (one log read per failed run; the
+    verdict is final after it). Never a guess: a log that can't be read says why, and `retry` is True when
+    reading it again could work (judge.py reads it again for RETRY_HOURS, refreshing only the cause)."""
+    out = {"line": None, "step": rec.pop("failed_step", None), "log_error": None, "retry": False}
+    job = rec.pop("failed_job_id", None)
+    window = rec.pop("failed_window", None)
+    if not job:
+        if rec.get("jobs_failed"):
+            out["log_error"], out["retry"] = "jobs not read", True
+        else:  # e.g. its job was cancelled by timeout-minutes: there's no failed job's log to read
+            out["no_failed_job"] = True
+        return out
+    # Only the failed step's lines are ever read: with no failed step (e.g. the runner lost contact
+    # mid-job), or no times for it, the log isn't searched (review #464, third 2).
+    if not out["step"]:
+        out["no_failed_step"] = True
+        return out
+    if not window:
+        out["log_error"] = "the failed step has no start and end times, so its lines can't be told apart"
+        return out
+    try:
+        out["line"] = cause.last_exception(api.job_log(repo, job), window)  # the failed step's lines only
+    except ApiError as e:
+        out["log_error"] = str(e)
+        # Gone (404, 410) or refused (401, 403, not a rate limit): reading again won't change the answer.
+        out["retry"] = e.status not in (401, 403, 404, 410) or "rate limit" in str(e).lower()
+    except Exception as e:  # noqa: BLE001 - one unreadable log must never stop the audit
+        out["log_error"], out["retry"] = f"{type(e).__name__}: {e}", True
+    return out
+
+
+def _maybe(fn, *args):
+    """The file's text, or None when it doesn't exist (404)."""
+    try:
+        return fn(*args)
+    except ApiError as e:
+        if e.status == 404:
+            return None
+        raise
+
+
+def _data_bills_before(api, data, state, session, before, summary_before=None):
+    """Bill folders for this session in the data repo at its last commit before `before` (the count_ours.py
+    definition). 0 when the repo has no commit yet, or no folder for the session while the scraper's own count
+    before the run (`summary_before`) is 0 too: a fresh pair. Raises ValueError when the listing is truncated, or
+    when the folder isn't where it should be though the scraper counted bills before (a path or session-name
+    mismatch would read as "0 → N"): a partial or wrong count is never used."""
+    try:
+        commits = api.get(f"repos/{data}/commits?until={before}&per_page=1")
+    except ApiError as e:
+        if e.status == 409:  # an empty repository
+            return 0
+        raise
+    if not commits:
+        return 0
+    sha = commits[0]["sha"]
+    base = f"country:us/state:{state}/sessions"
+
+    def absent(where):  # review (12-10), 3: a missing folder is 0 only for a pair with nothing before
+        if summary_before:
+            raise ValueError(f"no {where} at {sha[:8]}, though the scraper counted {summary_before:,} bills before")
+        return 0
+    entries = _maybe(api.get, f"repos/{data}/contents/{base}?ref={sha}")
+    folder = [e for e in entries or [] if e["type"] == "dir" and e["name"].lower() == (session or "").lower()]
+    if not folder:
+        return absent(f"{base}/{session}")
+    bills = [e for e in api.get(f"repos/{data}/git/trees/{folder[0]['sha']}")["tree"]
+             if e["type"] == "tree" and e["path"] == "bills"]
+    if not bills:
+        return absent(f"{base}/{folder[0]['name']}/bills")
+    tree = api.get(f"repos/{data}/git/trees/{bills[0]['sha']}")
+    if tree.get("truncated"):
+        raise ValueError("the bills listing is truncated")
+    return sum(1 for e in tree["tree"] if e["type"] == "tree")
+
+
+def fetch_repo(api, repo, now, since, known_ids):
+    """One scraper repo (and its data repo). Every read that fails is named in repo['errors']."""
+    r = dict(repo, cron_live=None, workflow_state=None, runs=[], warning_history=None,
+             new_bills_seen=None, format_runs=None, errors=[])
+    scr, data = repo["scraper"], repo["data"]
+
+    def attempt(what, fn):
+        try:
+            return fn()
+        except (ApiError, ValueError, KeyError, json.JSONDecodeError) as e:
+            r["errors"].append(f"{what}: {e}")
+            return None
+
+    wf = attempt("workflow", lambda: api.get(f"repos/{scr}/actions/workflows/{WORKFLOW}"))
+    r["workflow_state"] = wf and wf.get("state")
+    text = attempt("workflow file", lambda: api.raw(scr, f".github/workflows/{WORKFLOW}"))
+    if text is not None:
+        r["cron_live"] = [m.group(1).strip() for m in CRON_LINE.finditer(text)]
+    runs = attempt("run history", lambda: api.get_pages(
+        f"repos/{scr}/actions/workflows/{WORKFLOW}/runs?created=>={since[:10]}", "workflow_runs")) or []
+    for run in sorted(runs, key=lambda x: x["created_at"]):
+        rec = {
+            "id": run["id"], "event": run["event"], "status": run["status"], "conclusion": run["conclusion"],
+            "created_at": run["created_at"], "html_url": run["html_url"],
+            "started_at": run.get("run_started_at"), "completed_at": None, "runner_name": None,
+            "waiting_self_hosted": False, "summary": None, "summary_error": None,
+            "known": run["id"] in known_ids,
+        }
+        if not rec["known"]:
+            jobs = attempt(f"jobs of run {run['id']}", lambda: _jobs(api, scr, run["id"]))
+            if jobs:
+                rec.update(jobs)
+            else:
+                rec["jobs_failed"] = True
+            if run["conclusion"] == "failure":
+                rec["failure"] = _failure(api, scr, rec)
+            rec.pop("failed_job_id", None)  # kept in "failure" only
+            rec.pop("failed_step", None)
+            rec.pop("failed_window", None)
+            if run["status"] == "completed":
+                got = attempt(f"summary of run {run['id']}", lambda: _summary(api, scr, run["id"]))
+                if got:
+                    rec["summary"], rec["summary_error"] = got
+                    if run["event"] != "schedule" and repo["kind"] == "pair" and rec["summary"]:
+                        # 12-10: NY's manual run said +10,908 (14,647 → 25,555); the data repo held 25,503 (+52)
+                        def count(rec=rec, run=run):
+                            try:
+                                return _data_bills_before(api, data, repo["state"], repo["session"], run["created_at"],
+                                                          rec["summary"].get("distinct_bills_before"))
+                            except ApiError:  # the call failed: read again later. (A ValueError, a count that
+                                rec["fetch_failed"] = True  # was refused on purpose, would fail the same way again.)
+                                raise
+                        rec["data_bills_before"] = attempt(f"data repo bill count before run {run['id']}", count)
+                else:  # the read failed (detail in errors): the judge retries it for a while
+                    rec["summary_error"], rec["fetch_failed"] = "summary could not be fetched", True
+        r["runs"].append(rec)
+    # A 404 here is an absence, not a read error: a new pair has no warning history until its first
+    # scrape records one, and no latest_timestamp_seen.txt until format first writes one.
+    wh = attempt("warning_history.json", lambda: _maybe(api.raw, scr, ".windycivi/warning_history.json"))
+    r["warning_history"] = json.loads(wh) if wh else None
+    lts = attempt("latest_timestamp_seen.txt", lambda: _maybe(api.raw, data, ".windycivi/latest_timestamp_seen.txt"))
+    r["new_bills_file"] = lts is not None
+    if lts:
+        r["new_bills_seen"] = json.loads(lts).get("new_bills_seen") or {}
+    fsince = _iso(now - dt.timedelta(days=3))[:10]
+    fruns = attempt("format runs", lambda: api.get_pages(
+        f"repos/{data}/actions/workflows/format.yml/runs?created=>={fsince}", "workflow_runs", max_pages=1))
+    if fruns is not None:
+        r["format_runs"] = sorted(({"created_at": f["created_at"], "status": f["status"],
+                                    "conclusion": f["conclusion"]} for f in fruns), key=lambda f: f["created_at"])
+    return r
+
+
+def fetch_facts(api, now, since, known_ids_by_repo, jurisdictions_text=None, only=None):
+    """All facts for one audit. `known_ids_by_repo`: run ids already judged (from state.json)."""
+    facts = {"now": _iso(now), "jurisdictions_error": None, "repos": []}
+    try:
+        if jurisdictions_text is None:
+            jurisdictions_text = api.raw("chihacknight/govbot", "actions/pipeline-manager/jurisdictions.yml", ref="main")
+        repos = repos_from_jurisdictions(jurisdictions_text)
+    except (ApiError, yaml.YAMLError, SystemExit, KeyError) as e:
+        facts["jurisdictions_error"] = str(e)
+        return facts
+    for repo in repos:
+        if only and repo["scraper"] not in only:
+            continue
+        facts["repos"].append(fetch_repo(api, repo, now, since, set(known_ids_by_repo.get(repo["scraper"], []))))
+    return facts

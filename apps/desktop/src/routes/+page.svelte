@@ -1,0 +1,1422 @@
+<script lang="ts">
+  import "../../../../docs/src/dashboard/assets/govbot.css";
+  import mascot from "../../assets/govbot-clear.png";
+  import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { onMount, tick } from "svelte";
+  import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+  import { open as pickFolder } from "@tauri-apps/plugin-dialog";
+  import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
+  import Explorer from "../explorer/Explorer.svelte";
+  import MyPoliticians from "../politicians/MyPoliticians.svelte";
+  import { aboutLines, type Versions } from "../aboutVersions";
+  import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
+  import { flagFor } from "../explorer/flags.ts";
+
+  // Prompts to paste into Claude once it's connected. "Start here" and "Audit my
+  // politicians" are two names for one experience: Claude asks where you live and what
+  // you care about, then builds your dashboard (a feed of activity on those issues and an
+  // activity scorecard for everyone who represents you). The scorecard measures how active
+  // someone is, not whether they're right.
+  const PROMPTS = [
+    {
+      label: "Start here · Audit my politicians",
+      text: "Use Govbot: build my dashboard. Ask where I live and which issues I care about. Then show me what my state and Congress are doing on those issues, and an activity scorecard for everyone who represents me: what they sponsored, how they voted and which votes they missed. Link every claim to its source.",
+    },
+    { label: "", text: "Use Govbot: what housing bills moved in Illinois this month?" },
+    { label: "", text: "Use Govbot: how did my state senator vote on the budget?" },
+  ];
+  let copied = $state("");
+  async function copyPrompt(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = text;
+      setTimeout(() => {
+        if (copied === text) copied = "";
+      }, 1800);
+    } catch (e) {
+      invoke("log_app_event", { event: "copy_failed", detail: String(e) }).catch(() => {});
+    }
+  }
+
+  // One Claude client's state; mirrors ClientState in src-tauri/src/connect.rs.
+  type ClientState =
+    | { state: "not_installed" }
+    | { state: "not_connected" }
+    | { state: "connected" }
+    | { state: "connected_via_extension" }
+    | { state: "needs_restart" }
+    | { state: "other_folder"; folder: string }
+    | { state: "failing"; issue: string }
+    | { state: "other_setup"; command: string }
+    | { state: "error"; message: string };
+  type Client = ClientState & { warnings: string[] };
+  type ClientKey = "claude_code" | "claude_desktop";
+  type Action =
+    | { label: string; kind: "primary" | "ghost"; command: string; done: string }
+    | { label: string; kind: "primary" | "ghost"; href: string }
+    | { label: string; kind: "ghost"; refresh: true };
+  type View = { pill: string; tone: "on" | "off" | "warn" | ""; note: string; actions: Action[] };
+  type Status = {
+    cli_installed: boolean;
+    mcp_installed: boolean;
+    bin_dir: string;
+    claude_code: Client;
+    claude_desktop: Client;
+  };
+  // The folder everything is pointed at; mirrors Folder in src-tauri/src/lib.rs.
+  let versions = $state<Versions | null>(null);
+  type Folder = { path: string; shown: string; is_default: boolean; warning: string | null };
+  type Part = {
+    part: "current" | "archive";
+    label: string;
+    repos: string[];
+    cloned: boolean;
+    size_bytes: number;
+    updated: number | null;
+  };
+  type Jurisdiction = { code: string; name: string; kind: string; parts: Part[] };
+
+  let status = $state<Status | null>(null);
+  let setupError = $state("");
+  let busy = $state<string | null>(null); // which action is running
+  let message = $state<{ kind: "ok" | "error"; text: string } | null>(null);
+
+  let items = $state<Jurisdiction[] | null>(null);
+  // Home (Connect Claude, Data) or the Explorer. A tile's Explore button opens the Explorer
+  // on that jurisdiction; a finished download offers it.
+  let screen = $state<"home" | "explorer" | "politicians">("home");
+  let politiciansOpened = $state(false);
+  $effect(() => {
+    if (screen === "politicians") politiciansOpened = true;
+  });
+  let exploreRequest = $state<{ code: string; n: number } | null>(null);
+  let justDownloaded = $state<{ code: string; name: string } | null>(null);
+  function explore(code: string) {
+    exploreRequest = { code, n: (exploreRequest?.n ?? 0) + 1 };
+    screen = "explorer";
+    window.scrollTo(0, 0);
+  }
+  /** Home's Data list. From the Explorer's map, filtered to the jurisdiction that was
+   *  clicked, so its Download button is the first thing there. */
+  async function goToData(j?: { code: string; name: string }) {
+    if (j) filter = j.name;
+    screen = "home";
+    await tick();
+    document.getElementById("data")?.scrollIntoView();
+    // The map's button is gone: focus goes to the filter that now names the jurisdiction.
+    if (j) filterBox?.focus();
+  }
+  let filterBox = $state<HTMLInputElement | null>(null);
+  let libraryError = $state("");
+  let filter = $state("");
+  // A bill from a link (or its download offer) is on screen: the page behind it can't be reached.
+  let linkOpen = $state(false);
+  let working = $state<Record<string, string>>({}); // "il:current" -> last progress line
+  // An archive download waits for a second click; its approximate size is looked up
+  // from GitHub meanwhile (null while loading, 0 when unknown).
+  let confirming = $state<Record<string, number | null>>({});
+
+  let folder = $state<Folder | null>(null);
+  let folderMessage = $state<{ kind: "ok" | "error"; text: string } | null>(null);
+  let changingFolder = $state(false);
+  let changeButton = $state<HTMLButtonElement | null>(null);
+  const downloading = $derived(Object.keys(working).length > 0);
+  const revealLabel = navigator.userAgent.includes("Mac") ? "Show in Finder" : "Show in folder";
+
+  /** Point the whole app at another folder (null: the default). The old folder's data stays
+   *  where it is. What Claude reads and what's downloaded are re-read from the new one. */
+  async function useFolder(path: string | null) {
+    changingFolder = true;
+    folderMessage = null;
+    try {
+      folder = await invoke<Folder>("set_workspace", { path });
+      folderMessage = {
+        kind: "ok",
+        text: `Now using ${folder.shown}. Data in the old folder was left where it is, not moved or copied.`,
+      };
+      items = null;
+      status = null;
+      confirming = {};
+      // Sizes belong to the old folder: clear them, and drop a walk of it that is still running.
+      sizes = {};
+      sizesEpoch++;
+      await Promise.all([refreshLibrary(true), refreshStatus()]);
+    } catch (e) {
+      folderMessage = { kind: "error", text: String(e) };
+    } finally {
+      changingFolder = false;
+    }
+    // "Use the default folder" disappears once it worked: keep keyboard focus on the page.
+    if (path === null) {
+      await tick();
+      changeButton?.focus();
+    }
+  }
+
+  async function changeFolder() {
+    try {
+      const picked = await pickFolder({
+        directory: true,
+        multiple: false,
+        defaultPath: folder?.path,
+        title: "Choose Govbot's folder",
+      });
+      if (typeof picked === "string") await useFolder(picked);
+    } catch (e) {
+      folderMessage = { kind: "error", text: String(e) };
+    }
+  }
+
+  async function showFolder() {
+    if (!folder) return;
+    try {
+      await revealItemInDir(folder.path);
+    } catch (e) {
+      folderMessage = { kind: "error", text: `Couldn't open the folder: ${String(e)}` };
+    }
+  }
+
+  // Only the newest status call may set `status`: a slow earlier one (it can take a while)
+  // must not land after a folder switch and show the old folder's result.
+  let statusCall = 0;
+  async function refreshStatus() {
+    const mine = ++statusCall;
+    const s = await invoke<Status>("status");
+    if (mine === statusCall) status = s;
+  }
+
+  // Codes that had data when the list last loaded for a folder (see `shown`).
+  let firstHad = $state(new Set<string>());
+
+  // Folder sizes arrive after the list: measuring them reads every file and can take 30 s
+  // or more for big states. Until then the page shows the list without sizes.
+  let sizes = $state<Record<string, number>>({});
+  // `sizesEpoch` changes when a walk in flight can no longer be trusted (another folder, or a
+  // part was downloaded or deleted): its answer is dropped. Walks run one at a time; a refresh
+  // that comes while one runs only sets `sizesAgain`, so three deletes in a row cost one more
+  // walk, not three at once.
+  let sizesEpoch = 0;
+  let sizesRunning = false;
+  let sizesAgain = false;
+  const sizeOf = (j: Jurisdiction, p: Part) => sizes[key(j, p)];
+
+  async function loadSizes() {
+    if (sizesRunning) {
+      sizesAgain = true;
+      return;
+    }
+    sizesRunning = true;
+    try {
+      do {
+        sizesAgain = false;
+        const epoch = sizesEpoch;
+        try {
+          const list = await invoke<Jurisdiction[]>("library_sizes");
+          // Only downloaded parts have a size; the others would hold a 0.
+          if (epoch === sizesEpoch)
+            sizes = Object.fromEntries(
+              list.flatMap((j) => j.parts.filter((p) => p.cloned).map((p) => [key(j, p), p.size_bytes])),
+            );
+        } catch {
+          // The sizes are decoration; the list works without them.
+        }
+      } while (sizesAgain);
+    } finally {
+      sizesRunning = false;
+    }
+  }
+
+  async function refreshLibrary(reorder = false) {
+    libraryError = "";
+    try {
+      const list = await invoke<Jurisdiction[]>("library");
+      if (reorder) firstHad = new Set(list.filter((j) => j.parts.some((p) => p.cloned)).map((j) => j.code));
+      // A part that was downloaded or deleted since the last list has no trustworthy size
+      // until the next walk: show none rather than the old one.
+      const was = new Map((items ?? []).flatMap((j) => j.parts.map((p) => [key(j, p), p.cloned] as const)));
+      const changed = list.flatMap((j) => j.parts.filter((p) => was.has(key(j, p)) && was.get(key(j, p)) !== p.cloned).map((p) => key(j, p)));
+      if (changed.length) {
+        sizes = Object.fromEntries(Object.entries(sizes).filter(([k]) => !changed.includes(k)));
+        sizesEpoch++;
+      }
+      items = list;
+      loadSizes();
+    } catch (e) {
+      libraryError = String(e);
+    }
+  }
+
+  async function act(name: string, command: string, done: string) {
+    busy = name;
+    message = null;
+    try {
+      await invoke<string>(command);
+      message = { kind: "ok", text: done };
+    } catch (e) {
+      message = { kind: "error", text: String(e) };
+    } finally {
+      busy = null;
+      await refreshStatus();
+    }
+  }
+
+  const key = (j: Jurisdiction, p: Part) => `${j.code}:${p.part}`;
+
+  const ua = navigator.userAgent;
+  const desktopBlurb = ua.includes("Windows")
+    ? "The Claude app for Windows."
+    : ua.includes("Mac")
+      ? "The Claude app for Mac."
+      : "The Claude app for Linux (beta).";
+
+  const CLIENTS: { key: ClientKey; title: string; blurb: string; get: string }[] = [
+    { key: "claude_code", title: "Claude Code", blurb: "The coding assistant in your terminal and editor.", get: "https://claude.com/claude-code" },
+    { key: "claude_desktop", title: "Claude Desktop", blurb: desktopBlurb, get: "https://claude.ai/download" },
+  ];
+
+  /** Every state a client can be in, and what the card shows for it. The switch is
+   *  exhaustive: a new state in connect.rs fails `npm run check` until it's handled here. */
+  function view(c: (typeof CLIENTS)[number], s: Client): View {
+    const connect = (label: string, kind: "primary" | "ghost" = "primary"): Action => ({
+      label,
+      kind,
+      command: `connect_${c.key}`,
+      done:
+        c.key === "claude_code"
+          ? "Connected. Start a new Claude Code session and ask about a bill."
+          : "Connected. Quit and reopen Claude Desktop to load Govbot.",
+    });
+    const disconnect: Action = {
+      label: "Disconnect",
+      kind: "ghost",
+      command: `disconnect_${c.key}`,
+      done: `Govbot was removed from ${c.title}.`,
+    };
+    switch (s.state) {
+      case "not_installed":
+        return { pill: "Not installed", tone: "off", note: "", actions: [{ label: `Get ${c.title} ↗`, kind: "ghost", href: c.get }] };
+      case "not_connected":
+        return { pill: "Not connected", tone: "", note: "", actions: [connect(`Connect to ${c.title}`)] };
+      case "connected":
+        return { pill: "Connected", tone: "on", note: "", actions: [disconnect] };
+      case "connected_via_extension":
+        return {
+          pill: "Connected",
+          tone: "on",
+          note: "Through the Govbot extension in Claude Desktop's settings. Manage it there, including its folder: the extension has its own folder setting, which this app can't change.",
+          actions: [],
+        };
+      case "needs_restart":
+        return { pill: "Restart Claude", tone: "warn", note: "Quit and reopen Claude Desktop to load Govbot.", actions: [disconnect] };
+      case "other_folder":
+        return {
+          pill: "Other folder",
+          tone: "warn",
+          note: `Claude is reading ${s.folder}, not the folder above.`,
+          actions: [
+            {
+              ...connect("Use this folder"),
+              done:
+                c.key === "claude_code"
+                  ? "Claude Code now reads this folder. Start a new Claude Code session."
+                  : "Claude Desktop now reads this folder. Quit and reopen Claude Desktop to load it.",
+            },
+            disconnect,
+          ],
+        };
+      case "failing":
+        return { pill: "Not working", tone: "warn", note: s.issue, actions: [connect("Repair"), disconnect] };
+      case "other_setup":
+        return {
+          pill: "Set up elsewhere",
+          tone: "warn",
+          note: `Govbot is already set up here by something else (${s.command}).`,
+          actions: [connect("Use this app's Govbot", "ghost")],
+        };
+      case "error":
+        return { pill: "Can't tell", tone: "warn", note: s.message, actions: [{ label: "Check again", kind: "ghost", refresh: true }] };
+      default: {
+        const unknown: never = s;
+        invoke("log_unhandled", { client: c.key, detail: unknown }).catch(() => {});
+        return { pill: "Unknown", tone: "warn", note: "Govbot found something it doesn't recognize; it was logged.", actions: [] };
+      }
+    }
+  }
+
+  async function run(c: (typeof CLIENTS)[number], a: Action) {
+    if ("command" in a) await act(c.key, a.command, a.done);
+    else if ("refresh" in a) await refreshStatus();
+  }
+
+  // Returns what went wrong ("" when it worked), so a caller can show it where the person is
+  // looking; the same text goes to the Home banner.
+  async function data(j: Jurisdiction, p: Part, command: "download" | "remove"): Promise<string> {
+    const k = key(j, p);
+    let problem = "";
+    delete confirming[k];
+    working[k] = command === "download" ? "Starting…" : "Deleting…";
+    justDownloaded = null;
+    try {
+      await invoke<string>(command, { code: j.code, part: p.part });
+      if (command === "download") justDownloaded = { code: j.code, name: j.name };
+    } catch (e) {
+      problem = String(e).split("\n").slice(-3).join(" ");
+      libraryError = `${j.name} (${p.part === "current" ? "current session" : "archive"}): ${problem}`;
+    } finally {
+      delete working[k];
+      await refreshLibrary();
+    }
+    return problem;
+  }
+
+  /** My Politicians' setup: a jurisdiction's current session, by code. */
+  async function downloadCurrent(code: string): Promise<string> {
+    const j = items?.find((x) => x.code === code);
+    const p = j?.parts.find((x) => x.part === "current");
+    if (!j || !p) return `Govbot can't download ${code.toUpperCase()}`;
+    return data(j, p, "download");
+  }
+
+  // GitHub reports a repository's packed size in KB; the files on disk come to about that much
+  // or more. One request per archive the person asks about, so the unauthenticated limit is fine.
+  async function askArchive(j: Jurisdiction, p: Part) {
+    const k = key(j, p);
+    confirming[k] = null;
+    let kb = 0;
+    for (const repo of p.repos) {
+      try {
+        const r = await fetch(`https://api.github.com/repos/${repo}`);
+        if (r.ok) kb += (await r.json()).size ?? 0;
+      } catch {
+        // Offline or rate-limited: ask without a size.
+      }
+    }
+    if (k in confirming) confirming[k] = kb * 1024;
+  }
+
+  function size(bytes: number) {
+    if (bytes < 1e6) return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+    if (bytes < 1e9) return `${Math.round(bytes / 1e6)} MB`;
+    return `${(bytes / 1e9).toFixed(1)} GB`;
+  }
+
+  function when(secs: number | null) {
+    if (!secs) return "";
+    const days = Math.floor((Date.now() / 1000 - secs) / 86400);
+    if (days <= 0) return "today";
+    if (days === 1) return "yesterday";
+    return `${days} days ago`;
+  }
+
+  // What was already in the folder when the list loaded comes first (the rest is in the
+  // catalog's order). Fixed at load, so a row doesn't jump while you use it.
+  const shown = $derived(
+    (items ?? [])
+      .filter((j) => `${j.name} ${j.code}`.toLowerCase().includes(filter.trim().toLowerCase()))
+      // A name typed (or set from the map) in full comes first: "Kansas" also finds Arkansas.
+      .map((j, i) => ({ j, i, have: firstHad.has(j.code), exact: j.name.toLowerCase() === filter.trim().toLowerCase() }))
+      .sort((a, b) => Number(b.exact) - Number(a.exact) || Number(b.have) - Number(a.have) || a.i - b.i)
+      .map((x) => x.j),
+  );
+  const downloaded = $derived((items ?? []).filter((j) => j.parts.some((p) => p.cloned)));
+  // What the Explorer can open. The stamp changes when a jurisdiction's data does.
+  const places = $derived(
+    downloaded.map((j) => ({
+      code: j.code,
+      name: j.name,
+      stamp: j.parts
+        .filter((p) => p.cloned)
+        .map((p) => `${p.part}:${p.updated ?? ""}:${p.size_bytes}`)
+        .join(","),
+    })),
+  );
+  const totalSize = $derived(
+    (items ?? []).flatMap((j) => j.parts.filter((p) => p.cloned).map((p) => sizeOf(j, p) ?? 0)).reduce((n, b) => n + b, 0),
+  );
+  // The total is shown only when every downloaded part has been measured; a part downloaded
+  // since the last walk would count as 0 and make the total too low.
+  const sizesKnown = $derived(
+    (items ?? []).every((j) => j.parts.every((p) => !p.cloned || sizeOf(j, p) !== undefined)),
+  );
+
+  // Light by default; the person can pick dark, or follow the system setting. govbot.css
+  // reads data-theme="light" | "dark", and follows the OS when the attribute is absent.
+  type Theme = "light" | "dark" | "system";
+  const THEME_KEY = "govbot-theme";
+  let theme = $state<Theme>("light");
+  // The header is the page colour at the top and turns to glass once content scrolls under it.
+  let scrolled = $state(false);
+  // On a Mac the window has no title bar: the close/minimise/zoom buttons sit on our header
+  // (tauri.conf.json titleBarStyle "Overlay"), so the header leaves room for them, except in
+  // full screen, where macOS hides them.
+  // aria-disabled, not disabled: a disabled button drops keyboard focus, and this one keeps
+  // it while its label changes from checking to "Restart to update".
+  const versionBusy = $derived(["installing", "checking", "downloading"].includes(updates.s.state));
+  const isReady = $derived(updates.s.state === "ready" || updates.s.state === "installing");
+  const isMac = navigator.userAgent.includes("Mac");
+  let fullscreen = $state(false);
+  function applyTheme(t: Theme) {
+    theme = t;
+    localStorage.setItem(THEME_KEY, t);
+    if (t === "system") document.documentElement.removeAttribute("data-theme");
+    else document.documentElement.setAttribute("data-theme", t);
+  }
+
+  onMount(() => {
+    const onScroll = () => (scrolled = window.scrollY > 4);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    const win = getCurrentWindow();
+    const unResize = isMac
+      ? win.onResized(async () => (fullscreen = await win.isFullscreen()))
+      : Promise.resolve(() => {});
+    const saved = localStorage.getItem(THEME_KEY);
+    applyTheme(saved === "dark" || saved === "system" ? saved : "light");
+    const unlisten = listen<{ code: string; line: string }>("govbot-progress", (e) => {
+      const line = e.payload.line.trim();
+      if (line && e.payload.code in working) working[e.payload.code] = line;
+    });
+    const stopUpdates = startUpdates();
+    (async () => {
+      try {
+        await invoke("setup");
+      } catch (e) {
+        setupError = String(e);
+      }
+      try {
+        versions = await invoke<Versions>("versions");
+      } catch {
+        versions = null;
+      }
+      try {
+        folder = await invoke<Folder>("workspace_info");
+      } catch (e) {
+        setupError = String(e);
+      }
+      await refreshStatus();
+      refreshLibrary(true);
+    })();
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      stopUpdates();
+      unlisten.then((f) => f());
+      unResize.then((f) => f());
+    };
+  });
+</script>
+
+<div class="app" inert={linkOpen}>
+  <header class="top" class:scrolled class:mac={isMac && !fullscreen} data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region>
+      <img src={mascot} alt="" width="36" height="36" draggable="false" data-tauri-drag-region />
+      <span data-tauri-drag-region>Govbot</span>
+    </div>
+    <nav class="views" aria-label="Views">
+      <button aria-current={screen === "home" ? "page" : undefined} onclick={() => (screen = "home")}>Home</button>
+      <button aria-current={screen === "explorer" ? "page" : undefined} onclick={() => { exploreRequest = null; screen = "explorer"; }}>Explorer</button>
+      <button aria-current={screen === "politicians" ? "page" : undefined} onclick={() => (screen = "politicians")}>My Politicians</button>
+    </nav>
+    <div class="glass">
+      <button
+        class="version"
+        class:ready={isReady}
+        onclick={() => { if (!versionBusy) (isReady ? restartToUpdate() : checkForUpdates(false)); }}
+        aria-disabled={versionBusy}
+        title={updates.s.state === "ready" ? `Install Govbot ${updates.s.version} and restart` : isReady ? "Restarting" : "Check for updates"}
+      >
+        {#if updates.s.state === "installing"}Restarting…{:else if updates.s.state === "ready"}Restart to update{:else if updates.s.state === "checking"}Checking…{:else if updates.s.state === "downloading"}Downloading update{#if updates.s.percent !== null}{` · ${updates.s.percent}%`}{/if}…{:else if updates.s.state === "up_to_date"}Up to date{#if updates.current}{` · v${updates.current}`}{/if}{:else}Check for updates{#if updates.current}{` · v${updates.current}`}{/if}{/if}
+      </button>
+      <label class="theme">
+        <span class="sr">Theme</span>
+        <select
+          value={theme}
+          onchange={(e) => applyTheme((e.currentTarget as HTMLSelectElement).value as Theme)}
+          aria-label="Theme"
+        >
+          <option value="light">Light theme</option>
+          <option value="dark">Dark theme</option>
+          <option value="system">Match system</option>
+        </select>
+      </label>
+    </div>
+    <span class="sr" role="status">{updates.s.state === "ready" ? `Govbot ${updates.s.version} is ready. Restart to update. Your data and Claude connections stay as they are.` : ""}</span>
+  </header>
+
+  <main>
+    {#if updates.s.state === "failed"}
+      <div class="update warn" role="alert">
+        <span>{updates.s.message}{#if updates.s.version} Govbot {updates.s.version} is available from the download page.{/if}</span>
+        {#if updates.s.version}<button class="ghost" onclick={() => openUrl(DOWNLOAD_PAGE)}>Open download page ↗</button>{/if}
+      </div>
+    {/if}
+    {#if setupError}
+      <p class="note error" role="alert">Setup didn't finish: {setupError}</p>
+    {/if}
+
+    {#if politiciansOpened}
+      <!-- Kept mounted once opened, so a setup or its downloads survive a look at another tab. -->
+      <div hidden={screen !== "politicians"}>
+        <MyPoliticians
+          jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name, have: j.parts.some((p) => p.part === "current" && p.cloned) }))}
+          download={downloadCurrent}
+          progress={(code) => working[`${code}:current`]}
+          claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
+        />
+      </div>
+    {/if}
+    {#if screen === "explorer"}
+      <Explorer {places} reading={items === null && !libraryError} folder={folder?.path ?? ""} request={exploreRequest}
+        {goToData}
+        jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
+      />
+    {:else if screen === "home"}
+    <div class="hero">
+      <div>
+        <h1>Government data on your computer</h1>
+        <p class="lede">
+          Download legislation from any state, then ask Claude about bills, votes and legislators.
+          Every answer comes from data on this computer, with a link to the source.
+        </p>
+      </div>
+      <img class="mascot" src={mascot} alt="The Govbot robot waving, in a baseball cap" />
+    </div>
+
+    <section class="folder" aria-labelledby="folder-h">
+      <div class="folder-main">
+        <h2 id="folder-h">Govbot's folder</h2>
+        <p class="folder-path" title={folder?.path}>{folder ? folder.shown : "Reading…"}</p>
+        <p class="small">Downloads go here, and Claude reads from here.{folder?.is_default ? "" : " This isn't the default folder."}</p>
+      </div>
+      <div class="folder-actions">
+        <button class="primary" bind:this={changeButton} onclick={changeFolder} disabled={!folder || changingFolder || downloading || busy !== null} title={downloading ? "Wait for the downloads to finish" : undefined}>
+          {changingFolder ? "Switching…" : "Change…"}
+        </button>
+        <button class="ghost" onclick={showFolder} disabled={!folder}>{revealLabel}</button>
+        {#if folder && !folder.is_default}
+          <button class="link" onclick={() => useFolder(null)} disabled={changingFolder || downloading || busy !== null}>Use the default folder</button>
+        {/if}
+      </div>
+      {#if folder?.warning}
+        <p class="note error" role="alert">{folder.warning}</p>
+      {/if}
+      {#if folderMessage?.kind === "error"}
+        <p class="note error" role="alert">{folderMessage.text}</p>
+      {/if}
+      <!-- Always mounted so screen readers announce the text when it changes. -->
+      <p class={folderMessage?.kind === "ok" ? "note ok" : "sr"} role="status">{folderMessage?.kind === "ok" ? folderMessage.text : ""}</p>
+    </section>
+
+    <section id="claude">
+      <div class="section-head">
+        <div>
+          <h2><span class="step" aria-hidden="true">1</span>Connect Claude</h2>
+          <p>Connect once, then ask Claude about the data you download below.</p>
+        </div>
+      </div>
+
+      <div class="cards">
+        {#each CLIENTS as c (c.key)}
+          {@const s = status?.[c.key]}
+          {@const v = s ? view(c, s) : null}
+          <article class="card">
+            <div class="card-head">
+              <h3>{c.title}</h3>
+              <span class="pill {v?.tone ?? ''}">{v ? v.pill : "Checking…"}</span>
+            </div>
+            <p>{c.blurb}</p>
+            {#if v?.note}
+              <p class="small">{v.note}</p>
+            {/if}
+            {#each s?.warnings ?? [] as w}
+              <p class="small warn">{w}</p>
+            {/each}
+            {#if v?.actions.length}
+              <div class="card-actions">
+                {#each v.actions as a (a.label)}
+                  {#if "href" in a}
+                    <a class="{a.kind} button" href={a.href} target="_blank" rel="noopener">{a.label}</a>
+                  {:else}
+                    <button class={a.kind} disabled={busy !== null} onclick={() => run(c, a)}>
+                      {busy === c.key && "command" in a ? "Working…" : a.label}
+                    </button>
+                  {/if}
+                {/each}
+              </div>
+            {/if}
+          </article>
+        {/each}
+      </div>
+
+      {#if message}
+        <p class="note {message.kind}" role="status">{message.text}</p>
+      {/if}
+
+      <div class="try">
+        <h3>Then paste a prompt into Claude</h3>
+        <p class="small">Starting with “Use Govbot” makes Claude look in your data instead of searching the web.</p>
+        <ul class="prompts">
+          {#each PROMPTS as p, i (p.text)}
+            <li class:lead={i === 0}>
+              {#if p.label}<span class="prompt-label">{p.label}</span>{/if}
+              <code>{p.text}</code>
+              <button class="ghost copy" onclick={() => copyPrompt(p.text)} aria-label={`Copy: ${p.text}`}>
+                {copied === p.text ? "Copied" : "Copy"}
+              </button>
+            </li>
+          {/each}
+        </ul>
+        <p class="small">Claude can also download a state's data itself when you ask.</p>
+      </div>
+    </section>
+
+    <section id="data">
+      <div class="section-head">
+        <div>
+          <h2><span class="step" aria-hidden="true">2</span>Data</h2>
+          <p>
+            {#if items}
+              {#if downloaded.length}
+                {downloaded.length} {downloaded.length === 1 ? "jurisdiction" : "jurisdictions"} downloaded{#if sizesKnown}{" · "}{size(totalSize)}{/if}
+              {:else}
+                Nothing downloaded in this folder yet. Download a state below.
+              {/if}
+            {:else}
+              Reading what's in the folder…
+            {/if}
+          </p>
+        </div>
+        <input
+          type="search"
+          placeholder="Find a state or territory"
+          bind:value={filter}
+          bind:this={filterBox}
+          aria-label="Find a jurisdiction"
+        />
+      </div>
+
+      {#if libraryError}
+        <p class="note error" role="alert">{libraryError}</p>
+      {/if}
+      {#if justDownloaded}
+        <div class="note ok explore-next" role="status">
+          <span>{justDownloaded.name} is downloaded. Search and browse its bills in the Explorer.</span>
+          <button class="primary sm" onclick={() => justDownloaded && explore(justDownloaded.code)}>Explore {justDownloaded.name}</button>
+        </div>
+      {/if}
+
+      {#if items}
+        <ul class="grid">
+          {#each shown as j (j.code)}
+            {@const main = j.parts.find((p) => p.part === "current") ?? j.parts[0]}
+            {@const others = j.parts.filter((p) => p !== main)}
+            <li class="tile" class:have={j.parts.some((p) => p.cloned)}>
+              <div class="tile-row">
+                {#if flagFor(j.code)}
+                  <img class="flag" src={flagFor(j.code)} alt="" />
+                {/if}
+                <div class="tile-body">
+                  <div class="tile-name">{j.name}</div>
+                  <div class="tile-meta">{@render partStatus(j, main, true)}</div>
+                </div>
+                <div class="tile-actions">{@render partActions(j, main, true)}</div>
+              </div>
+              {#if others.length}
+                <details class="other" open={others.some((p) => p.cloned || key(j, p) in working || key(j, p) in confirming)}>
+                  <summary>Other versions</summary>
+                  {#each others as p (p.part)}
+                    <div class="tile-row">
+                      <div class="tile-body">
+                        <div class="tile-meta">{@render partStatus(j, p, false)}</div>
+                      </div>
+                      <div class="tile-actions">{@render partActions(j, p, false)}</div>
+                    </div>
+                  {/each}
+                </details>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+        {#if !shown.length}
+          <p class="small">No jurisdiction matches “{filter}”.</p>
+        {/if}
+      {/if}
+
+    </section>
+
+    <section id="contribute">
+      <div class="section-head">
+        <div>
+          <h2><span class="step" aria-hidden="true">3</span>Contribute your computer <span class="pill soon">Coming soon</span></h2>
+          <p>
+            Some legislatures block the cloud servers Govbot runs on. Soon you'll be able to let
+            Govbot use your home internet connection, while you're not using your computer, to
+            keep those states up to date for everyone. It will be off unless you turn it on, and
+            it will show you everything it did.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    {#if versions}
+      <footer class="about" aria-label="About">
+        {#each aboutLines(versions) as line}<p class="small">{line}</p>{/each}
+      </footer>
+    {/if}
+    {/if}
+  </main>
+</div>
+<DeepLinkHost
+  items={items}
+  download={(j, p) => data(j, p, "download")}
+  busy={(code) => Object.keys(working).some((k) => k.startsWith(`${code}:`))}
+  bind:active={linkOpen}
+/>
+
+{#snippet partStatus(j: Jurisdiction, p: Part, isMain: boolean)}
+  {@const k = key(j, p)}
+  {@const what = p.part === "archive" ? "Earlier sessions" : p.label === "All sessions, kept up to date" ? "All sessions" : `${p.label} session`}
+  {#if working[k]}
+    <span class="progress">{working[k]}</span>
+  {:else if k in confirming}
+    {what}: {confirming[k] === null
+      ? "checking the size…"
+      : confirming[k]
+        ? `about ${size(confirming[k] ?? 0)}.`
+        : "size unknown, may be several GB."}
+  {:else if p.cloned}
+    {what} · {#if sizeOf(j, p) !== undefined}{size(sizeOf(j, p) ?? 0)}{" · "}{/if}{when(p.updated)}
+  {:else if isMain}
+    {what}
+  {:else}
+    {what}{p.part === "archive" ? ", for history and research" : ""}
+  {/if}
+{/snippet}
+
+{#snippet partActions(j: Jurisdiction, p: Part, isMain: boolean)}
+  {@const k = key(j, p)}
+  {#if working[k]}
+    <span class="spin" aria-label="Working"></span>
+  {:else if k in confirming}
+    <button class="primary sm" onclick={() => data(j, p, "download")}>Download</button>
+    <button class="ghost sm" onclick={() => delete confirming[k]}>Cancel</button>
+  {:else if p.cloned}
+    {#if isMain}<button class="primary sm" onclick={() => explore(j.code)} aria-label={`Explore ${j.name}'s bills`}>Explore</button>{/if}
+    <button class={isMain ? "ghost sm" : "link"} onclick={() => data(j, p, "download")}>Update</button>
+    <button class={isMain ? "ghost sm danger" : "link"} onclick={() => data(j, p, "remove")}>Delete</button>
+  {:else if isMain && p.part === "current"}
+    <button class="primary sm" onclick={() => data(j, p, "download")}>Download</button>
+  {:else}
+    <button class={isMain ? "primary sm" : "link"} onclick={() => askArchive(j, p)}>Download</button>
+  {/if}
+{/snippet}
+
+<style>
+  /* App surface tokens, built on govbot.css's palette. A theme is a set of these (plus the
+     --gb-* colours): the page is one flat colour, panes lift off it with a soft shadow, and
+     anything that floats over content (the header's menu) is frosted glass. */
+  :global(:root) {
+    --app-pane: var(--gb-surface);
+    --app-pane-border: var(--gb-border);
+    --app-lift: 0 1px 2px rgba(11, 17, 26, 0.06), 0 6px 20px rgba(11, 17, 26, 0.07);
+    --app-lift-hover: 0 2px 4px rgba(11, 17, 26, 0.08), 0 12px 32px rgba(11, 17, 26, 0.1);
+    /* Tiles and cards sit inside a section's pane on this slightly sunken surface. */
+    --app-inset: var(--gb-bg);
+    --app-glass: color-mix(in srgb, var(--gb-surface) 60%, transparent);
+    --app-glass-border: color-mix(in srgb, var(--gb-text) 10%, transparent);
+    --app-glass-blur: blur(24px) saturate(1.6);
+  }
+  /* Native parts (an open dropdown's list, scrollbars) follow the app's theme, not the OS's. */
+  :global(:root[data-theme="light"]) {
+    color-scheme: light;
+  }
+  :global(:root[data-theme="dark"]) {
+    color-scheme: dark;
+    --app-pane: var(--gb-elevated);
+    --app-inset: var(--gb-surface);
+    --app-lift: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --app-lift-hover: 0 2px 4px rgba(0, 0, 0, 0.45), 0 14px 36px rgba(0, 0, 0, 0.45);
+  }
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not([data-theme])) {
+      --app-pane: var(--gb-elevated);
+      --app-inset: var(--gb-surface);
+      --app-lift: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+      --app-lift-hover: 0 2px 4px rgba(0, 0, 0, 0.45), 0 14px 36px rgba(0, 0, 0, 0.45);
+    }
+  }
+  :global(body) {
+    margin: 0;
+    background: var(--gb-bg);
+    color: var(--gb-text);
+    font-family: var(--gb-font-sans);
+  }
+  .app {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 28px;
+    background: var(--gb-bg);
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    transition: background-color 0.2s;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  /* Room for the Mac window buttons, which sit on the header (see isMac). */
+  .top.mac {
+    padding-left: 100px;
+  }
+  .top.scrolled {
+    background: color-mix(in srgb, var(--gb-bg) 86%, transparent);
+    backdrop-filter: var(--app-glass-blur);
+    -webkit-backdrop-filter: var(--app-glass-blur);
+  }
+  .hero {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+  }
+  .mascot {
+    width: 150px;
+    height: 150px;
+    flex: none;
+    margin-bottom: 24px;
+  }
+  @media (max-width: 720px) {
+    .mascot {
+      display: none;
+    }
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 22px;
+    font-weight: 700;
+  }
+  .about {
+    margin: 2.5rem 0 1rem;
+    text-align: center;
+  }
+  .about p {
+    margin: 0.15rem 0;
+  }
+  .version {
+    font: inherit;
+    font-size: 13px;
+    border: 0;
+    background: none;
+    color: var(--gb-text);
+    padding: 6px 10px;
+    border-radius: var(--gb-radius-pill);
+    cursor: pointer;
+  }
+  .version[aria-disabled="true"] {
+    opacity: 0.6;
+    cursor: default;
+  }
+  .version:hover:not([aria-disabled="true"]) {
+    background: var(--gb-hover);
+  }
+  .version.ready {
+    background: var(--gb-primary);
+    color: var(--gb-on-primary);
+    font-weight: 600;
+  }
+  .version.ready:hover:not([aria-disabled="true"]) {
+    background: var(--gb-primary-hi);
+  }
+  .update {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin: 0 0 8px;
+    padding: 14px 18px;
+    border-radius: var(--gb-radius-lg);
+    border: 1.5px solid var(--gb-primary);
+    background: color-mix(in srgb, var(--gb-primary) 10%, var(--app-pane));
+    line-height: 1.5;
+  }
+  .update.warn {
+    border-color: var(--gb-amber);
+    background: color-mix(in srgb, var(--gb-amber) 10%, var(--app-pane));
+  }
+  /* Home | Explorer, a segmented switch in the header. */
+  .views {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--gb-radius-pill);
+    background: var(--app-inset);
+    border: 1px solid var(--gb-border);
+  }
+  .views button {
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--gb-text-muted);
+    background: none;
+    border: none;
+    border-radius: var(--gb-radius-pill);
+    padding: 6px 14px;
+    cursor: pointer;
+  }
+  .views button[aria-current="page"] {
+    color: var(--gb-text);
+    background: var(--app-pane);
+    box-shadow: var(--app-lift);
+  }
+  .explore-next {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  .glass {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border-radius: var(--gb-radius-pill);
+    background: var(--app-glass);
+    border: 1px solid var(--app-glass-border);
+    box-shadow: var(--app-lift);
+    backdrop-filter: var(--app-glass-blur);
+    -webkit-backdrop-filter: var(--app-glass-blur);
+  }
+  .theme select {
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    padding: 6px 10px;
+    border-radius: var(--gb-radius-pill);
+    border: none;
+    background-color: color-mix(in srgb, var(--gb-text) 6%, transparent);
+    color: var(--gb-text);
+    cursor: pointer;
+  }
+  /* WebKitGTK paints native selects with the GTK theme and ignores the page's background,
+     so in dark mode they came out light on light. Draw them ourselves, chevron included. */
+  :global(select) {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 30px !important;
+    background-image:
+      linear-gradient(45deg, transparent 50%, var(--gb-text-muted, var(--gb-text)) 50%),
+      linear-gradient(135deg, var(--gb-text-muted, var(--gb-text)) 50%, transparent 50%);
+    background-position:
+      right 15px center,
+      right 10px center;
+    background-size: 5px 5px;
+    background-repeat: no-repeat;
+  }
+  :global(.sr) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* The Explorer's pill toggles (Map / Bills / People, and the map's Map / List). */
+  :global(.tabs) {
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border-radius: var(--gb-radius-pill);
+    background: var(--app-inset);
+    border: 1px solid var(--gb-border);
+  }
+  :global(.tabs button) {
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--gb-text-muted);
+    background: none;
+    border: none;
+    border-radius: var(--gb-radius-pill);
+    padding: 6px 16px;
+    cursor: pointer;
+  }
+  :global(.tabs button[aria-pressed="true"]) {
+    color: var(--gb-text);
+    background: var(--app-pane);
+    box-shadow: var(--app-lift);
+  }
+  /* Each of the three sections is its own pane, numbered, so they read as steps 1, 2, 3. */
+  section {
+    margin: 20px 0;
+    padding: 26px 28px 28px;
+    border: 1px solid var(--app-pane-border);
+    border-radius: 20px;
+    background: var(--app-pane);
+    box-shadow: var(--app-lift);
+  }
+  .step {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: var(--gb-primary);
+    color: var(--gb-on-primary);
+    font: 700 16px var(--gb-font-sans);
+  }
+  .section-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+  }
+  .section-head h2 {
+    font-family: var(--gb-font-display);
+    font-size: 28px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .section-head p {
+    margin: 6px 0 0;
+    max-width: 640px;
+    line-height: 1.5;
+  }
+  h3 {
+    font-size: 19px;
+    margin: 0;
+  }
+  .pill.soon {
+    font-family: var(--gb-font-sans);
+    border-color: var(--gb-amber);
+  }
+  main {
+    padding: 32px 28px 48px;
+    max-width: 980px;
+    width: 100%;
+    box-sizing: border-box;
+    margin: 0 auto;
+  }
+  h1 {
+    font-family: var(--gb-font-display);
+    font-size: 34px;
+    margin: 0 0 8px;
+  }
+  h2 {
+    font-size: 19px;
+    margin: 0;
+  }
+  .lede {
+    margin: 0 0 24px;
+    font-size: 16px;
+    line-height: 1.5;
+  }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 16px;
+  }
+  .card {
+    border: 1px solid var(--app-pane-border);
+    background: var(--app-inset);
+    border-radius: var(--gb-radius-lg);
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .card p {
+    margin: 0;
+  }
+  .card-actions {
+    margin-top: auto;
+    padding-top: 6px;
+  }
+  .card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  :global(.pill) {
+    font-size: 13px;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: var(--gb-radius-pill);
+    border: 1.5px solid var(--gb-border-strong);
+  }
+  :global(.pill.on) {
+    border-color: var(--gb-primary);
+    background: var(--gb-glow-primary);
+  }
+  :global(.pill.warn) {
+    border-color: var(--gb-amber);
+  }
+  .card-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .card-actions > * {
+    flex: 1;
+  }
+  p.warn {
+    padding: 8px 10px;
+    border-radius: var(--gb-radius);
+    border: 1px solid var(--gb-amber);
+  }
+  :global(.pill.off) {
+    border-style: dashed;
+  }
+  :global(button.primary),
+  :global(button.ghost),
+  :global(a.button) {
+    font: inherit;
+    font-weight: 600;
+    border-radius: var(--gb-radius-pill);
+    padding: 10px 18px;
+    cursor: pointer;
+    text-align: center;
+    text-decoration: none;
+  }
+  :global(button.primary) {
+    background: var(--gb-primary);
+    color: var(--gb-on-primary);
+    border: 2px solid var(--gb-primary);
+  }
+  :global(button.ghost),
+  :global(a.button) {
+    background: transparent;
+    color: var(--gb-text);
+    border: 2px solid var(--gb-text);
+  }
+  :global(button.sm) {
+    padding: 6px 12px;
+    font-size: 14px;
+  }
+  :global(button.danger:hover) {
+    border-color: var(--gb-red);
+    color: var(--gb-red);
+  }
+  /* aria-disabled keeps a busy button focusable (focus doesn't drop to the page) but looks the same. */
+  :global(button:disabled),
+  :global(button[aria-disabled="true"]) {
+    opacity: 0.6;
+    cursor: default;
+  }
+  :global(.note) {
+    margin: 18px 0 0;
+    padding: 12px 14px;
+    border-radius: var(--gb-radius);
+    border: 1px solid var(--gb-border-strong);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  :global(.note.ok) {
+    border-color: var(--gb-primary);
+    background: var(--gb-glow-primary);
+  }
+  :global(.note.error) {
+    border-color: var(--gb-red);
+  }
+  .try {
+    margin-top: 24px;
+  }
+  .prompts {
+    list-style: none;
+    padding: 0;
+    margin: 12px 0;
+    display: grid;
+    gap: 10px;
+  }
+  .prompts li {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 4px 14px;
+    padding: 12px 12px 12px 16px;
+    border: 1px solid var(--app-pane-border);
+    border-radius: var(--gb-radius);
+    background: var(--app-inset);
+  }
+  .prompts li.lead {
+    border: 1.5px solid var(--gb-primary);
+  }
+  .prompt-label {
+    grid-column: 1 / -1;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--gb-primary-hi);
+  }
+  .prompts code {
+    font: 14px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--gb-text);
+    white-space: normal;
+  }
+  .copy {
+    padding: 6px 14px;
+    font-size: 13px;
+  }
+  :global(.small) {
+    font-size: 14px;
+  }
+  .section-head input {
+    font: inherit;
+    padding: 10px 14px;
+    border-radius: var(--gb-radius-pill);
+    border: 1.5px solid var(--gb-border-strong);
+    background: var(--app-pane);
+    color: var(--gb-text);
+    min-width: 260px;
+  }
+  .grid {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    gap: 10px;
+    align-items: start;
+  }
+  .tile {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    border: 1px solid var(--app-pane-border);
+    border-radius: var(--gb-radius);
+    background: var(--app-inset);
+    transition: border-color 0.2s;
+  }
+  .tile:hover {
+    border-color: var(--gb-border-strong);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tile,
+    .tile:hover {
+      transition: none;
+      transform: none;
+    }
+  }
+  .tile.have {
+    border-color: var(--gb-primary);
+  }
+  .flag {
+    width: 36px;
+    height: 24px;
+    object-fit: cover;
+    border-radius: 3px;
+    border: 1px solid var(--gb-border);
+    flex: none;
+  }
+  .tile-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .tile-body {
+    flex: 1;
+    min-width: 0;
+  }
+  .tile-meta {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .other summary {
+    font-size: 13px;
+    cursor: pointer;
+    color: var(--gb-link);
+    width: fit-content;
+  }
+  .other[open] summary {
+    margin-bottom: 6px;
+  }
+  .other .tile-row {
+    padding-left: 48px;
+  }
+  :global(button.link) {
+    background: none;
+    border: none;
+    padding: 0 4px;
+    font: inherit;
+    font-size: 13px;
+    color: var(--gb-link);
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .tile-name {
+    font-weight: 600;
+  }
+  .tile-actions {
+    display: flex;
+    gap: 6px;
+    flex: none;
+  }
+  :global(.spin) {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 2px solid var(--gb-border-strong);
+    border-top-color: var(--gb-primary);
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes -global-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :global(.spin) {
+      animation: none;
+    }
+  }
+  /* The folder bar: one line of path and buttons above the numbered steps. */
+  section.folder {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 20px;
+    padding: 18px 24px;
+  }
+  .folder-main {
+    min-width: 0;
+    flex: 1 1 320px;
+  }
+  .folder-main h2 {
+    font-family: var(--gb-font-display);
+    font-size: 18px;
+    margin: 0;
+  }
+  .folder-path {
+    margin: 4px 0 2px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 16px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .folder-main .small {
+    margin: 0;
+  }
+  .folder-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  section.folder .note {
+    flex-basis: 100%;
+    margin: 0;
+  }
+</style>

@@ -42,10 +42,12 @@ fi
 
 # Compare snapshots with committed versions
 echo "Comparing snapshots with committed versions..."
-if git diff --quiet "$SNAPSHOTS_PATH" 2>/dev/null; then
-    echo -e "${GREEN}✓${NC} Snapshots match committed versions"
-    exit 0
-else
+# git diff does not see new (untracked) files, so a snapshot that was rendered but never
+# committed would pass. List them separately.
+UNTRACKED="$(git status --porcelain --untracked-files=all -- "$SNAPSHOTS_PATH" | grep '^??' || true)"
+STATUS=0
+if ! git diff --quiet "$SNAPSHOTS_PATH" 2>/dev/null; then
+    STATUS=1
     echo -e "${RED}✗${NC} Snapshots differ from committed versions:"
     echo ""
     git diff --stat "$SNAPSHOTS_PATH" || true
@@ -53,8 +55,16 @@ else
     echo -e "${YELLOW}Detailed differences:${NC}"
     git diff "$SNAPSHOTS_PATH" || true
     echo ""
+fi
+if [ -n "$UNTRACKED" ]; then
+    STATUS=1
+    echo -e "${RED}✗${NC} Snapshots exist that are not committed:"
+    echo "$UNTRACKED"
+    echo ""
+fi
+if [ "$STATUS" -ne 0 ]; then
     echo -e "${YELLOW}To update snapshots, run:${NC}"
     echo -e "${YELLOW}  UPDATE=1 $0 $SNAPSHOTS_PATH${NC}"
     exit 1
 fi
-
+echo -e "${GREEN}✓${NC} Snapshots match committed versions"

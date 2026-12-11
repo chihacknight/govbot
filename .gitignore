@@ -121,9 +121,24 @@ target/
 
 sample_data/*
 
-# Claude Code local tool config (personal permission allowlists, not shared project config)
-.claude/
+# Claude Code local tool config (personal permission allowlists, not shared project config).
+# Skills and agents are shared: the MCP improvement loop lives in .claude/skills/mcp-improve.
+.claude/*
+!.claude/skills/
+!.claude/agents/
 
 
 
 reviews/
+
+# Vendored legislator sponsor photos + manifest: build artifacts fetched during
+# the Pages deploy (scripts/fetch_sponsor_photos.py) and published with the
+# site, never committed — so no photo dump lands in git history.
+docs/src/dashboard/assets/legislators/
+docs/src/dashboard/legislator_images.json
+
+# Tamara's working notes live in a private repo (moved 2026-11-27); keep any local copy out of git.
+tamara-notes/
+
+# Per-district legislator roster for `govbot roster` (build artifact, published by Pages).
+docs/src/roster/

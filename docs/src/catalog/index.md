@@ -1,0 +1,909 @@
+<!-- Generated from Govbot's session list. Don't edit by hand: it is rewritten from the list. -->
+<div class="gb-landing gb-catalog" data-up="../" id="top">
+<section class="gl-pagehead"><div class="gl-wrap has-art">
+<h1 class="gl-h1">Govbot <span class="gl-accent">Catalog</span></h1>
+<p class="gl-p cat-intro">Today govbot collects legislative data (bills, their actions, roll-call votes and bill text) for the 50 states and 6 more jurisdictions: Washington, DC, Puerto Rico, Guam, the U.S. Virgin Islands, the Northern Mariana Islands and the U.S. Congress. We call all 56 "states" for short.</p>
+<p class="gl-p cat-intro">This page lists every legislative session we hold from 2025 on, one section per state: what's being collected now, what's over and archived, and what's missing. Each section says what we know is missing or incomplete, and why. If something is missing and isn't listed here, we don't know about it yet.</p>
+<p class="cat-asof"><strong>As of 2026-12-10.</strong> 144 sessions: 26 upcoming · 14 active · 5 failing · 1 unscraped · 15 adjourned · 75 archived · 8 missing (<a href="#glossary">glossary</a>).</p>
+<p class="cat-note"><strong>What we can't check:</strong> our counts are compared with <a href="https://openstates.org" target="_blank" rel="noopener">OpenStates</a>, whose scrapers we also run, so a gap in both doesn't show here. The state's own site is the final word.</p>
+<div class="gl-ph-art is-drawing"><picture><source srcset="../dashboard/assets/govbot/govbot-chicago.webp" type="image/webp"><img src="../dashboard/assets/govbot/govbot-chicago.png" width="282" height="331" alt="Govbot, a small hand-drawn robot waving, in a baseball cap with a red and blue Chicago-style star." decoding="async"></picture></div>
+</div></section>
+<section class="gl-sec cat-sec gl-band"><div class="gl-wrap">
+<h2 id="overview" class="gl-h2">At a glance</h2>
+<p class="gl-sub">One tile per state, one marker per session. Click a state to go to its section.</p>
+<ul class="cat-legend"><li><span class="cat-st"><i class="cat-mk cat-mk-active" aria-hidden="true"></i>active</span> <span class="cat-legend-n">14</span></li><li><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span> <span class="cat-legend-n">15</span></li><li><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span> <span class="cat-legend-n">75</span></li><li><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span> <span class="cat-legend-n">26</span></li><li><span class="cat-st"><i class="cat-mk cat-mk-unscraped" aria-hidden="true"></i>unscraped</span> <span class="cat-legend-n">1</span></li><li><span class="cat-st"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i>failing</span> <span class="cat-legend-n">5</span></li><li><span class="cat-st"><i class="cat-mk cat-mk-missing" aria-hidden="true"></i>missing</span> <span class="cat-legend-n">8</span></li></ul>
+<p class="cat-legend-note"><span class="cat-legend-box" aria-hidden="true"></span>Green edge: a session is active.</p>
+<ul class="cat-grid">
+<li><a class="cat-tile" href="#ak" title="Alaska (AK) · 1 session: 1 failing" aria-label="Alaska (AK) · 1 session: 1 failing"><b class="cat-tile-ab">AK</b><span class="cat-tile-name">Alaska</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#al" title="Alabama (AL) · 3 sessions: 2 archived · 1 missing" aria-label="Alabama (AL) · 3 sessions: 2 archived · 1 missing"><b class="cat-tile-ab">AL</b><span class="cat-tile-name">Alabama</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-missing" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#ar" title="Arkansas (AR) · 4 sessions: 1 upcoming · 3 archived" aria-label="Arkansas (AR) · 4 sessions: 1 upcoming · 3 archived"><b class="cat-tile-ab">AR</b><span class="cat-tile-name">Arkansas</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#az" title="Arizona (AZ) · 3 sessions: 1 upcoming · 2 archived" aria-label="Arizona (AZ) · 3 sessions: 1 upcoming · 2 archived"><b class="cat-tile-ab">AZ</b><span class="cat-tile-name">Arizona</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile is-live" href="#ca" title="California (CA) · 3 sessions: 1 active · 1 adjourned · 1 archived" aria-label="California (CA) · 3 sessions: 1 active · 1 adjourned · 1 archived"><b class="cat-tile-ab">CA</b><span class="cat-tile-name">California</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#co" title="Colorado (CO) · 3 sessions: 3 archived" aria-label="Colorado (CO) · 3 sessions: 3 archived"><b class="cat-tile-ab">CO</b><span class="cat-tile-name">Colorado</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#ct" title="Connecticut (CT) · 2 sessions: 2 archived" aria-label="Connecticut (CT) · 2 sessions: 2 archived"><b class="cat-tile-ab">CT</b><span class="cat-tile-name">Connecticut</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile is-live" href="#dc" title="District of Columbia (DC) · 2 sessions: 1 upcoming · 1 active" aria-label="District of Columbia (DC) · 2 sessions: 1 upcoming · 1 active"><b class="cat-tile-ab">DC</b><span class="cat-tile-name">District of Columbia</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-active" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#de" title="Delaware (DE) · 2 sessions: 1 upcoming · 1 archived" aria-label="Delaware (DE) · 2 sessions: 1 upcoming · 1 archived"><b class="cat-tile-ab">DE</b><span class="cat-tile-name">Delaware</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#fl" title="Florida (FL) · 9 sessions: 1 upcoming · 3 archived · 5 missing" aria-label="Florida (FL) · 9 sessions: 1 upcoming · 3 archived · 5 missing"><b class="cat-tile-ab">FL</b><span class="cat-tile-name">Florida</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-missing" aria-hidden="true"></i><i class="cat-mk cat-mk-missing" aria-hidden="true"></i><i class="cat-mk cat-mk-missing" aria-hidden="true"></i><i class="cat-mk cat-mk-missing" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-missing" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#ga" title="Georgia (GA) · 2 sessions: 1 unscraped · 1 archived" aria-label="Georgia (GA) · 2 sessions: 1 unscraped · 1 archived"><b class="cat-tile-ab">GA</b><span class="cat-tile-name">Georgia</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-unscraped" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#gu" title="Guam (GU) · 1 session: 1 failing" aria-label="Guam (GU) · 1 session: 1 failing"><b class="cat-tile-ab">GU</b><span class="cat-tile-name">Guam</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#hi" title="Hawaii (HI) · 3 sessions: 1 upcoming · 2 archived" aria-label="Hawaii (HI) · 3 sessions: 1 upcoming · 2 archived"><b class="cat-tile-ab">HI</b><span class="cat-tile-name">Hawaii</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#ia" title="Iowa (IA) · 2 sessions: 1 upcoming · 1 adjourned" aria-label="Iowa (IA) · 2 sessions: 1 upcoming · 1 adjourned"><b class="cat-tile-ab">IA</b><span class="cat-tile-name">Iowa</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#id" title="Idaho (ID) · 3 sessions: 1 upcoming · 2 archived" aria-label="Idaho (ID) · 3 sessions: 1 upcoming · 2 archived"><b class="cat-tile-ab">ID</b><span class="cat-tile-name">Idaho</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile is-live" href="#il" title="Illinois (IL) · 1 session: 1 active" aria-label="Illinois (IL) · 1 session: 1 active"><b class="cat-tile-ab">IL</b><span class="cat-tile-name">Illinois</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile is-live" href="#in" title="Indiana (IN) · 3 sessions: 1 active · 2 archived" aria-label="Indiana (IN) · 3 sessions: 1 active · 2 archived"><b class="cat-tile-ab">IN</b><span class="cat-tile-name">Indiana</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#ks" title="Kansas (KS) · 1 session: 1 adjourned" aria-label="Kansas (KS) · 1 session: 1 adjourned"><b class="cat-tile-ab">KS</b><span class="cat-tile-name">Kansas</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#ky" title="Kentucky (KY) · 2 sessions: 2 archived" aria-label="Kentucky (KY) · 2 sessions: 2 archived"><b class="cat-tile-ab">KY</b><span class="cat-tile-name">Kentucky</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#la" title="Louisiana (LA) · 3 sessions: 3 archived" aria-label="Louisiana (LA) · 3 sessions: 3 archived"><b class="cat-tile-ab">LA</b><span class="cat-tile-name">Louisiana</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile is-live" href="#ma" title="Massachusetts (MA) · 1 session: 1 active" aria-label="Massachusetts (MA) · 1 session: 1 active"><b class="cat-tile-ab">MA</b><span class="cat-tile-name">Massachusetts</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#md" title="Maryland (MD) · 4 sessions: 1 upcoming · 1 adjourned · 2 archived" aria-label="Maryland (MD) · 4 sessions: 1 upcoming · 1 adjourned · 2 archived"><b class="cat-tile-ab">MD</b><span class="cat-tile-name">Maryland</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile is-live" href="#me" title="Maine (ME) · 2 sessions: 1 active · 1 adjourned" aria-label="Maine (ME) · 2 sessions: 1 active · 1 adjourned"><b class="cat-tile-ab">ME</b><span class="cat-tile-name">Maine</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile is-live" href="#mi" title="Michigan (MI) · 1 session: 1 active" aria-label="Michigan (MI) · 1 session: 1 active"><b class="cat-tile-ab">MI</b><span class="cat-tile-name">Michigan</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#mn" title="Minnesota (MN) · 3 sessions: 1 upcoming · 1 adjourned · 1 archived" aria-label="Minnesota (MN) · 3 sessions: 1 upcoming · 1 adjourned · 1 archived"><b class="cat-tile-ab">MN</b><span class="cat-tile-name">Minnesota</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#mo" title="Missouri (MO) · 5 sessions: 1 upcoming · 3 archived · 1 missing" aria-label="Missouri (MO) · 5 sessions: 1 upcoming · 3 archived · 1 missing"><b class="cat-tile-ab">MO</b><span class="cat-tile-name">Missouri</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-missing" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile is-live" href="#mp" title="Northern Mariana Islands (MP) · 1 session: 1 active" aria-label="Northern Mariana Islands (MP) · 1 session: 1 active"><b class="cat-tile-ab">MP</b><span class="cat-tile-name">Northern Mariana Islands</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#ms" title="Mississippi (MS) · 6 sessions: 1 upcoming · 1 adjourned · 4 archived" aria-label="Mississippi (MS) · 6 sessions: 1 upcoming · 1 adjourned · 4 archived"><b class="cat-tile-ab">MS</b><span class="cat-tile-name">Mississippi</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#mt" title="Montana (MT) · 2 sessions: 1 upcoming · 1 archived" aria-label="Montana (MT) · 2 sessions: 1 upcoming · 1 archived"><b class="cat-tile-ab">MT</b><span class="cat-tile-name">Montana</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile is-live" href="#nc" title="North Carolina (NC) · 2 sessions: 1 active · 1 archived" aria-label="North Carolina (NC) · 2 sessions: 1 active · 1 archived"><b class="cat-tile-ab">NC</b><span class="cat-tile-name">North Carolina</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-active" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#nd" title="North Dakota (ND) · 2 sessions: 1 upcoming · 1 adjourned" aria-label="North Dakota (ND) · 2 sessions: 1 upcoming · 1 adjourned"><b class="cat-tile-ab">ND</b><span class="cat-tile-name">North Dakota</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#ne" title="Nebraska (NE) · 1 session: 1 adjourned" aria-label="Nebraska (NE) · 1 session: 1 adjourned"><b class="cat-tile-ab">NE</b><span class="cat-tile-name">Nebraska</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#nh" title="New Hampshire (NH) · 3 sessions: 1 upcoming · 2 archived" aria-label="New Hampshire (NH) · 3 sessions: 1 upcoming · 2 archived"><b class="cat-tile-ab">NH</b><span class="cat-tile-name">New Hampshire</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile is-live" href="#nj" title="New Jersey (NJ) · 2 sessions: 1 active · 1 adjourned" aria-label="New Jersey (NJ) · 2 sessions: 1 active · 1 adjourned"><b class="cat-tile-ab">NJ</b><span class="cat-tile-name">New Jersey</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#nm" title="New Mexico (NM) · 4 sessions: 4 archived" aria-label="New Mexico (NM) · 4 sessions: 4 archived"><b class="cat-tile-ab">NM</b><span class="cat-tile-name">New Mexico</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#nv" title="Nevada (NV) · 3 sessions: 1 upcoming · 1 adjourned · 1 archived" aria-label="Nevada (NV) · 3 sessions: 1 upcoming · 1 adjourned · 1 archived"><b class="cat-tile-ab">NV</b><span class="cat-tile-name">Nevada</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile is-live" href="#ny" title="New York (NY) · 2 sessions: 1 upcoming · 1 active" aria-label="New York (NY) · 2 sessions: 1 upcoming · 1 active"><b class="cat-tile-ab">NY</b><span class="cat-tile-name">New York</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-active" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile is-live" href="#oh" title="Ohio (OH) · 1 session: 1 active" aria-label="Ohio (OH) · 1 session: 1 active"><b class="cat-tile-ab">OH</b><span class="cat-tile-name">Ohio</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#ok" title="Oklahoma (OK) · 3 sessions: 1 upcoming · 2 archived" aria-label="Oklahoma (OK) · 3 sessions: 1 upcoming · 2 archived"><b class="cat-tile-ab">OK</b><span class="cat-tile-name">Oklahoma</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#or" title="Oregon (OR) · 3 sessions: 3 archived" aria-label="Oregon (OR) · 3 sessions: 3 archived"><b class="cat-tile-ab">OR</b><span class="cat-tile-name">Oregon</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#pa" title="Pennsylvania (PA) · 1 session: 1 failing" aria-label="Pennsylvania (PA) · 1 session: 1 failing"><b class="cat-tile-ab">PA</b><span class="cat-tile-name">Pennsylvania</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile is-live" href="#pr" title="Puerto Rico (PR) · 1 session: 1 active" aria-label="Puerto Rico (PR) · 1 session: 1 active"><b class="cat-tile-ab">PR</b><span class="cat-tile-name">Puerto Rico</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#ri" title="Rhode Island (RI) · 2 sessions: 2 archived" aria-label="Rhode Island (RI) · 2 sessions: 2 archived"><b class="cat-tile-ab">RI</b><span class="cat-tile-name">Rhode Island</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#sc" title="South Carolina (SC) · 2 sessions: 1 upcoming · 1 archived" aria-label="South Carolina (SC) · 2 sessions: 1 upcoming · 1 archived"><b class="cat-tile-ab">SC</b><span class="cat-tile-name">South Carolina</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#sd" title="South Dakota (SD) · 4 sessions: 1 upcoming · 3 archived" aria-label="South Dakota (SD) · 4 sessions: 1 upcoming · 3 archived"><b class="cat-tile-ab">SD</b><span class="cat-tile-name">South Dakota</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#tn" title="Tennessee (TN) · 4 sessions: 1 upcoming · 1 adjourned · 2 archived" aria-label="Tennessee (TN) · 4 sessions: 1 upcoming · 1 adjourned · 2 archived"><b class="cat-tile-ab">TN</b><span class="cat-tile-name">Tennessee</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#tx" title="Texas (TX) · 4 sessions: 1 upcoming · 3 archived" aria-label="Texas (TX) · 4 sessions: 1 upcoming · 3 archived"><b class="cat-tile-ab">TX</b><span class="cat-tile-name">Texas</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile is-live" href="#usa" title="United States Congress (USA) · 1 session: 1 active" aria-label="United States Congress (USA) · 1 session: 1 active"><b class="cat-tile-ab">USA</b><span class="cat-tile-name">United States Congress</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#ut" title="Utah (UT) · 5 sessions: 1 upcoming · 4 archived" aria-label="Utah (UT) · 5 sessions: 1 upcoming · 4 archived"><b class="cat-tile-ab">UT</b><span class="cat-tile-name">Utah</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#va" title="Virginia (VA) · 5 sessions: 1 upcoming · 1 adjourned · 2 archived · 1 missing" aria-label="Virginia (VA) · 5 sessions: 1 upcoming · 1 adjourned · 2 archived · 1 missing"><b class="cat-tile-ab">VA</b><span class="cat-tile-name">Virginia</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-missing" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#vi" title="U.S. Virgin Islands (VI) · 1 session: 1 failing" aria-label="U.S. Virgin Islands (VI) · 1 session: 1 failing"><b class="cat-tile-ab">VI</b><span class="cat-tile-name">U.S. Virgin Islands</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#vt" title="Vermont (VT) · 1 session: 1 adjourned" aria-label="Vermont (VT) · 1 session: 1 adjourned"><b class="cat-tile-ab">VT</b><span class="cat-tile-name">Vermont</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#wa" title="Washington (WA) · 2 sessions: 1 upcoming · 1 adjourned" aria-label="Washington (WA) · 2 sessions: 1 upcoming · 1 adjourned"><b class="cat-tile-ab">WA</b><span class="cat-tile-name">Washington</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#wi" title="Wisconsin (WI) · 2 sessions: 1 failing · 1 archived" aria-label="Wisconsin (WI) · 2 sessions: 1 failing · 1 archived"><b class="cat-tile-ab">WI</b><span class="cat-tile-name">Wisconsin</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#wv" title="West Virginia (WV) · 2 sessions: 2 archived" aria-label="West Virginia (WV) · 2 sessions: 2 archived"><b class="cat-tile-ab">WV</b><span class="cat-tile-name">West Virginia</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></a></li>
+<li><a class="cat-tile" href="#wy" title="Wyoming (WY) · 3 sessions: 1 upcoming · 2 archived" aria-label="Wyoming (WY) · 3 sessions: 1 upcoming · 2 archived"><b class="cat-tile-ab">WY</b><span class="cat-tile-name">Wyoming</span><span class="cat-tile-mk"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></a></li>
+</ul></div></section>
+<section class="gl-sec cat-sec"><div class="gl-wrap gl-narrow">
+<h2 id="recent" class="gl-h2">Recent changes</h2>
+<p class="gl-p">What changed in the last 30 days: gaps we found, gaps we fixed, and sessions whose status changed. Each line links to its state's section, where it stays after it leaves this list.</p>
+<ul class="cat-recent">
+<li>2026-12-10 · <strong>WI</strong>: 2025 session: a run from our own machine met the same rate limits; the scraper now sends its requests more slowly. → <a href="#wi">Wisconsin</a></li>
+<li>2026-12-10 · <strong>All states</strong> <strong>(fixed)</strong>: Every state's bills are on getgovbot.org again; each update of the site from 2026-12-06 to 12-09 left out 3 to 5 states, Massachusetts every time.</li>
+<li>2026-12-09 · <strong>MS</strong> <strong>(fixed)</strong>: 2026 Second Extraordinary Session: scraped (first run 2026-12-09). → <a href="#ms">Mississippi</a></li>
+<li>2026-12-09 · <strong>ME</strong> <strong>(fixed)</strong>: 133rd Legislature: its daily scraper is running (first run 2026-12-09). → <a href="#me">Maine</a></li>
+<li>2026-12-08 · <strong>WI</strong>: 2025 session: every daily run since 2026-12-07 has failed (rate limits, HTTP 429). → <a href="#wi">Wisconsin</a></li>
+<li>2026-12-08 · <strong>VA</strong>: 2025 and 2026 Regular Sessions: archived. → <a href="#va">Virginia</a></li>
+<li>2026-12-08 · <strong>UT</strong>: 2025 General and First Special sessions: archived. → <a href="#ut">Utah</a></li>
+<li>2026-12-08 · <strong>TX</strong>: 89th Legislature, Regular and 2nd Called sessions: archived. → <a href="#tx">Texas</a></li>
+</ul><details class="cat-more"><summary>Show 25 more</summary><ul class="cat-recent">
+<li>2026-12-08 · <strong>TN</strong>: 114th Second Extraordinary Session (May 2026): archived. → <a href="#tn">Tennessee</a></li>
+<li>2026-12-08 · <strong>OR</strong>: 2025 Regular Session: archived. → <a href="#or">Oregon</a></li>
+<li>2026-12-08 · <strong>MS</strong>: 2026 Second Extraordinary Session (2026-12-02 to 12-05) found missing: OpenStates has 2 bills, we have none. → <a href="#ms">Mississippi</a></li>
+<li>2026-12-08 · <strong>MS</strong>: 2025 Regular Session: archived. → <a href="#ms">Mississippi</a></li>
+<li>2026-12-08 · <strong>MO</strong>: 2027 session: OpenStates already listed 1,041 prefiled bills on this date; no scraper is set up for it yet. → <a href="#mo">Missouri</a></li>
+<li>2026-12-08 · <strong>MO</strong>: 2025 Regular and First Extraordinary sessions: the Missouri House no longer serves its 2025 bill lists, so neither can be re-scraped; 7 bills behind in one, all 29 missing in the other. A re-scrape from the House archive is planned. → <a href="#mo">Missouri</a></li>
+<li>2026-12-08 · <strong>MN</strong>: 2025-2026 session: 2 bills found missing, HF 1 and SF 1. → <a href="#mn">Minnesota</a></li>
+<li>2026-12-08 · <strong>MN</strong>: 2025 First Special Session: archived. → <a href="#mn">Minnesota</a></li>
+<li>2026-12-08 · <strong>ME</strong>: 133rd Legislature (2027-2028) convened 2026-12-02; no scraper is set up for it yet. → <a href="#me">Maine</a></li>
+<li>2026-12-08 · <strong>IN</strong>: 2025 session: archived. → <a href="#in">Indiana</a></li>
+<li>2026-12-08 · <strong>CA</strong>: 2027-2028 session convened 2026-12-07; no scraper is set up for it yet. → <a href="#ca">California</a></li>
+<li>2026-12-08 · <strong>CA</strong> <strong>(fixed)</strong>: 2027-2028 session: its daily scraper is running (first run 2026-12-08). → <a href="#ca">California</a></li>
+<li>2026-12-08 · <strong>AZ</strong>: 57th Legislature, First Regular Session: archived. → <a href="#az">Arizona</a></li>
+<li>2026-12-08 · <strong>AR</strong>: 2026 Fiscal Session: archived. → <a href="#ar">Arkansas</a></li>
+<li>2026-12-08 · <strong>AK</strong>: 34th Legislature: every daily run since 2026-12-07 has failed (Cloudflare challenge and rate limits on akleg.gov). → <a href="#ak">Alaska</a></li>
+<li>2026-12-06 · <strong>VI</strong>: Scraper failing: no new data since 2025-12-07. → <a href="#vi">U.S. Virgin Islands</a></li>
+<li>2026-12-06 · <strong>VA</strong>: October 2025 redistricting days found missing, including HJ 6007 (the constitutional amendment). → <a href="#va">Virginia</a></li>
+<li>2026-12-06 · <strong>PR</strong>: Not scraped since 2026-10-01, about 1,330 bills behind OpenStates. → <a href="#pr">Puerto Rico</a></li>
+<li>2026-12-06 · <strong>PA</strong>: Scraper failing: only 2 complete scrapes since 2026-10-24. → <a href="#pa">Pennsylvania</a></li>
+<li>2026-12-06 · <strong>NY</strong>: 2025–2026 session: not scraped since 2026-09-29, 243 bills behind OpenStates. → <a href="#ny">New York</a></li>
+<li>2026-12-06 · <strong>NJ</strong>: 2024–2025 session: our copy stops at 2025-11-24, 1,016 bills behind OpenStates. → <a href="#nj">New Jersey</a></li>
+<li>2026-12-06 · <strong>NH</strong>: 2026 session (archived): 151 bills have later actions in OpenStates; a correction scrape is scheduled. → <a href="#nh">New Hampshire</a></li>
+<li>2026-12-06 · <strong>GU</strong>: Scraper failing: no new data since 2026-08-08. → <a href="#gu">Guam</a></li>
+<li>2026-12-06 · <strong>CA</strong>: 2025–2026 session: not scraped since 2026-09-29, 515 bills behind OpenStates. → <a href="#ca">California</a></li>
+<li>2026-12-06 · <strong>AL</strong>: 2026 First Special Session (redistricting, May 2026) found missing: OpenStates doesn't list it, so nobody collects it. → <a href="#al">Alabama</a></li>
+</ul></details></div></section>
+<section class="gl-sec cat-sec gl-band"><div class="gl-wrap gl-narrow">
+<div class="cat-states-head"><h2 id="states" class="gl-h2">States</h2><div class="cat-toggles"><button type="button" class="gl-btn gl-btn-ghost" data-cat-all="open">Open all</button><button type="button" class="gl-btn gl-btn-ghost" data-cat-all="close">Close all</button></div></div>
+<details class="cat-state">
+<summary><h3 id="ak" class="cat-h"><span class="cat-h-name">Alaska (AK)</span> <span class="cat-h-counts">· 1 session: 1 failing</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/ak-34" target="_blank" rel="noopener">34th Legislature (2025-2026)</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i>failing</span></td><td class="cat-num" data-th="Our bills">856</td><td class="cat-num" data-th="OpenStates' bills">858</td><td data-th="Health">behind, known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>34th Legislature (2025-2026):</strong> <strong>Hasn't completed a scrape since it was set up (2026-12-07).</strong> Alaska's site (akleg.gov) now answers with a Cloudflare challenge and rate limits (HTTP 429), so every daily run since 2026-12-07 has failed. Since late on 2026-12-10 the scraper sends its requests more slowly. If its next runs still meet the challenge, this becomes a known gap that only a change on Alaska's side or in OpenStates can fix.</li>
+</ul>
+<p><strong>Special sessions filed under a regular session:</strong></p><ul class="cat-gaps">
+<li>Includes the special session of 2026-05-21. Its bills are in our AK 34 copy (HB 2001, SB 2001, SCR 201-203).</li>
+<li>Includes the special session of 2026-06-20. Its bills are in our AK 34 copy (HB 3001-3002, SB 3001-3002, HCR 301-302).</li>
+<li>Includes the special session of 2026-07-27. Met (4th special, to 08-25) but introduced no bills: no HB/SB 4001 on akleg.gov; the journals show only technical sessions (akleg.gov/pdf/34/J/H2026-08-25.PDF).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="al" class="cat-h"><span class="cat-h-name">Alabama (AL)</span> <span class="cat-h-counts">· 3 sessions: 2 archived · 1 missing</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-missing" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/al-2025rs" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">1,422</td><td class="cat-num" data-th="OpenStates' bills">1,427</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/al-2026rs" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">1,507</td><td class="cat-num" data-th="OpenStates' bills">1,507</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session">Special session, re: congressional redistricting, 5/4/26 - 5/8/26</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-missing" aria-hidden="true"></i>missing</span></td><td class="cat-num" data-th="Our bills">0</td><td class="cat-num" data-th="OpenStates' bills">—</td><td data-th="Health">known gaps, upstream</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> No roll-call votes: OpenStates only began collecting Alabama votes in October 2026. Our copy has 5 fewer bills than OpenStates. Our copy is from a scrape in late July 2025.</li>
+<li><strong>2026 Regular Session:</strong> No roll-call votes: OpenStates only began collecting Alabama votes in October 2026.</li>
+<li><strong>Special session, re: congressional redistricting, 5/4/26 - 5/8/26:</strong> Alabama files it as its own session, 2026SS1: 9 items, HB 1 (Act 2026-612), SB 1 (Act 2026-613), SB 2-3, HJR 1, HR 2-3, SR 1, SJR 2 (alaleg.gov/legislation?session=2026SS1). OpenStates: 0 bills for 2026SS1 (checked 12-06). No scraper can collect it.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="ar" class="cat-h"><span class="cat-h-name">Arkansas (AR)</span> <span class="cat-h-counts">· 4 sessions: 1 upcoming · 3 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ar-2025" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">1,928</td><td class="cat-num" data-th="OpenStates' bills">1,928</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ar-2026f" target="_blank" rel="noopener">2026 Fiscal Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">279</td><td class="cat-num" data-th="OpenStates' bills">279</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ar-2026s1" target="_blank" rel="noopener">2026 First Extraordinary Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">2</td><td class="cat-num" data-th="OpenStates' bills">2</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/ar-2027" target="_blank" rel="noopener">2027 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">28</td><td class="cat-num" data-th="OpenStates' bills">29</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> No roll-call votes: OpenStates only began collecting Arkansas votes in October 2026.</li>
+<li><strong>2026 First Extraordinary Session:</strong> No roll-call votes: OpenStates only began collecting Arkansas votes in October 2026.</li>
+<li><strong>2027 Regular Session:</strong> OpenStates lists 1 more bill than our copy (both counted 2026-12-10).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="az" class="cat-h"><span class="cat-h-name">Arizona (AZ)</span> <span class="cat-h-counts">· 3 sessions: 1 upcoming · 2 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/az-57th-1st-regular" target="_blank" rel="noopener">57th Legislature - First Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">1,854</td><td class="cat-num" data-th="OpenStates' bills">1,854</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/az-57th-2nd-regular" target="_blank" rel="noopener">57th Legislature - Second Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">2,190</td><td class="cat-num" data-th="OpenStates' bills">2,190</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/az-58th-1st-regular" target="_blank" rel="noopener">58th Legislature - First Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">35</td><td class="cat-num" data-th="OpenStates' bills">36</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>57th Legislature - First Regular Session:</strong> 17 roll-call votes are missing: Govbot's formatter dropped each as a copy of another vote with the same bill, day, motion, chamber and counts, though each has its own page on azleg.gov (e.g. SB 1739: three "failed to pass" Senate votes, 6-23, on 2025-06-19, of which only the first is here).</li>
+<li><strong>58th Legislature - First Regular Session:</strong> OpenStates lists 1 more bill than our copy (both counted 2026-12-10).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state" open>
+<summary><h3 id="ca" class="cat-h"><span class="cat-h-name">California (CA)</span> <span class="cat-h-counts">· 3 sessions: 1 active · 1 adjourned · 1 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/ca-20252026" target="_blank" rel="noopener">2025-2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span></td><td class="cat-num" data-th="Our bills">5,041</td><td class="cat-num" data-th="OpenStates' bills">5,041</td><td data-th="Health">behind</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ca-20252026-special-session-1" target="_blank" rel="noopener">2025-2026, Special Session 1</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">24</td><td class="cat-num" data-th="OpenStates' bills">24</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/ca-20272028" target="_blank" rel="noopener">2027-2028 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-active" aria-hidden="true"></i>active</span></td><td class="cat-num" data-th="Our bills">116</td><td class="cat-num" data-th="OpenStates' bills">77</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025-2026 Regular Session:</strong> On 2026-12-06, 515 bills had actions after our latest (2026-09-28); not rechecked since its scraper updated it (latest 2026-12-09).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="co" class="cat-h"><span class="cat-h-name">Colorado (CO)</span> <span class="cat-h-counts">· 3 sessions: 3 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/co-2025a" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">733</td><td class="cat-num" data-th="OpenStates' bills">733</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/co-2025b" target="_blank" rel="noopener">2025 First Extraordinary Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">35</td><td class="cat-num" data-th="OpenStates' bills">35</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/co-2026a" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">714</td><td class="cat-num" data-th="OpenStates' bills">714</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> No bill text: the windy-civi V1 copy it was built from holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text.</li>
+<li><strong>2025 First Extraordinary Session:</strong> No bill text: this copy was rebuilt from the raw scrape history, which holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="ct" class="cat-h"><span class="cat-h-name">Connecticut (CT)</span> <span class="cat-h-counts">· 2 sessions: 2 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ct-2025" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">4,076</td><td class="cat-num" data-th="OpenStates' bills">4,076</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ct-2026" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">1,283</td><td class="cat-num" data-th="OpenStates' bills">1,283</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> 57 roll-call votes on 20 bills are missing: its votes come from OpenStates' export of March 2026, which gives no roll-call numbers, so each is indistinguishable from another vote with the same bill, day, chamber and counts. Connecticut's site still lists them.</li>
+<li><strong>2026 Regular Session:</strong> No roll-call votes: Connecticut's votes come from a separate OpenStates votes scraper that Govbot never ran. Our scrapes stopped holding it before the session ended.</li>
+</ul>
+<p><strong>Special sessions filed under a regular session:</strong></p><ul class="cat-gaps">
+<li>Includes the special session of 2025-11-12 (budget). Its bills are in our CT 2025 copy (HB 8001-8004, HJ 101-103, HR 101, SR 51).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state" open>
+<summary><h3 id="dc" class="cat-h"><span class="cat-h-name">District of Columbia (DC)</span> <span class="cat-h-counts">· 2 sessions: 1 upcoming · 1 active</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-active" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/dc-legislation" target="_blank" rel="noopener">26th Council Period (2025-2026)</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-active" aria-hidden="true"></i>active</span></td><td class="cat-num" data-th="Our bills">2,015</td><td class="cat-num" data-th="OpenStates' bills">2,016</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session">27th Council Period (2027-2028)</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">—</td><td class="cat-num" data-th="OpenStates' bills">—</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>26th Council Period (2025-2026):</strong> OpenStates lists 1 more bill than our copy (both counted 2026-12-10).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="de" class="cat-h"><span class="cat-h-name">Delaware (DE)</span> <span class="cat-h-counts">· 2 sessions: 1 upcoming · 1 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/de-153" target="_blank" rel="noopener">153rd General Assembly (2025-2026)</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">1,299</td><td class="cat-num" data-th="OpenStates' bills">1,299</td><td data-th="Health">behind</td></tr>
+<tr><td data-th="Session">154th General Assembly (2027-2028)</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">—</td><td class="cat-num" data-th="OpenStates' bills">—</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>153rd General Assembly (2025-2026):</strong> On 2026-12-06, 41 bills had actions after our latest (2026-09-17); not rechecked since its scraper updated it (latest 2026-12-09).</li>
+</ul>
+<p><strong>Special sessions filed under a regular session:</strong></p><ul class="cat-gaps">
+<li>Includes the special session of 2025-08-12. Its bills are in our DE 153 copy (SB 202-204, SCR 122).</li>
+<li>Includes the special session of 2025-11-06 (property taxes). Its bills are in our DE 153 copy (HB 255, SB 206, HR 19).</li>
+<li>Includes the special session of 2025-11-13 (budget). Its bills are in our DE 153 copy (HB 255 and HR 19 passed the House 11-13; SB 206 signed 11-14).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="fl" class="cat-h"><span class="cat-h-name">Florida (FL)</span> <span class="cat-h-counts">· 9 sessions: 1 upcoming · 3 archived · 5 missing</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-missing" aria-hidden="true"></i><i class="cat-mk cat-mk-missing" aria-hidden="true"></i><i class="cat-mk cat-mk-missing" aria-hidden="true"></i><i class="cat-mk cat-mk-missing" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-missing" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session">2025 Special Session A</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-missing" aria-hidden="true"></i>missing</span></td><td class="cat-num" data-th="Our bills">0</td><td class="cat-num" data-th="OpenStates' bills">22</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session">2025 Special Session B</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-missing" aria-hidden="true"></i>missing</span></td><td class="cat-num" data-th="Our bills">0</td><td class="cat-num" data-th="OpenStates' bills">2</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session">2025 Special Session C</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-missing" aria-hidden="true"></i>missing</span></td><td class="cat-num" data-th="Our bills">0</td><td class="cat-num" data-th="OpenStates' bills">7</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session">2025 Regular Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-missing" aria-hidden="true"></i>missing</span></td><td class="cat-num" data-th="Our bills">0</td><td class="cat-num" data-th="OpenStates' bills">1,986</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/fl-2026" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">1,916</td><td class="cat-num" data-th="OpenStates' bills">1,931</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/fl-2026d" target="_blank" rel="noopener">2026 Special Session D</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">6</td><td class="cat-num" data-th="OpenStates' bills">6</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session">2026 Special Session E</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-missing" aria-hidden="true"></i>missing</span></td><td class="cat-num" data-th="Our bills">0</td><td class="cat-num" data-th="OpenStates' bills">22</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/fl-2026f" target="_blank" rel="noopener">2026 Special Session F</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">5</td><td class="cat-num" data-th="OpenStates' bills">5</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/fl-2027" target="_blank" rel="noopener">2027 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">17</td><td class="cat-num" data-th="OpenStates' bills">60</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Special Session A:</strong> OpenStates has 22 bills for it. No Govbot copy. It ended before Govbot's raw history began (2025-11-26), and no windy-civi copy holds it. Not re-scraped yet: Florida can only be scraped from our own machine, and a test on 2026-12-06 was rate-limited by flsenate.gov.</li>
+<li><strong>2025 Special Session B:</strong> OpenStates has 2 bills for it. No Govbot copy. It ended before Govbot's raw history began (2025-11-26), and no windy-civi copy holds it. Not re-scraped yet: Florida can only be scraped from our own machine, and a test on 2026-12-06 was rate-limited by flsenate.gov.</li>
+<li><strong>2025 Special Session C:</strong> OpenStates has 7 bills for it. No Govbot copy. It ended before Govbot's raw history began (2025-11-26), and no windy-civi copy holds it. Not re-scraped yet: Florida can only be scraped from our own machine, and a test on 2026-12-06 was rate-limited by flsenate.gov.</li>
+<li><strong>2025 Regular Session:</strong> OpenStates has 1,986 bills for it. No Govbot copy. It ended before Govbot's raw history began (2025-11-26), and no windy-civi copy holds it. Not re-scraped yet: Florida can only be scraped from our own machine, and a test on 2026-12-06 was rate-limited by flsenate.gov.</li>
+<li><strong>2026 Regular Session:</strong> Some bills that OpenStates stopped returning partway through the session are included here, copied from the July 2026 archive (govbot-history/fl-legislation). Each one stops where OpenStates dropped it: anything that happened to it later is missing. 49 roll-call votes on 33 House bills are missing, every one a House committee vote dated February 2026. OpenStates has them, but no Govbot scrape ever collected them: they cluster in and around the gap above. 15 of the 1,931 bills OpenStates lists are not here.</li>
+<li><strong>2026 Special Session D:</strong> No bill text: this copy was rebuilt from the raw scrape history, which holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text.</li>
+<li><strong>2026 Special Session E:</strong> OpenStates has 22 bills for it. No Govbot copy. Govbot's scraper ran every day of it but was never pointed at it (each scrape held only 2026D). Not re-scraped yet: Florida can only be scraped from our own machine, and a test on 2026-12-06 was rate-limited by flsenate.gov.</li>
+<li><strong>2026 Special Session F:</strong> One roll-call vote on HB 3F that OpenStates has is missing: no Govbot scrape collected it.</li>
+<li><strong>2027 Regular Session:</strong> OpenStates lists 43 more bills than our copy (both counted 2026-12-10).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="ga" class="cat-h"><span class="cat-h-name">Georgia (GA)</span> <span class="cat-h-counts">· 2 sessions: 1 unscraped · 1 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-unscraped" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ga-2025_26" target="_blank" rel="noopener">2025-2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">5,480</td><td class="cat-num" data-th="OpenStates' bills">5,480</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session">2026 Special Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-unscraped" aria-hidden="true"></i>unscraped</span></td><td class="cat-num" data-th="Our bills">176</td><td class="cat-num" data-th="OpenStates' bills">176</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025-2026 Regular Session:</strong> No bill text: this copy was rebuilt from the raw scrape history, which holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text. 11 actions are dated after 2026-12-06, later than the day it was checked, so they don't count as its latest action.</li>
+<li><strong>2026 Special Session:</strong> No repo of its own yet; its data is in <a href="https://github.com/govbot-history/ga-legislation-data" target="_blank" rel="noopener">govbot-history/ga-legislation-data</a>, shared with other sessions. In session, but not scraped since 2026-09-29.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="gu" class="cat-h"><span class="cat-h-name">Guam (GU)</span> <span class="cat-h-counts">· 1 session: 1 failing</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/gu-legislation" target="_blank" rel="noopener">38th Guam Legislature</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i>failing</span></td><td class="cat-num" data-th="Our bills">277</td><td class="cat-num" data-th="OpenStates' bills">154</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>38th Guam Legislature:</strong> <strong>No new data since 2026-08-08</strong> (the scraper's output failed validation). OpenStates' own copy of Guam hasn't changed since 2025-06-18, so neither copy can be checked against the other.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="hi" class="cat-h"><span class="cat-h-name">Hawaii (HI)</span> <span class="cat-h-counts">· 3 sessions: 1 upcoming · 2 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/hi-2025" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">4,704</td><td class="cat-num" data-th="OpenStates' bills">4,705</td><td data-th="Health">behind, known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/hi-2026" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">6,728</td><td class="cat-num" data-th="OpenStates' bills">6,728</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session">2027 Regular Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">—</td><td class="cat-num" data-th="OpenStates' bills">—</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> Behind OpenStates: 1 bill has actions after our latest (2025-07-09). 1 of the 4,705 bills OpenStates lists is not here. No bill text: this copy has the links to each version of a bill, not the text.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="ia" class="cat-h"><span class="cat-h-name">Iowa (IA)</span> <span class="cat-h-counts">· 2 sessions: 1 upcoming · 1 adjourned</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/ia-2025-2026" target="_blank" rel="noopener">2025-2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span></td><td class="cat-num" data-th="Our bills">4,295</td><td class="cat-num" data-th="OpenStates' bills">4,374</td><td data-th="Health">behind, known gaps</td></tr>
+<tr><td data-th="Session">2027-2028 Regular Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">0</td><td class="cat-num" data-th="OpenStates' bills">4</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025-2026 Regular Session:</strong> OpenStates lists 79 more bills than our copy (both counted 2026-12-10). On 2026-12-06, 7 bills had actions after our latest (2026-07-15); not rechecked since its scraper updated it (latest 2026-12-09).</li>
+<li><strong>2027-2028 Regular Session:</strong> OpenStates already lists 4 prefiled bills; <strong>no scraper is set up for it yet.</strong></li>
+</ul>
+<p><strong>Special sessions filed under a regular session:</strong></p><ul class="cat-gaps">
+<li>Includes the special session of 2026-10-02 (economic development). Numbered in GA 91 (HF 2801 enacted, SF 2508 withdrawn, SCR 103-104, HCR 105-106; legis.iowa.gov HJNL 2026-10-02). Not in our copy: it met after our scrapes paused on 09-29; our new IA 2025-2026 scraper will bring it in.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="id" class="cat-h"><span class="cat-h-name">Idaho (ID)</span> <span class="cat-h-counts">· 3 sessions: 1 upcoming · 2 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/id-2025" target="_blank" rel="noopener">68th Legislature, 1st Regular Session (2025)</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">790</td><td class="cat-num" data-th="OpenStates' bills">790</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/id-2026" target="_blank" rel="noopener">68th Legislature, 2nd Regular Session (2026)</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">817</td><td class="cat-num" data-th="OpenStates' bills">817</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session">69th Legislature, 1st Regular Session (2027)</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">—</td><td class="cat-num" data-th="OpenStates' bills">—</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>68th Legislature, 1st Regular Session (2025):</strong> No bill text: this copy was rebuilt from the raw scrape history, which holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state" open>
+<summary><h3 id="il" class="cat-h"><span class="cat-h-name">Illinois (IL)</span> <span class="cat-h-counts">· 1 session: 1 active</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/il-104th" target="_blank" rel="noopener">104th Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-active" aria-hidden="true"></i>active</span></td><td class="cat-num" data-th="Our bills">13,249</td><td class="cat-num" data-th="OpenStates' bills">13,251</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>104th Regular Session:</strong> OpenStates lists 2 more bills than our copy (both counted 2026-12-10).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state" open>
+<summary><h3 id="in" class="cat-h"><span class="cat-h-name">Indiana (IN)</span> <span class="cat-h-counts">· 3 sessions: 1 active · 2 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/in-2025" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">1,489</td><td class="cat-num" data-th="OpenStates' bills">1,491</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/in-2026" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">935</td><td class="cat-num" data-th="OpenStates' bills">935</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/in-2027" target="_blank" rel="noopener">2027 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-active" aria-hidden="true"></i>active</span></td><td class="cat-num" data-th="Our bills">1</td><td class="cat-num" data-th="OpenStates' bills">1</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> 2 bills are missing: HC 1 and SC 1 (the Organization Day resolutions).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="ks" class="cat-h"><span class="cat-h-name">Kansas (KS)</span> <span class="cat-h-counts">· 1 session: 1 adjourned</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session">2025-2026 Regular Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span></td><td class="cat-num" data-th="Our bills">1,483</td><td class="cat-num" data-th="OpenStates' bills">1,483</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025-2026 Regular Session:</strong> Not scraped since 2026-09-29. OpenStates had nothing newer on 2026-12-06. No repo of its own yet; its data is in <a href="https://github.com/govbot-history/ks-legislation-data" target="_blank" rel="noopener">govbot-history/ks-legislation-data</a>, shared with other sessions.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="ky" class="cat-h"><span class="cat-h-name">Kentucky (KY)</span> <span class="cat-h-counts">· 2 sessions: 2 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ky-2025rs" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">1,441</td><td class="cat-num" data-th="OpenStates' bills">1,441</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ky-2026rs" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">1,737</td><td class="cat-num" data-th="OpenStates' bills">1,737</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> No bill text: this copy was rebuilt from the raw scrape history, which holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="la" class="cat-h"><span class="cat-h-name">Louisiana (LA)</span> <span class="cat-h-counts">· 3 sessions: 3 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/la-2025" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">1,695</td><td class="cat-num" data-th="OpenStates' bills">1,695</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/la-2025s1" target="_blank" rel="noopener">2025 First Extraordinary Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">12</td><td class="cat-num" data-th="OpenStates' bills">12</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/la-2026" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">2,616</td><td class="cat-num" data-th="OpenStates' bills">2,616</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> No bill text: the windy-civi V1 copy it was built from holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text.</li>
+<li><strong>2025 First Extraordinary Session:</strong> No bill text: this copy was rebuilt from the raw scrape history, which holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state" open>
+<summary><h3 id="ma" class="cat-h"><span class="cat-h-name">Massachusetts (MA)</span> <span class="cat-h-counts">· 1 session: 1 active</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/ma-194th" target="_blank" rel="noopener">194th Legislature (2025-2026)</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-active" aria-hidden="true"></i>active</span></td><td class="cat-num" data-th="Our bills">11,288</td><td class="cat-num" data-th="OpenStates' bills">not comparable</td><td data-th="Health">behind</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>194th Legislature (2025-2026):</strong> <strong>Scraped by hand only, not daily:</strong> a full scrape takes 2 to 3 days on the current scraper, longer than a daily run can last. So our copy can trail OpenStates between runs: on 2026-12-08, 23 bills had actions after our latest (placed on file 2026-12-03). The last run, started 2026-12-05, was stopped after 24 hours before it finished. <strong>Bill counts:</strong> OpenStates counts about 19,400 bills for Massachusetts' 194th session because it keeps some 7,200 of them twice, once under the docket number they were filed with (such as HD 3297) and again under the bill number they were given later (H 1000); we count each bill once, so our ~12,000 covers the same bills (checked 2026-12-09).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="md" class="cat-h"><span class="cat-h-name">Maryland (MD)</span> <span class="cat-h-counts">· 4 sessions: 1 upcoming · 1 adjourned · 2 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/md-2025" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">2,617</td><td class="cat-num" data-th="OpenStates' bills">2,617</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/md-2026" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">2,677</td><td class="cat-num" data-th="OpenStates' bills">2,677</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session">2026, 1st Special Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span></td><td class="cat-num" data-th="Our bills">in MD 2026</td><td class="cat-num" data-th="OpenStates' bills">6</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session">2027 Regular Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">—</td><td class="cat-num" data-th="OpenStates' bills">—</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> No roll-call votes: Maryland's votes come from a separate OpenStates votes scraper that Govbot never ran.</li>
+<li><strong>2026 Regular Session:</strong> No roll-call votes: Maryland's votes come from a separate OpenStates votes scraper that Govbot never ran.</li>
+<li><strong>2026, 1st Special Session:</strong> Its 6 bills (HB 2100-2102, SB 2100-2102) are in our MD 2026 copy: OpenStates lists them under both sessions.</li>
+</ul>
+<p><strong>Special sessions filed under a regular session:</strong></p><ul class="cat-gaps">
+<li>Includes the special session of 2025-12-16 (elect new Speaker). No bills: Maryland's 2025S1 elected a Speaker and voted on veto overrides of 2025 bills (e.g. HB 56, SB 177; mgaleg.maryland.gov/2025S1/votes). Known gap: those override votes are in neither our MD 2025 copy nor OpenStates' (latest action 2025-05-25).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state" open>
+<summary><h3 id="me" class="cat-h"><span class="cat-h-name">Maine (ME)</span> <span class="cat-h-counts">· 2 sessions: 1 active · 1 adjourned</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session">132nd Legislature (2025-2026)</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span></td><td class="cat-num" data-th="Our bills">2,451</td><td class="cat-num" data-th="OpenStates' bills">2,451</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/me-133" target="_blank" rel="noopener">133rd Legislature (2027-2028)</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-active" aria-hidden="true"></i>active</span></td><td class="cat-num" data-th="Our bills">12</td><td class="cat-num" data-th="OpenStates' bills">12</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>132nd Legislature (2025-2026):</strong> Not scraped since 2026-09-29. OpenStates had nothing newer on 2026-12-06. No repo of its own yet; its data is in <a href="https://github.com/govbot-history/me-legislation-data" target="_blank" rel="noopener">govbot-history/me-legislation-data</a>, shared with other sessions.</li>
+</ul>
+<p><strong>Special sessions filed under a regular session:</strong></p><ul class="cat-gaps">
+<li>Includes the special session of 2025-03-25. Its bills are in our ME 132 copy (835 bills first acted on 03-25 to 06-25, LD 1223 on).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state" open>
+<summary><h3 id="mi" class="cat-h"><span class="cat-h-name">Michigan (MI)</span> <span class="cat-h-counts">· 1 session: 1 active</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/mi-legislation" target="_blank" rel="noopener">2025-2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-active" aria-hidden="true"></i>active</span></td><td class="cat-num" data-th="Our bills">4,396</td><td class="cat-num" data-th="OpenStates' bills">4,389</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="mn" class="cat-h"><span class="cat-h-name">Minnesota (MN)</span> <span class="cat-h-counts">· 3 sessions: 1 upcoming · 1 adjourned · 1 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session">2025-2026 Regular Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span></td><td class="cat-num" data-th="Our bills">10,588</td><td class="cat-num" data-th="OpenStates' bills">10,590</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/mn-2025s1" target="_blank" rel="noopener">2025, First Special Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">48</td><td class="cat-num" data-th="OpenStates' bills">48</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session">2027-2028 Regular Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">—</td><td class="cat-num" data-th="OpenStates' bills">—</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025-2026 Regular Session:</strong> Not scraped since 2026-09-29. OpenStates had nothing newer on 2026-12-06. No repo of its own yet; its data is in <a href="https://github.com/govbot-history/mn-legislation-data" target="_blank" rel="noopener">govbot-history/mn-legislation-data</a>, shared with other sessions. <strong>2 bills missing:</strong> HF 1 (Office of Inspector General, actions to 2026-02-23) and SF 1 (Brookston campground bond issue). They stopped appearing in our scrapes after 2026-03-25, though OpenStates still lists both; an older copy, <a href="https://github.com/govbot-archive/mn-legislation" target="_blank" rel="noopener">govbot-archive/mn-legislation</a>, has them.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="mo" class="cat-h"><span class="cat-h-name">Missouri (MO)</span> <span class="cat-h-counts">· 5 sessions: 1 upcoming · 3 archived · 1 missing</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-missing" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/mo-2025" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">2,690</td><td class="cat-num" data-th="OpenStates' bills">2,691</td><td data-th="Health">behind, known gaps, upstream</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/mo-2025s1" target="_blank" rel="noopener">2025 1st Extraordinary Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-missing" aria-hidden="true"></i>missing</span></td><td class="cat-num" data-th="Our bills">0</td><td class="cat-num" data-th="OpenStates' bills">29</td><td data-th="Health">known gaps, upstream</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/mo-2025s2" target="_blank" rel="noopener">2025 2nd Extraordinary Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">15</td><td class="cat-num" data-th="OpenStates' bills">15</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/mo-2026" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">3,208</td><td class="cat-num" data-th="OpenStates' bills">3,177</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session">2027 Regular Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">0</td><td class="cat-num" data-th="OpenStates' bills">1,068</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> <strong>7 bills behind OpenStates, and 1 of its 2,691 bills missing (found 2026-12-08).</strong> The Missouri House no longer serves its 2025 bill lists, so a new scrape of this session fails. A re-scrape from the House archive is planned. <strong>No bill text:</strong> this copy has the links to each version of a bill, not the text.</li>
+<li><strong>2025 1st Extraordinary Session:</strong> <strong>Not collected: none of OpenStates' 29 bills (found 2026-12-08).</strong> The Missouri House no longer serves its 2025 bill lists, so a scrape of this session fails. A re-scrape from the House archive is planned.</li>
+<li><strong>2025 2nd Extraordinary Session:</strong> No bill text: this copy was rebuilt from the raw scrape history, which holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text.</li>
+<li><strong>2026 Regular Session:</strong> Some bills that OpenStates stopped returning partway through the session are included here, copied from the July 2026 archive (govbot-history/mo-legislation). Each one stops where OpenStates dropped it: anything that happened to it later is missing.</li>
+<li><strong>2027 Regular Session:</strong> OpenStates already lists 1,068 prefiled bills; <strong>no scraper is set up for it yet.</strong></li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state" open>
+<summary><h3 id="mp" class="cat-h"><span class="cat-h-name">Northern Mariana Islands (MP)</span> <span class="cat-h-counts">· 1 session: 1 active</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/mp-legislation" target="_blank" rel="noopener">24th Commonwealth Legislature</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-active" aria-hidden="true"></i>active</span></td><td class="cat-num" data-th="Our bills">368</td><td class="cat-num" data-th="OpenStates' bills">—</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>24th Commonwealth Legislature:</strong> OpenStates lists no session for this now, so our copy can't be checked against it.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="ms" class="cat-h"><span class="cat-h-name">Mississippi (MS)</span> <span class="cat-h-counts">· 6 sessions: 1 upcoming · 1 adjourned · 4 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ms-2025" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">3,811</td><td class="cat-num" data-th="OpenStates' bills">3,811</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ms-20251e" target="_blank" rel="noopener">2025 First Extraordinary Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">106</td><td class="cat-num" data-th="OpenStates' bills">106</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ms-2026" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">4,116</td><td class="cat-num" data-th="OpenStates' bills">4,116</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ms-20261e" target="_blank" rel="noopener">2026 1st Extraordinary Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">8</td><td class="cat-num" data-th="OpenStates' bills">8</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/ms-20262e" target="_blank" rel="noopener">2026 Second Extraordinary Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span></td><td class="cat-num" data-th="Our bills">2</td><td class="cat-num" data-th="OpenStates' bills">2</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session">2027 Regular Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">—</td><td class="cat-num" data-th="OpenStates' bills">—</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 First Extraordinary Session:</strong> No bill text: this copy was rebuilt from the raw scrape history, which holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="mt" class="cat-h"><span class="cat-h-name">Montana (MT)</span> <span class="cat-h-counts">· 2 sessions: 1 upcoming · 1 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/mt-2025" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">4,495</td><td class="cat-num" data-th="OpenStates' bills">6,159</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/mt-2027" target="_blank" rel="noopener">2027 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">3,147</td><td class="cat-num" data-th="OpenStates' bills">3,230</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> OpenStates lists 6,159 records for this session; this repo has 4,495. The difference is not missing legislation: OpenStates keeps an old record for a bill draft after it is introduced (1,662 such records), and two Senate numbers, SB 6 and SB 85, for drafts introduced instead as HB 117 and HB 161.</li>
+<li><strong>2027 Regular Session:</strong> OpenStates lists 83 more bills than our copy (both counted 2026-12-10).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state" open>
+<summary><h3 id="nc" class="cat-h"><span class="cat-h-name">North Carolina (NC)</span> <span class="cat-h-counts">· 2 sessions: 1 active · 1 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-active" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/nc-2025" target="_blank" rel="noopener">2025-2026 Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-active" aria-hidden="true"></i>active</span></td><td class="cat-num" data-th="Our bills">2,342</td><td class="cat-num" data-th="OpenStates' bills">2,342</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/nc-2025e1" target="_blank" rel="noopener">2026 Extra Session 1</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">5</td><td class="cat-num" data-th="OpenStates' bills">5</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="nd" class="cat-h"><span class="cat-h-name">North Dakota (ND)</span> <span class="cat-h-counts">· 2 sessions: 1 upcoming · 1 adjourned</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session">69th Legislative Assembly (2025-26)</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span></td><td class="cat-num" data-th="Our bills">1,106</td><td class="cat-num" data-th="OpenStates' bills">1,106</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session">70th Legislative Assembly (2027-28)</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">—</td><td class="cat-num" data-th="OpenStates' bills">—</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>69th Legislative Assembly (2025-26):</strong> Not scraped since 2026-09-29. OpenStates had nothing newer on 2026-12-06. No repo of its own yet; its data is in <a href="https://github.com/govbot-history/nd-legislation-data" target="_blank" rel="noopener">govbot-history/nd-legislation-data</a>, shared with other sessions.</li>
+</ul>
+<p><strong>Special sessions filed under a regular session:</strong></p><ul class="cat-gaps">
+<li>Includes the special session of 2026-01-21 (rural health care). Its bills are in our ND 69 copy (SB 2401-2404, HB 1621-1627, HCR 3038).</li>
+<li>Includes the special session of 2026-09-02. Its bills are in our ND 69 copy (SB 2405-2408, HB 1628).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="ne" class="cat-h"><span class="cat-h-name">Nebraska (NE)</span> <span class="cat-h-counts">· 1 session: 1 adjourned</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/ne-109" target="_blank" rel="noopener">109th Legislature (2025-2026)</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span></td><td class="cat-num" data-th="Our bills">1,847</td><td class="cat-num" data-th="OpenStates' bills">1,847</td><td data-th="Health">behind</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>109th Legislature (2025-2026):</strong> On 2026-12-06, 4 bills had actions after our latest (2026-09-21); not rechecked since its scraper updated it (latest 2026-12-09).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="nh" class="cat-h"><span class="cat-h-name">New Hampshire (NH)</span> <span class="cat-h-counts">· 3 sessions: 1 upcoming · 2 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/nh-2025" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">1,072</td><td class="cat-num" data-th="OpenStates' bills">1,078</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/nh-2026" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">1,394</td><td class="cat-num" data-th="OpenStates' bills">1,394</td><td data-th="Health">behind, known gaps</td></tr>
+<tr><td data-th="Session">2027 Regular Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">—</td><td class="cat-num" data-th="OpenStates' bills">—</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> No bill text: this copy was rebuilt from the raw scrape history, which holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text. 6 of the 1,078 bills OpenStates lists are not here.</li>
+<li><strong>2026 Regular Session:</strong> Behind OpenStates: 151 bills have actions after our latest (2026-09-25). Some bills that OpenStates stopped returning partway through the session are included here, copied from the July 2026 archive (govbot-history/nh-legislation). Each one stops where OpenStates dropped it: anything that happened to it later is missing.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state" open>
+<summary><h3 id="nj" class="cat-h"><span class="cat-h-name">New Jersey (NJ)</span> <span class="cat-h-counts">· 2 sessions: 1 active · 1 adjourned</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/nj-221" target="_blank" rel="noopener">2024-2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span></td><td class="cat-num" data-th="Our bills">12,074</td><td class="cat-num" data-th="OpenStates' bills">12,127</td><td data-th="Health">behind, known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/nj-legislation" target="_blank" rel="noopener">2026-2027 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-active" aria-hidden="true"></i>active</span></td><td class="cat-num" data-th="Our bills">11,712</td><td class="cat-num" data-th="OpenStates' bills">11,732</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2024-2025 Regular Session:</strong> Its last scrape ran on 2026-12-08; not scraped any more. Our daily scrapes from 2025-11-27 to 2026-01-13 brought in nothing new during the lame-duck session, and we didn't catch it at the time. So our copy stops at 2025-11-24, and OpenStates lists 332 bills we don't have. On 2026-12-06, 1,016 bills had actions after our latest (2025-11-24); not rechecked since its scraper updated it (latest 2026-12-08).</li>
+<li><strong>2026-2027 Regular Session:</strong> OpenStates lists 20 more bills than our copy (both counted 2026-12-10).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="nm" class="cat-h"><span class="cat-h-name">New Mexico (NM)</span> <span class="cat-h-counts">· 4 sessions: 4 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/nm-2025" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">1,328</td><td class="cat-num" data-th="OpenStates' bills">1,328</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/nm-2025s1" target="_blank" rel="noopener">2025 First Special Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">11</td><td class="cat-num" data-th="OpenStates' bills">11</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/nm-2025s2" target="_blank" rel="noopener">2025 Second Special Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">2</td><td class="cat-num" data-th="OpenStates' bills">2</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/nm-2026" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">812</td><td class="cat-num" data-th="OpenStates' bills">812</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> No roll-call votes: New Mexico's votes come from a separate OpenStates votes scraper that Govbot never ran. Our copy is from a scrape in late July 2025.</li>
+<li><strong>2025 First Special Session:</strong> No roll-call votes: New Mexico's votes come from a separate OpenStates votes scraper that Govbot never ran.</li>
+<li><strong>2025 Second Special Session:</strong> No roll-call votes: New Mexico's votes come from a separate OpenStates votes scraper that Govbot never ran.</li>
+<li><strong>2026 Regular Session:</strong> No roll-call votes: New Mexico's votes come from a separate OpenStates votes scraper that Govbot never ran. Our scrapes stopped holding it before the session ended.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="nv" class="cat-h"><span class="cat-h-name">Nevada (NV)</span> <span class="cat-h-counts">· 3 sessions: 1 upcoming · 1 adjourned · 1 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session">2025 Regular Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span></td><td class="cat-num" data-th="Our bills">1,210</td><td class="cat-num" data-th="OpenStates' bills">1,309</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/nv-2025special36" target="_blank" rel="noopener">36th (2026) Special Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">27</td><td class="cat-num" data-th="OpenStates' bills">27</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/nv-84" target="_blank" rel="noopener">2027 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">796</td><td class="cat-num" data-th="OpenStates' bills">953</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> Not scraped since 2025-11-26. OpenStates had nothing newer on 2026-12-06. No repo of its own yet; its data is in <a href="https://github.com/windy-civi-pipelines/nv-data-pipeline" target="_blank" rel="noopener">windy-civi-pipelines/nv-data-pipeline</a>, shared with other sessions. 99 of the 1,309 bills OpenStates lists are missing.</li>
+<li><strong>2027 Regular Session:</strong> OpenStates lists 157 more bills than our copy (both counted 2026-12-10).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state" open>
+<summary><h3 id="ny" class="cat-h"><span class="cat-h-name">New York (NY)</span> <span class="cat-h-counts">· 2 sessions: 1 upcoming · 1 active</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-active" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/ny-2025-2026" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-active" aria-hidden="true"></i>active</span></td><td class="cat-num" data-th="Our bills">25,555</td><td class="cat-num" data-th="OpenStates' bills">25,553</td><td data-th="Health">behind, known gaps</td></tr>
+<tr><td data-th="Session">2027 Regular Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">—</td><td class="cat-num" data-th="OpenStates' bills">—</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> Every daily run from 2026-12-07 to 2026-12-09 failed because a setting on our side (an API key) was wrong; fixed on 2026-12-10. A test scrape on 2026-12-10 worked and brought in 25,555 bills (OpenStates has 25,553); daily runs resume. On 2026-12-06, 243 bills had actions after our latest (2026-09-28); not rechecked since its scraper updated it (latest 2026-12-10).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state" open>
+<summary><h3 id="oh" class="cat-h"><span class="cat-h-name">Ohio (OH)</span> <span class="cat-h-counts">· 1 session: 1 active</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/oh-legislation" target="_blank" rel="noopener">136th Legislature (2025-2026)</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-active" aria-hidden="true"></i>active</span></td><td class="cat-num" data-th="Our bills">2,710</td><td class="cat-num" data-th="OpenStates' bills">2,711</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>136th Legislature (2025-2026):</strong> OpenStates lists 1 more bill than our copy (both counted 2026-12-10).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="ok" class="cat-h"><span class="cat-h-name">Oklahoma (OK)</span> <span class="cat-h-counts">· 3 sessions: 1 upcoming · 2 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ok-2025" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">3,257</td><td class="cat-num" data-th="OpenStates' bills">3,258</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ok-2026" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">6,011</td><td class="cat-num" data-th="OpenStates' bills">6,006</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/ok-2027" target="_blank" rel="noopener">2027 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">38</td><td class="cat-num" data-th="OpenStates' bills">39</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> No bill text: this copy was rebuilt from the raw scrape history, which holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text. 1 of the 3,258 bills OpenStates lists is not here.</li>
+<li><strong>2026 Regular Session:</strong> Some bills that OpenStates stopped returning partway through the session are included here, copied from the July 2026 archive (govbot-history/ok-legislation). Each one stops where OpenStates dropped it: anything that happened to it later is missing.</li>
+<li><strong>2027 Regular Session:</strong> OpenStates lists 1 more bill than our copy (both counted 2026-12-10).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="or" class="cat-h"><span class="cat-h-name">Oregon (OR)</span> <span class="cat-h-counts">· 3 sessions: 3 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/or-2025r1" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">3,466</td><td class="cat-num" data-th="OpenStates' bills">3,466</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/or-2025s1" target="_blank" rel="noopener">2025 Special Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">3</td><td class="cat-num" data-th="OpenStates' bills">4</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/or-2026r1" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">304</td><td class="cat-num" data-th="OpenStates' bills">304</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Special Session:</strong> No roll-call votes: Oregon's votes come from a separate OpenStates votes scraper that Govbot never ran. Our copy has 1 fewer bill than OpenStates.</li>
+<li><strong>2026 Regular Session:</strong> No roll-call votes: Oregon's votes come from a separate OpenStates votes scraper that Govbot never ran.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="pa" class="cat-h"><span class="cat-h-name">Pennsylvania (PA)</span> <span class="cat-h-counts">· 1 session: 1 failing</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/pa-legislation" target="_blank" rel="noopener">2025-2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i>failing</span></td><td class="cat-num" data-th="Our bills">5,290</td><td class="cat-num" data-th="OpenStates' bills">5,291</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025-2026 Regular Session:</strong> <strong>No new data since 2026-11-28</strong> (the scrape returned fewer bills than are saved, so nothing was committed). OpenStates lists 1 more bill than our copy (both counted 2026-12-10).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state" open>
+<summary><h3 id="pr" class="cat-h"><span class="cat-h-name">Puerto Rico (PR)</span> <span class="cat-h-counts">· 1 session: 1 active</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/pr-2025-2028" target="_blank" rel="noopener">2025-2028 Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-active" aria-hidden="true"></i>active</span></td><td class="cat-num" data-th="Our bills">6,085</td><td class="cat-num" data-th="OpenStates' bills">6,098</td><td data-th="Health">behind, known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025-2028 Session:</strong> OpenStates lists 13 more bills than our copy (both counted 2026-12-10). On 2026-12-06, 1331 to 1337 bills had actions after our latest (2026-10-01); not rechecked since its scraper updated it (latest 2026-12-09).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="ri" class="cat-h"><span class="cat-h-name">Rhode Island (RI)</span> <span class="cat-h-counts">· 2 sessions: 2 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ri-2025" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">2,595</td><td class="cat-num" data-th="OpenStates' bills">2,600</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ri-2026" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">3,017</td><td class="cat-num" data-th="OpenStates' bills">3,020</td><td data-th="Health">behind, known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> No bill text: this copy was rebuilt from the raw scrape history, which holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text. 5 of the 2,600 bills OpenStates lists are not here.</li>
+<li><strong>2026 Regular Session:</strong> Behind OpenStates: 7 bills have actions after our latest (2026-06-26). Some bills that OpenStates stopped returning partway through the session are included here, copied from the July 2026 archive (govbot-history/ri-legislation). Each one stops where OpenStates dropped it: anything that happened to it later is missing. 3 of the 3,020 bills OpenStates lists are not here.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="sc" class="cat-h"><span class="cat-h-name">South Carolina (SC)</span> <span class="cat-h-counts">· 2 sessions: 1 upcoming · 1 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/sc-2025-2026" target="_blank" rel="noopener">2025-2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">4,051</td><td class="cat-num" data-th="OpenStates' bills">4,054</td><td data-th="Health">behind, known gaps</td></tr>
+<tr><td data-th="Session">2027-2028 Regular Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">—</td><td class="cat-num" data-th="OpenStates' bills">—</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025-2026 Regular Session:</strong> OpenStates lists 3 more bills than our copy (both counted 2026-12-10). On 2026-12-06, 4 bills had actions after our latest (2026-09-23); not rechecked since its scraper updated it (latest 2026-12-09).</li>
+</ul>
+<p><strong>Special sessions filed under a regular session:</strong></p><ul class="cat-gaps">
+<li>Includes the special session of 2026-05-15. Its bills are in our SC 2025-2026 copy (S 1193-1198, H 5703-5708, introduced 05-14).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="sd" class="cat-h"><span class="cat-h-name">South Dakota (SD)</span> <span class="cat-h-counts">· 4 sessions: 1 upcoming · 3 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/sd-2025" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">571</td><td class="cat-num" data-th="OpenStates' bills">571</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/sd-2025s" target="_blank" rel="noopener">2025 First Special Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">2</td><td class="cat-num" data-th="OpenStates' bills">2</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/sd-2026" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">666</td><td class="cat-num" data-th="OpenStates' bills">666</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session">2027 Regular Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">—</td><td class="cat-num" data-th="OpenStates' bills">—</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> No bill text: the windy-civi V1 copy it was built from holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text.</li>
+<li><strong>2025 First Special Session:</strong> No bill text: this copy was rebuilt from the raw scrape history, which holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="tn" class="cat-h"><span class="cat-h-name">Tennessee (TN)</span> <span class="cat-h-counts">· 4 sessions: 1 upcoming · 1 adjourned · 2 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session">114th Regular Session (2025-2026)</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span></td><td class="cat-num" data-th="Our bills">9,092</td><td class="cat-num" data-th="OpenStates' bills">9,092</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/tn-114s1" target="_blank" rel="noopener">114th First Extraordinary Session (January 2025)</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">20</td><td class="cat-num" data-th="OpenStates' bills">20</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/tn-114s2" target="_blank" rel="noopener">114th Second Extraordinary Session (May 2026)</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">47</td><td class="cat-num" data-th="OpenStates' bills">47</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/tn-115" target="_blank" rel="noopener">115th Regular Session (2027-2028)</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">60</td><td class="cat-num" data-th="OpenStates' bills">61</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>114th Regular Session (2025-2026):</strong> Not scraped since 2026-09-29. OpenStates had nothing newer on 2026-12-06. No repo of its own yet; its data is in <a href="https://github.com/govbot-history/tn-legislation-data" target="_blank" rel="noopener">govbot-history/tn-legislation-data</a>, shared with other sessions.</li>
+<li><strong>115th Regular Session (2027-2028):</strong> OpenStates lists 1 more bill than our copy (both counted 2026-12-10).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="tx" class="cat-h"><span class="cat-h-name">Texas (TX)</span> <span class="cat-h-counts">· 4 sessions: 1 upcoming · 3 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/tx-89r" target="_blank" rel="noopener">89th Legislature (2025)</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">11,503</td><td class="cat-num" data-th="OpenStates' bills">11,503</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/tx-891" target="_blank" rel="noopener">89th Legislature, 1st Called Session (2025)</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">592</td><td class="cat-num" data-th="OpenStates' bills">593</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/tx-892" target="_blank" rel="noopener">89th Legislature, 2nd Called Session (2025)</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">692</td><td class="cat-num" data-th="OpenStates' bills">692</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/tx-90r" target="_blank" rel="noopener">90th Legislature (2027)</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">1,855</td><td class="cat-num" data-th="OpenStates' bills">1,939</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>89th Legislature, 1st Called Session (2025):</strong> No bill text: this copy was rebuilt from the raw scrape history, which holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text. No roll-call votes. OpenStates holds none for this session either (its bulk export has none). Bills OpenStates lists that no Govbot scrape collected: SR 93 ("Memorializing the lives lost during the 2025 Texas floods", received 2025-08-13). 1 of the 593 bills OpenStates lists is not here.</li>
+<li><strong>90th Legislature (2027):</strong> OpenStates lists 84 more bills than our copy (both counted 2026-12-10).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state" open>
+<summary><h3 id="usa" class="cat-h"><span class="cat-h-name">United States Congress (USA)</span> <span class="cat-h-counts">· 1 session: 1 active</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-active" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/usa-legislation" target="_blank" rel="noopener">United States 119th Congress</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-active" aria-hidden="true"></i>active</span></td><td class="cat-num" data-th="Our bills">20,477</td><td class="cat-num" data-th="OpenStates' bills">20,371</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="ut" class="cat-h"><span class="cat-h-name">Utah (UT)</span> <span class="cat-h-counts">· 5 sessions: 1 upcoming · 4 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ut-2025" target="_blank" rel="noopener">2025 General Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">959</td><td class="cat-num" data-th="OpenStates' bills">959</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ut-2025s1" target="_blank" rel="noopener">2025 First Special Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">18</td><td class="cat-num" data-th="OpenStates' bills">18</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ut-2025s2" target="_blank" rel="noopener">2025 Second Special Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">5</td><td class="cat-num" data-th="OpenStates' bills">5</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/ut-2026" target="_blank" rel="noopener">2026 General Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">1,016</td><td class="cat-num" data-th="OpenStates' bills">1,016</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session">2027 General Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">0</td><td class="cat-num" data-th="OpenStates' bills">110</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2027 General Session:</strong> OpenStates already lists 110 prefiled bills; <strong>no scraper is set up for it yet.</strong></li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="va" class="cat-h"><span class="cat-h-name">Virginia (VA)</span> <span class="cat-h-counts">· 5 sessions: 1 upcoming · 1 adjourned · 2 archived · 1 missing</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-missing" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session">2024, 1st Special Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-missing" aria-hidden="true"></i>missing</span></td><td class="cat-num" data-th="Our bills">0</td><td class="cat-num" data-th="OpenStates' bills">—</td><td data-th="Health">known gaps, upstream</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/va-2025" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">3,510</td><td class="cat-num" data-th="OpenStates' bills">3,512</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/va-2026" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">3,646</td><td class="cat-num" data-th="OpenStates' bills">3,637</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/va-2026s1" target="_blank" rel="noopener">2026, 1st Special Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span></td><td class="cat-num" data-th="Our bills">312</td><td class="cat-num" data-th="OpenStates' bills">313</td><td data-th="Health">behind, known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/va-2027" target="_blank" rel="noopener">2027 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">493</td><td class="cat-num" data-th="OpenStates' bills">494</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2024, 1st Special Session:</strong> Virginia never closed this session and met in it again on 2025-10-27 to 10-31 for redistricting: HJ 6006, <strong>HJ 6007 (the redistricting constitutional amendment)</strong> and 77 commending resolutions. OpenStates' copy of the session stops in July 2024, so nobody collects these days yet.</li>
+<li><strong>2025 Regular Session:</strong> 2 bills missing: HR 885 and HR 886 (commending resolutions, 2025-04-03). <strong>No bill text:</strong> every version links to a page on Virginia's site that has none.</li>
+<li><strong>2026 Regular Session:</strong> <strong>No bill text:</strong> every version links to a page on Virginia's site that has none. Votes: 10,829 of OpenStates' 11,228 match; the rest are being reviewed (OpenStates' newer Virginia scraper records them differently).</li>
+<li><strong>2026, 1st Special Session:</strong> OpenStates lists 1 more bill than our copy (both counted 2026-12-10). On 2026-12-06, 12 bills had actions after our latest (2026-07-01); not rechecked since its scraper updated it (latest 2026-12-09). 14 bills are missing: filed after our scrapes stopped holding the session.</li>
+<li><strong>2027 Regular Session:</strong> OpenStates lists 1 more bill than our copy (both counted 2026-12-10).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="vi" class="cat-h"><span class="cat-h-name">U.S. Virgin Islands (VI)</span> <span class="cat-h-counts">· 1 session: 1 failing</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/vi-legislation" target="_blank" rel="noopener">2025-2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i>failing</span></td><td class="cat-num" data-th="Our bills">148</td><td class="cat-num" data-th="OpenStates' bills">148</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025-2026 Regular Session:</strong> <strong>No new data since 2025-12-07</strong>. Its runs fail because the Virgin Islands' bill site (billtracking.legvi.org) doesn't answer our scraper (seen since at least 2026-12-04).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="vt" class="cat-h"><span class="cat-h-name">Vermont (VT)</span> <span class="cat-h-counts">· 1 session: 1 adjourned</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session">2025-2026 Regular Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span></td><td class="cat-num" data-th="Our bills">1,718</td><td class="cat-num" data-th="OpenStates' bills">1,719</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025-2026 Regular Session:</strong> Not scraped since 2026-09-29. OpenStates had nothing newer on 2026-12-06. No repo of its own yet; its data is in <a href="https://github.com/govbot-history/vt-legislation-data" target="_blank" rel="noopener">govbot-history/vt-legislation-data</a>, shared with other sessions. OpenStates lists 1 more bill than our copy (both counted 2026-12-10).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="wa" class="cat-h"><span class="cat-h-name">Washington (WA)</span> <span class="cat-h-counts">· 2 sessions: 1 upcoming · 1 adjourned</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session">2025-2026 Regular Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span></td><td class="cat-num" data-th="Our bills">3,411</td><td class="cat-num" data-th="OpenStates' bills">3,413</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session">2027-2028 Regular Session</td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">0</td><td class="cat-num" data-th="OpenStates' bills">117</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025-2026 Regular Session:</strong> Not scraped since 2026-09-29. OpenStates had nothing newer on 2026-12-06. No repo of its own yet; its data is in <a href="https://github.com/govbot-history/wa-legislation-data" target="_blank" rel="noopener">govbot-history/wa-legislation-data</a>, shared with other sessions. OpenStates lists 2 more bills than our copy (both counted 2026-12-10).</li>
+<li><strong>2027-2028 Regular Session:</strong> OpenStates already lists 117 prefiled bills; <strong>no scraper is set up for it yet.</strong></li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="wi" class="cat-h"><span class="cat-h-name">Wisconsin (WI)</span> <span class="cat-h-counts">· 2 sessions: 1 failing · 1 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/wi-2025" target="_blank" rel="noopener">2025-2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i>failing</span></td><td class="cat-num" data-th="Our bills">2,749</td><td class="cat-num" data-th="OpenStates' bills">2,749</td><td data-th="Health">behind, known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/wi-2026s1" target="_blank" rel="noopener">May 2026 Special Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">2</td><td class="cat-num" data-th="OpenStates' bills">2</td><td data-th="Health">no known issues</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025-2026 Regular Session:</strong> <strong>Hasn't completed a scrape since it was set up (2026-12-07).</strong> Wisconsin's site rate-limits GitHub's servers (HTTP 429), so every daily run since 2026-12-07 has stopped partway. A run from our own machine on 2026-12-10 met the same limits. Since late on 2026-12-10 the scraper sends its requests more slowly; its next runs will show whether that fixes it.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="wv" class="cat-h"><span class="cat-h-name">West Virginia (WV)</span> <span class="cat-h-counts">· 2 sessions: 2 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/wv-2025" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">2,709</td><td class="cat-num" data-th="OpenStates' bills">2,710</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/wv-2026" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">2,975</td><td class="cat-num" data-th="OpenStates' bills">2,976</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> No bill text: this copy was rebuilt from the raw scrape history, which holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text. 1 of the 2,710 bills OpenStates lists is not here.</li>
+<li><strong>2026 Regular Session:</strong> 1 of the 2,976 bills OpenStates lists is not here.</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+<details class="cat-state">
+<summary><h3 id="wy" class="cat-h"><span class="cat-h-name">Wyoming (WY)</span> <span class="cat-h-counts">· 3 sessions: 1 upcoming · 2 archived</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-archived" aria-hidden="true"></i><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i></span></summary>
+<div class="cat-body">
+<div class="cat-tablewrap"><table class="cat-table"><thead><tr><th>Session</th><th><a href="#glossary">Status</a></th><th class="cat-num">Our bills</th><th class="cat-num">OpenStates' bills</th><th><a href="#glossary">Health</a></th></tr></thead><tbody>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/wy-2025" target="_blank" rel="noopener">2025 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">556</td><td class="cat-num" data-th="OpenStates' bills">556</td><td data-th="Health">known gaps</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-archive/wy-2026" target="_blank" rel="noopener">2026 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td class="cat-num" data-th="Our bills">335</td><td class="cat-num" data-th="OpenStates' bills">335</td><td data-th="Health">no known issues</td></tr>
+<tr><td data-th="Session"><a href="https://github.com/govbot-data/wy-2027" target="_blank" rel="noopener">2027 Regular Session</a></td><td data-th="Status"><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td class="cat-num" data-th="Our bills">0</td><td class="cat-num" data-th="OpenStates' bills">208</td><td data-th="Health">known gaps</td></tr>
+</tbody></table></div>
+<p><strong>What's missing or incomplete:</strong></p><ul class="cat-gaps">
+<li><strong>2025 Regular Session:</strong> No bill text: this copy was rebuilt from the raw scrape history, which holds no bill text, and text was never extracted for it. Where a bill lists versions in its metadata.json, they link to the official text.</li>
+<li><strong>2027 Regular Session:</strong> OpenStates lists 208 more bills than our copy (both counted 2026-12-10).</li>
+</ul>
+<p class="cat-top"><a href="#top">↑ Back to top</a></p>
+</div></details>
+</div></section>
+<section class="gl-sec cat-sec"><div class="gl-wrap gl-narrow">
+<h2 id="glossary" class="gl-h2">Glossary</h2>
+<p class="gl-p">Govbot uses these words the same way everywhere: on this page, in each repo's README, and in our own monitoring. Other pages link here.</p>
+<p class="gl-p"><strong>Session status:</strong></p>
+<table class="cat-table cat-gloss"><thead><tr><th>Word</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span></td><td>Announced, not started.</td></tr>
+<tr><td><span class="cat-st"><i class="cat-mk cat-mk-active" aria-hidden="true"></i>active</span></td><td>In session, and we scrape it: daily, unless its section says otherwise.</td></tr>
+<tr><td><span class="cat-st"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i>failing</span></td><td>We run a scraper for it, but no new data comes in because something is broken, not because the session is quiet.</td></tr>
+<tr><td><span class="cat-st"><i class="cat-mk cat-mk-unscraped" aria-hidden="true"></i>unscraped</span></td><td>In session, but no scraper has started yet.</td></tr>
+<tr><td><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span></td><td>Over, not archived yet. Scraped daily until it's archived, because late actions keep coming, unless its section says otherwise.</td></tr>
+<tr><td><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td>Over. A frozen copy is in <span class="gl-mono">govbot-archive</span>.</td></tr>
+<tr><td><span class="cat-st"><i class="cat-mk cat-mk-missing" aria-hidden="true"></i>missing</span></td><td>Over, and no copy exists.</td></tr>
+</tbody></table>
+<p class="gl-p">A special session the state files under its regular session has no status of its own: it's a note on that session.</p>
+<p class="gl-p"><strong>Health:</strong> one or more of these, in this order. How a session's health is judged will grow; the words stay fixed.</p>
+<table class="cat-table cat-gloss"><thead><tr><th>Word</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><strong>behind</strong></td><td>OpenStates has newer actions than our copy. A catch-up is scheduled or running.</td></tr>
+<tr><td><strong>known gaps</strong></td><td>Something is missing or incomplete (bills, votes, bill text or the whole session). Details under the table.</td></tr>
+<tr><td><strong>upstream</strong></td><td>The fix is in OpenStates (its scraper, or a session it doesn't list), not in govbot.</td></tr>
+<tr><td><strong>no known issues</strong></td><td>We don't know of anything missing. It isn't proof that nothing is.</td></tr>
+</tbody></table>
+<p class="gl-p cat-footer"><em>Generated from the session list on 2026-12-10; repo links checked 2026-12-11 06:20 UTC.</em></p>
+</div></section>
+</div>
+<script>(function(){function openTo(h){if(!h||h.length<2)return;var el=document.getElementById(decodeURIComponent(h.slice(1)));for(var d=el&&el.closest('details');d;d=d.parentElement&&d.parentElement.closest('details'))d.open=true;}document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href^="#"]');if(a)openTo(a.getAttribute('href'));},true);window.addEventListener('hashchange',function(){openTo(location.hash);});if(location.hash){openTo(location.hash);var t=document.getElementById(decodeURIComponent(location.hash.slice(1)));if(t)setTimeout(function(){t.scrollIntoView();},0);}document.querySelectorAll('[data-cat-all]').forEach(function(b){b.addEventListener('click',function(){var open=b.getAttribute('data-cat-all')==='open';document.querySelectorAll('.cat-state').forEach(function(d){d.open=open;});});});})();</script>

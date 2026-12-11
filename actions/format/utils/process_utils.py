@@ -3,7 +3,9 @@ from typing import Optional
 from pathlib import Path
 from collections.abc import Callable
 from handlers import bill, vote_event, event
+from utils.bill_guards import BillGuards
 from utils.file_utils import record_error_file
+from utils.log_jsonl import append_votes
 from utils.timestamp_tracker import write_latest_timestamp_file, LatestTimestamps
 
 
@@ -15,6 +17,9 @@ def route_handler(
     DATA_PROCESSED_FOLDER: Path,
     latest_timestamps: LatestTimestamps,
     output_folder: Path,
+    first_seen: Optional[str] = None,
+    pending_votes: Optional[dict[Path, list]] = None,
+    guards: Optional[BillGuards] = None,
 ) -> Optional[str]:
 
     if "bill_" in filename:
@@ -25,6 +30,8 @@ def route_handler(
             DATA_NOT_PROCESSED_FOLDER,
             filename,
             latest_timestamps,
+            first_seen=first_seen,
+            guards=guards,
         )
         return "bill" if success else None
 
@@ -36,6 +43,8 @@ def route_handler(
             DATA_NOT_PROCESSED_FOLDER,
             filename,
             latest_timestamps,
+            first_seen=first_seen,
+            pending_votes=pending_votes,
         )
         return "vote_event" if success else None
 
@@ -65,10 +74,16 @@ def process_and_save(
     latest_timestamps: LatestTimestamps,
     output_folder: Path,
     expected_session: Optional[str] = None,
+    first_seen: Optional[str] = None,
 ) -> dict[str, int]:
     bill_count = 0
     event_count = 0
     vote_event_count = 0
+    # Each bill's votes are written once, after the whole scrape is read (see
+    # handle_vote_event).
+    pending_votes: dict[Path, list] = {}
+    # Guards on tonight's bills (empty fields kept, scraper regressions flagged).
+    guards = BillGuards(DATA_NOT_PROCESSED_FOLDER, STATE_ABBR, first_seen)
 
     for filename, data in data:
         session = data.get("legislative_session")
@@ -89,8 +104,8 @@ def process_and_save(
             )
             continue
 
-        # This repo is meant to hold exactly one session's data (see
-        # actions/pipeline-manager/close_session.py). If the scraper repo
+        # This repo is meant to hold exactly one session's data (a session pair
+        # from actions/pipeline-manager/jurisdictions.yml). If the scraper repo
         # feeding this run isn't properly session-scoped, don't silently
         # create a second sessions/{id}/ folder here — route it to errors
         # for a human to notice instead.
@@ -112,6 +127,9 @@ def process_and_save(
             DATA_PROCESSED_FOLDER,
             latest_timestamps,
             output_folder,
+            first_seen=first_seen,
+            pending_votes=pending_votes,
+            guards=guards,
         )
         if result not in ("bill", "event", "vote_event"):
             print(f"⚠️ Unrecognized result from handler for {filename}: {result}")
@@ -123,6 +141,9 @@ def process_and_save(
             event_count += 1
         elif result == "vote_event":
             vote_event_count += 1
+    for bill_dir, lines in pending_votes.items():
+        append_votes(bill_dir, lines, STATE_ABBR)
+    guards.finish()
     write_latest_timestamp_file(output_folder, latest_timestamps)
     print("\n✅ File processing complete.")
     return {

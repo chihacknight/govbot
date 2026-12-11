@@ -10,6 +10,14 @@
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/chihacknight/govbot/main/actions/govbot/scripts/install-nightly.sh)"
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/chihacknight/govbot/main/actions/govbot/scripts/install-nightly.ps1 | iex
+```
+
+It installs `govbot.exe` with four DLLs next to it (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`, `msvcp140_1.dll`). They are Microsoft's Visual C++ redistributable files, shipped with govbot so nothing has to be installed first. govbot needs Windows 10 (1903 or later) or Windows 11. It also uses `DirectML.dll`, which every Windows 10/11 desktop has, so Windows Server Core isn't supported.
+
 ### 2. Run govbot
 
 ```bash
@@ -45,10 +53,149 @@ govbot logs                # stream legislative activity as JSON Lines
 govbot logs | govbot tag   # process and tag data
 govbot build               # generate RSS feeds
 govbot load                # load bill metadata into DuckDB
+govbot index bills         # show which bills changed since the index was built (builders land in follow-up PRs)
+govbot query catalog --jurisdiction il   # every bill as one compact JSON row (cached; for the Desktop Explorer)
+govbot query bill --jurisdiction il --identifier "HB 304"   # one bill in full, with its roll calls
+govbot roster --state wy   # download who holds each seat (wy + federal) into govbot_data/roster/
+govbot sign verify --keyring keyring.json msg.json   # check a P2P signed message
+govbot locate              # address (on stdin) to your district numbers
 govbot delete all          # remove all downloaded data
 govbot update              # update govbot to latest version
 govbot --help              # see all commands and options
 ```
+
+### AI summaries: `govbot summarize`
+
+`govbot summarize --jurisdiction il --bill "HB 1" --backend fake` writes a short summary of a
+bill to `summaries.json` in your workspace (`<workspace>/country:us/state:il/sessions/<session>/summaries/`).
+It reads the extracted bill text (`bill_content_*_extracted.txt`), or the official abstract when
+there is no text, never the title alone, and says nothing for a bill with neither. Pick bills
+with `--bill` (repeatable), `--tag NAME` (the bills a tag matched), `--limit N` or `--all`; a
+whole state is never the default. A bill is run again only when its text, the prompt or the
+model changed (`--force` overrides, `--dry-run` shows what would run). Progress is one JSON
+line per bill on stderr, totals on stdout. `govbot query bill` and `query bills` return the
+summary labelled "AI summary", and Desktop shows it the same way. **Only `--backend fake` exists
+so far**: it repeats the bill's first sentence, to exercise everything else without a model.
+
+### Signed messages: `govbot sign`
+
+The first piece of P2P scraping and distribution: an ed25519 signed envelope (DSSE) that the
+job list, a volunteer's result and a dataset's signed head all use. `src/signing.rs`.
+
+```bash
+govbot sign keygen --dir keys --name publisher          # keys/publisher.key (secret) + .pub
+govbot sign trust --keyring keyring.json --public keys/publisher.pub --role work --note "govbot publisher"
+govbot sign sign --key keys/publisher.key --type work work.json > work.signed.json
+govbot sign verify --keyring keyring.json work.signed.json   # prints the payload; exit 1 if not trusted
+```
+
+A key only verifies for the roles the keyring gives it (`work`, `result`, `head`), so a volunteer's
+`result` key can never sign a job list. A work list or head also carries a signed `subject` (a
+dataset id, or `work`), `sequence`, `issued_at` and `expires_at`: `verify` refuses one that has
+expired, and with `--state seen.json --subject us-wy-legislation` it also refuses a rollback (an older
+sequence) or equivocation (the same sequence, different content). The state file fails closed: if it
+is damaged, verify stops instead of starting over. On Windows a secret key must be written under your
+user folder.
+
+### Contribute a computer: `govbot contribute` (proof of concept)
+
+Volunteers run OpenStates scrapes on their own machine instead of GitHub Actions. `src/contribute.rs`.
+
+```bash
+govbot contribute init                     # makes the worker key; send us the public key it prints
+govbot contribute run --once --keyring keyring.json --work https://intake.example --intake https://intake.example
+govbot contribute submit <run dir> --intake <dir or url>   # resend a run that failed to send
+govbot contribute run --daemon --keyring keyring.json --work <url> --intake <url>  # keep going: each job once a day
+govbot contribute status                   # running or not, last runs, bytes used, results waiting to send
+govbot contribute service install --keyring keyring.json --work <url> --intake <url>  # systemd (Linux), launchd (macOS), a scheduled task (Windows)
+govbot contribute service uninstall
+govbot contribute land <result.json> --intake <dir> --work work.signed.json --keyring keyring.json \
+  --existing <scraper repo>/_data/ar --out land        # publisher side; or --first-scrape
+```
+
+`run` takes a job from the publisher's signed job list that names this machine's key, scrapes it in
+Docker (digest-pinned image, your own user, all caps dropped, read-only root, CPU, memory, disk and
+time limits, a polite request rate), signs the result and sends it. The container can still reach
+your local network until there is an egress policy. `land` checks the signature,
+the tarball, the file shapes, the change against our data and a spot check of bill pages on the
+state's own hosts. Exit 0 land, 2 hold, 1 reject, 3 could not check. Docker is required.
+
+The daemon checks the work list every `--poll-minutes` (15), runs each job delegated to it at most
+once every `--every-hours` (24), waits an hour after a failed run, resends finished results that
+did not reach the intake (up to 72 hours old), keeps the last 5 run folders per job (never one still
+waiting to be sent) and writes every step to `<home>/events.jsonl`. One daemon or `run --once` at a
+time per `--home`. `service install` runs this govbot binary (or `--exe`), and refuses one in a temp
+folder, a Homebrew Cellar path or a folder other users can write. A service on Linux stops at logout unless
+lingering is on (`sudo loginctl enable-linger $USER`, for servers). On Windows it is a Task
+Scheduler task for you alone (no admin): it starts at logon, runs while you are logged on (as Docker
+Desktop does), with no window and at below-normal priority, and starts again within 5 minutes if it
+stops. There the govbot it runs must be under your user folder or Program Files.
+
+### The legislator roster
+
+`govbot roster --state mn` saves the current legislators of Minnesota, plus Congress (`us`), to
+`govbot_data/roster/<state>.json`. Each person has an Open States id, name, party, chamber and the
+seat they hold (`district` exactly as Open States writes it; Congress members also carry `state`
+and a `bioguide` id). The files are built from the public-domain Open States people data and published at
+`https://getgovbot.org/roster/<state>.json`; govbot sends the saved ETag, so re-running
+costs one small request when nothing changed. Change the source with `--url-base`.
+
+Offline: build the files with `python3 scripts/build_people_roster.py --people-dir <openstates/people checkout>
+--output /tmp/people.json --by-district /tmp/roster`, then `govbot roster --from-file /tmp/roster/wy.json`
+for each file you want. Rust code reads a roster with `govbot::roster::load_roster(govbot_data, "wy")`.
+
+### Audit your politicians: `govbot reps` and `govbot audit`
+
+```bash
+govbot reps  --state il --lower 12 --upper 6 --cd 7          # who represents that place (JSON)
+echo "<street address>" | govbot reps --address-stdin --yes-send-to-census   # one request to the U.S. Census geocoder
+govbot audit --state il --lower 12 --upper 6 --cd 7 --tags housing,schools [--since 90d]
+```
+
+`reps` needs the rosters (`govbot roster --state il`). `audit` reads only the bills named in the
+`govbot tag` files for the issues you ask for, then lists, for each politician, what they sponsored
+and co-sponsored, their roll-call votes (yes, no, didn't vote) with the roll call's result, the share of
+roll calls missed, and a newest-first feed. Every item carries its citation and the name-match
+confidence; names that cannot be matched safely are listed under `unmatched`, never guessed. An issue
+with no definition in `govbot.yml` is skipped and noted. Output shapes: `schemas/govbot.reps.schema.json`,
+`schemas/govbot.audit.schema.json`.
+
+### Built-in issue topics: `govbot issues`
+
+```bash
+govbot issues --list                        # the twelve topics as JSON
+govbot issues --add housing,schools         # write them into ./govbot.yml (existing topics are kept)
+govbot issues --define renter-protections --description "Eviction limits, rent caps" [--keywords a,b]   # a topic of your own, same threshold; keywords default to the description's words
+govbot issues --remove housing,renter-protections   # take topics out of govbot.yml (comments kept); prints {removed, missing}; tag files already made stay
+```
+
+The twelve (housing, schools, policing, climate, taxes, health, transit, guns, abortion, immigration, labor, voting)
+carry `include_keywords` and a 0.72 threshold; without keywords a topic matches almost nothing. Desktop's issue
+chips and the MCP's `save_my_values` (`presets`) both use this one list (`src/issues.rs`).
+
+### Find your districts: `govbot locate`
+
+```bash
+echo "345 Kellogg Blvd W, Saint Paul, MN 55102" | govbot locate
+govbot locate --manual mn sldu:65 sldl:65b cd:4    # no lookup at all
+```
+
+Your address goes to the U.S. Census Bureau's free geocoder from your computer; govbot keeps only your district numbers.
+
+The address is read from stdin (never an argument, so it stays out of your shell history and process list), sent once over HTTPS, and never written, logged or printed. Of the Census's answer govbot keeps only a `home:` block in `govbot.yml` (comments and other keys are left alone) and prints the same JSON:
+
+```yaml
+home:
+  state: mn
+  divisions:
+  - {ocd: ocd-division/country:us/state:mn/sldl:65b, kind: sldl, vintage: ACS2025_Current, layer: 2024 State Legislative Districts - Lower}
+  resolved_at: 2026-11-29T12:00:00Z
+```
+
+- `--vintage auto` (default) uses the Census's `ACS2025_Current` vintage (119th Congress) until 2027-01-03, then `Current_Current`. Pass a vintage name to override.
+- `--dry-run` prints without writing `govbot.yml`.
+- Exit code 3 means the Census found no match (check the street and ZIP, or use `--manual`); 4 means the Census service could not be reached.
+- Nebraska has only an upper chamber and DC only wards (recorded as `sldu`); at-large seats are `cd:at-large`; named districts (Massachusetts, New Hampshire, Vermont) are kept as lowercase slugs such as `14th_suffolk`.
 
 ## Contribute
 

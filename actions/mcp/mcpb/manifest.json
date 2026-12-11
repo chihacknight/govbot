@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "govbot",
   "display_name": "govbot — U.S. Legislation",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Ask about your representatives using government data cloned to your own computer.",
   "long_description": "govbot turns every U.S. legislature into a git repository you can clone. This extension lets you ask questions about it in plain language — who represents you, what they have sponsored, and how they have voted — answered from data on your own machine, with a citation back to the exact file for every claim.\n\nNothing you ask leaves your computer. There is no account, no API key, and no server keeping a record of what you looked up. You are never asked for your address.\n\nCoverage is uneven and the extension says so: some states publish every roll-call vote, some publish only totals, and some publish none at all. Where the data cannot answer a question, it tells you that instead of guessing.",
   "author": {
@@ -49,21 +49,20 @@
     "workspace": {
       "type": "directory",
       "title": "Workspace folder",
-      "description": "Where your configuration and the cloned legislation are kept. You own this folder and can publish or delete it at any time.",
-      "default": "${HOME}/govbot-workspace",
+      "description": "Where your configuration and the cloned legislation are kept. Leave blank to use govbot-workspace in your home folder. You own this folder and can publish or delete it at any time.",
       "required": false
     },
     "govbot_binary": {
       "type": "string",
-      "title": "Path to the govbot command-line tool",
-      "description": "Leave blank to look in ~/.govbot/bin and then on PATH. Install it with the one-line installer at github.com/chihacknight/govbot.",
+      "title": "Use your own govbot command-line tool (optional)",
+      "description": "Leave blank to use the copy built into this extension. If you already use the govbot command line and want Claude to run that one, enter its full path.",
       "default": "",
       "required": false
     }
   },
   "compatibility": {
     "claude_desktop": ">=0.10.0",
-    "platforms": ["darwin", "win32", "linux"],
+    "platforms": ["darwin"],
     "runtimes": { "node": ">=20.0.0" }
   }
 }

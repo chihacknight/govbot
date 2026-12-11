@@ -1,0 +1,112 @@
+{
+  "result": {
+    "input": {
+      "address": {
+        "address": "24 Beacon St, Boston, MA 02133"
+      },
+      "vintage": {
+        "isDefault": false,
+        "id": "425",
+        "vintageName": "ACS2025_Current",
+        "vintageDescription": "ACS2025 Vintage - Current Benchmark"
+      },
+      "benchmark": {
+        "isDefault": true,
+        "benchmarkDescription": "Public Address Ranges - Current Benchmark",
+        "id": "4",
+        "benchmarkName": "Public_AR_Current"
+      }
+    },
+    "addressMatches": [
+      {
+        "tigerLine": {
+          "side": "L",
+          "tigerLineId": "85705384"
+        },
+        "geographies": {
+          "Counties": [
+            {
+              "GEOID": "25025",
+              "STATE": "25",
+              "BASENAME": "Suffolk",
+              "NAME": "Suffolk County",
+              "CENTLAT": "+42.3487288",
+              "CENTLON": "-070.9857079"
+            }
+          ],
+          "2024 State Legislative Districts - Upper": [
+            {
+              "GEOID": "25D18",
+              "STATE": "25",
+              "BASENAME": "Norfolk and Suffolk",
+              "NAME": "Norfolk and Suffolk District",
+              "CENTLAT": "+42.2059936",
+              "CENTLON": "-071.2046485",
+              "LSY": "2024"
+            }
+          ],
+          "2024 State Legislative Districts - Lower": [
+            {
+              "GEOID": "25136",
+              "STATE": "25",
+              "BASENAME": "14th Suffolk",
+              "NAME": "14th Suffolk District",
+              "CENTLAT": "+42.2589429",
+              "CENTLON": "-071.1313491",
+              "LSY": "2024"
+            }
+          ],
+          "119th Congressional Districts": [
+            {
+              "GEOID": "2507",
+              "STATE": "25",
+              "BASENAME": "7",
+              "NAME": "Congressional District 7",
+              "CENTLAT": "+42.3055203",
+              "CENTLON": "-071.0794980"
+            }
+          ],
+          "States": [
+            {
+              "GEOID": "25",
+              "STATE": "25",
+              "BASENAME": "Massachusetts",
+              "NAME": "Massachusetts",
+              "CENTLAT": "+42.1618490",
+              "CENTLON": "-071.4975238"
+            }
+          ],
+          "Census Tracts": [
+            {
+              "GEOID": "25025140202",
+              "STATE": "25",
+              "BASENAME": "1402.02",
+              "NAME": "Census Tract 1402.02",
+              "CENTLAT": "+42.2490705",
+              "CENTLON": "-071.1173642"
+            }
+          ]
+        },
+        "coordinates": {
+          "x": -71.117044410081,
+          "y": 42.253150925655
+        },
+        "addressComponents": {
+          "zip": "02136",
+          "streetName": "BEACON",
+          "preType": "",
+          "city": "BOSTON",
+          "preDirection": "",
+          "suffixDirection": "",
+          "fromAddress": "20",
+          "state": "MA",
+          "suffixType": "ST",
+          "toAddress": "42",
+          "suffixQualifier": "",
+          "preQualifier": ""
+        },
+        "matchedAddress": "24 BEACON ST, BOSTON, MA, 02136"
+      }
+    ]
+  }
+}

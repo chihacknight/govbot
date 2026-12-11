@@ -1,0 +1,12 @@
+{
+ "generated_at": "2026-01-01T00:00:00Z",
+ "people": [
+  {"chamber": "lower", "district": "12", "family": "Filer", "given": "Fran", "name": "Fran Filer", "ocd_person": "ocd-person/00000000-0000-0000-0000-000000000001", "other_names": [], "party": "Republican", "start": "2025-01-01"},
+  {"chamber": "lower", "district": "33", "family": "Love", "given": "Lee", "name": "Lee Love", "ocd_person": "ocd-person/00000000-0000-0000-0000-000000000002", "other_names": ["Leland Love"], "party": "Democratic", "start": "2025-01-01"},
+  {"chamber": "lower", "district": "58", "family": "Love", "given": "Lou", "name": "Lou Love", "ocd_person": "ocd-person/00000000-0000-0000-0000-000000000003", "other_names": [], "party": "Republican", "start": "2025-01-01"},
+  {"chamber": "upper", "district": "5", "family": "Nethercott", "given": "Nell", "name": "Nell Nethercott", "ocd_person": "ocd-person/00000000-0000-0000-0000-000000000004", "other_names": [], "party": "Republican", "start": "2025-01-01"},
+  {"chamber": "upper", "district": "27", "family": "Geringer", "given": "Gus", "name": "Gus Geringer", "ocd_person": "ocd-person/00000000-0000-0000-0000-000000000005", "other_names": [], "party": "Republican", "start": "2023-01-01"}
+ ],
+ "schema": 1,
+ "state": "wy"
+}

@@ -1,0 +1,280 @@
+# Govbot Desktop
+
+The easy way to connect govbot to Claude. The app is one screen built around a folder you choose (the bar under the header: **Change…**,
+**Show in Finder**), then three sections:
+
+1. **Connect Claude** (top): one click to connect govbot to Claude Code or Claude Desktop, then ask
+   Claude about bills, votes and legislators.
+2. **Data**: what Govbot has in the chosen folder (jurisdictions already downloaded come first, with
+   size and last update, under a summary line), then one Download button per state for its latest data (the current session).
+   Earlier sessions (the archive, often several GB) sit behind an **Other versions** link,
+   and the app shows the archive's size and asks before downloading it.
+3. **Contribute your computer** (coming soon): lend your home connection to scrapers that
+   cloud servers can't reach.
+ Answers come from data on your computer, with a citation for every claim.
+There is nothing else to install: no Node, no Rust, no terminal.
+
+## How it works
+
+The app is a small Tauri window around two programs it ships with:
+
+| Program | From | Job |
+|---|---|---|
+| `govbot` | `actions/govbot` (Rust CLI) | Lists, downloads, updates and deletes data (`clone --list --json`, `clone`, `delete`); reads bills for the Explorer (`query catalog`, `query bill`) |
+| `govbot-mcp` | `actions/mcp`, compiled by Bun into one file | The MCP server Claude runs; needs no Node |
+
+On every launch the app copies both into `~/.govbot/bin/` (where `install-nightly.sh` puts
+the CLI and where the MCP server already looks for it) and makes the data folder: `~/govbot-workspace`, the
+MCP server's default workspace, until you choose another (below). It replaces copies it put there itself (recorded in
+`~/.govbot/bin/.govbot-desktop-installed.json`) and, for the CLI, someone else's copy when the app's
+release number is higher (`govbot --version`, numbers only; nightly and `+dev` parts are ignored; logged as
+`replaced_older_cli`). An equal or newer one, or one that won't say its version, is kept and logged as
+`kept_existing`; the app runs its bundled CLI for its own Data commands either way. The Home page ends with
+About lines (the `versions` command, `src/aboutVersions.ts`): the app's version, and the `govbot` command's
+version and whether it is the app's own. The app, the CLI and the Claude extension are one version
+(`VERSION`, `scripts/versions.py`). Then:
+
+- **Claude Code:** `claude mcp add govbot --scope user -e GOVBOT_WORKSPACE=… -e GOVBOT_BIN=… -- ~/.govbot/bin/govbot-mcp`.
+  Status is `claude mcp get govbot`; Disconnect is `claude mcp remove --scope user govbot`. If replacing an existing entry fails, the old one is put back
+  (`claude mcp add-json`).
+- **Claude Desktop:** adds `mcpServers.govbot` to its `claude_desktop_config.json`
+  (Mac: `~/Library/Application Support/Claude/`, Windows: `%APPDATA%\Claude\`, Linux, where
+  only community builds exist: `~/.config/Claude/`), after saving a dated
+  `claude_desktop_config.govbot-backup-*.json` next to it. Other servers and settings are kept;
+  a config that isn't valid JSON is never overwritten. Its keys keep their order, a symlinked config is written
+  through the link, and only the newest five backups are kept. Restart Claude Desktop afterwards.
+- **Links to a bill:** `govbot://bill/<state>/<session>/<bill>` (for example `govbot://bill/il/104th/HB1369`)
+  opens the bill panel; the panel's "Copy link" button makes one. The scheme is declared in
+  `tauri.conf.json` (`plugins.deep-link`), so the .deb, .rpm, macOS bundle and Windows installer register
+  it; an AppImage registers it at start (`register_all`), and a development build only when `GOVBOT_REGISTER_LINKS` is set. On Linux and Windows the OS
+  starts a second copy for each link, and `tauri-plugin-single-instance` hands it to the running window.
+  A link is read strictly (`src/explorer/deepLink.ts`), and if the state isn't downloaded the app asks
+  before downloading it. Links don't work from `tauri dev` on macOS (needs an installed bundle).
+- **Data:** jurisdictions and their repos come from the repo's `catalog.json` (`history` repos are
+  the archive; `session` and `live` repos are the current session). What's downloaded, and its
+  size, comes from `govbot clone --list --json --govbot-dir ~/govbot-workspace/govbot_data`. The page
+  asks twice: first with `--no-sizes` (instant), then in the background for sizes, because
+  measuring walks every file and takes 30 s or more for big states.
+  After a download finishes the app runs `govbot query catalog` once for that state, so the Explorer's
+  bill list is already cached (about 15 s to build for Illinois, 0.5 s to read back).
+  Downloads run `govbot clone <code>:current` or `<code>:archive`; Delete runs the same with
+  `govbot delete`.
+
+Outside programs are always run with an argument list, never a shell string. The app finds
+`claude` through the login shell's `PATH` on Mac and Linux, because apps opened from the Dock
+or a menu don't get it; on Windows it also looks for `claude.exe`/`claude.cmd` in
+`%USERPROFILE%\.local\bin` and `%APPDATA%\npm`. Windows runs them without flashing a console.
+
+## Explorer
+
+The header's **Explorer** searches and browses the bills you downloaded, read from this
+computer (it replaces the website's Explore Legislation page). Pick a jurisdiction, then
+search by bill number, title or sponsor and filter by session, chamber, last action and
+topic; columns sort, and a bill opens in a side panel with its status, sponsors, roll-call
+votes, actions, text and sources. Each Data tile you've downloaded has an **Explore** button,
+and a finished download offers one too.
+
+- Rows come from `govbot query catalog --jurisdiction <code>` (cached per repo by the CLI:
+  the first read of a big state takes a few seconds, later ones well under a second); the
+  panel from `govbot query bill`. Filtering, search and sort run in the window
+  (`src/explorer/explorer.ts`).
+- With two or more downloaded, the picker's **All downloaded** searches every state at once
+  (`src/explorer/search.ts`: same rules, results grouped by state under its flag (`flags.ts`, the site's flag files, shared with Home), newest first, capped with
+  a per-state minimum so a small state isn't crowded out). **Export CSV** saves the rows
+  you're looking at (`csv_export.rs`: the save dialog is opened there, not in the window, and the file is written only to the path it returns).
+- **Recent** (a strip above the search, `RecentStrip.svelte`, `recent.ts`) lists what moved in
+  the last 7, 30 or 90 days across everything you downloaded: bills that became law, passed a
+  chamber, or are new (the newest 3 of each, up to 25 on request). A bill's kind comes from
+  the newest action's Open States classifications (`latest_action_class` in the catalog row),
+  or its wording when it has none, with the same rules as the bill panel's timeline
+  (`billPanel.ts`). Catalogs are read once and kept by `catalogStore.ts`, shared with the
+  all-states search; a state that can't be read is named and the rest still show.
+- **Map** (the first tab, until you pick another) shades every state by how many bills you
+  downloaded for it (the website's old heat map: steps from quantiles of the counts, a hatch
+  for what isn't here; `src/explorer/map.ts`; the legend gives the fewest bills for each
+  shade), with Congress, the territories and DC (too small to click) as chips and a List
+  view of the same. A state opens its bills; one that isn't here opens Data, filtered
+  to it. Counts come from `explorer_overview` (`overview.rs`), which reads the same cached
+  catalog in Rust and sends the window only the counts; a state that can't be read is
+  named and the others still show. Outlines: `src/explorer/us-states.json`, rebuilt by `scripts/make-us-states.mjs` from
+  us-atlas 3.0.1 `states-10m.json` (ISC; a redistribution of the US Census Bureau's 2017
+  cartographic boundary files, public domain), projected with d3's Albers USA (Alaska and
+  Hawaii as the usual insets). The exact pinned install and run command is in the script's header. Puerto Rico and the territories are left out.
+  (The first version of this file came from the site's old Explore Legislation map, #160,
+  which didn't record how it was made.)
+- **AI summary**: when `govbot summarize` has written a summary for the bill (it keeps them in
+  your folder, beside the tag files), the bill panel shows it at the top, labelled "AI
+  summary", with what it was based on, the model and the day, and a reminder that it can be
+  wrong. It is never shown as the bill's own text or abstract. Nothing writes summaries yet
+  from the window; this only displays them.
+- **People** (the Map | Bills | People switch) lists who holds each seat, with party, district
+  and the bills they sponsor in your download; a bill opens in the same panel, and the panel
+  marks sponsors' party. It reads the roster `govbot roster --state <code>` saves in
+  `<data folder>/roster/<code>.json` (Congress uses `us.json`). A data download fetches that roster afterwards (the
+  only network use here; a failure is logged and never fails the download), and the list
+  offers to try again if it's missing.
+- `npm test` runs the Explorer's logic tests (`tests/*.test.mjs`, Node 22.18+, no framework).
+
+## My Politicians
+
+The third tab (`src/politicians/`) shows what the person's own legislators did on the issues
+they care about, read from data on this computer.
+
+- **Setup**: state and districts (or an address lookup: the address goes once, on stdin, to
+  `govbot locate --dry-run`, which asks the Census geocoder; only the district numbers are
+  kept), then issues (the 12 built-in chips, or words of the person's own), then the data:
+  - the state's current session and the rosters;
+  - `govbot issues --define/--add` writes the definitions into the workspace's `govbot.yml`;
+  - `govbot logs … | govbot tag --overwrite` scores the state's bills (`my_tag`,
+    `src-tauri/src/politicians.rs`);
+  - the dashboard opens. Congress follows in the background (`congress.svelte.ts`).
+- **Dashboard**: `govbot audit` (`my_audit`) gives a card per politician and a feed, each item
+  with its citation; a bill opens in the Explorer's panel. Each visit first runs
+  `govbot issues --add` (`my_issues`): when the built-in definitions changed (`presets`), the
+  bills are scored again while the last look stays up.
+- **Stored**: localStorage `govbot-my-politicians` (state, districts, issues, the person's own
+  issue words, which setup was scored) and `govbot-my-politicians-audit` (the last audit). No
+  address, ever. Forget me clears both, stops running work (`my_cancel`), and takes
+  the topics this tab added out of `govbot.yml` (`my_forget`, `govbot issues --remove`); topics that
+  were there before stay. The tab remembers which topics it added in `govbot-my-politicians-added`.
+  The tag files stay, and the confirmation says so.
+- **Network**: the address lookup when asked; a roster for the state the person settles on;
+  the downloads "Get the data" starts (on a later visit, Congress waits for its own button);
+  the first `govbot tag` downloads its matching model (about 90 MB).
+- Change and Forget me bump a generation number; audit, re-scoring and the Congress job
+  check it after every await, so work for an older setup never writes or shows.
+
+## Connect states
+
+Each Claude client is always in exactly one state (`ClientState` in
+`src-tauri/src/connect.rs`; the window's `view()` in `src/routes/+page.svelte` has a case for
+every one, and `npm run check` fails if a new state isn't handled). Every state change, warning,
+error and connect/disconnect is appended to `~/.govbot/logs/desktop.log` as one JSON line, so a
+situation the app doesn't handle yet is still on record.
+
+| State | How it's detected | Card shows | Actions |
+|---|---|---|---|
+| `not_installed` | Code: no `claude` on the login PATH. Desktop: no `Claude.app` (Mac), no `%LOCALAPPDATA%\AnthropicClaude` or settings folder (Windows), no settings folder (Linux) | Not installed | Get Claude ↗ |
+| `not_connected` | No `govbot` server in Claude Code's user config (`~/.claude.json`) / Claude Desktop's `mcpServers` | Not connected | Connect |
+| `connected` | Our entry (command = `~/.govbot/bin/govbot-mcp`), program present; Code: `claude mcp get` says `✔ Connected` | Connected | Disconnect |
+| `connected_via_extension` | Desktop only: the govbot `.mcpb` extension is installed and turned on | Connected (manage it in Claude's settings; it has its own folder setting the app can't change) | none |
+| `needs_restart` | Desktop only: we wrote the entry after the running Claude Desktop started | Restart Claude | Disconnect |
+| `other_folder` | Our entry, program present, but its `GOVBOT_WORKSPACE` (none means `~/govbot-workspace`) isn't the chosen folder | Other folder ("Claude is reading ~/old, not the folder above") | Use this folder (rewrites our entry, same safety rules as Connect), Disconnect |
+| `failing` | Our entry, but the program is missing, or `claude mcp get` says `✘ Failed to connect` (its `Issue:` is shown) | Not working | Repair, Disconnect |
+| `other_setup` | A `govbot` entry this app didn't write (a manual or development setup) | Set up elsewhere | Use this app's Govbot (replaces it) |
+| `error` | The state can't be read: a config that isn't JSON, `claude` failing to run | Can't tell | Check again |
+
+Warnings (shown on the card and logged, but not states of their own):
+
+- Claude Code: govbot also set up in a project's local scope (that copy wins there).
+- Claude Code: the health check timed out, or printed a status we don't recognize.
+- Claude Desktop: govbot both as an extension and in the config (its tools appear twice).
+- Claude Desktop: the govbot extension is installed but turned off.
+
+Known gaps, not detected: Claude Code project-scope `.mcp.json` files (they live in each
+project), and whether Claude Desktop really loaded the server (`needs_restart` is inferred, and only on
+Mac; on Windows and Linux a fresh connect shows `connected` and the message says to reopen Claude).
+
+## Develop
+
+Needs Rust, Bun and Node (on Linux also WebKitGTK: `libwebkit2gtk-4.1-dev`; on Windows run
+the sidecar script from Git Bash).
+
+```sh
+cd apps/desktop
+npm install
+sh scripts/build-sidecars.sh      # builds src-tauri/binaries/govbot-<triple>, govbot-mcp-<triple>
+npm run tauri dev                 # live-reloading window
+npm run check                     # svelte-check
+(cd src-tauri && cargo test)      # backend tests, in a throwaway HOME
+npm run tauri build               # Govbot.app + .dmg in src-tauri/target/release/bundle/
+```
+
+To try it without touching your real Claude settings, start it with another home folder:
+`HOME=/tmp/govbot-try src-tauri/target/release/bundle/macos/Govbot.app/Contents/MacOS/govbot-desktop`.
+
+The mascot is a plain crop of the middle robot in `assets/govbot-mascot.jpeg`:
+`assets/govbot.png` (on its paper, the app icon: `npx tauri icon assets/govbot.png` makes
+`src-tauri/icons/`) and `assets/govbot-clear.png` (paper made transparent by
+`scripts/mascot-transparent.py`, used in the window so it sits on the page colour).
+
+The UI reuses the site's design system (`docs/src/dashboard/assets/govbot.css`) and flags;
+it opens in the light theme, and the header's Theme menu switches to the dark theme or Match
+system (saved in `localStorage["govbot-theme"]`). The look is one flat page colour, panes that
+lift off it with a soft shadow, and frosted glass for anything floating over content (the
+header menu, and the header itself once you scroll). Those surfaces are the `--app-*` tokens at
+the top of the page's styles, so a future theme only overrides tokens.
+
+## Updates
+
+The app keeps itself up to date with Tauri's updater (`src/updates.svelte.ts`,
+`plugins.updater` in `src-tauri/tauri.conf.json`):
+
+1. On launch and every 6 hours it fetches
+   `https://github.com/chihacknight/govbot/releases/latest/download/latest.json`.
+   The header's "Check for updates · v0.2.0" button checks on demand.
+2. When that names a newer version, the app downloads it in the background. The updater only
+   accepts a file signed by the updater key: its public half is in `tauri.conf.json`, so a
+   tampered or foreign download is refused ("The signature verification failed").
+3. The "Check for updates" button in the header turns into **Restart to update**. Restarting installs it
+   and opens the new version, whose first
+   launch copies its own `govbot` CLI and MCP server into `~/.govbot/bin`, so Claude gets
+   them too. Data and Claude connections are untouched.
+4. Anything that fails leaves the current version running and is logged to
+   `~/.govbot/logs/desktop.log` (`update_found`, `update_ready`, `update_installed`,
+   `update_*_failed`). A failed download or install shows a link to the download page; an
+   offline check stays silent.
+
+What each install type updates: Mac `.app` and Linux AppImage update
+in place. A Linux `.deb` installed system-wide may not be writable by the app; then the
+banner links to the download page.
+
+**Releasing a version:** nothing to do. Every merge to main that changes the app (anything
+under `apps/desktop/` except Markdown and `screenshots/`) builds every platform, signs the
+update files (`*.app.tar.gz`, `.AppImage`, `.deb`, each with a `.sig`), writes `latest.json`
+(`scripts/latest-json.py`), tags the merge commit `desktop-v<version>` and publishes it all as
+the repo's latest release, with the merged PRs as release notes. The version is MAJOR.MINOR from
+`src-tauri/tauri.conf.json` plus the next patch number after the newest release (0.1.1, 0.1.2 …),
+stamped into the build; raise MAJOR.MINOR there for a bigger release. Installed apps see a new
+release within 6 hours, or at their next launch.
+
+**The signing key:** the private half is the `TAURI_SIGNING_PRIVATE_KEY` repo secret (with
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, empty), and a copy should live in the team's password
+manager. Lose it and installed apps can never update again (people would have to reinstall
+by hand); leak it and someone could ship an update. To rotate, ship one last release signed
+with the old key whose `tauri.conf.json` carries the new public key.
+
+## Release
+
+`.github/workflows/desktop-release.yml` builds every PR that touches the app on Linux, and
+main and `workflow_dispatch` for Apple Silicon Macs (`.dmg`), Windows (x64, an NSIS installer
+with the Visual C++ runtime DLLs next to the app) and Linux (`.AppImage`, `.deb`). The Windows
+app is also built, tested and checked on every PR by `windows.yml`. The Windows installer is
+unsigned for now, so SmartScreen warns on the first run. Every merge to main that changes the app publishes them as the repo's latest release
+under fixed names (`Govbot-mac-arm64.dmg`, `Govbot-windows-x64-setup.exe`,
+`Govbot-linux-x64.AppImage`, `Govbot-linux-x64.deb`), which
+the website's download page (`docs/src/download/index.md`) links through
+`releases/latest/download/<name>`. Mac builds are signed and notarized when the Apple secrets
+listed in the workflow are set.
+
+Next: a Windows build (add it back to the workflow matrix, NSIS, with signing), and the volunteer "Helper" screen (see the plan in the
+PR description).
+
+## The folder
+
+The whole app points at one folder (the workspace). Data is downloaded to `<folder>/govbot_data`,
+and Connect passes the same folder to Claude as `GOVBOT_WORKSPACE`. **Change…** opens the system
+folder picker (`tauri-plugin-dialog`, permission `dialog:allow-open` only); **Show in Finder** uses the
+opener plugin. The choice is saved in `~/.govbot/desktop-settings.json` as `{ "workspace": "/abs/path" }`
+(`src-tauri/src/folder.rs`). The app only writes to the chosen folder and `~/.govbot`.
+
+- A picked folder must be an absolute path, a folder (made if missing), writable, not a drive root
+  and not inside `~/.govbot`. Its real path is saved.
+- A missing, unreadable or invalid settings file, or a saved folder that is gone (an unplugged drive),
+  never stops the app: it uses `~/govbot-workspace`, says why in the folder bar, and logs
+  `workspace_setting_ignored` once.
+- Changing folders moves and copies nothing. The Data section re-reads the new folder (`govbot clone
+  --list --json` against it), so a folder that already holds govbot data shows it at once. The
+  log gets `workspace_changed` with the path only.
+- Claude follows the folder only when you say so: Connect writes the chosen folder, and a Claude client
+  this app connected to another folder shows `other_folder` (below).

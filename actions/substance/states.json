@@ -1,0 +1,234 @@
+{
+ "_about": "Per-state settings for the per-bill evidence file (prototype, 2026-11-29). Says which OpenStates field, document or block of bill text counts as which source, so the program never trusts a field name. Sources the settings don't mention get one status line from source_map.csv. Regexes are Python, matched against the note/label. text_notes explain a format's known problems in words; text_caveats name the same problems as caveat codes (build.py CAVEATS), so they are never only a note. cite: what the part before 'split' must start with to be kept apart as the statute cite (IL's appropriation synopses have no cite; their first sentence is the summary's). expected_repeats: texts known to repeat across bills (check.py lists them as expected, with this pattern and why, instead of flagging them). placeholder_text: a notice the state's page shows instead of the text (a pattern per format); a version whose saved text matches it is tried_failed / placeholder_only, not have, and its PDF is pointed to. checked_on: the session someone checked the settings against; they apply to every session of the state, and lines for another session say so (sessions.py). earlier_scrape names the one session its raw commit is for. A state with no entry gets empty settings.",
+ "il": {
+  "checked_on": "104th",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "short description",
+    "note": "Illinois' 'short description' (e.g. 'NET ELECTRICITY METERING'), not a long title; the long title ('AN ACT concerning ...') is the first line of the bill text."
+   },
+   "abstracts": {
+    "source": "state_summary",
+    "label": "Synopsis As Introduced"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "Amendment",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "Public Act",
+    "source": "state_text",
+    "label_note": "the enacted law's page"
+   },
+   {
+    "match": "Governor",
+    "source": "committee_report",
+    "skip": true
+   }
+  ],
+  "cut_from_text": [
+   {
+    "source": "state_summary",
+    "label": "Synopsis As Introduced",
+    "versions": "^Introduced$",
+    "items_source": "state_statutes",
+    "items_skip": "^See Index$",
+    "items_caveat": "kept_as_printed",
+    "start": "SYNOPSIS AS INTRODUCED:",
+    "end": "(?:LRB|OMB|SDS|SRS)\\d{3}",
+    "split": "\\s{4,}",
+    "cite": "(?:\\d+ ILCS |ILCON |New Act|See Index|P\\.A\\. |\\d{5}[HS]B\\d{4})"
+   }
+  ],
+  "earlier_scrape": {
+   "session": "104th",
+   "field": "abstracts",
+   "source": "state_summary",
+   "label": "Synopsis As Introduced",
+   "raw_repo": "il-legislation",
+   "commit": "4742d3f2aca2",
+   "date": "2026-07-01",
+   "why": "OpenStates collected the synopsis until the 2026-07-01 scrape; none since 2026-07-13 (ilga.gov changed a heading from <h5> to <h2>; the scraper still looks for h5)."
+  },
+  "text_notes": {
+   "html": "The text starts with ilga.gov's page heading ('Full Text of ... Illinois General Assembly'), and line numbers run into the words ('15plants'), because each printed line is a table row on the state's page."
+  },
+  "text_caveats": {
+   "html": ["page_text_mixed_in", "line_numbers_in_text"]
+  },
+  "expected_repeats": [
+   {"pattern": "Contains (?:only )?a short title(?: provision| only)|Makes (?:a )?technical changes? (?:in|to) (?:a|the) (?:short title )?Section",
+    "why": "shell bills: filed with only a short title or a technical change, to be amended later; runs of them read the same apart from their numbers"}
+  ],
+  "placeholder_text": {
+   "html": {"pattern": "The full text of the file you requested is too large for display in this window",
+            "note": "ilga.gov shows this notice instead of the text of a long bill or amendment; govbot's extract step saved the notice as the text. The text is in the PDF version."}
+  }
+ },
+ "tx": {
+  "checked_on": "892",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "caption"
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subject index terms"
+   }
+  },
+  "version_sources": [],
+  "document_sources": [
+   {
+    "match": "^Analysis",
+    "source": "state_summary",
+    "written_by": "mixed",
+    "label_note": "a bill analysis: a staff analysis plus a section in the author's or sponsor's voice ('Statement of Intent' / 'Background and Purpose')"
+   },
+   {
+    "match": "^Fiscal Note",
+    "source": "fiscal_note"
+   },
+   {
+    "match": "^Witness List",
+    "source": "committee_report",
+    "label_note": "who testified, not what the bill does"
+   }
+  ],
+  "also_inside": [
+   {
+    "document_match": "^Analysis",
+    "source": "sponsor_statement",
+    "label": "Author's / Sponsor's Statement of Intent (a section of the analysis)"
+   }
+  ],
+  "cut_from_text": []
+ },
+ "nh": {
+  "checked_on": "2026",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "title"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^Amendment",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [],
+  "cut_from_text": [
+   {
+    "source": "state_summary",
+    "label": "Analysis (printed in the bill)",
+    "versions": ".",
+    "start": "ANALYSIS",
+    "end": "-\\s-\\s-|-{5,}|Explanation:"
+   },
+   {
+    "source": "fiscal_note",
+    "label": "Fiscal note (printed at the end of the bill, by the Legislative Budget Assistant)",
+    "versions": ".",
+    "start": "FISCAL ?NOTE",
+    "end": "\\Z"
+   }
+  ]
+ },
+ "wy": {
+  "checked_on": "2026",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "catch title"
+   },
+   "other_titles": {
+    "source": "state_title",
+    "label": "long title"
+   },
+   "abstracts": {
+    "by_note": {
+     "digest": {
+      "source": "state_title",
+      "label": "long title (OpenStates labels it 'digest'; it is not the Bill Digest)",
+      "skip_if_same_as": "other_titles"
+     },
+     "summary": {
+      "source": "state_summary",
+      "label": "summary (enacted bills)"
+     }
+    }
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^Amendment",
+    "source": "amendment_text"
+   },
+   {
+    "match": "Veto",
+    "source": "committee_report",
+    "skip": true
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^Fiscal Note$",
+    "source": "fiscal_note",
+    "label_note": "also published as HTML in the state's API (fiscalNoteHTML), which we don't collect"
+   },
+   {
+    "match": "^Bill Digest$",
+    "source": "amendment_text",
+    "label_note": "the history of actions, roll calls and amendment texts, not a summary"
+   }
+  ],
+  "cut_from_text": []
+ },
+ "usa": {
+  "checked_on": "119",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "short title"
+   },
+   "other_titles": {
+    "source": "state_title",
+    "label": "official title"
+   }
+  },
+  "version_sources": [],
+  "document_sources": [
+   {
+    "match": "^CBO:",
+    "source": "fiscal_note",
+    "label_note": "Congressional Budget Office cost estimate"
+   },
+   {
+    "match": "Rept\\.",
+    "source": "committee_report"
+   },
+   {
+    "match": "^[SH]AMDT",
+    "source": "amendment_text",
+    "label_note": "a link to the amendment's page"
+   }
+  ],
+  "cut_from_text": [],
+  "items_from_original": [
+   {
+    "kind": "xml",
+    "source": "state_statutes",
+    "label": "U.S. Code sections cited (bill XML)",
+    "regex": "legal-doc=\"usc\" parsable-cite=\"([^\"]+)\"",
+    "note": "every U.S. Code section the version's XML marks as a citation (<external-xref legal-doc='usc'>). These are references, not a list of what the bill amends: what it changes is in the prose ('is amended by striking ...')."
+   }
+  ]
+ }
+}

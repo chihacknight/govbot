@@ -87,7 +87,7 @@
         "office_group": {
           "type": "string",
           "description": "Grouping used by the dashboard's section headers.",
-          "enum": ["citywide", "council", "cps_board", "police_district_council", "cook_county", "suburban", "judicial", "state", "federal", "other"]
+          "enum": ["citywide", "council", "cps_board", "police_district_council", "us_senate", "us_house", "il_exec", "il_senate", "il_house", "cook_county", "suburban", "judicial", "state", "federal", "other"]
         },
         "district": {
           "type": ["string", "null"],
@@ -109,6 +109,17 @@
           "type": ["string", "null"],
           "description": "How the current officeholder came to the seat, when relevant to 'why this race exists' (e.g. CPS seats that were appointed vs. already elected).",
           "enum": ["elected", "appointed", "vacant", "new_seat", null]
+        },
+        "incumbent": {
+          "type": ["object", "null"],
+          "description": "The current officeholder for this seat, when it can be resolved from an authoritative roster (e.g. Chicago aldermen from the City Data Portal Ward Offices dataset). Surfaced by the frontend on a race with no confirmed candidates yet. Absent when no roster covers the seat.",
+          "additionalProperties": false,
+          "required": ["name"],
+          "properties": {
+            "name": { "type": "string", "description": "Current officeholder's full name." },
+            "party": { "type": "string", "description": "Party, spelled out; empty for nonpartisan offices (e.g. Chicago City Council)." },
+            "source": { "type": "string", "description": "URL of the authoritative roster the name came from." }
+          }
         },
         "why_note": {
           "type": ["string", "null"],
@@ -203,17 +214,19 @@
         "photo_url": { "type": ["string", "null"], "format": "uri", "description": "Official candidate photo URL, when published by the authority." },
         "money": {
           "type": ["object", "null"],
-          "description": "Campaign finance summary from the Illinois SBE, attached only when the candidate resolves unambiguously to an SBE candidate record and their committee(s). Dollar figures come straight from the committee's own D2 filings; null when no confident match.",
+          "description": "Campaign finance summary, attached only when the candidate resolves unambiguously (same office + district, surname + first initial or nickname) to one official record: the Illinois SBE for state/local races (the active candidate committees' latest D2 filings) or the FEC for U.S. House/Senate races (the candidate's two-year-cycle totals). Absent when there is no confident match.",
           "additionalProperties": false,
           "properties": {
             "committee_name": { "type": ["string", "null"], "description": "Primary political committee name." },
-            "committee_id": { "type": ["string", "null"], "description": "SBE committee ID." },
+            "committee_id": { "type": ["string", "null"], "description": "SBE committee ID, or the FEC candidate ID for a federal race." },
             "committees": { "type": "integer", "minimum": 1, "description": "Number of linked committees aggregated." },
-            "funds_raised": { "type": ["number", "null"], "description": "Total receipts across linked committees' latest D2 filings." },
-            "funds_spent": { "type": ["number", "null"], "description": "Total expenditures across linked committees' latest D2 filings." },
-            "cash_on_hand": { "type": ["number", "null"], "description": "End funds available across linked committees' latest D2 filings." },
+            "funds_raised": { "type": ["number", "null"], "description": "SBE: receipts in the linked committees' latest D2 reporting period. FEC: total receipts this cycle." },
+            "funds_spent": { "type": ["number", "null"], "description": "SBE: expenditures in the latest D2 reporting period. FEC: total disbursements this cycle." },
+            "cash_on_hand": { "type": ["number", "null"], "description": "Cash on hand at the end of the latest report (SBE D2 end funds / FEC ending cash)." },
             "as_of": { "type": ["string", "null"], "description": "When this snapshot was taken (build date), since D2Totals has no per-row date." },
-            "source_url": { "type": ["string", "null"], "description": "SBE committee-search page for verification." }
+            "source_url": { "type": ["string", "null"], "description": "The committee's own SBE page, or the candidate's FEC page, for verification." },
+            "source": { "type": ["string", "null"], "enum": ["SBE", "FEC", null], "description": "Which filing authority the figures come from." },
+            "through": { "type": ["string", "null"], "description": "FEC only: end date (YYYY-MM-DD) of the latest report the cycle totals run through." }
           }
         },
         "source": { "type": ["string", "null"], "description": "Where this candidate record was read (host or authority)." }
@@ -221,15 +234,16 @@
     },
     "PotentialCandidate": {
       "type": "object",
-      "description": "An unofficial, news-sourced name for a race — someone reported as running/exploring who has NOT been confirmed as a filed candidate. Always carries its source article(s); never a ballot record.",
+      "description": "An unofficial, news-sourced name for a race — someone reported as running/exploring, or an appointed/confirmed sitting incumbent, who has NOT been confirmed as a filed candidate for the upcoming election. Always carries its source article(s); never a ballot record.",
       "required": ["name", "sources"],
       "additionalProperties": false,
       "properties": {
         "name": { "type": "string", "description": "The person's name exactly as it appeared in coverage. Never normalized against a voter file — this is a coverage signal, not a ballot name." },
+        "party": { "type": ["string", "null"], "description": "Party, only when the source text stated it explicitly next to the name ('Democrat Jane Doe', 'Jane Doe (D)'). Never inferred; null when the coverage didn't say. May also be curated in elections_seed.json for a durably-known name." },
         "status": {
           "type": ["string", "null"],
-          "description": "How the coverage characterized the candidacy: 'announced' (declared/entered/filed to run), 'exploring' (considering/weighing/rumored), or 'reported' (named as a candidate without a clear signal verb).",
-          "enum": ["announced", "exploring", "reported", null]
+          "description": "How the coverage characterized the candidacy: 'announced' (declared/entered/filed to run), 'incumbent' (appointed/confirmed to the seat mid-term — the sitting officeholder and a presumptive candidate), 'exploring' (considering/weighing/rumored), or 'reported' (named as a candidate without a clear signal verb).",
+          "enum": ["announced", "incumbent", "exploring", "reported", null]
         },
         "mentions": { "type": "integer", "minimum": 1, "description": "Number of distinct source articles backing this name." },
         "first_seen": { "type": ["string", "null"], "description": "Earliest article date across the sources, ISO YYYY-MM-DD; null when no dates parse." },

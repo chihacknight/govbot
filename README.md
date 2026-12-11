@@ -3,7 +3,11 @@
 **Project overview and demo**  
 [![Govbot presentation video](https://img.youtube.com/vi/IFnE1oeUIXo/maxresdefault.jpg)](https://youtu.be/IFnE1oeUIXo)
 
-# 🏛️ govbot
+# 🏛️ Govbot
+
+Govbot is an open-source project of Chi Hack Night that turns every U.S. legislature's activity into open data anyone can clone, query and build on. [Know Your Ballot](https://knowyourballot.getgovbot.org/) is a free, nonpartisan voter guide built on Govbot.
+
+**Website:** [getgovbot.org](https://getgovbot.org/) · **Data:** [govbot-data on GitHub](https://github.com/orgs/govbot-data/repositories) · **Guide for AI assistants:** [llms.txt](https://getgovbot.org/llms.txt)
 
 **Every U.S. legislature, as data you can clone.** `govbot` is a terminal-native toolkit that turns government updates into git repositories you can analyze, query, and build on — no scraper to maintain, no data platform to pay for.
 
@@ -16,9 +20,21 @@
 | | |
 |---|---|
 | **56** | jurisdictions covered — all 50 states + Federal + DC + 4 territories |
-| **14,474** | distinct federal (Congress) bills, and counting |
+| **19,186** | distinct federal bills in the 119th Congress (as of Sept 30, 2026), and counting |
 | **< 1 min** | to clone every dataset |
 | **$0** | cost to tag bills — models run locally on free CI |
+
+## Table of Contents
+
+- [Example Projects](#example-projects)
+- [Quick Start](#quick-start)
+- [Legislation Data Catalogs](#data-catalogs)
+  - [Data Structure](#data-structure)
+  - [Govbot Desktop](#govbot-desktop)
+  - [Read it from an AI assistant (no install)](#read-it-from-an-ai-assistant-no-install)
+- [License](#license)
+- [Accessibility](#accessibility)
+- [Contribute](#contribute)
 
 ## Example Projects
 
@@ -34,6 +50,14 @@ Point govbot at a topic and it publishes a live feed for it. Two running today:
 ```bash
 sh -c "$(curl -fsSL https://raw.githubusercontent.com/chihacknight/govbot/main/actions/govbot/scripts/install-nightly.sh)"
 ```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/chihacknight/govbot/main/actions/govbot/scripts/install-nightly.ps1 | iex
+```
+
+It installs `govbot.exe` with four DLLs next to it (`vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll`, `msvcp140_1.dll`). They are Microsoft's Visual C++ redistributable files, shipped with govbot so nothing has to be installed first. govbot needs Windows 10 (1903 or later) or Windows 11. It also uses `DirectML.dll`, which every Windows 10/11 desktop has, so Windows Server Core isn't supported.
 
 ### 2. Set up your project
 
@@ -67,17 +91,23 @@ govbot logs | govbot tag   # process and tag data
 govbot build               # generate RSS feeds
 govbot load                # load bill metadata into DuckDB
 govbot delete all          # remove all downloaded data
-govbot update              # update govbot to latest version
+govbot update              # update govbot to the latest release (says what it found; never downgrades)
+govbot update --nightly    # the rolling nightly build instead
+govbot update --check      # only say what an update would do
 govbot --help              # see all commands and options
 ```
 
+<a id="data-catalogs"></a>
+
 # 🏛️ Govbot Legislation Data Catalogs
 
-Formatted legislation data for all 56 jurisdictions is available at [github.com/govbot-data](https://github.com/orgs/govbot-data/repositories).
+Formatted legislation data for all 56 jurisdictions is available at [github.com/govbot-data](https://github.com/orgs/govbot-data/repositories) (live, one repo per legislative session from 2027) and [github.com/govbot-history](https://github.com/orgs/govbot-history/repositories) (one repo per jurisdiction with every session up to 2026, full git history). `govbot clone` gets both; [catalog.json](catalog.json) lists every repo.
 
 - All 50 US states
 - Federal (USA)
 - DC, Puerto Rico, Guam, US Virgin Islands, Northern Mariana Islands
+
+**Just want a spreadsheet?** [Download → Download the data](https://getgovbot.org/download/#data) has every bill as CSV (all at once or one state at a time) plus JSON and a `manifest.json` for scripts — licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), see [LICENSE-DATA](LICENSE-DATA).
 
 ### Data Structure
 
@@ -90,7 +120,8 @@ Each jurisdiction has its own repo. The root of that repo IS the dataset — no 
 │       └── sessions/{session_id}/
 │           ├── bills/{bill_id}/
 │           │   ├── metadata.json      # Bill metadata + _processing timestamps
-│           │   ├── logs/              # Action/vote-event logs
+│           │   ├── action_logs.jsonl  # Every action, one per line, append-only (repos not yet converted: logs/*.json)
+│           │   ├── vote_event_logs.jsonl  # Every roll call, one per line, append-only
 │           │   └── files/             # Bill text: original .pdf/.xml/.html + *_extracted.txt
 │           └── events/                # Committee hearings, etc.
 └── .windycivi/                        # Pipeline metadata (committed & reused)
@@ -103,6 +134,47 @@ Each jurisdiction has its own repo. The root of that repo IS the dataset — no 
 Federal and state jurisdictions share one path pattern (`state:usa` for federal), so downstream tooling doesn't need special-casing.
 
 See [`actions/format/docs/DATA_STRUCTURES.md`](actions/format/docs/DATA_STRUCTURES.md) for the full schema reference (bill metadata, logs, events, error tracking).
+
+### Govbot Desktop
+
+**Govbot Desktop** is a free app for Mac, Windows and Linux. Pick a state and download its
+current session, then connect Claude Code or Claude Desktop with one click and ask about
+bills, votes and legislators, answered from data on your own computer with a citation for
+every claim. Nothing else to install. Download page:
+<https://getgovbot.org/download/>
+(source: [`apps/desktop`](apps/desktop)).
+
+### Read it from an AI assistant (no install)
+
+You don't need the CLI to explore the catalogs. Two files let any AI assistant
+(Claude, ChatGPT, etc.) read the data directly from GitHub — great from a phone:
+
+- [`llms.txt`](llms.txt) — a plain-language guide an AI reads first: the filing
+  rule that turns a jurisdiction + bill number into a fetchable URL, the bill
+  fields, discovery recipes, and guardrails (cite official sources, read the
+  timeline, don't invent bills).
+- [`catalog.json`](catalog.json) — a machine-readable directory of every
+  jurisdiction data repo plus the bill path pattern.
+
+**Try it:** paste this into Claude or ChatGPT on your phone —
+
+> Read this guide, then follow it to answer my question:
+> https://raw.githubusercontent.com/chihacknight/govbot/main/llms.txt
+>
+> Question: What's the status of Wyoming HB0001 in the 2025 session, who
+> sponsored it, and what's the official source link?
+
+This lookup-by-reading path is best for **specific** questions ("what is IL
+SB0813", "what did this sponsor introduce"). For big cross-state number-crunching,
+use the CLI + DuckDB above.
+
+## License
+
+The code in this repository is [MIT](LICENSE) licensed. The bill data Govbot publishes for download is [CC BY 4.0](LICENSE-DATA): credit "Govbot (Chi Hack Night)".
+
+## Accessibility
+
+[ACCESSIBILITY.md](ACCESSIBILITY.md) says what the Govbot site does for accessibility, what it doesn't yet, and how to report a barrier: email chn.govbot@gmail.com or use the "Accessibility barrier" issue form.
 
 ## Contribute
 

@@ -1,0 +1,894 @@
+/* ===========================================================================
+   Govbot civic theme for the mdbook docs site.
+   Loaded via additional-css (after mdbook's own CSS + govbot.css), so it wins.
+   Two jobs: (1) re-skin mdbook's chrome with the civic tokens from govbot.css,
+   (2) host the civic shell layout (sticky .gb-header/.gb-footer) + the full-bleed
+   homepage (.gb-landing). Colours come from govbot.css tokens, which already
+   switch on [data-theme]; we map mdbook's own vars onto them with !important to
+   beat mdbook's html.rust / html.coal theme classes.
+   =========================================================================== */
+
+:root {
+  --content-max-width: 1000px; /* docs prose: wider than mdBook's 750px, still a comfortable reading line */
+  --gb-header-h: var(--gb-hh, 80px); /* follows the header: 72px on phones */
+
+  /* map mdbook vars -> civic tokens (civic tokens auto-switch light/dark) */
+  --bg: var(--gb-bg) !important;
+  --fg: var(--gb-text) !important;
+  --links: var(--gb-link) !important;
+  --inline-code-color: var(--gb-gold-hi) !important;
+  --icons: var(--gb-text-muted) !important;
+  --icons-hover: var(--gb-text) !important;
+  --scrollbar: var(--gb-border-strong) !important;
+
+  --sidebar-bg: var(--gb-surface) !important;
+  --sidebar-fg: var(--gb-text-2) !important;
+  --sidebar-active: var(--gb-gold-hi) !important;
+  --sidebar-spacer: var(--gb-border) !important;
+  --sidebar-non-existant: var(--gb-text-muted) !important;
+
+  --theme-popup-bg: var(--gb-elevated) !important;
+  --theme-popup-border: var(--gb-border) !important;
+  --theme-hover: var(--gb-hover) !important;
+
+  --quote-bg: var(--gb-surface-2) !important;
+  --quote-border: var(--gb-border-strong) !important;
+  --warning-border: var(--gb-amber) !important;
+
+  --table-border-color: var(--gb-border) !important;
+  --table-header-bg: var(--gb-surface-2) !important;
+  --table-alternate-bg: var(--gb-row-alt) !important;
+
+  --searchbar-border-color: var(--gb-border) !important;
+  --searchbar-bg: var(--gb-surface-2) !important;
+  --searchbar-fg: var(--gb-text) !important;
+  --searchbar-shadow-color: var(--gb-border-strong) !important;
+  --searchresults-border-color: var(--gb-border) !important;
+  --searchresults-header-fg: var(--gb-text-2) !important;
+  --searchresults-li-bg: var(--gb-surface) !important;
+  --search-mark-bg: color-mix(in srgb, var(--gb-gold) 45%, transparent) !important;
+}
+
+/* fonts + base typography */
+html, body { font-family: var(--gb-font-sans); background: var(--gb-bg); }
+.content main h1, .content main h2, .content main h3,
+.menu-title { font-family: var(--gb-font-display); letter-spacing: -0.01em; }
+.content main a { color: var(--gb-link); }
+/* Links inside running text are underlined, not told apart by colour alone
+   (WCAG 1.4.1). The landing's own buttons and cards keep their styles. */
+.content main :is(p, li, td, blockquote) a:not(.header):not([class*="gl-"]) { text-decoration: underline; text-underline-offset: 2px; }
+.content main h1, .content main h2 { border: 0; }
+
+/* mdbook's own theme picker is replaced by the civic toggle in .gb-header */
+#theme-toggle, #theme-list { display: none !important; }
+
+/* ---------- the civic header/footer + layout offsets ---------- */
+.gb-header { position: sticky; top: 0; z-index: 1100; }
+
+/* mdbook's fixed sidebar + sticky menu-bar start BELOW our header */
+#sidebar { top: var(--gb-header-h) !important; height: calc(100vh - var(--gb-header-h)) !important; }
+#menu-bar.menu-bar.sticky { top: var(--gb-header-h) !important; }
+html { scroll-padding-top: calc(var(--gb-header-h) + var(--menu-bar-height, 50px)); }
+
+/* recolour the menu-bar itself (doc toolbar) */
+#menu-bar { background: var(--gb-surface) !important; border-bottom: 1px solid var(--gb-border); }
+#menu-bar .icon-button { color: var(--gb-text-2); }
+
+/* footer spans the content area; clear the fixed sidebar when it's showing */
+.gb-footer { clear: both; }
+@media (min-width: 1080px) {
+  html.sidebar-visible .gb-footer { padding-left: calc(var(--sidebar-width) + var(--page-padding, 15px)); }
+}
+
+/* ---------- homepage: full-bleed, no mdbook chrome (:has the landing) ---------- */
+body:has(.gb-landing) #sidebar,
+body:has(.gb-landing) #menu-bar,
+body:has(.gb-landing) #menu-bar-hover-placeholder,
+body:has(.gb-landing) #sidebar-resize-handle { display: none !important; }
+body:has(.gb-landing) #page-wrapper { margin-left: 0 !important; left: 0 !important; transform: none !important; }
+body:has(.gb-landing) .gb-footer { padding-left: 0 !important; }
+body:has(.gb-landing) #content { max-width: none !important; padding: 0 !important; margin: 0 !important; }
+body:has(.gb-landing) #content main { max-width: none !important; margin: 0 !important; padding: 0 !important; }
+body:has(.gb-landing) .page { margin-top: 0 !important; }
+
+/* ===========================================================================
+   Homepage (.gb-landing, docs/src/readme.md + theme/landing.js).
+   Hero → numbers → Projects carousel → Build your own → Our story + Questions
+   → firehose finale. px units throughout (mdbook sets html font-size 62.5%).
+   The .activity-row / .ar-* / .mini-date / .stream-* rules are carried over
+   from the retired dashboard homepage so the ported landing.js renders as before.
+   =========================================================================== */
+.gb-landing { --gl-teal: #5CC8DA; --gl-fgold: #E5B94E; --gl-key: #93C5FD; --gl-num: #FDBA74; color: var(--gb-text); font-size: 16px; }
+:root[data-theme="light"] .gb-landing { --gl-teal: #0E6F80; --gl-fgold: #8A6100; --gl-key: #1D4ED8; --gl-num: #B45309; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .gb-landing { --gl-teal: #0E6F80; --gl-fgold: #8A6100; --gl-key: #1D4ED8; --gl-num: #B45309; }
+}
+/* neutralise mdbook's content typography inside the landing */
+.gb-landing h1, .gb-landing h2, .gb-landing h3 { margin: 0; border: 0; }
+/* mdbook makes every heading a self-link (a.header → "#see-what-your-…" in the URL). The landing's
+   headings aren't meant to be links: no click, no pointer (landing.js also unwraps them). */
+.gb-landing a.header { color: inherit; text-decoration: none; pointer-events: none; cursor: inherit; }
+.gb-landing a:hover { text-decoration: none; }
+/* mdbook's `.content a:link` colours every link blue and out-ranks plain class
+   rules — pin the landing's button/card/timeline text colours. */
+.gb-landing a.gl-btn-primary, .gb-landing a.gl-btn-primary:hover { color: var(--gb-on-primary) !important; }
+.gb-landing a.gl-btn-ghost,
+.gb-landing a.activity-row, .gb-landing .gl-timeline a { color: var(--gb-text) !important; }
+.gb-landing .gl-timeline a:hover { color: var(--gb-gold-hi) !important; }
+.gb-landing p { line-height: 1.55; margin: 0; }
+.gb-landing ol { margin: 0; padding: 0; list-style: none; }
+.gb-landing button { font-family: inherit; }
+
+.gl-wrap { max-width: var(--gb-page-max); margin: 0 auto; padding-left: var(--gb-gutter); padding-right: var(--gb-gutter); box-sizing: border-box; }
+.gl-sec { padding-top: 88px; padding-bottom: 88px; }
+.gl-band { background: var(--gb-surface); border-top: 1px solid var(--gb-border); border-bottom: 1px solid var(--gb-border); }
+.gl-overline { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 700;
+  letter-spacing: .12em; text-transform: uppercase; color: var(--gb-gold-hi); }
+.gl-rule { width: 22px; height: 1px; background: var(--gb-gold); }
+/* hero overline: a long rule on each side of the text */
+.gl-h1 { font-family: var(--gb-font-display); font-weight: 600; font-size: 62px; line-height: 1.04;
+  letter-spacing: -0.02em; color: var(--gb-text); }
+.gl-accent { color: var(--gb-gold-hi); }
+.gl-h2 { font-family: var(--gb-font-display); font-weight: 600; font-size: 38px; line-height: 1.1;
+  letter-spacing: -0.01em; color: var(--gb-text); }
+.gl-h2-lg { font-size: 44px; }
+.gl-h3 { font-family: var(--gb-font-display); font-weight: 600; font-size: 32px; line-height: 1.1; color: var(--gb-text); }
+.gl-sub { font-size: 17px; color: var(--gb-text-2); margin-top: 8px !important; }
+.gl-p { font-size: 15.5px; line-height: 1.55; color: var(--gb-text-2); }
+.gl-label { font-size: 13px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--gb-text-2); }
+.gl-mono, .gl-code-t { font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
+.gl-mono { color: var(--gb-gold-hi); font-size: .95em; }
+
+/* buttons */
+.gl-btns { display: flex; flex-wrap: wrap; gap: 12px; }
+.gl-center { justify-content: center; margin-top: 40px; }
+.gl-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px;
+  padding: 0 20px; border-radius: var(--gb-radius-pill, 999px); font-size: 15px; font-weight: 600;
+  text-decoration: none; box-sizing: border-box; transition: background .15s, border-color .15s; }
+.gb-landing .gl-btn-primary { background: var(--gb-gold); border: 1px solid var(--gb-gold); color: var(--gb-on-primary); }
+.gb-landing .gl-btn-primary:hover { background: var(--gb-gold-hi); border-color: var(--gb-gold-hi); color: var(--gb-on-primary); }
+/* Outline buttons: a 2px full-contrast border so they clearly read as buttons. */
+.gb-landing .gl-btn-ghost { background: transparent; border: 2px solid var(--gb-text); color: var(--gb-text); }
+.gb-landing .gl-btn-ghost:hover { border-color: var(--gb-gold); background: var(--gb-hover); color: var(--gb-text); }
+/* The two Know Your Ballot buttons: an outline in each state's colour (Illinois amber, Michigan green), no fill. */
+.gb-landing .gl-btn-state { border-color: var(--sc); }
+.gb-landing .gl-btn-state:hover { border-color: var(--sc); background: color-mix(in srgb, var(--sc) 12%, transparent); }
+.gb-landing :focus-visible { outline: 3px solid var(--gb-gold-hi); outline-offset: 3px; }
+
+/* page lede (used by the sub-page heads) */
+.gl-lede { font-size: 19px !important; color: var(--gb-text-2); max-width: 560px; }
+
+/* by the numbers */
+.gl-proof { background: var(--gb-surface); border-top: 1px solid var(--gb-border); border-bottom: 1px solid var(--gb-border); }
+.gl-proof-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.gl-proof-cell { display: flex; flex-direction: column; gap: 6px; padding: 26px 22px; }
+.gl-proof-cell + .gl-proof-cell { border-left: 1px solid var(--gb-border); }
+.gl-num { font-family: var(--gb-font-display); font-size: 40px; font-weight: 600; line-height: 1; color: var(--gb-gold-hi); }
+.gl-num-label { font-size: 14.5px; line-height: 1.4; color: var(--gb-text-2); }
+/* A word or phrase in place of a number: smaller, and allowed to wrap. */
+.gl-num.is-word { font-size: 28px; line-height: 1.1; }
+
+/* projects carousel */
+.gl-sec-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 22px; }
+.gl-car-nav { display: flex; align-items: center; gap: 10px; flex: none; }
+.gl-count { min-width: 44px; text-align: right; font-size: 14px; color: var(--gb-text-muted); }
+.gl-navbtn { width: 46px; height: 46px; border-radius: 50%; border: 1px solid var(--gb-border-strong);
+  background: var(--gb-surface); color: var(--gb-text); display: inline-flex; align-items: center;
+  justify-content: center; cursor: pointer; }
+.gl-navbtn:hover { border-color: var(--gb-gold); }
+.gl-navbtn:disabled { opacity: .35; cursor: default; border-color: var(--gb-border); }
+.gl-chips { position: relative; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin-bottom: 20px; padding: 4px;
+  scroll-behavior: smooth; }
+/* soft fade on whichever edge still has chips scrolled out of view (landing.js toggles the classes) */
+.gl-chips.more-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent);
+                           mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent); }
+.gl-chips.more-l { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 44px), transparent);
+                           mask-image: linear-gradient(to left, #000 calc(100% - 44px), transparent); }
+.gl-chips.more-l.more-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 44px, #000 calc(100% - 44px), transparent);
+                                  mask-image: linear-gradient(to right, transparent, #000 44px, #000 calc(100% - 44px), transparent); }
+.gl-chips::-webkit-scrollbar { display: none; }
+.gl-chip { flex: none; min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--gb-border-strong);
+  background: transparent; color: var(--gb-text-2); font-size: 14.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.gl-chip:hover { border-color: var(--gb-gold); color: var(--gb-text); }
+.gl-chip[aria-pressed="true"] { background: var(--gb-gold); border-color: var(--gb-gold); color: var(--gb-on-primary); }
+/* No CSS smooth-scroll and no animated height on the snapping row: both fight the snap on iPhone Safari (the
+   script passes behavior to scrollTo itself, and changes the height only once a swipe has come to rest). */
+.gl-car { position: relative; display: flex; align-items: flex-start; gap: 20px; overflow-x: auto; overflow-y: hidden;
+  scroll-snap-type: x mandatory; scrollbar-width: none; padding-bottom: 4px; overscroll-behavior-x: contain; }
+.gl-car::-webkit-scrollbar { display: none; }
+.gl-slide { flex: 0 0 84%; scroll-snap-align: start; scroll-snap-stop: always; box-sizing: border-box; display: grid;
+  grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 28px; padding: 28px; border-radius: 22px;
+  background: var(--gb-surface); border: 1px solid var(--gb-border); opacity: .55; transition: opacity .3s ease; }
+.gl-slide.is-active { opacity: 1; }
+/* a peeking neighbour is capped to the active slide's height and fades out at the bottom */
+.gl-car.is-sized .gl-slide:not(.is-active) { max-height: var(--car-h); overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent);
+          mask-image: linear-gradient(to bottom, #000 70%, transparent); }
+.gl-slide-yours { background: transparent; border: 2px dashed var(--gb-border-strong); }
+.gl-slide-head { display: flex; flex-direction: column; gap: 12px; }
+.gl-slide-cta { align-self: flex-start; margin-top: auto; }
+.gl-kick { display: flex; align-items: center; gap: 12px; font-size: 14px; font-weight: 800;
+  letter-spacing: .08em; text-transform: uppercase; color: var(--pc); }
+.gl-ico { width: 44px; height: 44px; border-radius: 12px; flex: none; display: flex; align-items: center;
+  justify-content: center; color: var(--pc); background: color-mix(in srgb, var(--pc) 14%, transparent); }
+.gl-slide-body { display: flex; flex-direction: column; min-width: 0; }
+.gl-body-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+.gl-live { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--gb-text-muted); }
+.gl-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--gb-green); }
+.gl-elect { gap: 12px; padding: 22px; border-radius: 16px; background: var(--gb-row-alt, var(--gb-surface-2)); border: 1px solid var(--gb-border); }
+.gl-elect-date { font-family: var(--gb-font-display); font-size: 44px; font-weight: 600; line-height: 1; color: var(--gb-text); }
+.gl-pill { align-self: flex-start; display: inline-flex; align-items: center; height: 32px; padding: 0 13px;
+  border-radius: 999px; font-size: 14.5px; font-weight: 700; color: var(--gb-amber-hi);
+  background: color-mix(in srgb, var(--gb-amber) 15%, transparent); }
+.gl-pill[hidden] { display: none; }
+.gl-elect-then { padding-top: 12px; border-top: 1px solid var(--gb-border); font-size: 14px; color: var(--gb-text-2); }
+.gl-elect-then[hidden] { display: none; }
+/* Two states side by side; stacked on narrow screens. */
+.gl-cta-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.gl-elect-2 { display: grid; gap: 14px; }
+.gl-elect-2 .gl-elect { border-color: color-mix(in srgb, var(--pc) 45%, var(--gb-border)); }
+.gl-elect-2 .gl-elect-date { font-size: 34px; }
+@media (min-width: 900px) { .gl-elect-2 { grid-template-columns: 1fr 1fr; } }
+/* Social media trackers slide: topics, platform buttons and a live auto-scrolling feed of the bots'
+   real posts (filled by landing.js). Each post's coloured text (posted date, action chip, topic,
+   "View post") and border use --pf: brand green, or on every other post (.is-gold) --gl-fgold, a true
+   gold (the brand --gb-gold is green now) — both 4.5:1+ on the card in both themes. */
+.gl-bt-group { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
+.gl-follow { margin-top: auto; padding-top: 6px; }
+.gl-bt-h { font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--gb-text-muted); }
+.gl-bts { display: flex; flex-wrap: wrap; gap: 6px; }
+.gl-bt { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--gb-border); font-size: 12.5px; color: var(--gb-text-2); }
+.gl-bt-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.gl-plats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.gb-landing a.gl-plat { display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 46px; padding: 0 14px;
+  border-radius: 999px; background: var(--gb-primary); color: var(--gb-on-primary) !important; font-size: 15px; font-weight: 600;
+  text-decoration: none; transition: filter .15s ease; }
+.gb-landing a.gl-plat:hover { filter: brightness(1.08); }
+.gl-plat svg { width: 18px; height: 18px; flex: none; }
+.gl-bf { border-radius: 18px; border: 1px solid var(--gb-border); background: var(--gb-bg); overflow: hidden; height: 600px; }
+.gl-bf-head { display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--gb-border);
+  font-size: 13px; font-weight: 600; color: var(--gb-text-2); }
+.gl-bf-live { animation: gl-live 1.8s ease-in-out infinite; }
+@keyframes gl-live { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.7); } }
+.gl-bf-win { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px; scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px, #000 calc(100% - 36px), transparent 100%);
+          mask-image: linear-gradient(to bottom, transparent 0, #000 22px, #000 calc(100% - 36px), transparent 100%); }
+.gl-bf-win::-webkit-scrollbar { display: none; }
+.gl-bf-win:focus-visible { outline: 2px solid var(--gb-gold); outline-offset: -2px; }
+.gl-bf-list { display: flex; flex-direction: column; gap: 10px; }
+.gl-post { --pf: var(--gb-primary); display: flex; gap: 12px; padding: 14px; border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--pf) 45%, var(--gb-border)); background: var(--gb-surface); transition: border-color .2s ease; }
+.gl-post.is-gold { --pf: var(--gl-fgold); }
+.gl-post:hover { border-color: var(--pf); }
+.gl-post-av { width: 40px; height: 40px; border-radius: 50%; flex: none; object-fit: contain; padding: 3px; background: #fff; border: 2px solid var(--tc); box-sizing: border-box; }
+.gl-post-main { display: flex; flex-direction: column; gap: 7px; min-width: 0; flex: 1; }
+.gl-post-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13px; }
+.gl-post-name { font-size: 14px; font-weight: 700; color: var(--gb-text); white-space: nowrap; }
+.gl-post-handle { color: var(--gb-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.gl-post-when { font-weight: 600; color: var(--pf); white-space: nowrap; flex: none; }
+.gl-post-plat { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 12px; font-weight: 600; color: var(--gb-text-2); }
+.gl-post-plat i { width: 8px; height: 8px; border-radius: 2px; background: var(--plc); }
+.gl-post-h { font-size: 14.5px; font-weight: 700; line-height: 1.35; color: var(--gb-text); }
+.gl-post-body { font-size: 13.5px; line-height: 1.5; color: var(--gb-text-2); }
+.gl-post-ig { display: flex; gap: 12px; align-items: stretch; }
+.gl-igcard { width: 112px; flex: none; aspect-ratio: 4 / 5; box-sizing: border-box; padding: 10px; border-radius: 8px; background: #11161F;
+  border: 1px solid #273042; display: flex; flex-direction: column; justify-content: space-between; }
+.gl-igcard-t { align-self: flex-start; font-size: 8px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 2px 6px;
+  border-radius: 999px; background: var(--tc); color: #080B12; }
+.gl-igcard-h { font-size: 10.5px; font-weight: 700; line-height: 1.25; color: #F4F5F7; border-bottom: 2px solid var(--tc); padding-bottom: 4px; }
+.gl-post-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gl-post-act { display: inline-flex; align-items: center; min-height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  color: var(--pf); background: color-mix(in srgb, var(--pf) 12%, transparent); border: 1px solid color-mix(in srgb, var(--pf) 40%, transparent); }
+.gl-post-topic { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--pf); }
+.gl-post-topic i { width: 7px; height: 7px; border-radius: 50%; background: var(--tc); }
+.gb-landing a.gl-post-link { margin-left: auto; font-size: 13px; font-weight: 700; color: var(--pf) !important; text-decoration: none; }
+.gb-landing a.gl-post-link:hover { text-decoration: underline; }
+/* "Built together" band (right above Projects): the copy over a dotted workspace of real Govbot pieces,
+   with the project's contributors moving around it as live multiplayer cursors (landing.js). */
+.gl-crew { position: relative; overflow: hidden; background-color: var(--gb-bg);
+  background-image: radial-gradient(color-mix(in srgb, var(--gb-text) 9%, transparent) 1px, transparent 1.4px);
+  background-size: 24px 24px; border-top: 1px solid var(--gb-border); border-bottom: 1px solid var(--gb-border); }
+.gl-crew-space { position: relative; height: 540px; }
+.gl-crew-card { position: absolute; z-index: 1; box-sizing: border-box; border-radius: 12px; border: 1px solid var(--gb-border);
+  background: var(--gb-surface); overflow: hidden; }
+.gl-crew-term { left: 40px; top: 40px; width: 310px; }
+.gl-crew-pr { right: 40px; top: 48px; width: 290px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.gl-crew-yml { left: 40px; bottom: 40px; width: 310px; }
+.gl-crew-rss { right: 48px; bottom: 48px; width: 270px; padding: 12px 14px; display: flex; align-items: center; gap: 12px; }
+.gl-crew-bar { display: flex; align-items: center; gap: 6px; padding: 9px 12px; border-bottom: 1px solid var(--gb-border);
+  font-size: 12px; color: var(--gb-text-muted); }
+.gl-crew-bar b { width: 9px; height: 9px; border-radius: 50%; }
+.gl-crew-bar b + span { margin-left: 6px; }
+.gl-crew-code, .gl-crew-yml-code { padding: 11px 13px; font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px; color: var(--gb-text-2); }
+.gl-crew-code, .gl-crew-hist { display: flex; flex-direction: column; gap: 5px; }
+.gl-crew-code span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gl-crew-code .gl-crew-in, .gl-crew-code .gl-crew-typed { overflow: visible; }
+.gl-crew-code i { font-style: normal; color: var(--gb-primary); }
+.gl-crew-caret { display: inline-block; width: 7px; height: 14px; margin-left: 4px; vertical-align: -2px; background: var(--gb-primary);
+  animation: gl-blink 1.1s steps(1) infinite; }
+@keyframes gl-blink { 50% { opacity: 0; } }
+.gl-crew-yml-code { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 10px; row-gap: 3px; white-space: pre; }
+.gl-crew-yml-code .ln { color: var(--gb-text-muted); }
+.gl-crew-yml-code em { font-style: normal; color: var(--gl-key); }
+.gl-crew-yml-code u { text-decoration: none; color: var(--gl-num); }
+.gl-crew-pr-top { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--gb-text-muted); }
+.gl-crew-merged { margin-left: auto; padding: 2px 8px; border-radius: 999px; color: var(--gb-purple-hi, #C4B5FD);
+  background: color-mix(in srgb, #A78BFA 16%, transparent); }
+.gl-crew-pr-t { font-size: 14px; font-weight: 600; line-height: 1.35; color: var(--gb-text); }
+.gl-crew-rss-ico { width: 34px; height: 34px; flex: none; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+  color: var(--gb-primary); background: color-mix(in srgb, var(--gb-primary) 14%, transparent); }
+.gl-crew-rss > span:last-child { display: flex; flex-direction: column; gap: 2px; }
+.gl-crew-rss-t { font-size: 13.5px; font-weight: 600; color: var(--gb-text); }
+.gl-crew-rss-d { font-size: 12px; color: var(--gb-text-muted); }
+.gl-crew-copy { position: absolute; z-index: 2; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 500px;
+  display: flex; flex-direction: column; align-items: center; gap: 20px; text-align: center; }
+.gb-landing a.gl-crew-btn { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 18px; border-radius: 999px;
+  border: 1px solid var(--gb-border-strong); background: var(--gb-surface); color: var(--gb-text) !important; font-size: 15px; font-weight: 600;
+  text-decoration: none; white-space: nowrap; }
+.gb-landing a.gl-crew-btn:hover { border-color: var(--gb-primary); }
+.gl-crew-faces { display: flex; flex: none; }
+.gl-crew-faces img { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px var(--gb-surface); }
+.gl-crew-faces img + img { margin-left: -7px; }
+.gl-crew-cursors { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+/* what the cursors leave behind: sticky notes they write and selection boxes they drag (landing.js) */
+.gl-crew-fx { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.gl-crew-note { position: absolute; width: 168px; box-sizing: border-box; padding: 10px 12px 9px; border-radius: 3px;
+  background: #FDE68A; color: #1F1A05; font-size: 13.5px; font-weight: 600; line-height: 1.35; box-shadow: 0 8px 18px rgba(0,0,0,.28);
+  transform: rotate(-2deg) scale(.6); opacity: 0; transition: transform .3s cubic-bezier(.2,1.4,.4,1), opacity .3s ease; }
+.gl-crew-note.is-on { transform: rotate(-2deg); opacity: 1; }
+.gl-crew-note.is-off { opacity: 0; transition: opacity .6s ease; }
+.gl-crew-note small { display: block; margin-top: 5px; font-size: 11px; font-weight: 600; }
+.gl-crew-marq { position: absolute; border: 1.5px solid var(--cc); background: color-mix(in srgb, var(--cc) 14%, transparent);
+  border-radius: 2px; transition: opacity .5s ease; }
+.gl-crew-marq.is-off { opacity: 0; }
+.gl-crew-edit { background: color-mix(in srgb, var(--cc) 30%, transparent); border-radius: 2px; }
+.gl-cur { position: absolute; left: 0; top: 0; width: 22px; height: 22px; will-change: transform; transition: opacity .4s ease; }
+.gl-cur svg { position: absolute; left: 0; top: 0; overflow: visible; filter: drop-shadow(0 2px 3px rgba(0,0,0,.35)); }
+.gl-cur-ring { position: absolute; left: -9px; top: -9px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--cc); opacity: 0; }
+.gl-cur-label { position: absolute; top: 18px; left: 14px; width: -webkit-max-content; width: max-content; max-width: none; flex-wrap: nowrap; display: inline-flex; align-items: center; gap: 6px; height: 26px;
+  padding: 0 10px 0 4px; border-radius: 999px; background: var(--cc); color: #0B1119; font-size: 12.5px; font-weight: 600;
+  white-space: nowrap; box-shadow: 0 4px 12px rgba(0,0,0,.25); }
+.gl-cur.flip .gl-cur-label { left: auto; right: 14px; }
+/* @sartaj's cursor-chat: types "government data as Git" when it pauses (landing.js) */
+.gl-cur-chat { position: absolute; top: 50px; left: 14px; width: -webkit-max-content; width: max-content; max-width: none; padding: 7px 12px; border-radius: 4px 14px 14px 14px;
+  background: var(--cc); color: #0B1119; font-size: 14px; font-weight: 600; line-height: 1.3; white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(0,0,0,.28); opacity: 0; transform: translateY(-4px); transition: opacity .25s ease, transform .25s ease; }
+.gl-cur-chat.is-on { opacity: 1; transform: none; }
+.gl-cur.is-lead { z-index: 3; }
+.gl-cur.is-saying { z-index: 4; }
+.gl-cur.is-you { z-index: 6; opacity: 0; color: var(--gl-fgold); --cc: var(--gl-fgold); }
+.gl-cur.is-you.is-on { opacity: 1; }
+:root[data-theme="light"] .gl-cur.is-you .gl-cur-label { color: #FFFFFF; }
+.gl-cur.is-you .gl-cur-label { padding-left: 9px; }
+.gl-crew-space.has-you { cursor: none; }
+.gl-crew-space.has-you a, .gl-crew-space.has-you button { cursor: pointer; }
+.gl-cur.flip .gl-cur-chat { left: auto; right: 14px; border-radius: 14px 4px 14px 14px; }
+.gl-cur-chat::after { content: ""; display: inline-block; width: 2px; height: 1em; margin-left: 2px; vertical-align: -2px;
+  background: currentColor; }
+/* the typing caret only blinks while the bubble is showing */
+.gl-cur-chat.is-on::after { animation: gl-blink 1s steps(1) infinite; }
+@media (prefers-reduced-motion: reduce) { .gl-cur-chat.is-on::after { animation: none; } }
+/* the tag sits inside a 22px cursor box: size it to its own text (max-content) so no browser shrinks it */
+.gl-cur-label b { font-weight: inherit; white-space: nowrap; flex: none; }
+.gl-cur-label img { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; flex: none; box-shadow: 0 0 0 1.5px rgba(255,255,255,.85); }
+/* narrower screens: copy on top, the workspace windows below it, cursors roaming underneath the copy */
+@media (max-width: 1180px) {
+  .gl-crew-space { height: auto; padding-top: 48px; padding-bottom: 56px; }
+  .gl-crew-copy { position: relative; left: auto; top: auto; transform: none; width: auto; max-width: 620px; margin: 0 auto; }
+  .gl-crew-card { position: relative; left: auto; right: auto; top: auto; bottom: auto; }
+  .gl-crew-pr, .gl-crew-rss { display: none; }
+  .gl-crew-space { display: grid; grid-template-columns: repeat(2, minmax(0, 340px)); justify-content: center; column-gap: 24px; row-gap: 36px; }
+  .gl-crew-copy { grid-column: 1 / -1; grid-row: 1; }
+  .gl-crew-term, .gl-crew-yml { width: auto; grid-row: 2; }
+}
+@media (max-width: 620px) {
+  .gl-crew-space { grid-template-columns: minmax(0, 1fr); row-gap: 20px; padding-top: 40px; padding-bottom: 96px; }
+  .gl-crew-copy { margin-bottom: 18px; }
+  .gl-crew-term, .gl-crew-yml { grid-row: auto; }
+  .gl-crew-term { margin-right: 60px; }
+  .gl-crew-yml { margin-left: 30px; }
+  .gb-landing a.gl-crew-btn { font-size: 13.5px; padding: 0 14px; gap: 8px; }
+  .gl-crew-code, .gl-crew-yml-code { font-size: 11.5px; }
+  .gl-cur-label { height: 22px; font-size: 11.5px; padding: 0 8px 0 3px; }
+  .gl-cur-label img { width: 16px; height: 16px; }
+  .gl-cur-chat { top: 44px; font-size: 13px; }
+  .gl-crew-faces img:nth-child(n+4) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .gl-crew-caret { animation: none; } }
+.gl-yours-note { justify-content: center; gap: 10px; padding: 22px; border-radius: 16px; background: var(--gb-row-alt, var(--gb-surface-2)); }
+.gl-yours-note a { font-weight: 600; }
+
+/* recent activity rows (ported) */
+#activity-list { display: flex; flex-direction: column; gap: 16px; }
+.gb-landing .activity-row { display: flex; gap: 14px; align-items: baseline; text-decoration: none; color: inherit; }
+.gb-landing .activity-row .tag { font-size: 12px; font-weight: 600; color: var(--gb-link); }
+.gb-landing .activity-row .when { font-size: 12px; color: var(--gb-text-2); white-space: nowrap; }
+.gb-landing .activity-row.rich { flex-direction: column; align-items: stretch; gap: 9px; padding: 12px 14px; border-radius: 10px;
+  --ar-c: var(--gb-primary); border: 2px solid var(--ar-c); background: color-mix(in srgb, var(--ar-c) 6%, var(--gb-surface));
+  transition: transform .12s ease, box-shadow .12s ease; }
+.gb-landing .activity-row.rich:nth-of-type(even) { --ar-c: var(--gl-fgold); }
+.gb-landing .activity-row.rich:hover { transform: translateY(-1px); box-shadow: 0 0 0 1px var(--ar-c); }
+@media (prefers-reduced-motion: reduce) { .gb-landing .activity-row.rich:hover { transform: none; } }
+.activity-row.rich .ar-head { display: flex; align-items: baseline; gap: 12px; }
+.activity-row.rich .ar-idtitle { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 9px; }
+.activity-row.rich .ar-head .tag { flex: none; }
+.activity-row.rich .ar-head .when { flex: none; margin-left: auto; }
+.activity-row.rich .ar-title { flex: 1; min-width: 14ch; font-size: 15px; font-weight: 600; line-height: 1.3; color: var(--gb-text);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.activity-row.rich .desc { font-size: 13px; line-height: 1.35; color: var(--gb-text-2); }
+.ar-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.ar-topic { font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 999px;
+  background: var(--gb-surface-2); color: var(--gb-text-2); border: 1px solid var(--gb-border); }
+.ar-sponsors { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.ar-spon { display: inline-flex; align-items: center; gap: 7px; }
+.ar-av { position: relative; overflow: hidden; width: 26px; height: 26px; border-radius: 50%; flex: none;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700;
+  color: #fff; letter-spacing: .02em; border: 1.5px solid rgba(255,255,255,0.16); }
+.ar-av.is-dem { background: var(--gb-blue); }
+.ar-av.is-rep { background: var(--gb-red); }
+.ar-av.is-oth { background: var(--gb-gold); color: var(--gb-on-primary); }
+.ar-av.is-unk { background: var(--gb-surface-2); color: var(--gb-text-2); border-color: var(--gb-border); }
+/* A real headshot (vendored at deploy) covers the monogram; if it 404s the
+   <img> is removed and the party-tinted monogram shows through. */
+.gb-landing .ar-av-img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; display: block; }
+.ar-spon-name { font-size: 12.5px; color: var(--gb-text); font-weight: 500; }
+.ar-party { font-size: 10px; font-weight: 700; margin-left: 3px; }
+.ar-party.is-dem { color: var(--gb-link); }
+.ar-party.is-rep { color: var(--gb-red); }
+.ar-party.is-oth { color: var(--gb-gold); }
+.ar-more { font-size: 12px; color: var(--gb-text-2); font-weight: 600; align-self: center; }
+/* upcoming hearings: little calendar pages */
+.gb-landing .hearing-row { align-items: center; gap: 14px; padding: 12px; border-bottom: 1px solid var(--gb-border); border-radius: 12px; }
+.gb-landing .hearing-row:last-child { border-bottom: 0; }
+.gb-landing .hearing-row:hover { background: var(--gb-hover); }
+.hr-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.hr-title { font-size: 15.5px; font-weight: 600; color: var(--gb-text); line-height: 1.35; }
+.hr-juris { font-size: 13.5px; color: var(--gb-text-2); }
+.mini-date { flex: none; width: 58px; text-align: center; border-radius: 10px; overflow: hidden;
+  background: var(--gb-surface-2); border: 1px solid var(--gb-border); position: relative; box-shadow: 0 2px 7px rgba(0,0,0,0.12); }
+.mini-date .cal-band { position: relative; background: var(--gb-gold); color: var(--gb-on-primary); font-size: 9.5px; font-weight: 700;
+  letter-spacing: .1em; text-transform: uppercase; padding: 6px 0 3px; }
+.mini-date .cal-band::before, .mini-date .cal-band::after { content: ""; position: absolute; top: 2px; width: 3px; height: 5px;
+  border-radius: 2px; background: color-mix(in srgb, var(--gb-on-primary) 42%, transparent); }
+.mini-date .cal-band::before { left: 34%; }
+.mini-date .cal-band::after { right: 34%; }
+.mini-date .cal-day { font-family: var(--gb-font-display); font-size: 24px; line-height: 1.05; color: var(--gb-text); padding: 4px 0 0; }
+.mini-date .cal-sub { font-size: 9.5px; color: var(--gb-text-2); padding: 1px 0 5px; letter-spacing: .02em; }
+.gb-landing .gb-state h3 { margin: 0; }
+.gb-landing .gb-loading { padding: 34px 16px; }
+
+/* build your own */
+.gl-sec-intro { display: flex; flex-direction: column; gap: 8px; margin-bottom: 28px; }
+.gl-sec-intro .gl-sub { max-width: 640px; margin-top: 0 !important; }
+.gl-build { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.gl-steps { display: flex; flex-direction: column; gap: 14px; }
+.gl-step { display: flex; gap: 16px; padding: 20px; border-radius: 18px; background: var(--gb-bg); border: 1px solid var(--gb-border); }
+.gl-step-n { flex: none; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--gb-gold); color: var(--gb-gold-hi);
+  font-family: var(--gb-font-display); font-size: 18px; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+.gl-step-b { display: flex; flex-direction: column; gap: 10px; min-width: 0; flex: 1; }
+.gl-step-t { font-size: 17px; font-weight: 600; color: var(--gb-text); }
+.gl-code { position: relative; padding: 14px 92px 14px 16px; border-radius: 12px; background: #05070C; border: 1px solid #273042; }
+/* the text scrolls inside its own box, so a long command never slides under Copy */
+.gl-code .gl-code-t { display: block; font-size: 13.5px; line-height: 1.7; color: #E8EAF0; white-space: pre; overflow-x: auto; scrollbar-width: thin; }
+.gl-copy { position: absolute; top: 8px; right: 8px; height: 34px; min-width: 64px; padding: 0 13px; border-radius: 999px;
+  border: 1px solid #3A455C; background: #121826; color: #B3DDF2; font-size: 13px; font-weight: 600; cursor: pointer; }
+.gl-copy:hover { border-color: #6CC4EE; }
+.gl-build-side { display: flex; flex-direction: column; gap: 14px; }
+.gl-card { display: flex; flex-direction: column; gap: 12px; padding: 22px; border-radius: 18px; background: var(--gb-bg); border: 1px solid var(--gb-border); }
+.gl-prompt { position: relative; padding: 16px 16px 58px; border-radius: 12px; background: var(--gb-surface-2); border: 1px solid var(--gb-border); }
+.gl-prompt .gl-code-t { display: block; font-family: var(--gb-font-sans); font-size: 14.5px; line-height: 1.6; color: var(--gb-text); overflow-wrap: anywhere; }
+.gl-prompt .gl-copy { top: auto; bottom: 10px; right: 10px; background: var(--gb-surface); color: var(--gb-text); border-color: var(--gb-border-strong); }
+
+/* our story + questions */
+.gl-story { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px; align-items: start; }
+.gl-story .gl-h2 { font-size: 34px; margin-bottom: 20px; }
+.gl-timeline { padding-left: 4px !important; }
+.gl-timeline li { position: relative; display: flex; flex-direction: column; gap: 3px; padding: 0 0 20px 22px; border-left: 1px solid var(--gb-border-strong); }
+.gl-timeline li::before { content: ""; position: absolute; left: -6px; top: 5px; width: 11px; height: 11px; border-radius: 50%; background: var(--gb-border-strong); }
+.gl-timeline li:last-child { border-left-color: transparent; padding-bottom: 0; }
+.gl-timeline li.is-now::before { left: -7px; width: 13px; height: 13px; background: var(--gb-gold); z-index: 1;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--gb-gold) 25%, transparent), 0 0 16px 5px color-mix(in srgb, var(--gb-gold) 55%, transparent);
+  animation: gl-now-core 1.6s ease-in-out infinite; }
+/* expanding shockwave ring behind the "now" dot */
+.gl-timeline li.is-now::after { content: ""; position: absolute; left: -7px; top: 5px; width: 13px; height: 13px; border-radius: 50%;
+  border: 2px solid var(--gb-gold-hi); box-sizing: border-box; animation: gl-now-ring 1.6s ease-out infinite; }
+/* transform only (cheap): the static glow shadow grows with the dot */
+@keyframes gl-now-core { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.55); } }
+@keyframes gl-now-ring {
+  0%   { transform: scale(1);   opacity: .95; }
+  100% { transform: scale(4.6); opacity: 0; } }
+.gl-timeline a, .gl-timeline strong { font-size: 16px; font-weight: 600; color: var(--gb-text); text-decoration: none; }
+.gl-timeline a:hover { color: var(--gb-gold-hi); }
+.gl-timeline li.is-now strong { color: var(--gb-gold-hi); }
+/* "Next" — the roadmap from open GitHub issues: a dashed line out of "now" into a hollow node */
+.gl-timeline li.is-now { border-left-style: dashed; }
+.gl-timeline li.is-next::before { left: -7px; width: 13px; height: 13px; box-sizing: border-box;
+  background: var(--gb-bg, transparent); border: 2px solid var(--gb-gold); }
+.gl-road { display: grid; gap: 8px; margin-top: 10px; }
+.gb-landing .gl-timeline a.gl-road-item { display: flex; flex-direction: column; gap: 2px; padding: 11px 14px;
+  border-radius: 12px; border: 1px solid var(--gb-border); background: var(--gb-surface);
+  transition: border-color .15s, transform .15s; }
+.gb-landing .gl-timeline a.gl-road-item:hover { border-color: var(--gb-gold); transform: translateX(3px); }
+.gl-road-item b { font-size: 15px; font-weight: 600; }
+.gl-road-item i { font-style: normal; font-size: 14px; font-weight: 400; color: var(--gb-text-2); }
+.gb-landing .gl-timeline a.gl-road-cta { align-self: flex-start; margin-top: 10px; font-size: 14.5px; color: var(--gb-gold-hi) !important; }
+.gb-landing .gl-timeline a.gl-road-cta { display: inline-flex; align-items: center; gap: 10px; }
+.gb-landing .gl-timeline a.gl-road-cta:hover { text-decoration: underline; }
+/* GitHub mark in the same green outline chip as the footer's social icons (.gb-social) */
+.gl-gh { width: 34px; height: 34px; flex: none; border-radius: 50%; display: inline-flex; align-items: center;
+  justify-content: center; border: 1px solid var(--gb-gold); color: var(--gb-gold-hi); transition: background .15s, border-color .15s; }
+.gl-gh svg { width: 17px; height: 17px; display: block; }
+.gb-landing .gl-timeline a.gl-road-cta:hover .gl-gh { border-color: var(--gb-gold-hi); background: color-mix(in srgb, var(--gb-gold) 12%, transparent); }
+@media (prefers-reduced-motion: reduce) { .gb-landing .gl-timeline a.gl-road-item:hover { transform: none; } }
+.gl-timeline span { font-size: 14.5px; color: var(--gb-text-2); }
+.gl-faq { border-top: 1px solid var(--gb-border); }
+.gl-faq details { padding: 8px 0 14px; border-bottom: 1px solid var(--gb-border); }
+.gl-faq summary { cursor: pointer; list-style: none; display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  min-height: 44px; font-size: 16.5px; font-weight: 600; color: var(--gb-text); }
+.gl-faq summary::-webkit-details-marker { display: none; }
+.gl-faq summary::after { content: "+"; font-size: 22px; font-weight: 500; color: var(--gb-gold-hi); }
+.gl-faq details[open] summary::after { content: "–"; }
+.gl-faq p { margin-top: 4px; font-size: 15px; color: var(--gb-text-2); }
+
+/* About: art gallery. The drawings sit on paper-white cards so the pencil shadow and signature show in both themes. */
+.gl-art { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin: 28px 0 14px; }
+.gl-art-card { margin: 0; background: #fff; border: 1px solid var(--gb-border); border-radius: 16px; padding: 18px 14px 14px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.gl-art-card img { display: block; width: auto; max-width: 100%; height: 260px; object-fit: contain; }
+.gl-art-card figcaption { font-size: 14px; font-weight: 600; color: #1f2937; text-align: center; }
+.gl-art-credit { font-size: 14px; color: var(--gb-text-2); }
+@media (max-width: 700px) { .gl-art { grid-template-columns: 1fr; } }
+
+/* finale: the firehose animation (ported) */
+.gl-finale { border-top: 1px solid var(--gb-border); }
+.gl-finale-head { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; margin-bottom: 28px; }
+.gb-landing .gl-finale-sub { max-width: 720px; font-size: 18px; line-height: 1.55; color: var(--gb-text); }
+@media (max-width: 620px) { .gb-landing .gl-finale-sub { font-size: 16px; } }
+.gb-landing .stream-figure { position: relative; margin: 0; border-radius: 16px; overflow: hidden; border: 1px solid var(--gb-border); height: 400px;
+  background: radial-gradient(120% 150% at 50% 42%, color-mix(in srgb, var(--gb-gold) 9%, transparent), transparent 60%), var(--gb-surface-2); }
+#stream-canvas { display: block; width: 100%; height: 100%; }
+/* The robot hub carries the Govbot wordmark under it; the wrapper is sized to the
+   image (the name sits out of flow) so translate(-50%,-50%) centres the robot on the hub. */
+.stream-bot { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); width: clamp(84px, 14%, 124px); z-index: 2; pointer-events: none; }
+.gb-landing .stream-bot-img { display: block; width: 100%; height: auto; max-width: none;
+  filter: drop-shadow(0 0 16px color-mix(in srgb, var(--gb-gold) 40%, transparent)); }
+.stream-bot::before { content: ""; position: absolute; inset: -35%; border-radius: 50%; z-index: -1; pointer-events: none;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--gb-gold) 50%, transparent), transparent);
+  animation: stream-bot-pulse 3.4s ease-in-out infinite; }
+.stream-bot-name { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 7px; font-family: var(--gb-font-display);
+  font-weight: 700; font-size: 15px; letter-spacing: .04em; color: var(--gb-gold); white-space: nowrap;
+  text-shadow: 0 1px 10px color-mix(in srgb, var(--gb-surface-2) 85%, transparent); }
+@keyframes stream-bot-pulse { 0%, 100% { opacity: .45; transform: scale(.9); } 50% { opacity: 1; transform: scale(1.08); } }
+.stream-cap { position: absolute; inset: auto 0 14px 0; display: flex; justify-content: space-between; padding: 0 20px;
+  font-size: 11px; font-weight: 600; letter-spacing: .13em; text-transform: uppercase; color: var(--gb-text-2); z-index: 2; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) {
+  .gb-landing .stream-bot-img, .stream-bot::before { animation: none; }
+  .gl-chips { scroll-behavior: auto; }
+  .gl-slide { transition: none; }
+  .gl-timeline li.is-now::before, .gl-timeline li.is-now::after { animation: none; }
+  .gl-bf-live { animation: none; }
+}
+
+/* responsive */
+@media (max-width: 860px) {
+  .gl-wrap { padding-left: 16px; padding-right: 16px; }
+  .gl-sec { padding-top: 56px; padding-bottom: 56px; }
+  .gl-h1 { font-size: 38px; }
+  .gl-lede { font-size: 17px !important; }
+  .gl-h2, .gl-h2-lg { font-size: 30px; }
+  .gl-proof-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gl-proof-cell + .gl-proof-cell { border-left: 0; }
+  .gl-proof-cell:nth-child(n+3) { border-top: 1px solid var(--gb-border); }
+  .gl-proof-cell:nth-child(even) { border-left: 1px solid var(--gb-border) !important; }
+  .gl-sec-head { flex-direction: column; align-items: flex-start; }
+  .gl-slide { flex-basis: 100%; grid-template-columns: minmax(0, 1fr); padding: 20px; gap: 20px; }
+  .gl-slide-cta { margin-top: 6px; }
+  .gl-bf { height: 520px; }
+  .gl-follow { margin-top: 4px; }
+  .gl-h3 { font-size: 27px; }
+  .gl-build, .gl-story { grid-template-columns: minmax(0, 1fr); }
+  .gl-elect-date { font-size: 36px; }
+  .gl-num { font-size: 30px; white-space: nowrap; }
+  .gl-num.is-word { font-size: 21px; white-space: normal; }
+  .gl-proof-cell { padding: 20px 14px; }
+  .gl-center { flex-direction: column; align-items: stretch; }
+}
+@media (max-width: 620px) { .gb-landing .stream-figure { height: 440px; } }
+/* phone: the post's handle drops to its own line so the name, posted date and platform fit */
+@media (max-width: 620px) {
+  .gl-post-top { flex-wrap: wrap; row-gap: 2px; }
+  .gl-post-handle { order: 5; flex-basis: 100%; }
+  .gl-igcard { width: 92px; }
+  .gl-post { padding: 12px; gap: 10px; }
+  .gl-post-av { width: 32px; height: 32px; }
+  .gl-post-act { border-radius: 10px; padding: 3px 9px; }
+  .gl-bf-win { padding: 10px; }
+  .gb-landing a.gl-plat { font-size: 14px; padding: 0 10px; gap: 7px; white-space: nowrap; }
+}
+@media (max-width: 560px) {
+  .stream-bot-name { font-size: 13px; margin-top: 5px; }
+  .stream-cap { font-size: 9px; letter-spacing: .06em; padding: 0 12px; }
+}
+
+/* ---- site pages below the root (download/, made-with/, about/) and the home teasers ---- */
+/* Home opens with the Govbot Desktop download block, titled "Audit your Government", with the two ways to do it. */
+.gl-home-hero { padding-top: 40px; }
+.gb-landing .gl-dl .gl-paths { list-style: none; margin: 0 0 26px; padding: 0; display: grid; gap: 12px; max-width: 34em; counter-reset: gl-path; }
+.gl-paths li { counter-increment: gl-path; position: relative; padding-left: 40px; font-size: 17px; line-height: 1.45; color: var(--gb-text); }
+.gl-paths li::before { content: counter(gl-path); position: absolute; left: 0; top: 1px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 14px; font-weight: 700; background: var(--gb-surface-2); color: var(--gb-text); border: 1px solid var(--gb-border); }
+.gl-paths b { font-weight: 700; }
+.gl-paths q { font-weight: 600; quotes: "“" "”"; }
+@media (max-width: 760px) { .gl-home-hero { padding-top: 28px; } }
+/* One bottom padding for every page's top hero (--gb-hero-pb in govbot.css), so a hero never touches the next section. */
+.gl-pagehead { padding-top: 56px; padding-bottom: var(--gb-hero-pb); }
+.gl-home-hero { padding-bottom: var(--gb-hero-pb); }
+.gl-pagehead .gl-wrap { display: flex; flex-direction: column; gap: 18px; }
+/* A page hero with a picture: text on the left, the picture on the right (below the text on phones). */
+.gl-pagehead .gl-wrap.has-art { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); column-gap: 48px; row-gap: 18px; align-content: center; align-items: start; }
+.gl-pagehead .has-art > * { grid-column: 1; }
+.gl-pagehead .has-art > .gl-ph-art { grid-column: 2; grid-row: 1 / span 6; align-self: center; margin: 0; display: grid; place-items: center; }
+.gl-ph-art img { display: block; max-width: 100%; height: auto; }
+.gl-ph-art.is-drawing img { max-height: 260px; width: auto; }
+
+@media (max-width: 760px) {
+  .gl-pagehead .gl-wrap.has-art { grid-template-columns: minmax(0, 1fr); }
+  .gl-pagehead .has-art > .gl-ph-art { grid-column: 1; grid-row: auto; margin-top: 8px; }
+  .gl-ph-art.is-drawing img { max-height: 220px; }
+}
+.gl-narrow { max-width: 880px; }
+.gl-subh { font-size: 24px; margin: 34px 0 12px; }
+.gl-more { margin-top: 26px; }
+.gl-card-t { font-size: 16px; font-weight: 700; color: var(--gb-text); }
+.gl-quote { font-family: var(--gb-font-display); font-size: 24px; line-height: 1.3; margin: 14px 0 18px; color: var(--gb-text); }
+.gl-long { max-width: 46em; margin-bottom: 14px; color: var(--gb-text); }
+.gb-landing .gl-faq p a, .gb-landing .gl-card .gl-p a, .gb-landing .gl-long a, .gb-landing .gw-trust-card a, .gb-landing .gl-cmds a, .gb-landing .gl-timeline span a { color: var(--gb-link); text-decoration: underline; text-underline-offset: 2px; }
+
+/* project cards: Made With's full grid and Home's "Possibilities" */
+.gl-pgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.gl-pcard { display: flex; flex-direction: column; gap: 12px; padding: 22px; border-radius: 18px; background: var(--gb-bg); border: 1px solid var(--gb-border-strong); }
+.gl-pcard .gl-h3 { font-size: 24px; }
+.gl-pcard .gl-p { color: var(--gb-text); }
+.gl-poss { align-items: stretch; }
+.gl-poss .gl-pcard .gl-btns { margin-top: auto; }
+.gb-landing .gl-pcard .gl-p a { color: var(--gb-link) !important; font-weight: 600; }
+.gl-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gl-pill-h { font-size: 14px; font-weight: 700; color: var(--gb-text); width: 100%; }
+.gb-landing .gl-pills a { display: inline-flex; align-items: center; min-height: 32px; padding: 0 12px; border-radius: 999px; font-size: 14px;
+  border: 1.5px solid var(--gb-border-strong); color: var(--gb-text) !important; text-decoration: none; }
+.gb-landing .gl-pills a:hover { border-color: var(--gb-primary); }
+
+/* download: the command list */
+.gl-cli-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.gl-cli-main .gl-h3 { font-size: 24px; margin-top: 6px; }
+.gl-cmds { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--gb-border-strong); border-radius: 14px; overflow: hidden; background: var(--gb-bg); }
+.gl-cmds li { display: grid; grid-template-columns: minmax(0, 14.5em) minmax(0, 1fr); gap: 4px 18px; padding: 13px 16px; margin: 0; align-items: baseline; }
+.gl-cmds li + li { border-top: 1px solid var(--gb-border); }
+.gl-cmds > li > span:last-child { font-size: 15px; line-height: 1.5; color: var(--gb-text); }
+
+/* about: pipeline + trust cards (from How Govbot Works) */
+.gw-pipeline { display: flex; align-items: stretch; gap: 4px; margin: 6px 0 8px; overflow-x: auto; padding-bottom: 6px; }
+.gw-stage { flex: 1 0 158px; min-width: 158px; border: 1px solid var(--gb-border-strong); border-radius: 14px; background: var(--gb-surface);
+  padding: 15px 15px 14px; display: flex; flex-direction: column; gap: 8px; }
+.gw-ico { width: 28px; height: 28px; color: var(--gb-primary-hi); }
+.gb-landing .gw-stage h3 { font-size: 17px; font-family: var(--gb-font-sans); font-weight: 650; line-height: 1.25; }
+.gw-stage p { font-size: 14px; line-height: 1.45; color: var(--gb-text); }
+.gw-arrow { align-self: center; flex: 0 0 auto; color: var(--gb-text); font-size: 20px; padding: 0 2px; }
+.gw-trust { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 10px 0 8px; }
+.gw-trust-card { border: 1px solid var(--gb-border-strong); border-radius: 12px; background: var(--gb-surface); padding: 15px 16px; display: flex; flex-direction: column; gap: 5px; }
+.gw-trust-card b { font-size: 15px; }
+.gw-trust-card span { font-size: 14.5px; line-height: 1.5; color: var(--gb-text); }
+
+/* download: Govbot Desktop (ported from dashboard/desktop.html) */
+.gl-dl .cl-hero { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 36px; align-items: center; padding: 6px 0 34px; }
+.gl-dl .cl-app { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
+.gl-dl .cl-app-name { font-family: var(--gb-font-display); font-size: 44px; line-height: 1.05; margin: 0; font-weight: 600; }
+.gl-dl .cl-app-by { font-size: 14px; margin-top: 4px; }
+.gl-dl .cl-tag { font-size: 19px; line-height: 1.5; margin: 0 0 22px; max-width: 34em; }
+.gb-landing .gl-dl a.cl-dl { display: inline-flex; align-items: center; gap: 12px; min-height: 58px; padding: 10px 26px; border-radius: 14px; line-height: 1.2;
+  background: var(--gb-primary); color: var(--gb-on-primary) !important; font-weight: 700; font-size: 18px; text-decoration: none;
+  box-shadow: 0 8px 26px var(--gb-glow-primary); transition: transform .15s ease; }
+.gb-landing .gl-dl a.cl-dl:hover { transform: translateY(-1px); background: var(--gb-primary-hi); }
+.gb-landing .gl-dl a.cl-dl:focus-visible { outline: 3px solid var(--gb-link); outline-offset: 3px; }
+/* Icon and the two-line label share one centre line; tight line-heights keep the space above and below the label even. */
+.gl-dl .cl-dl svg { width: 22px; height: 22px; flex: none; }
+.gl-dl .cl-dl small { display: block; font-weight: 500; font-size: 12.5px; line-height: 1.3; margin-top: 2px; opacity: .95; }
+.gl-dl .cl-meta { margin-top: 14px; font-size: 14.5px; line-height: 1.7; }
+.gl-dl .cl-open { margin-top: 6px; font-size: 14px; line-height: 1.6; max-width: 40em; }
+.gb-landing .gl-dl .cl-meta a, .gb-landing .gl-dl .cl-open a, .gb-landing .gl-dl .cl-need a, .gb-landing .gl-dl .cl-step a { color: var(--gb-link); text-decoration: underline; text-underline-offset: 2px; }
+/* the app in a Mac window, in the visitor's theme */
+.gb-landing .gl-dl .cl-mac { margin: 0; }
+.gl-dl .cl-mac img { display: block; width: 100%; height: auto; border-radius: 14px; box-shadow: var(--gb-shadow); }
+.gl-dl .cl-mac-light { display: none !important; }
+:root[data-theme="light"] .gl-dl .cl-mac-light { display: block !important; }
+:root[data-theme="light"] .gl-dl .cl-mac-dark { display: none !important; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .gl-dl .cl-mac-light { display: block !important; }
+  :root:not([data-theme]) .gl-dl .cl-mac-dark { display: none !important; }
+}
+.gl-dl .cl-shot { margin: 0; border-radius: 14px; overflow: hidden; border: 1px solid var(--gb-border-strong); background: var(--gb-surface); box-shadow: var(--gb-shadow); }
+.gl-dl .cl-shot img { display: block; width: 100%; height: auto; }
+.gb-landing .gl-dl .cl-h2 { font-family: var(--gb-font-display); font-size: 28px; font-weight: 600; margin: 40px 0 8px; }
+.gb-landing .gl-dl .cl-h4 { font-size: 20px; font-weight: 600; margin: 6px 0 6px; }
+.gl-dl .cl-sub { margin: 0 0 20px; font-size: 16px; line-height: 1.55; }
+.gl-dl .cl-need { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.gl-dl .cl-need > div { border: 1px solid var(--gb-border); background: var(--gb-surface); border-radius: 12px; padding: 15px 16px; }
+.gl-dl .cl-need b { display: block; font-size: 15px; margin-bottom: 4px; }
+.gl-dl .cl-need span { font-size: 14px; line-height: 1.5; }
+.gl-dl .cl-soon { display: inline-block; margin-left: 8px; padding: 2px 9px; border-radius: 999px; font-size: 13px; font-weight: 600;
+  border: 1.5px solid var(--gb-red); color: var(--gb-text); vertical-align: middle; }
+.gl-dl .cl-steps { list-style: none; padding: 0; margin: 0; counter-reset: s; }
+.gl-dl .cl-step { display: grid; grid-template-columns: 48px 1fr; gap: 0 16px; padding: 22px 0; margin: 0; border-top: 1px solid var(--gb-border); }
+.gl-dl .cl-step::before { counter-increment: s; content: counter(s); width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+  font-weight: 700; font-size: 17px; background: var(--gb-primary); color: var(--gb-on-primary); }
+.gl-dl .cl-step > div { min-width: 0; }
+.gl-dl .cl-step p { margin: 0 0 12px; font-size: 15.5px; line-height: 1.6; max-width: 46em; }
+.gl-dl .cl-step .cl-shot { max-width: 760px; margin-top: 6px; }
+.gl-dl .cl-try { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; }
+.gl-dl .cl-chip { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; text-align: left; cursor: pointer;
+  padding: 13px 14px; border-radius: 12px; border: 1px solid var(--gb-border); background: var(--gb-surface); color: var(--gb-text);
+  font: 15px/1.45 var(--gb-font-sans); }
+.gl-dl .cl-chip:hover { border-color: var(--gb-primary); }
+.gl-dl .cl-chip em { font-style: normal; font-size: 12.5px; font-weight: 600; color: var(--gb-link); white-space: nowrap; }
+
+@media (max-width: 860px) {
+  .gl-pagehead { padding-top: 36px; }
+  .gl-pgrid { grid-template-columns: minmax(0, 1fr); }
+  .gl-cmds li { grid-template-columns: minmax(0, 1fr); }
+  .gw-pipeline { flex-direction: column; overflow-x: visible; }
+  .gw-stage { flex: 1 1 auto; }
+  .gw-arrow { transform: rotate(90deg); padding: 2px 0; }
+  .gl-dl .cl-hero { grid-template-columns: 1fr; gap: 24px; padding-top: 8px; }
+  .gl-dl .cl-app-name { font-size: 34px; }
+  .gb-landing .gl-dl a.cl-dl { width: 100%; justify-content: center; box-sizing: border-box; }
+  .gl-dl .cl-step { grid-template-columns: 1fr; }
+  .gl-dl .cl-step::before { margin-bottom: 8px; }
+}
+@media (prefers-reduced-motion: reduce) { .gb-landing .gl-dl a.cl-dl { transition: none; } .gb-landing .gl-dl a.cl-dl:hover { transform: none; } }
+
+/* ---- Download page: "Download the data" (#data) ---- */
+.gl-data-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 20px; }
+.gl-data .gl-h3 { margin: 0; }
+.gl-data-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.gl-data-meta { font-size: 14px; }
+.gb-landing .gl-data-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: 999px;
+  font: inherit; font-size: 15px; font-weight: 650; cursor: pointer; text-decoration: none;
+  background: var(--gb-bg); color: var(--gb-text) !important; border: 2px solid var(--gb-text); }
+.gb-landing .gl-data-btn.is-primary { background: var(--gb-primary); border-color: var(--gb-primary); color: var(--gb-on-primary) !important; }
+.gb-landing .gl-data-btn:hover { background: var(--gb-hover); }
+.gb-landing .gl-data-btn.is-primary:hover { background: var(--gb-primary-hi); }
+.gb-landing .gl-data-btn:focus-visible, .gl-data-clear:focus-visible { outline: 3px solid var(--gb-link); outline-offset: 2px; }
+.gl-data-btn svg { width: 18px; height: 18px; flex: none; }
+.gl-data-btn[disabled] { opacity: .55; cursor: not-allowed; }
+.gl-data-multi { border: 1px solid var(--gb-border-strong); border-radius: 12px; padding: 12px; }
+.gl-data-multi-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+.gl-data-multi-t { font-size: 15px; font-weight: 700; }
+.gl-data-filter { flex: 1 1 160px; min-width: 0; font: inherit; font-size: 15px; padding: 7px 12px; border-radius: 8px;
+  border: 1px solid var(--gb-border-strong); background: var(--gb-bg); color: var(--gb-text); }
+.gl-data-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 2px 8px;
+  max-height: 260px; overflow-y: auto; overscroll-behavior: contain; }
+.gl-data-st { display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: 8px; cursor: pointer; font-size: 14px; }
+.gl-data-st:hover { background: var(--gb-hover); }
+.gl-data-st[hidden], .gl-data-none[hidden] { display: none; }
+.gl-data-st input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--gb-primary); }
+.gl-data-st img { width: 20px; height: 13px; object-fit: cover; border-radius: 2px; flex: none; }
+.gl-data-st-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gl-data-st-n { font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.gl-data-st:has(input:checked) { background: color-mix(in srgb, var(--gb-primary) 16%, transparent); font-weight: 650; }
+.gl-data-none { grid-column: 1 / -1; margin: 6px 4px; font-size: 14px; }
+.gl-data-foot { margin-top: 12px; }
+.gl-data-clear { font: inherit; font-size: 14px; font-weight: 650; background: none; border: 0; padding: 4px 2px; cursor: pointer;
+  color: var(--gb-link); text-decoration: underline; }
+.gl-data-tip { margin: 0; font-size: 14px; line-height: 1.55; }
+.gl-data-links { margin: 0; padding-left: 20px; font-size: 15px; line-height: 1.55; }
+.gl-data-links li { margin: 4px 0; }
+.gl-data-links a, .gl-data-license a, .gl-data-tip a { font-weight: 650; }
+.gl-data-dict { margin-top: 20px; border: 1px solid var(--gb-border); border-radius: 12px; padding: 0 16px; background: var(--gb-bg); }
+.gl-data-dict summary { cursor: pointer; font-weight: 650; font-size: 15px; padding: 14px 0; }
+.gl-data-dict dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0 0 16px; font-size: 14px; }
+.gl-data-dict dt { font-weight: 650; }
+.gl-data-dict dd { margin: 0; }
+.gl-data-license { margin: 16px 0 0; font-size: 14px; line-height: 1.55; max-width: 900px; }
+@media (max-width: 620px) { .gl-data-dict dl { grid-template-columns: 1fr; gap: 2px; } .gl-data-dict dd { margin-bottom: 8px; } }
+
+/* ===========================================================================
+   Catalog page (docs/src/catalog/, generated by the Catalog generator).
+   One marker per session status (shape + colour, always next to its word in
+   tables), the at-a-glance grid, collapsible state sections.
+   =========================================================================== */
+.gb-catalog { --cat-upcoming: var(--gb-purple-hi); --cat-active: var(--gb-green); --cat-failing: var(--gb-red);
+  --cat-unscraped: var(--gb-amber); --cat-adjourned: var(--gb-green); --cat-archived: var(--gb-primary);
+  --cat-missing: color-mix(in srgb, var(--gb-text) 50%, transparent); }
+.gb-catalog .cat-sec { padding-top: 56px; padding-bottom: 56px; }
+.gb-catalog p.gl-p, .gb-catalog .cat-body > p { margin: 0 0 12px; }
+.gb-catalog .cat-intro { max-width: 46em; color: var(--gb-text); }
+.gb-catalog .cat-asof { font-size: 16px; line-height: 1.55; }
+.gb-catalog .cat-note { font-size: 15px; line-height: 1.55; padding: 12px 16px; border-left: 4px solid var(--gb-amber);
+  background: var(--gb-surface-2); border-radius: 0 10px 10px 0; max-width: 46em; }
+.gb-catalog a { color: var(--gb-link); }
+.gb-catalog :is(p, li, td) a { text-decoration: underline; text-underline-offset: 2px; }
+
+/* the marker: a 12px shape, then the word */
+.cat-st { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; font-weight: 600; }
+.cat-mk { display: inline-block; flex: none; width: 12px; height: 12px; box-sizing: border-box; }
+.cat-mk-active    { border-radius: 50%; background: var(--cat-active); }
+.cat-mk-upcoming  { border-radius: 50%; border: 2.5px solid var(--cat-upcoming); }
+.cat-mk-adjourned { border-radius: 50%; border: 2px solid var(--cat-adjourned); background: linear-gradient(90deg, var(--cat-adjourned) 50%, transparent 50%); }
+.cat-mk-failing   { background: var(--cat-failing); clip-path: polygon(50% 0, 100% 100%, 0 100%); width: 13px; }
+.cat-mk-unscraped { background: var(--cat-unscraped); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+.cat-mk-archived  { background: var(--cat-archived); border-radius: 2px; width: 11px; height: 11px; }
+.cat-mk-missing   { background: var(--cat-missing);
+  clip-path: polygon(20% 0, 50% 30%, 80% 0, 100% 20%, 70% 50%, 100% 80%, 80% 100%, 50% 70%, 20% 100%, 0 80%, 30% 50%, 0 20%); }
+
+/* legend */
+.cat-legend { display: flex; flex-wrap: wrap; gap: 8px 22px; list-style: none; margin: 18px 0 6px; padding: 0; font-size: 15px; }
+.cat-legend-n { color: var(--gb-text); font-variant-numeric: tabular-nums; }
+.cat-legend-note { display: flex; align-items: center; gap: 10px; font-size: 14.5px; margin: 8px 0 22px !important; }
+.cat-legend-box { width: 22px; height: 16px; border: 1px solid var(--gb-border); border-left: 5px solid var(--cat-active); border-radius: 5px; flex: none; }
+
+/* at a glance: one tile per state */
+.cat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 10px; list-style: none; margin: 0; padding: 0; }
+.cat-tile { display: flex; flex-direction: column; gap: 4px; height: 100%; box-sizing: border-box; padding: 10px 11px;
+  border: 1px solid var(--gb-border); border-radius: 10px; background: var(--gb-bg); text-decoration: none !important;
+  color: var(--gb-text) !important; transition: border-color .15s, background .15s; }
+.cat-tile:hover { border-color: var(--gb-gold); background: var(--gb-hover); }
+.cat-tile.is-live { border-left: 5px solid var(--cat-active); padding-left: 7px; background: color-mix(in srgb, var(--cat-active) 7%, var(--gb-bg)); }
+.cat-tile-ab { font-family: var(--gb-font-display); font-size: 22px; font-weight: 600; line-height: 1; }
+.cat-tile-name { font-size: 12px; line-height: 1.25; color: var(--gb-text-2); min-height: 2.5em; }
+.cat-tile-mk, .cat-h-mk { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: auto; }
+
+/* state sections */
+.cat-states-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px; margin-bottom: 16px; }
+.cat-toggles { display: flex; gap: 10px; }
+.cat-toggles .gl-btn { min-height: 38px; padding: 0 16px; font-size: 14px; cursor: pointer; }
+.cat-state { border: 1px solid var(--gb-border); border-radius: 12px; background: var(--gb-bg); margin-bottom: 10px; scroll-margin-top: calc(var(--gb-header-h) + 12px); }
+.cat-state > summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding: 14px 44px 14px 16px; cursor: pointer;
+  list-style: none; position: relative; }
+.cat-state > summary::-webkit-details-marker { display: none; }
+.cat-state > summary::after { content: "+"; position: absolute; right: 16px; top: 50%; transform: translateY(-50%);
+  font-size: 24px; font-weight: 500; color: var(--gb-gold-hi); }
+.cat-state[open] > summary::after { content: "–"; }
+.cat-state > summary:hover { background: var(--gb-hover); border-radius: 12px; }
+.gb-catalog .cat-h { margin: 0; font-family: var(--gb-font-sans); font-size: 17px; font-weight: 400; line-height: 1.35; scroll-margin-top: calc(var(--gb-header-h) + 12px); }
+.cat-h-name { font-family: var(--gb-font-display); font-size: 21px; font-weight: 600; }
+.cat-h-counts { color: var(--gb-text-2); font-size: 15px; }
+.cat-h-mk { margin-top: 0; }
+.cat-body { padding: 4px 16px 14px; border-top: 1px solid var(--gb-border); }
+.cat-tablewrap { overflow-x: auto; margin: 12px 0 14px; }
+.gb-catalog .cat-table { width: 100%; border-collapse: collapse; font-size: 14.5px; margin: 0; }
+.gb-catalog .cat-table th, .gb-catalog .cat-table td { padding: 8px 10px; border: 0; border-bottom: 1px solid var(--gb-border); text-align: left; vertical-align: top; }
+.gb-catalog .cat-table th { font-weight: 700; background: var(--gb-surface-2); }
+.gb-catalog .cat-table .cat-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gb-catalog .cat-table tbody tr:nth-child(2n) { background: var(--gb-row-alt); }
+.cat-gaps { margin: 0 0 12px; padding-left: 22px; font-size: 15px; line-height: 1.55; }
+.cat-gaps li { margin: 6px 0; }
+.gb-catalog .cat-top { font-size: 13.5px; margin: 6px 0 0 !important; }
+.cat-recent { margin: 12px 0 0; padding-left: 22px; font-size: 15px; line-height: 1.55; }
+.cat-recent li { margin: 6px 0; }
+.cat-gloss { margin: 8px 0 18px !important; }
+.gb-catalog .cat-footer { font-size: 14px; margin-top: 16px !important; }
+
+/* phones: each session row becomes a small card */
+@media (max-width: 620px) {
+  .cat-grid { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 7px; }
+  .cat-tile { padding: 8px; }
+  .cat-tile.is-live { padding-left: 4px; }
+  .cat-tile-name { display: none; }
+  .cat-tile-ab { font-size: 18px; }
+  .cat-tile-mk { gap: 3px; }
+  .cat-tile-mk .cat-mk { width: 9px; height: 9px; }
+  .cat-state > summary { padding: 12px 40px 12px 12px; }
+  .cat-body { padding: 2px 12px 12px; }
+  .gb-catalog .cat-table:not(.cat-gloss) thead { display: none; }
+  .gb-catalog .cat-table:not(.cat-gloss) tr { display: block; padding: 8px 0; border-bottom: 1px solid var(--gb-border); background: none !important; }
+  .gb-catalog .cat-table:not(.cat-gloss) td { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border: 0; text-align: right; }
+  .gb-catalog .cat-table:not(.cat-gloss) td::before { content: attr(data-th); font-weight: 700; text-align: left; }
+  .gb-catalog .cat-table:not(.cat-gloss) td:first-child { display: block; text-align: left; font-weight: 600; }
+  .gb-catalog .cat-table:not(.cat-gloss) td:first-child::before { content: none; }
+}
+.cat-more > summary { display: inline-flex; align-items: center; gap: 8px; margin: 10px 0 0 22px; cursor: pointer; font-size: 15px; font-weight: 650; color: var(--gb-link); list-style: none; }
+.cat-more > summary::-webkit-details-marker { display: none; }
+.cat-more > summary::after { content: "+"; font-size: 18px; color: var(--gb-gold-hi); }
+.cat-more[open] > summary { display: none; }
+.cat-more .cat-recent { margin-top: 0; }

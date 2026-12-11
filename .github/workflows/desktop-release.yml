@@ -1,0 +1,268 @@
+name: Govbot Desktop
+
+# Builds the Govbot Desktop app (apps/desktop) for Apple Silicon Macs, Windows (x64) and
+# Linux: the govbot CLI and the Bun-compiled MCP server as bundled programs, then the
+# Tauri installers. Every build checks the MCP server answers and runs the app's tests.
+#
+# Releasing is automatic: every merge to main that changes the app (not just its README or
+# screenshots) builds, tags and publishes the next version as the repo's latest release.
+# The version is MAJOR.MINOR from apps/desktop/src-tauri/tauri.conf.json plus a patch number
+# one above the newest `desktop-vMAJOR.MINOR.*` release (0.1.0 → 0.1.1 → 0.1.2 …); raise
+# MAJOR.MINOR in tauri.conf.json for a bigger release. The installers get fixed names, so the website links to
+# releases/latest/download/<name>:
+#   Govbot-mac-arm64.dmg  Govbot-windows-x64-setup.exe  Govbot-linux-x64.AppImage  Govbot-linux-x64.deb
+# Only platforms GitHub's runners can build *and* test are released (no Intel Mac). The
+# Windows build is tested by windows.yml on every pull request; this one builds, tests and
+# releases it on main. The installer is unsigned for now: Windows SmartScreen warns on the
+# first run ("More info", then "Run anyway").
+#
+# Mac signing: when the Apple secrets below are set, Tauri signs and notarizes the app with
+# them. Without them the app is only ad-hoc signed (tauri.conf.json → bundle.macOS), so the
+# first open needs System Settings → Privacy & Security → Open Anyway.
+#   APPLE_CERTIFICATE           base64 of the Developer ID Application .p12
+#   APPLE_CERTIFICATE_PASSWORD  its password
+#   APPLE_SIGNING_IDENTITY      e.g. "Developer ID Application: Name (TEAMID)"
+#   APPLE_ID, APPLE_PASSWORD (app-specific), APPLE_TEAM_ID   for notarization
+#
+# Updates: the app checks releases/latest/download/latest.json (tauri.conf.json →
+# plugins.updater) and only installs files signed with the updater key, whose public half
+# is in tauri.conf.json. The private half is the TAURI_SIGNING_PRIVATE_KEY secret (and
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD, empty for our key). Without it (pull requests from
+# forks) the build skips the update files; a release build fails instead, because a
+# release without them would strand everyone on the old version.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    # Every app change releases; docs and screenshots alone don't. So does a change to the
+    # programs the app ships (the govbot CLI and the MCP server; the schemas are not built into either): the app
+    # calls them, and a release built before a command existed fails on it (My Politicians
+    # shipped in 0.2.3 with a govbot that had no `issues`).
+    paths:
+      - ".github/workflows/desktop-release.yml"
+      - "apps/desktop/**"
+      - "!apps/desktop/**/*.md"
+      - "!apps/desktop/screenshots/**"
+      - "actions/govbot/**"
+      - "!actions/govbot/**/*.md"
+      - "!actions/govbot/tests/**"
+      - "!actions/govbot/mocks/**"
+      - "!actions/govbot/tapes/**"
+      - "!actions/govbot/examples/**"
+      - "!actions/govbot/scripts/**"
+      - "!actions/govbot/action.yml"
+      - "!actions/govbot/justfile"
+      - "actions/mcp/**"
+      - "!actions/mcp/**/*.md"
+      - "!actions/mcp/scenarios/**"
+      - "!actions/mcp/__snapshots__/**"
+      - "!actions/mcp/scripts/**"
+  pull_request:
+    paths:
+      - ".github/workflows/desktop-release.yml"
+      - "apps/desktop/**"
+      - "actions/mcp/**"
+      - "actions/govbot/**"
+
+permissions:
+  contents: read
+
+# One main run at a time, so two quick merges get two different version numbers.
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The version to build: the next patch after the newest release. Released only on main.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: apps/desktop/src-tauri/tauri.conf.json
+          sparse-checkout-cone-mode: false
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          mm=${base%.*}; patch=${base##*.}
+          last=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName -q '.[].tagName' \
+            | grep -E "^desktop-v${mm//./\\.}\.[0-9]+$" | sed 's/.*\.//' | sort -n | tail -1 || true)
+          if [ -n "$last" ] && [ "$last" -ge "$patch" ]; then v="$mm.$((last + 1))"; else v="$base"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          release=false
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then release=true; fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Govbot Desktop $v · release: $release"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      # macOS and Windows runners cost more than Linux ones, so a pull request builds linux-x64
+      # only. mac-arm64 and windows-x64 are built on main and on manual runs (the ones that
+      # release); windows.yml builds, tests and checks the Windows app on every pull request,
+      # and macOS is verified by the end-to-end tests on all three systems.
+      matrix:
+        include: ${{ fromJSON(github.event_name == 'pull_request'
+          && '[{"os":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","bundles":"appimage,deb","name":"linux-x64"}]'
+          || '[{"os":"macos-latest","target":"aarch64-apple-darwin","bundles":"app,dmg","name":"mac-arm64"},{"os":"windows-latest","target":"x86_64-pc-windows-msvc","bundles":"nsis","name":"windows-x64"},{"os":"ubuntu-22.04","target":"x86_64-unknown-linux-gnu","bundles":"appimage,deb","name":"linux-x64"}]') }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Windows can't hold the ":" in the test snapshots' file names, so actions/checkout
+      # fails there; scripts/windows-checkout.sh checks out everything else (as windows.yml does).
+      - name: Checkout (without ':' file names)
+        if: runner.os == 'Windows'
+        run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
+      - uses: actions/checkout@v4
+        if: runner.os != 'Windows'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Linux build libraries (WebKitGTK for the window)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - name: Build bundled programs (govbot CLI + govbot-mcp)
+        working-directory: apps/desktop
+        run: sh scripts/build-sidecars.sh ${{ matrix.target }}
+
+      - name: Check the compiled MCP server answers
+        working-directory: apps/desktop
+        run: |
+          mcp=src-tauri/binaries/govbot-mcp-${{ matrix.target }}
+          [ "$RUNNER_OS" = Windows ] && mcp=$mcp.exe
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            | (cat; sleep 3) | "$mcp" > mcp.out
+          grep -q '"name":"query"' mcp.out
+
+      - name: Test the latest.json writer
+        if: runner.os == 'Linux'
+        run: python3 apps/desktop/scripts/test_latest_json.py
+
+      - name: Install app dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      - name: Check the UI
+        working-directory: apps/desktop
+        run: npm run check
+
+      - name: UI logic tests (Explorer)
+        working-directory: apps/desktop
+        run: npm test
+
+      # Includes the contract test: the govbot just built above must have every command
+      # and flag the app calls (src/cli_contract.rs). CI is set on GitHub runners, so a
+      # missing bundled govbot fails it instead of skipping.
+      - name: Backend tests
+        working-directory: apps/desktop/src-tauri
+        run: cargo test
+
+      - name: Build the app
+        working-directory: apps/desktop
+        env:
+          RELEASE: ${{ needs.version.outputs.release }}
+          VERSION: ${{ needs.version.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # An unset secret arrives as an empty string; Tauri would try to sign with it.
+          [ -n "$APPLE_CERTIFICATE" ] || unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY
+          [ -n "$APPLE_ID" ] || unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          # The app reports this version (and the updater compares it), whatever tauri.conf.json says.
+          extra=(--config "{\"version\":\"$VERSION\"}")
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            if [ "$RELEASE" = true ]; then echo "TAURI_SIGNING_PRIVATE_KEY is not set"; exit 1; fi
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            extra+=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
+          fi
+          npm run tauri build -- --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} "${extra[@]}"
+
+      - name: The app needs no Visual C++ runtime DLL beyond the ones shipped
+        if: runner.os == 'Windows'
+        run: sh scripts/windows-vc-runtime.sh - apps/desktop/src-tauri/target/${{ matrix.target }}/release/govbot-desktop.exe
+
+      - name: Name the installers
+        run: |
+          b=apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle
+          mkdir dist
+          n=Govbot-${{ matrix.name }}
+          # put <file> <name>: the installer, plus its update signature when there is one.
+          put() { cp "$1" "dist/$2"; [ -f "$1.sig" ] && cp "$1.sig" "dist/$2.sig" || true; }
+          case "${{ matrix.name }}" in
+            windows-*)  put "$(ls "$b"/nsis/*-setup.exe)" "$n-setup.exe" ;;
+            mac-*)      cp "$b"/dmg/*.dmg "dist/$n.dmg"
+                        [ -f "$b"/macos/Govbot.app.tar.gz ] && put "$b"/macos/Govbot.app.tar.gz "$n.app.tar.gz" ;;
+            linux-*)    put "$(ls "$b"/appimage/*.AppImage)" "$n.AppImage"
+                        put "$(ls "$b"/deb/*.deb)" "$n.deb" ;;
+          esac
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Govbot-${{ matrix.name }}
+          path: dist/*
+
+  # Releases only when every platform built (no result filter on `needs`): Windows, Mac and
+  # Linux are all first-class, and the download page links releases/latest/download/<name>
+  # for each, so a latest release without one of them would break that link. A failure on
+  # any platform holds the whole release until a later merge builds all three.
+  release:
+    if: needs.version.outputs.release == 'true'
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: actions/checkout@v4
+        with:
+          path: src
+          sparse-checkout: apps/desktop
+
+      - name: Write latest.json (what installed apps check for updates)
+        run: python3 src/apps/desktop/scripts/latest-json.py "$VERSION" dist > dist/latest.json && cat dist/latest.json
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+
+      - name: Tag and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          gh release create "desktop-v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Govbot Desktop $VERSION" \
+            --notes "Govbot Desktop for Mac, Windows and Linux. Download page: https://getgovbot.org/download/" \
+            --generate-notes \
+            dist/*

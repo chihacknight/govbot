@@ -3,18 +3,34 @@
 //! This library provides a reactive stream-based API for discovering, filtering,
 //! sorting, and processing JSON log files from pipeline repositories.
 
+pub mod checkout;
 pub mod config;
+pub mod contribute;
+pub mod contribute_daemon;
+pub mod contribute_service;
 pub mod embeddings;
 pub mod error;
 pub mod filter;
 pub mod git;
+pub mod index;
+pub mod issues;
+pub mod layout;
 pub mod locale_generated;
+pub mod locate;
+pub mod logs_jsonl;
 pub mod pipeline;
 pub mod processor;
 pub mod publish;
 pub mod query;
+pub mod reps;
+pub mod roster;
 pub mod rss;
 pub mod selectors;
+pub mod signing;
+pub mod self_update;
+pub mod update_check;
+pub mod summarize;
+pub mod summary;
 pub mod types;
 pub mod wizard;
 

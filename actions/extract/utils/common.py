@@ -63,7 +63,10 @@ def get_realistic_headers() -> dict:
         "User-Agent": random.choice(user_agents),
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
         "Accept-Language": "en-US,en;q=0.9",
-        "Accept-Encoding": "gzip, deflate, br",
+        # No "br": requests can only undo brotli when the brotli package is
+        # installed (it isn't), so a server that answered in brotli left us
+        # the still-compressed bytes -- every KS original was saved that way.
+        "Accept-Encoding": "gzip, deflate",
         "Connection": "keep-alive",
     }
 
@@ -207,16 +210,18 @@ def download_with_retry(
     return None
 
 
-def download_bill_text(url: str, delay: float = 1.0) -> Optional[str]:
+def download_bill_text(url: str, delay: float = 1.0) -> Optional[bytes]:
     """
-    Download bill text from a URL.
+    Download bill XML from a URL.
 
     Args:
         url: URL to download from
         delay: Delay between requests to be respectful
 
     Returns:
-        Content as string, or None if failed
+        The response body exactly as the server sent it (bytes), or None if
+        failed. Not response.text: that decodes with a guessed charset, and the
+        file we save must be the state's own bytes.
     """
     try:
         response = download_with_retry(url, max_retries=3, delay=delay)
@@ -224,13 +229,14 @@ def download_bill_text(url: str, delay: float = 1.0) -> Optional[str]:
             return None
 
         content_type = response.headers.get("content-type", "").lower()
-        content = response.text
+        content = response.content
+        head = content[:1000].decode("utf-8", "replace")
 
         # Check content type
         if (
             "xml" in content_type
-            or content.strip().startswith("<?xml")
-            or "<bill>" in content[:1000]
+            or head.strip().lstrip("﻿").startswith("<?xml")
+            or "<bill>" in head
         ):
             return content
         else:

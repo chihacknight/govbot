@@ -13,6 +13,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 #   api_keys_json: Optional JSON object with API keys (defaults to "{}")
 #   branch: Git branch the incremental auto-save should push to (defaults to "main",
 #           should match whatever branch the caller's later "Commit and push" step uses)
+#   session: Optional OpenStates session id (e.g. "90R", "2025_26"). Empty = whatever
+#            OpenStates' code marks "active" (the old behaviour, which silently drops a
+#            session once OpenStates stops marking it active). A per-session repo always
+#            sets this.
+#   scrapers: Optional space-separated scraper names (e.g. "bills votes"). Empty = "bills".
+#             Nine states keep roll calls in a separate `votes` scraper (CT IA KS MA MD NM
+#             OR PR TX); without it their scrapes have no votes.
 
 STATE="${1:-}"
 DOCKER_IMAGE="${2:-openstates/scrapers:latest}"
@@ -20,10 +27,38 @@ WORKING_DIR="${3:-$(pwd)}"
 OUTPUT_DIR="${4:-$(pwd)}"
 API_KEYS_JSON="${5:-{}}"
 BRANCH="${6:-main}"
+SESSION="${7:-}"
+SCRAPERS="${8:-}"
 
 if [ -z "$STATE" ]; then
   echo "Error: State argument is required" >&2
   exit 1
+fi
+
+# Both reach the docker command line, so allow only what real ids and scraper names use.
+if ! [[ "$SESSION" =~ ^[A-Za-z0-9._-]*$ ]]; then
+  echo "Error: session '${SESSION}' may only contain letters, digits, '.', '_' and '-'" >&2
+  exit 1
+fi
+if ! [[ "$SCRAPERS" =~ ^[a-z_\ ]*$ ]]; then
+  echo "Error: scrapers '${SCRAPERS}' must be space-separated lowercase scraper names" >&2
+  exit 1
+fi
+
+# os-update reads "(scraper (key=value)*)+": a key=value belongs to the scraper named
+# just before it (openstates-core cli/update.py, do_update). So with a session, every
+# scraper gets its own session=: "bills session=90R votes session=90R". Note os-update
+# still requires the state to have SOME active session (check_session_list), even when
+# session= names an inactive one.
+SCRAPER_ARGS=()
+for scraper in ${SCRAPERS:-bills}; do
+  SCRAPER_ARGS+=("$scraper")
+  [ -n "$SESSION" ] && SCRAPER_ARGS+=("session=${SESSION}")
+done
+if [ -n "$SESSION" ]; then
+  echo "🗂️ Scraping session ${SESSION}: ${SCRAPER_ARGS[*]}"
+else
+  echo "🗂️ No session given, OpenStates' active sessions: ${SCRAPER_ARGS[*]}"
 fi
 
 cd "$WORKING_DIR"
@@ -149,83 +184,44 @@ exit_code=1
 # fastmode ignores it entirely. Dropping --fastmode for NH restores the
 # framework default of 60 RPM (1 req/sec), which a per-state RPM setting can
 # then actually take effect on top of.
+#
+# AZ: --fastmode also makes scrapelib read its cache (cache_write_only=False),
+# and scrapelib keys a cached GET by URL alone. The AZ scraper GETs
+# https://www.azleg.gov/bills/, POSTs the session to setsession.php, then GETs
+# /bills/ again to check the switch; under fastmode that second GET is the
+# cached first page (the site's default session), so every non-default session
+# fails "Session ID not in bill list" (57th-1st-regular, 58th-1st-regular;
+# found 2026-12-05, same failure from the home runner and through the proxy).
+#
+# WI, AK: their sites answer 429 to fastmode's unthrottled requests, from
+# GitHub's runners and from the home runner alike. WI 2025 (docs.legis.wisconsin.gov)
+# got 429s on fiscal-estimate pages in every attempt, 12-08 to 12-10; on the home
+# runner (2026-12-10) it peaked at 407 requests in one minute. AK 34 (akleg.gov) got
+# 429s within minutes on 12-07 to 12-09. Without fastmode both run at the framework
+# default of 60 RPM (1 req/sec).
 FASTMODE_FLAG="--fastmode"
-if [ "${STATE}" = "nh" ]; then
+if [ "${STATE}" = "nh" ] || [ "${STATE}" = "az" ] || [ "${STATE}" = "wi" ] || [ "${STATE}" = "ak" ]; then
   FASTMODE_FLAG=""
 fi
 
-if [ "${STATE}" = "va" ]; then
-  # Virginia uses csv_bills scraper for two sessions; run each independently with retries
-  va_regular_exit=1
-  for i in 1 2 3; do
-    # A cold pull (fresh cache, or right after a new image push) prints one
-    # "Pulling fs layer"/"Verifying Checksum"/"Pull complete" set per image
-    # layer -- confirmed on a real run as 60 lines of pure noise before the
-    # scraper even starts. Folded the same way as git commit's output; safe
-    # to fold unconditionally since `|| true` already means a real pull
-    # failure here isn't fatal on its own -- the subsequent `docker run` just
-    # fails with its own clearer error if the image truly doesn't exist.
-    echo "::group::📥 docker pull ${DOCKER_IMAGE}"
-    docker pull ${DOCKER_IMAGE} || true
-    echo "::endgroup::"
-    if docker run \
-        --dns 8.8.8.8 --dns 1.1.1.1 \
-        -v "$(pwd)/_working/_data":/opt/openstates/openstates/_data \
-        -v "$(pwd)/_working/_cache":/opt/openstates/openstates/_cache \
-        "${DOCKER_ENV_FLAGS[@]+"${DOCKER_ENV_FLAGS[@]}"}" \
-        ${DOCKER_IMAGE} \
-        ${STATE} csv_bills --scrape session=2026 --fastmode 2>&1 | tee -a "$SCRAPE_LOG" | awk -f "$FOLD_LOG"
-    then
-      va_regular_exit=0
-      break
-    fi
-    echo "⚠️ VA 2026 scrape attempt $i failed; sleeping 20s..." | tee -a "$SCRAPE_LOG"
-    sleep 20
-  done
-
-  va_special_exit=1
-  for i in 1 2 3; do
-    echo "::group::📥 docker pull ${DOCKER_IMAGE}"
-    docker pull ${DOCKER_IMAGE} || true
-    echo "::endgroup::"
-    if docker run \
-        --dns 8.8.8.8 --dns 1.1.1.1 \
-        -v "$(pwd)/_working/_data":/opt/openstates/openstates/_data \
-        -v "$(pwd)/_working/_cache":/opt/openstates/openstates/_cache \
-        "${DOCKER_ENV_FLAGS[@]+"${DOCKER_ENV_FLAGS[@]}"}" \
-        ${DOCKER_IMAGE} \
-        ${STATE} csv_bills --scrape session=2026S1 --fastmode 2>&1 | tee -a "$SCRAPE_LOG" | awk -f "$FOLD_LOG"
-    then
-      va_special_exit=0
-      break
-    fi
-    echo "⚠️ VA 2026S1 scrape attempt $i failed; sleeping 20s..." | tee -a "$SCRAPE_LOG"
-    sleep 20
-  done
-
-  if [ $va_regular_exit -eq 0 ] && [ $va_special_exit -eq 0 ]; then
+for i in 1 2 3; do
+  echo "::group::📥 docker pull ${DOCKER_IMAGE}"
+  docker pull ${DOCKER_IMAGE} || true
+  echo "::endgroup::"
+  if docker run \
+      --dns 8.8.8.8 --dns 1.1.1.1 \
+      -v "$(pwd)/_working/_data":/opt/openstates/openstates/_data \
+      -v "$(pwd)/_working/_cache":/opt/openstates/openstates/_cache \
+      "${DOCKER_ENV_FLAGS[@]+"${DOCKER_ENV_FLAGS[@]}"}" \
+      ${DOCKER_IMAGE} \
+      ${STATE} "${SCRAPER_ARGS[@]}" --scrape ${FASTMODE_FLAG} 2>&1 | tee -a "$SCRAPE_LOG" | awk -f "$FOLD_LOG"
+  then
     exit_code=0
+    break
   fi
-else
-  for i in 1 2 3; do
-    echo "::group::📥 docker pull ${DOCKER_IMAGE}"
-    docker pull ${DOCKER_IMAGE} || true
-    echo "::endgroup::"
-    if docker run \
-        --dns 8.8.8.8 --dns 1.1.1.1 \
-        -v "$(pwd)/_working/_data":/opt/openstates/openstates/_data \
-        -v "$(pwd)/_working/_cache":/opt/openstates/openstates/_cache \
-        "${DOCKER_ENV_FLAGS[@]+"${DOCKER_ENV_FLAGS[@]}"}" \
-        ${DOCKER_IMAGE} \
-        ${STATE} bills --scrape ${FASTMODE_FLAG} 2>&1 | tee -a "$SCRAPE_LOG" | awk -f "$FOLD_LOG"
-    then
-      exit_code=0
-      break
-    fi
-    echo "⚠️ scrape attempt $i failed; sleeping 20s..." | tee -a "$SCRAPE_LOG"
-    sleep 20
-  done
-fi
+  echo "⚠️ scrape attempt $i failed; sleeping 20s..." | tee -a "$SCRAPE_LOG"
+  sleep 20
+done
 
 # Stop the incremental auto-save now that the scrape itself is done (success
 # or not) -- the final wipe/rebuild block below is the authoritative save from
@@ -377,15 +373,25 @@ fi
 # Parse scrape log and create summary JSON
 SUMMARY_FILE="${OUTPUT_DIR}/scrape-summary.json"
 
-# Extract object counts from "object_type: N" patterns
+# Object counts from os-update's final report. It prints one block per run, headed
+# "<state> (scrape)", with an "objects:" list per scraper ("bills scrape:", "votes
+# scrape:", ...). Sum each type over the scrapers of the LAST block: a retry prints a
+# new block, and with two scrapers both can report vote_events (the bills scraper's
+# and the votes scraper's), so "last matching line" would undercount.
+report_count() {  # <object type>
+  awk -v st="$STATE" -v t="$1" '
+    index($0, st " (") == 1 { n = 0 }
+    $1 == t ":" && $2 ~ /^[0-9]+$/ { n += $2 }
+    END { print n + 0 }' "$SCRAPE_LOG" 2>/dev/null || echo 0
+}
 # Main data objects
-BILL_COUNT=$(grep -E '^\s*bill:\s*[0-9]+' "$SCRAPE_LOG" 2>/dev/null | grep -oE '[0-9]+$' | tail -1 || echo "0")
-VOTE_EVENT_COUNT=$(grep -E '^\s*vote_event:\s*[0-9]+' "$SCRAPE_LOG" 2>/dev/null | grep -oE '[0-9]+$' | tail -1 || echo "0")
-EVENT_COUNT=$(grep -E '^\s*event:\s*[0-9]+' "$SCRAPE_LOG" 2>/dev/null | grep -oE '[0-9]+$' | tail -1 || echo "0")
+BILL_COUNT=$(report_count bill)
+VOTE_EVENT_COUNT=$(report_count vote_event)
+EVENT_COUNT=$(report_count event)
 
 # Metadata objects
-JURISDICTION_COUNT=$(grep -E '^\s*jurisdiction:\s*[0-9]+' "$SCRAPE_LOG" 2>/dev/null | grep -oE '[0-9]+$' | tail -1 || echo "0")
-ORG_COUNT=$(grep -E '^\s*organization:\s*[0-9]+' "$SCRAPE_LOG" 2>/dev/null | grep -oE '[0-9]+$' | tail -1 || echo "0")
+JURISDICTION_COUNT=$(report_count jurisdiction)
+ORG_COUNT=$(report_count organization)
 
 # Extract duration from "duration: H:MM:SS" pattern (bills scrape)
 DURATION=$(grep -A2 'bills scrape:' "$SCRAPE_LOG" 2>/dev/null | grep -oE 'duration:\s*[0-9:.]+' | grep -oE '[0-9:.]+$' | head -1 || echo "unknown")
@@ -407,6 +413,40 @@ EXCEPTIONS=$(grep -iE '^\w+Error:|^\w+Exception:|^\w+Warning:' "$SCRAPE_LOG" 2>/
 OTHER_ERRORS=$(grep -E '(ERROR|EXCEPTION|TRACEBACK|AssertionError|TimeoutError|ConnectionError|HTTPError)' "$SCRAPE_LOG" 2>/dev/null | \
   grep -viE '( INFO |scrape attempt|retry|retrying|resolved|recovered|succeeded|SKIPPED BILL)' | \
   head -10 || echo "")
+
+# Scraper-logged WARNING-level lines (self.warning() in any scraper -- every scraper
+# routes through logging.getLogger("openstates"), confirmed in openstates-core's
+# openstates/scrape/base.py, so the formatted level token is always the literal,
+# uppercase word "WARNING" regardless of the scraper's own message text). Found via
+# MA: self.warning("Server Error on {}") was silently dropping ~210 bills per run for
+# over a month while the run still exited 0 and reported GHA "success" -- neither
+# EXCEPTIONS above (anchored on "Word+Error:", a different shape: a raw/unhandled
+# exception repr, not a logger-formatted line) nor OTHER_ERRORS (case-sensitive
+# "ERROR", which "Server Error"'s mixed-case "Error" never matches) ever saw it.
+# Deliberately a SEPARATE counter from error_count, not folded in -- WARNING is a
+# different severity than ERROR by construction (self.logger.warning vs .error), and
+# conflating them would hide exactly the "ran clean but quietly dropped data" signal
+# this exists to surface. Same exclusions as OTHER_ERRORS (retries, already-resolved,
+# INFO lines, and SKIPPED BILL -- which also logs via self.warning() and already has
+# its own dedicated counter below) so this doesn't double-count expected noise.
+# Full filtered set first (for an accurate count), display items truncated separately --
+# WARNING_ITEMS below is head-10'd for the JSON preview, so counting from it would cap
+# at 10 regardless of the real total (MA's real count was 214).
+_WARNING_LINES_ALL=$(grep -E '\bWARNING\b' "$SCRAPE_LOG" 2>/dev/null | \
+  grep -viE '( INFO |scrape attempt|retry|retrying|resolved|recovered|succeeded|SKIPPED BILL)' || echo "")
+WARNING_ITEMS=$(echo "$_WARNING_LINES_ALL" | head -10)
+# Same double-print pitfall as SKIPPED_COUNT below: count from the already-filtered
+# variable via `grep -c .` rather than piping grep -c straight after the exclusion
+# grep, which would print "0" on a zero-match stream AND trigger any `|| echo "0"`
+# fallback, corrupting the value into "0\n0".
+WARNING_COUNT=$(echo "$_WARNING_LINES_ALL" | grep -c . 2>/dev/null || true)
+WARNING_COUNT=${WARNING_COUNT:-0}
+# An empty $_WARNING_LINES_ALL still has one "line" (echo of an empty string), which
+# grep -c . (requiring at least one character) correctly reports as 0 -- but guard
+# explicitly since this value lands directly in JSON below, not past a truthiness check.
+if [ -z "$_WARNING_LINES_ALL" ]; then
+  WARNING_COUNT=0
+fi
 
 # Items a scraper deliberately skipped (logged some other independent item's fetch
 # failed after exhausting retries) and will pick up again on the next scheduled run --
@@ -433,6 +473,25 @@ elif [ -n "$EXCEPTIONS" ]; then
 else
   ERRORS="$OTHER_ERRORS"
 fi
+
+# One-line, human-readable summary of what actually went wrong -- independent of
+# FAILURE_TYPE below. FAILURE_TYPE is a best-effort regex guess (bucketing into
+# N1/H3/S4/etc.) used for fleet-wide dashboard filtering, and a loose regex can
+# guess wrong (e.g. a bill numbered "429" false-matching the rate-limit check).
+# A wrong bucket silently misdirects triage -- the ::warning:: annotation
+# downstream used to show only the bucket name, so a misclassified failure read
+# as "rate limited" when it was actually an unhandled KeyError needing a real
+# code fix. The raw exception line is never wrong, so it's always surfaced
+# alongside the bucket, not instead of it. For a traceback, the last line is the
+# actual "ExceptionType: message" -- the header "Traceback (most recent call
+# last):" line is not useful on its own. Collapsed to one line and truncated so
+# it's safe to embed in a GHA ::warning::/::error:: annotation (which breaks on
+# embedded newlines) and doesn't blow up the summary.
+# `|| true`: with no error lines at all, grep -v selects nothing and exits 1, which
+# under `set -euo pipefail` ended the whole script right here -- so a clean scrape
+# wrote no scrape-summary.json and no warning_history entry (seen on OH's
+# 2026-11-27 run: the log stops at "Created local scrape tarball").
+ERROR_SUMMARY=$(echo "$ERRORS" | { grep -v '^\s*$' || true; } | tail -1 | tr '\n' ' ' | cut -c1-200)
 
 # Count unique error occurrences (rough estimate)
 if [ -n "$TRACEBACKS" ]; then
@@ -507,8 +566,11 @@ fi
 cat > "$SUMMARY_FILE" <<EOF
 {
   "state": "${STATE}",
+  "session": "${SESSION}",
+  "scrapers": "${SCRAPERS:-bills}",
   "exit_code": ${exit_code},
   "failure_type": "${FAILURE_TYPE}",
+  "error_summary": $(echo "$ERROR_SUMMARY" | jq -R -s '. | rtrimstr("\n")'),
   "is_active_block": ${IS_ACTIVE_BLOCK},
   "objects": {
     "bill": ${BILL_COUNT:-0},
@@ -524,17 +586,67 @@ cat > "$SUMMARY_FILE" <<EOF
   "error_count": ${ERROR_COUNT},
   "errors": $(echo "$ERRORS" | head -5 | jq -R -s 'split("\n") | map(select(. != ""))'),
   "skipped_count": ${SKIPPED_COUNT:-0},
-  "skipped_items": $(echo "$SKIPPED_ITEMS" | head -5 | jq -R -s 'split("\n") | map(select(. != ""))')
+  "skipped_items": $(echo "$SKIPPED_ITEMS" | head -5 | jq -R -s 'split("\n") | map(select(. != ""))'),
+  "warning_count": ${WARNING_COUNT:-0},
+  "warning_items": $(echo "$WARNING_ITEMS" | head -5 | jq -R -s 'split("\n") | map(select(. != ""))')
 }
 EOF
 
 echo "📊 Scrape summary written to $SUMMARY_FILE"
+
+# Durable history of this run's error/warning/skip counts, committed alongside
+# _data/${STATE}/ in the same commit (action.yml adds .windycivi/ to the same
+# `git add` as _data/) -- unlike scrape-summary.json above (a GitHub Actions
+# artifact only, subject to the default ~90-day retention), this is a small,
+# permanent, git-tracked file. Built specifically because pulling historical
+# run logs for states like UT/DE/NH to check "was this scraper quietly
+# dropping data weeks ago" hit exactly that retention wall (2026-10-02) --
+# going forward, no state's warning history should be unrecoverable again.
+# Keyed by calendar date (UTC); a same-day re-dispatch overwrites that day's
+# entry rather than accumulating -- this is a per-run snapshot of counts, not
+# an additive activity counter like format's action_log_files_created.
+# failure_type/error_summary ride along too (same values written to
+# scrape-summary.json above) so a daily digest can read one small committed
+# file per state -- same no-API-calls, no-retention-risk shape the weekly
+# scraper-health audit already relies on for new_bills_seen.
+WARNING_HISTORY_FILE="${OUTPUT_DIR}/.windycivi/warning_history.json"
+mkdir -p "$(dirname "$WARNING_HISTORY_FILE")"
+TODAY_UTC="$(date -u +%Y-%m-%d)"
+EXISTING_HISTORY="{}"
+if [ -f "$WARNING_HISTORY_FILE" ]; then
+  EXISTING_HISTORY="$(cat "$WARNING_HISTORY_FILE")"
+fi
+echo "$EXISTING_HISTORY" | jq \
+  --arg today "$TODAY_UTC" \
+  --argjson warning_count "${WARNING_COUNT:-0}" \
+  --argjson error_count "${ERROR_COUNT:-0}" \
+  --argjson skipped_count "${SKIPPED_COUNT:-0}" \
+  --argjson sample_warnings "$(echo "$WARNING_ITEMS" | head -3 | jq -R -s 'split("\n") | map(select(. != ""))')" \
+  --arg failure_type "${FAILURE_TYPE}" \
+  --arg error_summary "${ERROR_SUMMARY}" \
+  '.[$today] = {
+     warning_count: $warning_count,
+     error_count: $error_count,
+     skipped_count: $skipped_count,
+     sample_warnings: $sample_warnings,
+     failure_type: $failure_type,
+     error_summary: $error_summary
+   }' > "${WARNING_HISTORY_FILE}.tmp" && mv "${WARNING_HISTORY_FILE}.tmp" "$WARNING_HISTORY_FILE"
+echo "📈 Warning history updated: $WARNING_HISTORY_FILE"
 
 # Export to GITHUB_ENV so downstream steps can read these without re-parsing the JSON file
 if [ -n "${GITHUB_ENV:-}" ]; then
   echo "SCRAPE_FAILURE_TYPE=${FAILURE_TYPE}" >> "$GITHUB_ENV"
   echo "SCRAPE_IS_ACTIVE_BLOCK=${IS_ACTIVE_BLOCK}" >> "$GITHUB_ENV"
   echo "SCRAPE_EXIT_CODE=${exit_code}" >> "$GITHUB_ENV"
+  # Multiline-safe GITHUB_ENV form, though ERROR_SUMMARY is already collapsed to
+  # one line above -- delimiter form costs nothing and guards against a future
+  # change relaxing that guarantee.
+  {
+    echo "SCRAPE_ERROR_SUMMARY<<SCRAPE_ERROR_SUMMARY_EOF"
+    echo "${ERROR_SUMMARY}"
+    echo "SCRAPE_ERROR_SUMMARY_EOF"
+  } >> "$GITHUB_ENV"
 fi
 
 exit $exit_code

@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=./volunteers.schema.json
+# An example volunteers.yml (made-up key; nobody holds its secret). render-snapshots.sh builds the
+# work list from it into __snapshots__/work/example.json.
+image: openstates/scrapers@sha256:b192aca2dea6fb7f9de0317cb45a7e3bacd558f841a42ed6069b29fc8a6c3b27
+platform: linux/amd64
+validity_hours: 48
+job_defaults:
+  timeout_minutes: 120
+  cpus: 1
+  memory_mb: 2048
+  max_disk_mb: 4000
+  rpm: 60
+jobs:
+  ar-2027:
+    rpm: 30
+source_hosts:
+  ar: [www.arkleg.state.ar.us]
+  mt: [bills.legmt.gov]
+  tx: [capitol.texas.gov]
+volunteers:
+  - name: example volunteer (home connection)
+    key: ed25519:GEDVbtEw3UMWchy9u1fTrttj+61cd6SzUVllTebAA3I=
+    jobs: [ar-2027, mt-2027]

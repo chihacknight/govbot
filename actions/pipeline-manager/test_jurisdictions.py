@@ -1,0 +1,424 @@
+#!/usr/bin/env python3
+"""
+Offline tests for jurisdictions.yml and jurisdictions.py (repo reorg, step 5).
+
+    python3 test_jurisdictions.py
+
+Nothing touches the network: every `gh api` answer is a fake.
+"""
+
+import importlib.util
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+HERE = Path(__file__).resolve().parent
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+tool = load("jurisdictions")
+NEW = yaml.safe_load((HERE / "jurisdictions.yml").read_text())
+
+
+def gh(answers):
+    calls = []
+
+    def run(full):
+        calls.append(full)
+        return answers.get(full, (1, "", "gh: Not Found (HTTP 404)"))
+    run.calls = calls
+    return run
+
+
+def found(name):
+    return (0, '{"full_name": "%s"}' % name, "")
+
+
+class Schema(unittest.TestCase):
+    def test_the_file_matches_its_schema(self):
+        import json
+        from jsonschema import validate
+        validate(NEW, json.loads((HERE / "jurisdictions.schema.json").read_text()))
+
+    def test_every_state_has_its_old_repos_and_the_running_nine_are_manual(self):
+        manual = sorted(c for c, e in NEW["states"].items() if e["old_repos"]["status"] == "manual")
+        self.assertEqual(manual, "dc gu mi mp nj oh pa usa vi".split())
+        for code, entry in NEW["states"].items():
+            old = entry["old_repos"]
+            if old["status"] == "history":
+                self.assertEqual((old["scraper"], old["data"]),
+                                 (f"govbot-history/{code}-legislation-scraper", f"govbot-history/{code}-legislation-data"))
+
+
+class Tool(unittest.TestCase):
+    def config(self, **tx):
+        cfg = yaml.safe_load((HERE / "jurisdictions.yml").read_text())
+        cfg["states"]["tx"]["sessions"] = [{"id": "90R", **tx}]
+        return cfg
+
+    def test_pair_names(self):
+        self.assertEqual(tool.pair_key("tx", "90R"), "tx-90r")
+        self.assertEqual(tool.pair_key("ga", "2025_26"), "ga-2025_26")
+        self.assertEqual(tool.pair_key("az", "58th-1st-regular"), "az-58th-1st-regular")
+        pairs, _ = tool.load_pairs(self.config())
+        tx = [p for p in pairs if p["key"] == "tx-90r"][0]
+        self.assertEqual((tx["scraper_full"], tx["data_full"]),
+                         ("govbot-openstates-scrapers/tx-90r-scraper", "govbot-data/tx-90r"))
+
+    def test_session_inherits_and_overrides(self):
+        pairs, _ = tool.load_pairs(self.config())
+        tx = [p for p in pairs if p["key"] == "tx-90r"][0]
+        self.assertEqual(tx["schedule"], NEW["states"]["tx"]["scrape_cron"])
+        self.assertEqual(tx["settings"]["scrapers"], "bills votes")
+        pairs, _ = tool.load_pairs(self.config(schedule="manual", scrapers="bills"))
+        tx = [p for p in pairs if p["key"] == "tx-90r"][0]
+        self.assertEqual((tx["schedule"], tx["settings"]["scrapers"]), ("manual", "bills"))
+
+    def test_bad_entries_are_refused(self):
+        for bad in ({"id": "90 R"}, {"id": "90R", "colour": "red"}, {"id": "90R", "schedule": "daily"},
+                    {"id": "90R", "runner": "laptop"}, {"id": "90R", "scrapers": "bills; rm"}):
+            cfg = self.config()
+            cfg["states"]["tx"]["sessions"] = [bad]
+            with self.assertRaises(SystemExit, msg=bad):
+                tool.load_pairs(cfg)
+
+    def test_a_pair_can_never_be_an_old_repo(self):
+        cfg = self.config()
+        cfg["orgs"]["data"] = "govbot-history"
+        cfg["states"]["tx"]["old_repos"]["data"] = "govbot-history/tx-90r"
+        with self.assertRaises(SystemExit):
+            tool.load_pairs(cfg)
+
+    def test_rendered_pair(self):
+        pairs, _ = tool.load_pairs(self.config())
+        tx = [p for p in pairs if p["key"] == "tx-90r"][0]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = tool.render_pair(tx, tmp)
+            scrape = (out["govbot-openstates-scrapers/tx-90r-scraper"] / ".github/workflows/openstates-scrape.yml").read_text()
+            fmt = (out["govbot-data/tx-90r"] / ".github/workflows/format.yml").read_text()
+            ext = (out["govbot-data/tx-90r"] / ".github/workflows/extract-text.yml").read_text()
+        for line in ("name: OpenStates Scrape for tx 90R", "session: ${{ inputs.session || '90R' }}",
+                     'scrapers: "bills votes"', "repositories: tx-90r",
+                     'gh api "repos/govbot-data/tx-90r/dispatches"',
+                     f'- cron: "{NEW["states"]["tx"]["scrape_cron"]}"'):
+            self.assertIn(line, scrape)
+        self.assertIn("SCRAPER_REPO: govbot-openstates-scrapers/tx-90r-scraper", fmt)
+        self.assertIn("name: Format Data for tx 90R", fmt)
+        self.assertIn('workflows: ["Format Data for tx 90R"]', ext)
+
+    def test_manual_session_has_no_schedule(self):
+        pairs, _ = tool.load_pairs(self.config(schedule="manual"))
+        tx = [p for p in pairs if p["key"] == "tx-90r"][0]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = tool.render_pair(tx, tmp)
+            scrape = (out["govbot-openstates-scrapers/tx-90r-scraper"] / ".github/workflows/openstates-scrape.yml").read_text()
+        self.assertNotIn("schedule:", scrape)
+
+    def test_no_delete_code(self):
+        src = (HERE / "jurisdictions.py").read_text()
+        for needle in ("repo delete", '"delete"', "-X DELETE", "method=\"DELETE\"", "delete_repo",
+                       "archive"):
+            self.assertNotIn(needle, src)
+
+    def test_create_only_after_a_404_and_public(self):
+        calls = []
+        saved = tool.run, tool.push_files
+        tool.run = lambda cmd, cwd=None: calls.append(cmd) or ""
+        tool.push_files = lambda *a: calls.append(["push", a[0]])
+        try:
+            folder = Path("/nonexistent")
+            redirect = gh({"govbot-data/tx-90r": found("govbot-history/tx-90r")})
+            self.assertFalse(tool.create_repo("govbot-data/tx-90r", folder, set(), "d", gh_run=redirect))
+            exists = gh({"govbot-data/tx-90r": found("govbot-data/tx-90r")})
+            self.assertFalse(tool.create_repo("govbot-data/tx-90r", folder, set(), "d", gh_run=exists))
+            self.assertEqual(calls, [], "nothing runs unless the name is a confirmed 404")
+            self.assertTrue(tool.create_repo("govbot-data/tx-90r", folder, set(), "d", gh_run=gh({})))
+            self.assertEqual(calls[0][:4], ["gh", "repo", "create", "govbot-data/tx-90r"])
+            self.assertIn("--public", calls[0])
+        finally:
+            tool.run, tool.push_files = saved
+
+    def test_never_writes_to_old_repos_or_through_a_redirect(self):
+        saved = tool.push_files
+        pushed = []
+        tool.push_files = lambda *a: pushed.append(a[0])
+        try:
+            old = {"govbot-data/oh-legislation"}
+            with self.assertRaises(SystemExit):
+                tool.update_repo("govbot-data/oh-legislation", Path("/x"), old, gh_run=gh({}))
+            with self.assertRaises(SystemExit):
+                tool.create_repo("govbot-data/oh-legislation", Path("/x"), old, "d", gh_run=gh({}))
+            redirect = gh({"govbot-data/tx-90r": found("govbot-history/tx-90r")})
+            self.assertFalse(tool.update_repo("govbot-data/tx-90r", Path("/x"), set(), gh_run=redirect))
+            self.assertEqual(pushed, [])
+        finally:
+            tool.push_files = saved
+
+    def test_seed_copies_one_session_with_provenance_and_never_twice(self):
+        import subprocess
+        def git(*a, cwd=None):
+            subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            # the old (history) data repo: two sessions, one bill each, with a log
+            work = base / "work-src"
+            for sid in ("104th", "103rd"):
+                bill = work / f"country:us/state:il/sessions/{sid}/bills/HB1"
+                bill.mkdir(parents=True)
+                (bill / "metadata.json").write_text('{"identifier": "HB1"}')
+                (bill / "action_logs.jsonl").write_text('{"id": "a1", "first_seen": "2025-01-09"}\n')
+            git("init", "-q", "-b", "main", cwd=work); git("add", "-A", cwd=work)
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "history", cwd=work)
+            for name, src in (("govbot-history/il-legislation-data", work), ("govbot-data/il-104th", None)):
+                bare = base / f"{name}.git"; bare.parent.mkdir(parents=True, exist_ok=True)
+                if src:
+                    git("clone", "-q", "--bare", str(src), str(bare))
+                else:
+                    git("init", "-q", "--bare", "-b", "main", str(bare))
+                    seed_work = base / "work-dst"; seed_work.mkdir()
+                    (seed_work / "README.md").write_text("pair")
+                    git("init", "-q", "-b", "main", cwd=seed_work); git("add", "-A", cwd=seed_work)
+                    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init", cwd=seed_work)
+                    git("push", "-q", str(bare), "main", cwd=seed_work)
+                git("config", "uploadpack.allowFilter", "true", cwd=bare)
+            pair = {"data_full": "govbot-data/il-104th", "seed_from": "govbot-history/il-legislation-data",
+                    "state": "il", "session": "104th", "key": "il-104th"}
+            saved, saved_batch = tool.GITHUB, tool.SEED_BATCH
+            tool.GITHUB = "file://" + str(base)
+            tool.SEED_BATCH = 1  # the folder's two files then take two fetches: batching is exercised
+            try:
+                self.assertTrue(tool.seed_data_repo(pair, {"govbot-history/il-legislation-data"}, now="2026-11-28"))
+                self.assertFalse(tool.seed_data_repo(pair, set(), now="2026-11-28"), "never seeds twice")
+                with self.assertRaises(SystemExit):  # never into an old repo
+                    tool.seed_data_repo({**pair, "data_full": "govbot-history/il-legislation-data"},
+                                        {"govbot-history/il-legislation-data"})
+            finally:
+                tool.GITHUB, tool.SEED_BATCH = saved, saved_batch
+            out = base / "check"
+            git("clone", "-q", str(base / "govbot-data/il-104th.git"), str(out))
+            self.assertTrue((out / "country:us/state:il/sessions/104th/bills/HB1/action_logs.jsonl").is_file())
+            self.assertFalse((out / "country:us/state:il/sessions/103rd").exists(), "only the one session")
+            seed_md = (out / "SEED.md").read_text()
+            self.assertIn("govbot-history/il-legislation-data", seed_md)
+            self.assertIn("1 bills", seed_md)
+            log = (out / "country:us/state:il/sessions/104th/bills/HB1/action_logs.jsonl").read_text()
+            self.assertEqual(log, '{"id": "a1", "first_seen": "2025-01-09"}\n', "copied unchanged")
+
+    def _seed_fixture(self, base, bills=("HB1", "HB2", "HB3")):
+        """A history data repo with one session of `bills` (plus another session) and an
+        empty pair data repo, both bare under base, served as GITHUB."""
+        import subprocess
+        def git(*a, cwd=None):
+            return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout
+        work = base / "work-src"
+        for sid in ("194th", "193rd"):
+            for b in bills:
+                bill = work / f"country:us/state:ma/sessions/{sid}/bills/{b}"
+                (bill / "files").mkdir(parents=True)
+                (bill / "metadata.json").write_text(f'{{"identifier": "{b}"}}')
+                (bill / "action_logs.jsonl").write_text(f'{{"id": "{b}-a1", "first_seen": "2025-01-09"}}\n')
+                (bill / "files" / f"{b}.pdf").write_bytes(b"%PDF-1.7 " + b.encode() * 40)
+        (work / "country:us/state:ma/sessions/194th/session.json").write_text("{}")
+        git("init", "-q", "-b", "main", cwd=work); git("add", "-A", cwd=work)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "history", cwd=work)
+        src_bare = base / "govbot-history/ma-legislation-data.git"; src_bare.parent.mkdir(parents=True)
+        git("clone", "-q", "--bare", str(work), str(src_bare))
+        dst_bare = base / "govbot-data/ma-194th.git"; dst_bare.parent.mkdir(parents=True)
+        git("init", "-q", "--bare", "-b", "main", str(dst_bare))
+        init = base / "work-dst"; init.mkdir()
+        (init / "README.md").write_text("pair")
+        git("init", "-q", "-b", "main", cwd=init); git("add", "-A", cwd=init)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "Initial files from jurisdictions.yml", cwd=init)
+        git("push", "-q", str(dst_bare), "main", cwd=init)
+        for bare in (src_bare, dst_bare):
+            git("config", "uploadpack.allowFilter", "true", cwd=bare)
+        pair = {"data_full": "govbot-data/ma-194th", "seed_from": "govbot-history/ma-legislation-data",
+                "state": "ma", "session": "194th", "key": "ma-194th"}
+        rel = "country:us/state:ma/sessions/194th"
+        tree = lambda bare, ref: git("rev-parse", f"{ref}:{rel}", cwd=bare).strip()
+        log = lambda: git("log", "--format=%s", "main", cwd=dst_bare).splitlines()
+        return pair, git, src_bare, dst_bare, tree, log
+
+    def test_big_seed_goes_in_parts_and_a_failed_part_is_finished_by_running_again(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            pair, git, src_bare, dst_bare, tree, log = self._seed_fixture(base)
+            saved = tool.GITHUB, tool.SEED_PUSH_BYTES, tool.run
+            tool.GITHUB, tool.SEED_PUSH_BYTES = "file://" + str(base), 1  # every bill its own part
+            pushes = []
+            def failing_run(cmd, cwd=None, input=None):
+                if "push" in cmd:
+                    pushes.append(cmd)
+                    if len(pushes) == 2:  # the second part's push fails once
+                        raise subprocess.CalledProcessError(1, cmd, stderr="HTTP 400")
+                return saved[2](cmd, cwd=cwd, input=input)
+            tool.run = failing_run
+            try:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    tool.seed_data_repo(pair, set(), now="2026-11-28")
+                self.assertEqual(log()[0], "Seed part 1/3: country:us/state:ma/sessions/194th "
+                                           "(1 bills, HB1 to HB1) from govbot-history/ma-legislation-data@"
+                                 + git("rev-parse", "main", cwd=src_bare)[:8])
+                # running again finishes it: parts 2 and 3, then the last commit with SEED.md
+                self.assertTrue(tool.seed_data_repo(pair, set(), now="2026-11-28"))
+                self.assertFalse(tool.seed_data_repo(pair, set(), now="2026-11-28"), "never seeds twice")
+            finally:
+                tool.GITHUB, tool.SEED_PUSH_BYTES, tool.run = saved
+            subjects = log()
+            self.assertEqual([x.split(":")[0] for x in subjects[1:4]],
+                             ["Seed part 3/3", "Seed part 2/3", "Seed part 1/3"])
+            self.assertTrue(subjects[0].startswith("Seed country:us/state:ma/sessions/194th from "))
+            self.assertEqual(len(subjects), 5, subjects)
+            self.assertEqual(tree(src_bare, "main"), tree(dst_bare, "main"), "identical to history")
+
+    def test_seed_never_finishes_into_a_folder_something_else_wrote(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            pair, git, src_bare, dst_bare, tree, log = self._seed_fixture(base)
+            work = base / "scraped"
+            git("clone", "-q", str(dst_bare), str(work))
+            (work / "country:us/state:ma/sessions/194th/bills/HB9").mkdir(parents=True)
+            (work / "country:us/state:ma/sessions/194th/bills/HB9/metadata.json").write_text("{}")
+            git("add", "-A", cwd=work)
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "Automated OpenStates data update", cwd=work)
+            git("push", "-q", "origin", "main", cwd=work)
+            saved = tool.GITHUB
+            tool.GITHUB = "file://" + str(base)
+            try:
+                self.assertFalse(tool.seed_data_repo(pair, set(), now="2026-11-28"))
+            finally:
+                tool.GITHUB = saved
+            self.assertEqual(log()[0], "Automated OpenStates data update")
+
+    def test_seed_flag_is_read_from_the_file(self):
+        pairs, _ = tool.load_pairs(NEW)
+        seeded = sorted(p["key"] for p in pairs if p["seed_from"])
+        # The catch-up pairs whose session no old data repo holds (HI 2025, MO 2025, MO 2025S1,
+        # NJ 221) start empty. DE 153 and SC 2025-2026 were seeded too, until they were archived.
+        self.assertEqual(seeded, ["ak-34", "ca-20252026", "ia-2025-2026", "il-104th",
+                                  "ma-194th", "nc-2025", "ne-109", "nh-2026", "ny-2025-2026",
+                                  "pr-2025-2028", "ri-2026", "va-2026s1", "wi-2025"])
+        self.assertTrue(all(p["seed_from"].startswith("govbot-history/") for p in pairs if p["seed_from"]))
+
+    def test_apply_needs_named_sessions(self):
+        with self.assertRaises(SystemExit):
+            tool.main(["apply"])
+
+
+class WorkList(unittest.TestCase):
+    """work_list.py: the P2P work list from jurisdictions.yml + volunteers.yml."""
+
+    work = load("work_list")
+    NOW = __import__("datetime").datetime(2026, 12, 5, tzinfo=__import__("datetime").timezone.utc)
+    KEY_A = "ed25519:GEDVbtEw3UMWchy9u1fTrttj+61cd6SzUVllTebAA3I="
+    KEY_B = "ed25519:" + "B" * 42 + "A="
+
+    def vol(self, **over):
+        v = yaml.safe_load((HERE / "volunteers.example.yml").read_text())
+        v.update(over)
+        return v
+
+    def schema(self, name):
+        import json
+        return json.loads((HERE / name).read_text())
+
+    def test_volunteer_files_match_their_schema(self):
+        from jsonschema import validate
+        for name in ("volunteers.yml", "volunteers.example.yml"):
+            validate(yaml.safe_load((HERE / name).read_text()), self.schema("volunteers.schema.json"))
+
+    def test_output_matches_the_work_schema(self):
+        from jsonschema import validate
+        out = self.work.build(NEW, self.vol(), self.NOW)
+        validate(out, self.schema("../../schemas/govbot.p2p.work.schema.json"))
+        self.assertEqual([j["id"] for j in out["jobs"]], ["ar-2027", "mt-2027"])
+        ar = out["jobs"][0]
+        self.assertEqual((ar["state"], ar["session"], ar["scrapers"], ar["rpm"]), ("ar", "2027", ["bills"], 30))
+        self.assertEqual(out["jobs"][1]["rpm"], 60)  # the default where there is no override
+        self.assertEqual(ar["source_hosts"], ["www.arkleg.state.ar.us"])
+        self.assertEqual((out["subject"], out["issued_at"], out["expires_at"]),
+                         ("work", "2026-12-05T00:00:00Z", "2026-12-07T00:00:00Z"))
+
+    def test_only_delegated_pairs_and_sorted_unique_keys(self):
+        v = self.vol(volunteers=[
+            {"name": "b", "key": self.KEY_B, "jobs": ["ar-2027"]},
+            {"name": "a", "key": self.KEY_A, "jobs": ["ar-2027"]},
+        ])
+        out = self.work.build(NEW, v, self.NOW)
+        self.assertEqual([j["id"] for j in out["jobs"]], ["ar-2027"])
+        self.assertEqual(out["jobs"][0]["delegates"], sorted([self.KEY_A, self.KEY_B]))
+        self.assertEqual(self.work.build(NEW, self.vol(volunteers=[]), self.NOW)["jobs"], [])
+
+    def test_scrapers_come_from_jurisdictions_yml(self):
+        # IA's pair runs the state's "bills votes"; TX 90R runs bills only until its session opens.
+        hosts = dict(self.vol()["source_hosts"], **{"ia": ["www.legis.iowa.gov"]})
+        iowa = self.work.build(NEW, self.vol(jobs={}, source_hosts=hosts, volunteers=[{"name": "a", "key": self.KEY_A, "jobs": ["ia-2025-2026"]}]), self.NOW)
+        self.assertEqual(iowa["jobs"][0]["scrapers"], ["bills", "votes"])
+        tx = self.work.build(NEW, self.vol(jobs={}, volunteers=[{"name": "a", "key": self.KEY_A, "jobs": ["tx-90r"]}]), self.NOW)
+        self.assertEqual(tx["jobs"][0]["scrapers"], ["bills"])
+
+    def test_every_job_meets_govbots_rules(self):
+        out = self.work.build(NEW, self.vol(), self.NOW)
+        for job in out["jobs"]:
+            self.work.check_job(job)  # raises if govbot would refuse it
+        bad = dict(out["jobs"][0], image="openstates/scrapers:latest")
+        with self.assertRaises(SystemExit) as e:
+            self.work.check_job(bad)
+        self.assertIn("would be refused by govbot", str(e.exception))
+
+    def test_a_time_without_an_offset_is_utc(self):
+        naive = self.NOW.replace(tzinfo=None)
+        self.assertEqual(self.work.build(NEW, self.vol(), naive)["issued_at"], "2026-12-05T00:00:00Z")
+
+    def test_sequence_grows_with_time(self):
+        later = self.NOW + __import__("datetime").timedelta(minutes=1)
+        self.assertGreater(self.work.build(NEW, self.vol(), later)["sequence"], self.work.build(NEW, self.vol(), self.NOW)["sequence"])
+        self.assertEqual(self.work.build(NEW, self.vol(), self.NOW, sequence=7)["sequence"], 7)
+
+    def test_bad_inputs_are_refused(self):
+        cases = {
+            "not a session pair": self.vol(volunteers=[{"name": "a", "key": self.KEY_A, "jobs": ["zz-1999"]}]),
+            "pinned by digest": self.vol(image="openstates/scrapers:latest"),
+            "validity_hours": self.vol(validity_hours=200),
+            "ed25519:<base64": self.vol(volunteers=[{"name": "a", "key": "ed25519:short=", "jobs": []}]),
+            "listed twice": self.vol(volunteers=[{"name": "a", "key": self.KEY_A, "jobs": []},
+                                                 {"name": "b", "key": self.KEY_A, "jobs": []}]),
+            "unknown fields": self.vol(jobs={"ar-2027": {"fastmode": True}}),
+            "jobs: zz-1": self.vol(jobs={"zz-1": {"rpm": 1}}),
+            "job_defaults needs": self.vol(job_defaults={"rpm": 60}),
+            "the only image govbot runs": self.vol(image="ghcr.io/x/scrapers@sha256:" + "a" * 64),
+            "platform must be": self.vol(platform="windows/amd64"),
+            "cpus must be": self.vol(job_defaults={**self.vol()["job_defaults"], "cpus": 0}),
+            "jobs.ar-2027: memory_mb": self.vol(jobs={"ar-2027": {"memory_mb": 10**6}}),
+            "needs source_hosts.ar": self.vol(source_hosts={"mt": ["bills.legmt.gov"]}),
+            "lowercase host names": self.vol(source_hosts={"ar": ["Evil Host"], "mt": ["bills.legmt.gov"]}),
+        }
+        for want, v in cases.items():
+            with self.subTest(want):
+                with self.assertRaises(SystemExit) as e:
+                    self.work.build(NEW, v, self.NOW)
+                self.assertIn(want, str(e.exception))
+
+    def test_a_pair_on_a_custom_image_is_not_offered(self):
+        import copy
+        cfg = copy.deepcopy(NEW)
+        for sess in cfg["states"]["ar"]["sessions"]:
+            if str(sess["id"]) == "2027":
+                sess["docker_image"] = "ghcr.io/x/openstates:test"
+        with self.assertRaises(SystemExit) as e:
+            self.work.build(cfg, self.vol(), self.NOW)
+        self.assertIn("not the pinned", str(e.exception))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
