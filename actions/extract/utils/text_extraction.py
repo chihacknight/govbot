@@ -541,6 +541,7 @@ def process_bills_in_batch(
     batch_size: int = 100,
     state: str = "unknown",
     incremental: bool = False,
+    two_branch=None,
 ) -> Dict[str, int]:
     """
     Process bills in batches for text extraction.
@@ -549,6 +550,8 @@ def process_bills_in_batch(
         processed_folder: Path to the processed data folder
         batch_size: Number of bills to process in each batch
         state: State identifier for error reports (optional)
+        two_branch: a utils.two_branch.TwoBranch for a fresh repo (originals on the `files` branch, never on
+            main); None for a repo in the old layout (files/ on main), handled as before
 
     Returns:
         Dictionary with processing statistics
@@ -583,14 +586,18 @@ def process_bills_in_batch(
         for metadata_file in batch:
             try:
                 # Check if we should skip this bill in incremental mode
-                if incremental and should_skip_bill_for_text_extraction(metadata_file):
+                if incremental and should_skip_bill_for_text_extraction(metadata_file, two_branch=two_branch is not None):
                     skipped_count += 1
                     processed_count += 1
                     continue
 
-                # Get the files directory for this bill
-                files_dir = metadata_file.parent / "files"
-                files_dir.mkdir(parents=True, exist_ok=True)
+                # Get the files directory for this bill (two-branch mode: a scratch copy of its files/ on
+                # the `files` branch; nothing is ever written under main's bill folder but metadata.json)
+                if two_branch is not None:
+                    files_dir = two_branch.files_dir(metadata_file)
+                else:
+                    files_dir = metadata_file.parent / "files"
+                    files_dir.mkdir(parents=True, exist_ok=True)
 
                 # Extract text for this bill
                 success, unavailable_reason = extract_bill_text_from_metadata(
@@ -619,6 +626,9 @@ def process_bills_in_batch(
                 else:
                     error_count += 1
 
+                if two_branch is not None:
+                    two_branch.done(metadata_file)
+
                 processed_count += 1
 
                 # Progress indicator
@@ -626,6 +636,10 @@ def process_bills_in_batch(
                     print(f"   Processed {processed_count}/{total_bills} bills...")
 
             except Exception as e:
+                if two_branch is not None:
+                    if isinstance(e, (two_branch_errors())):
+                        raise  # the builder, a save or the files branch failed: stop, don't go on to the next bill
+                    two_branch.dropped(metadata_file)
                 print(f"❌ Error processing {metadata_file}: {e}")
                 error_count += 1
                 processed_count += 1
@@ -634,6 +648,9 @@ def process_bills_in_batch(
             f"✅ Batch {batch_num} complete. Success: {success_count}, Errors: {error_count}, "
             f"Unavailable: {unavailable_count}, Skipped: {skipped_count}"
         )
+
+    if two_branch is not None:
+        two_branch.finish()
 
     failed_summary = get_failed_bills_summary()
     failed_bills = [
@@ -678,12 +695,19 @@ if __name__ == "__main__":
         print(f"Skipped (already processed): {stats['skipped']}")
 
 
-def should_skip_bill_for_text_extraction(metadata_file: Path) -> bool:
+def two_branch_errors():
+    from .two_branch import StepFailed
+    from .files_branch import GitFailed, Refused
+    return (StepFailed, Refused, GitFailed)
+
+
+def should_skip_bill_for_text_extraction(metadata_file: Path, two_branch: bool = False) -> bool:
     """
     Check if a bill should be skipped for text extraction in incremental mode.
 
     Args:
         metadata_file: Path to the metadata.json file
+        two_branch: a fresh repo: main has no files/, so "already extracted" is "has a substance.jsonl"
 
     Returns:
         True if the bill should be skipped, False otherwise
@@ -736,6 +760,15 @@ def should_skip_bill_for_text_extraction(metadata_file: Path) -> bool:
             # Bill has been updated since last text extraction - needs processing
             print(f"   🔍 {bill_id}: Bill updated since last extraction - processing")
             return False
+
+        if two_branch:
+            # The bill's substance.jsonl is built from its files/ on `files` after each extraction, so it
+            # standing on main means this bill's last extraction was saved there
+            if not (metadata_file.parent / "substance.jsonl").exists():
+                print(f"   🔍 {bill_id}: No substance.jsonl - processing")
+                return False
+            print(f"   ⏭️  {bill_id}: Already extracted - skipping")
+            return True
 
         # Check if any extracted text files exist
         files_dir = metadata_file.parent / "files"
