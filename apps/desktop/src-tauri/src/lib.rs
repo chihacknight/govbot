@@ -105,17 +105,22 @@ pub(crate) fn claude_store_package(local: &Path) -> Option<PathBuf> {
     found.pop()
 }
 
-/// Claude Desktop's settings folder on Windows: the Store build's own AppData copy when that
-/// build is installed (and the older installer's isn't, unless the Store one has settings),
-/// else %APPDATA%\Claude.
+/// Claude Desktop's settings folder on Windows: %APPDATA%\Claude for the older installer's
+/// build, the package's own AppData copy for the Store build. With both installed, the one
+/// whose claude_desktop_config.json was saved last (a folder alone means little: opening the
+/// Store build once makes it); with neither file, the older build's.
 fn windows_desktop_dir(local: &Path, roaming: &Path) -> PathBuf {
-    if let Some(pkg) = claude_store_package(local) {
-        let dir = pkg.join("LocalCache").join("Roaming").join("Claude");
-        if dir.is_dir() || !local.join("AnthropicClaude").exists() {
-            return dir;
-        }
+    let classic = roaming.join("Claude");
+    let Some(pkg) = claude_store_package(local) else { return classic };
+    let store = pkg.join("LocalCache").join("Roaming").join("Claude");
+    let saved = |d: &Path| std::fs::metadata(d.join("claude_desktop_config.json")).and_then(|m| m.modified()).ok();
+    let classic_installed = local.join("AnthropicClaude").exists();
+    match (saved(&store), saved(&classic)) {
+        (Some(s), Some(c)) if c > s => classic,
+        (Some(_), _) => store,
+        (None, _) if classic_installed => classic,
+        (None, _) => store,
     }
-    roaming.join("Claude")
 }
 
 /// Claude Desktop's settings folder: where it keeps `claude_desktop_config.json` and its
@@ -1187,11 +1192,16 @@ fn fit_to_screen(app: &tauri::App) {
     let Ok(Some(monitor)) = win.current_monitor() else { return };
     let scale = monitor.scale_factor();
     let area = monitor.work_area().size;
-    let Some((size, min)) = fitted((area.width as f64 / scale, area.height as f64 / scale)) else { return };
+    // set_size sizes the content; the title bar and borders come on top of it.
+    let frame = match (win.outer_size(), win.inner_size()) {
+        (Ok(o), Ok(i)) => (o.width.saturating_sub(i.width) as f64 / scale, o.height.saturating_sub(i.height) as f64 / scale),
+        _ => (0.0, 0.0),
+    };
+    let Some((size, min)) = fitted((area.width as f64 / scale - frame.0, area.height as f64 / scale - frame.1)) else { return };
     let _ = win.set_min_size(Some(LogicalSize::new(min.0, min.1)));
     let _ = win.set_size(LogicalSize::new(size.0, size.1));
     let _ = win.center();
-    connect::log("app", "window_fitted", json!({ "width": size.0, "height": size.1 }));
+    connect::log("app", "window_fitted", json!({ "width": size.0, "height": size.1, "frame": [frame.0, frame.1] }));
 }
 
 #[cfg(test)]
@@ -1229,10 +1239,30 @@ mod tests {
         assert_eq!(super::claude_store_package(&local), Some(pkg.clone()));
         let store_dir = pkg.join("LocalCache").join("Roaming").join("Claude");
         assert_eq!(super::windows_desktop_dir(&local, &roaming), store_dir, "Store build only");
-        // Both installed: the older installer's folder wins until the Store build has settings.
+        // Both installed: the older installer's folder wins until the Store build has a config,
+        // even once the Store build has made its folder.
         std::fs::create_dir_all(local.join("AnthropicClaude")).unwrap();
         assert_eq!(super::windows_desktop_dir(&local, &roaming), roaming.join("Claude"));
         std::fs::create_dir_all(&store_dir).unwrap();
+        assert_eq!(super::windows_desktop_dir(&local, &roaming), roaming.join("Claude"), "an empty Store folder");
+        let classic_cfg = roaming.join("Claude").join("claude_desktop_config.json");
+        std::fs::create_dir_all(roaming.join("Claude")).unwrap();
+        std::fs::write(&classic_cfg, "{}").unwrap();
+        assert_eq!(super::windows_desktop_dir(&local, &roaming), roaming.join("Claude"));
+        // Both have a config: the one saved last.
+        let store_cfg = store_dir.join("claude_desktop_config.json");
+        std::fs::write(&store_cfg, "{}").unwrap();
+        let at = |f: &std::path::Path, secs: u64| {
+            let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+            std::fs::File::options().write(true).open(f).unwrap().set_modified(t).unwrap();
+        };
+        at(&classic_cfg, 2_000_000_000);
+        at(&store_cfg, 1_900_000_000);
+        assert_eq!(super::windows_desktop_dir(&local, &roaming), roaming.join("Claude"), "classic saved last");
+        at(&store_cfg, 2_100_000_000);
+        assert_eq!(super::windows_desktop_dir(&local, &roaming), store_dir, "Store saved last");
+        // Only the Store build has a config: it wins.
+        std::fs::remove_file(&classic_cfg).unwrap();
         assert_eq!(super::windows_desktop_dir(&local, &roaming), store_dir);
         let _ = std::fs::remove_dir_all(&t);
     }
