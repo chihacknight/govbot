@@ -12,7 +12,7 @@
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
-  import MyPoliticians from "../politicians/MyPoliticians.svelte";
+  import Home from "../home/Home.svelte";
   import { aboutLines, type Versions } from "../aboutVersions";
   import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
   import { flagFor } from "../explorer/flags.ts";
@@ -87,13 +87,10 @@
   let message = $state<{ kind: "ok" | "error"; text: string } | null>(null);
 
   let items = $state<Jurisdiction[] | null>(null);
-  // Home (Connect Claude, Data) or the Explorer. A tile's Explore button opens the Explorer
-  // on that jurisdiction; a finished download offers it.
-  let screen = $state<"home" | "explorer" | "politicians">("home");
-  let politiciansOpened = $state(false);
-  $effect(() => {
-    if (screen === "politicians") politiciansOpened = true;
-  });
+  // Home (audit your politicians), the Explorer, or Settings (Connect Claude, Data, the old
+  // Home). A tile's Explore button opens the Explorer on that jurisdiction; a finished
+  // download offers it.
+  let screen = $state<"home" | "explorer" | "settings">("home");
   let exploreRequest = $state<{ code: string; n: number } | null>(null);
   let justDownloaded = $state<{ code: string; name: string } | null>(null);
   function explore(code: string) {
@@ -101,11 +98,11 @@
     screen = "explorer";
     window.scrollTo(0, 0);
   }
-  /** Home's Data list. From the Explorer's map, filtered to the jurisdiction that was
+  /** Settings' Data list. From the Explorer's map, filtered to the jurisdiction that was
    *  clicked, so its Download button is the first thing there. */
   async function goToData(j?: { code: string; name: string }) {
     if (j) filter = j.name;
-    screen = "home";
+    screen = "settings";
     await tick();
     document.getElementById("data")?.scrollIntoView();
     // The map's button is gone: focus goes to the filter that now names the jurisdiction.
@@ -573,8 +570,8 @@
     </div>
     <nav class="views" aria-label="Views">
       <button aria-current={screen === "home" ? "page" : undefined} onclick={() => (screen = "home")}>Home</button>
-      <button aria-current={screen === "explorer" ? "page" : undefined} onclick={() => { exploreRequest = null; screen = "explorer"; }}>Explorer</button>
-      <button aria-current={screen === "politicians" ? "page" : undefined} onclick={() => (screen = "politicians")}>My Politicians</button>
+      <button aria-current={screen === "explorer" ? "page" : undefined} onclick={() => { exploreRequest = null; screen = "explorer"; }}>Explore</button>
+      <button aria-current={screen === "settings" ? "page" : undefined} onclick={() => (screen = "settings")}>Settings</button>
     </nav>
     <div class="glass">
       <button
@@ -622,7 +619,7 @@
       </div>
     {:else if starter}
       <div class="note ok explore-next" role="status">
-        <span>{starter.failed.length ? `Downloaded ${starter.ok} of ${starter.names.length} places. ${starter.failed.join(", ")} didn't download; try again from Data on Home.` : starter.ok ? `Downloaded ${starter.ok} ${starter.ok === 1 ? "place" : "places"} to explore.` : "Stopped. Download any place from Data on Home."}</span>
+        <span>{starter.failed.length ? `Downloaded ${starter.ok} of ${starter.names.length} places. ${starter.failed.join(", ")} didn't download; try again from Data in Settings.` : starter.ok ? `Downloaded ${starter.ok} ${starter.ok === 1 ? "place" : "places"} to explore.` : "Stopped. Download any place from Data in Settings."}</span>
         <span class="starter-acts">
           {#if starter.ok}<button class="primary sm" onclick={() => { starter = null; exploreRequest = null; screen = "explorer"; }}>Open the Explorer</button>{/if}
           <button class="ghost sm" onclick={() => (starter = null)}>Dismiss</button>
@@ -630,26 +627,29 @@
       </div>
     {/if}
 
-    {#if politiciansOpened}
-      <!-- Kept mounted once opened, so a setup or its downloads survive a look at another tab. -->
-      <div hidden={screen !== "politicians"}>
-        <MyPoliticians
-          jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name, have: j.parts.some((p) => p.part === "current" && p.cloned) }))}
-          download={downloadCurrent}
-          progress={(code) => {
-            const line = working[`${code}:current`];
-            return line && (downloadProgress(line)?.label ?? line);
-          }}
-          claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
-        />
-      </div>
-    {/if}
+    <!-- Always mounted, so a setup or its downloads survive a look at another tab. -->
+    <div hidden={screen !== "home"}>
+      <Home
+        jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name, have: j.parts.some((p) => p.part === "current" && p.cloned) }))}
+        download={downloadCurrent}
+        progress={(code) => {
+          const line = working[`${code}:current`];
+          return line && (downloadProgress(line)?.label ?? line);
+        }}
+        claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
+        onconnect={async () => {
+          screen = "settings";
+          await tick();
+          document.getElementById("claude")?.scrollIntoView();
+        }}
+      />
+    </div>
     {#if screen === "explorer"}
       <Explorer {places} reading={items === null && !libraryError} folder={folder?.path ?? ""} request={exploreRequest}
         {goToData}
         jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
       />
-    {:else if screen === "home"}
+    {:else if screen === "settings"}
     <div class="hero">
       <div>
         <h1>Government data on your computer</h1>
