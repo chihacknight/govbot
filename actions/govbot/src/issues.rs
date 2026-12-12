@@ -104,7 +104,7 @@ fn topic_names(text: &str) -> Option<Vec<String>> {
 
 /// Edit `text` so `remove` topics are gone and `entries` are in, keeping comments when the
 /// edit can be made in place and the result checks out; otherwise through the YAML value.
-fn edit_tags(text: &str, entries: &[(String, Mapping)], remove: &[String]) -> Result<String> {
+pub(crate) fn edit_tags(text: &str, entries: &[(String, Mapping)], remove: &[String]) -> Result<String> {
     let mut edited = text.to_string();
     for r in remove {
         edited = remove_topic(&edited, r);
@@ -134,7 +134,7 @@ fn edit_tags(text: &str, entries: &[(String, Mapping)], remove: &[String]) -> Re
     rewrite_tags(text, entries, remove)
 }
 
-fn write_atomic(yml: &Path, text: &str) -> Result<()> {
+pub(crate) fn write_atomic(yml: &Path, text: &str) -> Result<()> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let tmp = yml.with_extension(format!("yml.{}.{}.tmp", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::write(&tmp, text)?;
@@ -146,7 +146,7 @@ fn write_atomic(yml: &Path, text: &str) -> Result<()> {
 
 /// The file's text and its topic names. A missing file is empty; any other read error stops the
 /// command, so a file that cannot be read is never replaced by a fresh one.
-fn existing_topics(yml: &Path) -> Result<(String, Vec<String>)> {
+pub(crate) fn existing_topics(yml: &Path) -> Result<(String, Vec<String>)> {
     let text = match std::fs::read_to_string(yml) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -256,7 +256,7 @@ const OLDER_BUILTINS: &[(&str, &str)] = &[
 ];
 
 /// Fingerprint of a whole topic definition: its fields in sorted order as compact JSON.
-fn fingerprint(def: &Value) -> String {
+pub(crate) fn fingerprint(def: &Value) -> String {
     use sha2::{Digest, Sha256};
     fn sorted(v: &Value) -> serde_json::Value {
         match v {
@@ -320,7 +320,7 @@ pub fn list_json() -> Value {
     serde_yaml::to_value(rows).unwrap_or(Value::Null)
 }
 
-fn definition(p: &Preset) -> Value {
+pub(crate) fn definition(p: &Preset) -> Value {
     let mut m = Mapping::new();
     m.insert("description".into(), p.description.into());
     m.insert("examples".into(), Value::Sequence(vec![p.example.into()]));
