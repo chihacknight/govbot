@@ -19,8 +19,8 @@
 # files, not git history.)
 #
 # Usage: ./audit-last-real-activity-local.sh <govbot-dir>/repos [output-file]
-#   <govbot-dir>/repos should contain one folder per state, e.g.
-#   govbot_data/repos/wy-legislation/, matching `govbot clone`'s layout.
+#   <govbot-dir>/repos should contain one folder per repo, e.g.
+#   govbot_data/repos/wy-legislation/ and tx-90r/, matching `govbot clone`'s layout.
 set -uo pipefail
 
 REPOS_DIR="${1:?Usage: $0 <path-to-repos-dir> [output-file]}"
@@ -34,10 +34,10 @@ fi
 
 today_epoch=$(date -u +%s)
 
-for repo_dir in "$REPOS_DIR"/*-legislation/; do
+# Every cloned repo: a state's old repo (<st>-legislation) and each session's own repo (<st>-<id>).
+for repo_dir in "$REPOS_DIR"/*/; do
   [ -d "$repo_dir" ] || continue
   repo=$(basename "$repo_dir")
-  state="${repo%-legislation}"
 
   # Newest government-recorded date across every log entry: action.occurred_at
   # in bills/<id>/action_logs.jsonl and vote_event.start_date in
@@ -73,8 +73,8 @@ PY
 )
 
   if [ -z "$last_ts" ]; then
-    echo -e "${state}\tNONE\t" >> "$OUT"
-    echo "done: $state -> no logs found" >&2
+    echo -e "${repo}\tNONE\t" >> "$OUT"
+    echo "done: $repo -> no logs found" >&2
     continue
   fi
 
@@ -85,10 +85,10 @@ PY
     days_ago=$(( (today_epoch - last_epoch) / 86400 ))
   fi
 
-  echo -e "${state}\t${last_ts}\t${days_ago}" >> "$OUT"
-  echo "done: $state -> ${last_ts} (${days_ago}d ago)" >&2
+  echo -e "${repo}\t${last_ts}\t${days_ago}" >> "$OUT"
+  echo "done: $repo -> ${last_ts} (${days_ago}d ago)" >&2
 done
 
 echo "" >&2
-echo "Wrote results to $OUT (columns: state, last_real_activity, days_ago)" >&2
+echo "Wrote results to $OUT (columns: repo, last_real_activity, days_ago)" >&2
 echo "No truncation risk here -- this reads the full local clone, not a capped API response." >&2

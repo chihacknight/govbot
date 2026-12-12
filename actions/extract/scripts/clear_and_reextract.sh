@@ -26,6 +26,14 @@ for state in "$@"; do
   echo "=== $state ==="
   repo_dir="$WORKDIR/${state}-legislation"
 
+  # Only a state's one repo still at its own name. Since 2026-12 that name redirects to govbot-history
+  # (read-only) once the state has session repos; git would follow the redirect, so check first.
+  full=$(gh api "repos/govbot-data/${state}-legislation" --jq .full_name 2>/dev/null)
+  if [ "$full" != "govbot-data/${state}-legislation" ]; then
+    echo "  REFUSED: govbot-data/${state}-legislation is ${full:-not found}; this script is for a state's one repo"
+    continue
+  fi
+
   if ! git clone --depth 1 "https://github.com/govbot-data/${state}-legislation.git" "$repo_dir" 2>&1 | tail -3; then
     echo "FAILED to clone $state, skipping"
     continue

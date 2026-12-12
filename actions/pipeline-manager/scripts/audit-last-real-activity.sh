@@ -35,12 +35,10 @@ repos=$(gh repo list govbot-data --limit 100 --json name --jq '.[].name' | grep 
 today_epoch=$(date -u +%s)
 
 for repo in $repos; do
-  state=$(echo "$repo" | sed 's/-legislation//')
-
   tree_json=$(gh api "repos/govbot-data/${repo}/git/trees/HEAD?recursive=1" 2>&1)
   if [ $? -ne 0 ]; then
-    echo -e "${state}\tERROR\t\tfalse" >> "$OUT"
-    echo "error: $state -> failed to fetch tree" >&2
+    echo -e "${repo}\tERROR\t\tfalse" >> "$OUT"
+    echo "error: $repo -> failed to fetch tree" >&2
     continue
   fi
 
@@ -50,8 +48,8 @@ for repo in $repos; do
   # which a tree listing can't see: report it as JSONL and use
   # audit-last-real-activity-local.sh for those.
   if echo "$tree_json" | jq -e '.tree[]? | select(.path | test("/bills/[^/]+/(action|vote_event)_logs\\.jsonl$"))' >/dev/null; then
-    echo -e "${state}\tJSONL\t\t${truncated}" >> "$OUT"
-    echo "done: $state -> converted to .jsonl logs; use audit-last-real-activity-local.sh" >&2
+    echo -e "${repo}\tJSONL\t\t${truncated}" >> "$OUT"
+    echo "done: $repo -> converted to .jsonl logs; use audit-last-real-activity-local.sh" >&2
     continue
   fi
 
@@ -67,8 +65,8 @@ for repo in $repos; do
     | tail -1)
 
   if [ -z "$last_ts" ]; then
-    echo -e "${state}\tNONE\t\t${truncated}" >> "$OUT"
-    echo "done: $state -> no logs found" >&2
+    echo -e "${repo}\tNONE\t\t${truncated}" >> "$OUT"
+    echo "done: $repo -> no logs found" >&2
     continue
   fi
 
@@ -80,9 +78,9 @@ for repo in $repos; do
     days_ago=$(( (today_epoch - last_epoch) / 86400 ))
   fi
 
-  echo -e "${state}\t${last_ts}\t${days_ago}\t${truncated}" >> "$OUT"
-  echo "done: $state -> ${last_ts} (${days_ago}d ago)$([ "$truncated" = "true" ] && echo " [TRUNCATED]")" >&2
+  echo -e "${repo}\t${last_ts}\t${days_ago}\t${truncated}" >> "$OUT"
+  echo "done: $repo -> ${last_ts} (${days_ago}d ago)$([ "$truncated" = "true" ] && echo " [TRUNCATED]")" >&2
 done
 
 echo "" >&2
-echo "Wrote results to $OUT (columns: state, last_real_activity, days_ago, tree_truncated)" >&2
+echo "Wrote results to $OUT (columns: repo, last_real_activity, days_ago, tree_truncated)" >&2

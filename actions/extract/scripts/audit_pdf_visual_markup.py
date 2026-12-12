@@ -66,32 +66,43 @@ def gh_api(path: str):
     return r.json()
 
 
+_DATA_REPOS = None
+
+
+def data_repos() -> list:
+    """govbot-data's repos: a state's one repo (<st>-legislation) or a session's own (<st>-<id>)."""
+    global _DATA_REPOS
+    if _DATA_REPOS is None:
+        repos = gh_api("orgs/govbot-data/repos?per_page=100") or []
+        _DATA_REPOS = sorted(r["name"] for r in repos if "-" in r["name"] and not r["name"].startswith("."))
+    return _DATA_REPOS
+
+
 def get_all_states() -> list:
-    repos = gh_api("orgs/govbot-data/repos?per_page=100")
-    if not repos:
-        return []
-    return sorted(r["name"][: -len("-legislation")] for r in repos if r["name"].endswith("-legislation"))
+    return sorted({name.split("-", 1)[0] for name in data_repos()})
 
 
 def list_sample_bills(state: str, limit: int) -> list:
-    """Return [(session, bill_dir), ...] from the most recent-looking session."""
-    repo = f"govbot-data/{state}-legislation"
-    sessions_dir = gh_api(f"repos/{repo}/contents/country:us/state:{state}/sessions")
-    if not sessions_dir:
+    """Return [(repo, session, bill_dir), ...] from the most recent-looking session in any of the
+    state's govbot-data repos."""
+    found = []
+    for name in data_repos():
+        if name.split("-", 1)[0] != state:
+            continue
+        repo = f"govbot-data/{name}"
+        sessions_dir = gh_api(f"repos/{repo}/contents/country:us/state:{state}/sessions") or []
+        found += [(d["name"], repo) for d in sessions_dir if d["type"] == "dir"]
+    if not found:
         return []
-    sessions = sorted(d["name"] for d in sessions_dir if d["type"] == "dir")
-    if not sessions:
-        return []
-    session = sessions[-1]  # most recent-looking (lexicographic, e.g. "2026" or "20252026")
+    session, repo = max(found)  # most recent-looking (lexicographic, e.g. "2026" or "20252026")
     bills_dir = gh_api(f"repos/{repo}/contents/country:us/state:{state}/sessions/{session}/bills")
     if not bills_dir:
         return []
     bill_names = [d["name"] for d in bills_dir if d["type"] == "dir"][:limit]
-    return [(session, b) for b in bill_names]
+    return [(repo, session, b) for b in bill_names]
 
 
-def get_metadata(state: str, session: str, bill: str) -> dict:
-    repo = f"govbot-data/{state}-legislation"
+def get_metadata(repo: str, state: str, session: str, bill: str) -> dict:
     path = f"country:us/state:{state}/sessions/{session}/bills/{bill}/metadata.json"
     data = gh_api(f"repos/{repo}/contents/{path}")
     if not data or "content" not in data:
@@ -217,8 +228,8 @@ def main():
     for state in states:
         bills = list_sample_bills(state, args.sample_size)
         print(f"=== {state}: {len(bills)} bills sampled ===")
-        for session, bill in bills:
-            metadata = get_metadata(state, session, bill)
+        for repo, session, bill in bills:
+            metadata = get_metadata(repo, state, session, bill)
             if not metadata:
                 continue
             for note, url in pick_pdf_versions(metadata):
