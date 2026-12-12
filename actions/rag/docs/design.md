@@ -728,6 +728,14 @@ step one PR that also updates this document:
   goldens Go wrote (`tests/bill_text_chunk.rs`); `Options::default()` is the documented
   110/22, unlike Go's zero value. It keeps Go's overlap problem (§4.3) until both are fixed.
   `tokenize.rs` too (ASCII letters and digits, lowercased, as in Go; Go's tests ported).
+  `corpus.rs` too: it finds bills with govbot's own scanner (`scan::for_each_bill_in`), so a
+  session held by both `<state>-legislation` and a session pair (`il-104th`, `ca-20252026`) is
+  read once, from the pair, which the Go walker didn't do; then classifies each
+  `*_extracted.txt` by its header note and picks the version as Go does. Checked on the real
+  il/usa/wy/ca-legislation repos (Dec 11, 2026): the same 38,580 bills, the same 729 without
+  text, and the same version picked for every bill (`tests/bill_text_corpus.rs` covers the
+  rules and the two-repo case on a small fixture). Phase 9 is complete apart from the mock
+  data for Phase 10's snapshot tests.
 - **Phase 10, index and search.** The index job above: `govbot index bills` writes BM25,
   then vectors, under `<data folder>/index/<repo>/bills/`, atomically, and commits #346's
   manifest only on success (#346's diff report stays available as a dry run); `govbot index
