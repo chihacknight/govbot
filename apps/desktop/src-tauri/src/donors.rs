@@ -10,14 +10,16 @@
 //! - The bioguide id is turned into FEC candidate ids with the public-domain
 //!   unitedstates/congress-legislators file, saved as `donors/fec-ids.json` for a week.
 //! - One member costs 4 API calls: totals, the principal committee, employers, PAC receipts.
-//!   The FEC's DEMO_KEY allows about 10 calls an hour per address, so the window passes a key
-//!   when the person has one, and a saved answer is reused for a week.
+//!   The FEC's DEMO_KEY allows about 10 calls an hour per address, so a person can save their
+//!   own free api.data.gov key (`fec_key_set`, kept in `~/.govbot/fec-key`, never shown back or
+//!   logged: it goes in the `X-Api-Key` header, not the URL), and a saved answer is reused for
+//!   a week.
 
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::{blocking, connect, workspace};
+use super::{blocking, connect, home, workspace};
 
 const API: &str = "https://api.open.fec.gov/v1";
 const LEGISLATORS: &str = "https://unitedstates.github.io/congress-legislators/legislators-current.json";
@@ -74,7 +76,7 @@ fn pick_fec_id<'a>(ids: &'a [String], chamber: &str, state: &str) -> Option<&'a 
     let st = state.to_ascii_uppercase();
     ids.iter()
         .map(String::as_str)
-        .rfind(|id| id.starts_with(office) && id.get(2..4) == Some(st.as_str()))
+        .rfind(|id| id.starts_with(office) && id.get(2..4) == Some(st.as_str()) && id.len() == 9 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 /// `{bioguide: {fec: [..], opensecrets}}` from congress-legislators' file.
@@ -182,7 +184,8 @@ fn top_pacs(rows: &[Value]) -> (Vec<Value>, usize) {
 fn summary(bioguide: &str, cand: &str, opensecrets: Option<&str>, cycle: u32, fetched: u64, totals: &Value, committee: &Value, employers: &Value, pacs: &Value) -> Value {
     let t = &totals["results"][0];
     let num = |k: &str| t[k].as_f64();
-    let com_id = committee["committee_id"].as_str().unwrap_or("");
+    let com_id = committee["committee_id"].as_str().filter(|c| c.len() == 9 && c.bytes().all(|b| b.is_ascii_alphanumeric())).unwrap_or("");
+    let opensecrets = opensecrets.filter(|c| c.len() == 9 && c.starts_with('N') && c[1..].bytes().all(|b| b.is_ascii_digit()));
     let pac_rows = pacs["results"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let (pac_list, pacs_at_top) = top_pacs(pac_rows);
     let emp_rows = employers["results"].as_array().map(Vec::as_slice).unwrap_or(&[]);
@@ -228,17 +231,26 @@ fn read_saved(file: &Path, stale_ok: bool) -> Option<Value> {
 
 fn save(file: &Path, v: &Value) -> Result<(), String> {
     std::fs::create_dir_all(file.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
-    let tmp = file.with_extension("json.tmp");
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = file.with_extension(format!("json.{}-{n}.tmp", std::process::id()));
     std::fs::write(&tmp, serde_json::to_vec_pretty(v).unwrap_or_default()).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, file).map_err(|e| e.to_string())
 }
 
-async fn get(client: &reqwest::Client, url: &str) -> Result<Value, String> {
-    let r = client.get(url).send().await.map_err(|e| format!("couldn't reach the FEC: {e}"))?;
+/// `text` with the key taken out, for anything that is logged or shown.
+fn redact(text: &str, key: &str) -> String {
+    if key.is_empty() { text.to_string() } else { text.replace(key, "[key]") }
+}
+
+/// One OpenFEC call. The key goes in a header, so it is never part of a URL an error repeats;
+/// errors are also given without their URL and with the key taken out.
+async fn get(client: &reqwest::Client, url: &str, key: &str) -> Result<Value, String> {
+    let r = client.get(url).header("X-Api-Key", key).send().await.map_err(|e| redact(&format!("couldn't reach the FEC: {}", e.without_url()), key))?;
     match r.status().as_u16() {
-        200 => r.json().await.map_err(|e| format!("the FEC's answer wasn't JSON: {e}")),
+        200 => r.json().await.map_err(|e| redact(&format!("the FEC's answer wasn't JSON: {}", e.without_url()), key)),
         429 => Err(LIMIT.into()),
-        403 => Err("The FEC refused the API key.".into()),
+        403 => Err("The FEC refused the API key saved in Settings.".into()),
         s => Err(format!("the FEC answered {s}")),
     }
 }
@@ -282,17 +294,69 @@ async fn fetch(bioguide: &str, chamber: &str, state: &str, key: &str) -> Result<
     let list: Vec<String> = entry["fec"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
     let cand = pick_fec_id(&list, chamber, state).ok_or(format!("no FEC candidate id for {bioguide}"))?;
     let fetched = now_secs();
-    let cycle = cycle_of(&date_of(fetched));
-    let k = format!("api_key={key}");
-    let totals = get(&client, &format!("{API}/candidate/{cand}/totals/?{k}&cycle={cycle}&election_full=false")).await?;
-    let coms = get(&client, &format!("{API}/candidate/{cand}/committees/?{k}&designation=P&cycle={cycle}")).await?;
+    let current = cycle_of(&date_of(fetched));
+    let totals_of = |c: u32| format!("{API}/candidate/{cand}/totals/?cycle={c}&election_full=false");
+    let mut cycle = current;
+    let mut totals = get(&client, &totals_of(cycle), key).await?;
+    // A cycle that just began has no reports yet: show the last one, and say so.
+    if totals["results"].as_array().is_none_or(Vec::is_empty) {
+        cycle -= 2;
+        totals = get(&client, &totals_of(cycle), key).await?;
+    }
+    let coms = get(&client, &format!("{API}/candidate/{cand}/committees/?designation=P&cycle={cycle}"), key).await?;
     let committee = coms["results"][0].clone();
     let com = committee["committee_id"].as_str().ok_or(format!("the FEC lists no campaign committee for {cand} in {cycle}"))?;
-    let employers = get(&client, &format!("{API}/schedules/schedule_a/by_employer/?{k}&committee_id={com}&cycle={cycle}&sort=-total&per_page=40")).await?;
-    let pacs = get(&client, &format!("{API}/schedules/schedule_a/?{k}&committee_id={com}&two_year_transaction_period={cycle}&line_number=F3-11C&sort=-contribution_receipt_amount&per_page={PAC_ROWS}")).await?;
-    let v = summary(bioguide, cand, entry["opensecrets"].as_str(), cycle, fetched, &totals, &committee, &employers, &pacs);
+    let employers = get(&client, &format!("{API}/schedules/schedule_a/by_employer/?committee_id={com}&cycle={cycle}&sort=-total&per_page=40"), key).await?;
+    let pacs = get(&client, &format!("{API}/schedules/schedule_a/?committee_id={com}&two_year_transaction_period={cycle}&line_number=F3-11C&sort=-contribution_receipt_amount&per_page={PAC_ROWS}"), key).await?;
+    let mut v = summary(bioguide, cand, entry["opensecrets"].as_str(), cycle, fetched, &totals, &committee, &employers, &pacs);
+    v["current_cycle"] = json!(current);
     save(&dir.join(format!("{bioguide}.json")), &v)?;
     Ok(v)
+}
+
+fn key_file() -> PathBuf {
+    home().join(".govbot").join("fec-key")
+}
+
+/// An api.data.gov key is 40 letters and digits; allow a little room either way.
+fn key_ok(key: &str) -> bool {
+    (20..=64).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+fn saved_key(file: &Path) -> Option<String> {
+    let k = std::fs::read_to_string(file).ok()?.trim().to_string();
+    key_ok(&k).then_some(k)
+}
+
+fn save_key(file: &Path, key: &str) -> Result<(), String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    }
+    if !key_ok(key) {
+        return Err("That doesn't look like an api.data.gov key (40 letters and digits).".into());
+    }
+    std::fs::create_dir_all(file.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    std::io::Write::write_all(&mut o.open(file).map_err(|e| e.to_string())?, key.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Whether a key of one's own is saved (the key itself never goes back to the window).
+#[tauri::command]
+pub async fn fec_key_status() -> bool {
+    blocking(|| saved_key(&key_file()).is_some()).await
+}
+
+/// Save a key of one's own for the FEC; an empty one goes back to the demo key.
+#[tauri::command]
+pub async fn fec_key_set(key: String) -> Result<(), String> {
+    blocking(move || save_key(&key_file(), &key)).await
 }
 
 /// The answer when there is no money to show: the reason in plain words, and the member's
@@ -315,17 +379,18 @@ fn unavailable(bioguide: &str, error: &str, ids: Option<Value>) -> Value {
 /// used up), an older saved answer is returned with `"stale"` set to the reason; with none
 /// saved, an `"unavailable"` answer (never an error, so the row stays calm on a stage).
 #[tauri::command]
-pub async fn donors(bioguide: String, chamber: String, state: String, key: Option<String>, refresh: bool) -> Result<Value, String> {
+pub async fn donors(bioguide: String, chamber: String, state: String, refresh: bool) -> Result<Value, String> {
     bioguide_ok(&bioguide)?;
     let file = donors_dir().join(format!("{bioguide}.json"));
     let saved = file.clone();
     if !refresh && let Some(v) = blocking(move || read_saved(&saved, false)).await {
         return Ok(v);
     }
-    let key = key.filter(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric())).unwrap_or_else(|| "DEMO_KEY".into());
+    let key = blocking(|| saved_key(&key_file())).await.unwrap_or_else(|| "DEMO_KEY".into());
     match fetch(&bioguide, &chamber, &state, &key).await {
         Ok(v) => Ok(v),
         Err(e) => {
+            let e = redact(&e, &key);
             connect::log("app", "donors_failed", json!({ "bioguide": bioguide, "error": e }));
             match read_saved(&file, true) {
                 Some(mut v) => {
@@ -437,7 +502,7 @@ mod tests {
         let totals = json!({"results": [{"receipts": 3916222.12, "individual_contributions": 3163235.47, "other_political_committee_contributions": 366600.0, "political_party_committee_contributions": 0.0, "candidate_contribution": 0.0, "coverage_start_date": "2025-01-01T00:00:00", "coverage_end_date": "2026-09-30T00:00:00", "last_report_type_full": "OCTOBER QUARTERLY"}]});
         let committee = json!({"committee_id": "C00575092", "name": "FRIENDS OF RAJA FOR CONGRESS"});
         let employers = json!({"results": [{"employer": "KIRKLAND & ELLIS", "total": 127500.0, "count": 42}]});
-        let pacs = json!({"pagination": {"count": 121}, "results": [{"contributor_name": "HALLPAC", "contributor_id": "C00000059", "contribution_receipt_amount": 5000.0}]});
+        let pacs = json!({"pagination": {"count": 121}, "results": [{"contributor_name": "HALLPAC", "contributor_id": "C00000059", "contribution_receipt_amount": 5000.0, "contributor_first_name": "JANE", "contributor_street_1": "1 MAIN ST", "contributor_zip": "60602", "contributor_occupation": "LAWYER"}]});
         let v = summary("K000391", "H6IL08147", Some("N00033240"), 2026, 1_765_584_000, &totals, &committee, &employers, &pacs);
         assert_eq!(v["fetched"], "2025-12-13");
         assert_eq!(v["totals"]["pacs"], 366600.0);
@@ -448,8 +513,8 @@ mod tests {
         assert_eq!(v["links"]["opensecrets"], "https://www.opensecrets.org/members-of-congress/summary?cid=N00033240");
         assert!(v["links"]["fec_pacs"].as_str().unwrap().contains("line_number=F3-11C"));
         let text = v.to_string();
-        for field in ["contributor_first_name", "contributor_street", "contributor_zip", "contributor_occupation"] {
-            assert!(!text.contains(field), "{field}");
+        for person in ["JANE", "MAIN ST", "60602", "LAWYER", "contributor_"] {
+            assert!(!text.contains(person), "{person}");
         }
         let none = summary("K000391", "H6IL08147", None, 2026, 0, &json!({}), &json!({}), &json!({}), &json!({}));
         assert!(none["links"]["opensecrets"].is_null());
@@ -459,18 +524,51 @@ mod tests {
     /// Save members' money before a demo, in the app's workspace, so the stage needs no FEC
     /// calls (the demo key allows ~10 an hour, 4 per member):
     /// `GOVBOT_DONORS="D000563:upper:il,D000096:lower:il" cargo test --lib prefetch -- --ignored`
-    /// with `FEC_API_KEY` set when there is a key.
+    /// (uses the key saved in Settings, if any).
     #[test]
     #[ignore]
     fn prefetch() {
         let list = std::env::var("GOVBOT_DONORS").expect("GOVBOT_DONORS=bioguide:chamber:state,...");
-        let key = std::env::var("FEC_API_KEY").ok();
         for m in list.split(',') {
             let [b, c, st] = m.split(':').collect::<Vec<_>>()[..] else { panic!("{m}: bioguide:chamber:state") };
-            let v = tauri::async_runtime::block_on(donors(b.into(), c.into(), st.into(), key.clone(), false)).unwrap();
+            let v = tauri::async_runtime::block_on(donors(b.into(), c.into(), st.into(), false)).unwrap();
             assert!(v["unavailable"].is_null() && v["stale"].is_null(), "{b}: {}", v["error"]);
             println!("{b}: {} raised, saved {}", v["totals"]["receipts"], v["fetched"]);
         }
+    }
+
+    #[test]
+    fn the_key_is_never_in_a_url_or_an_error() {
+        let key = "abcdEFGH1234abcdEFGH1234abcdEFGH1234abcd";
+        let src = include_str!("donors.rs");
+        let code = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert!(!code.contains(&format!("{}=", "api_key")), "the key goes in the X-Api-Key header");
+        let e = format!("couldn't reach the FEC: error sending request for url (https://x/?api_key={key})");
+        assert!(!redact(&e, key).contains(key));
+        assert_eq!(redact("plain", ""), "plain");
+    }
+
+    #[test]
+    fn a_saved_key_is_checked_and_can_be_removed() {
+        let d = std::env::temp_dir().join(format!("govbot-fec-key-{}", std::process::id()));
+        let f = d.join("fec-key");
+        let key = "abcdEFGH1234abcdEFGH1234abcdEFGH1234abcd";
+        assert_eq!(saved_key(&f), None);
+        save_key(&f, &format!(" {key}\n")).unwrap();
+        assert_eq!(saved_key(&f).as_deref(), Some(key));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        for bad in ["short", "has space in it 1234567890abcdefghij", "../../../../../etc/passwd/aaaaaaaa", &"a".repeat(65)] {
+            assert!(save_key(&f, bad).is_err(), "{bad}");
+        }
+        assert_eq!(saved_key(&f).as_deref(), Some(key), "a bad key leaves the saved one");
+        save_key(&f, "").unwrap();
+        assert_eq!(saved_key(&f), None);
+        save_key(&f, "").unwrap();
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

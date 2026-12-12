@@ -1167,6 +1167,8 @@ pub fn run() {
             politicians::my_forget,
             exec_orders::exec_orders,
             donors::donors,
+            donors::fec_key_status,
+            donors::fec_key_set,
         ])
         .setup(|app| {
             register_link_scheme(app);

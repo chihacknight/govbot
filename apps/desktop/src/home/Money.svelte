@@ -11,18 +11,16 @@
 
 <script lang="ts">
   // The Money row on a member of Congress's scorecard: what their campaign raised this cycle,
-  // the share from PACs, and the money from givers linked by name to the person's issues.
-  // Live data from the FEC, saved on this computer for a week (donors.rs). "(sources)" lists
-  // every number with its FEC page; "Open on OpenSecrets" is their own site, for the person to
-  // read there (its terms don't allow us to copy it).
+  // the share from PACs and the top PAC. Live data from the FEC, saved on this computer for a
+  // week (donors.rs). "(sources)" lists every number with its FEC page; "Open on OpenSecrets"
+  // is their own site, for the person to read there (its terms don't allow us to copy it).
   import { invoke } from "@tauri-apps/api/core";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import type { Politician } from "../politicians/audit.ts";
   import Sources from "./Sources.svelte";
-  import { issueLabel } from "./scorecard.ts";
-  import { dollars, hasFec, isUnavailable, linkIssues, moneySections, openSecretsUrl, topPacLine, type Donors, type Unavailable } from "./money.ts";
+  import { cycleNote, dollars, hasFec, isUnavailable, moneySections, openSecretsUrl, pacShare, topPacLine, type Donors, type Unavailable } from "./money.ts";
 
-  let { politician, issues }: { politician: Politician; issues: string[] } = $props();
+  let { politician }: { politician: Politician } = $props();
 
   let answer = $state<Donors | Unavailable | null>(null);
   // Never an error box: a calm sentence (the command only fails on a bad id).
@@ -33,17 +31,19 @@
 
   async function load(refresh: boolean) {
     if (!hasFec(politician)) return;
+    const p = politician;
     busy = true;
     failed = false;
     try {
-      const p = politician;
-      const got = await inTurn(() => invoke<Donors | Unavailable>("donors", { bioguide: p.bioguide, chamber: p.office, state: p.state, key: null, refresh }));
+      const got = await inTurn(() => invoke<Donors | Unavailable>("donors", { bioguide: p.bioguide, chamber: p.office, state: p.state, refresh }));
+      // The card may show someone else by now (it waited its turn): drop the old answer.
+      if (p.bioguide !== politician.bioguide) return;
       // A refresh that gets nothing keeps what is on screen.
       if (!(isUnavailable(got) && answer && !isUnavailable(answer))) answer = got;
     } catch {
-      failed = true;
+      if (p.bioguide === politician.bioguide) failed = true;
     } finally {
-      busy = false;
+      if (p.bioguide === politician.bioguide) busy = false;
     }
   }
 
@@ -53,13 +53,8 @@
     void load(false);
   });
 
-  const linked = $derived(donors ? linkIssues(donors, issues) : []);
-  function share(d: Donors | null): number | null {
-    const t = d?.totals;
-    return t?.receipts && t.pacs !== null ? Math.round((t.pacs / t.receipts) * 100) : null;
-  }
-  const pacShare = $derived(share(donors));
-  const go = (url: string | null | undefined) => url && void openUrl(url);
+  const share = $derived(donors ? pacShare(donors) : null);
+  const go = (url: string) => void openUrl(url);
 </script>
 
 {#if hasFec(politician)}
@@ -68,12 +63,10 @@
     <div class="body">
       {#if donors}
         <p class="line">
-          Raised <strong>{dollars(donors.totals.receipts)}</strong> in {donors.cycle - 1}-{donors.cycle}{#if pacShare !== null}, {pacShare}% from PACs{/if}.
+          Raised <strong>{dollars(donors.totals.receipts)}</strong> in {donors.cycle - 1}-{donors.cycle}{#if share !== null}, {share}% from PACs{/if}.
           {topPacLine(donors)}
         </p>
-        {#each linked as l (l.issue)}
-          <p class="line linked">{dollars(l.total)} from donors linked to {issueLabel(l.issue)} <span class="by-name">(linked by name)</span></p>
-        {/each}
+        {#if cycleNote(donors)}<p class="meta">{cycleNote(donors)}</p>{/if}
         <p class="meta">
           {donors.stale ? `Saved copy from ${donors.fetched}; couldn't refresh.` : `Live data from the FEC, fetched ${donors.fetched}.`}
           <button class="link" type="button" disabled={busy} onclick={() => load(true)}>{busy ? "Refreshing…" : "Refresh"}</button>
@@ -86,7 +79,7 @@
     </div>
     <div class="actions">
       {#if donors}
-        <Sources title={`${politician.name}'s campaign money`} sections={moneySections(donors, issues, issueLabel)} />
+        <Sources title={`${politician.name}'s campaign money`} sections={moneySections(donors)} />
       {/if}
       <button class="link" type="button" onclick={() => go(openSecretsUrl(answer, politician.name))}>Open on OpenSecrets ↗</button>
     </div>
@@ -109,10 +102,6 @@
   .body p {
     margin: 0 0 2px;
   }
-  .linked {
-    color: var(--gb-text);
-  }
-  .by-name,
   .meta {
     font-size: 12px;
     color: var(--gb-text-2);

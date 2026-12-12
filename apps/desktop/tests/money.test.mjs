@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dollars, hasFec, isUnavailable, linkIssues, linkWord, moneySections, openSecretsUrl, topPacLine } from "../src/home/money.ts";
+import { cycleNote, dollars, hasFec, isUnavailable, moneySections, openSecretsUrl, pacShare, topPacLine } from "../src/home/money.ts";
 
 // Shaped like donors/<bioguide>.json (src-tauri/src/donors.rs), with real FEC names.
 const d = {
@@ -10,7 +10,7 @@ const d = {
   committee: { id: "C00575092", name: "FRIENDS OF RAJA FOR CONGRESS", fec_url: "https://www.fec.gov/data/committee/C00575092/?cycle=2026" },
   cycle: 2026,
   fetched_at: 1765584000,
-  fetched: "2026-12-12",
+  fetched: "2025-12-13",
   source: "OpenFEC API, api.open.fec.gov",
   totals: { receipts: 3916222.12, individuals: 3163235.47, pacs: 366600, parties: 0, candidate: 0, coverage_start: "2025-01-01", coverage_end: "2026-09-30", last_report: "OCTOBER QUARTERLY" },
   top_pacs: [
@@ -34,31 +34,6 @@ test("only members of Congress with a bioguide id have FEC money", () => {
   assert.equal(hasFec({ office: "us_house", bioguide: "../x" }), false);
 });
 
-test("names link to issues by whole words", () => {
-  assert.equal(linkWord("NATIONAL ASSOCIATION OF REALTORS PAC", "housing"), "realtor*");
-  assert.equal(linkWord("AMALGAMATED TRANSIT UNION COPE", "transit"), "transit");
-  assert.equal(linkWord("AMALGAMATED TRANSIT UNION COPE", "labor"), "union");
-  assert.equal(linkWord("ALLIANT CREDIT UNION PAC", "labor"), null, "a credit union isn't labor");
-  assert.equal(linkWord("UNION PACIFIC CORP FUND", "labor"), null);
-  assert.equal(linkWord("UNION PACIFIC CORP FUND", "transit"), "union pacific");
-  assert.equal(linkWord("BUSINESS ROUNDTABLE", "transit"), null, "no word inside another");
-  assert.equal(linkWord("TAXPAYERS FOR X", "taxes"), "tax*");
-  assert.equal(linkWord("CHICAGO POLICE DEPARTMENT", "policing"), "police");
-  assert.equal(linkWord("NATIONAL RIFLE ASSN", "guns"), "rifle");
-  assert.equal(linkWord("SUNRISE BAKERY", "housing"), null);
-  // An issue of one's own uses its own words.
-  assert.equal(linkWord("AMERICAN BEEKEEPING FEDERATION PAC", "beekeeping-rules"), "beekeeping");
-  assert.equal(linkWord("AMERICAN BEEKEEPING FEDERATION PAC", "bees"), null, "too short to match safely");
-});
-
-test("linked givers add up per issue, issues with none left out", () => {
-  const l = linkIssues(d, ["housing", "transit", "policing", "climate"]);
-  assert.deepEqual(l.map((x) => [x.issue, x.total]), [["housing", 5000], ["transit", 2500], ["policing", 3000]]);
-  assert.equal(l[2].givers[0].kind, "employer");
-  assert.equal(l[2].givers[0].url, d.links.fec_employers);
-  assert.equal(l[0].givers[0].url, "https://www.fec.gov/data/committee/C00030718/");
-});
-
 test("dollars", () => {
   assert.equal(dollars(3916222.12), "$3.9M");
   assert.equal(dollars(366600), "$366.6K");
@@ -66,29 +41,40 @@ test("dollars", () => {
   assert.equal(dollars(null), "not reported");
 });
 
-test("the drawer shows totals, givers, links and the fetch date", () => {
-  const s = moneySections(d, ["housing", "voting"], (i) => i.toUpperCase());
-  assert.deepEqual(s.map((x) => x.heading), ["Raised this cycle", "Top PACs", "Top employers of individual donors", "Linked by name to HOUSING"]);
+test("the drawer shows totals, the PAC share, givers, links and the fetch date", () => {
+  const s = moneySections(d);
+  assert.deepEqual(s.map((x) => x.heading), ["Raised this cycle", "Share from PACs", "Top PACs", "Top employers of individual donors"]);
   assert.equal(s[0].value, "$3.9M");
-  assert.match(s[0].notes[0], /fetched 2026-12-12/);
+  assert.match(s[0].notes[0], /fetched 2025-12-13/);
   assert.match(s[0].formula, /2025-01-01 to 2026-09-30/);
-  assert.equal(s[1].evidence[0].url, "https://docquery.fec.gov/a", "a PAC links to its filing");
-  assert.equal(s[1].evidence[2].url, undefined);
-  assert.match(s[1].formula, /100 largest of 121/);
-  assert.match(s[3].formula, /says nothing about how anyone voted/);
-  assert.match(s[3].evidence[0].text, /matched "realtor"/);
-  const stale = moneySections({ ...d, stale: "demo key used up" }, [], String);
-  assert.match(stale[0].notes[1], /demo key used up/);
-  const none = moneySections({ ...d, top_pacs: [], top_employers: [] }, ["housing"], String);
-  assert.equal(none.length, 3);
-  assert.equal(none[1].evidence.length, 0);
+  assert.equal(s[1].value, "9%");
+  assert.match(s[1].formula, /\$366\.6K from PACs ÷ \$3\.9M/);
+  assert.equal(s[2].evidence[0].url, "https://docquery.fec.gov/a", "a PAC links to its filing");
+  assert.equal(s[2].evidence[2].url, undefined);
+  assert.match(s[2].formula, /100 largest of 121 receipts, so these totals are a lower bound/);
+  assert.ok(!JSON.stringify(s).includes("linked"), "no issue links in pass 1");
+  const stale = moneySections({ ...d, stale: "demo key used up" });
+  assert.match(stale[0].notes.at(-1), /demo key used up/);
+  const none = moneySections({ ...d, top_pacs: [], top_employers: [] });
+  assert.equal(none[2].evidence.length, 0);
+});
+
+test("the PAC share and a new cycle with no filings", () => {
+  assert.equal(pacShare(d), 9);
+  assert.equal(pacShare({ ...d, totals: { ...d.totals, receipts: 0 } }), null);
+  assert.equal(pacShare({ ...d, totals: { ...d.totals, pacs: null } }), null);
+  assert.equal(cycleNote(d), "");
+  assert.equal(cycleNote({ ...d, current_cycle: 2026 }), "");
+  const early = { ...d, current_cycle: 2028 };
+  assert.equal(cycleNote(early), "No filings yet for 2027-2028; showing 2025-2026.");
+  assert.ok(moneySections(early)[0].notes.includes(cycleNote(early)));
 });
 
 test("a tie at the top names no PAC", () => {
-  assert.equal(topPacLine(d), "Top PAC: NATIONAL ASSOCIATION OF REALTORS PAC ($5.0K).");
+  assert.equal(topPacLine(d), "Top PAC: NATIONAL ASSOCIATION OF REALTORS PAC, $5.0K (of the 100 largest PAC receipts).");
   const pac = (name) => ({ name, total: 5000, count: 2 });
   const tied = { ...d, top_pacs: [pac("ABBVIE PAC"), pac("HUMANA PAC")], pacs_at_top: 14 };
-  assert.equal(topPacLine(tied), "At least 14 PACs gave the most, $5.0K each.", "only 100 of 121 receipts read");
+  assert.equal(topPacLine(tied), "At least 14 PACs gave the most, $5.0K each (of the 100 largest PAC receipts).", "only 100 of 121 receipts read");
   assert.equal(topPacLine({ ...tied, pacs_read: { rows: 50, of: 50 } }), "14 PACs gave the most, $5.0K each.");
   const old = { ...tied, pacs_at_top: undefined, pacs_read: { rows: 2, of: 2 } };
   assert.equal(topPacLine(old), "2 PACs gave the most, $5.0K each.", "older saved files count the list");
