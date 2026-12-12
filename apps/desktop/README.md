@@ -157,6 +157,22 @@ they care about, read from data on this computer.
 - Change and Forget me bump a generation number; audit, re-scoring and the Congress job
   check it after every await, so work for an older setup never writes or shows.
 
+## Home: executive orders
+
+`src/home/ExecOrders.svelte` lists the newest federal executive orders that touch the person's
+issues (`exec_orders`, `src-tauri/src/exec_orders.rs`).
+
+- **Source**: the Federal Register API (public domain, no key), the 200 newest executive orders.
+- **Matching**: the built-in issue keywords from `govbot issues --list`, matched with `govbot tag`'s
+  rules against each order's title and abstract (the abstract is usually empty). Issues of the
+  person's own have no keywords, so they match nothing yet, and the drawer says so.
+- **Show its work**: each order links its Federal Register page and PDF (only https links on
+  federalregister.gov and govinfo.gov are passed on). The "(sources)" drawer shows the query, the
+  rule, the date range read and every order counted.
+- **Network and storage**: one request (about 100 KB) when the copy in
+  `govbot_data/exec_orders/federal.json` is more than 6 hours old, or on "Check again". If the
+  Federal Register can't be reached, the last copy is shown and the page says so.
+
 ## Connect states
 
 Each Claude client is always in exactly one state (`ClientState` in

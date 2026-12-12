@@ -29,6 +29,7 @@ use tauri::{AppHandle, Emitter, Manager};
 mod cli_contract;
 mod connect;
 mod csv_export;
+mod exec_orders;
 mod folder;
 mod overview;
 mod politicians;
@@ -1161,6 +1162,7 @@ pub fn run() {
             politicians::my_issues,
             politicians::my_cancel,
             politicians::my_forget,
+            exec_orders::exec_orders,
         ])
         .setup(|app| {
             register_link_scheme(app);

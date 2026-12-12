@@ -25,6 +25,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 # Real paths without Windows' `\\?\` prefix (already in the tree through Tauri).
 dunce = "1"
+# Executive orders (exec_orders.rs): the Federal Register API and govbot tag's keyword rules.
+# All three are already in the tree (reqwest through the updater, with its rustls).
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+regex = "1"
+# reqwest's rustls needs a crypto provider installed (ring, as the updater uses).
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
