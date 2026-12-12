@@ -2128,6 +2128,7 @@ mod tests {
             surname_only_spellings: Vec::new(),
             surname_only_scopes: BTreeMap::new(),
             unlinked_surname_only_spellings: Vec::new(),
+            extra_spellings: Default::default(),
             member_ids: Vec::new(),
         };
         let caveats = describe_match("Brown", &resolved, Confidence::Medium);
@@ -2146,6 +2147,7 @@ mod tests {
             surname_only_spellings: Vec::new(),
             surname_only_scopes: BTreeMap::new(),
             unlinked_surname_only_spellings: Vec::new(),
+            extra_spellings: Default::default(),
             member_ids: Vec::new(),
         };
         let caveats = describe_match("Nobody", &resolved, Confidence::Medium);
@@ -2161,6 +2163,7 @@ mod tests {
             surname_only_spellings: Vec::new(),
             surname_only_scopes: BTreeMap::new(),
             unlinked_surname_only_spellings: Vec::new(),
+            extra_spellings: Default::default(),
             member_ids: Vec::new(),
         };
         let caveats = describe_match("Filer", &resolved, Confidence::Medium);
@@ -2214,6 +2217,7 @@ mod tests {
             surname_only_spellings: Vec::new(),
             surname_only_scopes: BTreeMap::new(),
             unlinked_surname_only_spellings: Vec::new(),
+            extra_spellings: Default::default(),
             member_ids: Vec::new(),
         };
         assert!(describe_match("Bill Cunningham", &resolved, Confidence::Medium).is_empty());
@@ -2231,6 +2235,7 @@ mod tests {
                 BTreeSet::from(["il|upper|104th".to_string()]),
             )]),
             unlinked_surname_only_spellings: Vec::new(),
+            extra_spellings: Default::default(),
             member_ids: Vec::new(),
         };
         let caveats = describe_match("Bill Cunningham", &resolved, Confidence::Medium);
@@ -2256,6 +2261,7 @@ mod tests {
                 BTreeSet::from(["il|upper|104th".to_string()]),
             )]),
             unlinked_surname_only_spellings: Vec::new(),
+            extra_spellings: Default::default(),
             member_ids: Vec::new(),
         };
         let event = VoteEventRecord {
@@ -2377,6 +2383,7 @@ mod tests {
             surname_only_spellings: Vec::new(),
             surname_only_scopes: BTreeMap::new(),
             unlinked_surname_only_spellings: vec!["Brown".into()],
+            extra_spellings: Default::default(),
             member_ids: Vec::new(),
         };
         let caveats = describe_match("Brown, L", &resolved, Confidence::Medium);

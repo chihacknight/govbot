@@ -347,7 +347,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             let who = if loc == "usa" { "Congress".to_string() } else { req.state.to_uppercase() };
             (None, Some(format!("{who} hasn't been checked against your issues yet, so nothing is shown for {}.", pol.name)))
         } else {
-            resolve(pol, indexes.get(loc), congress_spellings.get(&pol.id).into_iter().chain(aliases.get(&pol.id)).flatten().cloned().collect::<Vec<String>>().as_slice())
+            resolve(pol, indexes.get(loc), congress_spellings.get(&pol.id).into_iter().chain(aliases.get(&pol.id)).flatten().cloned().collect::<Vec<String>>().as_slice(), family_of.get(&pol.id).map(String::as_str).unwrap_or_else(|| pol.name.rsplit(' ').next().unwrap_or("")))
         };
         resolutions.push(resolved.clone());
         let mut entry_notes: Vec<String> = Vec::new();
@@ -378,7 +378,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                 let found = if pol.office.starts_with("us_") {
                     pol.bioguide.as_ref().and_then(|g| b.by_id.iter().find(|(id, _)| id.eq_ignore_ascii_case(g)).map(|(_, s)| (s.clone(), "bioguide".to_string(), "exact")))
                 } else {
-                    b.sponsorships.iter().find(|s| s.is_person() && r.candidates.contains(&s.name)).map(|s| (s.clone(), method_name(r), conf_name(r.confidence)))
+                    b.sponsorships.iter().find(|s| s.is_person() && r.knows(&s.name)).map(|s| { let m = r.for_spelling(&s.name); (s.clone(), method_name(&m), conf_name(m.confidence)) })
                 };
                 if let Some((s, method, conf)) = found {
                     let date = b.introduced.clone();
@@ -418,7 +418,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                     let usable = |row: &names::RawVoteRow| -> bool {
                         let by_index = r.confidence_for_row(row, scope.as_deref()).is_some_and(|c| c > Confidence::None);
                         // A spelling linked only by surname must also be a member seated by then.
-                        let exact = r.candidates.contains(&row.voter_name);
+                        let exact = r.knows(&row.voter_name);
                         (by_index && (exact || seated)) || unique_seated(row)
                     };
                     let Some(row) = e.votes.iter().find(|row| usable(row)) else { continue };
@@ -701,12 +701,12 @@ fn member_row<'a>(
     };
     e.votes.iter().find(|row| {
         let by_index = r.confidence_for_row(row, scope).is_some_and(|c| c > Confidence::None);
-        let exact = r.candidates.contains(&row.voter_name);
+        let exact = r.knows(&row.voter_name);
         (by_index && (exact || seated)) || unique_seated(row)
     })
 }
 
-fn resolve(pol: &Politician, index: Option<&NameIndex>, aliases: &[String]) -> (Option<NameMatch>, Option<String>) {
+fn resolve(pol: &Politician, index: Option<&NameIndex>, aliases: &[String], family: &str) -> (Option<NameMatch>, Option<String>) {
     let Some(index) = index else { return (None, Some("No bill data for this office is downloaded.".into())) };
     // Congress's own spellings first: they carry the state, so they are what its roll calls say.
     let mut names: Vec<String> = aliases.iter().filter(|a| a.contains('(')).cloned().collect();
@@ -722,9 +722,12 @@ fn resolve(pol: &Politician, index: Option<&NameIndex>, aliases: &[String]) -> (
                 // The roster's other spellings of the same person ("Harper, Sonya M" for "Sonya Harper"):
                 // the records spell one person several ways, and the first hit alone would miss the rest.
                 Some(f) => {
+                    // Each spelling keeps its own method and confidence. A roster alias is only the
+                    // same person if it has this person's surname.
+                    let family_ok = |c: &str| c.to_lowercase().contains(&family.to_lowercase());
                     for c in m.candidates {
-                        if !f.candidates.contains(&c) {
-                            f.candidates.push(c);
+                        if !f.candidates.contains(&c) && family_ok(&c) {
+                            f.extra_spellings.insert(c, (m.method, m.confidence));
                         }
                     }
                 }

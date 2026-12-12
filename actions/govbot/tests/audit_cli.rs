@@ -330,3 +330,45 @@ fn a_member_with_no_roll_calls_gets_a_reason() {
     assert_eq!(r["started"], "2026-09-01");
     assert_eq!(r["latest_roll_call"], "2026-05-29");
 }
+
+#[test]
+fn every_spelling_keeps_its_own_method_and_confidence() {
+    let dir = tempfile::tempdir().unwrap();
+    // "Margaret Croke" (bill line), an exact roster alias, an initial-only alias, and a bare surname.
+    let mut croke = person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12");
+    croke["other_names"] = serde_json::json!(["Croke, Margaret A", "Croke, M"]);
+    il_workspace(dir.path(), vec![croke], "lower", "2026-05-29", &[("Croke, Margaret A", "yes")]);
+    let repos = dir.path().join("govbot_data/repos");
+    for (id, who) in [("HB2", "Croke, M"), ("HB3", "Croke")] {
+        bill(&repos, id, &[("Margaret Croke", false)]);
+        let b = repos.join(d(&format!("il-104th/country:us/state:il/sessions/104th/bills/{id}")));
+        write(&b.join("vote_event_logs.jsonl"), &vote_line(id, "2026-05-30", &[(who, "yes")]));
+    }
+    let ws = dir.path().join("ws");
+    write(&ws.join(d("country:us/state:il/sessions/104th/tags/housing.tag.json")),
+        r#"{"tag_config":{"threshold":0.5},"bills":{"HB1":{"score":{"final_score":0.9}},"HB2":{"score":{"final_score":0.9}},"HB3":{"score":{"final_score":0.9}}},"scored_bills":["HB1","HB2","HB3"]}"#);
+    let a = run_audit(dir.path(), &["--state", "il", "--lower", "12", "--tags", "housing"]);
+    let votes = a["politicians"][0]["votes"].as_array().unwrap();
+    let by = |id: &str| votes.iter().find(|v| v["bill"]["identifier"] == id).unwrap_or_else(|| panic!("{id} missing: {a}"))["match"].clone();
+    let full = by("HB1");
+    let initial = by("HB2");
+    let bare = by("HB3");
+    eprintln!("full {full}\ninitial {initial}\nbare {bare}");
+    assert_ne!(full["confidence"], "medium", "{full}");
+    assert_eq!(bare["method"], "unique_surname_in_chamber");
+    assert_eq!(bare["confidence"], "high");
+    // The initial-only alias must not borrow the full name's confidence.
+    let rank = |c: &serde_json::Value| ["medium", "high", "exact"].iter().position(|x| c == x).unwrap();
+    assert!(rank(&initial["confidence"]) <= rank(&full["confidence"]), "{initial} vs {full}");
+}
+
+#[test]
+fn a_roster_alias_with_someone_elses_surname_is_not_merged_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut croke = person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12");
+    croke["other_names"] = serde_json::json!(["Zoe Other"]);
+    il_workspace(dir.path(), vec![croke, person("ocd-person/h2", "Zoe Other", "Other", "lower", "40")], "lower", "2026-05-29", &[("Margaret Croke", "yes"), ("Zoe Other", "no")]);
+    let a = run_audit(dir.path(), &["--state", "il", "--chamber", "lower", "--tags", "housing"]);
+    let croke = a["politicians"].as_array().unwrap().iter().find(|p| p["politician"]["name"] == "Margaret Croke").unwrap();
+    assert_eq!(croke["attendance"]["roll_calls"], 1, "Zoe's vote is not Margaret's: {croke}");
+}
