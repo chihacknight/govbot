@@ -163,7 +163,7 @@ jobs:
       - name: Tests (made-up repos and a local git server)
         working-directory: actions/extract
         run: |
-          pip install requests pdfplumber beautifulsoup4
+          pip install requests pdfplumber beautifulsoup4 -r ../substance/requirements.txt
           python3 -m unittest test_two_branch test_original_bytes test_files_branch test_extractor_header
 
   state-auditor-snapshots:
