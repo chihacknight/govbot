@@ -64,7 +64,7 @@ async function run() {
         if (problem) throw new Error(problem);
       }
       congress.phase = "tagging";
-      await invoke("my_tag", { code: "usa", tags: job.tags, own: job.own });
+      await invoke("my_tag", { code: "usa", tags: job.tags, own: job.own, journeyId: "first-run" });
       if (g !== generation) return;
       if (!wanted || wanted.key !== job.key) continue; // the issues changed meanwhile: score again
       const m = readMine(localStorage.getItem(MINE_KEY));

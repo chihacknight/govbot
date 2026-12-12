@@ -1,0 +1,85 @@
+// One store for every job the app runs (see jobs.ts), fed by the `job` events and, on start
+// or a window reload, by `jobs_list`. Components read job state from here, never from their
+// own flags, so switching tabs loses nothing.
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { Job } from "./jobs.ts";
+import { smoothLeft, type Sample } from "./home/journey.ts";
+
+/** `left`: each running job's smoothed time left in seconds (null until steady). */
+export const jobs = $state({ byId: {} as Record<string, Job>, left: {} as Record<string, number | null>, ready: false });
+
+// Events can come many times a second; the screen takes them about 3 times a second (a new
+// state or step at once), so counts don't flicker.
+const pending = new Map<string, Job>();
+let timer: ReturnType<typeof setTimeout> | null = null;
+const samples = new Map<string, Sample[]>();
+const lastLeft = new Map<string, { left: number; at: number }>();
+function take(j: Job) {
+  const had = pending.get(j.id) ?? jobs.byId[j.id];
+  pending.set(j.id, j);
+  const urgent = !had || had.state !== j.state || had.step !== j.step;
+  if (urgent) flush();
+  else timer ??= setTimeout(flush, 330);
+}
+function flush() {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  const now = Date.now();
+  for (const j of pending.values()) {
+    const before = jobs.byId[j.id];
+    jobs.byId[j.id] = j;
+    // Time left, from the counts over the last ~10 s; a new step or a reset count starts over.
+    const c = j.counts;
+    if (j.state !== "running" || !c?.total || (before && (before.step !== j.step || (before.counts && c.done < before.counts.done)))) {
+      samples.delete(j.id);
+      lastLeft.delete(j.id);
+      jobs.left[j.id] = null;
+      if (j.state !== "running" || !c?.total) continue;
+    }
+    const list = [...(samples.get(j.id) ?? []), { t: now, done: c.done }].filter((x) => now - x.t <= 15_000);
+    samples.set(j.id, list);
+    const left = smoothLeft(list, c.total, now, lastLeft.get(j.id) ?? null);
+    if (left !== null) lastLeft.set(j.id, { left, at: now });
+    jobs.left[j.id] = left;
+  }
+  pending.clear();
+}
+
+let started = false;
+/** Start listening (once per window). */
+export function startJobs() {
+  if (started) return;
+  started = true;
+  void listen<Job>("job", (e) => take(e.payload));
+  invoke<Job[]>("jobs_list")
+    .then((list) => {
+      for (const j of list) if (!jobs.byId[j.id] || jobs.byId[j.id].started <= j.started) jobs.byId[j.id] = j;
+    })
+    .catch(() => {
+      // An app without the job runner yet: the store stays empty.
+    })
+    .finally(() => (jobs.ready = true));
+}
+
+export const allJobs = () => Object.values(jobs.byId);
+
+export function cancelJob(id: string) {
+  void invoke("job_cancel", { id }).catch(() => {});
+}
+
+// Jobs whose result goes back to whoever asked (an audit) are retried by asking again: the
+// feature registers how, by key prefix ("audit:", "chamber:").
+const retriers = new Map<string, (job: Job) => void>();
+export function onRetry(prefix: string, fn: (job: Job) => void) {
+  retriers.set(prefix, fn);
+}
+export const canRetry = (j: Job) => j.retryable || [...retriers.keys()].some((p) => j.key.startsWith(p));
+export function retryJob(j: Job) {
+  if (j.retryable) {
+    void invoke("job_retry", { id: j.id }).catch(() => {});
+    return;
+  }
+  for (const [p, fn] of retriers) if (j.key.startsWith(p)) return fn(j);
+}

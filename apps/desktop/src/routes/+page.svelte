@@ -13,6 +13,7 @@
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
   import Home from "../home/Home.svelte";
+  import JobsMenu from "../JobsMenu.svelte";
   import { aboutLines, type Versions } from "../aboutVersions";
   import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
   import { flagFor } from "../explorer/flags.ts";
@@ -574,6 +575,7 @@
       <button aria-current={screen === "settings" ? "page" : undefined} onclick={() => (screen = "settings")}>Settings</button>
     </nav>
     <div class="glass">
+      <JobsMenu go={(tab) => (screen = tab === "explore" ? "explorer" : tab)} />
       <button
         class="version"
         class:ready={isReady}
