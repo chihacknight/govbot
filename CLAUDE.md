@@ -234,6 +234,20 @@ come in two shapes (`occurred_at`/`jurisdiction_id`/`classifications`, and OpenS
 the first. Tests: `cd actions/format && python3 test_log_jsonl.py && python3 test_backfill_logs.py`;
 `actions/govbot/tests/logs_layout_snaps.rs`.
 
+**Data repo layouts (originals).** A repo is in one of two layouts, and `.windycivi/layout` says which.
+Without that file (every repo today) it is the old layout: each bill's `files/` folder (the documents as
+the state sent them, and their `*_extracted.txt`) is on `main`, under the bill. A fresh repo has the file,
+containing `two_branch`: `main` holds the data and each bill's `substance.jsonl` and never an original,
+and the originals sit on the `files` branch at the same paths (`.../bills/<bill>/files/...`). `files` is
+only ever added to, never merged into `main`, and pushed before `main` (`scripts/save.sh`), so `main`
+never points at an original the server lacks. A repo switches layout only on the marker: extract and
+format stop on a `files` branch or a pointer without it. The fresh-repo tool (seed in `jurisdictions.py`)
+must write the marker. Readers and site slices that look for originals on `main` find none in a fresh
+repo: that is the layout, not missing data (`git fetch --depth 1 origin files:files`, then
+`git show files:<path>`, `<path>` being the `original.path` of a `substance.jsonl` line). Where it is
+written for readers: the data repo template README, `llms.txt`, `actions/format/docs/DATA_STRUCTURES.md`;
+the code is `actions/extract/utils/files_branch.py` and `two_branch.py`.
+
 ## Pages Dashboard
 
 The GitHub Pages dashboard's topic taxonomy lives in `scripts/govbot-dashboard.yml`

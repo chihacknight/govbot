@@ -53,7 +53,7 @@ class Server:
             write(self.src / ".windycivi" / "layout", marker + "\n")
         git(self.src, "add", "-A")
         git(self.src, "commit", "-qm", "data")
-        git(root, "init", "-q", "--bare", str(self.bare))
+        git(root, "init", "-q", "--bare", "-b", "main", str(self.bare))
         git(self.bare, "config", "uploadpack.allowFilter", "true" if allow_filter else "false")
         git(self.bare, "config", "uploadpack.allowAnySHA1InWant", "true")
         git(self.bare, "config", "receive.fsckObjects", "true")  # a malformed tree from the view is refused
