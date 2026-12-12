@@ -374,7 +374,9 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
         report["renamed"] = [(prev_listed.get(o, o), listed[n]) for o, n in sorted(renamed.items())]
         before = {renamed.get(k, k) for k in prev_listed}
         report["list_added"] = sorted(n for k, n in listed.items() if k not in before)
-        report["list_removed"] = sorted(n for k, n in prev_listed.items() if k not in listed and k not in renamed)
+        rename_unread = facts.get("rename_errors") or {}  # not removed until we know it wasn't renamed
+        report["list_removed"] = sorted(n for k, n in prev_listed.items()
+                                        if k not in listed and k not in renamed and k not in rename_unread)
     cfgs, srcs, current, fresh_final = {}, {}, {}, {}
     unreadable = set()
     # Whether a repo that left the list was renamed couldn't be read: its items stay as they are, not closed.
@@ -915,6 +917,10 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
     # The list this run checked. Unreadable jurisdictions.yml: the last list, kept; with none saved yet, no
     # list at all, so the next run saves one instead of naming every repo as added (review #467, 2).
     kept_list = prev_listed if jur_error else listed
+    if not jur_error and prev_listed:
+        # A rename check that failed (502, timeout) is asked again at the next audit: for a repo with no item
+        # the saved list is all that remembers its name (review #492, 1).
+        kept_list = {**listed, **{k: n for k, n in prev_listed.items() if k in (facts.get("rename_errors") or {})}}
     if kept_list is not None:
         new_state["repos"] = dict(sorted(kept_list.items()))
     return new_state, report
