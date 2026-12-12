@@ -339,6 +339,14 @@ states:
       schedule: manual
       seed: true
       extract_runner: self-hosted
+      # Our MA API scraper (2026-12-12, Tamara's call): upstream openstates/scrapers of 2026-12-04
+      # (ca6b4f69b) + scrapers/ma/bills.py from tamara-builds/openstates-scrapers effc29091
+      # (openstates/openstates-scrapers#6138), pinned by digest. Back to the default image once
+      # #6138 is in openstates/scrapers:latest. Bills only until a timed votes run on Ida
+      # (votes.py reads the journal PDFs; never run here). `schedule: manual` stays until the
+      # first run on Ida matches the 12-07 load (govbot-data/ma-194th PROVENANCE.md).
+      docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:8d2feb8277cb9f9f201c0702bcb9fa833a473f3796044e97363d5af7bb923ce2
+      scrapers: bills
     old_repos:
       status: history
       scraper: govbot-history/ma-legislation-scraper

@@ -53,12 +53,12 @@ jobs:
           commit-and-push: true
           force-update: ${{ inputs.force-update }}
           branch: main
-          docker-image: openstates/scrapers:latest
+          docker-image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:8d2feb8277cb9f9f201c0702bcb9fa833a473f3796044e97363d5af7bb923ce2
           # locale.scrape_session / locale.scrapers (config; both default empty = the old
           # behaviour: OpenStates' active sessions, bills only). A manual run can name
           # another session. CT IA KS MA MD NM OR PR TX need "bills votes" for roll calls.
           session: ${{ inputs.session || '194th' }}
-          scrapers: "bills votes"
+          scrapers: ""
           api-keys: |
             {
               "DC_API_KEY": "${{ secrets.DC_API_KEY }}",
