@@ -59,7 +59,14 @@
     </div>
   </header>
 
-  {#if g}
+  {#if g?.why}
+    <p class="why">
+      {g.why}
+      <button class="row-src" type="button" onclick={() => drawer?.showAt(1)} aria-label={`Sources for why ${politician.name} has no grade`} title="Sources">
+        <img src={head} alt="" width="16" height="16" />
+      </button>
+    </p>
+  {:else if g}
     <ul class="areas">
       {#each g.areas as a, i (a.key)}
         <li>
@@ -81,14 +88,14 @@
   <footer>
     {#if g}
       <Sources bind:this={drawer} title={`${politician.name}'s scorecard`} sections={sections(g)} version={RULES.version} />
-      <p class="rules">
+      {#if !g.why}<p class="rules">
         {rule} {MIN_LINE}
         {#if g.basis.kind === "peers"}
           <button class="row-src" type="button" onclick={() => drawer?.showAt(1)} aria-label={`Sources for who ${politician.name} is ranked against`} title="Sources">
             <img src={head} alt="" width="16" height="16" />
           </button>
         {/if}
-      </p>
+      </p>{/if}
     {/if}
   </footer>
 </article>
@@ -205,6 +212,15 @@
     font-weight: 400;
   }
   .empty,
+  .why {
+    margin: 12px 0 4px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--gb-surface-2, var(--gb-hover));
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .why .row-src,
   .rules .row-src {
     display: inline-grid;
     vertical-align: middle;

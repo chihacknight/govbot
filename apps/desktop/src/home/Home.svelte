@@ -44,7 +44,7 @@
   {#snippet dashboard(audit: Audit, issues: string[], open: (b: BillRef) => void)}
     <!-- startRanking only queues work (in a microtask), so reading it here is safe; an unread
          {@const} would never run. -->
-    {@const grades = (startRanking(audit, issues), grade(audit, issues, ranking.chambers))}
+    {@const grades = (startRanking(audit, issues), grade(audit, issues, ranking.chambers, jurisdictions.find((j) => j.code === audit.state)?.name))}
     <div class="scorecards">
       {#each [...audit.politicians].sort(byOffice) as p (p.politician.id)}
         <Scorecard politician={p.politician} {grades} ranking={ranking.pending.includes(p.politician.office)} rankError={ranking.failed[p.politician.office] ?? ""} />

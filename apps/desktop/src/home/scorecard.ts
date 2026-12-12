@@ -11,13 +11,15 @@ import type { Evidence, SourceSection } from "./sources.ts";
 
 export type { Evidence } from "./sources.ts";
 export type Letter = "A" | "B" | "C" | "D" | "F";
-export type Area = { key: "attendance" | string; label: string; letter: Letter | null; value: number | null; formula: string; evidence: Evidence[]; notes?: string[]; empty?: string };
+export type Area = { key: "attendance" | string; label: string; letter: Letter | null; value: number | null; formula: string; evidence: Evidence[]; notes?: string[]; empty?: string; why?: string };
 export type Grades = {
   [politicianId: string]: {
     impact: Letter | null;
     value: number | null;
     formula: string;
     areas: Area[];
+    /** Why there's no record to grade them on (no roll calls at all), in plain words. */
+    why?: string;
     /** How the letters were given: by rank among `peers` in the same chamber, or by the
      *  fixed cutoffs when the audit has fewer than RULES.peers.min of them. */
     basis: { kind: "peers"; peers: number; graded: number; chamber: string; leftOut: string[] } | { kind: "fixed"; peers: number; chamber: string };
@@ -106,7 +108,38 @@ function sponsorEvidence(s: Sponsorship): Evidence {
 /** Attendance: the share of all the session's roll calls they voted on (any answer counts as
  *  voting), from `attendance` (every bill's roll calls, whatever the issues). An older govbot
  *  without it: the roll calls on the person's issues, said so. Fewer than RULES.min: no letter. */
-export function attendance(p: Audited): Area {
+/** A date as people say it: "Jun 25, 2026". */
+export function longDate(d: string): string {
+  const t = new Date(`${d.slice(0, 10)}T12:00:00Z`);
+  return Number.isNaN(t.getTime()) ? d : t.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+}
+
+/** Why someone has no roll calls at all (govbot audit's attendance.reason), in plain words;
+ *  "" when they have some. `place`: whose record ("Illinois", "Congress"). */
+export function noRollCalls(p: Audited, place: string): string {
+  const r = p.attendance?.reason;
+  if (!r || (p.attendance?.roll_calls ?? 0) > 0) return "";
+  const latest = r.latest_roll_call ? longDate(r.latest_roll_call) : "";
+  if (r.code === "speaker_not_listed") return `The ${place} record doesn't list the Speaker's votes.`;
+  if (r.code === "joined_after_latest_votes" && r.started)
+    return `Joined ${longDate(r.started)}, after the latest votes in the data${latest ? ` (${latest})` : ""}.`;
+  return `No roll calls for them in the data on this computer${latest ? ` (the latest is from ${latest})` : ""}.`;
+}
+
+export function attendance(p: Audited, place = ""): Area {
+  const why = noRollCalls(p, place);
+  if (why) {
+    return {
+      key: "attendance",
+      label: "Attendance",
+      letter: null,
+      value: null,
+      why,
+      formula: `No grade: ${why} With no roll calls to count, there's nothing to grade them on, so Politician Impact and every issue are left ungraded too.`,
+      evidence: [],
+      notes: [`From govbot audit on the roll calls in the data on this computer${p.attendance?.reason?.latest_roll_call ? `, the latest from ${longDate(p.attendance.reason.latest_roll_call)}` : ""}.`],
+    };
+  }
   const all = p.attendance;
   const total = all ? all.roll_calls : p.votes.length;
   const missed: Evidence[] = all
@@ -170,14 +203,16 @@ type Card = Grades[string];
 
 /** One politician's numbers with the fixed-cutoff letters. Politician Impact needs graded
  *  attendance and at least one graded issue. */
-function card(p: Audited, issues: string[], chamber: string): Card {
-  const att = attendance(p);
+function card(p: Audited, issues: string[], chamber: string, place = ""): Card {
+  const att = attendance(p, place);
   const areas = [att, ...issues.map((i) => issueArea(p, i))];
   const scored = areas.slice(1).filter((a) => a.value !== null) as (Area & { value: number })[];
   const w = RULES.impact;
   let value: number | null = null;
   let formula: string;
-  if (att.value === null) {
+  if (att.why) {
+    formula = `No grade: ${att.why}`;
+  } else if (att.value === null) {
     formula = "Not enough data: Politician Impact needs an attendance grade, and there isn't one.";
   } else if (!scored.length) {
     formula = "Not enough data: Politician Impact needs at least one of your issues graded, and none has enough votes and bills.";
@@ -185,6 +220,11 @@ function card(p: Audited, issues: string[], chamber: string): Card {
     const avg = scored.reduce((s, a) => s + a.value, 0) / scored.length;
     value = w.attendance * att.value + w.issues * avg;
     formula = `40% attendance (${pct(att.value)}) and 60% the average of ${plural(scored.length, "graded issue")} (${pct(avg)}). Score ${pct(value)}.`;
+  }
+  if (att.why) {
+    // No roll calls at all: nothing on the card gets a number or a letter.
+    for (const a of areas) Object.assign(a, { letter: null, value: null });
+    return { impact: null, value: null, formula, areas, why: att.why, basis: { kind: "fixed", peers: 0, chamber } };
   }
   return { impact: letterFor(value), value, formula, areas, basis: { kind: "fixed", peers: 0, chamber } };
 }
@@ -202,7 +242,12 @@ export function peerTable(audit: Audit, issues: string[]): PeerTable {
     return [c.value, ...c.areas.map((a) => a.value)];
   });
   // Who has no Politician Impact (too few records), by name, for the drawer.
-  const left_out = audit.politicians.filter((_, i) => rows[i][0] === null).map((q) => q.politician.name);
+  const left_out = audit.politicians
+    .filter((_, i) => rows[i][0] === null)
+    .map((q) => {
+      const why = noRollCalls(q, "official");
+      return `${q.politician.name}: ${why ? why.charAt(0).toLowerCase() + why.slice(1, -1) : "too few records"}`;
+    });
   return { members: rows.length, keys, rows, left_out };
 }
 
@@ -210,13 +255,13 @@ export function peerTable(audit: Audit, issues: string[]): PeerTable {
  *  `chambers` (office to a chamber-wide PeerTable): with RULES.peers.min or more members,
  *  letters go by rank among them; else the fixed cutoffs. A chamber not given ranks among the
  *  same office in `audit` itself, when there are enough. */
-export function grade(audit: Audit, issues: string[], chambers: Record<string, PeerTable | undefined> = {}): Grades {
+export function grade(audit: Audit, issues: string[], chambers: Record<string, PeerTable | undefined> = {}, stateName = audit.state.toUpperCase()): Grades {
   const out: Grades = {};
   const tables = new Map<string, PeerTable>();
   for (const p of audit.politicians) {
     const office = p.politician.office;
     const chamber = p.politician.office_label;
-    const g = card(p, issues, chamber);
+    const g = card(p, issues, chamber, office.startsWith("us_") ? "Congress" : stateName);
     out[p.politician.id] = g;
     let table = chambers[office] ?? tables.get(office);
     if (!table) {
@@ -260,7 +305,7 @@ function rankedSection(g: Grades[string]): SourceSection[] {
       heading: "Ranked against",
       value: `${b.graded} of ${b.peers}`,
       formula: `Every ${b.chamber} member's numbers, from govbot audit --chamber on the data on this computer, worked out the same way as this card. Members without a Politician Impact (too few roll calls or graded issues) are left out.`,
-      evidence: b.leftOut.map((name) => ({ text: `Left out, too few records: ${name}` })),
+      evidence: b.leftOut.map((who) => ({ text: `Left out: ${who}` })),
       notes: b.leftOut.length ? [`${b.leftOut.length} of ${b.peers} left out.`] : [],
     },
   ];
@@ -269,11 +314,11 @@ function rankedSection(g: Grades[string]): SourceSection[] {
 /** The drawer's sections for one politician: Politician Impact first, then each area. */
 export function sections(g: Grades[string]): SourceSection[] {
   return [
-    { heading: "Politician Impact", letter: g.impact ?? "Not enough data", value: g.value === null ? null : pct(g.value), formula: g.formula, evidence: [], notes: [basisLine(g)] },
+    { heading: "Politician Impact", letter: g.impact ?? (g.why ? "No grade" : "Not enough data"), value: g.value === null ? null : pct(g.value), formula: g.formula, evidence: [], notes: [basisLine(g)] },
     ...rankedSection(g),
     ...g.areas.map((a) => ({
       heading: a.label,
-      letter: a.letter ?? "Not enough data",
+      letter: a.letter ?? (a.why ? "No grade" : "Not enough data"),
       value: a.value === null ? null : pct(a.value),
       formula: a.formula,
       evidence: a.evidence,

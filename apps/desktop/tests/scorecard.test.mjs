@@ -221,11 +221,32 @@ test("#502 re-review: an empty column is no letter; the stamp moves with new rol
   people[5] = { ...people[5], votes: [], sponsored: [], attendance: { roll_calls: 0, not_voting: 0, share: 0 } };
   const chamber = { ...il, politicians: people };
   const t = peerTable(chamber, ["housing"]);
-  assert.deepEqual(t.left_out, ["Member 5"]);
+  assert.deepEqual(t.left_out, ["Member 5: too few records"]);
   const g = grade({ ...il, politicians: [people[0]] }, ["housing"], { [office]: t })["m0"];
   assert.equal(g.basis.kind, "peers");
   const s = sections(g);
   assert.equal(s[1].heading, "Ranked against");
   assert.equal(s[1].value, "5 of 6");
-  assert.deepEqual(s[1].evidence.map((e) => e.text), ["Left out, too few records: Member 5"]);
+  assert.deepEqual(s[1].evidence.map((e) => e.text), ["Left out: Member 5: too few records"]);
+});
+
+test("no roll calls at all: the reason in words, and no number or letter anywhere on the card", async () => {
+  const { noRollCalls, longDate, peerTable } = await import("../src/home/scorecard.ts");
+  const none = (reason) => ({ ...person([], [spon(1, "primary"), spon(2, "primary")]), attendance: { roll_calls: 0, not_voting: 0, share: null, reason } });
+  const speaker = none({ code: "speaker_not_listed", latest_roll_call: "2026-05-31" });
+  const late = none({ code: "joined_after_latest_votes", started: "2026-06-25", latest_roll_call: "2026-05-31" });
+  const missing = none({ code: "none_found", latest_roll_call: "2026-05-31" });
+  assert.equal(longDate("2026-06-25"), "Jun 25, 2026");
+  assert.equal(noRollCalls(speaker, "Illinois"), "The Illinois record doesn't list the Speaker's votes.");
+  assert.equal(noRollCalls(late, "Illinois"), "Joined Jun 25, 2026, after the latest votes in the data (May 31, 2026).");
+  assert.equal(noRollCalls(missing, "Illinois"), "No roll calls for them in the data on this computer (the latest is from May 31, 2026).");
+  assert.equal(noRollCalls({ ...speaker, attendance: { ...speaker.attendance, roll_calls: 3, reason: null } }, "Illinois"), "");
+  const g = grade({ ...il, politicians: [speaker] }, ["housing"], {}, "Illinois").p1;
+  assert.equal(g.why, "The Illinois record doesn't list the Speaker's votes.");
+  assert.equal(g.impact, null);
+  assert.ok(g.areas.every((a) => a.letter === null && a.value === null), "no 0% and no letter");
+  assert.match(sections(g)[1].formula, /^No grade: The Illinois record doesn't list the Speaker's votes\./);
+  const fed = { ...late, politician: { ...late.politician, office: "us_house" } };
+  assert.equal(grade({ ...il, politicians: [fed] }, ["housing"], {}, "Illinois").p1.why.startsWith("Joined"), true);
+  assert.deepEqual(peerTable({ ...il, politicians: [speaker] }, ["housing"]).left_out, ["Pat Rep: the official record doesn't list the Speaker's votes"]);
 });
