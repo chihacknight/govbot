@@ -483,7 +483,7 @@ enum Command {
         #[arg(long = "tags-dir")]
         tags_dir: Option<String>,
     },
-    /// The twelve built-in issue topics (housing, schools, ...): list them or add them to govbot.yml
+    /// The built-in issue topics (housing, schools, ...): list them or add them to govbot.yml
     ///
     /// Each comes with the keywords and 0.72 threshold that make `govbot tag` find bills; a topic
     /// of your own with neither matches almost nothing. Topics already in govbot.yml are kept.
