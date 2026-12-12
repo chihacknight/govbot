@@ -153,7 +153,8 @@ test("ranked against the whole chamber: top 10% A ... bottom 15% F; fewer than 5
   assert.equal(fixed.r1.basis.kind, "fixed");
   assert.match(basisLine(fixed.r1), /Fixed cutoffs, because no other State House member is here to rank against \(ranking needs 5\)/);
   // With the chamber: second of five, a B.
-  const ranked = grade(mine, ["housing"], { state_house: chamber });
+  const { peerTable } = await import("../src/home/scorecard.ts");
+  const ranked = grade(mine, ["housing"], { state_house: peerTable(chamber, ["housing"]) });
   assert.equal(ranked.r1.areas[0].letter, "B");
   assert.equal(ranked.r1.basis.kind, "peers");
   assert.match(basisLine(ranked.r1), /rank among all 5 State House members/);
@@ -175,14 +176,23 @@ test("a cited commit GitHub no longer has links the file at HEAD", async () => {
   assert.match(fileUrl(c, true), /\/blob\/HEAD\//);
 });
 
-test("chamber looks: one stamp per data and issues, trimmed to what ranking reads, same grades", async () => {
-  const { stampOf, slim, CHAMBER_OF } = await import("../src/home/chambers.ts");
+test("chamber rankings: one stamp per data and issues, kept as small tables between launches", async () => {
+  const { stampOf, readRanks, withRank, CHAMBER_OF } = await import("../src/home/chambers.ts");
+  const { peerTable } = await import("../src/home/scorecard.ts");
   assert.equal(CHAMBER_OF.state_house, "lower");
   assert.equal(stampOf(il, "state_house", ["schools", "housing"]), stampOf(il, "state_house", ["housing", "schools"]));
   assert.notEqual(stampOf(il, "state_house", ["housing"]), stampOf({ ...il, coverage: { ...il.coverage, bills_tagged: 1 } }, "state_house", ["housing"]));
-  const s = slim(il);
-  assert.equal(s.feed.length, 0);
-  assert.ok(JSON.stringify(s).length < JSON.stringify(il).length);
-  const values = (g) => Object.values(g).map((c) => [c.value, ...c.areas.map((a) => a.value)]);
-  assert.deepEqual(values(grade(s, il.tags)), values(grade(il, il.tags)), "slimming changes no number");
+  const t = peerTable(il, il.tags);
+  assert.equal(t.members, il.politicians.length);
+  assert.deepEqual(t.keys, ["impact", "attendance", ...il.tags]);
+  assert.ok(JSON.stringify(t).length < 2000, "a few numbers per member");
+  // Ranking with the table gives the same letters as ranking with the full look.
+  const five = { ...il, politicians: [0, 1, 2, 3, 4].map((i) => ({ ...il.politicians[0], politician: { ...il.politicians[0].politician, id: `x${i}`, office: "state_house" } })) };
+  assert.deepEqual(grade(five, il.tags), grade(five, il.tags, { state_house: peerTable(five, il.tags) }));
+  let saved = readRanks("not json");
+  assert.deepEqual(saved, []);
+  for (let i = 0; i < 15; i++) saved = withRank(saved, `s${i}`, t);
+  assert.equal(saved.length, 12);
+  assert.equal(saved.at(-1)[0], "s14");
+  assert.equal(readRanks(JSON.stringify(withRank(saved, "s14", t))).length, 12, "the same stamp replaces, not adds");
 });

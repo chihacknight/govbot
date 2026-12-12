@@ -189,31 +189,47 @@ function card(p: Audited, issues: string[], chamber: string): Card {
   return { impact: letterFor(value), value, formula, areas, basis: { kind: "fixed", peers: 0, chamber } };
 }
 
+/** A chamber's numbers for ranking: per member, Politician Impact and each area's score
+ *  (columns named by `keys`, "impact" first). Small enough to keep between launches. */
+export type PeerTable = { members: number; keys: string[]; rows: (number | null)[][] };
+
+/** The ranking numbers of every politician in `audit` (a chamber-wide look), worked out the
+ *  same way as the person's own cards. */
+export function peerTable(audit: Audit, issues: string[]): PeerTable {
+  const keys = ["impact", "attendance", ...issues];
+  const rows = audit.politicians.map((q) => {
+    const c = card(q, issues, q.politician.office_label);
+    return [c.value, ...c.areas.map((a) => a.value)];
+  });
+  return { members: rows.length, keys, rows };
+}
+
 /** Every politician's scorecard: attendance, each issue, and Politician Impact.
- *  `chambers` (office to a chamber-wide `govbot audit --chamber`): with RULES.peers.min or more
- *  members, letters go by rank among them; else the fixed cutoffs. */
-export function grade(audit: Audit, issues: string[], chambers: Record<string, Audit | undefined> = {}): Grades {
+ *  `chambers` (office to a chamber-wide PeerTable): with RULES.peers.min or more members,
+ *  letters go by rank among them; else the fixed cutoffs. A chamber not given ranks among the
+ *  same office in `audit` itself, when there are enough. */
+export function grade(audit: Audit, issues: string[], chambers: Record<string, PeerTable | undefined> = {}): Grades {
   const out: Grades = {};
-  const pools = new Map<string, Card[]>();
+  const tables = new Map<string, PeerTable>();
   for (const p of audit.politicians) {
     const office = p.politician.office;
     const chamber = p.politician.office_label;
     const g = card(p, issues, chamber);
     out[p.politician.id] = g;
-    const members = chambers[office]?.politicians ?? audit.politicians.filter((q) => q.politician.office === office);
-    g.basis.peers = members.length;
-    if (members.length < RULES.peers.min) continue;
-    let pool = pools.get(office);
-    if (!pool) {
-      pool = members.map((q) => card(q, issues, chamber));
-      pools.set(office, pool);
+    let table = chambers[office] ?? tables.get(office);
+    if (!table) {
+      table = peerTable({ ...audit, politicians: audit.politicians.filter((q) => q.politician.office === office) }, issues);
+      tables.set(office, table);
     }
-    const among = (pick: (c: Card) => number | null) => pool!.map(pick).filter((v): v is number => v !== null);
-    g.basis = { kind: "peers", peers: members.length, chamber };
-    g.impact = peerLetter(g.value, among((c) => c.value));
-    g.areas.forEach((a, i) => {
-      a.letter = peerLetter(a.value, among((c) => c.areas[i].value));
-    });
+    g.basis.peers = table.members;
+    if (table.members < RULES.peers.min) continue;
+    const column = (key: string) => {
+      const i = table!.keys.indexOf(key);
+      return i < 0 ? [] : table!.rows.map((r) => r[i]).filter((v): v is number => v !== null);
+    };
+    g.basis = { kind: "peers", peers: table.members, chamber };
+    g.impact = peerLetter(g.value, column("impact"));
+    for (const a of g.areas) a.letter = peerLetter(a.value, column(a.key));
   }
   return out;
 }
