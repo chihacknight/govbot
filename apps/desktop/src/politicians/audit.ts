@@ -53,6 +53,8 @@ export type Audited = {
     share: number | null;
     sessions?: string[];
     missed_votes?: { bill: BillRefOut; date: string; motion: string; citation: Citation }[];
+    /** Why there are no roll calls (null when there are some). */
+    reason?: { code: "speaker_not_listed" | "joined_after_latest_votes" | "none_found" | string; started?: string; latest_roll_call?: string } | null;
   };
   by_tag: Record<string, { sponsored: number; cosponsored: number; yes: number; no: number; not_voting: number }>;
   unmatched?: { as_written: string; reason: string }[];
