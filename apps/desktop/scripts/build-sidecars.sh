@@ -30,7 +30,7 @@ esac
 echo "==> govbot CLI ($TRIPLE)"
 cargo build --release --bin govbot --target "$TRIPLE" \
   --manifest-path "$ROOT/actions/govbot/Cargo.toml"
-cp "$ROOT/actions/govbot/target/$TRIPLE/release/govbot$EXE" "$OUT/govbot-$TRIPLE$EXE"
+cp "${CARGO_TARGET_DIR:-$ROOT/actions/govbot/target}/$TRIPLE/release/govbot$EXE" "$OUT/govbot-$TRIPLE$EXE"
 
 echo "==> govbot-mcp ($BUN_TARGET)"
 (cd "$ROOT/actions/mcp" && npm ci --silent)
