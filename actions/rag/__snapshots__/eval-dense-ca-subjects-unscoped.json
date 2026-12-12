@@ -2,31 +2,31 @@
   "k": 10,
   "overall": {
     "queries": 39,
-    "recall": 0.2615,
-    "mrr": 0.4543,
-    "ndcg": 0.3116,
+    "recall": 0.2632,
+    "mrr": 0.452,
+    "ndcg": 0.3119,
     "top_score_mean": 0.7029,
     "top_score_min": 0.5586,
-    "top_score_max": 0.8342
+    "top_score_max": 0.8341
   },
   "by_category": {
     "paraphrase": {
       "queries": 15,
       "recall": 0.0246,
-      "mrr": 0.05,
-      "ndcg": 0.0228,
+      "mrr": 0.044,
+      "ndcg": 0.0214,
       "top_score_mean": 0.6187,
       "top_score_min": 0.5586,
-      "top_score_max": 0.7297
+      "top_score_max": 0.7296
     },
     "topic": {
       "queries": 24,
-      "recall": 0.4095,
+      "recall": 0.4123,
       "mrr": 0.707,
-      "ndcg": 0.4921,
+      "ndcg": 0.4934,
       "top_score_mean": 0.7555,
-      "top_score_min": 0.6643,
-      "top_score_max": 0.8342
+      "top_score_min": 0.6644,
+      "top_score_max": 0.8341
     }
   },
   "per_query": [
@@ -37,7 +37,7 @@
       "recall": 0.3333,
       "reciprocal_rank": 1,
       "ndcg": 0.6325,
-      "top_score": 0.718,
+      "top_score": 0.7179,
       "retrieved": [
         "ca/20252026/SB1238",
         "ca/20252026/AB1184",
@@ -55,10 +55,10 @@
       "id": "subject-Peaceofficers",
       "category": "topic",
       "text": "peace officer regulations",
-      "recall": 0.1333,
+      "recall": 0.2,
       "reciprocal_rank": 0.2,
-      "ndcg": 0.1585,
-      "top_score": 0.7881,
+      "ndcg": 0.2221,
+      "top_score": 0.7882,
       "retrieved": [
         "ca/20252026/AB354",
         "ca/20252026/AB134",
@@ -68,8 +68,8 @@
         "ca/20252026/AB1364",
         "ca/20252026/SB938",
         "wy/2026/HB0060",
-        "usa/119/HR 8352",
-        "usa/119/HR 5211"
+        "usa/119/HR 5211",
+        "ca/20252026/AB31"
       ]
     },
     {
@@ -79,7 +79,7 @@
       "recall": 0.5333,
       "reciprocal_rank": 1,
       "ndcg": 0.7878,
-      "top_score": 0.7477,
+      "top_score": 0.7475,
       "retrieved": [
         "ca/20252026/AB1576",
         "ca/20252026/AB1329",
@@ -121,7 +121,7 @@
       "recall": 0.0714,
       "reciprocal_rank": 0.1429,
       "ndcg": 0.0734,
-      "top_score": 0.7245,
+      "top_score": 0.7241,
       "retrieved": [
         "ca/20252026/AB2087",
         "ca/20252026/AB1170",
@@ -145,15 +145,15 @@
       "top_score": 0.7383,
       "retrieved": [
         "usa/119/S 3557",
+        "usa/119/HR 10981",
         "usa/119/S 3952",
         "usa/119/HR 7226",
         "usa/119/HR 5388",
         "ca/20252026/SB813",
         "usa/119/HR 6304",
+        "usa/119/S 2937",
         "usa/119/HR 9442",
-        "usa/119/HR 9925",
-        "usa/119/S 2342",
-        "usa/119/HR 8094"
+        "usa/119/S 5382"
       ]
     },
     {
@@ -162,15 +162,15 @@
       "text": "mobilehome park rent caps",
       "recall": 0.75,
       "reciprocal_rank": 1,
-      "ndcg": 0.9216,
-      "top_score": 0.7985,
+      "ndcg": 0.9149,
+      "top_score": 0.7986,
       "retrieved": [
         "ca/20252026/AB1543",
         "ca/20252026/AB1128",
         "ca/20252026/AB768",
         "ca/20252026/AB456",
-        "ca/20252026/SB749",
         "ca/20252026/AB1170",
+        "ca/20252026/SB749",
         "ca/20252026/AB813",
         "ca/20252026/AB925",
         "ca/20252026/SB1092",
@@ -205,7 +205,7 @@
       "recall": 0.3636,
       "reciprocal_rank": 0.3333,
       "ndcg": 0.3495,
-      "top_score": 0.7421,
+      "top_score": 0.7422,
       "retrieved": [
         "ca/20252026/AB1528",
         "ca/20252026/SB792",
@@ -225,19 +225,19 @@
       "text": "cannabis testing and licensing",
       "recall": 0.5455,
       "reciprocal_rank": 1,
-      "ndcg": 0.7156,
-      "top_score": 0.8022,
+      "ndcg": 0.6938,
+      "top_score": 0.8024,
       "retrieved": [
         "ca/20252026/AB1965",
         "ca/20252026/AB1027",
         "ca/20252026/AB8",
+        "usa/119/S 5022",
         "ca/20252026/AB2249",
         "usa/119/HR 5068",
         "ca/20252026/AB1826",
-        "ca/20252026/AB2250",
         "usa/119/HR 2935",
-        "il/104th/HB4515",
-        "ca/20252026/AB170"
+        "ca/20252026/AB2250",
+        "usa/119/HR 10655"
       ]
     },
     {
@@ -247,7 +247,7 @@
       "recall": 0.4545,
       "reciprocal_rank": 1,
       "ndcg": 0.6372,
-      "top_score": 0.7649,
+      "top_score": 0.7652,
       "retrieved": [
         "ca/20252026/SB1229",
         "ca/20252026/SB1318",
@@ -289,7 +289,7 @@
       "recall": 0.5,
       "reciprocal_rank": 1,
       "ndcg": 0.6236,
-      "top_score": 0.7772,
+      "top_score": 0.7771,
       "retrieved": [
         "ca/20252026/SB1140",
         "ca/20252026/SB848",
@@ -331,7 +331,7 @@
       "recall": 0.1111,
       "reciprocal_rank": 0.125,
       "ndcg": 0.0741,
-      "top_score": 0.6962,
+      "top_score": 0.6964,
       "retrieved": [
         "ca/20252026/AB627",
         "ca/20252026/AB163",
@@ -351,8 +351,8 @@
       "text": "solid waste and compostable products",
       "recall": 0.4444,
       "reciprocal_rank": 1,
-      "ndcg": 0.5553,
-      "top_score": 0.7556,
+      "ndcg": 0.5525,
+      "top_score": 0.7558,
       "retrieved": [
         "ca/20252026/AB1812",
         "ca/20252026/SB1031",
@@ -362,8 +362,8 @@
         "usa/119/HR 1768",
         "il/104th/HB5541",
         "il/104th/SB3963",
-        "ca/20252026/AB2253",
-        "il/104th/SB2852"
+        "usa/119/HR 11129",
+        "ca/20252026/AB2253"
       ]
     },
     {
@@ -373,7 +373,7 @@
       "recall": 0.5556,
       "reciprocal_rank": 0.5,
       "ndcg": 0.5025,
-      "top_score": 0.6992,
+      "top_score": 0.6991,
       "retrieved": [
         "ca/20252026/AB166",
         "ca/20252026/AB1934",
@@ -394,7 +394,7 @@
       "recall": 0.625,
       "reciprocal_rank": 1,
       "ndcg": 0.6161,
-      "top_score": 0.7533,
+      "top_score": 0.7534,
       "retrieved": [
         "ca/20252026/AB2287",
         "ca/20252026/AB559",
@@ -415,7 +415,7 @@
       "recall": 0.875,
       "reciprocal_rank": 1,
       "ndcg": 0.9202,
-      "top_score": 0.8061,
+      "top_score": 0.806,
       "retrieved": [
         "ca/20252026/AB87",
         "ca/20252026/AB2433",
@@ -441,8 +441,8 @@
         "ca/20252026/AB2089",
         "ca/20252026/AB1668",
         "ca/20252026/AB1294",
-        "ca/20252026/SB1415",
         "ca/20252026/AB672",
+        "ca/20252026/SB1415",
         "ca/20252026/SB336",
         "ca/20252026/AB1516",
         "ca/20252026/AB2399",
@@ -457,7 +457,7 @@
       "recall": 0.0833,
       "reciprocal_rank": 1,
       "ndcg": 0.2201,
-      "top_score": 0.8342,
+      "top_score": 0.8341,
       "retrieved": [
         "ca/20252026/AB1774",
         "ca/20252026/AB388",
@@ -478,7 +478,7 @@
       "recall": 0.25,
       "reciprocal_rank": 1,
       "ndcg": 0.4374,
-      "top_score": 0.715,
+      "top_score": 0.7151,
       "retrieved": [
         "ca/20252026/AB2479",
         "ca/20252026/AB398",
@@ -520,7 +520,7 @@
       "recall": 1,
       "reciprocal_rank": 1,
       "ndcg": 0.9963,
-      "top_score": 0.6643,
+      "top_score": 0.6644,
       "retrieved": [
         "ca/20252026/AB1527",
         "ca/20252026/AB1389",
@@ -541,9 +541,10 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 0.6498,
+      "top_score": 0.65,
       "retrieved": [
         "ca/20252026/SB1",
+        "usa/119/S 5300",
         "usa/119/HR 5371",
         "usa/119/S 1071",
         "usa/119/HR 3107",
@@ -551,8 +552,7 @@
         "usa/119/S 4801",
         "usa/119/HR 8469",
         "usa/119/HR 3944",
-        "usa/119/HR 3838",
-        "usa/119/HR 6047"
+        "usa/119/HR 3838"
       ]
     },
     {
@@ -560,20 +560,20 @@
       "category": "paraphrase",
       "text": "programs for incarcerated people",
       "recall": 0.1,
-      "reciprocal_rank": 0.1667,
-      "ndcg": 0.0784,
-      "top_score": 0.7297,
+      "reciprocal_rank": 0.1,
+      "ndcg": 0.0636,
+      "top_score": 0.7296,
       "retrieved": [
         "ca/20252026/SB551",
         "ca/20252026/AB1229",
+        "usa/119/S 5283",
         "usa/119/HR 3612",
+        "usa/119/S 5482",
         "ca/20252026/AB2438",
         "ca/20252026/AB1959",
-        "ca/20252026/AB2259",
-        "ca/20252026/AB101",
-        "ca/20252026/SB1433",
-        "ca/20252026/AB746",
-        "usa/119/HR 2669"
+        "usa/119/S 5066",
+        "usa/119/S 5702",
+        "ca/20252026/AB2259"
       ]
     },
     {
@@ -583,7 +583,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 0.647,
+      "top_score": 0.6471,
       "retrieved": [
         "usa/119/S 1193",
         "usa/119/HR 2467",
@@ -604,18 +604,18 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 0.6745,
+      "top_score": 0.6746,
       "retrieved": [
         "usa/119/S 722",
         "usa/119/HR 7329",
+        "usa/119/HR 2347",
         "usa/119/S 4765",
         "usa/119/HR 2881",
         "usa/119/HR 526",
         "usa/119/HR 10262",
         "usa/119/HR 4553",
-        "usa/119/HR 9022",
-        "usa/119/HR 2848",
-        "il/104th/SB3113"
+        "usa/119/S 5650",
+        "usa/119/HR 9022"
       ]
     },
     {
@@ -625,9 +625,10 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 0.6089,
+      "top_score": 0.6088,
       "retrieved": [
         "usa/119/HR 5827",
+        "usa/119/HRES 1666",
         "usa/119/HR 6636",
         "usa/119/HR 3001",
         "il/104th/HB4721",
@@ -635,8 +636,7 @@
         "usa/119/HR 6637",
         "usa/119/S 1197",
         "il/104th/SB3426",
-        "usa/119/HR 3338",
-        "il/104th/HB2531"
+        "usa/119/HR 3338"
       ]
     },
     {
@@ -650,14 +650,14 @@
       "retrieved": [
         "ca/20252026/SCR149",
         "il/104th/HJR39",
-        "usa/119/SRES 453",
         "usa/119/HR 4086",
+        "usa/119/SRES 453",
         "ca/20252026/SCR44",
         "ca/20252026/HR24",
         "il/104th/HR39",
         "ca/20252026/AB1925",
         "ca/20252026/SB685",
-        "il/104th/HR821"
+        "usa/119/HR 10333"
       ]
     },
     {
@@ -688,7 +688,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 0.5629,
+      "top_score": 0.5631,
       "retrieved": [
         "usa/119/HR 7117",
         "usa/119/S 3359",
@@ -699,7 +699,7 @@
         "usa/119/HR 9300",
         "usa/119/S 4778",
         "usa/119/S 1347",
-        "ca/20252026/AB1217"
+        "usa/119/HR 10672"
       ]
     },
     {
@@ -719,8 +719,8 @@
         "ca/20252026/AB2540",
         "il/104th/HB1445",
         "usa/119/HRES 442",
-        "usa/119/S 1010",
-        "ca/20252026/AB2572"
+        "usa/119/S 5657",
+        "usa/119/S 1010"
       ]
     },
     {
@@ -730,7 +730,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 0.6174,
+      "top_score": 0.6173,
       "retrieved": [
         "ca/20252026/SB837",
         "ca/20252026/SCR191",
@@ -758,11 +758,11 @@
         "usa/119/S 999",
         "usa/119/S 1784",
         "usa/119/HR 7777",
+        "usa/119/HR 10923",
         "usa/119/HR 5747",
+        "usa/119/S 5525",
         "usa/119/S 4724",
-        "usa/119/S 998",
-        "usa/119/HR 4191",
-        "usa/119/HR 3997"
+        "usa/119/S 998"
       ]
     },
     {
@@ -772,7 +772,7 @@
       "recall": 0.0769,
       "reciprocal_rank": 0.1667,
       "ndcg": 0.0784,
-      "top_score": 0.573,
+      "top_score": 0.5732,
       "retrieved": [
         "usa/119/S 2349",
         "ca/20252026/SB876",
@@ -781,9 +781,9 @@
         "usa/119/HR 4504",
         "ca/20252026/AB1931",
         "ca/20252026/SB877",
+        "usa/119/S 5864",
         "ca/20252026/AB1339",
-        "ca/20252026/AB2038",
-        "usa/119/HR 6274"
+        "usa/119/S 5855"
       ]
     },
     {
@@ -793,7 +793,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 0.5936,
+      "top_score": 0.5939,
       "retrieved": [
         "usa/119/HR 2889",
         "usa/119/HR 3213",
@@ -802,8 +802,8 @@
         "ca/20252026/SB131",
         "ca/20252026/AB487",
         "ca/20252026/SB577",
-        "usa/119/HR 3513",
         "usa/119/HR 6622",
+        "usa/119/HR 3513",
         "usa/119/HR 10184"
       ]
     },
@@ -812,17 +812,17 @@
       "category": "paraphrase",
       "text": "county jails and detention",
       "recall": 0.125,
-      "reciprocal_rank": 0.1667,
-      "ndcg": 0.0901,
-      "top_score": 0.6674,
+      "reciprocal_rank": 0.1429,
+      "ndcg": 0.0843,
+      "top_score": 0.6673,
       "retrieved": [
         "ca/20252026/AB767",
         "il/104th/HB4902",
         "ca/20252026/SB1367",
         "il/104th/HB1482",
         "ca/20252026 Special Session 1/AB12",
-        "ca/20252026/AB2257",
         "ca/20252026/SB337",
+        "ca/20252026/AB2257",
         "ca/20252026/AB994",
         "il/104th/SB2156",
         "ca/20252026/SB1009"
@@ -835,7 +835,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 0.5955,
+      "top_score": 0.5956,
       "retrieved": [
         "usa/119/HR 3990",
         "usa/119/HR 8291",

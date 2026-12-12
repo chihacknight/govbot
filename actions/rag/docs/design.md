@@ -692,6 +692,18 @@ step one PR that also updates this document:
   `govbot` call starts fresh; (4) the same with one thread and peak memory recorded, for
   Pi-class machines (on a real Pi if one is available). Before this, the Go baseline is rebuilt on the current data and
   `render-snapshots.sh` re-run, so the targets are current.
+
+  *Baseline rebuilt (Dec 11, 2026).* On the il/usa/wy/ca-legislation repos (37,851 bills,
+  1,109,476 documents including identity docs; commits in `eval-bm25-corpus.txt`), the
+  committed snapshots are the Rust port's targets. Embedding with Ollama on an RTX 3080 Ti took
+  1 h 39 min (187 docs/s); 1.62% of documents were cut at 256 tokens. The full
+  `render-snapshots.sh` with vectors took 11 min and peaked at **12.4 GB** (one eval holds the
+  index and all vectors), which is why the first attempt was killed on a 15 GB machine. Against
+  the Phase 5/6 numbers: identifier hybrid MRR 1.000 (unchanged); title hybrid MRR
+  0.972 → 0.968 and dense 0.948 → 0.939, because a few titles now have a second same-titled
+  bill, so the expected one sometimes ranks 2nd; Gold A hybrid topic MRR 0.725 (unchanged),
+  paraphrase 0.160 → 0.148 (15 queries, one bill moving a place); dense Gold A 0.534 → 0.533.
+  The weight sweep still supports dense weight 2; no recommendation changes.
 - **Phase 9, text.** `index/bills/{corpus,clean,chunk,tokenize}.rs`, ported function by
   function behind the `BillText` seam (§3.2). The Go goldens (`testdata/wy_hb0002*`) are
   copied to `actions/govbot/tests/fixtures/bill_text/` and must match exactly; the Go chunking

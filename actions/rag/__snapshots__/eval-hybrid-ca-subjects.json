@@ -2,31 +2,31 @@
   "k": 10,
   "overall": {
     "queries": 39,
-    "recall": 0.3185,
-    "mrr": 0.5076,
-    "ndcg": 0.3663,
-    "top_score_mean": 0.6682,
-    "top_score_min": 0.5044,
-    "top_score_max": 0.8342
+    "recall": 0.3156,
+    "mrr": 0.5028,
+    "ndcg": 0.364,
+    "top_score_mean": 0.6678,
+    "top_score_min": 0.5045,
+    "top_score_max": 0.8341
   },
   "by_category": {
     "paraphrase": {
       "queries": 15,
-      "recall": 0.1022,
-      "mrr": 0.1602,
-      "ndcg": 0.0944,
-      "top_score_mean": 0.5781,
-      "top_score_min": 0.5044,
-      "top_score_max": 0.7297
+      "recall": 0.0948,
+      "mrr": 0.1476,
+      "ndcg": 0.0885,
+      "top_score_mean": 0.5771,
+      "top_score_min": 0.5045,
+      "top_score_max": 0.7296
     },
     "topic": {
       "queries": 24,
       "recall": 0.4536,
       "mrr": 0.7248,
       "ndcg": 0.5362,
-      "top_score_mean": 0.7245,
-      "top_score_min": 0.5788,
-      "top_score_max": 0.8342
+      "top_score_mean": 0.7246,
+      "top_score_min": 0.5787,
+      "top_score_max": 0.8341
     }
   },
   "per_query": [
@@ -37,7 +37,7 @@
       "recall": 0.4667,
       "reciprocal_rank": 1,
       "ndcg": 0.7846,
-      "top_score": 0.6427,
+      "top_score": 0.6426,
       "retrieved": [
         "ca/20252026/AB1184",
         "ca/20252026/AB2035",
@@ -58,7 +58,7 @@
       "recall": 0.2667,
       "reciprocal_rank": 0.5,
       "ndcg": 0.3922,
-      "top_score": 0.7881,
+      "top_score": 0.7882,
       "retrieved": [
         "ca/20252026/AB354",
         "ca/20252026/SB938",
@@ -68,7 +68,7 @@
         "ca/20252026/SB134",
         "ca/20252026/AB31",
         "ca/20252026/SB734",
-        "ca/20252026/AB1896",
+        "ca/20252026/SB857",
         "ca/20252026/AB1388"
       ]
     },
@@ -79,7 +79,7 @@
       "recall": 0.5333,
       "reciprocal_rank": 1,
       "ndcg": 0.7917,
-      "top_score": 0.7477,
+      "top_score": 0.7475,
       "retrieved": [
         "ca/20252026/AB1576",
         "ca/20252026/AB1329",
@@ -100,7 +100,7 @@
       "recall": 0.4286,
       "reciprocal_rank": 0.3333,
       "ndcg": 0.4679,
-      "top_score": 0.7524,
+      "top_score": 0.7526,
       "retrieved": [
         "ca/20252026/AB2731",
         "ca/20252026/AB828",
@@ -130,9 +130,9 @@
         "ca/20252026/SB98",
         "ca/20252026/AB9",
         "ca/20252026/AB1170",
+        "ca/20252026/AB123",
         "ca/20252026/SB135",
-        "ca/20252026/AB105",
-        "ca/20252026/AB123"
+        "ca/20252026/AB105"
       ]
     },
     {
@@ -142,7 +142,7 @@
       "recall": 0.1538,
       "reciprocal_rank": 0.1111,
       "ndcg": 0.1299,
-      "top_score": 0.6845,
+      "top_score": 0.6844,
       "retrieved": [
         "ca/20252026/SB813",
         "ca/20252026/SB53",
@@ -152,8 +152,8 @@
         "ca/20252026/AB316",
         "ca/20252026/SB1011",
         "ca/20252026/SB69",
-        "ca/20252026/AB2575",
-        "ca/20252026/AB2583"
+        "ca/20252026/AB2583",
+        "ca/20252026/AB2575"
       ]
     },
     {
@@ -163,7 +163,7 @@
       "recall": 0.6667,
       "reciprocal_rank": 1,
       "ndcg": 0.8553,
-      "top_score": 0.7985,
+      "top_score": 0.7986,
       "retrieved": [
         "ca/20252026/AB1543",
         "ca/20252026/AB1128",
@@ -205,7 +205,7 @@
       "recall": 0.3636,
       "reciprocal_rank": 1,
       "ndcg": 0.4819,
-      "top_score": 0.6969,
+      "top_score": 0.6971,
       "retrieved": [
         "ca/20252026/AB2567",
         "ca/20252026/AB111",
@@ -232,8 +232,8 @@
         "ca/20252026/AB1027",
         "ca/20252026/AB8",
         "ca/20252026/AB2249",
-        "ca/20252026/AB2250",
         "ca/20252026/AB1826",
+        "ca/20252026/AB2250",
         "ca/20252026/AB170",
         "ca/20252026/AB2420",
         "ca/20252026/SB170",
@@ -247,7 +247,7 @@
       "recall": 0.5455,
       "reciprocal_rank": 1,
       "ndcg": 0.6937,
-      "top_score": 0.7649,
+      "top_score": 0.7652,
       "retrieved": [
         "ca/20252026/SB1229",
         "ca/20252026/AB1023",
@@ -268,7 +268,7 @@
       "recall": 0.5455,
       "reciprocal_rank": 1,
       "ndcg": 0.7223,
-      "top_score": 0.7346,
+      "top_score": 0.7345,
       "retrieved": [
         "ca/20252026/AB811",
         "ca/20252026/AB2206",
@@ -278,8 +278,8 @@
         "ca/20252026/SB1443",
         "ca/20252026/AB1034",
         "ca/20252026/AB1306",
-        "ca/20252026/AB1216",
-        "ca/20252026/AB126"
+        "ca/20252026/AB126",
+        "ca/20252026/AB1216"
       ]
     },
     {
@@ -289,7 +289,7 @@
       "recall": 0.5,
       "reciprocal_rank": 1,
       "ndcg": 0.6016,
-      "top_score": 0.7772,
+      "top_score": 0.7771,
       "retrieved": [
         "ca/20252026/SB1140",
         "ca/20252026/SB848",
@@ -310,13 +310,13 @@
       "recall": 0.5,
       "reciprocal_rank": 1,
       "ndcg": 0.573,
-      "top_score": 0.6763,
+      "top_score": 0.6762,
       "retrieved": [
         "ca/20252026/SB539",
         "ca/20252026/AB2316",
+        "ca/20252026/AB842",
         "ca/20252026/AB1060",
         "ca/20252026/AB121",
-        "ca/20252026/AB842",
         "ca/20252026/AB1860",
         "ca/20252026/SB499",
         "ca/20252026/SB1107",
@@ -331,7 +331,7 @@
       "recall": 0.2222,
       "reciprocal_rank": 0.1667,
       "ndcg": 0.1517,
-      "top_score": 0.6962,
+      "top_score": 0.6964,
       "retrieved": [
         "ca/20252026/AB627",
         "ca/20252026/AB163",
@@ -340,8 +340,8 @@
         "ca/20252026/SB163",
         "ca/20252026/SB526",
         "ca/20252026/AB1199",
-        "ca/20252026/AB101",
         "ca/20252026/AB164",
+        "ca/20252026/AB101",
         "ca/20252026/AB2709"
       ]
     },
@@ -352,7 +352,7 @@
       "recall": 0.5556,
       "reciprocal_rank": 1,
       "ndcg": 0.693,
-      "top_score": 0.7556,
+      "top_score": 0.7558,
       "retrieved": [
         "ca/20252026/AB1812",
         "ca/20252026/SB1031",
@@ -373,7 +373,7 @@
       "recall": 0.5556,
       "reciprocal_rank": 1,
       "ndcg": 0.6534,
-      "top_score": 0.6765,
+      "top_score": 0.6764,
       "retrieved": [
         "ca/20252026/AB261",
         "ca/20252026/AB1934",
@@ -394,7 +394,7 @@
       "recall": 0.5,
       "reciprocal_rank": 0.3333,
       "ndcg": 0.3667,
-      "top_score": 0.5788,
+      "top_score": 0.5787,
       "retrieved": [
         "ca/20252026/AB1327",
         "ca/20252026/AB559",
@@ -415,7 +415,7 @@
       "recall": 0.875,
       "reciprocal_rank": 1,
       "ndcg": 0.9157,
-      "top_score": 0.7716,
+      "top_score": 0.7714,
       "retrieved": [
         "ca/20252026/AB2433",
         "ca/20252026/AB87",
@@ -436,13 +436,13 @@
       "recall": 0.5556,
       "reciprocal_rank": 0.3333,
       "ndcg": 0.4718,
-      "top_score": 0.8043,
+      "top_score": 0.8042,
       "retrieved": [
         "ca/20252026/AB1668",
         "ca/20252026/AB2089",
         "ca/20252026/AB1294",
-        "ca/20252026/SB1415",
         "ca/20252026/AB672",
+        "ca/20252026/SB1415",
         "ca/20252026/SB336",
         "ca/20252026/AB2399",
         "ca/20252026/AB1516",
@@ -457,7 +457,7 @@
       "recall": 0.0833,
       "reciprocal_rank": 1,
       "ndcg": 0.2201,
-      "top_score": 0.8342,
+      "top_score": 0.8341,
       "retrieved": [
         "ca/20252026/AB1774",
         "ca/20252026/SB256",
@@ -478,7 +478,7 @@
       "recall": 0.1667,
       "reciprocal_rank": 0.25,
       "ndcg": 0.1642,
-      "top_score": 0.6983,
+      "top_score": 0.6981,
       "retrieved": [
         "ca/20252026/AB1354",
         "ca/20252026/AB386",
@@ -499,7 +499,7 @@
       "recall": 0.1111,
       "reciprocal_rank": 0.2,
       "ndcg": 0.0909,
-      "top_score": 0.6037,
+      "top_score": 0.6041,
       "retrieved": [
         "ca/20252026/HR126",
         "ca/20252026/AB1985",
@@ -541,7 +541,7 @@
       "recall": 0.4,
       "reciprocal_rank": 0.3333,
       "ndcg": 0.3536,
-      "top_score": 0.5934,
+      "top_score": 0.5936,
       "retrieved": [
         "ca/20252026/SB1",
         "ca/20252026/AB1170",
@@ -549,8 +549,8 @@
         "ca/20252026/AB264",
         "ca/20252026/AB2219",
         "ca/20252026/AB2022",
-        "ca/20252026/SB853",
         "ca/20252026/SB892",
+        "ca/20252026/SB853",
         "ca/20252026/SB1407",
         "ca/20252026/AB1775"
       ]
@@ -562,15 +562,15 @@
       "recall": 0.1,
       "reciprocal_rank": 0.1111,
       "ndcg": 0.0663,
-      "top_score": 0.7297,
+      "top_score": 0.7296,
       "retrieved": [
         "ca/20252026/SB551",
         "ca/20252026/AB2438",
         "ca/20252026/AB1959",
         "ca/20252026/SB1433",
         "ca/20252026/AB1229",
-        "ca/20252026/SB157",
         "ca/20252026/AB101",
+        "ca/20252026/SB157",
         "ca/20252026/AB1701",
         "ca/20252026/AB2259",
         "ca/20252026/AB109"
@@ -581,9 +581,9 @@
       "category": "paraphrase",
       "text": "campgrounds and hiking trails in protected natural areas",
       "recall": 0.125,
-      "reciprocal_rank": 0.125,
-      "ndcg": 0.0798,
-      "top_score": 0.5649,
+      "reciprocal_rank": 0.1111,
+      "ndcg": 0.0761,
+      "top_score": 0.5651,
       "retrieved": [
         "ca/20252026/AB2578",
         "ca/20252026/SB1433",
@@ -592,9 +592,9 @@
         "ca/20252026/SB287",
         "ca/20252026/AB131",
         "ca/20252026/SB1268",
-        "ca/20252026/SB563",
         "ca/20252026/AB158",
-        "ca/20252026/SB949"
+        "ca/20252026/SB563",
+        "ca/20252026/SB158"
       ]
     },
     {
@@ -604,7 +604,7 @@
       "recall": 0.375,
       "reciprocal_rank": 1,
       "ndcg": 0.4059,
-      "top_score": 0.5923,
+      "top_score": 0.5921,
       "retrieved": [
         "ca/20252026/AB2712",
         "ca/20252026/AB1448",
@@ -631,11 +631,11 @@
         "ca/20252026/AB2213",
         "ca/20252026/SB442",
         "ca/20252026/SB118",
-        "ca/20252026/AB152",
         "ca/20252026/SB152",
+        "ca/20252026/AB152",
         "ca/20252026/AB118",
-        "ca/20252026/SB1325",
         "ca/20252026/SB18",
+        "ca/20252026/SB1325",
         "ca/20252026/SB271"
       ]
     },
@@ -646,7 +646,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 0.6226,
+      "top_score": 0.623,
       "retrieved": [
         "ca/20252026/HR24",
         "ca/20252026/HR83",
@@ -654,9 +654,9 @@
         "ca/20252026/AB150",
         "ca/20252026/AB1528",
         "ca/20252026/SR89",
+        "ca/20252026/SCR44",
         "ca/20252026/SB792",
         "ca/20252026/SB150",
-        "ca/20252026/SCR44",
         "ca/20252026/SCR174"
       ]
     },
@@ -667,7 +667,7 @@
       "recall": 0.0667,
       "reciprocal_rank": 0.125,
       "ndcg": 0.0694,
-      "top_score": 0.5104,
+      "top_score": 0.5099,
       "retrieved": [
         "ca/20252026/AB130",
         "ca/20252026/SB130",
@@ -688,7 +688,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 0.5044,
+      "top_score": 0.5045,
       "retrieved": [
         "ca/20252026/AB126",
         "ca/20252026/AB134",
@@ -697,9 +697,9 @@
         "ca/20252026/SB1321",
         "ca/20252026/AB885",
         "ca/20252026/SB134",
+        "ca/20252026/AB934",
         "ca/20252026/AB1093",
-        "ca/20252026/SB486",
-        "ca/20252026/AB1904"
+        "ca/20252026/AB9"
       ]
     },
     {
@@ -727,10 +727,10 @@
       "id": "subject-Emergencyservices",
       "category": "paraphrase",
       "text": "preparing for disasters like earthquakes and floods",
-      "recall": 0.1111,
-      "reciprocal_rank": 0.125,
-      "ndcg": 0.0741,
-      "top_score": 0.6158,
+      "recall": 0,
+      "reciprocal_rank": 0,
+      "ndcg": 0,
+      "top_score": 0.616,
       "retrieved": [
         "ca/20252026/SCR191",
         "ca/20252026/SCR97",
@@ -739,9 +739,9 @@
         "ca/20252026/AB1726",
         "ca/20252026/AB232",
         "ca/20252026/SB150",
-        "ca/20252026/AB1284",
         "ca/20252026/SB815",
-        "ca/20252026/SB610"
+        "ca/20252026/SB610",
+        "ca/20252026/AB1457"
       ]
     },
     {
@@ -751,7 +751,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 0.5217,
+      "top_score": 0.5218,
       "retrieved": [
         "ca/20252026/SB895",
         "ca/20252026/AB144",
@@ -772,7 +772,7 @@
       "recall": 0.2308,
       "reciprocal_rank": 0.3333,
       "ndcg": 0.2579,
-      "top_score": 0.5608,
+      "top_score": 0.5606,
       "retrieved": [
         "ca/20252026/SB876",
         "ca/20252026/SB877",
@@ -793,7 +793,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 0.5635,
+      "top_score": 0.5638,
       "retrieved": [
         "ca/20252026/AB136",
         "ca/20252026/SB574",
@@ -801,8 +801,8 @@
         "ca/20252026/AB131",
         "ca/20252026/SB577",
         "ca/20252026/SB131",
-        "ca/20252026/SB136",
         "ca/20252026/AB487",
+        "ca/20252026/SB136",
         "ca/20252026/AB2782",
         "ca/20252026/AB1827"
       ]
@@ -812,15 +812,15 @@
       "category": "paraphrase",
       "text": "county jails and detention",
       "recall": 0.125,
-      "reciprocal_rank": 0.25,
-      "ndcg": 0.1089,
-      "top_score": 0.6104,
+      "reciprocal_rank": 0.2,
+      "ndcg": 0.0979,
+      "top_score": 0.61,
       "retrieved": [
         "ca/20252026/AB994",
         "ca/20252026/SB1367",
         "ca/20252026/AB1269",
-        "ca/20252026/AB2257",
         "ca/20252026/SB337",
+        "ca/20252026/AB2257",
         "ca/20252026/AB767",
         "ca/20252026/SB1009",
         "ca/20252026/AB248",
@@ -835,18 +835,18 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 0.5819,
+      "top_score": 0.5669,
       "retrieved": [
-        "ca/20252026/AB689",
         "ca/20252026/AB119",
+        "ca/20252026/AB689",
         "ca/20252026/AB1602",
         "ca/20252026/SB119",
-        "ca/20252026/AB2478",
         "ca/20252026/AB111",
         "ca/20252026/AB150",
+        "ca/20252026/AB2478",
         "ca/20252026/SB452",
-        "ca/20252026/SB150",
-        "ca/20252026/AB2767"
+        "ca/20252026/AB2567",
+        "ca/20252026/SB150"
       ]
     }
   ]
