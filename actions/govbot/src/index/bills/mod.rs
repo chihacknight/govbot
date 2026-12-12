@@ -5,11 +5,13 @@
 //! The Go code in `actions/rag/` is the reference: each file here names the Go file it ports,
 //! and the Go eval harness checks the two give the same results.
 
+pub mod chunk;
 pub mod clean;
 pub mod extracted_text;
 
 use std::path::Path;
 
+pub use chunk::{split, Chunk, Identity, Options};
 pub use clean::{clean, CleaningReport};
 pub use extracted_text::ExtractedText;
 

@@ -266,6 +266,17 @@ defaults explicitly and `Build` uses it for unset options; a test covers both. M
 effect of the overlap alone (180 words, none vs 35): +5% chunks and no significant change
 in any BM25 metric on the current gold sets.
 
+**Known problem: overlap can nearly double a window (found Dec 2026, not yet fixed).**
+`tailOverlap` always carries at least the last whole paragraph into the next window, however
+long it is, and the next paragraph is then added on top. In Wyoming HB0002 a 108-word
+paragraph carried over gives windows of 140 and 181 words against the 110 target. A window
+that long can pass the model's 256-token limit, so its tail is missing from its vector; this
+is likely part of the 1.62% cut at embedding. The Go test missed it because it checks sizes
+with overlap off. The Rust port reproduces it on purpose so the parity eval (Phase 10)
+compares like with like. The fix, after parity: carry a paragraph over only if it fits in
+`OverlapWords` (or carry the last `OverlapWords` words), in Go and Rust together, then
+re-embed and re-run the eval and keep it only if the numbers hold.
+
 Section headings are detected **anywhere in a paragraph**, not just at its start —
 needed because Illinois/Congress extraction doesn't produce Wyoming's PDF-page-shaped
 paragraph breaks; a real Illinois bill's entire body can be one ~7-line blob with a
@@ -712,7 +723,10 @@ step one PR that also updates this document:
   something. *Done so far:* `clean.rs` and the extracted-text header reader
   (`extracted_text.rs`); both Wyoming goldens match the Go output byte for byte
   (`tests/bill_text_clean.rs`). Go's `\d` and `\s` are ASCII only, so the Rust version matches
-  them by hand rather than with Unicode-aware regex classes.
+  them by hand rather than with Unicode-aware regex classes. `chunk.rs` too: every passage
+  Go makes for both Wyoming versions (text, section, word count) is checked exactly against
+  goldens Go wrote (`tests/bill_text_chunk.rs`); `Options::default()` is the documented
+  110/22, unlike Go's zero value. It keeps Go's overlap problem (§4.3) until both are fixed.
 - **Phase 10, index and search.** The index job above: `govbot index bills` writes BM25,
   then vectors, under `<data folder>/index/<repo>/bills/`, atomically, and commits #346's
   manifest only on success (#346's diff report stays available as a dry run); `govbot index
