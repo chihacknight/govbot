@@ -98,6 +98,7 @@
   // The address lookup: shown only when asked for; the text is dropped once it's answered.
   let addressOpen = $state(!saved);
   let address = $state("");
+  let asking = $state(false);
   let looking = $state(false);
   let lookupError = $state("");
   let lookupNote = $state("");
@@ -147,6 +148,7 @@
     } finally {
       // The address is dropped once it's answered, whether or not the lookup worked.
       address = "";
+      asking = false;
       looking = false;
     }
   }
@@ -521,17 +523,22 @@
     <p class="lede">Type your address, or pick your state and districts below. Only the district numbers stay on your computer.</p>
     <details class="address" bind:open={addressOpen}>
       <summary>Type your address and we'll find your districts</summary>
-      <p class="notice" id="address-notice">
-        This sends the address you type, once, to the U.S. Census Bureau's geocoder
-        (geocoding.geo.census.gov) to find its districts. Govbot keeps only the district numbers,
-        never the address.
-      </p>
-      <form class="address-form" onsubmit={(e) => { e.preventDefault(); void lookUp(); }}>
+      <form class="address-form" onsubmit={(e) => { e.preventDefault(); if (asking) void lookUp(); else if (address.trim()) asking = true; }}>
         <label class="field" for="address">Your address</label>
         <div class="row">
-          <input id="address" type="text" bind:value={address} placeholder="Street, city, state, ZIP" aria-describedby="address-notice" autocomplete="off" spellcheck="false" />
-          <button class="primary sm" disabled={looking || !address.trim()}>{looking ? "Looking up…" : "Look up"}</button>
+          <input id="address" type="text" bind:value={address} oninput={() => (asking = false)} placeholder="Street, city, state, ZIP" aria-describedby="address-notice" autocomplete="off" spellcheck="false" />
+          {#if !asking}<button class="primary sm" disabled={looking || !address.trim()}>Look up</button>{/if}
         </div>
+        <!-- Asked on Enter, before anything is sent. -->
+        {#if asking}
+          <p class="notice" id="address-notice" role="alert">Look this up with the U.S. Census? Only the address is sent; it isn't saved.</p>
+          <div class="row">
+            <button class="primary sm" disabled={looking}>{looking ? "Looking up…" : "Yes, look it up"}</button>
+            <button type="button" class="ghost sm" disabled={looking} onclick={() => { asking = false; address = ""; addressOpen = false; }}>No, pick my districts</button>
+          </div>
+        {:else}
+          <p class="small" id="address-notice">Nothing is sent until you say yes.</p>
+        {/if}
       </form>
       {#if lookupError}<p class="error" role="alert">{lookupError}</p>{/if}
       {#if lookupNote}<p class="note" role="alert">{lookupNote}</p>{/if}
