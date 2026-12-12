@@ -29,7 +29,7 @@ from .common import (
 from .xml_extractor import extract_text_from_xml
 from .html_extractor import download_html_content, extract_text_from_html
 from .extractor_info import header_lines as extractor_header_lines
-from .pdf_extractor import extract_pdf
+from .pdf_extractor import extract_pdf, large_header_line
 
 
 def create_safe_filename(
@@ -318,6 +318,7 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                     is_binary_content = False
                     has_visual_markup = False
                     pdf_tool = None
+                    pdf_large = None
 
                     if "xml" in media_type.lower():
                         content = download_bill_text(url)
@@ -340,6 +341,7 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                                 )
                             extracted_text = pdf_result["text"]
                             pdf_tool = pdf_result["tool"]
+                            pdf_large = pdf_result["large"]
                     else:
                         print(f"   ⚠️ Unsupported media type: {media_type}")
                         continue
@@ -472,6 +474,8 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                             # Which tool read this text, and its version, so it can be
                             # re-run and checked. Texts saved before this don't say.
                             f.write(extractor_header_lines(media_type, pdf_tool))
+                            if pdf_large:
+                                f.write(large_header_line(pdf_large))
                             if has_visual_markup:
                                 f.write(
                                     "Visual Markup Detected: true -- this document likely "

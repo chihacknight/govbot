@@ -252,6 +252,27 @@ class ForExtract(unittest.TestCase):
         with open(f"{self.tmp.name}/out2/tx/{TX_CHECKED}/HB1/substance.jsonl") as f:
             self.assertFalse([l for l in map(json.loads, f) if l["how"] == "extracted"])
 
+    def test_a_large_pdf_read_the_light_way_carries_a_caveat(self):
+        # extract's header line for a PDF over its full-read limit (pdf_extractor.large_header_line): the gap
+        # must show in substance.jsonl, not only in the text file
+        large = ("Large Document: 412 pages, 9876543 bytes -- over govbot's full-read limit (300 pages or 20000000 "
+                 "bytes): text read page by page with one tool; not checked for struck-through (deleted) words.\n")
+        write(f"{self.froot}/{self.base}/HB1/files/HB1_Introduced_extracted.txt",
+              TEXT.replace("\n\n" + "=" * 80, "\n" + large + "\n" + "=" * 80, 1))
+        r = self.build(f"{self.tmp.name}/out")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        got = {}
+        for b in ("HB1", "HB2"):
+            with open(f"{self.tmp.name}/out/tx/{TX_CHECKED}/{b}/substance.jsonl") as f:
+                text = [l for l in map(json.loads, f) if l["how"] == "extracted"]
+            self.assertEqual(len(text), 1)
+            got[b] = {c["code"]: c for c in text[0]["caveats"]}
+        self.assertEqual(got["HB1"]["large_pdf"]["count"], 412)
+        self.assertIn("not checked for struck-through (deleted) words", got["HB1"]["large_pdf"]["says"])
+        self.assertIn("from_pdf", got["HB1"])
+        self.assertNotIn("large_pdf", got["HB2"])
+        self.assertTrue(json.load(open(f"{self.tmp.name}/out/tx.checks.json"))["ok"])
+
     def test_a_missing_files_root_is_refused(self):
         # review finding 2: held texts would silently become "link only"
         r = subprocess.run([sys.executable, "-I", f"{HERE}/build.py", "tx", "--repo", self.repo, "--out",

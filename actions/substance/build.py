@@ -108,6 +108,7 @@ CAVEATS = {
     "link_refused": "The state's server refused govbot's request (see 'state_note'); the document may still be there for a browser.",
     "http_error": "The state's server answered with an error (see 'state_note').",
     "too_big": "The document is over 20 MB, so govbot didn't keep it.",
+    "large_pdf": "The PDF is over govbot's limit for a full read (300 pages or 20 MB; 'count' is its pages, when known): its text was read page by page with one tool, and it was not checked for struck-through (deleted) words.",
 }
 
 # What this program did not check, per kind of line (decision 2: a line only looks clean if we checked it).
@@ -181,6 +182,9 @@ def read_extracted(path):
     if not sep:
         return {}, raw
     h = {"visual_markup": "Visual Markup Detected: true" in head}
+    m = re.search(r"^Large Document: (\d+|unknown) pages, (\d+) bytes", head, re.M)  # extract's light read
+    if m:
+        h["large_document"] = {"pages": int(m.group(1)) if m.group(1).isdigit() else None, "bytes": int(m.group(2))}
     for key, label in (("tool_used", "Extracted With"), ("version", "Extractor Version")):
         m = re.search(rf"^{label}: *(\S.*?) *$", head, re.M)
         if m:
@@ -194,6 +198,10 @@ def quality(text, read_from, header, original_bytes):
         c.append("from_pdf")
         if header.get("visual_markup"):
             c.append("deleted_words_unmarked")
+        large = header.get("large_document")
+        if large:
+            c.append({"code": "large_pdf", "says": CAVEATS["large_pdf"],
+                      **({"count": large["pages"]} if large["pages"] is not None else {})})
     elif original_bytes is not None:
         low = original_bytes[:5_000_000].lower()
         if any(m in low for m in (b"<strike", b"<s>", b"<del", b'changed="deleted"', b"line-through")):
@@ -765,7 +773,8 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             if dup:  # same block printed again in a later version: one line, naming every version
                 dup["state_note"] += f"; the same text is printed in the '{note}' version"
                 continue
-            keep = [c for c in cav if c in ("from_pdf", "words_run_together", "garbled_characters")]
+            keep = [c for c in cav if (c["code"] if isinstance(c, dict) else c)
+                    in ("from_pdf", "words_run_together", "garbled_characters", "large_pdf")]
             add(line(bill_key, s, rows[s], id=f"{s}:cut:{sha}", status="have", label=rule["label"], version=note, by_settings=True,
                      read_from=kind, how="cut_from_text", extractor=ext, text=body, caveats=keep + ["cut_by_rule"],
                      not_checked=nc + ["cut_not_compared"],

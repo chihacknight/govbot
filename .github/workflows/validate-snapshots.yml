@@ -164,7 +164,7 @@ jobs:
         working-directory: actions/extract
         run: |
           pip install requests pdfplumber beautifulsoup4 click -r ../substance/requirements.txt
-          python3 -m unittest test_two_branch test_original_bytes test_files_branch test_extractor_header
+          python3 -m unittest test_two_branch test_original_bytes test_files_branch test_extractor_header test_pdf_memory
 
   state-auditor-snapshots:
     runs-on: ubuntu-latest
