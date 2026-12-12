@@ -422,12 +422,6 @@ states:
       # archive repo. No seed: mo-legislation-data doesn't hold 2025.
       # runner: github is a test: no address block is recorded for MO's proxy. It goes back to
       # the proxy only if a GitHub run with a cold cache proves one.
-    - id: '2025S1'
-      schedule: manual
-      runner: github
-      # Never held anywhere (29 bills, OpenStates' latest action 2025-06-16): one run, then archive.
-      # runner: github is a test: no address block is recorded for MO's proxy. It goes back to
-      # the proxy only if a GitHub run with a cold cache proves one.
     old_repos:
       status: history
       scraper: govbot-history/mo-legislation-scraper
