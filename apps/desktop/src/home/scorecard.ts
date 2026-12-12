@@ -14,7 +14,7 @@ export type { Evidence } from "./sources.ts";
 export type Letter = "A" | "B" | "C" | "D" | "F";
 export type Area = { key: "attendance" | string; label: string; letter: Letter | null; value: number | null; formula: string; evidence: Evidence[]; notes?: string[]; empty?: string; why?: string; billsOnly?: boolean;
   /** Its place in the chamber, when letters go by rank: "280th of 330". */
-  rank?: { pos: number; of: number } };
+  rank?: { pos: number; of: number; list?: { name: string; value: number; self: boolean }[] } };
 export type Grades = {
   [politicianId: string]: {
     impact: Letter | null;
@@ -284,7 +284,7 @@ function card(p: Audited, issues: string[], chamber: string, place = ""): Card {
 
 /** A chamber's numbers for ranking: per member, Politician Impact and each area's score
  *  (columns named by `keys`, "impact" first). Small enough to keep between launches. */
-export type PeerTable = { members: number; keys: string[]; rows: (number | null)[][]; left_out?: string[] };
+export type PeerTable = { members: number; keys: string[]; rows: (number | null)[][]; left_out?: string[]; names?: string[]; ids?: string[] };
 
 /** The ranking numbers of every politician in `audit` (a chamber-wide look), worked out the
  *  same way as the person's own cards. */
@@ -308,7 +308,7 @@ export function peerTable(audit: Audit, issues: string[]): PeerTable {
             : "no roll calls found in the data";
       return `${q.politician.name}: ${why}`;
     });
-  return { members: rows.length, keys, rows, left_out };
+  return { members: rows.length, keys, rows, left_out, names: audit.politicians.map((q) => q.politician.name), ids: audit.politicians.map((q) => q.politician.id) };
 }
 
 /** Every politician's scorecard: attendance, each issue, and Politician Impact.
@@ -339,7 +339,18 @@ export function grade(audit: Audit, issues: string[], chambers: Record<string, P
     for (const a of g.areas) {
       const col = column(a.key);
       a.letter = peerLetter(a.value, col);
-      if (a.value !== null && col.length) a.rank = place(a.value, col);
+      if (a.value !== null && col.length) {
+        a.rank = place(a.value, col);
+        // Everyone ranked on this number, best first, for the drawer (tables kept from before
+        // names were kept have none: the list appears after the next ranking).
+        const k = table.keys.indexOf(a.key);
+        if (table.names && k >= 0) {
+          a.rank.list = table.rows
+            .map((r, i) => ({ name: table!.names![i], value: r[k], self: table!.ids?.[i] === p.politician.id }))
+            .filter((m): m is { name: string; value: number; self: boolean } => m.value !== null)
+            .sort((x, y) => y.value - x.value || x.name.localeCompare(y.name));
+        }
+      }
     }
   }
   return out;
@@ -382,6 +393,38 @@ export function placeOf(office: string, stateName: string): string {
 }
 
 /** The drawer's sections for one politician: Politician Impact first, then each area. */
+/** Where each ranked row's place is in the drawer: after Politician Impact, Ranked against
+ *  and every area, one section per ranked area. -1 when it has none. */
+export function placeSectionIndex(g: Grades[string], key: string): number {
+  const ranked = g.areas.filter((a) => a.rank);
+  const k = ranked.findIndex((a) => a.key === key);
+  return k < 0 ? -1 : 1 + rankedSection(g).length + g.areas.length + k;
+}
+
+/** One ranked row's place: what's ranked, among whom, and everyone's number. */
+function placeSection(g: Grades[string], a: Area): SourceSection {
+  const r = a.rank!;
+  const what = a.key === "attendance" ? "attendance (share of roll calls voted on)" : `${a.label} score`;
+  const n = (v: number) => (a.key === "attendance" ? pct(v) : pct(v));
+  let pos = 0;
+  let prev: number | null = null;
+  const evidence = (r.list ?? []).map((m, i) => {
+    if (prev === null || m.value < prev - 1e-9) pos = i + 1;
+    prev = m.value;
+    return { text: `${ordinal(pos)}. ${m.name}: ${n(m.value)}${m.self ? " (this card)" : ""}` };
+  });
+  return {
+    heading: `${a.label}: place in the ${g.basis.chamber}`,
+    value: `${ordinal(r.pos)} of ${r.of}`,
+    formula: `Ranked by ${what}, highest first, among the ${r.of} ${g.basis.chamber} members with this number (ties share the better place). The same chamber ranking the letter uses: govbot audit --chamber on the data on this computer, each member's number worked out the same way as this card.`,
+    evidence,
+    notes: [
+      ...(a.value !== null ? [`This card: ${pct(a.value)}, ${ordinal(r.pos)} of ${r.of}.`] : []),
+      r.list ? "Members without this number are left out; see Ranked against." : "The list of members appears after the next ranking (this ranking was kept from before Govbot kept their names).",
+    ],
+  };
+}
+
 export function sections(g: Grades[string]): SourceSection[] {
   return [
     { heading: "Politician Impact", letter: g.impact ?? (g.why ? "No grade" : "Not enough data"), value: g.value === null ? null : pct(g.value), formula: g.formula, evidence: [], notes: [basisLine(g)] },
@@ -395,6 +438,7 @@ export function sections(g: Grades[string]): SourceSection[] {
       notes: a.notes,
       empty: a.empty,
     })),
+    ...g.areas.filter((a) => a.rank).map((a) => placeSection(g, a)),
   ];
 }
 

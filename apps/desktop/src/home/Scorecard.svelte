@@ -7,7 +7,7 @@
   import { initials } from "../politicians/audit.ts";
   import Sources from "./Sources.svelte";
   import head from "../../assets/govbot-head-32.png";
-  import { CUTOFFS_LINE, MIN_LINE, RANK_LINE, RULES, ordinal, rankedAmong, sections, type Grades } from "./scorecard.ts";
+  import { CUTOFFS_LINE, MIN_LINE, RANK_LINE, RULES, ordinal, placeSectionIndex, rankedAmong, sections, type Grades } from "./scorecard.ts";
 
   let {
     politician,
@@ -73,7 +73,14 @@
         <li>
           <span class="label">{a.label}</span>
           <span class="raw" class:wide={a.value === null}>{a.value === null ? "Not enough data" : pct(a.value)}{#if a.billsOnly && a.value !== null}<span class="only"> · bills only</span>{/if}</span>
-          {#if a.value !== null}<span class="rank" title={a.rank ? `${ordinal(a.rank.pos)} of the ${a.rank.of} ${g.basis.chamber} members with this number` : ""}>{a.rank ? `${ordinal(a.rank.pos)} of ${a.rank.of}` : ""}</span>{/if}
+          {#if a.value !== null}
+            {#if a.rank}
+              <button class="rank" type="button" onclick={() => drawer?.showAt(placeSectionIndex(g, a.key))}>
+                <span aria-hidden="true">{ordinal(a.rank.pos)} of {a.rank.of}</span>
+                <span class="sr">{ordinal(a.rank.pos)} of the {a.rank.of} {g.basis.chamber} members with a {a.label} number; show the list</span>
+              </button>
+            {:else}<span class="rank"></span>{/if}
+          {/if}
           <span class="letter" class:none={!a.letter} aria-label={a.letter ? `grade ${a.letter}` : "no grade"}>{a.letter ?? "–"}</span>
           <button class="row-src" type="button" onclick={() => drawer?.showAt(i + (g.basis.kind === "peers" ? 2 : 1))} aria-label={`Sources for ${politician.name}'s ${a.label} grade`} title="Sources">
             <img src={head} alt="" width="16" height="16" />
@@ -197,6 +204,29 @@
   }
   .raw.wide {
     grid-column: span 2;
+  }
+  button.rank {
+    background: none;
+    border: 0;
+    padding: 2px 4px;
+    border-radius: 6px;
+    cursor: pointer;
+    color: var(--gb-text-2);
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+  }
+  button.rank:hover,
+  button.rank:focus-visible {
+    background: var(--gb-hover);
+    color: inherit;
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
   .rank {
     font-size: 12px;

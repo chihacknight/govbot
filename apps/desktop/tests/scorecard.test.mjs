@@ -311,6 +311,29 @@ test("unscored notes become one plain line per place, with Sort them now", async
   assert.equal(out[0].text, notes[3]);
   assert.match(out[1].text, /^Chicago council matters aren't sorted by your issues yet/);
   assert.equal(out[1].sort, "chi");
-  assert.match(out[2].text, /^Illinois's bills aren't sorted by one of your issues \(israel\) yet/);
+  assert.match(out[2].text, /^Illinois's bills aren't sorted by one of your issues \(Israel\) yet/);
   assert.doesNotMatch(JSON.stringify(out.slice(1)), /CHI|scored/);
+});
+
+test("a ranked row's place has its source: what's ranked, among whom, everyone's number", async () => {
+  const { peerTable, sections, placeSectionIndex } = await import("../src/home/scorecard.ts");
+  const p0 = person([1, 2, 3, 4, 5, 6].map((n) => vote(n, "yes")), [spon(7, "primary")]);
+  const people = [0, 1, 2, 3, 4, 5].map((i) => ({ ...p0, politician: { ...p0.politician, id: `m${i}`, name: `Member ${i}` }, votes: p0.votes.map((v, k) => (k < i ? { ...v, vote: "not_voting" } : v)) }));
+  const t = peerTable({ ...il, politicians: people }, ["housing"]);
+  const g = grade({ ...il, politicians: [people[2]] }, ["housing"], { state_house: t }).m2;
+  const housing = g.areas.find((a) => a.key === "housing");
+  assert.deepEqual([housing.rank.pos, housing.rank.of], [3, 6]);
+  const all = sections(g);
+  const i = placeSectionIndex(g, "housing");
+  assert.equal(all[i].heading, "Housing: place in the State House");
+  assert.equal(all[i].value, "3rd of 6");
+  assert.match(all[i].formula, /^Ranked by Housing score, highest first, among the 6 State House members with this number/);
+  assert.equal(all[i].evidence.length, 6);
+  assert.match(all[i].evidence[2].text, /^3rd\. Member 2: \d+% \(this card\)$/);
+  assert.match(all[0 + placeSectionIndex(g, "attendance")].formula, /^Ranked by attendance/);
+  // A table kept from before names: the place still has its rule, and says the list comes later.
+  const old = { ...t, names: undefined, ids: undefined };
+  const s2 = sections(grade({ ...il, politicians: [people[2]] }, ["housing"], { state_house: old }).m2);
+  assert.match(s2[placeSectionIndex(g, "housing")].notes[1], /appears after the next ranking/);
+  assert.match(all[i].notes[0], /^This card: \d+%, 3rd of 6\.$/);
 });
