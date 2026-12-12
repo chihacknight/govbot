@@ -72,7 +72,7 @@
         {#if !(a.key === "attendance" && a.billsOnly)}
         <li>
           <span class="label">{a.label}</span>
-          <span class="raw" class:wide={a.value === null}>{a.value === null ? "Not enough data" : pct(a.value)}{#if a.billsOnly && a.value !== null}<span class="only"> · bills only</span>{/if}</span>
+          <span class="raw" class:wide={a.value === null}>{a.value === null ? (a.instead ?? "Not enough data") : pct(a.value)}{#if a.billsOnly && a.value !== null}<span class="only">&nbsp;· bills only</span>{/if}</span>
           {#if a.value !== null}
             {#if a.rank}
               <button class="rank" type="button" onclick={() => drawer?.showAt(placeSectionIndex(g, a.key))}>

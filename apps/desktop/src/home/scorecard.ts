@@ -13,6 +13,8 @@ import type { Evidence, SourceSection } from "./sources.ts";
 export type { Evidence } from "./sources.ts";
 export type Letter = "A" | "B" | "C" | "D" | "F";
 export type Area = { key: "attendance" | string; label: string; letter: Letter | null; value: number | null; formula: string; evidence: Evidence[]; notes?: string[]; empty?: string; why?: string; billsOnly?: boolean;
+  /** What the row says in place of a number, when it isn't "Not enough data". */
+  instead?: string;
   /** Its place in the chamber, when letters go by rank: "280th of 330". */
   rank?: { pos: number; of: number; list?: { name: string; value: number; self: boolean }[] } };
 export type Grades = {
@@ -159,7 +161,26 @@ export function noRollCalls(p: Audited, place: string): string {
   return `No roll calls for them in the data on this computer${latest ? ` (the latest is from ${latest})` : ""}.`;
 }
 
+/** The U.S. House's non-voting members: the delegates (DC, American Samoa, Guam, the
+ *  Northern Mariana Islands, the Virgin Islands) and Puerto Rico's Resident Commissioner. */
+const DELEGATE_SEATS = new Set(["dc", "as", "gu", "mp", "vi", "pr"]);
+export function isDelegate(p: Audited): boolean {
+  return p.politician.office === "us_house" && DELEGATE_SEATS.has(p.politician.state);
+}
+
 export function attendance(p: Audited, place = ""): Area {
+  if (isDelegate(p)) {
+    const who = p.politician.state === "pr" ? "Puerto Rico's Resident Commissioner" : "Delegates";
+    return {
+      key: "attendance",
+      label: "Attendance",
+      letter: null,
+      value: null,
+      instead: "Can't vote on the floor",
+      formula: `No attendance grade: ${who} can't vote on the House floor, so there are no floor roll calls to count. They can sponsor bills and vote in committee.`,
+      evidence: [],
+    };
+  }
   if (billsOnly(p)) {
     return {
       key: "attendance",
@@ -220,7 +241,7 @@ export function issueArea(p: Audited, issue: string, sponsorshipOnly = false): A
   const points = led * r.sponsored + joined * r.cosponsored;
   const authoring = Math.min(1, points / r.fullMarks);
   const evidence = [...bills.map(sponsorEvidence), ...votes.map((v) => voteEvidence(v, v.vote === "not_voting"))];
-  const wrote = `${plural(led, "bill")} sponsored and ${co(joined)} on ${words}: ${points} of ${r.fullMarks} points`;
+  const wrote = `${plural(led, "bill")} sponsored and ${co(joined)} on ${words}: ${points > r.fullMarks ? `${points} points (full marks at ${r.fullMarks})` : `${points} of ${r.fullMarks} points`}`;
   const base = { key: issue, label: issueLabel(issue), evidence };
   if (sponsorshipOnly) {
     // No roll calls in the chamber's data: the bills they wrote are all there is to go on.
@@ -228,6 +249,17 @@ export function issueArea(p: Audited, issue: string, sponsorshipOnly = false): A
       return { ...base, billsOnly: true, letter: null, value: null, formula: `Not enough data: sponsorship only (no roll-call votes in the data), and ${wrote}, from fewer than ${RULES.min} bills.` };
     }
     return { ...base, billsOnly: true, letter: letterFor(authoring), value: authoring, formula: `Sponsorship only (no roll-call votes in the data): ${wrote} (${pct(authoring)}).` };
+  }
+  if (votes.length === 0 && bills.length >= RULES.min) {
+    // No votes to grade, but plenty of bills written: graded on the bills alone, and
+    // marked so ("bills only"), as for a chamber with no roll calls.
+    return {
+      ...base,
+      billsOnly: true,
+      letter: letterFor(authoring),
+      value: authoring,
+      formula: `Bills only: no recorded votes on ${words} in the downloaded data, so it's graded on the ${plural(bills.length, "bill")} they sponsored or co-sponsored: ${wrote} (${pct(authoring)}).`,
+    };
   }
   if (votes.length === 0) {
     return { ...base, letter: null, value: null, formula: `Not enough data: no recorded votes on ${words} in the downloaded data. For the record, ${wrote}.` };

@@ -337,3 +337,37 @@ test("a ranked row's place has its source: what's ranked, among whom, everyone's
   assert.match(s2[placeSectionIndex(g, "housing")].notes[1], /appears after the next ranking/);
   assert.match(all[i].notes[0], /^This card: \d+%, 3rd of 6\.$/);
 });
+
+test("no votes but 5+ bills: graded on the bills, marked bills only; fewer bills stay ungraded", () => {
+  const five = [3, 4, 6, 7, 8].map((n) => spon(n, "primary"));
+  const none = issueArea(person([], five), "housing");
+  assert.equal(none.billsOnly, true);
+  assert.equal(none.letter, "A");
+  assert.equal(none.value, 1);
+  assert.match(none.formula, /^Bills only: no recorded votes on housing in the downloaded data, so it's graded on the 5 bills they sponsored or co-sponsored/);
+  assert.match(none.formula, /5 bills sponsored and 0 co-sponsored on housing: 15 points \(full marks at 6\) \(100%\)/);
+  const two = issueArea(person([vote(1, "yes"), vote(2, "yes")], five), "housing");
+  assert.ok(!two.billsOnly, "a few votes plus bills: graded on both, as before");
+  assert.equal(two.letter, "A");
+  const four = issueArea(person([], five.slice(0, 4)), "housing");
+  assert.equal(four.letter, null, "the minimum stays 5");
+  assert.ok(!four.billsOnly);
+  const voted = issueArea(person([1, 2, 5, 9, 10].map((n) => vote(n, "yes")), five), "housing");
+  assert.ok(!voted.billsOnly, "5 votes: graded on votes and bills as before");
+});
+
+test("a non-voting House delegate's attendance says why, not 'Not enough data'", async () => {
+  const { isDelegate } = await import("../src/home/scorecard.ts");
+  const at = (state, office = "us_house") => {
+    const p = person([], []);
+    return { ...p, politician: { ...p.politician, state, office } };
+  };
+  for (const s of ["dc", "as", "gu", "mp", "vi", "pr"]) assert.ok(isDelegate(at(s)), s);
+  assert.ok(!isDelegate(at("il")));
+  assert.ok(!isDelegate(at("dc", "state_house")));
+  const a = attendance(at("dc"));
+  assert.equal(a.letter, null);
+  assert.equal(a.instead, "Can't vote on the floor");
+  assert.match(a.formula, /^No attendance grade: Delegates can't vote on the House floor/);
+  assert.match(attendance(at("pr")).formula, /Puerto Rico's Resident Commissioner can't vote/);
+});
