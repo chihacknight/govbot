@@ -89,11 +89,18 @@ and a finished download offers one too.
   or its wording when it has none, with the same rules as the bill panel's timeline
   (`billPanel.ts`). Catalogs are read once and kept by `catalogStore.ts`, shared with the
   all-states search; a state that can't be read is named and the rest still show.
+- **First launch on Windows** (`src/starter.ts`): with nothing downloaded, the app downloads
+  the current session of five places by itself, one at a time, so the Explorer has bills to
+  show: Illinois, Wisconsin, Michigan, Minnesota and DC, with Ohio, Indiana, then Iowa standing
+  in for one that has no current session (Minnesota, between sessions). A banner on every
+  screen says what it's downloading. It runs once ever (`govbot-starter-downloaded` in the
+  window's storage, set before the first download), so deleting them never brings them back.
 - **Map** (the first tab, until you pick another) shades every state by how many bills you
   downloaded for it (the website's old heat map: steps from quantiles of the counts, a hatch
   for what isn't here; `src/explorer/map.ts`; the legend gives the fewest bills for each
-  shade), with Congress, the territories and DC (too small to click) as chips and a List
-  view of the same. A state opens its bills; one that isn't here opens Data, filtered
+  shade), with Congress, the territories and DC (too small to click, or not on the map) as
+  buttons under it, each saying what it does ("Explore →" or "Download ↓"). **List**, the
+  next tab, is the same as a table. A state opens its bills; one that isn't here opens Data, filtered
   to it. Counts come from `explorer_overview` (`overview.rs`), which reads the same cached
   catalog in Rust and sends the window only the counts; a state that can't be read is
   named and the others still show. Outlines: `src/explorer/us-states.json`, rebuilt by `scripts/make-us-states.mjs` from
@@ -107,7 +114,13 @@ and a finished download offers one too.
   summary", with what it was based on, the model and the day, and a reminder that it can be
   wrong. It is never shown as the bill's own text or abstract. Nothing writes summaries yet
   from the window; this only displays them.
-- **People** (the Map | Bills | People switch) lists who holds each seat, with party, district
+- **Topics** (`TopicsView.svelte`, counts in `topics.ts`) shows the downloaded bills by topic,
+  each topic with its places; a place opens its bills with that topic filter on. Places whose
+  bills were never sorted by topic are named, with a button that sorts them on this computer:
+  `my_tag` with My Politicians' twelve built-in issues (`ISSUES` in `politicians/mine.ts`; the
+  first time also downloads the ~90 MB matching model). The kept catalogs are then read again
+  (`resetCatalogs`).
+- **People** (the Map | List | Bills | Topics | People switch) lists who holds each seat, with party, district
   and the bills they sponsor in your download; a bill opens in the same panel, and the panel
   marks sponsors' party. It reads the roster `govbot roster --state <code>` saves in
   `<data folder>/roster/<code>.json` (Congress uses `us.json`). A data download fetches that roster afterwards (the

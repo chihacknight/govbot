@@ -8,6 +8,7 @@
   import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
   import { isMac, os, restartClaude, revealLabel } from "../platform";
   import { downloadProgress } from "../progress";
+  import { STARTER_KEY, starterPicks } from "../starter";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
@@ -375,6 +376,66 @@
     return data(j, p, "download");
   }
 
+  // The first launch on Windows downloads five places (src/starter.ts), so the Explorer has
+  // bills to show straight away, one at a time, with each one's size from GitHub and a Stop
+  // that ends the run after the place downloading now. It is marked done once any place has
+  // downloaded or the person stopped it, so an offline first launch tries again next time;
+  // once something is downloaded, starterPicks offers nothing anyway.
+  type Starter = { codes: string[]; names: string[]; mb: (number | null)[]; at: number; ok: number; failed: string[]; stop: boolean; done: boolean };
+  let starter = $state<Starter | null>(null);
+  async function repoMb(repos: string[]): Promise<number | null> {
+    let kb = 0;
+    for (const repo of repos) {
+      try {
+        const r = await fetch(`https://api.github.com/repos/${repo}`);
+        if (!r.ok) return null;
+        kb += (await r.json()).size ?? 0;
+      } catch {
+        return null;
+      }
+    }
+    return Math.max(1, Math.round(kb / 1024));
+  }
+  async function startStarter() {
+    if (os !== "windows" || !items) return;
+    try {
+      if (localStorage.getItem(STARTER_KEY)) return;
+    } catch {
+      return;
+    }
+    const codes = starterPicks(items);
+    if (!codes.length) {
+      try { localStorage.setItem(STARTER_KEY, "already had data"); } catch { /* nothing to remember */ }
+      return;
+    }
+    const current = (c: string) => items?.find((j) => j.code === c);
+    const names = codes.map((c) => current(c)?.name ?? c.toUpperCase());
+    starter = { codes, names, mb: codes.map(() => null), at: 0, ok: 0, failed: [], stop: false, done: false };
+    // Sizes are shown as they arrive; a failed lookup just shows none.
+    codes.forEach((c, i) => {
+      const repos = current(c)?.parts.find((p) => p.part === "current")?.repos ?? [];
+      void repoMb(repos).then((mb) => { if (starter) starter.mb[i] = mb; });
+    });
+    for (const [i, code] of codes.entries()) {
+      if (starter.stop) break;
+      starter.at = i;
+      if (await downloadCurrent(code)) starter.failed.push(names[i]);
+      else starter.ok++;
+    }
+    if (starter.ok || starter.stop) {
+      try { localStorage.setItem(STARTER_KEY, new Date().toISOString()); } catch { /* tries again next launch */ }
+    }
+    starter.done = true;
+  }
+  const starterLine = $derived.by(() => {
+    if (!starter || starter.done) return "";
+    const line = working[`${starter.codes[starter.at]}:current`];
+    return line ? (downloadProgress(line)?.label ?? line).replace(/[.…]+$/, "") : "";
+  });
+  const starterSizes = $derived(
+    starter ? starter.names.map((n, i) => (starter!.mb[i] ? `${n} (up to ${starter!.mb[i]} MB)` : n)).join(", ") : "",
+  );
+
   // GitHub reports a repository's packed size in KB; the files on disk come to about that much
   // or more. One request per archive the person asks about, so the unauthenticated limit is fine.
   async function askArchive(j: Jurisdiction, p: Part) {
@@ -492,7 +553,8 @@
         setupError = String(e);
       }
       await refreshStatus();
-      refreshLibrary(true);
+      await refreshLibrary(true);
+      void startStarter();
     })();
     return () => {
       window.removeEventListener("scroll", onScroll);
@@ -549,6 +611,23 @@
     {/if}
     {#if setupError}
       <p class="note error" role="alert">Setup didn't finish: {setupError}</p>
+    {/if}
+    <!-- One line each: .note keeps the text's own line breaks (pre-wrap). -->
+    {#if starter && !starter.done}
+      <div class="note ok explore-next">
+        <span><b>Getting you started:</b> Govbot downloads a few places once, so you have bills to explore: {starterSizes}. Sizes are what GitHub holds; the download is usually smaller. Now {starter.names[starter.at]}, {starter.at + 1} of {starter.names.length}{starterLine ? `: ${starterLine}` : ""}.{starter.stop ? " Stopping after this one." : ""}</span>
+        <!-- Announced once per place, not on every progress line. -->
+        <span class="sr" role="status">Downloading {starter.names[starter.at]}, {starter.at + 1} of {starter.names.length}.</span>
+        {#if !starter.stop}<span class="starter-acts"><button class="ghost sm" onclick={() => starter && (starter.stop = true)}>Stop after this one</button></span>{/if}
+      </div>
+    {:else if starter}
+      <div class="note ok explore-next" role="status">
+        <span>{starter.failed.length ? `Downloaded ${starter.ok} of ${starter.names.length} places. ${starter.failed.join(", ")} didn't download; try again from Data on Home.` : starter.ok ? `Downloaded ${starter.ok} ${starter.ok === 1 ? "place" : "places"} to explore.` : "Stopped. Download any place from Data on Home."}</span>
+        <span class="starter-acts">
+          {#if starter.ok}<button class="primary sm" onclick={() => { starter = null; exploreRequest = null; screen = "explorer"; }}>Open the Explorer</button>{/if}
+          <button class="ghost sm" onclick={() => (starter = null)}>Dismiss</button>
+        </span>
+      </div>
     {/if}
 
     {#if politiciansOpened}
@@ -1034,7 +1113,7 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  /* The Explorer's pill toggles (Map / Bills / People, and the map's Map / List). */
+  /* The Explorer's pill toggles (Map / List / Bills / Topics / People). */
   :global(.tabs) {
     display: flex;
     gap: 2px;
@@ -1228,6 +1307,11 @@
     border: 1px solid var(--gb-border-strong);
     white-space: pre-wrap;
     word-break: break-word;
+  }
+  .starter-acts {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
   }
   :global(.note.ok) {
     border-color: var(--gb-primary);
