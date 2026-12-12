@@ -45,6 +45,10 @@ def daily_log(rep):
     if rep.get("list_first") is not None:
         out.append(f"**jurisdictions.yml:** the auditor's list ({rep['list_first']} repos) is saved for the first "
                    f"time; changes to it are reported from the next run.")
+    if rep.get("renamed"):
+        out.append("**Renamed on GitHub (the same scraper repo):** "
+                   + ", ".join(f"{old} → {new}" for old, new in rep["renamed"])
+                   + ". Its runs, open problems and reported new bills carry over.")
     if rep["list_added"] or rep["list_removed"]:
         changes = []
         if rep["list_added"]:
