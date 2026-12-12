@@ -154,7 +154,7 @@ situation the app doesn't handle yet is still on record.
 
 | State | How it's detected | Card shows | Actions |
 |---|---|---|---|
-| `not_installed` | Code: no `claude` on the login PATH. Desktop: no `Claude.app` (Mac), no `%LOCALAPPDATA%\AnthropicClaude` or settings folder (Windows), no settings folder (Linux) | Not installed | Get Claude ↗ |
+| `not_installed` | Code: no `claude` on the login PATH. Desktop: no `Claude.app` (Mac), no `%LOCALAPPDATA%\AnthropicClaude`, no Microsoft Store package (`%LOCALAPPDATA%\Packages\Claude_*`) and no settings folder (Windows), no settings folder (Linux) | Not installed | Get Claude ↗ |
 | `not_connected` | No `govbot` server in Claude Code's user config (`~/.claude.json`) / Claude Desktop's `mcpServers` | Not connected | Connect |
 | `connected` | Our entry (command = `~/.govbot/bin/govbot-mcp`), program present; Code: `claude mcp get` says `✔ Connected` | Connected | Disconnect |
 | `connected_via_extension` | Desktop only: the govbot `.mcpb` extension is installed and turned on | Connected (manage it in Claude's settings; it has its own folder setting the app can't change) | none |

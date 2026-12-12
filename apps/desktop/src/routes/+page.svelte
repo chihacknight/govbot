@@ -7,6 +7,7 @@
   import { onMount, tick } from "svelte";
   import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
   import { isMac, os, restartClaude, revealLabel } from "../platform";
+  import { downloadProgress } from "../progress";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
@@ -556,7 +557,10 @@
         <MyPoliticians
           jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name, have: j.parts.some((p) => p.part === "current" && p.cloned) }))}
           download={downloadCurrent}
-          progress={(code) => working[`${code}:current`]}
+          progress={(code) => {
+            const line = working[`${code}:current`];
+            return line && (downloadProgress(line)?.label ?? line);
+          }}
           claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
         />
       </div>
@@ -773,7 +777,13 @@
   {@const k = key(j, p)}
   {@const what = p.part === "archive" ? "Earlier sessions" : p.label === "All sessions, kept up to date" ? "All sessions" : `${p.label} session`}
   {#if working[k]}
-    <span class="progress">{working[k]}</span>
+    {@const bar = downloadProgress(working[k])}
+    {#if bar}
+      <span class="progress">{bar.label}</span>
+      <progress class="dl-bar" max="100" value={bar.percent} aria-label={`Downloading ${j.name}`}></progress>
+    {:else}
+      <span class="progress">{working[k]}</span>
+    {/if}
   {:else if k in confirming}
     {what}: {confirming[k] === null
       ? "checking the size…"
@@ -1358,6 +1368,36 @@
     display: flex;
     gap: 6px;
     flex: none;
+  }
+  /* A download's bar under its status line, in the brand colour on both themes. */
+  .dl-bar {
+    display: block;
+    width: 100%;
+    max-width: 260px;
+    height: 6px;
+    margin-top: 6px;
+    border: 0;
+    border-radius: 999px;
+    overflow: hidden;
+    appearance: none;
+    background: color-mix(in srgb, var(--gb-primary) 18%, transparent);
+    accent-color: var(--gb-primary);
+  }
+  .dl-bar::-webkit-progress-bar {
+    background: color-mix(in srgb, var(--gb-primary) 18%, transparent);
+  }
+  .dl-bar::-webkit-progress-value {
+    background: var(--gb-primary);
+    border-radius: 999px;
+    transition: width 0.3s ease;
+  }
+  .dl-bar::-moz-progress-bar {
+    background: var(--gb-primary);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dl-bar::-webkit-progress-value {
+      transition: none;
+    }
   }
   :global(.spin) {
     width: 18px;

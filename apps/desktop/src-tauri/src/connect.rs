@@ -304,15 +304,15 @@ fn desktop_started() -> Option<SystemTime> {
 }
 
 /// Whether Claude Desktop is on this computer. Mac: the app. Windows: the installer's
-/// folder in %LOCALAPPDATA%. Either, and Linux (official beta, no fixed install path): its settings folder.
+/// folder in %LOCALAPPDATA%, or the Microsoft Store build's package. Either, and Linux
+/// (official beta, no fixed install path): its settings folder.
 pub fn desktop_installed() -> bool {
     let app = if cfg!(target_os = "macos") {
         Path::new("/Applications/Claude.app").exists()
             || home().join("Applications/Claude.app").exists()
     } else if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA")
-            .map(|d| PathBuf::from(d).join("AnthropicClaude").exists())
-            .unwrap_or(false)
+        let local = crate::local_app_data();
+        local.join("AnthropicClaude").exists() || crate::claude_store_package(&local).is_some()
     } else {
         false
     };
