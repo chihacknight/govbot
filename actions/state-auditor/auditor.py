@@ -185,7 +185,7 @@ def main(argv=None):
         since = (judge_mod.ts(state["last_run"]) - dt.timedelta(days=3)) if state and state.get("last_run") \
             else now - dt.timedelta(days=FIRST_RUN_DAYS)
         known = judge_mod.known_ids(state, now)
-        facts = fetch_facts(api, now, judge_mod.iso(since), known)
+        facts = fetch_facts(api, now, judge_mod.iso(since), known, previous=judge_mod.previous_repos(state))
         if a.started_by == "backup" and a.audit_time:
             note = backup_note(api, a.repo, now, a.audit_time) if a.repo else \
                 "**Started by:** GitHub's backup schedule (no --repo, so whether Ida started it wasn't checked)."

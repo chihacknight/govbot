@@ -184,6 +184,38 @@ def read_run(run, wh, wh_day_counts, now, cfg, wh_failed=False):
     return v
 
 
+def previous_repos(state):
+    """Scraper repos the last audits checked, or that still have an item (open, cleared or closed): fetch.py asks
+    GitHub whether any of them was renamed. Items count too, so a rename the auditor missed once (a failed read,
+    or an audit before this check) is still found on a later audit."""
+    state = state or {}
+    out = set(state.get("repos") or {})
+    for book in ("items", "cleared", "closed"):
+        out |= {it["repo"] for it in (state.get(book) or {}).values() if it.get("repo")}
+    return sorted(out)
+
+
+def _carry_renames(facts, verdicts, items, cleared, closed, reported_bills):
+    """A scraper repo GitHub renamed is the same repo, with the same runs (12-12: GU, PA and VI's open problems
+    under `<st>-legislation`). Its verdicts, items and reported new bills move to the new name, so a problem
+    stays open with its start (not closed as "no longer checked", then opened again as new) and no run or new
+    bill is reported twice. Returns {old: new} for the renames applied."""
+    listed = {r["scraper"] for r in facts.get("repos") or []}
+    moved = {o: n for o, n in (facts.get("renamed") or {}).items() if n in listed and o not in listed}
+    for old, new in moved.items():
+        if old in verdicts:
+            verdicts[new] = {**verdicts.pop(old), **verdicts.get(new, {})}
+        if old in reported_bills:
+            mine = reported_bills.setdefault(new, {})
+            for day, n in reported_bills.pop(old).items():
+                mine[day] = max(int(n), int(mine.get(day, 0)))
+        for book in (items, cleared, closed):
+            for k in [k for k, it in book.items() if it.get("repo") == old]:
+                it = book.pop(k)
+                book.setdefault(k.replace(old, new), dict(it, repo=new, renamed_from=old))
+    return moved
+
+
 def known_ids(state, now):
     """Run ids already judged, by repo: fetch.py doesn't read them again. A failed run whose log couldn't
     be read is left out until its log_retry_until, so its log is read again (review #464, 1)."""
@@ -312,6 +344,7 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
     fleet_dropped_reported = set(state.get("fleet_dropped_reported") or [])
     glob, _ = settings_mod.resolve(settings_doc, "__fleet__", None, "")
     _migrate_causes(verdicts, items, cleared)
+    renamed = _carry_renames(facts, verdicts, items, cleared, closed, reported_bills)
 
     report = {"now": now_s, "day": audit_day, "first_run": prev_run is None, "repos_checked": 0, "unreadable": [],
               "jurisdictions_error": facts.get("jurisdictions_error"),
@@ -324,7 +357,8 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
               # Inputs that failed: their sections say "not checked", never a quiet result.
               "runs_not_checked": [], "bills_not_checked": [], "proxy_not_checked": [], "cron_not_checked": [],
               # Repos added to / removed from jurisdictions.yml since the last run, and the items closed with them.
-              "list_added": [], "list_removed": [], "closed_items": [], "list_first": None}
+              "list_added": [], "list_removed": [], "closed_items": [], "list_first": None,
+              "renamed": []}
 
     repos = facts.get("repos") or []
     jur_error = facts.get("jurisdictions_error")
@@ -336,10 +370,17 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
     if prev_listed is None and not jur_error:
         report["list_first"] = len(listed)
     if prev_listed is not None and not jur_error:
-        report["list_added"] = sorted(n for k, n in listed.items() if k not in prev_listed)
-        report["list_removed"] = sorted(n for k, n in prev_listed.items() if k not in listed)
+        # A renamed repo is neither added nor removed: it's named once, as renamed (_carry_renames).
+        report["renamed"] = [(prev_listed.get(o, o), listed[n]) for o, n in sorted(renamed.items())]
+        before = {renamed.get(k, k) for k in prev_listed}
+        report["list_added"] = sorted(n for k, n in listed.items() if k not in before)
+        report["list_removed"] = sorted(n for k, n in prev_listed.items() if k not in listed and k not in renamed)
     cfgs, srcs, current, fresh_final = {}, {}, {}, {}
     unreadable = set()
+    # Whether a repo that left the list was renamed couldn't be read: its items stay as they are, not closed.
+    for old, e in sorted((facts.get("rename_errors") or {}).items()):
+        unreadable.add(old)
+        report["unreadable"].append(f"{(prev_listed or {}).get(old, old)}: whether it was renamed: {e}")
     for r in repos:
         key = r["scraper"]
         cfgs[key], srcs[key] = settings_mod.resolve(settings_doc, r["state"], r["session"], r["runner"])
@@ -859,7 +900,7 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
                  "closed": dict(sorted(closed.items())),
                  # a repo no longer listed goes, as its verdicts do (review #467, 5; there before the PR)
                  "new_bills_reported": {k: dict(sorted(v.items())) for k, v in sorted(reported_bills.items())
-                                        if k in listed or jur_error},
+                                        if k in listed or k in unreadable or jur_error},
                  "fleet_dropped_reported": sorted(d for d in fleet_dropped_reported
                                                   if ts(d) >= now - dt.timedelta(days=14))}
     if fixed_day:  # the day this audit posted for: Ida's start and the backup schedule skip a day already posted

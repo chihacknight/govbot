@@ -1109,6 +1109,24 @@ class FailureCauses(unittest.TestCase):
             _, rep = audit(ny(missing))
             self.assertIn("+10,908", render.daily_log(rep))
 
+    def test_a_recreated_data_repo_never_reads_as_zero_before(self):
+        """The fresh-repos plan (12-10): each data repo is replaced by a new one with the same name, one commit
+        dated the move day. A manual run made before the move and audited after it finds no commit before it:
+        that is "couldn't read", never "0 before" (the whole repo would read as new bills)."""
+        import fetch
+
+        class Api:
+            def get(self, path):
+                assert "/commits?until=" in path
+                return []
+
+        with self.assertRaisesRegex(ValueError, "no commit before the run, though the scraper counted 25,503 bills"):
+            fetch._data_bills_before(Api(), "govbot-data/ny-2025-2026", "ny", "2025-2026", "2026-12-14T23:00:00Z",
+                                     summary_before=25503)
+        # A pair with nothing before (a new data repo, a scraper that counted 0): 0 is right.
+        self.assertEqual(fetch._data_bills_before(Api(), "govbot-data/xx-2027", "xx", "2027", "2026-12-14T23:00:00Z",
+                                                  summary_before=0), 0)
+
     def test_data_repo_count_reads_the_commit_before_the_run(self):
         """fetch.py counts bill folders at the data repo's last commit before a manual run; never a partial
         count, and nothing extra for a scheduled run."""
@@ -1509,6 +1527,83 @@ class FixedTime(unittest.TestCase):
         _, rep = audit([repo("OH", daily(10, 3, lambda k: fresh(), end="2026-12-20T05:00:00"))],
                        now=at("2026-12-20T23:37:30"), state=dict(state, weekly_at=None))
         self.assertEqual(sorted(c["what"] for c in rep["weekly"]["cleared"]), ["cleared on Tuesday", "listed last week"])
+
+
+class Renames(unittest.TestCase):
+    """12-12: the 9 `<st>-legislation` scrapers are renamed on GitHub to `<st>-<session>-scraper` (the same repo,
+    the same runs), and jurisdictions.yml then lists the new name. GU, PA and VI have open problems."""
+
+    def day1(self):
+        gu = repo("GU", daily(1, 3, lambda k: fallback("S6_VALIDATION")), new_bills_seen={"2026-12-09": 4})
+        return audit([gu, repo("OH", daily(10, 3, lambda k: fresh()))])
+
+    def day2(self, s1, renamed=None, rename_errors=None):
+        runs = daily(1, 3, lambda k: fallback("S6_VALIDATION")) + \
+            daily(4, 1, lambda k: fallback("S6_VALIDATION"), end="2026-12-11T05:00:00")
+        for r in runs[:3]:
+            r["known"] = True
+        gu = repo("GU 38th", runs, session="38th", state="gu", new_bills_seen={"2026-12-09": 4})
+        facts = {"now": iso(NOW + dt.timedelta(hours=24)), "jurisdictions_error": None,
+                 "repos": [gu, repo("OH", daily(10, 3, lambda k: fresh()))],
+                 "renamed": renamed or {}, "rename_errors": rename_errors or {}}
+        return judge(facts, SETTINGS, s1, NOW + dt.timedelta(hours=24))
+
+    def test_a_renamed_scraper_keeps_its_open_problem_and_runs(self):
+        s1, _ = self.day1()
+        opened_at = s1["items"]["stale:org/gu-scraper"]["opened_at"]
+        s2, rep = self.day2(s1, renamed={"org/gu-scraper": "org/gu-38th-scraper"})
+        it = s2["items"]["stale:org/gu-38th-scraper"]
+        self.assertEqual((it["opened_at"], it["count"], it["repo"]), (opened_at, 4, "org/gu-38th-scraper"))
+        self.assertTrue(it["what"].startswith("GU 38th: "))
+        self.assertNotIn("stale:org/gu-scraper", s2["items"])
+        self.assertEqual((rep["new_items"], rep["closed_items"], rep["back_items"]), ([], [], []))
+        self.assertEqual((rep["list_added"], rep["list_removed"], rep["renamed"]), ([], [], [("GU", "GU 38th")]))
+        self.assertEqual(rep["new_bills"], [])  # 12-09's 4 were reported under the old name
+        self.assertEqual(sorted(s2["verdicts"]["org/gu-38th-scraper"]), ["1", "2", "3", "4"])
+        self.assertNotIn("org/gu-scraper", s2["verdicts"])
+        log = render.daily_log(rep)
+        self.assertIn("**Renamed on GitHub (the same scraper repo):** GU → GU 38th.", log)
+        self.assertNotIn("Closed, not fixed", log)
+
+    def test_without_the_rename_the_problem_closes_and_opens_as_new(self):
+        """What the check prevents: the open problem closed as "no longer checked", then the same problem new."""
+        s1, _ = self.day1()
+        _, rep = self.day2(s1)
+        self.assertEqual([it["name"] for it in rep["closed_items"]], ["GU"])
+        self.assertEqual([it["name"] for it in rep["new_items"]], ["GU 38th"])
+        self.assertEqual(rep["list_removed"], ["GU"])
+
+    def test_a_rename_that_couldnt_be_read_leaves_the_problem_open(self):
+        s1, _ = self.day1()
+        s2, rep = self.day2(s1, rename_errors={"org/gu-scraper": "HTTP 502: Bad Gateway"})
+        self.assertIn("stale:org/gu-scraper", s2["items"])
+        self.assertEqual(rep["closed_items"], [])
+        self.assertIn("GU: whether it was renamed: HTTP 502: Bad Gateway", rep["unreadable"])
+        self.assertIn("org/gu-scraper", s2["new_bills_reported"])
+        self.assertIn("org/gu-scraper", judge_previous(s2))  # asked again at the next audit
+
+    def test_find_renames_asks_github(self):
+        import fetch
+        from github_api import ApiError
+
+        class Api:
+            def get(self, path):
+                return {"repos/org/gu-scraper": {"full_name": "org/GU-38th-scraper"},
+                        "repos/org/vi-scraper": {"full_name": "org/vi-scraper"}}.get(path) or self.fail(path)
+
+            def fail(self, path):
+                raise ApiError(404 if "az" in path else 502, "x")
+
+        renamed, errors = fetch.find_renames(
+            Api(), ["org/gu-scraper", "org/vi-scraper", "org/az-scraper", "org/pa-scraper", "org/oh-scraper"],
+            ["org/gu-38th-scraper", "org/oh-scraper"])
+        self.assertEqual(renamed, {"org/gu-scraper": "org/gu-38th-scraper"})  # vi: not renamed; az: gone
+        self.assertEqual(list(errors), ["org/pa-scraper"])
+
+
+def judge_previous(state):
+    from judge import previous_repos
+    return previous_repos(state)
 
 
 if __name__ == "__main__":
