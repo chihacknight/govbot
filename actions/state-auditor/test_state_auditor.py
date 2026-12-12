@@ -801,6 +801,46 @@ class FailureCauses(unittest.TestCase):
             with self.assertRaises(github_api.ApiError):
                 gh.job_log("o/r", 7)
 
+    def test_a_renamed_repo_s_artifacts_and_logs_are_read_with_the_token(self):
+        """12-12: vi-legislation was renamed to vi-36-scraper. Under the old name the API answers 301 to
+        api.github.com/repositories/<id>/..., then 302 to blob storage. The first is followed with our token,
+        only the second without it (it was a 401 before)."""
+        import io
+        import zipfile
+        import github_api
+        from unittest import mock
+        whole = io.BytesIO()
+        with zipfile.ZipFile(whole, "w") as z:
+            z.writestr("audit-summary.json", "{}")
+        moved = "https://api.github.com/repositories/1104896345/actions/artifacts/1/zip"
+        answers = {"https://api.github.com/repos/o/vi-legislation/actions/artifacts/1/zip": (301, {"Location": moved}, b""),
+                   moved: (302, {"Location": "https://blob/x"}, b"")}
+        gh = github_api.GitHub(token="t")
+        opened = []
+
+        def fake_open(url, follow=True, **kw):
+            opened.append(url)
+            return answers[url]
+
+        class Blob(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        with mock.patch.object(gh, "_open", side_effect=fake_open), \
+                mock.patch("urllib.request.urlopen", return_value=Blob(whole.getvalue())) as blob:
+            self.assertEqual(gh.artifact_file("o/vi-legislation", 1, "audit-summary.json"), b"{}")
+        self.assertEqual(opened, ["https://api.github.com/repos/o/vi-legislation/actions/artifacts/1/zip", moved])
+        self.assertEqual(blob.call_args[0][0], "https://blob/x")  # only blob storage without the token
+
+        logs = "https://api.github.com/repositories/1104896345/actions/jobs/7/logs"
+        answers.update({"https://api.github.com/repos/o/vi-legislation/actions/jobs/7/logs": (301, {"Location": logs}, b""),
+                        logs: (200, {}, b"the log")})
+        with mock.patch.object(gh, "_open", side_effect=fake_open):
+            self.assertEqual(gh.job_log("o/vi-legislation", 7), "the log")
+
     def test_a_cut_artifact_download_never_stops_the_audit(self):
         """Review #464, second 7: a dropped connection or a truncated zip reading a summary is a read error."""
         import http.client
@@ -1620,6 +1660,32 @@ class Renames(unittest.TestCase):
             ["org/gu-38th-scraper", "org/oh-scraper"])
         self.assertEqual(renamed, {"org/gu-scraper": "org/gu-38th-scraper"})  # vi: not renamed; az: gone
         self.assertEqual(list(errors), ["org/pa-scraper"])
+
+
+class EmptyScrape(unittest.TestCase):
+    """12-12, CA 20252026: every run since 12-08 was green, read as a fresh scrape with failure_type NONE, and
+    saved 0 bills (os-update had failed: "no objects returned from CABillScraper")."""
+
+    def test_a_fresh_scrape_with_no_bills_is_not_an_update(self):
+        _, rep = audit([repo("CA 20252026", daily(1, 3, lambda k: fresh(0, 0)), session="20252026")])
+        self.assertEqual([it["name"] for it in rep["new_items"]], ["CA 20252026"])
+        self.assertIn("the scrape saved no bills", rep["new_items"][0]["what"])
+        _, rep = audit([repo("NY 2025-2026", daily(1, 3, lambda k: fresh(25555, 25555, bills=0)), session="2025-2026")])
+        self.assertEqual(rep["new_items"], [])  # `bills` 0 with bills saved is an ordinary day
+
+    def test_saved_empty_scrapes_count_at_once(self):
+        """The 3 runs saved as "updated" before this count, so CA opens at the next audit, not 3 runs later."""
+        runs = daily(1, 3, lambda k: fresh(0, 0), end="2026-12-09T05:00:00")
+        s1, _ = audit([repo("CA 20252026", runs, session="20252026")], now=NOW - dt.timedelta(days=1))
+        for v in s1["verdicts"]["org/ca-20252026-scraper"].values():
+            v["result"], v["reason"] = "updated", ""  # as main saved them before
+        for k in list(s1["items"]):
+            del s1["items"][k]
+        later = daily(4, 1, lambda k: fresh(0, 0))
+        for r in runs:
+            r["known"] = True
+        _, rep = audit([repo("CA 20252026", runs + later, session="20252026")], state=s1)
+        self.assertEqual([(it["name"], it["count"]) for it in rep["new_items"]], [("CA 20252026", 4)])
 
 
 def judge_previous(state):
