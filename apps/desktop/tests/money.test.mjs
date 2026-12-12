@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cycleNote, dollars, hasFec, isUnavailable, moneySections, openSecretsUrl, pacShare, topPacLine } from "../src/home/money.ts";
+import { SECTION, cycleNote, dollars, hasFec, individualShare, isUnavailable, moneySections, openSecretsUrl, pacShare, tieNote } from "../src/home/money.ts";
 
 // Shaped like donors/<bioguide>.json (src-tauri/src/donors.rs), with real FEC names.
 const d = {
   schema: 1,
+  shape: 2,
   bioguide: "K000391",
   fec_candidate_id: "H6IL08147",
   committee: { id: "C00575092", name: "FRIENDS OF RAJA FOR CONGRESS", fec_url: "https://www.fec.gov/data/committee/C00575092/?cycle=2026" },
@@ -18,12 +19,13 @@ const d = {
     { name: "AMALGAMATED TRANSIT UNION COPE", committee_id: "C00001", total: 2500, count: 1, fec_url: "https://www.fec.gov/data/committee/C00001/", filings: [] },
     { name: "ALLIANT CREDIT UNION PAC", committee_id: "C00002", total: 1000, count: 1, fec_url: null, filings: [] },
   ],
-  pacs_read: { rows: 100, of: 121 },
+  pacs_read: { rows: 20, of: 121 },
+  employers_read: { rows: 40, of: 102 },
   top_employers: [
     { name: "KIRKLAND & ELLIS", total: 171125, count: 65 },
     { name: "CHICAGO POLICE DEPARTMENT", total: 3000, count: 4 },
   ],
-  links: { fec_candidate: "https://www.fec.gov/data/candidate/H6IL08147/", fec_pacs: "https://www.fec.gov/data/receipts/?x", fec_employers: "https://www.fec.gov/data/receipts/individual-contributions/?y", opensecrets: "https://www.opensecrets.org/members-of-congress/summary?cid=N00033240" },
+  links: { fec_candidate: "https://www.fec.gov/data/candidate/H6IL08147/", fec_pacs: "https://www.fec.gov/data/receipts/?x", fec_employers: "https://www.fec.gov/data/receipts/individual-contributions/?y", fec_individuals: "https://www.fec.gov/data/receipts/individual-contributions/?z", opensecrets: "https://www.opensecrets.org/members-of-congress/summary?cid=N00033240" },
 };
 
 test("only members of Congress with a bioguide id have FEC money", () => {
@@ -41,44 +43,49 @@ test("dollars", () => {
   assert.equal(dollars(null), "not reported");
 });
 
-test("the drawer shows totals, the PAC share, givers, links and the fetch date", () => {
+test("the drawer shows totals, both shares, givers, employers, the FEC's donor list and the fetch date", () => {
   const s = moneySections(d);
-  assert.deepEqual(s.map((x) => x.heading), ["Raised this cycle", "Share from PACs", "Top PACs", "Top employers of individual donors"]);
-  assert.equal(s[0].value, "$3.9M");
+  assert.deepEqual(s.map((x) => x.heading), ["Raised in 2025-2026", "Share from PACs and from individuals", "Top PACs and party committees", "Top employers of individual donors", "Individual donors"]);
+  assert.equal(s[SECTION.raised].value, "$3.9M");
   assert.match(s[0].notes[0], /fetched 2025-12-13/);
   assert.match(s[0].formula, /2025-01-01 to 2026-09-30/);
-  assert.equal(s[1].value, "9%");
+  assert.equal(s[SECTION.share].value, "9% PACs, 81% individuals");
   assert.match(s[1].formula, /\$366\.6K from PACs ÷ \$3\.9M/);
-  assert.equal(s[2].evidence[0].url, "https://docquery.fec.gov/a", "a PAC links to its filing");
-  assert.equal(s[2].evidence[2].url, undefined);
-  assert.match(s[2].formula, /100 largest of 121 receipts, so these totals are a lower bound/);
-  assert.ok(!JSON.stringify(s).includes("linked"), "no issue links in pass 1");
+  assert.equal(s[SECTION.pacs].evidence[0].url, "https://docquery.fec.gov/a", "a committee links to its filings");
+  assert.match(s[2].formula, /own committees.*left out.*Read the 20 largest of 121/);
+  assert.match(s[SECTION.employers].formula, /over \$200.*Read the 40 largest of 102 employer names/);
+  assert.equal(s[SECTION.individuals].evidence[0].url, d.links.fec_individuals);
+  assert.match(s[4].formula, /doesn't show donors' names/);
+  const old = moneySections({ ...d, shape: undefined, employers_read: undefined });
+  assert.match(old[2].formula, /older saved copy/);
+  const many = { ...d, top_pacs: Array.from({ length: 8 }, (_, i) => ({ name: `P${i}`, total: 1, count: 1 })) };
+  assert.equal(moneySections(many)[2].evidence.length, 5, "five listed");
   const stale = moneySections({ ...d, stale: "demo key used up" });
   assert.match(stale[0].notes.at(-1), /demo key used up/);
   const none = moneySections({ ...d, top_pacs: [], top_employers: [] });
   assert.equal(none[2].evidence.length, 0);
 });
 
-test("the PAC share and a new cycle with no filings", () => {
+test("the shares, and a cycle other than the current one", () => {
   assert.equal(pacShare(d), 9);
+  assert.equal(individualShare(d), 81);
   assert.equal(pacShare({ ...d, totals: { ...d.totals, receipts: 0 } }), null);
   assert.equal(pacShare({ ...d, totals: { ...d.totals, pacs: null } }), null);
   assert.equal(cycleNote(d), "");
   assert.equal(cycleNote({ ...d, current_cycle: 2026 }), "");
-  const early = { ...d, current_cycle: 2028 };
+  const early = { ...d, current_cycle: 2028, cycle_reason: "previous" };
   assert.equal(cycleNote(early), "No filings yet for 2027-2028; showing 2025-2026.");
   assert.ok(moneySections(early)[0].notes.includes(cycleNote(early)));
+  const durbin = { ...d, cycle: 2020, current_cycle: 2026, cycle_reason: "last_election", current_receipts: 84100 };
+  assert.equal(cycleNote(durbin), "2025-2026 so far: $84.1K. Showing 2019-2020, their last election.");
 });
 
-test("a tie at the top names no PAC", () => {
-  assert.equal(topPacLine(d), "Top PAC: NATIONAL ASSOCIATION OF REALTORS PAC, $5.0K (of the 100 largest PAC receipts).");
-  const pac = (name) => ({ name, total: 5000, count: 2 });
-  const tied = { ...d, top_pacs: [pac("ABBVIE PAC"), pac("HUMANA PAC")], pacs_at_top: 14 };
-  assert.equal(topPacLine(tied), "At least 14 PACs gave the most, $5.0K each (of the 100 largest PAC receipts).", "only 100 of 121 receipts read");
-  assert.equal(topPacLine({ ...tied, pacs_read: { rows: 50, of: 50 } }), "14 PACs gave the most, $5.0K each.");
-  const old = { ...tied, pacs_at_top: undefined, pacs_read: { rows: 2, of: 2 } };
-  assert.equal(topPacLine(old), "2 PACs gave the most, $5.0K each.", "older saved files count the list");
-  assert.equal(topPacLine({ ...d, top_pacs: [] }), "");
+test("a tie at the top says how many, not who", () => {
+  assert.equal(tieNote(d), "");
+  assert.equal(tieNote({ ...d, pacs_at_top: 1 }), "");
+  assert.equal(tieNote({ ...d, pacs_at_top: 14 }), "14 committees gave $5.0K each, the most; 3 are listed.");
+  assert.equal(tieNote({ ...d, pacs_at_top: 2 }), "2 committees gave $5.0K each, the most.");
+  assert.equal(tieNote({ ...d, top_pacs: [], pacs_at_top: 3 }), "");
 });
 
 test("with no FEC data the row still links to OpenSecrets", () => {

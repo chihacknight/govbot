@@ -15,6 +15,8 @@
   import ExecOrders from "./ExecOrders.svelte";
   import ImproveTagging from "./ImproveTagging.svelte";
   import Money from "./Money.svelte";
+  import { fetchMoney } from "./fec.svelte.ts";
+  import { hasFec } from "./money.ts";
   import { grade } from "./scorecard.ts";
   import { rankAgainstChambers, ranking } from "./chambers.svelte.ts";
 
@@ -25,6 +27,14 @@
       ranked = audit;
       queueMicrotask(() => rankAgainstChambers(audit, issues));
     }
+    return null;
+  }
+
+  // Campaign money for the members of Congress, fetched once in the background as soon as
+  // they are known (the same list again does nothing; see fec.svelte.ts).
+  function startMoney(audit: Audit): null {
+    const members = audit.politicians.map((p) => p.politician).filter(hasFec).map((p) => ({ bioguide: p.bioguide!, chamber: p.office, state: p.state }));
+    queueMicrotask(() => fetchMoney(members));
     return null;
   }
 
@@ -54,7 +64,7 @@
   {#snippet dashboard(audit: Audit, issues: string[], open: (b: BillRef) => void)}
     <!-- startRanking only queues work (in a microtask), so reading it here is safe; an unread
          {@const} would never run. -->
-    {@const grades = (startRanking(audit, issues), grade(audit, issues, ranking.chambers, jurisdictions.find((j) => j.code === audit.state)?.name))}
+    {@const grades = (startRanking(audit, issues), startMoney(audit), grade(audit, issues, ranking.chambers, jurisdictions.find((j) => j.code === audit.state)?.name))}
     {@const sorted = [...audit.politicians].sort(byOffice)}
     {@const council = sorted.filter((p) => p.politician.office === "alderperson")}
     {#each [...new Set(Object.values(grades).map((g) => g.billsOnly).filter(Boolean))] as line (line)}

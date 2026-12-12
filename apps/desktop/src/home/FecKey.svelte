@@ -1,11 +1,11 @@
 <script lang="ts">
   // Settings: a key of one's own for the FEC's API, for the Money rows on Home. Without one the
-  // app uses the FEC's demo key, about 10 calls an hour (4 per member of Congress). The key is
+  // app uses the FEC's shared demo key, about 30 calls an hour (3 or 4 per member of Congress). The key is
   // saved by the app (~/.govbot/fec-key), never shown back here and never put in a URL or log.
   import { invoke } from "@tauri-apps/api/core";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { onMount } from "svelte";
-  import { fecKey, readFecKey } from "./fecKey.svelte.ts";
+  import { fecKey, fetchMoneyAgain, readFecKey } from "./fec.svelte.ts";
 
   const SIGNUP = "https://api.data.gov/signup/";
 
@@ -22,6 +22,7 @@
     try {
       await invoke("fec_key_set", { key });
       fecKey.saved = key.trim() !== "";
+      if (fecKey.saved) fetchMoneyAgain();
       typed = "";
       message = fecKey.saved ? "Saved. Money rows now use your key." : "Removed. Money rows use the FEC's demo key.";
     } catch (e) {
@@ -35,7 +36,7 @@
 <div class="fec-key">
   <h2 id="fec-key-h">FEC data key</h2>
   <p>
-    {saved ? "Your own key is saved." : "Using the FEC's demo key: 10 requests an hour, about 2 members of Congress."}
+    {saved ? "Your own key is saved." : "Using the FEC's shared demo key: at most 30 requests an hour per internet address, often fewer; each member of Congress takes 3 or 4."}
     A free key from <button class="link" type="button" onclick={() => void openUrl(SIGNUP)}>api.data.gov ↗</button> allows 1,000 an hour.
   </p>
   <form

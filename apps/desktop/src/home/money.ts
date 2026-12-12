@@ -6,32 +6,38 @@
 import type { Politician } from "../politicians/audit.ts";
 import type { Evidence, SourceSection } from "./sources.ts";
 
-export type Giver = { name: string; total: number; count: number; committee_id?: string; fec_url?: string | null; filings?: string[] };
+export type Giver = { name: string; total: number; count: number; committee_id?: string; fec_url?: string | null; filings?: string[]; no_employer?: boolean };
 export type Donors = {
   schema: 1;
+  /** 2: givers from the FEC's sums by committee. Older saved copies (itemized PAC rows) lack it. */
+  shape?: number;
   bioguide: string;
   fec_candidate_id: string;
   committee: { id: string; name: string | null; fec_url: string };
   cycle: number;
+  /** Why this cycle: the current one, the member's last election, or the one before. */
+  cycle_reason?: "current" | "last_election" | "previous";
   fetched_at: number;
   fetched: string;
   source: string;
   totals: { receipts: number | null; individuals: number | null; pacs: number | null; parties: number | null; candidate: number | null; coverage_start: string | null; coverage_end: string | null; last_report: string | null };
   top_pacs: Giver[];
   pacs_read: { rows: number; of: number | null };
-  /** How many PACs gave the largest sum (often the legal maximum). Older saved files lack it. */
+  /** How many committees gave the largest sum (often the legal maximum). */
   pacs_at_top?: number;
-  /** The cycle running when this was fetched; `cycle` is the last one with reports when they differ. */
-  current_cycle?: number;
   top_employers: Giver[];
-  links: { fec_candidate: string; fec_pacs: string; fec_employers: string; opensecrets: string | null };
+  employers_read?: { rows: number; of: number | null };
+  /** The cycle running when this was fetched, and what it holds so far. */
+  current_cycle?: number;
+  current_receipts?: number | null;
+  links: { fec_candidate: string; fec_pacs: string; fec_employers: string; fec_individuals?: string; opensecrets: string | null };
   /** Set when this is an older saved copy because the FEC couldn't be reached: the reason. */
   stale?: string;
 };
 
 /** What `donors` answers when there is nothing to show (FEC limit used up, offline) and no
  *  saved copy: a plain sentence for the row, and the OpenSecrets page when known. */
-export type Unavailable = { schema: 1; bioguide: string; unavailable: string; limited: boolean; error: string; links: { opensecrets: string | null } };
+export type Unavailable = { schema: 1; bioguide: string; unavailable: string; limited: boolean; retry_at?: number | null; error: string; links: { opensecrets: string | null } };
 
 export const isUnavailable = (a: Donors | Unavailable): a is Unavailable => "unavailable" in a;
 
@@ -45,29 +51,30 @@ export function hasFec(p: Politician): boolean {
   return (p.office === "us_house" || p.office === "us_senate") && /^[A-Z]\d{6}$/.test(p.bioguide ?? "");
 }
 
-/** The PAC sentence on the row. When several gave the same largest sum, none of them is "the
- *  top PAC": say how many gave it instead of naming the first alphabetically. */
-export function topPacLine(d: Donors): string {
+/** Said over the committee list when several gave the same largest sum: then none of them is
+ *  "the top", and the five listed are a pick among equals. */
+export function tieNote(d: Donors): string {
   const top = d.top_pacs[0];
-  if (!top) return "";
-  const tied = d.pacs_at_top ?? d.top_pacs.filter((g) => g.total === top.total).length;
-  const partial = d.pacs_read.of !== null && d.pacs_read.rows < d.pacs_read.of;
-  const of = partial ? ` (of the ${d.pacs_read.rows} largest PAC receipts)` : "";
-  if (tied <= 1) return `Top PAC: ${top.name}, ${dollars(top.total)}${of}.`;
-  return `${partial ? "At least " : ""}${tied} PACs gave the most, ${dollars(top.total)} each${of}.`;
+  const tied = d.pacs_at_top ?? 0;
+  if (!top || tied <= 1) return "";
+  return `${tied} committees gave ${dollars(top.total)} each, the most${tied > d.top_pacs.length ? `; ${d.top_pacs.length} are listed` : ""}.`;
 }
+
+const share = (part: number | null, whole: number | null) => (whole && part !== null ? Math.round((part / whole) * 100) : null);
 
 /** The share of receipts from PACs, both figures from the FEC's financial summary. */
-export function pacShare(d: Donors): number | null {
-  const { receipts, pacs } = d.totals;
-  return receipts && pacs !== null ? Math.round((pacs / receipts) * 100) : null;
-}
+export const pacShare = (d: Donors) => share(d.totals.pacs, d.totals.receipts);
+/** The share from individuals, likewise. */
+export const individualShare = (d: Donors) => share(d.totals.individuals, d.totals.receipts);
 
-const cycleName = (c: number) => `${c - 1}-${c}`;
+export const cycleName = (c: number) => `${c - 1}-${c}`;
 
-/** Said when a new cycle has no reports yet and the row shows the last one. */
+/** Said when the row shows another cycle than the current one, and why. */
 export function cycleNote(d: Donors): string {
-  return d.current_cycle && d.current_cycle !== d.cycle ? `No filings yet for ${cycleName(d.current_cycle)}; showing ${cycleName(d.cycle)}.` : "";
+  if (!d.current_cycle || d.current_cycle === d.cycle) return "";
+  if (d.cycle_reason === "last_election")
+    return `${cycleName(d.current_cycle)} so far: ${dollars(d.current_receipts ?? 0)}. Showing ${cycleName(d.cycle)}, their last election.`;
+  return `No filings yet for ${cycleName(d.current_cycle)}; showing ${cycleName(d.cycle)}.`;
 }
 
 /** "$3.9M", "$366.6K", "$950". */
@@ -82,15 +89,24 @@ export function dollars(n: number | null | undefined): string {
 const span = (d: Donors) =>
   d.totals.coverage_start && d.totals.coverage_end ? `${d.totals.coverage_start} to ${d.totals.coverage_end}` : `the ${d.cycle - 1}-${d.cycle} cycle`;
 
+/** Where each part of the row opens the drawer (`Sources.showAt`). */
+export const SECTION = { raised: 0, share: 1, pacs: 2, employers: 3, individuals: 4 } as const;
+
+const gifts = (n: number) => `${n} gift${n === 1 ? "" : "s"}`;
+
 /** What the (sources) drawer lists for the Money row. */
 export function moneySections(d: Donors): SourceSection[] {
   const t = d.totals;
+  const cycle = cycleName(d.cycle);
   const live = `Live data from the FEC (${d.source}), fetched ${d.fetched}. Reports filed through ${t.last_report ?? "the latest report"}.`;
   const notes = [live, ...(cycleNote(d) ? [cycleNote(d)] : []), ...(d.stale ? [`Couldn't refresh: ${d.stale}`] : [])];
-  const share = pacShare(d);
-  const sections: SourceSection[] = [
+  const pacsRead = d.pacs_read.of !== null && d.pacs_read.rows < d.pacs_read.of ? ` Read the ${d.pacs_read.rows} largest of ${d.pacs_read.of}.` : "";
+  const emp = d.employers_read;
+  const empRead = emp ? ` Read the ${emp.rows} largest of ${emp.of ?? "?"} employer names.` : "";
+  const individuals = d.links.fec_individuals ?? d.links.fec_employers;
+  return [
     {
-      heading: "Raised this cycle",
+      heading: `Raised in ${cycle}`,
       value: dollars(t.receipts),
       formula: `Total receipts of the candidate's campaign committees (the FEC's financial summary; the principal one is ${d.committee.name ?? "unnamed"}, ${d.committee.id}), ${span(d)}: ${dollars(t.individuals)} from individuals, ${dollars(t.pacs)} from PACs, ${dollars(t.parties)} from party committees, ${dollars(t.candidate)} from the candidate.`,
       notes,
@@ -100,24 +116,31 @@ export function moneySections(d: Donors): SourceSection[] {
       ],
     },
     {
-      heading: "Share from PACs",
-      value: share === null ? null : `${share}%`,
-      formula: `${dollars(t.pacs)} from PACs ÷ ${dollars(t.receipts)} total receipts, both from the FEC's financial summary above (complete, not a sample).`,
+      heading: "Share from PACs and from individuals",
+      value: pacShare(d) === null ? null : `${pacShare(d)}% PACs, ${individualShare(d) ?? "?"}% individuals`,
+      formula: `${dollars(t.pacs)} from PACs ÷ ${dollars(t.receipts)}, and ${dollars(t.individuals)} from individuals ÷ ${dollars(t.receipts)}, all from the FEC's financial summary above (complete, not a sample).`,
       evidence: [{ text: `FEC candidate ${d.fec_candidate_id}: financial summary`, url: d.links.fec_candidate }],
     },
     {
-      heading: "Top PACs",
+      heading: "Top PACs and party committees",
       value: dollars(t.pacs),
-      formula: `Contributions from other political committees (FEC Form 3, line 11C) to the principal committee, added up by committee. Read the ${d.pacs_read.rows} largest of ${d.pacs_read.of ?? "?"} receipts${d.pacs_read.of !== null && d.pacs_read.rows < d.pacs_read.of ? ", so these totals are a lower bound" : ""}.`,
-      evidence: d.top_pacs.map((g): Evidence => ({ text: `${g.name}: ${dollars(g.total)} in ${g.count} contribution${g.count === 1 ? "" : "s"}`, url: g.filings?.[0] ?? g.fec_url ?? undefined })),
-      empty: "No PAC contributions reported this cycle.",
+      formula: d.shape
+        ? `What each committee reported giving the principal committee in ${cycle} (the FEC's sums of their disbursements; memo lines left out, so nothing counts twice). The candidate's own committees, such as joint fundraisers passing on others' gifts, are left out.${pacsRead}`
+        : `Contributions from other political committees (FEC Form 3, line 11C) to the principal committee, added up by committee. An older saved copy: read the ${d.pacs_read.rows} largest of ${d.pacs_read.of ?? "?"} receipts.`,
+      notes: tieNote(d) ? [tieNote(d)] : undefined,
+      evidence: d.top_pacs.slice(0, 5).map((g): Evidence => ({ text: `${g.name}: ${dollars(g.total)} in ${gifts(g.count)}`, url: g.filings?.[0] ?? g.fec_url ?? undefined })),
+      empty: `No committee gave in ${cycle}.`,
     },
     {
       heading: "Top employers of individual donors",
-      formula: "The FEC's sums of itemized contributions to the principal committee by the employer donors wrote down. Retired, self-employed and not employed are left out; one firm's spellings are added up. No donor's name is shown.",
-      evidence: d.top_employers.map((g): Evidence => ({ text: `${g.name}: ${dollars(g.total)} from ${g.count} contribution${g.count === 1 ? "" : "s"}`, url: d.links.fec_employers })),
-      empty: "No employers reported this cycle.",
+      formula: `The FEC's sums, by the employer donors wrote down, of itemized gifts from individuals (over $200 in a cycle) to the principal committee in ${cycle}. Smaller gifts aren't itemized and have no employer.${empRead} Names that say nothing (blank, NULL, information requested) are left out; retired, self-employed and not employed are one line; one firm's spellings are added up.`,
+      evidence: d.top_employers.slice(0, 5).map((g): Evidence => ({ text: `${g.name}: ${dollars(g.total)} from ${gifts(g.count)}`, url: d.links.fec_employers })),
+      empty: `No employers reported in ${cycle}.`,
+    },
+    {
+      heading: "Individual donors",
+      formula: "Govbot doesn't show donors' names: federal law limits using them. The FEC lists each itemized gift on its own site.",
+      evidence: [{ text: `The FEC's list of individual gifts to ${d.committee.id}, ${cycle}`, url: individuals }],
     },
   ];
-  return sections;
 }
