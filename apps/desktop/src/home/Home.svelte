@@ -1,17 +1,16 @@
 <script lang="ts">
   // Home: "Audit your politicians". The shell other pieces mount into, top to bottom:
   // the Connect banner, where you live, your issues, your politicians' scorecards, recommended
-  // bill updates and executive orders. A piece that isn't built yet shows a labeled
-  // placeholder (below); whoever builds it replaces its <Placeholder> with the component and
-  // keeps the props named in the label. Until the address input (Where) and the scorecards
-  // exist, the existing My Politicians flow stands in for the first four sections.
+  // bill updates and executive orders. Until the address input (Where) exists, the existing
+  // My Politicians flow stands in for the first sections and hands its audit and issues to the
+  // dashboard below.
   import ConnectBanner from "./ConnectBanner.svelte";
-  import Placeholder from "./Placeholder.svelte";
   import MyPoliticians from "../politicians/MyPoliticians.svelte";
   import { byOffice, type Audit } from "../politicians/audit.ts";
   import type { BillRef } from "../explorer/explorer.ts";
   import Scorecard from "./Scorecard.svelte";
   import Recommended from "./Recommended.svelte";
+  import ExecOrders from "./ExecOrders.svelte";
   import { grade } from "./scorecard.ts";
   import { rankAgainstChambers, ranking } from "./chambers.svelte.ts";
 
@@ -52,9 +51,9 @@
       {/each}
     </div>
     <Recommended {audit} {issues} {open} />
+    <ExecOrders {issues} />
   {/snippet}
 </MyPoliticians>
-<Placeholder name="Executive orders" owner="p2p" props="ExecOrders issues" />
 
 <style>
   .scorecards {
