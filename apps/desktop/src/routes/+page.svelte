@@ -760,6 +760,8 @@
               {:else}
                 Nothing downloaded in this folder yet. Download a state below.
               {/if}
+            {:else if libraryError}
+              Couldn't read the folder.
             {:else}
               Reading what's in the folder…
             {/if}
@@ -775,7 +777,7 @@
       </div>
 
       {#if libraryError}
-        <p class="note error" role="alert">{libraryError}</p>
+        <p class="note error" role="alert">{libraryError} <button class="ghost sm" onclick={() => refreshLibrary()}>Retry</button></p>
       {/if}
       {#if justDownloaded}
         <div class="note ok explore-next" role="status">

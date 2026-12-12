@@ -50,8 +50,15 @@ export const ISSUES = [
 
 /** What a chip says where the slug alone reads badly (the labels `govbot issues --list` gives them);
  *  the others read fine as their slug. */
-const ISSUE_LABELS: Record<string, string> = { lgbtq: "LGBTQ", government: "Government operations", technology: "Technology and AI" };
+const ISSUE_LABELS: Record<string, string> = { lgbtq: "LGBTQ", government: "Government operations", technology: "Technology & AI" };
 export const issueLabel = (slug: string): string => ISSUE_LABELS[slug] ?? slug;
+
+/** A chip's words: the preset's label, else the slug as a sentence start ("renter-protections" reads
+ *  "Renter protections"). Not CSS title case, which would turn "Technology & AI" into "And". */
+export const chipText = (slug: string): string => {
+  const l = issueLabel(slug);
+  return l !== slug ? l : slug.charAt(0).toUpperCase() + slug.slice(1).replace(/-/g, " ");
+};
 
 /** A free-text issue as a tag name: lower case, words joined by "-", nothing else. */
 export function issueTag(text: string): string {

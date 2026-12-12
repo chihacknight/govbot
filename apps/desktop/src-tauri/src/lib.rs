@@ -596,7 +596,9 @@ fn run_checked(mut c: Command, what: &str) -> Result<String, String> {
     if out.status.success() {
         Ok(text.trim().to_string())
     } else {
-        Err(format!("{what} failed: {}", text.trim()))
+        let plain = explain_cli_error(text.trim());
+        // An old-CLI message already says what to do; any other keeps the command's name.
+        if plain != text.trim() { Err(plain) } else { Err(format!("{what} failed: {plain}")) }
     }
 }
 
