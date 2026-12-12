@@ -66,13 +66,18 @@ pub struct Division {
     pub layer: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Home {
     /// Lowercase postal code: `mn`.
     pub state: String,
     pub divisions: Vec<Division>,
     /// RFC 3339, UTC.
     pub resolved_at: String,
+    /// Where the geocoder put the address. Never serialized with the home and never written
+    /// to govbot.yml: `--dry-run` prints it once (see `run`) so an app can look up a Chicago
+    /// ward on the person's own computer, and nothing keeps it.
+    #[serde(skip)]
+    pub point: Option<crate::reps::Point>,
 }
 
 /// A failure, with the exit code the CLI reports it under.
@@ -345,10 +350,22 @@ pub fn home_from_response(
         divisions.push(division);
     }
 
+    // The geocoder's coordinates: x is longitude, y is latitude.
+    let coord = |k: &str| first.pointer(&format!("/coordinates/{k}")).and_then(Value::as_f64);
+    let point = match (coord("y"), coord("x")) {
+        (Some(lat), Some(lon)) if lat.abs() <= 90.0 && lon.abs() <= 180.0 => {
+            // About a metre: enough for a ward boundary, no more than that.
+            let r = |v: f64| (v * 1e5).round() / 1e5;
+            Some(crate::reps::Point { lat: r(lat), lon: r(lon) })
+        }
+        _ => None,
+    };
+
     Ok(Home {
         state: state.to_string(),
         divisions,
         resolved_at: now.to_rfc3339_opts(SecondsFormat::Secs, true),
+        point,
     })
 }
 
@@ -407,6 +424,7 @@ pub fn home_from_manual(args: &[String], now: DateTime<Utc>) -> Result<Home, Loc
         state,
         divisions,
         resolved_at: now.to_rfc3339_opts(SecondsFormat::Secs, true),
+        point: None,
     })
 }
 
@@ -482,6 +500,8 @@ pub fn splice_home(existing: &str, home: &Home) -> Result<String, String> {
     struct Wrap<'a> {
         home: &'a Home,
     }
+    // The point is never written.
+    let home = &Home { point: None, ..home.clone() };
     let block = serde_yaml::to_string(&Wrap { home }).map_err(|e| e.to_string())?;
 
     let lines: Vec<&str> = existing.lines().collect();
@@ -611,7 +631,15 @@ pub fn run(opts: &Options) -> i32 {
             "govbot locate: the geocoder returned no legislative districts for that address."
         );
     }
-    match serde_json::to_string_pretty(&home) {
+    // A dry run is what an app calls: it also gets the point, once, on stdout.
+    let mut shown = match serde_json::to_value(&home) {
+        Ok(v) => v,
+        Err(_) => return 1,
+    };
+    if let (true, Some(p), Some(o)) = (opts.dry_run, home.point, shown.as_object_mut()) {
+        o.insert("point".into(), serde_json::json!({ "lat": p.lat, "lon": p.lon }));
+    }
+    match serde_json::to_string_pretty(&shown) {
         Ok(json) => println!("{json}"),
         Err(_) => return 1,
     }
@@ -790,6 +818,17 @@ mod tests {
         ] {
             assert!(!out.contains(leak), "leaked {leak}: {out}");
         }
+    }
+
+    #[test]
+    fn the_point_is_kept_for_the_caller_but_never_saved() {
+        let h = home_from_response(&fixture("mn_acs2025"), "ACS2025_Current", now()).unwrap();
+        let p = h.point.expect("the fixture has coordinates");
+        assert!((p.lat - 44.94).abs() < 0.1 && (p.lon + 93.10).abs() < 0.1, "{p:?}");
+        // Not in the JSON of the home, and not in what is written to govbot.yml.
+        assert!(!serde_json::to_string(&h).unwrap().contains("point"));
+        let yml = splice_home("", &h).unwrap();
+        assert!(!yml.contains("point") && !yml.contains("44.9"), "{yml}");
     }
 
     #[test]

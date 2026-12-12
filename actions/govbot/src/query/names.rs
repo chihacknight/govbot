@@ -445,6 +445,8 @@ pub struct RawVoteRow {
     pub voter_name: String,
     pub option: String,
     pub note: String,
+    /// The data's own id for the voter (`ocd-person/...`), when it has one (Chicago does).
+    pub voter_id: String,
 }
 
 /// Rejoin vote rows that an upstream parser split on a comma.
@@ -493,8 +495,7 @@ pub fn repair_split_rows(rows: Vec<RawVoteRow>) -> (Vec<RawVoteRow>, usize) {
                     next.voter_name.trim().trim_end_matches('.')
                 ),
                 option: current.option.clone(),
-                note: current.note.clone(),
-            });
+                note: current.note.clone(), voter_id: String::new(), });
             repairs += 1;
             index += 2;
         } else {
@@ -1410,6 +1411,7 @@ mod tests {
             voter_name: name.to_string(),
             option: "yes".to_string(),
             note: note.to_string(),
+            voter_id: String::new(),
         }
     }
 
@@ -1554,6 +1556,7 @@ mod tests {
             voter_name: name.to_string(),
             option: option.to_string(),
             note: String::new(),
+            voter_id: String::new(),
         }
     }
 }

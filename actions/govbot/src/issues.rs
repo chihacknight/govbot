@@ -1,4 +1,4 @@
-//! The twelve issue chips ("housing", "schools", ...) as built-in topic definitions.
+//! The built-in issue chips ("housing", "schools", ...) as built-in topic definitions.
 //!
 //! One place for Govbot Desktop's chips and the MCP's `save_my_values`: a definition
 //! needs `include_keywords` and a 0.72 threshold, or it matches no bills (bill titles are too
@@ -294,6 +294,9 @@ pub const PRESETS: &[Preset] = &[
     Preset { slug: "immigration", label: "Immigration", description: "Immigration: immigrants and refugees, visas, asylum, citizenship, the border, deportation, sanctuary policies, E-Verify.", example: "A bill about immigrants, visas, asylum or the border", keywords: &["immigra*", "refugee", "visa", "citizenship", "deportation", "asylum", "illegal alien", "alien registration", "border security", "southern border", "border wall", "sanctuary city", "sanctuary cities", "sanctuary state", "e-verify", "naturalization"], exclude: &[] },
     Preset { slug: "labor", label: "Labor", description: "Labor and work: wages and minimum wage, unions and collective bargaining, overtime, paid leave, unemployment, workplace safety.", example: "A bill about wages, unions or workplace rules", keywords: &["minimum wage", "wage", "labor union", "trade union", "union organizing", "union membership", "collective bargaining", "overtime", "paid leave", "unemployment insurance", "workplace safety", "workers compensation", "workers' compensation", "workers rights", "workers' rights", "worker protect", "warehouse worker", "gig worker"], exclude: &["credit union", "social worker"] },
     Preset { slug: "voting", label: "Voting", description: "Elections and voting: voter registration and ID, ballots and vote by mail, polling places, redistricting, campaign finance.", example: "A bill about elections, voters or ballots", keywords: &["election", "voter", "ballot", "voting", "redistrict*", "campaign finance", "polling place", "vote by mail"], exclude: &["non-voting member", "nonvoting member", "non-voting delegate"] },
+    Preset { slug: "lgbtq", label: "LGBTQ", description: "LGBTQ rights: transgender and nonbinary people, gender identity and sexual orientation, gender-affirming care, same-sex couples and marriage.", example: "A bill about transgender people, gender identity or same-sex couples", keywords: &["lgbt*", "transgender", "gender identity", "sexual orientation", "gender-affirming", "same-sex", "nonbinary", "gender expression", "conversion therapy"], exclude: &[] },
+    Preset { slug: "government", label: "Government operations", description: "Government operations: permitting and licensing, state agencies and their rules, public records and open meetings, procurement and contracting, ethics and lobbying.", example: "A bill about permits, public records or how an agency works", keywords: &["permit", "permitting", "license", "licensing", "state agency", "agency rules", "administrative rules", "public records", "open meetings", "freedom of information", "procurement", "ethics", "lobbyist", "inspector general"], exclude: &["driver's license", "drivers license", "driver license", "license plate", "concealed carry", "fishing license", "hunting license", "liquor license", "building permit"] },
+    Preset { slug: "technology", label: "Technology and AI", description: "Technology and AI: artificial intelligence, deepfakes, data centers, cryptocurrency and blockchain, data privacy, cybersecurity, broadband.", example: "A bill about artificial intelligence, data privacy or broadband", keywords: &["artificial intelligence", "machine learning", "automated decision", "deepfake", "data center", "cryptocurrency", "crypto", "blockchain", "digital asset", "bitcoin", "data privacy", "cybersecurity", "broadband"], exclude: &[] },
 ];
 
 #[derive(Serialize)]
@@ -336,7 +339,7 @@ pub struct Added {
     pub presets: String,
     /// Already defined in govbot.yml, left as the person wrote them.
     pub existing: Vec<String>,
-    /// Not one of the twelve; define these yourself.
+    /// Not a built-in topic; define these yourself.
     pub unknown: Vec<String>,
 }
 
@@ -541,13 +544,13 @@ mod tests {
         let got: Vec<String> = PRESETS.iter().map(|p| format!("{}:{}", p.slug, fingerprint(&definition(p)))).collect();
         assert_eq!(got.join(" "), PINNED, "pin the new fingerprints, and list the old ones in OLDER_BUILTINS");
     }
-    const PINNED: &str = "housing:464c4a3dd6a4da1f schools:4d4f7cd524b9beea policing:62a784c14794c539 climate:1a0ac343d91f3ec4 taxes:49c79db6e1478dea health:196906ea9fd187ad transit:e3b40008d354f26c guns:9e9d768f3247247f abortion:23310e61936e2ba4 immigration:a688cbe5059bedcf labor:02c0db777a185a04 voting:155944b778ecbe4f";
+    const PINNED: &str = "housing:464c4a3dd6a4da1f schools:4d4f7cd524b9beea policing:62a784c14794c539 climate:1a0ac343d91f3ec4 taxes:49c79db6e1478dea health:196906ea9fd187ad transit:e3b40008d354f26c guns:9e9d768f3247247f abortion:23310e61936e2ba4 immigration:a688cbe5059bedcf labor:02c0db777a185a04 voting:155944b778ecbe4f lgbtq:bf3acf5ea396daa7 government:7546a3efc383d91a technology:10c030521852344a";
 
     use super::*;
 
     #[test]
     fn every_preset_has_keywords_and_the_working_threshold() {
-        assert_eq!(PRESETS.len(), 12);
+        assert_eq!(PRESETS.len(), 15);
         for p in PRESETS {
             assert!(p.keywords.len() >= 5, "{}", p.slug);
         }
@@ -575,16 +578,40 @@ mod tests {
             ("immigration", "Immigration reform"), ("immigration", "Immigrants and refugees"), ("immigration", "Alien registration"),
             ("labor", "Unions and workers rights"), ("labor", "Minimum wage increase"),
             ("voting", "Voters and ballots"), ("voting", "Redistricting commission"), ("voting", "ELECTION CODE"),
+            ("lgbtq", "Protecting transgender students"), ("lgbtq", "Gender-affirming care for minors"), ("lgbtq", "Same-sex marriage"), ("lgbtq", "LGBTQ youth services"), ("lgbtq", "Banning conversion therapy"),
+            ("government", "Public records requests"), ("government", "STATE AGENCY PROCUREMENT"), ("government", "Ethics and lobbyists"), ("government", "Permitting reform"), ("government", "PROF REG-LICENSING"),
+            ("technology", "Artificial intelligence in hiring"), ("technology", "DATA CENTER TAX INCENTIVES"), ("technology", "Cryptocurrency kiosks"), ("technology", "Consumer data privacy"), ("technology", "Rural broadband expansion"), ("technology", "Deepfakes in elections"),
         ] {
             assert!(tagged(slug, title), "{slug} should tag {title:?}");
         }
         for (slug, title) in [
             ("schools", "OSFM-CONTINUING EDUCATION"), ("transit", "Bicycles for Rural African Transport Act"), ("housing", "Foreign assistance for housing abroad"), ("schools", "Protecting Students from Worthless Degrees Act"), ("schools", "Professional Student Degree Act"), ("housing", "INS-RENTAL VEHICLE COVERAGE"), ("housing", "CIV PRO-TENANTS IN COMMON"), ("housing", "LOC GOVT-UTILITY ZONING"), ("transit", "US MARINE CORPS HIGHWAY HJR19"), ("transit", "HIGHWAY SIGNAGE NAMING"), ("transit", "Designating the Northwest Highway post office"), ("transit", "A bill designating the Joe Smith Memorial Highway"), ("schools", "STUDENT LOAN SERVICING RIGHTS"), ("schools", "COLL STUDENT IMMUNIZATION"), ("schools", "VEH CD-CDL DRIVER SCHOOL"), ("climate", "SCHOOL-TO-PRISON PIPELINE"), ("labor", "CITY UNION STATION PARKING"), ("immigration", "ALIEN SPECIES SANCTUARY"), ("schools", "Recognizing the significance of equal pay"),
             ("labor", "Credit union act"), ("voting", "Non-voting member of the board"),
+            ("government", "DRIVER'S LICENSE RENEWAL"), ("government", "VEH CD-LICENSE PLATE DESIGN"), ("government", "Concealed carry license fees"), ("government", "Fishing license fees"), ("government", "A ceremonial resolution honoring a teacher"),
+            ("technology", "Education funding formula"), ("technology", "Highway signage"), ("lgbtq", "Sexual assault evidence kits"), ("lgbtq", "Marriage license fees"),
             ("transit", "School bus safety"), ("transit", "SCH BUS-SEAT SAFETY BELTS"), ("transit", "SM BUS FINANCING TRANSPARENCY"), ("health", "Abortion Provider Appreciation Day"), ("transit", "J. CLAUSSEN MEMORIAL HIGHWAY"), ("policing", "PEN CD-POLICE AND FIRE"),
             ("schools", "HIGHER ED-MAP-STUDENT VOTER"), ("schools", "Providing for consideration of the bill (H.R. 4312) to amend the Education Act"), ("labor", "VOLUNTEER EMERGENCY WORKER"), ("immigration", "TRIBAL LAW ENFORCEMENT BORDERS"),
         ] {
             assert!(!tagged(slug, title), "{slug} should not tag {title:?}");
+        }
+    }
+
+    #[test]
+    fn the_new_presets_are_the_sites_tuned_tags_in_the_same_style() {
+        // scripts/dashboard_tags.json (the site's tuned tags) names lgbtq, government operations and
+        // technology & AI; each preset keeps every phrase of its include list that isn't a bare general word.
+        for (slug, label, must) in [
+            ("lgbtq", "LGBTQ", &["transgender", "gender identity", "sexual orientation", "gender-affirming", "same-sex", "nonbinary"][..]),
+            ("government", "Government operations", &["permit", "license", "public records", "procurement", "ethics"][..]),
+            ("technology", "Technology and AI", &["artificial intelligence", "machine learning", "deepfake", "data center", "blockchain", "data privacy", "cybersecurity", "broadband"][..]),
+        ] {
+            let p = PRESETS.iter().find(|p| p.slug == slug).unwrap();
+            assert_eq!(p.label, label);
+            assert!(!p.description.is_empty() && !p.example.is_empty());
+            for k in must {
+                assert!(p.keywords.contains(k), "{slug} lacks {k}");
+            }
+            check_slug(slug).unwrap();
         }
     }
 

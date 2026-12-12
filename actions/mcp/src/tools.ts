@@ -448,7 +448,7 @@ export const saveValuesSchema = {
     .array(z.string())
     .optional()
     .describe(
-      "Built-in topics to save as they are, by name: housing, schools, policing, climate, taxes, health, transit, guns, abortion, immigration, labor, voting. They are the same definitions Govbot Desktop's issue chips use, with the keywords that make them find bills. Use these for those twelve and `topics` for anything else.",
+      "Built-in topics to save as they are, by name: housing, schools, policing, climate, taxes, health, transit, guns, abortion, immigration, labor, voting, lgbtq (LGBTQ rights), government (government operations: permits, licensing, public records, procurement, ethics), technology (technology and AI). They are the same definitions Govbot Desktop's issue chips use, with the keywords that make them find bills. Use these for those fifteen and `topics` for anything else.",
     ),
   topics: z.array(tagSchema).optional().describe("The topics to save."),
   remove: z
@@ -486,7 +486,7 @@ export async function saveValues(args: {
   const tags: Record<string, workspace.TagDefinition> = {};
   const warnings: string[] = [];
 
-  // The twelve built-in topics are written by the CLI, so Desktop and Claude save the same text.
+  // The fifteen built-in topics are written by the CLI, so Desktop and Claude save the same text.
   let presetResult: { added: string[]; existing: string[]; unknown: string[] } | undefined;
   if (presets.length) {
     try {

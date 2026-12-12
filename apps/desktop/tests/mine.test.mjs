@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress } from "../src/politicians/mine.ts";
+import { ISSUES, issueLabel, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress } from "../src/politicians/mine.ts";
 
 const p = (name, chamber, district, extra = {}) => ({ ocd_person: name, name, given: "", family: name, party: "Democratic", chamber, district, ...extra });
 
@@ -36,6 +36,11 @@ test("an address lookup gives district numbers only", () => {
   ] });
   assert.deepEqual(fromLocate(text), { state: "il", lower: "12", upper: "6", cd: "7" });
   assert.equal(fromLocate("nope"), null);
+  // `locate --dry-run` also prints the point (once, for the ward lookup); it is passed on, not stored.
+  const withPoint = JSON.stringify({ ...JSON.parse(text), point: { lat: 41.88, lon: -87.63 } });
+  assert.deepEqual(fromLocate(withPoint), { state: "il", lower: "12", upper: "6", cd: "7", point: { lat: 41.88, lon: -87.63 } });
+  assert.equal(readMine(JSON.stringify({ state: "il", ward: "42", issues: [] })).ward, "42");
+  assert.equal(readMine(JSON.stringify({ state: "il", issues: [] })).ward, undefined);
   // Nothing found is "" (the window keeps the person's own picks and says what's missing).
   assert.deepEqual(fromLocate(JSON.stringify({ state: "ne", divisions: [{ ocd: "ocd-division/country:us/state:ne/sldu:12", kind: "sldu" }] })), { state: "ne", lower: "", upper: "12", cd: "" });
   assert.deepEqual(fromLocate(JSON.stringify({ state: "ma", divisions: [] })), { state: "ma", lower: "", upper: "", cd: "" });
@@ -83,4 +88,16 @@ test("mergeOurs keeps each topic govbot added once, and survives a bad saved val
   assert.deepEqual(mergeOurs('["housing"]', { ours: ["housing", "rent"] }), ["housing", "rent"]);
   assert.deepEqual(mergeOurs('["housing"]', { added: ["x"] }), ["housing"]);
   assert.deepEqual(mergeOurs("not json", { ours: [1, "rent"] }), ["rent"]);
+});
+
+test("the lgbtq, government and technology chips are valid topic names that a saved setup keeps", () => {
+  for (const t of ["lgbtq", "government", "technology"]) {
+    assert.ok(ISSUES.includes(t), t);
+    assert.equal(issueTag(t), t);
+  }
+  assert.deepEqual(readMine(JSON.stringify({ state: "il", issues: ["lgbtq", "government", "technology"] })).issues, ["lgbtq", "government", "technology"]);
+});
+
+test("chips say LGBTQ, Government operations and Technology and AI, and the others their name", () => {
+  assert.deepEqual(["lgbtq", "government", "technology", "housing"].map(issueLabel), ["LGBTQ", "Government operations", "Technology and AI", "housing"]);
 });

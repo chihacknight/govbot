@@ -150,6 +150,9 @@ for each file you want. Rust code reads a roster with `govbot::roster::load_rost
 govbot reps  --state il --lower 12 --upper 6 --cd 7          # who represents that place (JSON)
 echo "<street address>" | govbot reps --address-stdin --yes-send-to-census   # one request to the U.S. Census geocoder
 govbot audit --state il --lower 12 --upper 6 --cd 7 --tags housing,schools [--since 90d]
+govbot audit --state il --chamber lower --tags housing     # every seated member of one chamber (lower, upper, us_house, us_senate: the U.S. ones are national), to rank peers
+govbot audit --state il --ward 42 --tags housing           # a Chicago alderperson, from the council's own data (repos/chi-legislation, roster/chi.json)
+echo "41.88,-87.63" | govbot reps --state il --lower 12 --point-stdin   # the Chicago ward of a point, from <data>/wards/chicago.geojson
 ```
 
 `reps` needs the rosters (`govbot roster --state il`). `audit` reads only the bills named in the
@@ -157,19 +160,21 @@ govbot audit --state il --lower 12 --upper 6 --cd 7 --tags housing,schools [--si
 and co-sponsored, their roll-call votes (yes, no, didn't vote) with the roll call's result, the share of
 roll calls missed, and a newest-first feed. Every item carries its citation and the name-match
 confidence; names that cannot be matched safely are listed under `unmatched`, never guessed. An issue
-with no definition in `govbot.yml` is skipped and noted. Output shapes: `schemas/govbot.reps.schema.json`,
+with no definition in `govbot.yml` is skipped and noted. Each entry also has `attendance`: every roll call
+of the current session (not only the issues'), with each missed one listed and cited. Chicago aldermen are
+read by the council's own voter ids, and items the council flags `routine` count for attendance only. Output shapes: `schemas/govbot.reps.schema.json`,
 `schemas/govbot.audit.schema.json`.
 
 ### Built-in issue topics: `govbot issues`
 
 ```bash
-govbot issues --list                        # the twelve topics as JSON
+govbot issues --list                        # the fifteen topics as JSON
 govbot issues --add housing,schools         # write them into ./govbot.yml (existing topics are kept)
 govbot issues --define renter-protections --description "Eviction limits, rent caps" [--keywords a,b]   # a topic of your own, same threshold; keywords default to the description's words
 govbot issues --remove housing,renter-protections   # take topics out of govbot.yml (comments kept); prints {removed, missing}; tag files already made stay
 ```
 
-The twelve (housing, schools, policing, climate, taxes, health, transit, guns, abortion, immigration, labor, voting)
+The fifteen (housing, schools, policing, climate, taxes, health, transit, guns, abortion, immigration, labor, voting, lgbtq, government, technology)
 carry `include_keywords` and a 0.72 threshold; without keywords a topic matches almost nothing. Desktop's issue
 chips and the MCP's `save_my_values` (`presets`) both use this one list (`src/issues.rs`).
 

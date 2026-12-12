@@ -65,7 +65,7 @@ impl Roster {
 
 /// Only two-letter lowercase codes are accepted, so a code can never be a path.
 pub fn check_code(code: &str) -> Result<()> {
-    if code.len() == 2 && code.bytes().all(|b| b.is_ascii_lowercase()) {
+    if (code.len() == 2 && code.bytes().all(|b| b.is_ascii_lowercase())) || code == crate::layout::CHICAGO {
         Ok(())
     } else {
         bail!(

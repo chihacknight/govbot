@@ -14,7 +14,7 @@
           "listChanged": true
         }
       },
-      "instructions": "<8682 characters>",
+      "instructions": "<11273 characters>",
       "protocolVersion": "2025-06-18",
       "serverInfo": {
         "name": "govbot",
@@ -74,6 +74,100 @@
         },
         {
           "annotations": {
+            "openWorldHint": true,
+            "readOnlyHint": true
+          },
+          "description": "List the state house, state senate, U.S. House and U.S. Senate members for a place, from district numbers (these never leave this computer) or, only if the person agrees, one street-address lookup at the U.S. Census Bureau. The address is not saved. Needs the rosters, which Govbot downloads with the state's data.",
+          "execution": {
+            "taskSupport": "forbidden"
+          },
+          "inputSchema": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "description": "A street address, ONLY if the person has just said yes to sending it to the U.S. Census Bureau's geocoder. Never ask for or send an address on your own.",
+                "type": "string"
+              },
+              "congressional": {
+                "description": "U.S. House district, e.g. `7`, or `at-large`.",
+                "type": "string"
+              },
+              "lower": {
+                "description": "State house district number, e.g. `12`.",
+                "type": "string"
+              },
+              "person_agreed_to_send_address_to_census": {
+                "description": "True only when the person explicitly agreed that the address goes to the U.S. Census Bureau.",
+                "type": "boolean"
+              },
+              "state": {
+                "description": "Two-letter state code, e.g. `il`. Needed unless an address is given.",
+                "type": "string"
+              },
+              "upper": {
+                "description": "State senate district number, e.g. `6`.",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "find_my_representatives",
+          "title": "Find who represents you"
+        },
+        {
+          "annotations": {
+            "openWorldHint": false,
+            "readOnlyHint": true
+          },
+          "description": "For one person's representatives, list the bills they sponsored or co-sponsored and how they voted on roll calls, limited to bills scored on the person's issues, with the share of votes missed and a newest-first feed. Every line cites the bill or roll call. Run after find_my_representatives, save_my_values and tag_with_local_ai.",
+          "execution": {
+            "taskSupport": "forbidden"
+          },
+          "inputSchema": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "additionalProperties": false,
+            "properties": {
+              "congressional": {
+                "description": "U.S. House district, or `at-large`.",
+                "type": "string"
+              },
+              "lower": {
+                "description": "State house district number.",
+                "type": "string"
+              },
+              "since": {
+                "description": "Only items newer than this: `90d` or `2026-01-01`.",
+                "type": "string"
+              },
+              "state": {
+                "description": "Two-letter state code, e.g. `il`.",
+                "type": "string"
+              },
+              "tags": {
+                "description": "The person's issues: topic names saved with save_my_values and scored with tag_with_local_ai.",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "upper": {
+                "description": "State senate district number.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "tags"
+            ],
+            "type": "object"
+          },
+          "name": "audit_my_politicians",
+          "title": "Audit your politicians on your issues"
+        },
+        {
+          "annotations": {
             "destructiveHint": true,
             "idempotentHint": true,
             "openWorldHint": true,
@@ -119,6 +213,13 @@
             "$schema": "http://json-schema.org/draft-07/schema#",
             "additionalProperties": false,
             "properties": {
+              "presets": {
+                "description": "Built-in topics to save as they are, by name: housing, schools, policing, climate, taxes, health, transit, guns, abortion, immigration, labor, voting, lgbtq (LGBTQ rights), government (government operations: permits, licensing, public records, procurement, ethics), technology (technology and AI). They are the same definitions Govbot Desktop's issue chips use, with the keywords that make them find bills. Use these for those fifteen and `topics` for anything else.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "remove": {
                 "description": "Names of saved topics to delete, for when the person drops something they cared about. Matched ignoring case; names that are not saved are reported, not an error. Give `topics`, `remove`, or both.",
                 "items": {
@@ -365,6 +466,23 @@
           "description": "Walk through finding your representatives and comparing their record against what you care about.",
           "name": "who_are_my_reps",
           "title": "Who represents me, and how do they vote?"
+        },
+        {
+          "arguments": [
+            {
+              "description": "Your state, e.g. Illinois (optional).",
+              "name": "state",
+              "required": false
+            },
+            {
+              "description": "What you care about, in your own words (optional).",
+              "name": "issues",
+              "required": false
+            }
+          ],
+          "description": "Find who represents you, then see what they sponsored and how they voted on the issues you care about, with sources.",
+          "name": "audit_my_politicians",
+          "title": "Audit my politicians"
         }
       ]
     }

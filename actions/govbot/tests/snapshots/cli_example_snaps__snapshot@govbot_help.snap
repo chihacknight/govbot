@@ -26,7 +26,7 @@ Commands:
   sign        Signed messages for P2P: make keys, sign, verify, trust a key (see signing.rs)
   reps        Who represents one place: state house, state senate, U.S. House and both U.S. senators, as JSON
   audit       What a place's politicians did on your issues: sponsorships, roll-call votes, missed votes and a feed, as JSON
-  issues      The twelve built-in issue topics (housing, schools, ...): list them or add them to govbot.yml
+  issues      The built-in issue topics (housing, schools, ...): list them or add them to govbot.yml
   roster      Download the per-district legislator roster (who holds which seat) into <govbot-dir>/roster/
   help        Print this message or the help of the given subcommand(s)
 
