@@ -1,4 +1,4 @@
-//! The twelve issue chips ("housing", "schools", ...) as built-in topic definitions.
+//! The built-in issue chips ("housing", "schools", ...) as built-in topic definitions.
 //!
 //! One place for Govbot Desktop's chips and the MCP's `save_my_values`: a definition
 //! needs `include_keywords` and a 0.72 threshold, or it matches no bills (bill titles are too
@@ -339,7 +339,7 @@ pub struct Added {
     pub presets: String,
     /// Already defined in govbot.yml, left as the person wrote them.
     pub existing: Vec<String>,
-    /// Not one of the twelve; define these yourself.
+    /// Not a built-in topic; define these yourself.
     pub unknown: Vec<String>,
 }
 
