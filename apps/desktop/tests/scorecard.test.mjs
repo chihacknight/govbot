@@ -370,4 +370,43 @@ test("a non-voting House delegate's attendance says why, not 'Not enough data'",
   assert.equal(a.instead, "Can't vote on the floor");
   assert.match(a.formula, /^No attendance grade: Delegates can't vote on the House floor/);
   assert.match(attendance(at("pr")).formula, /Puerto Rico's Resident Commissioner can't vote/);
+  const { peerTable } = await import("../src/home/scorecard.ts");
+  assert.match(peerTable({ ...il, politicians: [at("dc")] }, ["housing"]).left_out[0], /: a delegate, who can't vote on the House floor$/);
+});
+
+test("bills-only rows rank only among bills-only rows; under 5 of them, fixed cutoffs, said so", async () => {
+  const { peerTable, sections, placeSectionIndex } = await import("../src/home/scorecard.ts");
+  // m0-m5 voted on housing; b0-b(n-1) have no housing votes but 5+ housing bills.
+  const voter = (i) => {
+    const p = person([1, 2, 3, 4, 5, 6].map((n) => vote(n, i % 2 ? "yes" : "not_voting")), [spon(7, "primary")], `m${i}`);
+    return { ...p, politician: { ...p.politician, name: `Voter ${i}` } };
+  };
+  const writer = (i) => {
+    const p = person([1, 2, 3, 4, 5].map((n) => vote(n, "yes", ["schools"])), [10, 11, 12, 13, 14].map((n) => spon(n, i ? "cosponsor" : "primary")), `b${i}`);
+    return { ...p, politician: { ...p.politician, name: `Writer ${i}` } };
+  };
+  const run = (n) => {
+    const people = [...[0, 1, 2, 3, 4, 5].map(voter), ...Array.from({ length: n }, (_, i) => writer(i))];
+    const t = peerTable({ ...il, politicians: people }, ["housing"]);
+    return grade({ ...il, politicians: [people[6]] }, ["housing"], { state_house: t }).b0;
+  };
+  const g = run(5);
+  const h = g.areas.find((a) => a.key === "housing");
+  assert.equal(h.billsOnly, true);
+  assert.equal(h.rank.billsOnly, true);
+  assert.deepEqual([h.rank.pos, h.rank.of], [1, 5]);
+  assert.ok(h.rank.list.every((m) => m.name.startsWith("Writer")), "no voters in a bills-only ranking");
+  const sec = sections(g)[placeSectionIndex(g, "housing")];
+  assert.equal(sec.heading, "Housing: place among bills-only members");
+  assert.match(sec.value, /on bills only$/);
+  assert.match(sec.formula, /members also graded on Housing by bills alone/);
+  // The voters rank among voters only.
+  const t2 = peerTable({ ...il, politicians: [...[0, 1, 2, 3, 4, 5].map(voter), writer(0)] }, ["housing"]);
+  const v = grade({ ...il, politicians: [voter(1)] }, ["housing"], { state_house: t2 }).m1.areas.find((a) => a.key === "housing");
+  assert.ok(v.rank.list.every((m) => m.name.startsWith("Voter")));
+  // Fewer than 5 bills-only: fixed cutoffs, no place, a note.
+  const few = run(2).areas.find((a) => a.key === "housing");
+  assert.equal(few.rank, undefined);
+  assert.equal(few.letter, "A");
+  assert.match(few.notes.at(-1), /^Only \d+ State House members? (is|are) graded on Housing by bills alone, fewer than 5, so this letter uses the fixed cutoffs/);
 });
