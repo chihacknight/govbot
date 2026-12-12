@@ -7,7 +7,7 @@
   import { initials } from "../politicians/audit.ts";
   import Sources from "./Sources.svelte";
   import head from "../../assets/govbot-head-32.png";
-  import { CUTOFFS_LINE, MIN_LINE, RANK_LINE, RULES, rankedAmong, sections, type Grades } from "./scorecard.ts";
+  import { CUTOFFS_LINE, MIN_LINE, RANK_LINE, RULES, ordinal, rankedAmong, sections, type Grades } from "./scorecard.ts";
 
   let {
     politician,
@@ -72,7 +72,8 @@
         {#if !(a.key === "attendance" && a.billsOnly)}
         <li>
           <span class="label">{a.label}</span>
-          <span class="raw">{a.value === null ? "Not enough data" : pct(a.value)}{#if a.billsOnly && a.value !== null}<span class="only"> · bills only</span>{/if}</span>
+          <span class="raw" class:wide={a.value === null}>{a.value === null ? "Not enough data" : pct(a.value)}{#if a.billsOnly && a.value !== null}<span class="only"> · bills only</span>{/if}</span>
+          {#if a.value !== null}<span class="rank" title={a.rank ? `${ordinal(a.rank.pos)} of the ${a.rank.of} ${g.basis.chamber} members with this number` : ""}>{a.rank ? `${ordinal(a.rank.pos)} of ${a.rank.of}` : ""}</span>{/if}
           <span class="letter" class:none={!a.letter} aria-label={a.letter ? `grade ${a.letter}` : "no grade"}>{a.letter ?? "–"}</span>
           <button class="row-src" type="button" onclick={() => drawer?.showAt(i + (g.basis.kind === "peers" ? 2 : 1))} aria-label={`Sources for ${politician.name}'s ${a.label} grade`} title="Sources">
             <img src={head} alt="" width="16" height="16" />
@@ -169,7 +170,7 @@
   }
   .areas li {
     display: grid;
-    grid-template-columns: 1fr auto 32px 24px;
+    grid-template-columns: 1fr auto auto 32px 24px;
     align-items: center;
     gap: 10px;
     padding: 6px 0;
@@ -193,6 +194,16 @@
     font-weight: 800;
     background: var(--gb-surface-2);
     border: 1px solid var(--gb-border-strong);
+  }
+  .raw.wide {
+    grid-column: span 2;
+  }
+  .rank {
+    font-size: 12px;
+    color: var(--gb-text-2);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    min-width: 76px;
   }
   .row-src {
     background: none;

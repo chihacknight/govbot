@@ -287,3 +287,30 @@ test("an alderperson's record is the Chicago City Council's, never Illinois's", 
   assert.match(g.billsOnly, /^Chicago City Council's records in govbot/);
   assert.doesNotMatch(JSON.stringify(g), /Illinois/);
 });
+
+test("cards say issue names as the chips do, and a ranked row says its place", async () => {
+  const { issueLabel, ordinal, place } = await import("../src/home/scorecard.ts");
+  assert.equal(issueLabel("lgbtq"), "LGBTQ");
+  assert.equal(issueLabel("technology"), "Technology & AI");
+  assert.equal(issueLabel("renter-protections"), "Renter protections");
+  assert.deepEqual([1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111, 280].map(ordinal), ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "101st", "111th", "280th"]);
+  assert.deepEqual(place(0.97, [1, 1, 0.99, 0.97, 0.5]), { pos: 4, of: 5 });
+  assert.deepEqual(place(1, [1, 1, 0.5]), { pos: 1, of: 3 }, "ties share the better place");
+});
+
+test("unscored notes become one plain line per place, with Sort them now", async () => {
+  const { plainNotes } = await import("../src/home/notes.ts");
+  const notes = [
+    '"lgbtq" has not been scored for CHI 2023-2027 yet, so nothing there is counted for it.',
+    '"israel" has not been scored for CHI 2023-2027 yet, so nothing there is counted for it.',
+    '"israel" has not been scored for IL 103rd yet, so nothing there is counted for it.',
+    "No usa bills are downloaded yet, so nothing from there is counted.",
+  ];
+  const out = plainNotes(notes, (c) => ({ il: "Illinois" })[c] ?? c);
+  assert.equal(out.length, 3);
+  assert.equal(out[0].text, notes[3]);
+  assert.match(out[1].text, /^Chicago council matters aren't sorted by your issues yet/);
+  assert.equal(out[1].sort, "chi");
+  assert.match(out[2].text, /^Illinois's bills aren't sorted by one of your issues \(israel\) yet/);
+  assert.doesNotMatch(JSON.stringify(out.slice(1)), /CHI|scored/);
+});

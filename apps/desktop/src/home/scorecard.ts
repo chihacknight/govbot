@@ -6,12 +6,15 @@
 // The rules are scorecard.v1 (below). Pass 2 moves them into `govbot scorecard`, with grades
 // against chamber peers; until then the letters use the fixed cutoffs here.
 
+import { chipText } from "../politicians/mine.ts";
 import type { Audit, Audited, Sponsorship, Vote } from "../politicians/audit.ts";
 import type { Evidence, SourceSection } from "./sources.ts";
 
 export type { Evidence } from "./sources.ts";
 export type Letter = "A" | "B" | "C" | "D" | "F";
-export type Area = { key: "attendance" | string; label: string; letter: Letter | null; value: number | null; formula: string; evidence: Evidence[]; notes?: string[]; empty?: string; why?: string; billsOnly?: boolean };
+export type Area = { key: "attendance" | string; label: string; letter: Letter | null; value: number | null; formula: string; evidence: Evidence[]; notes?: string[]; empty?: string; why?: string; billsOnly?: boolean;
+  /** Its place in the chamber, when letters go by rank: "280th of 330". */
+  rank?: { pos: number; of: number } };
 export type Grades = {
   [politicianId: string]: {
     impact: Letter | null;
@@ -90,9 +93,22 @@ const pct = (x: number) => `${Math.round(x * 100)}%`;
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
 /** "renter-protections" as "Renter protections". */
+/** An issue's name on a card: the preset's label ("LGBTQ", "Technology & AI"), else the
+ *  words as a sentence start ("Renter protections"); the same as the issue chips. */
 export function issueLabel(tag: string): string {
-  const s = tag.replace(/-/g, " ");
-  return s.charAt(0).toUpperCase() + s.slice(1);
+  return chipText(tag);
+}
+
+/** "1st", "2nd", "23rd", "280th" */
+export function ordinal(n: number): string {
+  const t = n % 100;
+  const suffix = t >= 11 && t <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
+  return `${n.toLocaleString("en-US")}${suffix}`;
+}
+
+/** Where a value places among a chamber's (ties share the better place): 1 is the top. */
+export function place(value: number, values: number[]): { pos: number; of: number } {
+  return { pos: 1 + values.filter((v) => v > value + 1e-9).length, of: values.length };
 }
 
 const onIssue = (tags: { tag: string }[] | undefined, issue: string) => (tags ?? []).some((t) => t.tag === issue);
@@ -320,7 +336,11 @@ export function grade(audit: Audit, issues: string[], chambers: Record<string, P
     };
     g.basis = { kind: "peers", peers: table.members, graded: table.rows.filter((r) => r.some((v) => v !== null)).length, chamber, leftOut: table.left_out ?? [] };
     g.impact = peerLetter(g.value, column("impact"));
-    for (const a of g.areas) a.letter = peerLetter(a.value, column(a.key));
+    for (const a of g.areas) {
+      const col = column(a.key);
+      a.letter = peerLetter(a.value, col);
+      if (a.value !== null && col.length) a.rank = place(a.value, col);
+    }
   }
   return out;
 }
