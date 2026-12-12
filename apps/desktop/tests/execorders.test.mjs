@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { day, matchLine, orderName, sections } from "../src/home/execOrders.ts";
+import { day, emptyLine, matchLine, notCheckedLine, orderName, sections } from "../src/home/execOrders.ts";
 
 const order = (over = {}) => ({
   document_number: "2026-25444",
@@ -27,6 +27,7 @@ const answer = (over = {}) => ({
   },
   stale: false,
   error: null,
+  checked: ["housing"],
   not_matched: [],
   orders: [order()],
   ...over,
@@ -56,4 +57,19 @@ test("a stale copy and issues without keywords are said in the drawer", () => {
   const [s] = sections(answer({ stale: true, error: "Couldn't reach the Federal Register", not_matched: ["renter-protections"] }));
   assert.equal(s.notes[0], "Couldn't reach the Federal Register");
   assert.match(s.notes.at(-1), /renter-protections/);
+});
+
+test("own issues are 'not checked yet', never 'none matched'", () => {
+  const own = answer({ orders: [], checked: [], not_matched: ["renter-protections"] });
+  assert.equal(emptyLine(own), "");
+  assert.match(notCheckedLine(own), /Not checked yet .*renter-protections/);
+  const mixed = answer({ orders: [], checked: ["housing"], not_matched: ["renter-protections"] });
+  assert.match(emptyLine(mixed), /None of the 200 newest orders \(signed since Mar 20, 2025\) names housing/);
+  assert.doesNotMatch(emptyLine(mixed), /renter/);
+  assert.equal(notCheckedLine(answer()), "");
+});
+
+test("a copy that couldn't be saved is said in the drawer", () => {
+  const [s] = sections(answer({ unsaved: "Couldn't save a copy" }));
+  assert.ok(s.notes.includes("Couldn't save a copy"));
 });

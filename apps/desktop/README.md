@@ -164,14 +164,16 @@ issues (`exec_orders`, `src-tauri/src/exec_orders.rs`).
 
 - **Source**: the Federal Register API (public domain, no key), the 200 newest executive orders.
 - **Matching**: the built-in issue keywords from `govbot issues --list`, matched with `govbot tag`'s
-  rules against each order's title and abstract (the abstract is usually empty). Issues of the
-  person's own have no keywords, so they match nothing yet, and the drawer says so.
+  rules: keywords in each order's title and abstract (the abstract is usually empty), exclude words
+  in the title alone. Issues of the person's own have no keywords, so they are "not checked yet",
+  never "none matched".
 - **Show its work**: each order links its Federal Register page and PDF (only https links on
   federalregister.gov and govinfo.gov are passed on). The "(sources)" drawer shows the query, the
   rule, the date range read and every order counted.
 - **Network and storage**: one request (about 100 KB) when the copy in
   `govbot_data/exec_orders/federal.json` is more than 6 hours old, or on "Check again". If the
-  Federal Register can't be reached, the last copy is shown and the page says so.
+  Federal Register can't be reached or answers with no orders, the last copy is shown and the page
+  says so; a copy that can't be saved is still shown, with a note.
 
 ## Connect states
 

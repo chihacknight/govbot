@@ -5,7 +5,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import Sources from "./Sources.svelte";
-  import { SHOWN, day, orderName, sections, type ExecOrders } from "./execOrders.ts";
+  import { SHOWN, day, emptyLine, notCheckedLine, orderName, sections, type ExecOrders } from "./execOrders.ts";
 
   /** The person's issues (issue slugs, as for the scorecards). */
   let { issues }: { issues: string[] } = $props();
@@ -13,20 +13,25 @@
   let answer = $state<ExecOrders | null>(null);
   let error = $state("");
   let loading = $state(false);
+  // Each load takes a number; an answer for an older one (the issues changed meanwhile) is dropped.
+  let latest = 0;
 
   async function load(refresh = false) {
+    const mine = ++latest;
     if (!issues.length) {
       answer = null;
+      loading = false;
       return;
     }
     loading = true;
     error = "";
     try {
-      answer = await invoke<ExecOrders>("exec_orders", { issues: [...issues], refresh });
+      const got = await invoke<ExecOrders>("exec_orders", { issues: [...issues], refresh });
+      if (mine === latest) answer = got;
     } catch (e) {
-      error = String(e);
+      if (mine === latest) error = String(e);
     } finally {
-      loading = false;
+      if (mine === latest) loading = false;
     }
   }
 
@@ -48,13 +53,14 @@
   <p class="sub">The President's newest orders that touch your issues, from the Federal Register.</p>
 
   {#if !issues.length}
-    <p class="note">Choose an issue above to see the orders on it.</p>
+    <p class="eo-note">Choose an issue above to see the orders on it.</p>
   {:else if error}
-    <p class="note err">{error} <button class="link" type="button" onclick={() => load(true)}>Try again</button></p>
+    <p class="eo-note err">{error} <button class="link" type="button" onclick={() => load(true)}>Try again</button></p>
   {:else if !answer}
-    <p class="note">{loading ? "Reading the Federal Register…" : ""}</p>
+    <p class="eo-note">{loading ? "Reading the Federal Register…" : ""}</p>
   {:else}
-    {#if answer.stale && answer.error}<p class="note warn">{answer.error}</p>{/if}
+    {#if answer.stale && answer.error}<p class="eo-note warn">{answer.error}</p>{/if}
+    {#if answer.unsaved}<p class="eo-note warn">{answer.unsaved}</p>{/if}
     {#if shown.length}
       <ol>
         {#each shown as o (o.document_number)}
@@ -76,15 +82,21 @@
         {/each}
       </ol>
       {#if answer.orders.length > SHOWN}
-        <p class="note">{answer.orders.length - SHOWN} more in (sources).</p>
+        <p class="eo-note">
+          {answer.orders.length - SHOWN} more
+          <Sources title="Executive orders on your issues" sections={sections(answer)} version="exec_orders.v1" label="(see all in sources)" />
+        </p>
       {/if}
-    {:else}
-      <p class="note">
-        None of the {answer.source.read} newest orders (since {day(answer.source.signed_from)}) names your issues in its title.
+    {:else if emptyLine(answer)}
+      <p class="eo-note">
+        {emptyLine(answer)}
+        <Sources title="Executive orders on your issues" sections={sections(answer)} version="exec_orders.v1" />
       </p>
     {/if}
+    {#if notCheckedLine(answer)}<p class="eo-note">{notCheckedLine(answer)}</p>{/if}
     <p class="fetched">
-      Checked {day(answer.source.fetched_at)}.
+      Checked {day(answer.source.fetched_at)}
+      <Sources title="Executive orders on your issues" sections={sections(answer)} version="exec_orders.v1" />
       <button class="link" type="button" disabled={loading} onclick={() => load(true)}>{loading ? "Checking…" : "Check again"}</button>
     </p>
   {/if}
@@ -104,7 +116,7 @@
     font-size: 1.15rem;
   }
   .sub,
-  .note,
+  .eo-note,
   .fetched,
   .meta {
     color: var(--gb-text-muted);
@@ -113,7 +125,7 @@
   .sub {
     margin: 2px 0 10px;
   }
-  .note {
+  .eo-note {
     margin: 6px 0;
   }
   .err {
