@@ -36,6 +36,10 @@ struct Session {
 #[derive(Debug, Deserialize)]
 struct OldRepos {
     data: String,
+    /// The sessions the old repo holds, when jurisdictions.yml says (a state's one repo that
+    /// became a session pair in 2026-12 holds only that pair's session).
+    #[serde(default)]
+    sessions: Option<Vec<serde_yaml::Value>>,
 }
 
 /// archive-repos.json: one entry per repo in govbot-archive, each one finished session.
@@ -110,6 +114,22 @@ fn data_repos(orgs: &Orgs, code: &str, state: &State, archived: &Archived) -> Ve
         repos.push((full.clone(), folder));
     }
     repos
+}
+
+/// An old repo that holds only sessions which have their own repo (a pair or an archive repo):
+/// it repeats them, in the old layout with the originals on main, so a plain `govbot clone`
+/// leaves it out; `<locale>:archive` still clones it. Only when jurisdictions.yml lists what
+/// the old repo holds (old_repos.sessions).
+fn on_request_only(code: &str, state: &State, archived: &Archived) -> bool {
+    let Some(held) = &state.old_repos.sessions else { return false };
+    let empty = BTreeMap::new();
+    let archive = archived.get(code).unwrap_or(&empty);
+    let own: Vec<String> = state.sessions.iter().map(|s| session_id(code, &s.id)).collect();
+    !held.is_empty()
+        && held.iter().all(|v| {
+            let id = session_id(code, v);
+            own.contains(&id) || archive.contains_key(&id)
+        })
 }
 
 fn locale_to_variant(locale: &str) -> String {
@@ -195,7 +215,11 @@ fn generate_rust_enum(
     // data_repos(): one match arm per working locale; locale_for_folder(): the reverse.
     let mut repo_arms = Vec::new();
     let mut folder_arms = Vec::new();
+    let mut on_request = Vec::new();
     for locale in locales {
+        if on_request_only(locale, &config.states[locale], archived) {
+            on_request.push(format!("    \"{}\",", config.states[locale].old_repos.data));
+        }
         let repos = data_repos(&config.orgs, locale, &config.states[locale], archived);
         let items: Vec<String> = repos
             .iter()
@@ -271,6 +295,12 @@ pub fn data_repos(locale: &str) -> &'static [(&'static str, &'static str)] {{
     }}
 }}
 
+/// Old repos that only repeat sessions with their own repo (jurisdictions.yml's
+/// old_repos.sessions): a plain clone leaves them out, `<locale>:archive` clones them.
+pub const ON_REQUEST_ONLY: &[&str] = &[
+{}
+];
+
 /// The locale a local repo folder belongs to (the reverse of data_repos).
 pub fn locale_for_folder(folder: &str) -> Option<&'static str> {{
     match folder {{
@@ -285,6 +315,7 @@ pub fn locale_for_folder(folder: &str) -> Option<&'static str> {{
         as_lowercase_arms.join("\n"),
         from_str_arms.join("\n"),
         repo_arms.join("\n"),
+        on_request.join("\n"),
         folder_arms.join("\n")
     );
 

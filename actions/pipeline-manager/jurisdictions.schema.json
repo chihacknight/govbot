@@ -69,12 +69,17 @@
           },
           "old_repos": {
             "type": "object",
-            "required": ["status", "scraper", "data"],
+            "required": ["status", "data"],
             "additionalProperties": false,
+            "allOf": [
+              {"if": {"properties": {"status": {"const": "manual"}}}, "then": {"required": ["scraper"]}},
+              {"if": {"not": {"required": ["scraper"]}}, "then": {"required": ["sessions"]}}
+            ],
             "properties": {
               "status": {"enum": ["history", "manual"], "description": "history: moved to govbot-history, read-only; manual: still running, managed by hand. jurisdictions.py writes to neither."},
-              "scraper": {"$ref": "#/$defs/repo"},
-              "data": {"$ref": "#/$defs/repo"}
+              "scraper": {"$ref": "#/$defs/repo", "description": "The old scraper repo. Required for manual. Left out for history when the old scraper was renamed to a session pair's scraper (the 2026-12 fresh-repo move of a state's one repo): it has no separate copy, and naming the old address would read that pair twice through the redirect."},
+              "data": {"$ref": "#/$defs/repo"},
+              "sessions": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "The sessions the old data repo holds, when not all of the state's earlier ones (required without a scraper). When each has its own repo (a pair or a govbot-archive repo), the old repo only repeats them: `govbot clone <st>` leaves it out (`<st>:archive` clones it) and catalog.json lists what it holds."}
             }
           }
         }

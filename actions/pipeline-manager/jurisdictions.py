@@ -79,7 +79,8 @@ def load_pairs(config):
     old = set()
     for st, entry in config["states"].items():
         for kind in ("scraper", "data"):
-            old.add(entry["old_repos"][kind].lower())
+            if entry["old_repos"].get(kind):  # a history state's scraper may be gone (renamed to a pair's)
+                old.add(entry["old_repos"][kind].lower())
     pairs, seen = [], set()
     for st, entry in config["states"].items():
         for sess in entry.get("sessions") or []:

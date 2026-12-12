@@ -20,7 +20,10 @@
 #        (lower-cased; characters outside [a-z0-9._-] become "-")
 #   old_repos: the one-repo-per-state pair. status: history (moved to govbot-history,
 #              read-only for the tool) or manual (still running, managed by hand).
-#              jurisdictions.py never writes to either.
+#              jurisdictions.py never writes to either. A history state whose old scraper
+#              was renamed to a session pair's scraper (2026-12) has no `scraper:` here, and
+#              lists the sessions its old data repo holds (`sessions:`): when each has its own
+#              repo, `govbot clone <st>` leaves the old one out (`<st>:archive` clones it).
 orgs:
   scraper: govbot-openstates-scrapers
   data: govbot-data
@@ -135,11 +138,17 @@ states:
     - DC_API_KEY
     labels:
     - working
-    sessions: []
+    sessions:
+    - id: '26'
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/dc-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
+      # Council Period 26 ends 2026-12-31; OpenStates lists 27 from 2027-01-02, which needs its own pair.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/dc-legislation
-      data: govbot-data/dc-legislation
+      status: history
+      data: govbot-history/dc-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '26'
   de:
     name: Delaware
     scrape_cron: 7 4 * * *
@@ -188,11 +197,16 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: 38th
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/gu-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/gu-legislation
-      data: govbot-data/gu-legislation
+      status: history
+      data: govbot-history/gu-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '38th'
   hi:
     name: Hawaii
     scrape_cron: 3 10 * * *
@@ -360,11 +374,16 @@ states:
     runner: proxy
     labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2025-2026'
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/mi-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/mi-legislation
-      data: govbot-data/mi-legislation
+      status: history
+      data: govbot-history/mi-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '2025-2026'
   mn:
     name: Minnesota
     scrape_cron: 17 5 * * *
@@ -412,11 +431,16 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '24'
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/mp-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/mp-legislation
-      data: govbot-data/mp-legislation
+      status: history
+      data: govbot-history/mp-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '24'
   ms:
     name: Mississippi
     scrape_cron: 21 5 * * *
@@ -526,10 +550,15 @@ states:
       # newer actions and OpenStates lists 332 we never had. No `seed: true`: no old data repo
       # holds 221. Seeded by hand after apply and before its run, from the completeness audit's
       # restore (nj-legislation's raw scrapes with first_seen filled in), as MA's seed was.
+    - id: '222'
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/nj-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/nj-legislation
-      data: govbot-data/nj-legislation
+      status: history
+      data: govbot-history/nj-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '222'
   nm:
     name: New Mexico
     scrape_cron: 11 6 * * *
@@ -585,11 +614,16 @@ states:
     runner: proxy
     labels:
     - working
-    sessions: []
+    sessions:
+    - id: '136'
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/oh-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/oh-legislation
-      data: govbot-data/oh-legislation
+      status: history
+      data: govbot-history/oh-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '136'
   ok:
     name: Oklahoma
     scrape_cron: 27 5 * * *
@@ -625,11 +659,16 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2025-2026'
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/pa-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/pa-legislation
-      data: govbot-data/pa-legislation
+      status: history
+      data: govbot-history/pa-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '2025-2026'
   pr:
     name: Puerto Rico
     scrape_cron: 39 4 * * *
@@ -736,11 +775,16 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '119'
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/usa-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/usa-legislation
-      data: govbot-data/usa-legislation
+      status: history
+      data: govbot-history/usa-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '119'
   ut:
     name: Utah
     scrape_cron: 13 6 * * *
@@ -781,11 +825,16 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '36'
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/vi-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/vi-legislation
-      data: govbot-data/vi-legislation
+      status: history
+      data: govbot-history/vi-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '36'
   vt:
     name: Vermont
     scrape_cron: 53 4 * * *

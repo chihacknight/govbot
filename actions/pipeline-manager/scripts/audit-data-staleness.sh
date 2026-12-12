@@ -16,7 +16,7 @@ OUT="${1:-/tmp/state_audit.tsv}"
 repos=$(gh repo list govbot-data --limit 100 --json name --jq '.[].name' | grep -v -- '-format$' | sort)
 
 for repo in $repos; do
-  state=$(echo "$repo" | sed 's/-legislation//')
+  state="${repo%%-*}"  # <st>-legislation, or a session's own repo <st>-<id>
   path="country:us/state:${state}/sessions"
 
   # The most recent commit that actually touched a file under sessions/ —
@@ -26,8 +26,8 @@ for repo in $repos; do
   last_bill_commit=$(gh api "repos/govbot-data/${repo}/commits?path=${path}&per_page=1" \
     --jq '.[0].commit.author.date // "NONE"' 2>&1)
 
-  echo -e "${state}\t${last_bill_commit}" >> "$OUT"
-  echo "done: $state -> $last_bill_commit" >&2
+  echo -e "${repo}\t${last_bill_commit}" >> "$OUT"
+  echo "done: $repo -> $last_bill_commit" >&2
 done
 
 echo "Wrote results to $OUT" >&2

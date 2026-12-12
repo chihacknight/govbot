@@ -49,14 +49,51 @@ class Schema(unittest.TestCase):
         from jsonschema import validate
         validate(NEW, json.loads((HERE / "jurisdictions.schema.json").read_text()))
 
-    def test_every_state_has_its_old_repos_and_the_running_nine_are_manual(self):
+    def test_a_history_state_may_have_no_old_scraper_but_a_manual_one_must(self):
+        # 2026-12: a state's one repo becomes a session pair; its scraper is renamed to the pair's,
+        # so there is no old scraper left to name.
+        import copy
+        import json
+        from jsonschema import ValidationError, validate
+        schema = json.loads((HERE / "jurisdictions.schema.json").read_text())
+        cfg = copy.deepcopy(NEW)
+        cfg["states"]["tx"]["old_repos"] = {"status": "history", "data": "govbot-history/tx-legislation-data"}
+        with self.assertRaises(ValidationError):  # without a scraper, it says which sessions the old repo holds
+            validate(cfg, schema)
+        cfg["states"]["tx"]["old_repos"]["sessions"] = ["90R"]
+        validate(cfg, schema)
+        pairs, old = tool.load_pairs(cfg)
+        self.assertEqual({o for o in old if o.endswith("tx-legislation-data")}, {"govbot-history/tx-legislation-data"})
+        self.assertIn("tx-90r", {p["key"] for p in pairs})
+        cfg["states"]["tx"]["old_repos"]["status"] = "manual"
+        with self.assertRaises(ValidationError):
+            validate(cfg, schema)
+
+    # The states still running in their one repo; each leaves this list in the commit that merges right
+    # after its move to session pairs (2026-12).
+    RUNNING = ""
+
+    def test_every_state_has_its_old_repos_and_the_running_ones_are_manual(self):
+        moved = load("moved")
         manual = sorted(c for c, e in NEW["states"].items() if e["old_repos"]["status"] == "manual")
-        self.assertEqual(manual, "dc gu mi mp nj oh pa usa vi".split())
+        self.assertEqual(manual, self.RUNNING.split())
         for code, entry in NEW["states"].items():
             old = entry["old_repos"]
-            if old["status"] == "history":
+            if old["status"] == "manual":
+                self.assertEqual((old["scraper"], old["data"]),
+                                 (f"govbot-openstates-scrapers/{code}-legislation", f"govbot-data/{code}-legislation"))
+            elif "scraper" in old:
                 self.assertEqual((old["scraper"], old["data"]),
                                  (f"govbot-history/{code}-legislation-scraper", f"govbot-history/{code}-legislation-data"))
+            else:
+                # Moved in 2026-12: the one repo went to govbot-history under its move date (a real date, not
+                # a placeholder), its scraper became a session pair's, and the state has that pair.
+                self.assertTrue(moved.is_fresh_history_name(f"govbot-data/{code}-legislation", old["data"]),
+                                f"{code}: old_repos.data {old['data']} isn't the move's history name")
+                # It lists what the old repo holds, and here that's only sessions with their own pair,
+                # so `govbot clone` leaves the old copy out (locale_generated.rs ON_REQUEST_ONLY).
+                pairs = {str(s["id"]) for s in entry["sessions"]}
+                self.assertTrue(old["sessions"] and set(old["sessions"]) <= pairs, code)
 
 
 class Tool(unittest.TestCase):
