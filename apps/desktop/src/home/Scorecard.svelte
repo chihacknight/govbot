@@ -60,7 +60,7 @@
     {#if g}
       <Sources title={`${politician.name}'s scorecard`} sections={sections(g)} version={RULES.version} />
     {/if}
-    <span class="rules">{CUTOFFS_LINE}</span>
+    {#if g}<span class="rules">{g.basis.kind === "peers" ? `Letters by rank among ${g.basis.peers} ${g.basis.chamber} members.` : CUTOFFS_LINE}</span>{/if}
   </footer>
 </article>
 

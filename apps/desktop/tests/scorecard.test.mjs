@@ -109,3 +109,37 @@ test("sources link the official record and the govbot data file at its commit", 
   assert.equal(officialUrl({ text: "x", citation: cite(5) }), "https://ilga.gov/5");
   assert.equal(officialUrl({ text: "x", url: "javascript:alert(1)" }), null);
 });
+
+test("with 5+ in a chamber, letters go by rank: top 10% A ... bottom 15% F", async () => {
+  const { percentile, peerLetter, basisLine } = await import("../src/home/scorecard.ts");
+  assert.equal(percentile(5, [1, 2, 3, 4, 5]), 0.9);
+  assert.equal(percentile(1, [1, 2, 3, 4, 5]), 0.1);
+  assert.deepEqual([5, 4, 3, 2, 1].map((v) => peerLetter(v, [1, 2, 3, 4, 5])), ["A", "B", "C", "D", "F"]);
+  // Five state reps with attendance 100, 90, 80, 70, 60 percent.
+  const reps = [10, 9, 8, 7, 6].map((n, i) => person(Array.from({ length: 10 }, (_, j) => vote(j, j < n ? "yes" : "not_voting")), [], `r${i}`));
+  const g = grade({ ...il, politicians: reps }, ["housing"]);
+  assert.deepEqual(reps.map((_, i) => g[`r${i}`].areas[0].letter), ["A", "B", "C", "D", "F"]);
+  assert.equal(g.r0.basis.kind, "peers");
+  assert.match(basisLine(g.r0), /rank among the 5 State House members/);
+  // Fewer than five: fixed cutoffs, and the drawer says why.
+  const few = grade({ ...il, politicians: reps.slice(0, 2) }, ["housing"]);
+  assert.equal(few.r1.areas[0].letter, "A", "90% is an A by the fixed cutoffs");
+  assert.equal(few.r1.basis.kind, "fixed");
+  assert.match(basisLine(few.r1), /only 2 State House members to rank against, fewer than 5/);
+  assert.match(sections(few.r1)[0].notes[0], /fixed cutoffs/);
+});
+
+test("a cited commit GitHub no longer has links the file at HEAD", async () => {
+  const { commitGone } = await import("../src/home/sources.ts");
+  const calls = [];
+  const fake = (status) => async (url) => (calls.push(url), { status });
+  const c = { ...cite(9), commit: "gone123" };
+  assert.equal(await commitGone(c, fake(404)), true);
+  assert.equal(await commitGone(c, fake(200)), true, "cached per repo and commit");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0], "https://api.github.com/repos/govbot-data/il-104th/commits/gone123");
+  assert.equal(await commitGone({ ...cite(9), commit: "here456" }, fake(200)), false);
+  assert.equal(await commitGone({ ...cite(9), commit: "limited" }, fake(403)), false, "rate limited counts as there");
+  assert.equal(await commitGone({ ...cite(9), commit: "offline" }, async () => { throw new Error("offline"); }), false);
+  assert.match(fileUrl(c, true), /\/blob\/HEAD\//);
+});

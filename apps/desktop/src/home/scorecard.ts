@@ -12,7 +12,17 @@ import type { Evidence, SourceSection } from "./sources.ts";
 export type { Evidence } from "./sources.ts";
 export type Letter = "A" | "B" | "C" | "D" | "F";
 export type Area = { key: "attendance" | string; label: string; letter: Letter | null; value: number | null; formula: string; evidence: Evidence[]; notes?: string[]; empty?: string };
-export type Grades = { [politicianId: string]: { impact: Letter | null; value: number | null; formula: string; areas: Area[] } };
+export type Grades = {
+  [politicianId: string]: {
+    impact: Letter | null;
+    value: number | null;
+    formula: string;
+    areas: Area[];
+    /** How the letters were given: by rank among `peers` in the same chamber, or by the
+     *  fixed cutoffs when the audit has fewer than RULES.peers.min of them. */
+    basis: { kind: "peers"; peers: number; chamber: string } | { kind: "fixed"; peers: number; chamber: string };
+  };
+};
 
 /** scorecard.v1: every weight and cutoff in one place, named in the drawer. */
 export const RULES = {
@@ -28,7 +38,39 @@ export const RULES = {
   issue: { voting: 0.6, authoring: 0.4, sponsored: 3, cosponsored: 2, fullMarks: 6 },
   /** Politician Impact: attendance, and the average of the issue scores. */
   impact: { attendance: 0.4, issues: 0.6 },
+  /** With at least this many in the same chamber (the politician included), letters go by
+   *  rank among them instead of the fixed cutoffs: A the top 10%, B the next 20%, C the
+   *  middle 30%, D the next 25%, F the bottom 15%. */
+  peers: {
+    min: 5,
+    cutoffs: [
+      ["A", 0.9],
+      ["B", 0.7],
+      ["C", 0.4],
+      ["D", 0.15],
+    ] as [Letter, number][],
+  },
 } as const;
+
+/** Where `value` ranks among `values` (its own included): the share it beats, ties counting
+ *  half, so the best of five is at 0.9 and the worst at 0.1. */
+export function percentile(value: number, values: number[]): number {
+  let below = 0;
+  let same = 0;
+  for (const v of values) {
+    if (Math.abs(v - value) < 1e-9) same++;
+    else if (v < value) below++;
+  }
+  return (below + same / 2) / values.length;
+}
+
+/** A letter by rank among chamber peers (RULES.peers). */
+export function peerLetter(value: number | null, values: number[]): Letter | null {
+  if (value === null) return null;
+  const p = percentile(value, values);
+  for (const [l, min] of RULES.peers.cutoffs) if (p >= min - 1e-9) return l;
+  return "F";
+}
 
 export function letterFor(score: number | null): Letter | null {
   if (score === null || !Number.isFinite(score)) return null;
@@ -137,15 +179,40 @@ export function grade(audit: Audit, issues: string[]): Grades {
     } else {
       formula = "Not enough data for a grade: no recorded votes for them in the downloaded data.";
     }
-    out[p.politician.id] = { impact: letterFor(value), value, formula, areas };
+    out[p.politician.id] = { impact: letterFor(value), value, formula, areas, basis: { kind: "fixed", peers: 1, chamber: p.politician.office_label } };
+  }
+  // Enough of the same chamber in this audit: grade each number by rank among them.
+  const byOffice = new Map<string, string[]>();
+  for (const p of audit.politicians) byOffice.set(p.politician.office, [...(byOffice.get(p.politician.office) ?? []), p.politician.id]);
+  for (const [, ids] of byOffice) {
+    for (const id of ids) out[id].basis.peers = ids.length;
+    if (ids.length < RULES.peers.min) continue;
+    const cards = ids.map((id) => out[id]);
+    const values = (pick: (g: Grades[string]) => number | null) => cards.map(pick).filter((v): v is number => v !== null);
+    const impacts = values((g) => g.value);
+    for (const g of cards) {
+      g.basis = { kind: "peers", peers: ids.length, chamber: g.basis.chamber };
+      g.impact = peerLetter(g.value, impacts);
+      g.areas.forEach((a, i) => {
+        a.letter = peerLetter(a.value, values((h) => h.areas[i].value));
+      });
+    }
   }
   return out;
+}
+
+/** The drawer's line on how the letters were given. */
+export function basisLine(g: Grades[string]): string {
+  const b = g.basis;
+  return b.kind === "peers"
+    ? `Letters by rank among the ${b.peers} ${b.chamber} members in this look: A the top 10%, B the next 20%, C the middle 30%, D the next 25%, F the bottom 15%.`
+    : `Letters by fixed cutoffs (${CUTOFFS_LINE.replace(/^Letters: /, "").replace(/\.$/, "")}): this look has ${b.peers === 1 ? "no other" : `only ${b.peers}`} ${b.chamber} ${b.peers === 1 ? "member" : "members"} to rank against, fewer than ${RULES.peers.min}.`;
 }
 
 /** The drawer's sections for one politician: Politician Impact first, then each area. */
 export function sections(g: Grades[string]): SourceSection[] {
   return [
-    { heading: "Politician Impact", letter: g.impact ?? "Not enough data", value: g.value === null ? null : pct(g.value), formula: g.formula, evidence: [] },
+    { heading: "Politician Impact", letter: g.impact ?? "Not enough data", value: g.value === null ? null : pct(g.value), formula: g.formula, evidence: [], notes: [basisLine(g)] },
     ...g.areas.map((a) => ({
       heading: a.label,
       letter: a.letter ?? "Not enough data",
