@@ -7,7 +7,7 @@
   import { initials } from "../politicians/audit.ts";
   import Sources from "./Sources.svelte";
   import head from "../../assets/govbot-head-32.png";
-  import { CUTOFFS_LINE, MIN_LINE, RANK_LINE, RULES, sections, type Grades } from "./scorecard.ts";
+  import { CUTOFFS_LINE, MIN_LINE, RANK_LINE, RULES, rankedAmong, sections, type Grades } from "./scorecard.ts";
 
   let {
     politician,
@@ -32,7 +32,7 @@
       : ranking
         ? `Ranking against every ${g.basis.chamber} member… until then, letters by fixed cutoffs.`
         : g.basis.kind === "peers"
-          ? RANK_LINE.replace("all members", `all ${g.basis.peers} ${g.basis.chamber} members`)
+          ? RANK_LINE.replace("all members", rankedAmong(g.basis))
           : CUTOFFS_LINE,
   );
   const where = $derived(

@@ -20,7 +20,7 @@ export type Grades = {
     areas: Area[];
     /** How the letters were given: by rank among `peers` in the same chamber, or by the
      *  fixed cutoffs when the audit has fewer than RULES.peers.min of them. */
-    basis: { kind: "peers"; peers: number; chamber: string } | { kind: "fixed"; peers: number; chamber: string };
+    basis: { kind: "peers"; peers: number; graded: number; chamber: string } | { kind: "fixed"; peers: number; chamber: string };
   };
 };
 
@@ -226,18 +226,25 @@ export function grade(audit: Audit, issues: string[], chambers: Record<string, P
       const i = table!.keys.indexOf(key);
       return i < 0 ? [] : table!.rows.map((r) => r[i]).filter((v): v is number => v !== null);
     };
-    g.basis = { kind: "peers", peers: table.members, chamber };
+    g.basis = { kind: "peers", peers: table.members, graded: column("impact").length, chamber };
     g.impact = peerLetter(g.value, column("impact"));
     for (const a of g.areas) a.letter = peerLetter(a.value, column(a.key));
   }
   return out;
 }
 
+/** Who the letters rank against: "all 59 State Senate members", or, when some have too few
+ *  records for a Politician Impact, "the 75 of 118 State House members with enough records". */
+export function rankedAmong(b: Grades[string]["basis"]): string {
+  if (b.kind !== "peers" || b.graded >= b.peers) return `all ${b.peers} ${b.chamber} members`;
+  return `the ${b.graded} of ${b.peers} ${b.chamber} members with enough records`;
+}
+
 /** The drawer's line on how the letters were given. */
 export function basisLine(g: Grades[string]): string {
   const b = g.basis;
   return b.kind === "peers"
-    ? `${RANK_LINE.replace("members", `${b.peers} ${b.chamber} members`)} Each number is ranked against theirs, worked out the same way.`
+    ? `${RANK_LINE.replace("all members", rankedAmong(b))} Each number is ranked against theirs, worked out the same way.`
     : `${CUTOFFS_LINE} Fixed cutoffs, because ${b.peers <= 1 ? "no other" : `only ${b.peers}`} ${b.chamber} ${b.peers <= 1 ? "member is" : "members are"} here to rank against (ranking needs ${RULES.peers.min}).`;
 }
 

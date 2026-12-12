@@ -198,3 +198,9 @@ test("chamber rankings: one stamp per data and issues, kept as small tables betw
   assert.equal(saved.at(-1)[0], "s14");
   assert.equal(readRanks(JSON.stringify(withRank(saved, "s14", t))).length, 12, "the same stamp replaces, not adds");
 });
+
+test("the rule says who was ranked when some members have too few records", async () => {
+  const { rankedAmong } = await import("../src/home/scorecard.ts");
+  assert.equal(rankedAmong({ kind: "peers", peers: 59, graded: 59, chamber: "State Senate" }), "all 59 State Senate members");
+  assert.equal(rankedAmong({ kind: "peers", peers: 118, graded: 75, chamber: "State House" }), "the 75 of 118 State House members with enough records");
+});
