@@ -372,3 +372,33 @@ fn a_roster_alias_with_someone_elses_surname_is_not_merged_in() {
     let croke = a["politicians"].as_array().unwrap().iter().find(|p| p["politician"]["name"] == "Margaret Croke").unwrap();
     assert_eq!(croke["attendance"]["roll_calls"], 1, "Zoe's vote is not Margaret's: {croke}");
 }
+
+#[test]
+fn only_the_one_unaccounted_for_member_can_be_called_the_speaker() {
+    // Four seats; floor votes list three names. Croke, Other and Third are listed. Speaker (the fourth) is not.
+    let make = |dir: &std::path::Path, extra_zero: bool| {
+        let mut roster = vec![person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12"), person("ocd-person/h2", "Zoe Other", "Other", "lower", "40"),
+            person("ocd-person/h3", "Tom Third", "Third", "lower", "41"), person("ocd-person/h4", "Sam Speaker", "Speaker", "lower", "7")];
+        if extra_zero { roster.push(person("ocd-person/h5", "Una Unlisted", "Unlisted", "lower", "8")); }
+        // With a second member missing, a name the roster doesn't know keeps the count at seats - 1.
+        let rows: Vec<(&str, &str)> = if extra_zero { vec![("Croke", "yes"), ("Other", "yes"), ("Third", "yes"), ("Ghost", "yes")] } else { vec![("Croke", "yes"), ("Other", "yes"), ("Third", "yes")] };
+        il_workspace(dir, roster, "lower", "2026-05-29", &rows);
+        let repos = dir.join("govbot_data/repos");
+        for k in 0..10 {
+            let id = format!("HB{}", 10 + k);
+            bill(&repos, &id, &[]);
+            let b = repos.join(d(&format!("il-104th/country:us/state:il/sessions/104th/bills/{id}")));
+            write(&b.join("vote_event_logs.jsonl"), &vote_line(&id, "2026-05-30", &rows));
+        }
+        run_audit(dir, &["--state", "il", "--chamber", "lower", "--tags", "housing"])
+    };
+    let code = |a: &Value, name: &str| a["politicians"].as_array().unwrap().iter().find(|p| p["politician"]["name"] == name).unwrap()["attendance"]["reason"]["code"].clone();
+    let dir = tempfile::tempdir().unwrap();
+    let a = make(dir.path(), false);
+    assert_eq!(code(&a, "Sam Speaker"), "speaker_not_listed", "{a}");
+    // A second member with no rows: nobody can be told they are the Speaker.
+    let dir2 = tempfile::tempdir().unwrap();
+    let b = make(dir2.path(), true);
+    assert_eq!(code(&b, "Sam Speaker"), "none_found", "{b}");
+    assert_eq!(code(&b, "Una Unlisted"), "none_found", "{b}");
+}

@@ -552,6 +552,27 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             let modal = sizes.iter().filter(|(_, n)| **n >= 10).map(|(k, _)| *k).max();
             counted[i].presiding_omitted = !pol.office.starts_with("us_") && seats > 1 && modal == Some(seats - 1);
         }
+        // Only with positive evidence: the whole chamber is in this audit, and exactly one member who
+        // was seated by the newest roll call has none. Anyone else with none is just unmatched.
+        let mut groups: BTreeMap<String, (usize, Vec<usize>)> = BTreeMap::new();
+        for &i in &who {
+            let pol = &reps.politicians[i];
+            let g = groups.entry(fam_chamber(pol)).or_default();
+            g.0 += 1;
+            let seated = counted[i].newest_roll_call.as_deref().is_some_and(|n| !pol.start.is_empty() && pol.start.as_str() <= n);
+            if counted[i].rolls == 0 && seated {
+                g.1.push(i);
+            }
+        }
+        for (chamber, (members, zero)) in &groups {
+            let seats: usize = families.iter().filter(|((c, _), _)| c == chamber).map(|(_, n)| *n).sum();
+            let sole = *members == seats && zero.len() == 1;
+            for &i in &who {
+                if &fam_chamber(&reps.politicians[i]) == chamber && !(sole && zero[0] == i) {
+                    counted[i].presiding_omitted = false;
+                }
+            }
+        }
     }
     for (entry, a) in audited.iter_mut().zip(counted) {
         let mut missed = a.missed;
