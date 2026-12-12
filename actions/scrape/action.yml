@@ -115,7 +115,7 @@ runs:
         set -euo pipefail
         # Persist image for later steps (manifest)
         echo "DOCKER_IMAGE=${DOCKER_IMAGE}" >> "${GITHUB_ENV}"
-        # Extract tag portion for manifest (last part after colon, or 'latest')
+        # Tag portion, for scrape-ca.sh only (it always pulls openstates/scrapers:<tag>)
         DOCKER_IMAGE_TAG="${DOCKER_IMAGE##*:}"
         echo "DOCKER_IMAGE_TAG=${DOCKER_IMAGE_TAG}" >> "${GITHUB_ENV}"
 
@@ -199,7 +199,7 @@ runs:
           "date_utc": "${SNAP_DATE}",
           "files": ${COUNT},
           "sha256": "${SHA256}",
-          "source_image": "openstates/scrapers:${DOCKER_IMAGE_TAG}",
+          "source_image": "${DOCKER_IMAGE}",
           "session": "${SCRAPE_SESSION}",
           "scrapers": "${SCRAPE_SCRAPERS:-bills}"
         }
