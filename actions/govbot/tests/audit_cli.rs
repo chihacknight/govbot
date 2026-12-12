@@ -212,3 +212,87 @@ fn an_unreadable_tag_file_is_a_note_not_a_failure() {
     assert!(a["coverage"]["notes"].to_string().contains("could not be read"), "{a}");
     assert_eq!(a["politicians"][0]["votes"].as_array().unwrap().len(), 0);
 }
+
+#[test]
+fn attendance_counts_every_roll_call_and_a_chamber_can_be_audited_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    il_workspace(dir.path(), vec![person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12"), person("ocd-person/h2", "Zoe Other", "Other", "lower", "40")],
+        "lower", "2026-05-29", &[("Croke", "yes"), ("Other", "yes")]);
+    // A bill no issue names: it must count toward attendance, not toward the issue.
+    let repos = dir.path().join("govbot_data/repos");
+    bill(&repos, "HB2", &[]);
+    let b2 = repos.join(d("il-104th/country:us/state:il/sessions/104th/bills/HB2"));
+    write(&b2.join("vote_event_logs.jsonl"), &vote_line("HB2", "2026-05-30", &[("Croke", "not voting"), ("Other", "yes")]));
+
+    let a = run_audit(dir.path(), &["--state", "il", "--chamber", "lower", "--tags", "housing"]);
+    let people = a["politicians"].as_array().unwrap();
+    assert_eq!(people.len(), 2, "the whole chamber: {a}");
+    let croke = people.iter().find(|p| p["politician"]["name"] == "Margaret Croke").unwrap();
+    // On the issue: one roll call (HB1). Attendance: both.
+    assert_eq!(croke["missed"]["roll_calls"], 1, "{croke}");
+    let att = &croke["attendance"];
+    assert_eq!(att["roll_calls"], 2, "{croke}");
+    assert_eq!(att["not_voting"], 1);
+    assert_eq!(att["missed_votes"][0]["bill"]["identifier"], "HB2");
+    assert!(att["missed_votes"][0]["citation"]["path"].as_str().unwrap().contains("HB2"), "{att}");
+    assert_eq!(att["sessions"][0], "il/104th");
+    let other = people.iter().find(|p| p["politician"]["name"] == "Zoe Other").unwrap();
+    assert_eq!(other["attendance"]["not_voting"], 0);
+}
+
+#[test]
+fn an_alderperson_is_read_by_voter_id_and_routine_items_count_for_attendance_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("govbot_data");
+    let ald = serde_json::json!({"ocd_person": "ocd-person/a42", "name": "Ann Alder", "given": "Ann", "family": "Alder", "other_names": ["Alder, Ann"],
+        "party": "", "chamber": "legislature", "district": "42", "start": "2019-05-20"});
+    write(&data.join("roster/chi.json"), &serde_json::json!({"schema": 1, "state": "chi", "generated_at": "x", "people": [ald]}).to_string());
+    let sessions = "chi-legislation/country:us/state:il/place:chicago/sessions/2023-2027";
+    let ws = dir.path().join("ws");
+    write(&ws.join("govbot.yml"), "tags:\n  housing:\n    description: rent\n");
+    let mut scored = serde_json::Map::new();
+    // O1 is real business on housing; O2 is flagged routine by the council's own data.
+    for (id, routine) in [("O1", false), ("O2", true)] {
+        let m = serde_json::json!({"legislative_session": "2023-2027", "identifier": id, "title": format!("{id} housing"), "classification": ["ordinance"],
+            "from_organization": "~{\"classification\": \"legislature\"}", "extras": {"routine": routine},
+            "sponsorships": [{"name": "Alder, Ann", "person_id": "ocd-person/a42", "primary": true, "entity_type": "person", "classification": "primary"}],
+            "actions": [{"description": "Introduced", "date": "2025-02-01", "classification": ["introduction"]}]});
+        let b = data.join("repos").join(d(&format!("{sessions}/bills/{id}")));
+        write(&b.join("metadata.json"), &m.to_string());
+        // The council writes a surname-and-first-name that no index would link; the id is what matters.
+        let vote = serde_json::json!({"id": "v", "chamber": "legislature", "vote_event": {"motion_text": "Passed", "start_date": "2025-03-01", "result": "pass",
+            "organization": "~{\"classification\": \"legislature\"}", "bill_identifier": id, "counts": [],
+            "votes": [{"option": "not voting", "voter_name": "Someone Else Entirely", "voter_id": "ocd-person/a42", "note": ""}]}});
+        write(&b.join("vote_event_logs.jsonl"), &(vote.to_string() + "\n"));
+        scored.insert(id.into(), serde_json::json!({"score": {"final_score": 0.9}}));
+    }
+    write(&ws.join(d("country:us/state:il/place:chicago/sessions/2023-2027/tags/housing.tag.json")),
+        &serde_json::json!({"tag_config": {"threshold": 0.5}, "bills": scored, "scored_bills": ["O1", "O2"]}).to_string());
+
+    let a = run_audit(dir.path(), &["--state", "il", "--ward", "42", "--tags", "housing"]);
+    let p = &a["politicians"][0];
+    assert_eq!(p["politician"]["office"], "alderperson", "{a}");
+    assert_eq!(p["sponsored"].as_array().unwrap().len(), 1, "the routine bill is not involvement: {p}");
+    assert_eq!(p["votes"].as_array().unwrap().len(), 1, "only O1 is an involvement vote: {p}");
+    assert_eq!(p["missed"]["roll_calls"], 2, "attendance still sees the routine roll call: {p}");
+    assert_eq!(p["missed"]["not_voting"], 2);
+    assert_eq!(p["by_tag"]["housing"]["not_voting"], 1, "{p}");
+    assert_eq!(p["votes"][0]["match"]["method"], "voter_id");
+}
+
+#[test]
+fn a_ward_with_no_council_roster_says_why_and_chamber_refuses_a_location() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("ws")).unwrap();
+    let a = run_audit(dir.path(), &["--state", "il", "--ward", "7", "--tags", "housing"]);
+    assert!(a["coverage"]["notes"].to_string().contains("Chicago City Council roster is not downloaded"), "{a}");
+    assert!(!a["coverage"]["notes"].to_string().contains("U.S. roster"), "state and federal gaps stay out of a ward-only audit: {a}");
+    let out = Command::new(env!("CARGO_BIN_EXE_govbot"))
+        .current_dir(dir.path().join("ws"))
+        .args(["audit", "--state", "il", "--chamber", "lower", "--ward", "7", "--tags", "housing", "--govbot-dir"])
+        .arg(dir.path().join("govbot_data"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("can't be combined"), "{}", String::from_utf8_lossy(&out.stderr));
+}

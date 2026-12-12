@@ -215,7 +215,7 @@
         },
         "method": {
           "type": "string",
-          "description": "bioguide, exact_name, reversed_name, unique_surname, surname_initial, surname_only_spelling."
+          "description": "bioguide, exact_name, reversed_name, unique_surname, surname_initial, surname_only_spelling; person_id (a sponsor) and voter_id (a roll-call row) when the data names people by id (Chicago)."
         },
         "as_written": {
           "type": "string",
@@ -298,7 +298,8 @@
         "chamber": {
           "enum": [
             "lower",
-            "upper"
+            "upper",
+            "legislature"
           ]
         },
         "outcome": {
@@ -443,6 +444,73 @@
             "type": "string"
           },
           "description": "e.g. \"No roll-call votes are published for Illinois committee hearings.\""
+        },
+        "attendance": {
+          "type": "object",
+          "description": "Attendance over every roll call of the current session (not only the bills on the issues), counted with the same name matching (alderpeople by the council's voter id). missed_votes lists each one so it can be cited.",
+          "required": [
+            "roll_calls",
+            "not_voting",
+            "share",
+            "sessions",
+            "missed_votes"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "roll_calls": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "not_voting": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "share": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "sessions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "missed_votes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "bill",
+                  "date",
+                  "motion",
+                  "citation"
+                ],
+                "properties": {
+                  "bill": {
+                    "type": "object",
+                    "required": [
+                      "jurisdiction",
+                      "session",
+                      "identifier",
+                      "title",
+                      "deep_link"
+                    ]
+                  },
+                  "date": {
+                    "type": "string"
+                  },
+                  "motion": {
+                    "type": "string"
+                  },
+                  "citation": {
+                    "$ref": "#/definitions/citation"
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -531,7 +599,8 @@
         "chamber": {
           "enum": [
             "lower",
-            "upper"
+            "upper",
+            "legislature"
           ]
         },
         "district": {
@@ -568,7 +637,8 @@
         "state_house",
         "state_senate",
         "us_house",
-        "us_senate"
+        "us_senate",
+        "alderperson"
       ]
     }
   }

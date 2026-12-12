@@ -22,6 +22,7 @@ const CONTRACT: &[(&[&str], &[&str])] = &[
     (&["logs"], &["--join", "--filter", "--limit", "--repos", "--govbot-dir"]),
     (&["tag"], &["--overwrite"]),
     (&["locate"], &["--dry-run"]),
+    (&["reps"], &["--state", "--lower", "--upper", "--cd", "--point-stdin", "--govbot-dir"]),
 ];
 
 const SOURCES: &[(&str, &str)] = &[
@@ -85,7 +86,12 @@ fn contract_matches_the_code() {
             };
             seen += 1;
             for l in &lits {
-                if let Some(f) = l.strip_prefix("--") {
+                // A flag built in a loop ("--{flag}=...") can't be read here; its values are
+                // listed in the loop and checked by the bundled-binary test below.
+                if let Some(f) = l.strip_prefix("--").filter(|f| !f.contains('{') || f.contains('=')) {
+                    if f.starts_with('{') {
+                        continue;
+                    }
                     let f = format!("--{}", f.split('=').next().unwrap_or(""));
                     assert!(flags.contains(&f.as_str()), "{at}: `govbot {}` is called with {f}, which is not in CONTRACT", cmd.join(" "));
                 }

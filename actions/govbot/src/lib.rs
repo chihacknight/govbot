@@ -32,6 +32,7 @@ pub mod update_check;
 pub mod summarize;
 pub mod summary;
 pub mod types;
+pub mod ward;
 pub mod wizard;
 
 pub use config::{Config, ConfigBuilder, JoinOption, SortOrder};

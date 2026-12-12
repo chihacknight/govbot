@@ -80,7 +80,7 @@
   }
   $effect(() => {
     // After a pause, so arrowing through the state list doesn't download a roster per state.
-    if (step !== "where" || !draft.state || rosters[draft.state]) return;
+    if ((step !== "where" && step !== "issues") || !draft.state || rosters[draft.state]) return;
     const code = draft.state;
     const t = setTimeout(() => void loadRosters(code), 600);
     return () => clearTimeout(t);
@@ -96,8 +96,11 @@
   );
 
   // The address lookup: shown only when asked for; the text is dropped once it's answered.
-  let addressOpen = $state(false);
+  let manualOpen = $state(false);
   let address = $state("");
+  let asking = $state(false);
+  let wardNearLine = $state(false);
+  let wardNote = $state("");
   let looking = $state(false);
   let lookupError = $state("");
   let lookupNote = $state("");
@@ -126,18 +129,35 @@
         upper: found.upper || (sameState ? draft.upper : ""),
         cd: found.cd || (sameState ? draft.cd : ""),
       };
+      // Chicago: the ward comes from the point, looked up on this computer; the point isn't kept.
+      draft.ward = undefined;
+      wardNearLine = false;
+      wardNote = "";
+      if (got.point && got.state === "il") {
+        try {
+          const w = JSON.parse(await invoke<string>("locate_ward", { state: got.state, lower: draft.lower, upper: draft.upper, cd: draft.cd, lat: got.point.lat, lon: got.point.lon })) as { ward: string; near_line: boolean; note: string };
+          draft.ward = w.ward || undefined;
+          wardNearLine = w.near_line;
+          wardNote = w.note;
+        } catch {
+          // A ward is a bonus; the districts above stand without it.
+        }
+      }
       const missing = [
         !found.lower && seats(st, "lower").length ? "State House" : "",
         !found.upper && seats(st, "upper").length ? "State Senate" : "",
         !found.cd && seats(us, "lower", got.state).length ? "U.S. House" : "",
       ].filter(Boolean);
-      if (missing.length) lookupNote = `The lookup didn't find your ${missing.join(", ")} district${missing.length > 1 ? "s" : ""}: please pick ${missing.length > 1 ? "them" : "it"} below.`;
-      else addressOpen = false;
+      if (missing.length) {
+        lookupNote = `The lookup didn't find your ${missing.join(", ")} district${missing.length > 1 ? "s" : ""}: please pick ${missing.length > 1 ? "them" : "it"} below.`;
+        manualOpen = true;
+      }
     } catch (e) {
       lookupError = String(e).replace(/^Error: /, "");
     } finally {
       // The address is dropped once it's answered, whether or not the lookup worked.
       address = "";
+      asking = false;
       looking = false;
     }
   }
@@ -365,7 +385,7 @@
     tagDone = {};
     tagLine = {};
     address = "";
-    addressOpen = false;
+    manualOpen = false;
     lookupError = "";
     lookupNote = "";
     getError = "";
@@ -495,24 +515,52 @@
 
 <div class="intro">
   <h1 bind:this={heading} tabindex="-1">
-    {step === "done" ? "Your politicians" : step === "where" ? "Where do you live?" : step === "issues" ? "What do you care about?" : "Getting the data"}
+    {step === "done" ? "Your politicians" : step === "get" ? "Getting your politicians" : "Audit your politicians"}
   </h1>
-  {#if step !== "done"}
-    <ol class="steps" aria-label="Setup">
-      {#each [["where", "Where you live"], ["issues", "Your issues"], ["get", "The data"]] as [s, label], i (s)}
-        <li aria-current={step === s ? "step" : undefined}><span class="n">{i + 1}</span>{label}</li>
-      {/each}
-    </ol>
-  {/if}
 </div>
 
-{#if step === "where"}
+{#if step === "where" || step === "issues"}
   {#if forgetError}<p class="error" role="alert">{forgetError}</p>{/if}
   <section class="pane">
-    <p class="lede">Pick your state and districts. This stays on your computer.</p>
+    <h2 class="sec">Where do you live?</h2>
+    <div class="address">
+      <form class="address-form" onsubmit={(e) => { e.preventDefault(); if (asking) void lookUp(); else if (address.trim()) asking = true; }}>
+        <label class="field" for="address">Your address</label>
+        <div class="row">
+          <input id="address" type="text" bind:value={address} oninput={() => (asking = false)} placeholder="Street, city, state, ZIP" aria-describedby="address-notice" autocomplete="off" spellcheck="false" />
+          {#if !asking}<button class="primary sm" disabled={looking || !address.trim()}>Look up</button>{/if}
+        </div>
+        <!-- Asked on Enter, before anything is sent. -->
+        {#if asking}
+          <p class="notice" id="address-notice" role="alert">Look this up with the U.S. Census? Only the address is sent; it isn't saved.</p>
+          <div class="row">
+            <button class="primary sm" disabled={looking}>{looking ? "Looking up…" : "Yes, look it up"}</button>
+            <button type="button" class="ghost sm" disabled={looking} onclick={() => { asking = false; address = ""; manualOpen = true; }}>No, pick my districts</button>
+          </div>
+        {:else}
+          <p class="small" id="address-notice">Nothing is sent until you say yes.</p>
+        {/if}
+      </form>
+      {#if lookupError}<p class="error" role="alert">{lookupError}</p>{/if}
+      {#if lookupNote}<p class="note" role="alert">{lookupNote}</p>{/if}
+    </div>
+    {#if draft.ward}
+      <p class="note ward">
+        Chicago ward {draft.ward}, from the City of Chicago's ward map
+        (<a href="https://data.cityofchicago.org/d/p293-wvbd" target="_blank" rel="noopener">source</a>), matched on this computer.
+        {#if wardNearLine}Your address is close to a ward line, so check the ward on <a href="https://www.chicago.gov/city/en/depts/dgs/provdrs/ward_boundaries.html" target="_blank" rel="noopener">chicago.gov</a>.{/if}
+      </p>
+    {:else if wardNote}<p class="note ward">{wardNote}</p>{/if}
+    {#if whereDone && !manualOpen}
+      <p class="note found">
+        {[nameOf(draft.state), draft.lower && `State House ${draft.lower}`, draft.upper && `State Senate ${draft.upper}`, draft.cd && `U.S. House ${draft.cd}`].filter(Boolean).join(" · ")}
+      </p>
+    {/if}
+    <details class="manual" bind:open={manualOpen}>
+      <summary>Pick your state and districts by hand</summary>
     <label class="field">
       <span>State</span>
-      <select bind:value={draft.state} onchange={() => { draft.lower = draft.upper = draft.cd = ""; }}>
+      <select bind:value={draft.state} onchange={() => { draft.lower = draft.upper = draft.cd = ""; draft.ward = undefined; wardNearLine = false; wardNote = ""; }}>
         <option value="" disabled>Choose a state</option>
         {#each states as s (s.code)}<option value={s.code}>{s.name}</option>{/each}
       </select>
@@ -559,30 +607,10 @@
       {/if}
     {/if}
 
-    <details class="address" bind:open={addressOpen}>
-      <summary>Don't know your districts? Look up your address</summary>
-      <p class="notice" id="address-notice">
-        This sends the address you type, once, to the U.S. Census Bureau's geocoder
-        (geocoding.geo.census.gov) to find its districts. Govbot keeps only the district numbers,
-        never the address.
-      </p>
-      <form class="address-form" onsubmit={(e) => { e.preventDefault(); void lookUp(); }}>
-        <label class="field" for="address">Your address</label>
-        <div class="row">
-          <input id="address" type="text" bind:value={address} placeholder="Street, city, state, ZIP" aria-describedby="address-notice" autocomplete="off" spellcheck="false" />
-          <button class="primary sm" disabled={looking || !address.trim()}>{looking ? "Looking up…" : "Look up"}</button>
-        </div>
-      </form>
-      {#if lookupError}<p class="error" role="alert">{lookupError}</p>{/if}
-      {#if lookupNote}<p class="note" role="alert">{lookupNote}</p>{/if}
+
     </details>
 
-    <div class="actions">
-      <button class="primary" disabled={!whereDone} onclick={() => go("issues")}>Next: your issues</button>
-    </div>
-  </section>
-{:else if step === "issues"}
-  <section class="pane">
+    <h2 class="sec">What do you care about?</h2>
     <p class="lede">Choose a few. Govbot finds the bills about them on your computer.</p>
     <div class="chips" role="group" aria-label="Issues">
       {#each ISSUES as t (t)}
@@ -597,8 +625,7 @@
       <button class="ghost sm" disabled={!issueTag(other)}>Add</button>
     </form>
     <div class="actions">
-      <button class="ghost" onclick={() => go("where")}>Back</button>
-      <button class="primary" disabled={!draft.issues.length} onclick={() => go("get")}>Next: get the data</button>
+      <button class="primary" disabled={!whereDone || !draft.issues.length} onclick={() => { void go("get"); void getData(); }}>Show my politicians</button>
     </div>
   </section>
 {:else if step === "get"}
@@ -619,7 +646,7 @@
     </ul>
     {#if getError}<p class="error" role="alert">Didn't finish: {getError}</p>{/if}
     <div class="actions">
-      <button class="ghost" onclick={() => go("issues")} disabled={getting}>Back</button>
+      <button class="ghost" onclick={() => go("where")} disabled={getting}>Back</button>
       <button class="primary" onclick={getData} aria-disabled={getting}>{getting ? "Working…" : "Get the data and show my politicians"}</button>
     </div>
   </section>
@@ -779,39 +806,6 @@
   .intro h1:focus {
     outline: none;
   }
-  .steps {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 18px;
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    color: var(--gb-text-muted);
-    font-size: 14px;
-  }
-  .steps li {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .steps li[aria-current="step"] {
-    color: var(--gb-text);
-    font-weight: 600;
-  }
-  .steps .n {
-    display: inline-grid;
-    place-items: center;
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    border: 1px solid var(--gb-border-strong);
-    font-size: 12px;
-  }
-  .steps li[aria-current="step"] .n {
-    background: var(--gb-primary);
-    border-color: var(--gb-primary);
-    color: var(--gb-on-primary, #fff);
-  }
   .pane {
     background: var(--app-pane);
     border: 1px solid var(--app-pane-border);
@@ -861,9 +855,23 @@
   .address {
     margin: 6px 0 4px;
   }
-  .address summary {
+  .manual {
+    margin: 10px 0 4px;
+  }
+  .manual summary {
     cursor: pointer;
+    font-size: 14px;
     color: var(--gb-link, var(--gb-primary));
+  }
+  .sec {
+    font-size: 20px;
+    margin: 18px 0 8px;
+  }
+  .sec:first-child {
+    margin-top: 0;
+  }
+  .found {
+    margin: 8px 0;
   }
   .notice {
     font-size: 13px;

@@ -12,6 +12,8 @@ export type Mine = {
   lower: string;
   upper: string;
   cd: string;
+  /** Chicago ward number, found on this computer from the address's point (never the address). */
+  ward?: string;
   issues: string[];
   /** When the dashboard was last opened (ISO), for "new since you last looked". */
   lastViewed?: string;
@@ -112,6 +114,7 @@ export function readMine(text: string | null): Mine | null {
       lower: s(v.lower),
       upper: s(v.upper),
       cd: s(v.cd),
+      ...(s(v.ward) ? { ward: s(v.ward) } : {}),
       issues,
       lastViewed: typeof v.lastViewed === "string" ? v.lastViewed : undefined,
       scored: typeof v.scored === "string" ? v.scored : undefined,
@@ -151,7 +154,7 @@ export function seats(people: Person[], chamber: "lower" | "upper", state?: stri
 
 /** An address lookup's answer (`govbot locate --dry-run`) as district numbers: "" for a district
  *  it didn't find. Only the numbers are kept, never the address. */
-export function fromLocate(text: string): Pick<Mine, "state" | "lower" | "upper" | "cd"> | null {
+export function fromLocate(text: string): (Pick<Mine, "state" | "lower" | "upper" | "cd"> & { point?: { lat: number; lon: number } }) | null {
   try {
     const v = JSON.parse(text);
     if (typeof v?.state !== "string" || !Array.isArray(v.divisions)) return null;
@@ -164,7 +167,8 @@ export function fromLocate(text: string): Pick<Mine, "state" | "lower" | "upper"
       const n = ocd.slice(ocd.lastIndexOf(":") + 1).replace(/^0+(?=\w)/, "");
       if (n) out[field[kind as keyof typeof field]] = n;
     }
-    return out;
+    const { lat, lon } = v.point ?? {};
+    return typeof lat === "number" && typeof lon === "number" ? { ...out, point: { lat, lon } } : out;
   } catch {
     return null;
   }

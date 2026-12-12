@@ -687,6 +687,7 @@ fn read_vote_event(value: Value, citation_path: String, bill: &BillRecord) -> Op
                 .filter_map(|entry| {
                     let voter_name = entry.get("voter_name").and_then(Value::as_str)?;
                     Some(RawVoteRow {
+                        voter_id: entry.get("voter_id").and_then(Value::as_str).unwrap_or_default().to_string(),
                         voter_name: voter_name.to_string(),
                         option: entry
                             .get("option")
@@ -697,8 +698,7 @@ fn read_vote_event(value: Value, citation_path: String, bill: &BillRecord) -> Op
                             .get("note")
                             .and_then(Value::as_str)
                             .unwrap_or_default()
-                            .to_string(),
-                    })
+                            .to_string(),})
                 })
                 .collect()
         })

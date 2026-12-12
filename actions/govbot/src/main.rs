@@ -448,6 +448,16 @@ enum Command {
         /// Agree that the address is sent to the U.S. Census Bureau
         #[arg(long = "yes-send-to-census")]
         yes_send_to_census: bool,
+        /// A point ("lat,lon", from `govbot locate --dry-run`) to find the Chicago ward of, on
+        /// this computer. Needs --state and the district numbers; nothing is sent anywhere.
+        #[arg(long)]
+        point: Option<String>,
+        /// Read the point ("lat,lon") from stdin instead, so it is not on the command line
+        #[arg(long = "point-stdin")]
+        point_stdin: bool,
+        /// Ward boundaries (GeoJSON) for --point or --address-stdin (default: <data>/wards/chicago.geojson)
+        #[arg(long)]
+        wards: Option<String>,
         /// Govbot directory (default: $CWD/govbot_data, or GOVBOT_DIR env var)
         #[arg(long = "govbot-dir")]
         govbot_dir: Option<String>,
@@ -471,6 +481,13 @@ enum Command {
         /// U.S. House district
         #[arg(long = "cd")]
         cd: Option<String>,
+        /// Chicago ward number (from `govbot reps --point-stdin`): adds that ward's alderperson
+        #[arg(long)]
+        ward: Option<String>,
+        /// Audit every seated member of one chamber instead: lower, upper, us_house or us_senate
+        /// (the U.S. ones are the whole national chamber). --state names the state roster.
+        #[arg(long)]
+        chamber: Option<String>,
         /// Issues (govbot tags), comma separated
         #[arg(long, num_args = 1.., value_delimiter = ',', required = true)]
         tags: Vec<String>,
@@ -1431,7 +1448,7 @@ fn emit_log_entry(
                 let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
                 let tags_dir = cwd
                     .join(layout::folder("country", &country))
-                    .join(layout::folder("state", &state))
+                    .join(layout::state_folders(&state))
                     .join("sessions")
                     .join(&session_id)
                     .join("tags");
@@ -2358,7 +2375,7 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
                     // Determine tags directory
                     let tags_dir = base_output_dir
                         .join(layout::folder("country", &country))
-                        .join(layout::folder("state", &state))
+                        .join(layout::state_folders(&state))
                         .join("sessions")
                         .join(&session_id)
                         .join("tags");
@@ -3243,16 +3260,20 @@ async fn real_main() -> anyhow::Result<()> {
             println!("{}", serde_json::to_string_pretty(&out)?);
             Ok(())
         }
-        Some(Command::Audit { state, lower, upper, cd, tags, since, govbot_dir, tags_dir }) => {
+        Some(Command::Audit { state, lower, upper, cd, ward, chamber, tags, since, govbot_dir, tags_dir }) => {
             let data_dir = get_govbot_dir(govbot_dir)?
                 .parent()
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("govbot_data"));
+            if chamber.is_some() && (lower.is_some() || upper.is_some() || cd.is_some() || ward.is_some()) {
+                anyhow::bail!("--chamber audits a whole chamber; it can't be combined with --lower, --upper, --cd or --ward.");
+            }
             let req = govbot::query::audit::AuditRequest {
                 data_dir,
                 tags_dir: tags_dir.map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")),
                 state: state.to_lowercase(),
-                location: govbot::reps::Location { method: "districts", lower, upper, congressional: cd, point: None, sent_to_census: false },
+                location: govbot::reps::Location { method: "districts", lower, upper, congressional: cd, point: None, ward, ward_near_line: false, sent_to_census: false },
+                chamber,
                 tags,
                 since,
             };
@@ -3260,12 +3281,14 @@ async fn real_main() -> anyhow::Result<()> {
             println!("{}", serde_json::to_string_pretty(&out)?);
             Ok(())
         }
-        Some(Command::Reps { state, lower, upper, cd, address_stdin, yes_send_to_census, govbot_dir, base_url }) => {
+        Some(Command::Reps { state, lower, upper, cd, address_stdin, yes_send_to_census, point, point_stdin, wards, govbot_dir, base_url }) => {
             let data_dir = get_govbot_dir(govbot_dir)?
                 .parent()
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("govbot_data"));
-            let (state, location) = if address_stdin {
+            // The point the ward is looked up from: given, or the geocoder's (never printed for an address).
+            let mut ward_point = None;
+            let (state, mut location) = if address_stdin {
                 if !yes_send_to_census {
                     anyhow::bail!("--address-stdin sends the address to the U.S. Census Bureau's geocoder. Add --yes-send-to-census to agree, or give district numbers instead (--lower, --upper, --cd).");
                 }
@@ -3276,13 +3299,51 @@ async fn real_main() -> anyhow::Result<()> {
                         anyhow::bail!("that address is in {}, not {}", home.state.to_uppercase(), s.to_uppercase());
                     }
                 }
+                ward_point = home.point;
                 let loc = govbot::reps::location_from_home(&home);
                 (home.state.clone(), loc)
             } else {
                 let state = state.ok_or_else(|| anyhow::anyhow!("give --state, or --address-stdin"))?.to_lowercase();
-                (state, govbot::reps::Location { method: "districts", lower, upper, congressional: cd, point: None, sent_to_census: false })
+                let mut loc = govbot::reps::Location { method: "districts", lower, upper, congressional: cd, point: None, ward: None, ward_near_line: false, sent_to_census: false };
+                let point = if point_stdin {
+                    let mut line = String::new();
+                    std::io::stdin().read_line(&mut line)?;
+                    Some(line.trim().to_string())
+                } else {
+                    point
+                };
+                if let Some(p) = &point {
+                    let (lat, lon) = p.split_once(',').ok_or_else(|| anyhow::anyhow!("--point is \"lat,lon\", for example 41.8836,-87.6324"))?;
+                    let (lat, lon): (f64, f64) = (lat.trim().parse()?, lon.trim().parse()?);
+                    if !lat.is_finite() || !lon.is_finite() || lat.abs() > 90.0 || lon.abs() > 180.0 {
+                        anyhow::bail!("--point is out of range: latitude is -90..90, longitude -180..180");
+                    }
+                    if loc.lower.is_none() && loc.upper.is_none() && loc.congressional.is_none() {
+                        anyhow::bail!("--point finds the ward only; give the district numbers too (--lower, --upper, --cd). Turning a point into districts needs boundary files that are not built yet.");
+                    }
+                    ward_point = Some(govbot::reps::Point { lat, lon });
+                    loc.method = "point";
+                    loc.point = ward_point;
+                }
+                (state, loc)
             };
-            let reps = govbot::reps::lookup(&data_dir, &state, location)?;
+            // Only Illinois has wards we know of. A missing ward map is said, not skipped.
+            let mut ward_note = None;
+            if let (true, Some(p)) = (state == "il", ward_point) {
+                let file = wards.map(PathBuf::from).unwrap_or_else(|| data_dir.join("wards").join("chicago.geojson"));
+                match std::fs::read_to_string(&file) {
+                    Ok(text) => {
+                        let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("{}: {e}", file.display()))?;
+                        if let Some(hit) = govbot::ward::ward_hit(&json, p) {
+                            location.ward = Some(hit.ward);
+                            location.ward_near_line = hit.near_line;
+                        }
+                    }
+                    Err(_) => ward_note = Some(format!("The Chicago ward map is not on this computer ({}), so no ward was looked up.", file.display())),
+                }
+            }
+            let mut reps = govbot::reps::lookup(&data_dir, &state, location)?;
+            reps.notes.extend(ward_note);
             println!("{}", serde_json::to_string_pretty(&reps)?);
             Ok(())
         }

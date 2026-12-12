@@ -36,6 +36,11 @@ test("an address lookup gives district numbers only", () => {
   ] });
   assert.deepEqual(fromLocate(text), { state: "il", lower: "12", upper: "6", cd: "7" });
   assert.equal(fromLocate("nope"), null);
+  // `locate --dry-run` also prints the point (once, for the ward lookup); it is passed on, not stored.
+  const withPoint = JSON.stringify({ ...JSON.parse(text), point: { lat: 41.88, lon: -87.63 } });
+  assert.deepEqual(fromLocate(withPoint), { state: "il", lower: "12", upper: "6", cd: "7", point: { lat: 41.88, lon: -87.63 } });
+  assert.equal(readMine(JSON.stringify({ state: "il", ward: "42", issues: [] })).ward, "42");
+  assert.equal(readMine(JSON.stringify({ state: "il", issues: [] })).ward, undefined);
   // Nothing found is "" (the window keeps the person's own picks and says what's missing).
   assert.deepEqual(fromLocate(JSON.stringify({ state: "ne", divisions: [{ ocd: "ocd-division/country:us/state:ne/sldu:12", kind: "sldu" }] })), { state: "ne", lower: "", upper: "12", cd: "" });
   assert.deepEqual(fromLocate(JSON.stringify({ state: "ma", divisions: [] })), { state: "ma", lower: "", upper: "", cd: "" });
