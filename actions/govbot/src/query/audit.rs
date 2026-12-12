@@ -356,7 +356,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                 let mut m = NameMatch::unmatched();
                 m.method = names::MatchMethod::Bioguide;
                 m.confidence = Confidence::High;
-                (Some(m), None)
+                (Some(m), Some(format!("{} was found by member id only (the name alone was ambiguous or not found): roll calls are matched by id, and bills count only where their sponsors list ids.", pol.name)))
             }
             (r, _) => (r, unmatched_note),
         };
@@ -433,7 +433,9 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                         let by_index = r.confidence_for_row(row, scope.as_deref()).is_some_and(|c| c > Confidence::None);
                         // A spelling linked only by surname must also be a member seated by then.
                         let exact = r.knows(&row.voter_name);
-                        (by_index && (exact || seated)) || unique_seated(row)
+                        // A bare surname the name index linked is still no one's when another member answers to it too.
+                        let bare_ok = exact || family_of.get(&pol.id).is_none_or(|f| bare_is_mine(&families, &fam_chamber(pol), f, &row.voter_name));
+                        (by_index && bare_ok && (exact || seated)) || unique_seated(row)
                     };
                     let Some(row) = e.votes.iter().find(|row| usable(row)) else { continue };
                     let mut c = r.confidence_for_row(row, scope.as_deref()).unwrap_or(Confidence::Medium);
@@ -790,6 +792,10 @@ fn count_family(families: &mut BTreeMap<(String, String), usize>, chamber: &str,
 /// part, and nobody else in the chamber has it.
 fn bare_is_mine(families: &BTreeMap<(String, String), usize>, chamber: &str, family: &str, row_name: &str) -> bool {
     let row = fold(row_name);
+    // A whole-surname row is no safer than a part: "Simmons" is nobody's when another member is Simmons-Gessesse.
+    if row == family && families.get(&(chamber.to_string(), format!("p:{}", first_part(&row)))) != Some(&1) {
+        return false;
+    }
     let key = if row == family {
         format!("f:{row}")
     } else if row == first_part(family) {
@@ -824,7 +830,8 @@ fn member_row<'a>(
         }
         let by_index = r.confidence_for_row(row, scope).is_some_and(|c| c > Confidence::None);
         let exact = r.knows(&row.voter_name);
-        (by_index && (exact || seated)) || unique_seated(row)
+        let bare_ok = exact || family_of.get(&pol.id).is_none_or(|f| bare_is_mine(families, &fam_chamber(pol), f, &row.voter_name));
+        (by_index && bare_ok && (exact || seated)) || unique_seated(row)
     })
 }
 
