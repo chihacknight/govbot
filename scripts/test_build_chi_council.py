@@ -54,6 +54,8 @@ insert into personvote values ('1','yes','Quinn, Marty','','ocd-vote/v1','ocd-pe
         acts = [json.loads(line) for line in (d / "action_logs.jsonl").read_text().splitlines()]
         assert acts[0]["bill_id"] == "O2026-0001" and acts[0]["action"]["description"] == "Introduced"
     assert m.folder_name("SO2026 -0001/x") == "SO2026-0001x"
+    assert m.display_name("Moreno, Proco Joe") == "Proco Joe Moreno" and m.display_name("Burnett, Jr., Walter") == "Walter Burnett Jr."
+    assert m.round_coords([[1.123456789, 2.1], [3.0, 4.987654321]]) == [[1.12346, 2.1], [3.0, 4.98765]]
 
 
 if __name__ == "__main__":

@@ -140,18 +140,73 @@ def convert(db_path: Path, out: Path, session: str = "2023", limit: int = 0) -> 
     return n
 
 
+def display_name(name: str) -> str:
+    """"Moreno, Proco Joe" -> "Proco Joe Moreno"; "Burnett, Jr., Walter" -> "Walter Burnett Jr."."""
+    parts = [x.strip() for x in (name or "").split(",")]
+    if len(parts) == 2:
+        return f"{parts[1]} {parts[0]}".strip()
+    if len(parts) == 3:
+        return f"{parts[2]} {parts[0]} {parts[1]}".strip()
+    return name or ""
+
+
+def current_alders(db_path: Path, today: str) -> list[dict]:
+    """The seated ward aldermen: ward, name, photo and OCD ids (people.json style), ordered by ward."""
+    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    db.row_factory = sqlite3.Row
+    rows = db.execute("select p.id pid, p.name, p.image, po.label, po.division_id, m.start_date, m.end_date from membership m "
+                      "join person p on p.id=m.person_id join post po on po.id=m.post_id "
+                      "where po.role='Alderman' and (m.end_date='' or m.end_date>?) and m.start_date<=?", (today, today)).fetchall()
+    out = {}
+    for r in rows:
+        ward = int(re.sub(r"\D", "", r["label"]))
+        out[ward] = {"ward": ward, "name": display_name(r["name"]), "sort_name": r["name"], "ocd_id": r["pid"], "photo": r["image"] or "",
+                     "division_id": r["division_id"], "term_start": r["start_date"], "term_end": r["end_date"], "chamber": "alderperson",
+                     "source": "Chicago City Council via DataMade chicago-council-scrapers (Councilmatic)"}
+    return [out[w] for w in sorted(out)]
+
+
+def round_coords(c):
+    return [round(c[0], 5), round(c[1], 5)] if isinstance(c[0], (int, float)) else [round_coords(x) for x in c]
+
+
+def ward_geojson(src: Path, alders: list[dict]) -> dict:
+    """The city's ward boundaries (Chicago Data Portal, 2023 map) with each ward's alderperson on it; coordinates to 5 decimals (~1 m)."""
+    by_ward = {a["ward"]: a for a in alders}
+    feats = []
+    for f in json.loads(src.read_text(encoding="utf-8"))["features"]:
+        w = int(f["properties"]["ward"])
+        a = by_ward.get(w, {})
+        feats.append({"type": "Feature", "properties": {"ward": w, "division_id": f"ocd-division/country:us/state:il/place:chicago/ward:{w}",
+                                                        "alder": a.get("name", ""), "alder_ocd_id": a.get("ocd_id", "")},
+                      "geometry": {"type": f["geometry"]["type"], "coordinates": round_coords(f["geometry"]["coordinates"])}})
+    feats.sort(key=lambda x: x["properties"]["ward"])
+    return {"type": "FeatureCollection", "name": "Chicago wards (2023 map, City of Chicago Data Portal)", "features": feats}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db", required=True, help="chicago_council.db (DataMade nightly)")
     ap.add_argument("--out", required=True, help="folder to write (a data repo root)")
     ap.add_argument("--session", default="2023", help="legislative session identifier (default: the 2023-2027 term)")
     ap.add_argument("--limit", type=int, default=0, help="only the first N bills (testing)")
+    ap.add_argument("--wards", help="ward boundaries GeoJSON from the Chicago Data Portal (dataset p293-wvbd, GeoJSON export): also write lookup/chicago-wards.geojson and lookup/chicago-alders.json")
+    ap.add_argument("--today", default="", help="date for 'currently seated' (default: today)")
     args = ap.parse_args(argv)
     if not Path(args.db).exists():
         print(f"error: {args.db} not found", file=sys.stderr)
         return 1
     n = convert(Path(args.db), Path(args.out), args.session, args.limit)
     print(f"{n} bills written to {args.out}")
+    if args.wards:
+        import datetime
+        today = args.today or datetime.date.today().isoformat()
+        alders = current_alders(Path(args.db), today)
+        look = Path(args.out) / "lookup"
+        look.mkdir(parents=True, exist_ok=True)
+        (look / "chicago-alders.json").write_text(json.dumps(alders, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        (look / "chicago-wards.geojson").write_text(json.dumps(ward_geojson(Path(args.wards), alders), separators=(",", ":")), encoding="utf-8")
+        print(f"lookup: {len(alders)} alderpersons, wards geojson")
     return 0
 
 
