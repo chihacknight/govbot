@@ -11,6 +11,8 @@ Outputs, in docs/src/dashboard/assets/govbot/:
     govbot-body.webp (300 px tall) / .png (400 px tall)
         the Chicago-star cap robot alone, full body, trimmed tight, no signature: the site logo (header, footer, hub, feed avatar)
     govbot-head-32.png (favicon), govbot-touch-180.png (touch icon: the full body on white)
+    apps/desktop/assets/govbot-icon.png
+        Govbot Desktop's app icon source: the Chicago robot alone on transparency, filling a 1024 square
         square crop of the Chicago-star cap robot's head and hat, for the favicon and touch icon only (a full body is illegible at 32 px)
 
 How the paper becomes transparent: each robot's ink outline is closed, so everything inside it
@@ -41,6 +43,7 @@ SIGNATURE = (1140, 945, 1235, 1015)  # where Erin signed the Chicago drawing, in
 BODY_HEIGHT = (300, 400)    # .webp is for the pages (header, footer, hub, feed), .png is for outside sites
 FOOT_GROW = 5    # a foot's blob grows by this much to reach its outline
 SHADOW_Y = 945   # source row below which small gaps are shadow grain, not robot
+APP_ICON = ROOT / "apps/desktop/assets/govbot-icon.png"  # Govbot Desktop's icon source (`npx tauri icon`)
 
 
 def hull(mask):
@@ -55,7 +58,7 @@ def hull(mask):
     return np.asarray(im) > 0
 
 
-def cut_out(rgb):
+def cut_out(rgb, with_body=False):
     import numpy as np
     from scipy import ndimage as ndi
     a = np.asarray(rgb, dtype=np.float32)
@@ -94,7 +97,28 @@ def cut_out(rgb):
     colour = 255.0 - (255.0 - a) / safe
     colour = np.where((alpha > 0.999)[..., None], a, colour)
     out = np.dstack([np.clip(colour, 0, 255), alpha * 255.0]).round().astype(np.uint8)
-    return out
+    return (out, body) if with_body else out
+
+
+def app_icon(rgb, size=1024, fill=0.94):
+    """Govbot Desktop's app icon: the Chicago robot alone on transparency (no paper, no pencil
+    shadow, no signature), as large as the square allows. `npx tauri icon` makes every size from it."""
+    import numpy as np
+    from PIL import Image
+    from scipy import ndimage as ndi
+    out, body = cut_out(rgb, with_body=True)
+    above_feet = np.arange(out.shape[0])[:, None] < SHADOW_Y
+    keep = above_feet | ndi.binary_dilation(body, iterations=2)
+    out[..., 3] = np.where(keep, out[..., 3], 0)
+    robot = Image.fromarray(out, "RGBA").crop((740, 0, 1335, out.shape[0]))
+    sig = (SIGNATURE[0] - 740, SIGNATURE[1], SIGNATURE[2] - 740, SIGNATURE[3])
+    robot.paste((0, 0, 0, 0), sig)
+    robot = robot.crop(robot.getchannel("A").point(lambda v: 255 if v > 30 else 0).getbbox())
+    scale = size * fill / max(robot.size)
+    robot = robot.resize((round(robot.width * scale), round(robot.height * scale)), Image.LANCZOS)
+    icon = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    icon.alpha_composite(robot, ((size - robot.width) // 2, (size - robot.height) // 2))
+    return icon
 
 
 def main(argv=None):
@@ -146,6 +170,8 @@ def main(argv=None):
     icon = Image.new("RGBA", (180, 180), (255, 255, 255, 255))
     icon.alpha_composite(small, ((180 - small.width) // 2, pad))
     icon.convert("RGB").save(ART / f"{TOUCH}.png", optimize=True)
+    app_icon(rgb).save(APP_ICON, optimize=True)
+    print("app icon", APP_ICON.relative_to(ROOT))
     return 0
 
 
