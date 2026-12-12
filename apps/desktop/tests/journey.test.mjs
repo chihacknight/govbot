@@ -128,3 +128,10 @@ test("only this setup's jobs make up its steps: an old failure or old chambers d
   assert.equal(s.state, "current");
   assert.equal(s.part, "1 of 2 chambers", "old chambers don't inflate the count");
 });
+
+test("a step's doing words can depend on which of its jobs is running", async () => {
+  const { stepFromJobs } = await import("../src/home/journey.ts");
+  const def = { id: "c", label: "Congress", match: (k) => k.startsWith("tag:usa|") || k.startsWith("download:usa:"), doing: (k) => (k.startsWith("tag:") ? "Finding Congress's bills on Housing" : undefined) };
+  assert.equal(stepFromJobs(def, [job({ key: "tag:usa|housing|", steps: ["Finding your bills"], started: 1 })]).doing, "Finding Congress's bills on Housing");
+  assert.equal(stepFromJobs(def, [job({ key: "download:usa:current", steps: ["Downloading"], started: 1 })]).doing, "Downloading");
+});

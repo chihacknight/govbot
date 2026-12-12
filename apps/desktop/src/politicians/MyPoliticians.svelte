@@ -507,6 +507,7 @@
         journey,
         parts: haveCode("usa") ? 1 : 2,
         partUnit: "parts",
+        doing: (k) => (k.startsWith("tag:usa|") ? `Finding Congress's bills on ${issueWords(m.issues)}` : undefined),
         already: !congressPending ? "ready" : undefined,
         skip: congressAsk ? "waiting for you to ask" : undefined,
       },

@@ -42,8 +42,9 @@ export type StepDef = {
   label: string;
   /** "Downloaded Illinois", once done; else `label`. */
   doneLabel?: string;
-  /** What it's doing while it runs, when the job's own step name isn't the best words. */
-  doing?: string;
+  /** What it's doing while it runs, when the job's own step name isn't the best words; a
+   *  function picks words by the job's key (a step made of a download and a tag). */
+  doing?: string | ((key: string) => string | undefined);
   match: (key: string) => boolean;
   /** Only jobs of this journey (one setup) count; a job with no journey (a download from
    *  Settings) still does. */
@@ -71,7 +72,7 @@ export function stepFromJobs(def: StepDef, all: Job[], left: Record<string, numb
     return {
       ...base,
       state: "current",
-      doing: running.state === "queued" ? "Waiting for the work before it" : (def.doing ?? running.steps[running.step] ?? running.title),
+      doing: running.state === "queued" ? "Waiting for the work before it" : ((typeof def.doing === "function" ? def.doing(running.key) : def.doing) ?? running.steps[running.step] ?? running.title),
       // Counts only out of a known total: a count with nothing to compare it to tells nobody
       // where things stand (and a CLI's raw line count isn't bills).
       ...(c && c.total ? { done: c.done, total: c.total, unit: c.unit, leftSec: left[running.id] ?? null } : {}),
