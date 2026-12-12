@@ -1,4 +1,24 @@
+import io
 from typing import Optional, Tuple
+
+# A PDF over either limit gets a lighter read (_extract_large_text): text page by page with one tool, and no
+# check for struck-through words (that check compares every ruled line with every character, page by page).
+# Why: on 2026-12-12 one MA document, a pension board's fiscal-year report of tables (HD5904), took govbot
+# extract to 6.3 GB in 12 minutes on the home runner before it was stopped. A capped document says so in its
+# text's header (large_header_line), and the substance builder turns that into a caveat.
+MAX_FULL_READ_PAGES = 300
+MAX_FULL_READ_BYTES = 20_000_000
+LARGE_HEADER = "Large Document"
+
+
+def _closing_pages(pdf):
+    """pdfplumber's pages one at a time, each closed once the loop moves on (or stops): a page keeps its parsed
+    layout until closed, so reading `pdf.pages` straight through holds every page's at once (MA's 6.3 GB)."""
+    for page in pdf.pages:
+        try:
+            yield page
+        finally:
+            page.close()
 
 
 def _extract_pages_text(pdf_bytes: bytes) -> Tuple[Optional[str], Optional[str]]:
@@ -12,7 +32,7 @@ def _extract_pages_text(pdf_bytes: bytes) -> Tuple[Optional[str], Optional[str]]
         import pdfplumber
 
         with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-            text_parts = [p.extract_text() for p in pdf.pages]
+            text_parts = [p.extract_text() for p in _closing_pages(pdf)]
             text = "\n\n".join(t for t in text_parts if t)
             if text:
                 print(f"   ✅ Successfully extracted PDF text using pdfplumber")
@@ -85,7 +105,7 @@ def _has_visual_markup(pdf_bytes: bytes) -> bool:
 
     try:
         with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
-            for page in pdf.pages:
+            for page in _closing_pages(pdf):
                 chars = page.chars
                 if not chars:
                     continue
@@ -129,6 +149,64 @@ def _has_visual_markup(pdf_bytes: bytes) -> bool:
     return False
 
 
+def _page_count(pdf_bytes: bytes) -> Optional[int]:
+    """The number of pages, without reading any page's content; None if it can't be told."""
+    try:
+        import fitz  # PyMuPDF
+
+        with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+            return doc.page_count
+    except ImportError:
+        pass
+    except Exception:
+        return None
+    try:
+        import pdfplumber
+
+        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+            return len(pdf.pages)
+    except Exception:
+        return None
+
+
+def _extract_large_text(pdf_bytes: bytes) -> Tuple[Optional[str], Optional[str]]:
+    """Text of a PDF over the full-read limits, one page at a time: PyMuPDF (fast, frees each page),
+    else pdfplumber with each page closed. (text, tool), or (None, None)."""
+    try:
+        import fitz  # PyMuPDF
+
+        with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+            text = "\n\n".join(t for t in (page.get_text() for page in doc) if t)
+        if text:
+            print(f"   ✅ Extracted large PDF's text using PyMuPDF")
+            return text, "PyMuPDF"
+    except ImportError:
+        pass
+    except Exception as e:
+        print(f"   ⚠️ PyMuPDF failed: {e}")
+    try:
+        import pdfplumber
+
+        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+            text = "\n\n".join(t for t in (p.extract_text() for p in _closing_pages(pdf)) if t)
+        if text:
+            print(f"   ✅ Extracted large PDF's text using pdfplumber")
+            return text, "pdfplumber"
+    except ImportError:
+        pass
+    except Exception as e:
+        print(f"   ⚠️ pdfplumber failed: {e}")
+    return None, None
+
+
+def large_header_line(large: dict) -> str:
+    """The *_extracted.txt header line for a document read the light way (the substance builder reads it)."""
+    pages = large.get("pages")
+    return (f"{LARGE_HEADER}: {pages if pages is not None else 'unknown'} pages, {large['bytes']} bytes -- over "
+            f"govbot's full-read limit ({MAX_FULL_READ_PAGES} pages or {MAX_FULL_READ_BYTES} bytes): text read page "
+            f"by page with one tool; not checked for struck-through (deleted) words.\n")
+
+
 def extract_pdf(url: str, download_with_retry_func) -> Optional[dict]:
     """
     Download and extract a PDF bill document in one pass.
@@ -145,7 +223,11 @@ def extract_pdf(url: str, download_with_retry_func) -> Optional[dict]:
         or "PyMuPDF"), or None when there's no text
       - has_visual_markup: cheap geometry-based signal for whether this
         document likely contains redline (strikethrough/underline) markup
-        that plain text extraction can't faithfully represent
+        that plain text extraction can't faithfully represent (always False
+        for a large document: the check isn't run)
+      - large: None, or {"pages", "bytes"} when the document is over
+        MAX_FULL_READ_PAGES or MAX_FULL_READ_BYTES and got the lighter read
+        (_extract_large_text, no markup check); large_header_line says so
 
     Returns None only if the download itself failed -- distinct from a
     successful download with unparseable content (see "text" above),
@@ -157,7 +239,17 @@ def extract_pdf(url: str, download_with_retry_func) -> Optional[dict]:
         return None
 
     raw_bytes = response.content
-    text, tool = _extract_pages_text(raw_bytes)
+    pages = _page_count(raw_bytes)
+    large = None
+    if len(raw_bytes) > MAX_FULL_READ_BYTES or (pages or 0) > MAX_FULL_READ_PAGES:
+        large = {"pages": pages, "bytes": len(raw_bytes)}
+        print(f"   📚 Large PDF ({pages} pages, {len(raw_bytes)} bytes): text page by page with one tool, "
+              f"no check for struck-through words")
+        text, tool = _extract_large_text(raw_bytes)
+        markup = False
+    else:
+        text, tool = _extract_pages_text(raw_bytes)
+        markup = _has_visual_markup(raw_bytes)
     if not text:
         print(f"   ⚠️ No PDF parsing libraries available or all failed")
 
@@ -165,5 +257,6 @@ def extract_pdf(url: str, download_with_retry_func) -> Optional[dict]:
         "raw_bytes": raw_bytes,
         "text": text,
         "tool": tool,
-        "has_visual_markup": _has_visual_markup(raw_bytes),
+        "has_visual_markup": markup,
+        "large": large,
     }
