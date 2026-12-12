@@ -8,6 +8,7 @@
   import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
   import { isMac, os, restartClaude, revealLabel } from "../platform";
   import { downloadProgress } from "../progress";
+  import { STARTER_KEY, starterPicks } from "../starter";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
@@ -375,6 +376,34 @@
     return data(j, p, "download");
   }
 
+  // The first launch on Windows downloads five places (src/starter.ts), so the Explorer has
+  // bills to show straight away. Once ever: the flag is set before the first download, so
+  // deleting them later never brings them back.
+  let starter = $state<{ codes: string[]; names: string[]; at: number; failed: string[]; done: boolean } | null>(null);
+  async function startStarter() {
+    if (os !== "windows" || !items) return;
+    try {
+      if (localStorage.getItem(STARTER_KEY)) return;
+      localStorage.setItem(STARTER_KEY, new Date().toISOString());
+    } catch {
+      return;
+    }
+    const codes = starterPicks(items);
+    if (!codes.length) return;
+    const names = codes.map((c) => items?.find((j) => j.code === c)?.name ?? c.toUpperCase());
+    starter = { codes, names, at: 0, failed: [], done: false };
+    for (const [i, code] of codes.entries()) {
+      starter.at = i;
+      if (await downloadCurrent(code)) starter.failed.push(names[i]);
+    }
+    starter.done = true;
+  }
+  const starterLine = $derived.by(() => {
+    if (!starter || starter.done) return "";
+    const line = working[`${starter.codes[starter.at]}:current`];
+    return line ? (downloadProgress(line)?.label ?? line) : "";
+  });
+
   // GitHub reports a repository's packed size in KB; the files on disk come to about that much
   // or more. One request per archive the person asks about, so the unauthenticated limit is fine.
   async function askArchive(j: Jurisdiction, p: Part) {
@@ -492,7 +521,8 @@
         setupError = String(e);
       }
       await refreshStatus();
-      refreshLibrary(true);
+      await refreshLibrary(true);
+      void startStarter();
     })();
     return () => {
       window.removeEventListener("scroll", onScroll);
@@ -549,6 +579,18 @@
     {/if}
     {#if setupError}
       <p class="note error" role="alert">Setup didn't finish: {setupError}</p>
+    {/if}
+    <!-- One line each: .note keeps the text's own line breaks (pre-wrap). -->
+    {#if starter && !starter.done}
+      <p class="note ok" role="status"><b>Getting you started:</b> downloading {starter.names.length} places to explore ({starter.names.join(", ")}). Now {starter.names[starter.at]}, {starter.at + 1} of {starter.names.length}{starterLine ? `: ${starterLine.replace(/[.…]+$/, "")}` : ""}. You can use Govbot meanwhile; each place shows up in the Explorer as it finishes.</p>
+    {:else if starter}
+      <div class="note ok explore-next" role="status">
+        <span>{starter.failed.length ? `Downloaded ${starter.names.length - starter.failed.length} of ${starter.names.length} places. ${starter.failed.join(", ")} didn't download; try again from Data on Home.` : `${starter.names.join(", ")} are downloaded and ready to explore.`}</span>
+        <span class="starter-acts">
+          <button class="primary sm" onclick={() => { starter = null; exploreRequest = null; screen = "explorer"; }}>Open the Explorer</button>
+          <button class="ghost sm" onclick={() => (starter = null)}>Dismiss</button>
+        </span>
+      </div>
     {/if}
 
     {#if politiciansOpened}
@@ -1034,7 +1076,7 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  /* The Explorer's pill toggles (Map / Bills / People, and the map's Map / List). */
+  /* The Explorer's pill toggles (Map / List / Bills / Topics / People). */
   :global(.tabs) {
     display: flex;
     gap: 2px;
@@ -1228,6 +1270,11 @@
     border: 1px solid var(--gb-border-strong);
     white-space: pre-wrap;
     word-break: break-word;
+  }
+  .starter-acts {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
   }
   :global(.note.ok) {
     border-color: var(--gb-primary);

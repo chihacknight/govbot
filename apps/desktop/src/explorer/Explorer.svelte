@@ -9,6 +9,7 @@
   import SearchAll from "./SearchAll.svelte";
   import PeopleView from "./PeopleView.svelte";
   import MapView from "./MapView.svelte";
+  import TopicsView from "./TopicsView.svelte";
   import type { Jurisdiction } from "./map.ts";
   import { resetRosters } from "./rosterStore.ts";
   import RecentStrip from "./RecentStrip.svelte";
@@ -65,18 +66,39 @@
 
   /** The picker's "All downloaded" choice: one search box over every jurisdiction. */
   const ALL = "*";
-  /** Map (every state, shaded by its bills), Bills (the table and search) or People
-   *  (legislators from the roster, and their bills). The last one used is remembered. */
-  type Tab = "map" | "bills" | "people";
+  /** Map (every state, shaded by its bills), List (the same as a table), Bills (the table and
+   *  search), Topics (the bills by topic) or People (legislators from the roster, and their
+   *  bills). The last one used is remembered. */
+  const TABS = [
+    ["map", "Map"],
+    ["list", "List"],
+    ["bills", "Bills"],
+    ["topics", "Topics"],
+    ["people", "People"],
+  ] as const;
+  type Tab = (typeof TABS)[number][0];
   const TAB_KEY = "govbot-explorer-tab";
   const savedTab = localStorage.getItem(TAB_KEY);
-  let tab = $state<Tab>(savedTab === "bills" || savedTab === "people" ? savedTab : "map");
+  let tab = $state<Tab>(TABS.some(([t]) => t === savedTab) ? (savedTab as Tab) : "map");
   $effect(() => localStorage.setItem(TAB_KEY, tab));
   /** A state chosen on the map: its bills. */
   function explore(c: string) {
     code = c;
     tab = "bills";
     void toHeading();
+  }
+  /** A place's bills on one topic (from the Topics tab). Applied once its catalog is read,
+   *  since opening another place starts its filters fresh. */
+  let wantTopic: string | null = null;
+  function exploreTopic(c: string, topic: string) {
+    wantTopic = topic;
+    explore(c);
+  }
+  // Bumped when the Topics tab sorted bills by topic: the catalogs read before lack them.
+  let tagged = $state(0);
+  function retagged() {
+    cache.clear();
+    tagged++;
   }
   // When the screen changes under the focused button (a state chosen on the map or on Home),
   // focus goes to the heading, so a screen reader says where it is and Tab carries on from
@@ -145,9 +167,9 @@
   // The table's catalog, read only when Bills is showing: behind the map it would read a
   // big state's every row for nothing (the map's counts come from explorer_overview).
   $effect(() => {
-    if (tab === "map") return;
+    if (tab === "map" || tab === "list" || tab === "topics") return;
     const place = places.find((p) => p.code === code);
-    const key = place ? `${folder}|${place.code}|${place.stamp}` : "";
+    const key = place ? `${folder}|${place.code}|${place.stamp}|${tagged}` : "";
     untrack(() => load(place, key));
   });
 
@@ -167,6 +189,7 @@
     const hit = cache.get(key);
     if (hit) {
       loaded = hit;
+      takeTopic();
       return;
     }
     loading = true;
@@ -178,7 +201,10 @@
       const catalog = JSON.parse(await invoke<string>("explorer_catalog", { codes: [place.code] })) as Catalog;
       const entry = { code: place.code, catalog, ix: index(catalog.bills) };
       cache.set(key, entry);
-      if (mine === call) loaded = entry;
+      if (mine === call) {
+        loaded = entry;
+        takeTopic();
+      }
     } catch (e) {
       if (mine === call) {
         loaded = null;
@@ -188,6 +214,12 @@
       clearTimeout(timer);
       if (mine === call) loading = false;
     }
+  }
+
+  function takeTopic() {
+    if (!wantTopic) return;
+    filters.topics = [wantTopic];
+    wantTopic = null;
   }
 
   function resetFilters() {
@@ -245,19 +277,23 @@
     <div class="title-row">
       <!-- Names the state, so focus landing here after one is chosen says which. -->
       <h1 bind:this={heading} tabindex="-1">
-        {tab === "people" ? "Explore people" : tab === "map" ? "Explore your downloads" : place ? `Explore bills: ${place.name}` : "Explore bills"}
+        {tab === "people" ? "Explore people" : tab === "topics" ? "Explore topics" : tab === "bills" && place ? `Explore bills: ${place.name}` : "Explore bills"}
       </h1>
       {#if places.length}
         <div class="tabs" role="group" aria-label="What to explore">
-          <button aria-pressed={tab === "map"} onclick={() => (tab = "map")}>Map</button>
-          <button aria-pressed={tab === "bills"} onclick={() => (tab = "bills")}>Bills</button>
-          <button aria-pressed={tab === "people"} onclick={() => (tab = "people")}>People</button>
+          {#each TABS as [t, label] (t)}
+            <button aria-pressed={tab === t} onclick={() => (tab = t)}>{label}</button>
+          {/each}
         </div>
       {/if}
     </div>
     <p class="lede">
       {tab === "map"
         ? "Every state, shaded by how many bills you downloaded for it. Click one to see its bills. Read from this computer."
+        : tab === "list"
+        ? "Every place Govbot has, with how many bills you downloaded for each. Read from this computer."
+        : tab === "topics"
+        ? "Your downloaded bills by topic. Choose a place under a topic to see those bills. Read from this computer."
         : tab === "people"
         ? "Legislators in the places you downloaded, with their party, district and bills. Read from this computer; each roster is downloaded once."
         : "Search and browse the legislation in your folder. Everything here is read from this computer."}
@@ -278,9 +314,13 @@
       </p>
       <button class="primary" onclick={() => goToData()}>Download a state</button>
     </section>
-  {:else if tab === "map"}
-    <section class="pane" aria-label="Map">
-      <MapView {places} {jurisdictions} {folder} onexplore={explore} ondownload={goToData} />
+  {:else if tab === "map" || tab === "list"}
+    <section class="pane" aria-label={tab === "map" ? "Map" : "List"}>
+      <MapView {places} {jurisdictions} {folder} view={tab} onexplore={explore} ondownload={goToData} />
+    </section>
+  {:else if tab === "topics"}
+    <section class="pane" aria-label="Topics">
+      <TopicsView {places} {folder} onopen={exploreTopic} ontagged={retagged} />
     </section>
   {:else if tab === "people"}
     <section class="pane" aria-label="People">

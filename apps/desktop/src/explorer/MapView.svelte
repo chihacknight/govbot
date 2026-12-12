@@ -7,7 +7,8 @@
 
 <script lang="ts">
   // The Explorer's map: every state, coloured by how many bills you downloaded for it, with
-  // Congress and the territories as chips beside it, and a list view of the same thing. The
+  // Congress and the territories as chips beside it, or (`view` "list", the Explorer's List
+  // tab) a table of the same thing. The
   // rules are the website's old Explore Legislation map (src/explorer/map.ts); counts come
   // from the explorer_overview command (src-tauri/src/overview.rs). The Explorer's one
   // Recent list is RecentStrip, on the Bills tab.
@@ -25,10 +26,9 @@
     folder: string;
     onexplore: (code: string) => void;
     ondownload: (j: Jurisdiction) => void;
+    view: "map" | "list";
   };
-  let { places, jurisdictions, folder, onexplore, ondownload }: Props = $props();
-
-  let view = $state<"map" | "list">("map");
+  let { places, jurisdictions, folder, onexplore, ondownload, view }: Props = $props();
   let geo = $state.raw<Geo | null>(null);
   let overview = $state.raw<Overview | null>(null);
   let error = $state("");
@@ -119,15 +119,9 @@
   });
 </script>
 
-<div class="head">
-  <div class="tabs" role="group" aria-label="Show as">
-    <button aria-pressed={view === "map"} onclick={() => (view = "map")}>Map</button>
-    <button aria-pressed={view === "list"} onclick={() => (view = "list")}>List</button>
-  </div>
-  {#if overview}
-    <p class="total"><b>{thousands(total)}</b> {total === 1 ? "bill" : "bills"} on this computer</p>
-  {/if}
-</div>
+{#if overview}
+  <p class="total"><b>{thousands(total)}</b> {total === 1 ? "bill" : "bills"} on this computer</p>
+{/if}
 
 {#if error || geoError}
   <p class="error" role="alert">{geoError ? `Couldn't load the map: ${geoError}` : `Couldn't read what's downloaded: ${error}`}</p>
@@ -177,16 +171,23 @@
   </div>
   <p class="hint" aria-hidden="true">{hoverLine}</p>
   {#if chips.length}
-    <div class="chips">
-      <span class="over">Congress, DC and territories</span>
-      {#each chips as j (j.code)}
-        {@const l = lv(j.code)}
-        {@const name = j.code === "usa" ? "Congress" : j.name}
-        <button class="chip" class:here={l !== -1} aria-label={label(j.code, name)} onclick={() => choose(j.code)}>
-          <span class="sw" style:background={l === -1 ? hatch : FILL[l]} aria-hidden="true"></span>
-          {name}{#if counts.has(j.code)}<span class="n">{thousands(counts.get(j.code) ?? 0)}</span>{/if}
-        </button>
-      {/each}
+    <!-- Too small (or not on the map at all) to click there, so each is a full button with
+         what it does on it: Explore when it's here, Download when it isn't. -->
+    <div class="more">
+      <h2 class="over">Also: Congress, DC and territories</h2>
+      <p class="sub">Not on the map. Choose one to explore its bills or download it.</p>
+      <div class="chips">
+        {#each chips as j (j.code)}
+          {@const l = lv(j.code)}
+          {@const name = j.code === "usa" ? "Congress" : j.name}
+          <button class="chip" class:here={l !== -1} aria-label={label(j.code, name)} onclick={() => choose(j.code)}>
+            <span class="sw" style:background={l === -1 ? hatch : FILL[l]} aria-hidden="true"></span>
+            <span class="nm">{name}</span>
+            {#if counts.has(j.code)}<span class="n">{thousands(counts.get(j.code) ?? 0)} bills</span>{/if}
+            <span class="go" aria-hidden="true">{here(j.code) ? "Explore →" : "Download ↓"}</span>
+          </button>
+        {/each}
+      </div>
     </div>
   {/if}
   <!-- Hidden from screen readers: each state's name already says its count. -->
@@ -222,15 +223,8 @@
 {/if}
 
 <style>
-  .head {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    flex-wrap: wrap;
-    margin-bottom: 14px;
-  }
   .total {
-    margin: 0;
+    margin: 0 0 14px;
   }
   .total b {
     font-size: 20px;
@@ -287,50 +281,77 @@
     color: var(--gb-text-muted);
     font-size: 13px;
   }
-  .chips {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    flex-wrap: wrap;
-    margin-top: 10px;
+  .more {
+    margin-top: 14px;
+    padding: 14px 16px 16px;
+    border: 1px solid var(--gb-border);
+    border-radius: 12px;
+    background: var(--app-inset);
   }
   .over {
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.11em;
-    text-transform: uppercase;
-    color: var(--gb-text-muted);
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .sub {
+    margin: 2px 0 10px;
+    font-size: 13px;
+  }
+  .chips {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
   }
   /* The chips sit on the page, not the dark map: page colours, with the map's fill as a
-     swatch. One that isn't here is dashed and muted. */
+     swatch. Each is a clear button: solid border, its action written on it, a lift on hover. */
   .chip {
     font: inherit;
-    font-size: 13px;
+    font-size: 14px;
     display: inline-flex;
     gap: 8px;
     align-items: center;
-    padding: 5px 12px;
-    border-radius: var(--gb-radius-pill);
-    border: 1px dashed var(--gb-border-strong);
-    background: none;
-    color: var(--gb-text-muted);
+    min-height: 40px;
+    padding: 6px 14px;
+    border-radius: 10px;
+    border: 2px solid var(--gb-border-strong);
+    background: var(--app-pane);
+    color: var(--gb-text);
     cursor: pointer;
+    box-shadow: var(--app-lift);
+    transition: transform 0.12s ease, border-color 0.12s ease;
   }
   .chip.here {
-    border-style: solid;
-    color: var(--gb-text);
-    background: var(--app-inset);
+    border-color: var(--gb-primary);
   }
   .chip:hover {
-    border-color: var(--gb-text-muted);
+    transform: translateY(-1px);
+    border-color: var(--gb-text);
+  }
+  .chip:focus-visible {
+    outline: 3px solid var(--gb-link);
+    outline-offset: 2px;
   }
   .chip .sw {
     width: 14px;
     height: 10px;
   }
+  .chip .nm {
+    font-weight: 600;
+  }
   .chip .n {
-    font-weight: 700;
     font-variant-numeric: tabular-nums;
+  }
+  .chip .go {
+    font-weight: 700;
+    color: var(--gb-link);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .chip {
+      transition: none;
+    }
+    .chip:hover {
+      transform: none;
+    }
   }
   .legend {
     display: flex;
