@@ -39,7 +39,8 @@ class Server:
     """A data repo on a local server: main with the data, and (unless new) a files branch with two bills'
     originals."""
 
-    def __init__(self, root: Path, with_files=True, originals_on_main=False, allow_filter=True, marker="two_branch"):
+    def __init__(self, root: Path, with_files=True, originals_on_main=False, allow_filter=True, marker="two_branch",
+                 files_at=fb.REF):
         self.root = root
         self.bare = root / "srv" / "vi.git"
         self.src = root / "src"
@@ -67,7 +68,7 @@ class Server:
                 write(self.files / BILLS / b / "files" / f"{b}_extracted.txt", f"words of {b}")
             git(self.files, "add", "-A")
             git(self.files, "commit", "-qm", "originals")
-            git(self.files, "push", "-q", str(self.bare), "files")
+            git(self.files, "push", "-q", str(self.bare), f"files:{files_at}")
         self.url = f"file://{self.bare}"
 
     def checkout(self):
@@ -78,7 +79,7 @@ class Server:
 
     def files_tree(self):
         return dict(row.split("\t", 1)[::-1] for row in
-                    git(self.bare, "ls-tree", "-r", "--format=%(objectname)\t%(path)", "files").splitlines())
+                    git(self.bare, "ls-tree", "-r", "--format=%(objectname)\t%(path)", fb.REF).splitlines())
 
 
 class View(unittest.TestCase):
@@ -95,6 +96,25 @@ class View(unittest.TestCase):
     def test_the_view_holds_names_but_no_bytes(self):
         self.assertEqual(len(self.view.entries), 5)  # README + 2 bills x 2
         self.assertEqual(self.view.local_blobs(oid for _, oid in self.view.entries.values()), set())
+
+    def test_a_clone_of_the_repo_gets_none_of_the_originals(self):
+        ws = self.server.checkout()  # a plain clone: every branch, no ref outside refs/heads/ and refs/tags/
+        self.assertEqual(git(ws, "for-each-ref", "refs/govbot"), "")
+        got = [oid for oid in self.server.files_tree().values()
+               if subprocess.run(["git", "-C", str(ws), "cat-file", "-e", oid]).returncode == 0]
+        self.assertEqual(got, [])
+
+    def test_the_view_refuses_a_files_branch_not_moved_yet(self):
+        git(self.server.files, "commit", "-q", "--allow-empty", "-m", "more")
+        git(self.server.files, "push", "-q", str(self.server.bare), f"files:{fb.OLD_BRANCH}")
+        with self.assertRaises(fb.Refused) as e:
+            fb.FilesView.open(self.root / "view2.git", self.server.url)
+        self.assertIn("files_ref_move.sh", str(e.exception))
+
+    def test_the_view_takes_a_files_branch_left_at_the_refs_commit(self):
+        git(self.server.bare, "update-ref", fb.OLD_BRANCH, fb.REF)
+        view = fb.FilesView.open(self.root / "view2.git", self.server.url)
+        self.assertEqual(view.tip, git(self.server.bare, "rev-parse", fb.REF))
 
     def test_a_bill_is_materialised_alone(self):
         d = self.view.materialize(f"{BILLS}/HB1", self.scratch)
@@ -154,14 +174,14 @@ class View(unittest.TestCase):
         write(self.server.files / BILLS / "HB2" / "files" / "HB2_theirs.pdf", "%PDF theirs")
         git(self.server.files, "add", "-A")
         git(self.server.files, "commit", "-qm", "theirs")
-        git(self.server.files, "push", "-q", str(self.server.bare), "files")
-        theirs = git(self.server.bare, "rev-parse", "files")
+        git(self.server.files, "push", "-q", str(self.server.bare), f"files:{fb.REF}")
+        theirs = git(self.server.bare, "rev-parse", fb.REF)
         self.assertEqual(self.view.push(), "pushed")
         tree = self.server.files_tree()
         self.assertIn(f"{BILLS}/HB1/files/HB1_new.pdf", tree)
         self.assertIn(f"{BILLS}/HB2/files/HB2_theirs.pdf", tree)
-        self.assertEqual(git(self.server.bare, "rev-parse", "files^"), theirs)
-        self.assertIn("Re-applied on", git(self.server.bare, "log", "-1", "--format=%B", "files"))
+        self.assertEqual(git(self.server.bare, "rev-parse", f"{fb.REF}^"), theirs)
+        self.assertIn("Re-applied on", git(self.server.bare, "log", "-1", "--format=%B", fb.REF))
         self.assertEqual(self.view.blobs_on_disk(), self.view.held)  # their new file wasn't downloaded
         self.assertEqual(len(self.view.held), 3)
 
@@ -173,19 +193,19 @@ class View(unittest.TestCase):
         write(self.server.files / BILLS / "HB1" / "files" / "HB1_new.pdf", "%PDF theirs")
         git(self.server.files, "add", "-A")
         git(self.server.files, "commit", "-qm", "theirs")
-        git(self.server.files, "push", "-q", str(self.server.bare), "files")
-        theirs = git(self.server.bare, "rev-parse", "files")
+        git(self.server.files, "push", "-q", str(self.server.bare), f"files:{fb.REF}")
+        theirs = git(self.server.bare, "rev-parse", fb.REF)
         with self.assertRaises(fb.Refused) as e:
             self.view.push()
         self.assertIn("HB1_new.pdf", str(e.exception))
-        self.assertEqual(git(self.server.bare, "rev-parse", "files"), theirs)
+        self.assertEqual(git(self.server.bare, "rev-parse", fb.REF), theirs)
 
     def test_a_files_branch_gone_from_the_server_is_not_rebuilt_from_our_files(self):
         d = self.view.materialize(f"{BILLS}/HB1", self.scratch)
         write(d / "HB1_new.pdf", "%PDF mine")
         self.view.record(f"{BILLS}/HB1", d)
         self.view.commit("files: mine\n")
-        git(self.server.bare, "update-ref", "-d", "refs/heads/files")
+        git(self.server.bare, "update-ref", "-d", fb.REF)
         # a push refused for another reason (a server hook here), so the view looks again and finds no branch
         hook = self.server.bare / "hooks" / "pre-receive"
         write(hook, "#!/bin/sh\necho no >&2\nexit 1\n")
@@ -194,7 +214,7 @@ class View(unittest.TestCase):
             self.view.push()
         self.assertIn("is gone from the server", str(e.exception))
         hook.unlink()
-        self.assertNotIn("files", git(self.server.bare, "branch", "--list", "files"))
+        self.assertEqual(git(self.server.bare, "for-each-ref", fb.REF), "")
 
     def test_push_from_the_command_line(self):
         d = self.view.materialize(f"{BILLS}/HB2", self.scratch)
@@ -244,8 +264,8 @@ class NewBranch(unittest.TestCase):
             view.commit("files: first\n", readme=b"# originals\n")
             self.assertEqual(view.push(), "pushed")
             self.assertEqual(set(server.files_tree()), {"README.md", f"{BILLS}/HB1/files/HB1.pdf"})
-            self.assertEqual(git(server.bare, "rev-list", "--count", "files"), "1")  # no history shared with main
-            shared = subprocess.run(["git", "-C", str(server.bare), "merge-base", "files", "main"],
+            self.assertEqual(git(server.bare, "rev-list", "--count", fb.REF), "1")  # no history shared with main
+            shared = subprocess.run(["git", "-C", str(server.bare), "merge-base", fb.REF, "main"],
                                     capture_output=True)
             self.assertEqual(shared.returncode, 1, "files shares history with main")
 
@@ -283,7 +303,7 @@ class Layout(unittest.TestCase):
         self.assertEqual(self.layout(with_files=False, marker=None), "old_layout")
 
     def test_a_files_branch_without_the_marker_stops(self):
-        self.assertIn("the server has a `files` branch", self.refused(marker=None))
+        self.assertIn(f"the server has {fb.REF}", self.refused(marker=None))
 
     def test_an_unknown_marker_stops(self):
         self.assertIn("'three_branch'", self.refused(marker="three_branch"))
@@ -297,7 +317,38 @@ class Layout(unittest.TestCase):
         git(server.src, "push", "-q", str(server.bare), "main")
         with self.assertRaises(fb.Refused) as e:
             fb.layout(server.checkout())
-        self.assertIn("points at originals on a `files` branch the server doesn't have", str(e.exception))
+        self.assertIn("points at originals in refs/govbot/files, which the server doesn't have", str(e.exception))
+
+    def test_a_files_branch_not_moved_yet_stops(self):
+        # made fresh before the switch: the originals still on refs/heads/files, nothing at refs/govbot/files
+        self.assertIn("one-time move", self.refused(files_at=fb.OLD_BRANCH))
+
+    def test_a_files_branch_not_moved_yet_stops_without_the_marker_too(self):
+        self.assertIn("one-time move", self.refused(files_at=fb.OLD_BRANCH, marker=None))
+
+    def test_a_files_branch_left_at_the_refs_commit_is_only_warned_about(self):
+        server = Server(self.root)  # the move's last step, deleting the branch, not done yet
+        git(server.bare, "update-ref", fb.OLD_BRANCH, fb.REF)
+        self.assertEqual(fb.layout(server.checkout()), "two_branch")
+
+    def test_a_files_branch_that_moved_on_from_the_ref_stops(self):
+        server = Server(self.root)
+        git(server.files, "commit", "-q", "--allow-empty", "-m", "written to the branch after the move")
+        git(server.files, "push", "-q", str(server.bare), f"files:{fb.OLD_BRANCH}")
+        with self.assertRaises(fb.Refused) as e:
+            fb.layout(server.checkout())
+        self.assertIn("has both a `files` branch", str(e.exception))
+
+    def test_a_move_stopped_halfway_then_written_to_stops_and_says_how_to_finish(self):
+        # the review's M1: the ref made, the branch left at its commit, then extract moved the ref on
+        server = Server(self.root)
+        git(server.bare, "update-ref", fb.OLD_BRANCH, fb.REF)
+        git(server.files, "commit", "-q", "--allow-empty", "-m", "an extract run after the half move")
+        git(server.files, "push", "-q", str(server.bare), f"files:{fb.REF}")
+        with self.assertRaises(fb.Refused) as e:
+            fb.layout(server.checkout())
+        self.assertIn("stopped halfway", str(e.exception))
+        self.assertIn("files_ref_move.sh", str(e.exception))
 
     def test_a_server_that_doesnt_answer(self):
         # old layout: extraction goes on as before; a fresh repo: stops (it can't tell where files are)
@@ -311,6 +362,72 @@ class Layout(unittest.TestCase):
                     with self.assertRaises(want):
                         fb.layout(ws)
 
+
+
+class Move(unittest.TestCase):
+    """scripts/files_ref_move.sh, the one-time move, against local servers (FILES_REF_MOVE_BASE)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def move(self, *repos):
+        return subprocess.run(["bash", str(Path(__file__).parent / "scripts" / "files_ref_move.sh"), *repos],
+                              capture_output=True, text=True,
+                              env={**os.environ, **ENV, "FILES_REF_MOVE_BASE": f"file://{self.root}/srv/"})
+
+    def refs(self, server):
+        return git(server.bare, "for-each-ref", "--format=%(objectname) %(refname)", fb.REF, fb.OLD_BRANCH)
+
+    def test_a_branch_moves_to_the_ref_in_one_push_and_a_second_run_changes_nothing(self):
+        server = Server(self.root, files_at=fb.OLD_BRANCH)
+        tip = git(server.bare, "rev-parse", fb.OLD_BRANCH)
+        r = self.move("vi")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.refs(server), f"{tip} {fb.REF}")
+        self.assertEqual(fb.layout(server.checkout()), "two_branch")
+        r = self.move("vi")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing to move", r.stdout)
+        self.assertEqual(self.refs(server), f"{tip} {fb.REF}")
+
+    def test_a_move_stopped_halfway_is_finished(self):
+        server = Server(self.root)
+        git(server.bare, "update-ref", fb.OLD_BRANCH, fb.REF)
+        r = self.move("vi")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.refs(server), f"{git(server.bare, 'rev-parse', fb.REF)} {fb.REF}")
+
+    def test_a_move_stopped_halfway_then_written_to_is_finished(self):
+        server = Server(self.root)
+        git(server.bare, "update-ref", fb.OLD_BRANCH, fb.REF)
+        git(server.files, "commit", "-q", "--allow-empty", "-m", "an extract run after the half move")
+        git(server.files, "push", "-q", str(server.bare), f"files:{fb.REF}")
+        ahead = git(server.bare, "rev-parse", fb.REF)
+        r = self.move("vi")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.refs(server), f"{ahead} {fb.REF}")
+
+    def test_a_branch_with_commits_the_ref_lacks_is_left_for_a_person(self):
+        server = Server(self.root)
+        git(server.files, "commit", "-q", "--allow-empty", "-m", "written to the branch, not the ref")
+        git(server.files, "push", "-q", str(server.bare), f"files:{fb.OLD_BRANCH}")
+        before = self.refs(server)
+        r = self.move("vi")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("has commits refs/govbot/files", r.stdout)
+        self.assertEqual(self.refs(server), before)
+
+    def test_it_stops_at_the_first_repo_that_fails(self):
+        server = Server(self.root, files_at=fb.OLD_BRANCH)
+        before = self.refs(server)
+        r = self.move("nope", "vi")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("Stopped at nope", r.stdout)
+        self.assertEqual(self.refs(server), before)
 
 if __name__ == "__main__":
     unittest.main()

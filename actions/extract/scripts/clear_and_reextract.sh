@@ -33,10 +33,10 @@ for state in "$@"; do
 
   cd "$repo_dir" || continue
 
-  # A fresh repo keeps its originals on a `files` branch, add-only: nothing here may delete them, and main
-  # has none to clear. Refuse it.
-  if [ -n "$(git ls-remote --heads origin files)" ]; then
-    echo "  REFUSED: ${state}-legislation has a files branch (originals off main); this script is for the old layout"
+  # A fresh repo keeps its originals in refs/govbot/files (or, before the switch, a `files` branch),
+  # add-only: nothing here may delete them, and main has none to clear. Refuse it, by its marker or the refs.
+  if [ -f .windycivi/layout ] || [ -n "$(git ls-remote origin refs/govbot/files refs/heads/files)" ]; then
+    echo "  REFUSED: ${state}-legislation is a fresh repo (originals off main); this script is for the old layout"
     cd - >/dev/null
     continue
   fi

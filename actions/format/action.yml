@@ -273,7 +273,7 @@ runs:
           # Commit first (before pulling) to avoid "uncommitted changes" errors
           git commit -m "Automated OpenStates data update for ${{ inputs.state }}"
 
-          # The data repos' workflows check out main only, at depth 1 (a fresh repo's `files` branch holds
+          # The data repos' workflows check out main only, at depth 1 (a fresh repo's refs/govbot/files holds
           # the originals and must never be fetched). A merge works at that depth; main's history, and only
           # main's, is fetched anyway so a merge never depends on where the shallow boundary fell.
           if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then

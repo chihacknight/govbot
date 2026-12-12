@@ -31,8 +31,8 @@ from utils.two_branch import StepFailed, TwoBranch
 @click.option(
     "--files-view",
     type=click.Path(file_okay=False, path_type=Path),
-    help="Two-branch mode (a fresh repo: originals on its `files` branch, never on main): where to keep the "
-    "blobless view of `files` (outside the checkout, e.g. $RUNNER_TEMP/files-view).",
+    help="Two-branch mode (a fresh repo: originals in its refs/govbot/files, never on main): where to keep the "
+    "blobless view of it (outside the checkout, e.g. $RUNNER_TEMP/files-view).",
 )
 @click.option(
     "--scratch",
@@ -88,9 +88,9 @@ def main(state: str, data_folder: Path, incremental: bool = False, files_view: P
         try:
             view = FilesView.open(files_view, url, data_folder)
         except (Refused, GitFailed) as e:
-            print(f"::error::Can't read the files branch: {e}")
+            print(f"::error::Can't read refs/govbot/files: {e}")
             sys.exit(1)
-        print(f"🌿 Two-branch mode: files branch at {view.tip or '(none yet: the first save makes it)'}, "
+        print(f"🌿 Two-branch mode: refs/govbot/files at {view.tip or '(none yet: the first save makes it)'}, "
               f"{len(view.entries)} files listed, none downloaded")
         import signal  # a cancelled or timed-out job's SIGTERM: unwind, so a flush in progress is undone
         signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))

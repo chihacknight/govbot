@@ -87,9 +87,11 @@ pattern it gives.
 **Where the original documents are.** The PDFs and web pages as the states sent them, and the text read
 from them, are in each bill's `files/` folder. In an older repo that folder is on `main`, next to
 `metadata.json`. In a fresh repo (`.windycivi/layout` says `two_branch`) `main` holds the data and each
-bill's `substance.jsonl` only, and the `files/` folders are on the `files` branch at the same paths:
-`https://raw.githubusercontent.com/{repo}/files/{path}` for one file, or `git fetch --depth 1 origin
-files:files` then `git show files:{path}`; `{path}` is the `original.path` of a line in `substance.jsonl`.
+bill's `substance.jsonl` only, and the `files/` folders are in `refs/govbot/files` at the same paths (not a
+branch, so a clone doesn't download them): `https://raw.githubusercontent.com/{repo}/refs/govbot/files/{path}`
+for one file (for a permanent link, put the commit `git ls-remote https://github.com/{repo} refs/govbot/files`
+prints in place of `refs/govbot/files`), or `git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`
+then `git show refs/govbot/files:{path}`; `{path}` is the `original.path` of a line in `substance.jsonl`.
 An original missing from `main` in a fresh repo is not missing data.
 
 ## What's inside a bill (metadata.json)

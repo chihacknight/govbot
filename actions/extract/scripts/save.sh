@@ -62,7 +62,7 @@ trap 'exit 143' TERM
 trap 'exit 130' INT
 
 refuse_originals() {  # $1: what the paths are, $2: the paths
-  echo "::error::Originals $1 main; they belong on the files branch. Nothing was pushed. First ones:"
+  echo "::error::Originals $1 main; they belong in refs/govbot/files. Nothing was pushed. First ones:"
   echo "$2" | head -5
   exit 4
 }
@@ -103,7 +103,7 @@ resolve() {
     case "$left" in
       *"(deleted on one side)"*)
         echo "::warning::A bill was deleted on main while extract had it. Every save of main in this run stops here"
-        echo "  too (the files branch is still pushed); the next run starts from main without that bill and does"
+        echo "  too (refs/govbot/files is still pushed); the next run starts from main without that bill and does"
         echo "  this run's other bills again." ;;
     esac
     unresolved "conflicts"
@@ -158,9 +158,9 @@ fi
 # 2. Push files first; main waits for it. (No view: extract stopped before opening it, so it recorded nothing
 # on files and wrote no substance.jsonl.)
 if [ ! -d "$VIEW" ]; then
-  echo "No files view at $VIEW: nothing on the files branch to push"
+  echo "No files view at $VIEW: nothing for refs/govbot/files to push"
 elif ! python3 "$HERE/../utils/files_branch.py" push --git-dir "$VIEW"; then
-  echo "::error::The files branch wasn't pushed, so main isn't either (it would point at originals the server doesn't have)."
+  echo "::error::refs/govbot/files wasn't pushed, so main isn't either (it would point at originals the server doesn't have)."
   exit 3
 fi
 

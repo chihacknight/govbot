@@ -225,7 +225,7 @@ SEED_BATCH = 5000  # blobs per fetch request when seeding
 # 28.4 GB (11,137 bill PDFs), so a big seed goes in parts, each well under that.
 SEED_PUSH_BYTES = 1_000_000_000
 SEED_PART = "Seed part "  # subject prefix of a part commit; the last commit is "Seed <rel> from"
-# A seeded repo is a fresh one (briefs/fresh-repos.md): the originals go on its `files` branch, through the
+# A seeded repo is a fresh one (briefs/fresh-repos.md): the originals go in its refs/govbot/files, through the
 # same blobless view govbot extract uses, and main gets each bill's substance.jsonl from the substance builder.
 EXTRACT_UTILS = HERE.parent / "extract" / "utils"
 SUBSTANCE = HERE.parent / "substance"
@@ -240,7 +240,7 @@ def _files_branch():
 
 
 def is_original(rel_path):
-    """A path under a bill's files/ folder: it belongs on the `files` branch, never on main."""
+    """A path under a bill's files/ folder: it belongs in refs/govbot/files, never on main."""
     return re.match(r"^country:us/state:[^/]+/sessions/[^/]+/bills/[^/]+/files/", rel_path) is not None
 
 
@@ -266,7 +266,7 @@ def seed_substance(pair, src, dst, rel, tmp, raw=None):
 
 
 def seed_files(target, src, dst, rel, tmp):
-    """The source's originals onto the target's `files` branch, in parts under SEED_PUSH_BYTES, each a commit
+    """The source's originals into the target's refs/govbot/files, in parts under SEED_PUSH_BYTES, each a commit
     pushed before the next. Only new files are recorded, so running again after a failed part goes on from
     there. Returns the number of originals and of pushes."""
     fb = _files_branch()
@@ -324,7 +324,7 @@ def stopped_seed(target, tmp):
 
 def seed_data_repo(pair, old, now=None, raw=None):
     """Copy the session's folder from the state's old data repo into the pair's data repo, as a fresh repo:
-    the bills' data and each bill's substance.jsonl on main, their originals (files/) on the `files` branch.
+    the bills' data and each bill's substance.jsonl on main, their originals (files/) in refs/govbot/files.
 
     Writes only to the pair's data repo (refused if it is an old repo), only while that
     session folder isn't there yet, and adds SEED.md with the source repo and commit. The
@@ -361,8 +361,9 @@ def seed_data_repo(pair, old, now=None, raw=None):
         sha = run(["git", "rev-parse", "HEAD"], cwd=src).strip()
         if not (src / rel).is_dir():
             raise SystemExit(f"❌ {source} has no {rel} to seed from")
-        if run(["git", "ls-remote", "--heads", "origin", "files"], cwd=src).strip():
-            raise SystemExit(f"❌ {source} keeps its originals on a files branch: seeding from it isn't supported")
+        if run(["git", "ls-remote", "origin", "refs/govbot/files", "refs/heads/files"], cwd=src).strip():
+            raise SystemExit(f"❌ {source} keeps its originals off main (refs/govbot/files or a files branch): "
+                             "seeding from it isn't supported")
         run(["git", "clone", "--quiet", "--depth", "1", f"{GITHUB}/{target}.git", str(dst)])
         last = run(["git", "log", "-1", "--format=%s"], cwd=dst).strip()
         resume = last.startswith(SEED_PART) and not (dst / "SEED.md").exists()
@@ -380,7 +381,7 @@ def seed_data_repo(pair, old, now=None, raw=None):
                                  "finish or undo it by hand")
             shutil.rmtree(dst / rel)  # relinked from the source below; unchanged files stay unchanged
         # Hard links, not copies: same folder, and MA's 28 GB would otherwise be on disk twice. main gets no
-        # original: each bill's files/ stays in the source checkout and goes to the files branch.
+        # original: each bill's files/ stays in the source checkout and goes to refs/govbot/files.
         no_originals = lambda folder, names: {"files"} & set(names) if Path(folder).parent.name == "bills" else set()
         shutil.copytree(src / rel, dst / rel, copy_function=os.link, ignore=no_originals)
         copied = sum(1 for f in (dst / rel).rglob("*") if f.is_file())  # before the builder writes substance.jsonl
@@ -395,7 +396,7 @@ def seed_data_repo(pair, old, now=None, raw=None):
             marker.parent.mkdir(exist_ok=True)
             marker.write_text("two_branch\n")
             run(["git", "add", ".windycivi/layout"], cwd=dst)
-            commit_and_push(dst, "Fresh repo: originals on the files branch, never on main (.windycivi/layout)")
+            commit_and_push(dst, "Fresh repo: originals in refs/govbot/files, never on main (.windycivi/layout)")
             pushes += 1
         parts, part, size = [], [], 0
         for bill in sorted(p for p in (dst / rel / "bills").glob("*") if p.is_dir()):
@@ -418,7 +419,9 @@ def seed_data_repo(pair, old, now=None, raw=None):
             f"after that commit comes from this pair's own scraper. The full earlier git history\n"
             f"stays in `{source}`.\n\n"
             f"Its originals ({originals} files: the documents as the state sent them, and the text read from\n"
-            f"them) are on the `files` branch at the same paths, never on `main`. Each bill's\n"
+            f"them) are in `refs/govbot/files` at the same paths, never on `main`; it isn't a branch, so a\n"
+            f"clone doesn't download them (`git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`\n"
+            f"does). Each bill's\n"
             f"`substance.jsonl` ({built} bills) was built from them by govbot's substance builder: those files\n"
             f"are new here, not copied.\n")
         def staged_originals():

@@ -205,15 +205,16 @@ class Commit(unittest.TestCase):
         json.dump(c, open(f"{self.out}/tx.checks.json", "w"))
         self.refused(self.run_commit(), "more than one branch")
 
-    # The files branch's README (lean.py --readme-onto).
+    # The originals' README (lean.py --readme-onto).
     def test_readme_is_tx_892s(self):
-        """lean.py writes, for tx-892, exactly the README of the reviewed pilot commit ac1c266f (blob 923388e5)."""
+        """lean.py writes, for tx-892, exactly the README of the reviewed pilot commit ac1c266f (blob 923388e5) with
+        its paragraph and fetch lines changed for refs/govbot/files (blob 9454fbc4); nothing else."""
         sys.path.insert(0, HERE)
         import lean
         body = lean.files_readme("Texas legislature: 89th Legislature, 2nd Called Session (2025) (892)",
                                  "govbot-archive/tx-892", "country:us/state:tx/sessions/892/bills", True,
                                  moved_from_main=True)
-        self.assertEqual(hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest(), "923388e53dd44c61f9e4fe73fda2b6393d90bc6c")
+        self.assertEqual(hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest(), "9454fbc4cea9087b093d0d1c769f68ece2170e86")
 
     def test_readme_on_the_files_side(self):
         self.assertEqual(self.run_lean().returncode, 0)
@@ -224,7 +225,10 @@ class Commit(unittest.TestCase):
         text = git(self.repo, "show", "r1:README.md")
         self.assertTrue(text.startswith("# Made-up legislature: a session (892): originals\n"), text[:80])
         self.assertIn(f"`{BILLS}/{{bill id}}/files/`", text)
-        self.assertIn("https://raw.githubusercontent.com/example-org/tx-892/files/{path}", text)
+        self.assertIn("https://raw.githubusercontent.com/example-org/tx-892/refs/govbot/files/{path}", text)
+        self.assertIn("https://raw.githubusercontent.com/example-org/tx-892/{commit}/{path}", text)
+        self.assertIn("git ls-remote https://github.com/example-org/tx-892 refs/govbot/files", text)
+        self.assertIn("git fetch --depth 1 origin refs/govbot/files:refs/govbot/files", text)
         self.assertNotIn("files/documents/", text)  # no documents on this files side: no line about them
         self.assertIn("before they moved here", text)  # the lean clone's originals were on main
         sys.path.insert(0, HERE)

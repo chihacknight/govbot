@@ -72,7 +72,7 @@ runs:
         python --version
         pipenv install --deploy --python "$(which python)"
 
-    # Fresh repos (two-branch mode) keep their originals on a `files` branch, never on main; repos not moved
+    # Fresh repos (two-branch mode) keep their originals in `refs/govbot/files` (not a branch), never on main; repos not moved
     # yet keep them in files/ on main and are extracted exactly as before (old_layout). See
     # utils/files_branch.py and utils/two_branch.py.
     - name: Repo layout
@@ -87,7 +87,7 @@ runs:
       run: |
         # main's .windycivi/layout marker decides (written by seed and the fresh-repo tool); no marker is the old
         # layout. Refuses (exit 3, with an ::error:: line) when the layout and the repo disagree, e.g. main's
-        # substance.jsonl points at a files branch the server doesn't have: originals never go back on main.
+        # substance.jsonl points at a refs/govbot/files the server doesn't have: originals never go back on main.
         LAYOUT=$(python3 "$ACTION_PATH/utils/files_branch.py" layout --workspace .)
         echo "📐 Layout: $LAYOUT"
         if [ "$LAYOUT" != "two_branch" ]; then
@@ -561,7 +561,7 @@ runs:
           echo "✅ Changes committed and pushed"
         fi
 
-    - name: Commit Changes (files branch, then main)
+    - name: Commit Changes (refs/govbot/files, then main)
       # Two-branch mode: the last save, also after a failed or timed-out extraction (always()), so nothing
       # saved since the last 30-minute checkpoint is lost. Pushes `files` first and main only if that worked.
       if: always() && steps.layout.outputs.layout == 'two_branch'

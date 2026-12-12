@@ -38,7 +38,7 @@ jobs:
       - name: Checkout files repo
         uses: actions/checkout@v7
         with:
-          # main only, at depth 1: a fresh repo's `files` branch holds every original (GBs) and is never
+          # main only, at depth 1: a fresh repo's refs/govbot/files holds every original (GBs) and is never
           # fetched here; the actions fetch main's own history when they need it
           fetch-depth: 1
 

@@ -550,7 +550,7 @@ def process_bills_in_batch(
         processed_folder: Path to the processed data folder
         batch_size: Number of bills to process in each batch
         state: State identifier for error reports (optional)
-        two_branch: a utils.two_branch.TwoBranch for a fresh repo (originals on the `files` branch, never on
+        two_branch: a utils.two_branch.TwoBranch for a fresh repo (originals in refs/govbot/files, never on
             main); None for a repo in the old layout (files/ on main), handled as before
 
     Returns:
@@ -591,8 +591,8 @@ def process_bills_in_batch(
                     processed_count += 1
                     continue
 
-                # Get the files directory for this bill (two-branch mode: a scratch copy of its files/ on
-                # the `files` branch; nothing is ever written under main's bill folder but metadata.json)
+                # Get the files directory for this bill (two-branch mode: a scratch copy of its files/ in
+                # refs/govbot/files; nothing is ever written under main's bill folder but metadata.json)
                 # Two-branch mode writes the stamp later, at the flush, but it says when the bill was
                 # handled: a newer version format pushes meanwhile must still look newer than the stamp
                 handled_at = datetime.utcnow().isoformat() + "Z"
@@ -651,7 +651,7 @@ def process_bills_in_batch(
             except Exception as e:
                 if two_branch is not None:
                     if isinstance(e, (two_branch_errors())):
-                        raise  # the builder, a save or the files branch failed: stop, don't go on to the next bill
+                        raise  # the builder, a save or refs/govbot/files failed: stop, don't go on to the next bill
                     two_branch.dropped(metadata_file)
                 print(f"❌ Error processing {metadata_file}: {e}")
                 error_count += 1
