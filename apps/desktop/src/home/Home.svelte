@@ -14,6 +14,7 @@
   import Recommended from "./Recommended.svelte";
   import ExecOrders from "./ExecOrders.svelte";
   import ImproveTagging from "./ImproveTagging.svelte";
+  import Money from "./Money.svelte";
   import { grade } from "./scorecard.ts";
   import { rankAgainstChambers, ranking } from "./chambers.svelte.ts";
 
@@ -61,7 +62,9 @@
     {/each}
     <div class="scorecards">
       {#each sorted.filter((p) => p.politician.office !== "alderperson") as p (p.politician.id)}
-        <Scorecard politician={p.politician} {grades} ranking={ranking.pending.includes(p.politician.office)} rankError={ranking.failed[p.politician.office] ?? ""} improve={improveFor(audit, p.politician.office)} />
+        <Scorecard politician={p.politician} {grades} ranking={ranking.pending.includes(p.politician.office)} rankError={ranking.failed[p.politician.office] ?? ""} improve={improveFor(audit, p.politician.office)}>
+          {#snippet money()}<Money politician={p.politician} />{/snippet}
+        </Scorecard>
       {/each}
     </div>
     {#if council.length}

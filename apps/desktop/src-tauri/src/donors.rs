@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::{blocking, connect, home, workspace};
+use crate::jobs::{self, Spec};
+use tauri::AppHandle;
 
 const API: &str = "https://api.open.fec.gov/v1";
 const LEGISLATORS: &str = "https://unitedstates.github.io/congress-legislators/legislators-current.json";
@@ -378,16 +380,39 @@ fn unavailable(bioguide: &str, error: &str, ids: Option<Value>) -> Value {
 /// week old is used as is unless `refresh`; when the FEC can't be reached (or the demo key is
 /// used up), an older saved answer is returned with `"stale"` set to the reason; with none
 /// saved, an `"unavailable"` answer (never an error, so the row stays calm on a stage).
+/// `saved_only` never calls the FEC: the saved answer of any age, else null. Home asks that way
+/// on page load, so the demo key's 10 calls an hour go only where the person asked.
+/// The fetch runs as an `fec` job: it shows in the jobs list, and two cards asking for the same
+/// member share one fetch.
 #[tauri::command]
-pub async fn donors(bioguide: String, chamber: String, state: String, refresh: bool) -> Result<Value, String> {
+pub async fn donors(app: AppHandle, bioguide: String, chamber: String, state: String, refresh: bool, saved_only: Option<bool>) -> Result<Value, String> {
     bioguide_ok(&bioguide)?;
     let file = donors_dir().join(format!("{bioguide}.json"));
     let saved = file.clone();
+    if saved_only == Some(true) {
+        return Ok(blocking(move || read_saved(&saved, true)).await.unwrap_or(Value::Null));
+    }
     if !refresh && let Some(v) = blocking(move || read_saved(&saved, false)).await {
         return Ok(v);
     }
     let key = blocking(|| saved_key(&key_file())).await.unwrap_or_else(|| "DEMO_KEY".into());
-    match fetch(&bioguide, &chamber, &state, &key).await {
+    let spec = Spec {
+        kind: "fec",
+        key: format!("fec:{bioguide}"),
+        title: "Campaign money from the FEC".into(),
+        tab: "home",
+        journey_id: None,
+        steps: vec!["Reading FEC filings"],
+        retry: None,
+    };
+    let (id, k) = (bioguide.clone(), key.clone());
+    let got = blocking(move || {
+        jobs::run(&app, spec, |_| {
+            tauri::async_runtime::block_on(fetch(&id, &chamber, &state, &k)).map(|v| v.to_string()).map_err(|e| redact(&e, &k))
+        })
+    })
+    .await;
+    match got.and_then(|text| serde_json::from_str::<Value>(&text).map_err(|e| e.to_string())) {
         Ok(v) => Ok(v),
         Err(e) => {
             let e = redact(&e, &key);
@@ -531,8 +556,8 @@ mod tests {
         let list = std::env::var("GOVBOT_DONORS").expect("GOVBOT_DONORS=bioguide:chamber:state,...");
         for m in list.split(',') {
             let [b, c, st] = m.split(':').collect::<Vec<_>>()[..] else { panic!("{m}: bioguide:chamber:state") };
-            let v = tauri::async_runtime::block_on(donors(b.into(), c.into(), st.into(), false)).unwrap();
-            assert!(v["unavailable"].is_null() && v["stale"].is_null(), "{b}: {}", v["error"]);
+            let key = saved_key(&key_file()).unwrap_or_else(|| "DEMO_KEY".into());
+            let v = tauri::async_runtime::block_on(fetch(b, c, st, &key)).map_err(|e| redact(&e, &key)).unwrap();
             println!("{b}: {} raised, saved {}", v["totals"]["receipts"], v["fetched"]);
         }
     }

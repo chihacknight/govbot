@@ -18,6 +18,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import type { Politician } from "../politicians/audit.ts";
   import Sources from "./Sources.svelte";
+  import { fecKey, readFecKey } from "./fecKey.svelte.ts";
   import { cycleNote, dollars, hasFec, isUnavailable, moneySections, openSecretsUrl, pacShare, topPacLine, type Donors, type Unavailable } from "./money.ts";
 
   let { politician }: { politician: Politician } = $props();
@@ -28,11 +29,29 @@
   const donors = $derived(answer && !isUnavailable(answer) ? answer : null);
   const note = $derived(failed ? "Couldn't get FEC data right now." : answer && isUnavailable(answer) ? answer.unavailable : "");
   let busy = $state(false);
+  // Nothing saved for this member and no fetch asked for yet: the row offers one.
+  let waiting = $state(false);
+
+  /** The saved copy only: no FEC call, so a page load never spends the demo key. */
+  async function loadSaved() {
+    if (!hasFec(politician)) return;
+    const p = politician;
+    const got = await invoke<Donors | null>("donors", { bioguide: p.bioguide, chamber: p.office, state: p.state, refresh: false, savedOnly: true }).catch(() => null);
+    if (p.bioguide !== politician.bioguide) return;
+    if (got) answer = got;
+    else {
+      waiting = true;
+      await readFecKey();
+      // With a key of one's own (1,000 calls an hour) the row fills itself in.
+      if (fecKey.saved && p.bioguide === politician.bioguide && !answer) void load(false);
+    }
+  }
 
   async function load(refresh: boolean) {
     if (!hasFec(politician)) return;
     const p = politician;
     busy = true;
+    waiting = false;
     failed = false;
     try {
       const got = await inTurn(() => invoke<Donors | Unavailable>("donors", { bioguide: p.bioguide, chamber: p.office, state: p.state, refresh }));
@@ -50,8 +69,16 @@
   $effect(() => {
     void politician.bioguide;
     answer = null;
-    void load(false);
+    waiting = false;
+    void loadSaved();
   });
+
+  // A key saved in Settings later: rows still waiting fetch now.
+  $effect(() => {
+    if (fecKey.saved && waiting && !busy) void load(false);
+  });
+
+  const DEMO = "Uses the FEC's shared demo key: 10 requests an hour, about 2 members. A free key in Settings allows 1,000.";
 
   const share = $derived(donors ? pacShare(donors) : null);
   const go = (url: string) => void openUrl(url);
@@ -71,9 +98,14 @@
           {donors.stale ? `Saved copy from ${donors.fetched}; couldn't refresh.` : `Live data from the FEC, fetched ${donors.fetched}.`}
           <button class="link" type="button" disabled={busy} onclick={() => load(true)}>{busy ? "Refreshing…" : "Refresh"}</button>
         </p>
+        {#if fecKey.saved === false}<p class="meta">{DEMO}</p>{/if}
+      {:else if waiting}
+        <p class="line"><button class="link" type="button" onclick={() => load(false)}>Show campaign money from the FEC</button></p>
+        {#if fecKey.saved === false}<p class="meta">{DEMO}</p>{/if}
       {:else if note}
         <p class="line meta">{note} <button class="link" type="button" disabled={busy} onclick={() => load(false)}>Try again</button></p>
-      {:else}
+        {#if fecKey.saved === false}<p class="meta">{DEMO}</p>{/if}
+      {:else if busy}
         <p class="line meta">Getting FEC data…</p>
       {/if}
     </div>

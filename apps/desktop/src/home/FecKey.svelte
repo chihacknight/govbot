@@ -5,26 +5,25 @@
   import { invoke } from "@tauri-apps/api/core";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { onMount } from "svelte";
+  import { fecKey, readFecKey } from "./fecKey.svelte.ts";
 
   const SIGNUP = "https://api.data.gov/signup/";
 
-  let saved = $state(false);
+  const saved = $derived(fecKey.saved === true);
   let typed = $state("");
   let busy = $state(false);
   let message = $state("");
 
-  onMount(async () => {
-    saved = await invoke<boolean>("fec_key_status").catch(() => false);
-  });
+  onMount(() => void readFecKey());
 
   async function set(key: string) {
     busy = true;
     message = "";
     try {
       await invoke("fec_key_set", { key });
-      saved = key.trim() !== "";
+      fecKey.saved = key.trim() !== "";
       typed = "";
-      message = saved ? "Saved. Money rows now use your key." : "Removed. Money rows use the FEC's demo key.";
+      message = fecKey.saved ? "Saved. Money rows now use your key." : "Removed. Money rows use the FEC's demo key.";
     } catch (e) {
       message = String(e);
     } finally {
@@ -33,10 +32,10 @@
   }
 </script>
 
-<section class="fec-key" aria-labelledby="fec-key-h">
-  <h3 id="fec-key-h">FEC data key</h3>
+<div class="fec-key">
+  <h2 id="fec-key-h">FEC data key</h2>
   <p>
-    {saved ? "Your own key is saved." : "Using the FEC's demo key: about 10 requests an hour, enough for two or three members of Congress."}
+    {saved ? "Your own key is saved." : "Using the FEC's demo key: 10 requests an hour, about 2 members of Congress."}
     A free key from <button class="link" type="button" onclick={() => void openUrl(SIGNUP)}>api.data.gov ↗</button> allows 1,000 an hour.
   </p>
   <form
@@ -51,12 +50,12 @@
     {#if saved}<button type="button" disabled={busy} onclick={() => void set("")}>Remove</button>{/if}
   </form>
   {#if message}<p class="message" role="status">{message}</p>{/if}
-</section>
+</div>
 
 <style>
-  .fec-key h3 {
+  .fec-key h2 {
     margin: 0 0 4px;
-    font-size: 16px;
+    font-size: 20px;
   }
   .fec-key p {
     margin: 0 0 8px;
