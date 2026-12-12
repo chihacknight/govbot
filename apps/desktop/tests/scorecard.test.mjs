@@ -276,3 +276,14 @@ test("a chamber with no roll calls at all: said once, no attendance grade, issue
   assert.ok(!billsOnly(solo));
   assert.match(noRollCalls(solo, "Illinois"), /^No roll calls for them/);
 });
+
+test("an alderperson's record is the Chicago City Council's, never Illinois's", async () => {
+  const { placeOf } = await import("../src/home/scorecard.ts");
+  assert.equal(placeOf("alderperson", "Illinois"), "Chicago City Council");
+  assert.equal(placeOf("us_senate", "Illinois"), "Congress");
+  assert.equal(placeOf("state_house", "Illinois"), "Illinois");
+  const ald = { ...person([], []), politician: { ...person([], []).politician, office: "alderperson", office_label: "Alderperson" }, attendance: { roll_calls: 0, not_voting: 0, share: null, reason: { code: "none_found" } } };
+  const g = grade({ ...il, politicians: [ald] }, ["housing"], {}, "Illinois").p1;
+  assert.match(g.billsOnly, /^Chicago City Council's records in govbot/);
+  assert.doesNotMatch(JSON.stringify(g), /Illinois/);
+});

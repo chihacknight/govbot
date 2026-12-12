@@ -45,20 +45,34 @@
     <!-- startRanking only queues work (in a microtask), so reading it here is safe; an unread
          {@const} would never run. -->
     {@const grades = (startRanking(audit, issues), grade(audit, issues, ranking.chambers, jurisdictions.find((j) => j.code === audit.state)?.name))}
+    {@const sorted = [...audit.politicians].sort(byOffice)}
+    {@const council = sorted.filter((p) => p.politician.office === "alderperson")}
     {#each [...new Set(Object.values(grades).map((g) => g.billsOnly).filter(Boolean))] as line (line)}
       <p class="bills-only" role="note">{line}</p>
     {/each}
     <div class="scorecards">
-      {#each [...audit.politicians].sort(byOffice) as p (p.politician.id)}
+      {#each sorted.filter((p) => p.politician.office !== "alderperson") as p (p.politician.id)}
         <Scorecard politician={p.politician} {grades} ranking={ranking.pending.includes(p.politician.office)} rankError={ranking.failed[p.politician.office] ?? ""} />
       {/each}
     </div>
+    {#if council.length}
+      <h3 class="council">Chicago City Council</h3>
+      <div class="scorecards">
+        {#each council as p (p.politician.id)}
+          <Scorecard politician={p.politician} {grades} ranking={false} rankError="" />
+        {/each}
+      </div>
+    {/if}
     <Recommended {audit} {issues} {open} />
     <ExecOrders {issues} />
   {/snippet}
 </MyPoliticians>
 
 <style>
+  .council {
+    margin: 8px 0 0;
+    font-size: 20px;
+  }
   .scorecards {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));

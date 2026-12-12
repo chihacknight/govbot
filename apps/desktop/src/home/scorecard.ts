@@ -305,7 +305,7 @@ export function grade(audit: Audit, issues: string[], chambers: Record<string, P
   for (const p of audit.politicians) {
     const office = p.politician.office;
     const chamber = p.politician.office_label;
-    const g = card(p, issues, chamber, office.startsWith("us_") ? "Congress" : stateName);
+    const g = card(p, issues, chamber, placeOf(office, stateName));
     out[p.politician.id] = g;
     let table = chambers[office] ?? tables.get(office);
     if (!table) {
@@ -353,6 +353,12 @@ function rankedSection(g: Grades[string]): SourceSection[] {
       notes: b.leftOut.length ? [`${b.leftOut.length} of ${b.peers} left out.`] : [],
     },
   ];
+}
+
+/** Whose record an office's votes are in, in words: an alderperson's is the Chicago City
+ *  Council's (never the state's), Congress for U.S. seats, else the state. */
+export function placeOf(office: string, stateName: string): string {
+  return office === "alderperson" ? "Chicago City Council" : office.startsWith("us_") ? "Congress" : stateName;
 }
 
 /** The drawer's sections for one politician: Politician Impact first, then each area. */
