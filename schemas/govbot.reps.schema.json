@@ -24,6 +24,7 @@
           "properties": { "lat": { "type": "number" }, "lon": { "type": "number" } },
           "required": ["lat", "lon"]
         },
+        "ward": { "type": "string", "description": "Chicago ward number, present only when --point (or an address) fell inside a ward of the boundary file on this computer." },
         "sent_to_census": { "type": "boolean", "description": "True only when an address was sent to the Census geocoder this run." }
       }
     },

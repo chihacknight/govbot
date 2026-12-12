@@ -96,7 +96,7 @@
   );
 
   // The address lookup: shown only when asked for; the text is dropped once it's answered.
-  let addressOpen = $state(false);
+  let addressOpen = $state(!saved);
   let address = $state("");
   let looking = $state(false);
   let lookupError = $state("");
@@ -126,6 +126,15 @@
         upper: found.upper || (sameState ? draft.upper : ""),
         cd: found.cd || (sameState ? draft.cd : ""),
       };
+      // Chicago: the ward comes from the point, looked up on this computer; the point isn't kept.
+      draft.ward = undefined;
+      if (got.point && got.state === "il") {
+        try {
+          draft.ward = (await invoke<string>("locate_ward", { state: got.state, lower: draft.lower, upper: draft.upper, cd: draft.cd, lat: got.point.lat, lon: got.point.lon })) || undefined;
+        } catch {
+          // A ward is a bonus; the districts above stand without it.
+        }
+      }
       const missing = [
         !found.lower && seats(st, "lower").length ? "State House" : "",
         !found.upper && seats(st, "upper").length ? "State Senate" : "",
@@ -509,10 +518,28 @@
 {#if step === "where"}
   {#if forgetError}<p class="error" role="alert">{forgetError}</p>{/if}
   <section class="pane">
-    <p class="lede">Pick your state and districts. This stays on your computer.</p>
+    <p class="lede">Type your address, or pick your state and districts below. Only the district numbers stay on your computer.</p>
+    <details class="address" bind:open={addressOpen}>
+      <summary>Type your address and we'll find your districts</summary>
+      <p class="notice" id="address-notice">
+        This sends the address you type, once, to the U.S. Census Bureau's geocoder
+        (geocoding.geo.census.gov) to find its districts. Govbot keeps only the district numbers,
+        never the address.
+      </p>
+      <form class="address-form" onsubmit={(e) => { e.preventDefault(); void lookUp(); }}>
+        <label class="field" for="address">Your address</label>
+        <div class="row">
+          <input id="address" type="text" bind:value={address} placeholder="Street, city, state, ZIP" aria-describedby="address-notice" autocomplete="off" spellcheck="false" />
+          <button class="primary sm" disabled={looking || !address.trim()}>{looking ? "Looking up…" : "Look up"}</button>
+        </div>
+      </form>
+      {#if lookupError}<p class="error" role="alert">{lookupError}</p>{/if}
+      {#if lookupNote}<p class="note" role="alert">{lookupNote}</p>{/if}
+    </details>
+    {#if draft.ward}<p class="note ward">Chicago ward {draft.ward}</p>{/if}
     <label class="field">
       <span>State</span>
-      <select bind:value={draft.state} onchange={() => { draft.lower = draft.upper = draft.cd = ""; }}>
+      <select bind:value={draft.state} onchange={() => { draft.lower = draft.upper = draft.cd = ""; draft.ward = undefined; }}>
         <option value="" disabled>Choose a state</option>
         {#each states as s (s.code)}<option value={s.code}>{s.name}</option>{/each}
       </select>
@@ -559,23 +586,6 @@
       {/if}
     {/if}
 
-    <details class="address" bind:open={addressOpen}>
-      <summary>Don't know your districts? Look up your address</summary>
-      <p class="notice" id="address-notice">
-        This sends the address you type, once, to the U.S. Census Bureau's geocoder
-        (geocoding.geo.census.gov) to find its districts. Govbot keeps only the district numbers,
-        never the address.
-      </p>
-      <form class="address-form" onsubmit={(e) => { e.preventDefault(); void lookUp(); }}>
-        <label class="field" for="address">Your address</label>
-        <div class="row">
-          <input id="address" type="text" bind:value={address} placeholder="Street, city, state, ZIP" aria-describedby="address-notice" autocomplete="off" spellcheck="false" />
-          <button class="primary sm" disabled={looking || !address.trim()}>{looking ? "Looking up…" : "Look up"}</button>
-        </div>
-      </form>
-      {#if lookupError}<p class="error" role="alert">{lookupError}</p>{/if}
-      {#if lookupNote}<p class="note" role="alert">{lookupNote}</p>{/if}
-    </details>
 
     <div class="actions">
       <button class="primary" disabled={!whereDone} onclick={() => go("issues")}>Next: your issues</button>

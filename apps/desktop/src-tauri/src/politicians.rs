@@ -390,6 +390,33 @@ pub async fn locate_address(address: String) -> Result<String, String> {
     blocking(move || locate_inner(&address)).await
 }
 
+/// The Chicago ward for a point (from `locate_address`), looked up on this computer from the
+/// ward boundaries in the data folder: `govbot reps --point`. "" when there is no ward or no
+/// boundary file yet. The point is not kept.
+#[tauri::command]
+pub async fn locate_ward(state: String, lower: String, upper: String, cd: String, lat: f64, lon: f64) -> Result<String, String> {
+    blocking(move || {
+        if state != "il" || !lat.is_finite() || !lon.is_finite() || lat.abs() > 90.0 || lon.abs() > 180.0 {
+            return Ok(String::new());
+        }
+        for d in [&lower, &upper, &cd] {
+            if !d.is_empty() {
+                valid_district(d)?;
+            }
+        }
+        let mut c = command(app_cli());
+        c.args(["reps", "--state=il", &format!("--point={lat},{lon}"), &format!("--govbot-dir={}", data_dir().display())]).current_dir(workspace());
+        for (flag, d) in [("lower", &lower), ("upper", &upper), ("cd", &cd)] {
+            if !d.is_empty() {
+                c.arg(format!("--{flag}={d}"));
+            }
+        }
+        let answer: Value = serde_json::from_str(&run_output(c, "govbot reps")?).map_err(|e| format!("reading govbot reps: {e}"))?;
+        Ok(answer["location"]["ward"].as_str().unwrap_or_default().to_string())
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

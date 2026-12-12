@@ -16,6 +16,9 @@ pub struct Location {
     pub upper: Option<String>,
     pub congressional: Option<String>,
     pub point: Option<Point>,
+    /// Chicago ward number, when the point fell in a ward of the boundaries on this computer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ward: Option<String>,
     pub sent_to_census: bool,
 }
 
@@ -213,7 +216,7 @@ mod tests {
     }
 
     fn loc(lower: &str, upper: &str, cd: Option<&str>) -> Location {
-        Location { method: "districts", lower: Some(lower.into()), upper: Some(upper.into()), congressional: cd.map(String::from), point: None, sent_to_census: false }
+        Location { method: "districts", lower: Some(lower.into()), upper: Some(upper.into()), congressional: cd.map(String::from), point: None, ward: None, sent_to_census: false }
     }
 
     #[test]
@@ -276,6 +279,7 @@ pub fn location_from_home(home: &crate::locate::Home) -> Location {
         upper: pick("sldu"),
         congressional: pick("cd"),
         point: None,
+        ward: None,
         sent_to_census: true,
     }
 }
