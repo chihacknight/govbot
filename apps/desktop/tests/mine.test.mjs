@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ISSUES, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress } from "../src/politicians/mine.ts";
+import { ISSUES, issueLabel, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress } from "../src/politicians/mine.ts";
 
 const p = (name, chamber, district, extra = {}) => ({ ocd_person: name, name, given: "", family: name, party: "Democratic", chamber, district, ...extra });
 
@@ -91,4 +91,8 @@ test("the lgbtq, government and technology chips are valid topic names that a sa
     assert.equal(issueTag(t), t);
   }
   assert.deepEqual(readMine(JSON.stringify({ state: "il", issues: ["lgbtq", "government", "technology"] })).issues, ["lgbtq", "government", "technology"]);
+});
+
+test("chips say LGBTQ, Government operations and Technology and AI, and the others their name", () => {
+  assert.deepEqual(["lgbtq", "government", "technology", "housing"].map(issueLabel), ["LGBTQ", "Government operations", "Technology and AI", "housing"]);
 });

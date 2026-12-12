@@ -10,7 +10,8 @@
   import { thousands } from "./explorer.ts";
   import type { Place } from "./explorer.ts";
   import { topicCounts, type TopicCount } from "./topics.ts";
-  import { sortPlaces, topicSort, wasSorted } from "./topicSort.svelte.ts";
+  import { issueLabel } from "../politicians/mine.ts";
+  import { sortPlaces, topicSort, sortState, wasSorted } from "./topicSort.svelte.ts";
 
   type Props = {
     places: Place[];
@@ -50,9 +51,12 @@
 
   // No bill under any topic, and never sorted here: offered. One sorted with no match isn't.
   const unsorted = $derived(places.filter((p) => untagged.includes(p.code) && !wasSorted(folder, p)));
+  // Sorted here before a topic was added to the built-in list: its bills lack the newer topics.
+  const outdated = $derived(places.filter((p) => !untagged.includes(p.code) && sortState(folder, p) === "older"));
+  const offered = $derived([...unsorted, ...outdated]);
   const names = $derived(new Map(places.map((p) => [p.code, p.name])));
   const nameOf = (code: string) => names.get(code) ?? code.toUpperCase();
-  const title = (t: string) => t.charAt(0).toUpperCase() + t.slice(1).replace(/-/g, " ");
+  const title = (t: string) => issueLabel(t) !== t ? issueLabel(t) : t.charAt(0).toUpperCase() + t.slice(1).replace(/-/g, " ");
 </script>
 
 {#if error}
@@ -64,11 +68,12 @@
   </div>
 {:else}
   {#if skipped}<p class="error" role="alert">{skipped}</p>{/if}
-  {#if unsorted.length}
+  {#if offered.length}
     <div class="unsorted">
       <p>
-        <b>Not sorted by topic yet:</b> {unsorted.map((p) => p.name).join(", ")}. Govbot can sort their bills into
-        topics on this computer. It takes a few minutes for a big state; the first time it also
+        {#if unsorted.length}<b>Not sorted by topic yet:</b> {unsorted.map((p) => p.name).join(", ")}.{/if}
+        {#if outdated.length}<b>New topics to add:</b> {outdated.map((p) => p.name).join(", ")} were sorted before the newest topics (LGBTQ, Government operations, Technology and AI) were added.{/if}
+        Govbot can sort their bills into topics on this computer. It takes a few minutes for a big state; the first time it also
         downloads the matching model (about 90 MB).
       </p>
       {#if topicSort.running}
@@ -76,7 +81,7 @@
         <!-- Announced once per place, not on every progress line. -->
         <p class="sr" role="status">Sorting {topicSort.running.name}, {topicSort.running.done + 1} of {topicSort.running.of}.</p>
       {:else}
-        <button class="primary" onclick={() => sortPlaces(folder, unsorted)}>Sort {unsorted.length === 1 ? "its" : "their"} bills by topic</button>
+        <button class="primary" onclick={() => sortPlaces(folder, offered)}>Sort {offered.length === 1 ? "its" : "their"} bills by topic</button>
       {/if}
       {#if topicSort.error}<p class="error" role="alert">Sorting stopped. {topicSort.error}</p>{/if}
     </div>
@@ -99,7 +104,7 @@
         </li>
       {/each}
     </ul>
-  {:else if !unsorted.length && !topicSort.running}
+  {:else if !offered.length && !topicSort.running}
     <p>None of your downloaded bills is under a topic.</p>
   {/if}
 {/if}

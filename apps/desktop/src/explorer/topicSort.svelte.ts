@@ -6,6 +6,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ISSUES, tagProgress } from "../politicians/mine.ts";
+import { sortedState, topicSetOf } from "./topics.ts";
 import { resetCatalogs } from "./catalogStore.ts";
 import type { Place } from "./explorer.ts";
 
@@ -29,8 +30,11 @@ export const topicSort = $state<{ running: Running | null; error: string; round:
   sorted: readSorted(),
 });
 
-const keyOf = (folder: string, p: Place) => `${folder}|${p.code}|${p.stamp}`;
-export const wasSorted = (folder: string, p: Place) => topicSort.sorted.includes(keyOf(folder, p));
+const TOPIC_SET = topicSetOf(ISSUES);
+const keyOf = (folder: string, p: Place) => `${folder}|${p.code}|${p.stamp}|${TOPIC_SET}`;
+/** "older": sorted here before the topic set last changed, so it lacks the newer topics. */
+export const sortState = (folder: string, p: Place) => sortedState(topicSort.sorted, folder, p.code, String(p.stamp), TOPIC_SET);
+export const wasSorted = (folder: string, p: Place) => sortState(folder, p) !== "never";
 
 export async function sortPlaces(folder: string, list: Place[]) {
   if (topicSort.running || !list.length) return;
