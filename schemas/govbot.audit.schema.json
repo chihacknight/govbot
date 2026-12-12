@@ -215,7 +215,7 @@
         },
         "method": {
           "type": "string",
-          "description": "bioguide, exact_name, reversed_name, unique_surname, surname_initial, surname_only_spelling."
+          "description": "bioguide, exact_name, reversed_name, unique_surname, surname_initial, surname_only_spelling; person_id (a sponsor) and voter_id (a roll-call row) when the data names people by id (Chicago)."
         },
         "as_written": {
           "type": "string",
@@ -298,7 +298,8 @@
         "chamber": {
           "enum": [
             "lower",
-            "upper"
+            "upper",
+            "legislature"
           ]
         },
         "outcome": {
@@ -598,7 +599,8 @@
         "chamber": {
           "enum": [
             "lower",
-            "upper"
+            "upper",
+            "legislature"
           ]
         },
         "district": {

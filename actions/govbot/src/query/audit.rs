@@ -135,12 +135,13 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
     for m in &reps.missing {
         notes.push(m.reason.clone());
     }
-    // A ward alone (no state or U.S. districts asked for) is a council-only audit: the
-    // state and federal gaps are not news then.
+    // A ward alone (no state or U.S. districts asked for) is a council-only audit: the state
+    // and federal gaps are not news then, but anything about the council or the ward is.
     let loc = &req.location;
     let ward_only = loc.ward.is_some() && loc.lower.is_none() && loc.upper.is_none() && loc.congressional.is_none();
     if ward_only {
-        notes.clear();
+        notes = reps.notes.iter().filter(|n| n.contains("Chicago")).cloned().collect();
+        notes.extend(reps.missing.iter().filter(|m| m.office == "alderperson").map(|m| m.reason.clone()));
     }
     let since = match &req.since {
         Some(s) => Some(parse_since(s, today)?),
@@ -483,7 +484,12 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
     // Attendance: every roll call of the current session, not only those on the issues.
     let mut counted: Vec<Attendance> = reps.politicians.iter().map(|_| Attendance::default()).collect();
     for jurisdiction in &jurisdictions {
-        let Some(session) = scan::sessions(&repos_dir, jurisdiction).last().cloned() else { continue };
+        // The current session: the one holding the newest action on the bills read, else the
+        // last by name.
+        let all_sessions = scan::sessions(&repos_dir, jurisdiction);
+        let newest = kept.iter().filter(|b| b.jurisdiction == jurisdiction.locale && all_sessions.contains(&b.session))
+            .filter_map(|b| b.latest.as_ref().map(|l| (l.0.clone(), b.session.clone()))).max().map(|(_, s)| s);
+        let Some(session) = newest.or_else(|| all_sessions.last().cloned()) else { continue };
         let jur = jurisdiction.locale.clone();
         let wants = |pol: &Politician| -> bool {
             let mine = if pol.office == "alderperson" { crate::layout::CHICAGO } else if pol.office.starts_with("us_") { "usa" } else { req.state.as_str() };

@@ -3265,6 +3265,9 @@ async fn real_main() -> anyhow::Result<()> {
                 .parent()
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("govbot_data"));
+            if chamber.is_some() && (lower.is_some() || upper.is_some() || cd.is_some() || ward.is_some()) {
+                anyhow::bail!("--chamber audits a whole chamber; it can't be combined with --lower, --upper, --cd or --ward.");
+            }
             let req = govbot::query::audit::AuditRequest {
                 data_dir,
                 tags_dir: tags_dir.map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".")),

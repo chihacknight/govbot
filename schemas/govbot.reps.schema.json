@@ -61,7 +61,7 @@
         "party": { "type": "string" },
         "office": { "$ref": "#/definitions/office" },
         "office_label": { "type": "string", "description": "Plain label: \"State House\", \"State Senate\", \"U.S. House\", \"U.S. Senate\"." },
-        "chamber": { "enum": ["lower", "upper"] },
+        "chamber": { "enum": ["lower", "upper", "legislature"] },
         "district": { "type": ["string", "null"], "description": "null for a U.S. senator." },
         "state": { "type": "string", "pattern": "^[a-z]{2}$" },
         "start": { "type": "string" },

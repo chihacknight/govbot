@@ -279,3 +279,20 @@ fn an_alderperson_is_read_by_voter_id_and_routine_items_count_for_attendance_onl
     assert_eq!(p["by_tag"]["housing"]["not_voting"], 1, "{p}");
     assert_eq!(p["votes"][0]["match"]["method"], "voter_id");
 }
+
+#[test]
+fn a_ward_with_no_council_roster_says_why_and_chamber_refuses_a_location() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("ws")).unwrap();
+    let a = run_audit(dir.path(), &["--state", "il", "--ward", "7", "--tags", "housing"]);
+    assert!(a["coverage"]["notes"].to_string().contains("Chicago City Council roster is not downloaded"), "{a}");
+    assert!(!a["coverage"]["notes"].to_string().contains("U.S. roster"), "state and federal gaps stay out of a ward-only audit: {a}");
+    let out = Command::new(env!("CARGO_BIN_EXE_govbot"))
+        .current_dir(dir.path().join("ws"))
+        .args(["audit", "--state", "il", "--chamber", "lower", "--ward", "7", "--tags", "housing", "--govbot-dir"])
+        .arg(dir.path().join("govbot_data"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("can't be combined"), "{}", String::from_utf8_lossy(&out.stderr));
+}
