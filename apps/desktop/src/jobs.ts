@@ -26,6 +26,8 @@ export type Job = {
   eta_seconds: number | null;
   error: string | null;
   retryable: boolean;
+  /** False for work that mustn't stop halfway (removing data): no Cancel. Missing = true. */
+  cancellable?: boolean;
 };
 
 export const live = (j: Job) => j.state === "queued" || j.state === "running";
@@ -66,3 +68,6 @@ export function jobLine(j: Job, leftSec: number | null = null): string {
   if (j.state === "done") return "Done";
   return [step, counts, mb, leftLine(leftSec)].filter(Boolean).join(" · ");
 }
+
+/** Whether to offer Cancel: while it runs, unless the job says it can't be stopped. */
+export const canCancel = (j: Job) => live(j) && j.cancellable !== false;

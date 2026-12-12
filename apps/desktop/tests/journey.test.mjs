@@ -135,3 +135,11 @@ test("a step's doing words can depend on which of its jobs is running", async ()
   assert.equal(stepFromJobs(def, [job({ key: "tag:usa|housing|", steps: ["Finding your bills"], started: 1 })]).doing, "Finding Congress's bills on Housing");
   assert.equal(stepFromJobs(def, [job({ key: "download:usa:current", steps: ["Downloading"], started: 1 })]).doing, "Downloading");
 });
+
+test("Cancel is offered only for running work that can stop", async () => {
+  const { canCancel } = await import("../src/jobs.ts");
+  assert.ok(canCancel(job({ state: "running" })));
+  assert.ok(canCancel(job({ state: "queued", cancellable: true })));
+  assert.ok(!canCancel(job({ state: "running", cancellable: false })), "removing data can't be cut off");
+  assert.ok(!canCancel(job({ state: "done" })));
+});

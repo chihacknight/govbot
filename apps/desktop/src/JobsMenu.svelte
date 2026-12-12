@@ -3,7 +3,7 @@
   // counts, Cancel while it runs and Retry when it failed. Choosing a job goes to its tab.
   // Hidden when nothing runs or failed in the last hour.
   import { allJobs, cancelJob, canRetry, jobs, retryJob, startJobs } from "./jobs.svelte.ts";
-  import { headerLabel, jobLine, latestByKey, live, ordered, type Job } from "./jobs.ts";
+  import { canCancel, headerLabel, jobLine, latestByKey, live, ordered, type Job } from "./jobs.ts";
 
   let { go }: { go: (tab: Job["tab"]) => void } = $props();
 
@@ -46,7 +46,7 @@
                   <span class="bar" aria-hidden="true"><span style:width={`${Math.min(100, (j.counts.done / j.counts.total) * 100)}%`}></span></span>
                 {/if}
               </button>
-              {#if live(j)}
+              {#if canCancel(j)}
                 <button class="act" type="button" onclick={() => cancelJob(j.id)} aria-label={`Cancel: ${j.title}`}>Cancel</button>
               {:else if (j.state === "failed" || j.state === "cancelled") && canRetry(j)}
                 <button class="act" type="button" onclick={() => retryJob(j)} aria-label={`Retry: ${j.title}`}>Retry</button>
