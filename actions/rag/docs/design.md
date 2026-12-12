@@ -715,6 +715,41 @@ step one PR that also updates this document:
   bill, so the expected one sometimes ranks 2nd; Gold A hybrid topic MRR 0.725 (unchanged),
   paraphrase 0.160 → 0.148 (15 queries, one bill moving a place); dense Gold A 0.534 → 0.533.
   The weight sweep still supports dense weight 2; no recommendation changes.
+
+  *Measured (Dec 11, 2026; WSL2, 20 cores, 15 GB, no GPU used).* Run with
+  `actions/govbot/tests/phase8_measure.rs` (ignored by `cargo test`; its header gives the
+  commands), on the il/usa/wy/ca-legislation repos.
+
+  | What | Result |
+  |---|---|
+  | Text stage (read, clean, chunk; one thread) | 1,071,625 passages, exactly Go's count; ca 17 s, il 40 s, usa 75 s, wy 2 s; peak **49 MB** |
+  | ONNX embedding, all cores | 75.8 passages/s, peak 621 MB |
+  | ONNX embedding, 4 / 2 / 1 threads | 57.6 / 36.6 / **20.4** passages/s, peak ~590 MB each |
+  | Passages over 256 tokens | 13 of 1,000 (1.3%; Go measured 1.62% over everything) |
+  | ONNX vs Ollama, same 1,000 passages | cosine ≥ **0.99999** on every one, truncated ones included |
+  | 500,000 vectors (768 MB, about Congress's size) | read whole 0.37 s + scan 0.08 s, peak 770 MB; read and scan in 16 MB blocks 0.17 s |
+
+  What follows from them:
+  - **Phase 5/6's dense and hybrid numbers are a fair target**: govbot's ONNX model gives
+    Ollama's vectors, so Phase 10's parity check needs no allowance for the model.
+  - **Embedding is the slow part, and it is CPU-bound.** At all cores this machine would take
+    about 4 h for the four states (1.1M documents; Ollama on the GPU took 1 h 39 min) and about
+    70 min for Illinois alone. One thread is 20 passages/s here; a Raspberry Pi core is several
+    times slower, so a large state there is a job of many hours to a day (an estimate: no Pi was
+    measured). That confirms BM25 first, vectors in the background, resumable, and re-embedding
+    only changed passages.
+  - **The text stage and BM25's inputs fit a Pi easily** (49 MB), so search can be offered
+    soon after a download on any machine.
+  - **The model costs about 600 MB of RAM** whatever the thread count, so on a 1 to 2 GB Pi the
+    index job should run the model in one process and keep everything else streamed.
+  - **Search can scan vectors in blocks**: 16 MB at a time was as fast as holding the file, with
+    no 770 MB peak, so memory-mapping (a new dependency) isn't needed for speed. These are
+    warm-cache reads (the cache can't be dropped without root here). From a cold disk the
+    768 MB file costs what the disk allows: well under a second on an SSD, but roughly 10 to
+    20 s on a Pi's SD card. So vectors should be stored smaller for small machines (float16
+    halves them, int8 quarters them), measured in Phase 10 for any loss in accuracy.
+  - Not measured yet: postings load time, since the Rust postings format doesn't exist; Phase
+    10 measures it with the format (term dictionary, then only the query's postings).
 - **Phase 9, text.** `index/bills/{corpus,clean,chunk,tokenize}.rs`, ported function by
   function behind the `BillText` seam (§3.2). The Go goldens (`testdata/wy_hb0002*`) are
   copied to `actions/govbot/tests/fixtures/bill_text/` and must match exactly; the Go chunking

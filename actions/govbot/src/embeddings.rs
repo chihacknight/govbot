@@ -147,6 +147,13 @@ pub struct EmbeddingService {
 
 impl EmbeddingService {
     pub fn new<P: AsRef<Path>>(model_path: P, tokenizer_path: P) -> anyhow::Result<Self> {
+        Self::with_threads(model_path, tokenizer_path, None)
+    }
+
+    /// Like [`EmbeddingService::new`], with ONNX Runtime held to `threads` threads per model
+    /// call (`None`: its default, every core). A small machine indexing in the background
+    /// passes 1 or 2.
+    pub fn with_threads<P: AsRef<Path>>(model_path: P, tokenizer_path: P, threads: Option<usize>) -> anyhow::Result<Self> {
         let mut tokenizer = Tokenizer::from_file(tokenizer_path.as_ref())
             .map_err(|e| anyhow::anyhow!("Failed to load tokenizer: {}", e))?;
         // We pad by hand per batch, so turn off any padding baked into tokenizer.json.
@@ -158,7 +165,11 @@ impl EmbeddingService {
             }))
             .map_err(|e| anyhow::anyhow!("Failed to set truncation: {}", e))?;
 
-        let session = Session::builder()?.commit_from_file(model_path)?;
+        let mut builder = Session::builder()?;
+        if let Some(n) = threads {
+            builder = builder.with_intra_threads(n)?;
+        }
+        let session = builder.commit_from_file(model_path)?;
 
         Ok(Self { session, tokenizer })
     }
