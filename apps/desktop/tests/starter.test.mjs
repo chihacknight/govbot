@@ -14,3 +14,10 @@ test("nothing when something is downloaded already", () => {
   const list = [j("il", ["current"]), { code: "wy", parts: [{ part: "current", cloned: true }] }];
   assert.deepEqual(starterPicks(list), []);
 });
+
+test("never more than five, spares in order when several wanted places are missing", () => {
+  const list = ["il", "wi", "mi", "mn", "dc", "oh", "in", "ia"].map((c) => j(c, c === "mn" || c === "mi" ? ["archive"] : ["current"]));
+  assert.deepEqual(starterPicks(list), ["il", "wi", "dc", "oh", "in"]);
+  const all = ["il", "wi", "mi", "mn", "dc", "oh", "in", "ia"].map((c) => j(c, ["current"]));
+  assert.equal(starterPicks(all).length, 5);
+});

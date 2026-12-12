@@ -10,6 +10,7 @@
   import PeopleView from "./PeopleView.svelte";
   import MapView from "./MapView.svelte";
   import TopicsView from "./TopicsView.svelte";
+  import { topicSort } from "./topicSort.svelte.ts";
   import type { Jurisdiction } from "./map.ts";
   import { resetRosters } from "./rosterStore.ts";
   import RecentStrip from "./RecentStrip.svelte";
@@ -94,12 +95,12 @@
     wantTopic = topic;
     explore(c);
   }
-  // Bumped when the Topics tab sorted bills by topic: the catalogs read before lack them.
-  let tagged = $state(0);
-  function retagged() {
-    cache.clear();
-    tagged++;
-  }
+  // After the Topics tab sorts bills by topic (`topicSort.round`), the catalogs read before
+  // lack the new topics.
+  $effect(() => {
+    void topicSort.round;
+    untrack(() => cache.clear());
+  });
   // When the screen changes under the focused button (a state chosen on the map or on Home),
   // focus goes to the heading, so a screen reader says where it is and Tab carries on from
   // the top rather than from nowhere.
@@ -169,7 +170,7 @@
   $effect(() => {
     if (tab === "map" || tab === "list" || tab === "topics") return;
     const place = places.find((p) => p.code === code);
-    const key = place ? `${folder}|${place.code}|${place.stamp}|${tagged}` : "";
+    const key = place ? `${folder}|${place.code}|${place.stamp}|${topicSort.round}` : "";
     untrack(() => load(place, key));
   });
 
@@ -182,6 +183,7 @@
     if (code === ALL) localStorage.setItem(LAST_KEY, ALL);
     if (!place) {
       loaded = null;
+      wantTopic = null;
       return;
     }
     localStorage.setItem(LAST_KEY, place.code);
@@ -208,6 +210,7 @@
     } catch (e) {
       if (mine === call) {
         loaded = null;
+        wantTopic = null;
         error = String(e);
       }
     } finally {
@@ -320,7 +323,7 @@
     </section>
   {:else if tab === "topics"}
     <section class="pane" aria-label="Topics">
-      <TopicsView {places} {folder} onopen={exploreTopic} ontagged={retagged} />
+      <TopicsView {places} {folder} onopen={exploreTopic} />
     </section>
   {:else if tab === "people"}
     <section class="pane" aria-label="People">

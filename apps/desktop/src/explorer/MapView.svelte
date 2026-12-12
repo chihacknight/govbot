@@ -180,11 +180,12 @@
         {#each chips as j (j.code)}
           {@const l = lv(j.code)}
           {@const name = j.code === "usa" ? "Congress" : j.name}
-          <button class="chip" class:here={l !== -1} aria-label={label(j.code, name)} onclick={() => choose(j.code)}>
+          <!-- Named by its visible words ("Guam Download"), so a voice user can say what they see. -->
+          <button class="chip" class:here={l !== -1} onclick={() => choose(j.code)}>
             <span class="sw" style:background={l === -1 ? hatch : FILL[l]} aria-hidden="true"></span>
             <span class="nm">{name}</span>
-            {#if counts.has(j.code)}<span class="n">{thousands(counts.get(j.code) ?? 0)} bills</span>{/if}
-            <span class="go" aria-hidden="true">{here(j.code) ? "Explore →" : "Download ↓"}</span>
+            {#if unreadable.has(j.code)}<span class="n">couldn't be read</span>{:else if counts.has(j.code)}<span class="n">{thousands(counts.get(j.code) ?? 0)} bills</span>{/if}
+            <span class="go">{here(j.code) ? "Explore" : "Download"}<span aria-hidden="true">{here(j.code) ? " →" : " ↓"}</span></span>
           </button>
         {/each}
       </div>

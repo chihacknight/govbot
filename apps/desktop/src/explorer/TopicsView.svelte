@@ -5,39 +5,31 @@
   // sorted by topic can be, here, on this computer: `my_tag` with the twelve built-in issues,
   // the same scoring My Politicians runs (a few minutes for a big state; the first time also
   // downloads the matching model, about 90 MB).
-  import { invoke } from "@tauri-apps/api/core";
-  import { listen } from "@tauri-apps/api/event";
   import { untrack } from "svelte";
-  import { loadRows, notIncluded, resetCatalogs } from "./catalogStore.ts";
+  import { loadRows, notIncluded } from "./catalogStore.ts";
   import { thousands } from "./explorer.ts";
   import type { Place } from "./explorer.ts";
   import { topicCounts, type TopicCount } from "./topics.ts";
-  import { ISSUES, tagProgress } from "../politicians/mine.ts";
+  import { sortPlaces, topicSort, wasSorted } from "./topicSort.svelte.ts";
 
   type Props = {
     places: Place[];
     folder: string;
     /** A place's bills on one topic, in the Bills tab. */
     onopen: (code: string, topic: string) => void;
-    /** Bills were sorted by topic: the Explorer's own copies of the catalogs are stale. */
-    ontagged: () => void;
   };
-  let { places, folder, onopen, ontagged }: Props = $props();
+  let { places, folder, onopen }: Props = $props();
 
   let topics = $state.raw<TopicCount[] | null>(null);
-  let unsorted = $state<string[]>([]);
+  let untagged = $state<string[]>([]);
   let error = $state("");
   let skipped = $state("");
-  // Sorting by topic: which place, and its latest progress line.
-  let sorting = $state<{ code: string; line: string; done: number; of: number } | null>(null);
-  let sortError = $state("");
   let call = 0;
-  let again = $state(0);
 
   $effect(() => {
     const list = places.map((p) => ({ ...p }));
     const dir = folder;
-    void again;
+    void topicSort.round;
     untrack(() => load(list, dir));
   });
 
@@ -49,43 +41,18 @@
       if (mine !== call) return;
       const c = topicCounts(got.byCode);
       topics = c.topics;
-      unsorted = c.unsorted;
+      untagged = c.unsorted;
       skipped = notIncluded(got.failed);
     } catch (e) {
       if (mine === call) error = String(e);
     }
   }
 
+  // No bill under any topic, and never sorted here: offered. One sorted with no match isn't.
+  const unsorted = $derived(places.filter((p) => untagged.includes(p.code) && !wasSorted(folder, p)));
   const names = $derived(new Map(places.map((p) => [p.code, p.name])));
   const nameOf = (code: string) => names.get(code) ?? code.toUpperCase();
   const title = (t: string) => t.charAt(0).toUpperCase() + t.slice(1).replace(/-/g, " ");
-
-  async function sortAll() {
-    sortError = "";
-    const codes = [...unsorted];
-    const off = await listen<{ code: string; line: string }>("govbot-progress", (e) => {
-      if (!sorting || e.payload.code !== `tag:${sorting.code}`) return;
-      const said = tagProgress(e.payload.line.trim());
-      if (said) sorting = { ...sorting, line: said };
-    });
-    try {
-      for (const [i, code] of codes.entries()) {
-        sorting = { code, line: "starting", done: i, of: codes.length };
-        try {
-          await invoke<string>("my_tag", { code, tags: [...ISSUES], own: {} });
-        } catch (e) {
-          sortError = `${nameOf(code)}: ${String(e)}`;
-          break;
-        }
-      }
-    } finally {
-      off();
-      sorting = null;
-      resetCatalogs();
-      ontagged();
-      again++;
-    }
-  }
 </script>
 
 {#if error}
@@ -100,16 +67,18 @@
   {#if unsorted.length}
     <div class="unsorted">
       <p>
-        <b>Not sorted by topic yet:</b> {unsorted.map(nameOf).join(", ")}. Govbot can sort their bills into
+        <b>Not sorted by topic yet:</b> {unsorted.map((p) => p.name).join(", ")}. Govbot can sort their bills into
         twelve topics on this computer. It takes a few minutes for a big state; the first time it also
         downloads the matching model (about 90 MB).
       </p>
-      {#if sorting}
-        <p role="status">Sorting {nameOf(sorting.code)} ({sorting.done + 1} of {sorting.of}): {sorting.line}…</p>
+      {#if topicSort.running}
+        <p>Sorting {topicSort.running.name} ({topicSort.running.done + 1} of {topicSort.running.of}): {topicSort.running.line}…</p>
+        <!-- Announced once per place, not on every progress line. -->
+        <p class="sr" role="status">Sorting {topicSort.running.name}, {topicSort.running.done + 1} of {topicSort.running.of}.</p>
       {:else}
-        <button class="primary" onclick={sortAll}>Sort {unsorted.length === 1 ? "its" : "their"} bills by topic</button>
+        <button class="primary" onclick={() => sortPlaces(folder, unsorted)}>Sort {unsorted.length === 1 ? "its" : "their"} bills by topic</button>
       {/if}
-      {#if sortError}<p class="error" role="alert">Sorting stopped. {sortError}</p>{/if}
+      {#if topicSort.error}<p class="error" role="alert">Sorting stopped. {topicSort.error}</p>{/if}
     </div>
   {/if}
   {#if topics.length}
@@ -130,7 +99,7 @@
         </li>
       {/each}
     </ul>
-  {:else if !unsorted.length}
+  {:else if !unsorted.length && !topicSort.running}
     <p>None of your downloaded bills is under a topic.</p>
   {/if}
 {/if}
