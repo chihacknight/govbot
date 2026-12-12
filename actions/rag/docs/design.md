@@ -709,7 +709,10 @@ step one PR that also updates this document:
   copied to `actions/govbot/tests/fixtures/bill_text/` and must match exactly; the Go chunking
   tests are ported (overlap, section boundaries, mid-paragraph headings, Congress `SEC.`). A
   small extracted text is added to `actions/govbot/mocks` so the snapshot tests can index
-  something.
+  something. *Done so far:* `clean.rs` and the extracted-text header reader
+  (`extracted_text.rs`); both Wyoming goldens match the Go output byte for byte
+  (`tests/bill_text_clean.rs`). Go's `\d` and `\s` are ASCII only, so the Rust version matches
+  them by hand rather than with Unicode-aware regex classes.
 - **Phase 10, index and search.** The index job above: `govbot index bills` writes BM25,
   then vectors, under `<data folder>/index/<repo>/bills/`, atomically, and commits #346's
   manifest only on success (#346's diff report stays available as a dry run); `govbot index
