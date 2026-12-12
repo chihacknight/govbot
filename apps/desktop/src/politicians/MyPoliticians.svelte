@@ -8,6 +8,7 @@
   //
   // Anything that runs for a while (audit, re-scoring, the Congress job) checks `gen` after it
   // awaits: Change and Forget me bump it, so work for an older setup never writes or shows.
+  import { plainNotes } from "../home/notes.ts";
   import { forgetRanks } from "../home/chambers.svelte.ts";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
@@ -446,6 +447,25 @@
     if (step === "done" && mine && !audit && !auditing && !auditError) void runAudit(mine);
   });
   const cards = $derived(audit ? [...audit.politicians].sort(byOffice) : []);
+
+  // "Sort them now" on a coverage note: find that place's bills on the issues, then look again.
+  let sorting = $state<Record<string, boolean>>({});
+  let sortError = $state<Record<string, string>>({});
+  async function sortNow(code: string) {
+    const m = mine;
+    if (!m || sorting[code]) return;
+    sorting = { ...sorting, [code]: true };
+    const { [code]: _, ...rest } = sortError;
+    sortError = rest;
+    try {
+      noteOurs(forgets, JSON.parse(await invoke<string>("my_tag", { code, tags: m.issues, own: ownOf(m) })));
+      if (mine === m) void runAudit(m);
+    } catch (e) {
+      sortError = { ...sortError, [code]: String(e) };
+    } finally {
+      sorting = { ...sorting, [code]: false };
+    }
+  }
   const nameById = $derived(new Map(cards.map((c) => [c.politician.id, c.politician.name])));
   const VOTE_CLASS: Record<string, string> = { yes: "yes", no: "no", not_voting: "nv", other: "nv" };
 
@@ -706,7 +726,15 @@
     {/if}
     <div class="coverage">
       <p>{coverageLine(audit.coverage)}</p>
-      {#each audit.coverage.notes.filter((n) => !(congressPending && /Congress/.test(n))) as n (n)}<p>{n}</p>{/each}
+      {#each plainNotes(audit.coverage.notes.filter((n) => !(congressPending && /Congress/.test(n))), nameOf) as n (n.text)}
+        <p>
+          {n.text}
+          {#if n.sort}
+            <button class="ghost sm" onclick={() => n.sort && sortNow(n.sort)} disabled={!!sorting[n.sort]}>{sorting[n.sort] ? "Sorting…" : "Sort them now"}</button>
+          {/if}
+        </p>
+      {/each}
+      {#each Object.entries(sortError) as [code, e] (code)}<p class="error" role="alert">Couldn't sort {code === "chi" ? "Chicago council matters" : nameOf(code)}: {e}</p>{/each}
     </div>
     {#if dashboard && mine}
       {@render dashboard(audit, mine.issues, (b) => (open = b))}
