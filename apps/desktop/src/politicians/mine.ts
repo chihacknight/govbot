@@ -41,7 +41,15 @@ export const ISSUES = [
   "immigration",
   "labor",
   "voting",
+  "lgbtq",
+  "government",
+  "technology",
 ] as const;
+
+/** What a chip says where the slug alone reads badly (the labels `govbot issues --list` gives them);
+ *  the others read fine as their slug. */
+const ISSUE_LABELS: Record<string, string> = { lgbtq: "LGBTQ", government: "Government operations", technology: "Technology and AI" };
+export const issueLabel = (slug: string): string => ISSUE_LABELS[slug] ?? slug;
 
 /** A free-text issue as a tag name: lower case, words joined by "-", nothing else. */
 export function issueTag(text: string): string {

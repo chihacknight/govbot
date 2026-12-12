@@ -15,7 +15,7 @@
   import type { BillRef } from "../explorer/explorer.ts";
   import type { Person, Roster } from "../explorer/people.ts";
   import { day, FEED_LABEL, askClaude, billRef, byOffice, coverageLine, gaps, initials, matchNote, missedLine, readAudit, sourceLine, sponsoredFirst, type Audit } from "./audit.ts";
-  import { ISSUES, MINE_KEY, OURS_KEY, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress, type Mine } from "./mine.ts";
+  import { ISSUES, MINE_KEY, issueLabel, OURS_KEY, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress, type Mine } from "./mine.ts";
   import { congress, getCongress, resetCongress } from "./congress.svelte.ts";
 
   type Props = {
@@ -586,7 +586,7 @@
     <p class="lede">Choose a few. Govbot finds the bills about them on your computer.</p>
     <div class="chips" role="group" aria-label="Issues">
       {#each ISSUES as t (t)}
-        <button class="chip" aria-pressed={draft.issues.includes(t)} onclick={() => toggle(t)}>{#if draft.issues.includes(t)}<span aria-hidden="true">✓&nbsp;</span>{/if}{t}</button>
+        <button class="chip" aria-pressed={draft.issues.includes(t)} onclick={() => toggle(t)}>{#if draft.issues.includes(t)}<span aria-hidden="true">✓&nbsp;</span>{/if}{issueLabel(t)}</button>
       {/each}
       {#each draft.issues.filter((t) => !(ISSUES as readonly string[]).includes(t)) as t (t)}
         <button class="chip" aria-pressed="true" onclick={() => toggle(t)}><span aria-hidden="true">✓&nbsp;</span>{t.replace(/-/g, " ")}</button>
