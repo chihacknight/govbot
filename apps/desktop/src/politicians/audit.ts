@@ -46,6 +46,14 @@ export type Audited = {
   sponsored: Sponsorship[];
   votes: Vote[];
   missed: { roll_calls: number; not_voting: number; share: number | null };
+  /** Every roll call in the sessions read, whatever the issues (newer govbot): attendance. */
+  attendance?: {
+    roll_calls: number;
+    not_voting: number;
+    share: number | null;
+    sessions?: string[];
+    missed_votes?: { bill: BillRefOut; date: string; motion: string; citation: Citation }[];
+  };
   by_tag: Record<string, { sponsored: number; cosponsored: number; yes: number; no: number; not_voting: number }>;
   unmatched?: { as_written: string; reason: string }[];
   notes: string[];

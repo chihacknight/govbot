@@ -8,9 +8,10 @@
   //
   // Anything that runs for a while (audit, re-scoring, the Congress job) checks `gen` after it
   // awaits: Change and Forget me bump it, so work for an older setup never writes or shows.
+  import { forgetRanks } from "../home/chambers.svelte.ts";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import { tick } from "svelte";
+  import { tick, type Snippet } from "svelte";
   import BillPanel from "../explorer/BillPanel.svelte";
   import type { BillRef } from "../explorer/explorer.ts";
   import type { Person, Roster } from "../explorer/people.ts";
@@ -27,8 +28,11 @@
     progress: (code: string) => string | undefined;
     /** Govbot is connected to Claude Desktop or Claude Code, so "Ask Claude" can be offered. */
     claude: boolean;
+    /** Home's own cards (scorecards, recommended updates) in place of this tab's, given the
+     *  audit, the person's issues and a way to open a bill in the panel. */
+    dashboard?: Snippet<[Audit, string[], (b: BillRef) => void]>;
   };
-  let { jurisdictions, download, progress, claude }: Props = $props();
+  let { jurisdictions, download, progress, claude, dashboard }: Props = $props();
 
   const saved = readMine(localStorage.getItem(MINE_KEY));
   let mine = $state<Mine | null>(saved);
@@ -376,6 +380,7 @@
     });
     localStorage.removeItem(MINE_KEY);
     localStorage.removeItem(AUDIT_KEY);
+    forgetRanks();
     mine = null;
     audit = null;
     auditError = "";
@@ -695,6 +700,9 @@
       <p>{coverageLine(audit.coverage)}</p>
       {#each audit.coverage.notes.filter((n) => !(congressPending && /Congress/.test(n))) as n (n)}<p>{n}</p>{/each}
     </div>
+    {#if dashboard && mine}
+      {@render dashboard(audit, mine.issues, (b) => (open = b))}
+    {:else}
     <div class="cards">
       {#each cards as c (c.politician.id)}
         {@const p = c.politician}
@@ -766,6 +774,7 @@
         </article>
       {/each}
     </div>
+    {/if}
 
     <section class="feed" aria-labelledby="feed-h">
       <h2 id="feed-h">What they did on your issues</h2>

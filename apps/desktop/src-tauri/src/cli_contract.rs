@@ -17,7 +17,7 @@ const CONTRACT: &[(&[&str], &[&str])] = &[
     (&["query", "catalog"], &["--jurisdiction", "--govbot-dir", "--tags-dir"]),
     (&["query", "bill"], &["--jurisdiction", "--identifier", "--session", "--govbot-dir", "--tags-dir"]),
     (&["roster"], &["--state", "--govbot-dir"]),
-    (&["audit"], &["--state", "--lower", "--upper", "--cd", "--tags", "--govbot-dir"]),
+    (&["audit"], &["--state", "--lower", "--upper", "--cd", "--chamber", "--tags", "--govbot-dir"]),
     (&["issues"], &["--define", "--description", "--keywords", "--add", "--remove"]),
     (&["logs"], &["--join", "--filter", "--limit", "--repos", "--govbot-dir"]),
     (&["tag"], &["--overwrite"]),
@@ -106,7 +106,8 @@ fn contract_matches_the_code() {
 #[test]
 fn audit_arguments_are_in_the_contract() {
     let tags = vec!["housing".to_string()];
-    let args = crate::politicians::audit_args("il", "12", "6", "7", &tags).unwrap();
+    let mut args = crate::politicians::audit_args("il", "12", "6", "7", &tags).unwrap();
+    args.extend(crate::politicians::chamber_audit_args("il", "lower", &tags).unwrap().into_iter().skip(1));
     let (_, flags) = entry(&[args[0].clone()]).expect("audit is in CONTRACT");
     for a in &args[1..] {
         let f = a.split('=').next().unwrap();
