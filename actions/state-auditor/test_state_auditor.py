@@ -1582,6 +1582,27 @@ class Renames(unittest.TestCase):
         self.assertIn("org/gu-scraper", s2["new_bills_reported"])
         self.assertIn("org/gu-scraper", judge_previous(s2))  # asked again at the next audit
 
+    def test_a_failed_check_is_asked_again_for_a_repo_with_no_item(self):
+        """Review #492, 1: OH has no open item, so only the saved list remembers its old name. A 502 must not
+        drop it: the next audit asks again, and finds the rename instead of reading OH 2026 as a new repo."""
+        s1, _ = self.day1()
+        oh_runs = daily(10, 3, lambda k: fresh())
+        for r in oh_runs:
+            r["known"] = True
+        oh = repo("OH 2026", oh_runs, session="2026", state="oh")
+        facts = {"now": iso(NOW + dt.timedelta(hours=24)), "jurisdictions_error": None, "repos": [oh],
+                 "renamed": {}, "rename_errors": {"org/oh-scraper": "HTTP 502: Bad Gateway"}}
+        s2, rep = judge(facts, SETTINGS, s1, NOW + dt.timedelta(hours=24))
+        self.assertIn("org/oh-scraper", s2["repos"])
+        self.assertIn("org/oh-scraper", judge_previous(s2))
+        self.assertNotIn("OH", rep["list_removed"])
+        facts2 = dict(facts, now=iso(NOW + dt.timedelta(hours=48)), renamed={"org/oh-scraper": "org/oh-2026-scraper"},
+                      rename_errors={})
+        s3, rep3 = judge(facts2, SETTINGS, s2, NOW + dt.timedelta(hours=48))
+        self.assertEqual(rep3["renamed"], [("OH", "OH 2026")])
+        self.assertNotIn("org/oh-scraper", s3["repos"])
+        self.assertEqual(rep3["list_removed"], [])
+
     def test_find_renames_asks_github(self):
         import fetch
         from github_api import ApiError
