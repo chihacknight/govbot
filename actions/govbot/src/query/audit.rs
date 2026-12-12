@@ -427,7 +427,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                             && family_of.get(&pol.id).is_some_and(|f| bare_is_mine(&families, &fam_chamber(pol), f, &row.voter_name))
                     };
                     let usable = |row: &names::RawVoteRow| -> bool {
-                        if by_bioguide(pol, row) {
+                        if by_bioguide(pol, row) || by_surname_state(pol, row, &e.start_date) {
                             return true;
                         }
                         let by_index = r.confidence_for_row(row, scope.as_deref()).is_some_and(|c| c > Confidence::None);
@@ -441,6 +441,9 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                     if by_bioguide(pol, row) {
                         c = Confidence::High;
                         method = "bioguide".to_string();
+                    } else if by_surname_state(pol, row, &e.start_date) {
+                        c = Confidence::High;
+                        method = "surname_state".to_string();
                     }
                     // A bare surname is a high-confidence read when the roster shows exactly one
                     // member of this chamber with it and they were seated by the vote date.
@@ -720,6 +723,32 @@ struct Attendance {
 /// The row of a roll call that is this member's, by the same rules as the per-issue counts:
 /// the name index must link the spelling (an exact spelling, or one for a member seated by
 /// the vote date), or the bare surname must be one seated member's in that chamber.
+/// "Graham (R-SC)" (Senate) or "Davis (IL)" (House): this member's surname, state and, when the row
+/// gives one, party, and they were seated on the vote date. Two members with one surname in a state
+/// are told apart by who held the seat then.
+fn by_surname_state(pol: &Politician, row: &names::RawVoteRow, vote_date: &str) -> bool {
+    if !pol.office.starts_with("us_") || pol.start.is_empty() || pol.start.as_str() > vote_date {
+        return false;
+    }
+    // Another member's own bioguide id on the row settles it: not this member.
+    if let Some(id) = names::member_id(&row.note) {
+        if id.len() == 7 && !pol.bioguide.as_ref().is_some_and(|g| g.eq_ignore_ascii_case(&id)) {
+            return false;
+        }
+    }
+    let name = row.voter_name.trim();
+    let (Some(open), true) = (name.rfind('('), name.ends_with(')')) else { return false };
+    let (surname, tag) = (fold(name[..open].trim()), name[open + 1..name.len() - 1].trim().to_uppercase());
+    let (party, state) = match tag.split_once('-') {
+        Some((p, st)) => (Some(p.trim()), st.trim()),
+        None => (None, tag.as_str()),
+    };
+    let family = fold(&pol.name.rsplit(' ').next().unwrap_or_default().to_string());
+    surname == family
+        && state.eq_ignore_ascii_case(&pol.state)
+        && party.is_none_or(|p| pol.party.to_uppercase().starts_with(p))
+}
+
 /// Whether a roll-call row carries this member's own id (Congress writes the bioguide id in `note`).
 fn by_bioguide(pol: &Politician, row: &names::RawVoteRow) -> bool {
     pol.bioguide.as_ref().is_some_and(|g| names::member_id(&row.note).is_some_and(|id| id.eq_ignore_ascii_case(g)))
@@ -790,7 +819,7 @@ fn member_row<'a>(
             && family_of.get(&pol.id).is_some_and(|f| bare_is_mine(families, &fam_chamber(pol), f, &row.voter_name))
     };
     e.votes.iter().find(|row| {
-        if by_bioguide(pol, row) {
+        if by_bioguide(pol, row) || by_surname_state(pol, row, &e.start_date) {
             return true;
         }
         let by_index = r.confidence_for_row(row, scope).is_some_and(|c| c > Confidence::None);

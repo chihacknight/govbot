@@ -467,3 +467,35 @@ fn congress_rolls_match_by_the_members_own_id_even_when_the_name_is_ambiguous() 
         assert_eq!(e["votes"][0]["match"]["method"], "bioguide");
     }
 }
+
+#[test]
+fn two_senators_named_graham_are_told_apart_by_state_party_and_who_held_the_seat() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("govbot_data");
+    let mut darline = person("ocd-person/d", "Darline Graham", "Graham", "upper", "SC");
+    darline["state"] = "sc".into();
+    darline["party"] = "Republican".into();
+    darline["bioguide"] = "G000608".into();
+    darline["start"] = "2026-07-14".into();
+    write(&data.join("roster/il.json"), &serde_json::json!({"schema": 1, "state": "il", "generated_at": "x", "people": []}).to_string());
+    write(&data.join("roster/us.json"), &serde_json::json!({"schema": 1, "state": "us", "generated_at": "x", "people": [darline]}).to_string());
+    let b = data.join(d("repos/usa-legislation/country:us/state:usa/sessions/119/bills/S1"));
+    write(&b.join("metadata.json"), &serde_json::json!({"legislative_session": "119", "identifier": "S1", "title": "S1 TITLE", "classification": ["bill"], "sponsorships": [],
+        "actions": [{"description": "Introduced", "date": "2026-02-12", "classification": []}]}).to_string());
+    let ev = |date: &str, note: &str| {
+        serde_json::json!({"id": date, "chamber": "upper", "vote_event": {"motion_text": "Passage", "start_date": date, "result": "pass", "bill_identifier": "S1",
+            "organization": "~{\"classification\": \"upper\"}", "counts": [{"option": "yes", "value": 1}],
+            "votes": [{"option": "yes", "voter_name": "Graham (R-SC)", "voter_id": "", "note": note}]}}).to_string() + "\n"
+    };
+    // Lindsey's rows (S293) before Darline took the seat, Darline's (S441) after.
+    write(&b.join("vote_event_logs.jsonl"), &(ev("2026-06-24", "S293") + &ev("2026-08-01", "S441")));
+    let ws = dir.path().join("ws");
+    write(&ws.join("govbot.yml"), "tags:\n  housing:\n    description: rent\n");
+    write(&ws.join(d("country:us/state:usa/sessions/119/tags/housing.tag.json")),
+        r#"{"tag_config":{"threshold":0.5},"bills":{"S1":{"score":{"final_score":0.9}}},"scored_bills":["S1"]}"#);
+    let a = run_audit(dir.path(), &["--state", "il", "--chamber", "us_senate", "--tags", "housing"]);
+    let e = &a["politicians"][0];
+    assert_eq!(e["attendance"]["roll_calls"], 1, "only the vote after she took the seat: {e}");
+    assert_eq!(e["votes"][0]["match"]["method"], "surname_state", "{e}");
+    assert_eq!(e["votes"][0]["date"], "2026-08-01");
+}
