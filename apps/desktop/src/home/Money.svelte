@@ -20,23 +20,28 @@
   import type { Politician } from "../politicians/audit.ts";
   import Sources from "./Sources.svelte";
   import { issueLabel } from "./scorecard.ts";
-  import { dollars, hasFec, linkIssues, moneySections, topPacLine, type Donors } from "./money.ts";
+  import { dollars, hasFec, isUnavailable, linkIssues, moneySections, openSecretsUrl, topPacLine, type Donors, type Unavailable } from "./money.ts";
 
   let { politician, issues }: { politician: Politician; issues: string[] } = $props();
 
-  let donors: Donors | null = $state(null);
-  let error = $state("");
+  let answer = $state<Donors | Unavailable | null>(null);
+  // Never an error box: a calm sentence (the command only fails on a bad id).
+  let failed = $state(false);
+  const donors = $derived(answer && !isUnavailable(answer) ? answer : null);
+  const note = $derived(failed ? "Couldn't get FEC data right now." : answer && isUnavailable(answer) ? answer.unavailable : "");
   let busy = $state(false);
 
   async function load(refresh: boolean) {
     if (!hasFec(politician)) return;
     busy = true;
-    error = "";
+    failed = false;
     try {
       const p = politician;
-      donors = await inTurn(() => invoke<Donors>("donors", { bioguide: p.bioguide, chamber: p.office, state: p.state, key: null, refresh }));
-    } catch (e) {
-      error = String(e);
+      const got = await inTurn(() => invoke<Donors | Unavailable>("donors", { bioguide: p.bioguide, chamber: p.office, state: p.state, key: null, refresh }));
+      // A refresh that gets nothing keeps what is on screen.
+      if (!(isUnavailable(got) && answer && !isUnavailable(answer))) answer = got;
+    } catch {
+      failed = true;
     } finally {
       busy = false;
     }
@@ -44,7 +49,7 @@
 
   $effect(() => {
     void politician.bioguide;
-    donors = null;
+    answer = null;
     void load(false);
   });
 
@@ -73,8 +78,8 @@
           {donors.stale ? `Saved copy from ${donors.fetched}; couldn't refresh.` : `Live data from the FEC, fetched ${donors.fetched}.`}
           <button class="link" type="button" disabled={busy} onclick={() => load(true)}>{busy ? "Refreshing…" : "Refresh"}</button>
         </p>
-      {:else if error}
-        <p class="line err">{error} <button class="link" type="button" onclick={() => load(false)}>Try again</button></p>
+      {:else if note}
+        <p class="line meta">{note} <button class="link" type="button" disabled={busy} onclick={() => load(false)}>Try again</button></p>
       {:else}
         <p class="line meta">Getting FEC data…</p>
       {/if}
@@ -83,9 +88,7 @@
       {#if donors}
         <Sources title={`${politician.name}'s campaign money`} sections={moneySections(donors, issues, issueLabel)} />
       {/if}
-      {#if donors?.links.opensecrets}
-        <button class="link" type="button" onclick={() => go(donors?.links.opensecrets)}>Open on OpenSecrets ↗</button>
-      {/if}
+      <button class="link" type="button" onclick={() => go(openSecretsUrl(answer, politician.name))}>Open on OpenSecrets ↗</button>
     </div>
   </section>
 {/if}
@@ -113,9 +116,6 @@
   .meta {
     font-size: 12px;
     color: var(--gb-text-2);
-  }
-  .err {
-    color: var(--gb-danger);
   }
   .actions {
     display: flex;

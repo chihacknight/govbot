@@ -25,6 +25,8 @@ const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
 /// PAC receipts read per member, largest first (one page). The rest are counted in `pacs_read`.
 const PAC_ROWS: usize = 100;
 const TOP: usize = 10;
+/// What the row says when the FEC's hourly limit is used up (the demo key allows ~10 calls).
+const LIMIT: &str = "FEC limit reached, try again in an hour.";
 
 fn donors_dir() -> PathBuf {
     workspace().join("donors")
@@ -235,7 +237,7 @@ async fn get(client: &reqwest::Client, url: &str) -> Result<Value, String> {
     let r = client.get(url).send().await.map_err(|e| format!("couldn't reach the FEC: {e}"))?;
     match r.status().as_u16() {
         200 => r.json().await.map_err(|e| format!("the FEC's answer wasn't JSON: {e}")),
-        429 => Err("The FEC's demo key allows about 10 requests an hour. Try again in an hour, or add a free api.data.gov key.".into()),
+        429 => Err(LIMIT.into()),
         403 => Err("The FEC refused the API key.".into()),
         s => Err(format!("the FEC answered {s}")),
     }
@@ -293,9 +295,25 @@ async fn fetch(bioguide: &str, chamber: &str, state: &str, key: &str) -> Result<
     Ok(v)
 }
 
+/// The answer when there is no money to show: the reason in plain words, and the member's
+/// OpenSecrets page when the id file knows it, so the row still has somewhere to send people.
+fn unavailable(bioguide: &str, error: &str, ids: Option<Value>) -> Value {
+    let limited = error == LIMIT;
+    let crp = ids.as_ref().and_then(|v| v["ids"][bioguide]["opensecrets"].as_str().map(String::from));
+    json!({
+        "schema": 1,
+        "bioguide": bioguide,
+        "unavailable": if limited { LIMIT } else { "Couldn't get FEC data right now. Try again later." },
+        "limited": limited,
+        "error": error,
+        "links": { "opensecrets": crp.map(|c| format!("https://www.opensecrets.org/members-of-congress/summary?cid={c}")) },
+    })
+}
+
 /// A member's money this cycle, as `donors/<bioguide>.json` holds it. A saved answer under a
 /// week old is used as is unless `refresh`; when the FEC can't be reached (or the demo key is
-/// used up), an older saved answer is returned with `"stale": true` and the reason.
+/// used up), an older saved answer is returned with `"stale"` set to the reason; with none
+/// saved, an `"unavailable"` answer (never an error, so the row stays calm on a stage).
 #[tauri::command]
 pub async fn donors(bioguide: String, chamber: String, state: String, key: Option<String>, refresh: bool) -> Result<Value, String> {
     bioguide_ok(&bioguide)?;
@@ -314,7 +332,7 @@ pub async fn donors(bioguide: String, chamber: String, state: String, key: Optio
                     v["stale"] = json!(e);
                     Ok(v)
                 }
-                None => Err(e),
+                None => Ok(unavailable(&bioguide, &e, read_saved(&donors_dir().join("fec-ids.json"), true))),
             }
         }
     }
@@ -436,6 +454,37 @@ mod tests {
         let none = summary("K000391", "H6IL08147", None, 2026, 0, &json!({}), &json!({}), &json!({}), &json!({}));
         assert!(none["links"]["opensecrets"].is_null());
         assert_eq!(none["top_pacs"], json!([]));
+    }
+
+    /// Save members' money before a demo, in the app's workspace, so the stage needs no FEC
+    /// calls (the demo key allows ~10 an hour, 4 per member):
+    /// `GOVBOT_DONORS="D000563:upper:il,D000096:lower:il" cargo test --lib prefetch -- --ignored`
+    /// with `FEC_API_KEY` set when there is a key.
+    #[test]
+    #[ignore]
+    fn prefetch() {
+        let list = std::env::var("GOVBOT_DONORS").expect("GOVBOT_DONORS=bioguide:chamber:state,...");
+        let key = std::env::var("FEC_API_KEY").ok();
+        for m in list.split(',') {
+            let [b, c, st] = m.split(':').collect::<Vec<_>>()[..] else { panic!("{m}: bioguide:chamber:state") };
+            let v = tauri::async_runtime::block_on(donors(b.into(), c.into(), st.into(), key.clone(), false)).unwrap();
+            assert!(v["unavailable"].is_null() && v["stale"].is_null(), "{b}: {}", v["error"]);
+            println!("{b}: {} raised, saved {}", v["totals"]["receipts"], v["fetched"]);
+        }
+    }
+
+    #[test]
+    fn no_data_is_a_calm_answer_with_opensecrets() {
+        let ids = json!({"ids": {"D000096": {"fec": ["H4IL07037"], "opensecrets": "N00004884"}}});
+        let v = unavailable("D000096", LIMIT, Some(ids.clone()));
+        assert_eq!(v["unavailable"], LIMIT);
+        assert_eq!(v["limited"], true);
+        assert_eq!(v["links"]["opensecrets"], "https://www.opensecrets.org/members-of-congress/summary?cid=N00004884");
+        let v = unavailable("D000096", "couldn't reach the FEC: dns", None);
+        assert_eq!(v["limited"], false);
+        assert_eq!(v["unavailable"], "Couldn't get FEC data right now. Try again later.");
+        assert!(v["links"]["opensecrets"].is_null());
+        assert!(unavailable("X000001", LIMIT, Some(ids))["links"]["opensecrets"].is_null());
     }
 
     #[test]

@@ -30,6 +30,17 @@ export type Donors = {
   stale?: string;
 };
 
+/** What `donors` answers when there is nothing to show (FEC limit used up, offline) and no
+ *  saved copy: a plain sentence for the row, and the OpenSecrets page when known. */
+export type Unavailable = { schema: 1; bioguide: string; unavailable: string; limited: boolean; error: string; links: { opensecrets: string | null } };
+
+export const isUnavailable = (a: Donors | Unavailable): a is Unavailable => "unavailable" in a;
+
+/** The member's OpenSecrets page, else an OpenSecrets search for their name. */
+export function openSecretsUrl(a: Donors | Unavailable | null, name: string): string {
+  return a?.links.opensecrets ?? `https://www.opensecrets.org/search?q=${encodeURIComponent(name)}`;
+}
+
 /** Only members of Congress have FEC campaign committees (state and city money is pass 2). */
 export function hasFec(p: Politician): boolean {
   return (p.office === "us_house" || p.office === "us_senate") && /^[A-Z]\d{6}$/.test(p.bioguide ?? "");

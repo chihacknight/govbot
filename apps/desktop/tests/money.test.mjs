@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dollars, hasFec, linkIssues, linkWord, moneySections, topPacLine } from "../src/home/money.ts";
+import { dollars, hasFec, isUnavailable, linkIssues, linkWord, moneySections, openSecretsUrl, topPacLine } from "../src/home/money.ts";
 
 // Shaped like donors/<bioguide>.json (src-tauri/src/donors.rs), with real FEC names.
 const d = {
@@ -93,4 +93,14 @@ test("a tie at the top names no PAC", () => {
   const old = { ...tied, pacs_at_top: undefined, pacs_read: { rows: 2, of: 2 } };
   assert.equal(topPacLine(old), "2 PACs gave the most, $5.0K each.", "older saved files count the list");
   assert.equal(topPacLine({ ...d, top_pacs: [] }), "");
+});
+
+test("with no FEC data the row still links to OpenSecrets", () => {
+  const limited = { schema: 1, bioguide: "D000096", unavailable: "FEC limit reached, try again in an hour.", limited: true, error: "x", links: { opensecrets: null } };
+  assert.equal(isUnavailable(limited), true);
+  assert.equal(isUnavailable(d), false);
+  assert.equal(openSecretsUrl(limited, "Danny K. Davis"), "https://www.opensecrets.org/search?q=Danny%20K.%20Davis");
+  assert.equal(openSecretsUrl({ ...limited, links: { opensecrets: "https://os/x" } }, "n"), "https://os/x");
+  assert.equal(openSecretsUrl(d, "n"), d.links.opensecrets);
+  assert.match(openSecretsUrl(null, "Tammy Duckworth"), /q=Tammy%20Duckworth$/);
 });
