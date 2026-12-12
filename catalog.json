@@ -1154,11 +1154,11 @@
       "type": "state",
       "repos": [
         {
-          "repo": "govbot-history/oh-legislation-pre-fresh-DATE",
+          "repo": "govbot-history/oh-legislation-pre-fresh-2026-12-12",
           "status": "history",
           "sessions": "every session without its own repo below",
-          "browse": "https://github.com/govbot-history/oh-legislation-pre-fresh-DATE",
-          "data_json": "https://raw.githubusercontent.com/govbot-history/oh-legislation-pre-fresh-DATE/HEAD/data.json"
+          "browse": "https://github.com/govbot-history/oh-legislation-pre-fresh-2026-12-12",
+          "data_json": "https://raw.githubusercontent.com/govbot-history/oh-legislation-pre-fresh-2026-12-12/HEAD/data.json"
         },
         {
           "repo": "govbot-data/oh-136",
@@ -1597,11 +1597,11 @@
       "type": "territory",
       "repos": [
         {
-          "repo": "govbot-history/vi-legislation-pre-fresh-DATE",
+          "repo": "govbot-history/vi-legislation-pre-fresh-2026-12-12",
           "status": "history",
           "sessions": "every session without its own repo below",
-          "browse": "https://github.com/govbot-history/vi-legislation-pre-fresh-DATE",
-          "data_json": "https://raw.githubusercontent.com/govbot-history/vi-legislation-pre-fresh-DATE/HEAD/data.json"
+          "browse": "https://github.com/govbot-history/vi-legislation-pre-fresh-2026-12-12",
+          "data_json": "https://raw.githubusercontent.com/govbot-history/vi-legislation-pre-fresh-2026-12-12/HEAD/data.json"
         },
         {
           "repo": "govbot-data/vi-36",

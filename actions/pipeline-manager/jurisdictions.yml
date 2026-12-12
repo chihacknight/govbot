@@ -593,7 +593,7 @@ states:
       # to this pair's, so old_repos has no scraper.
     old_repos:
       status: history
-      data: govbot-history/oh-legislation-pre-fresh-DATE
+      data: govbot-history/oh-legislation-pre-fresh-2026-12-12
   ok:
     name: Oklahoma
     scrape_cron: 27 5 * * *
@@ -792,7 +792,7 @@ states:
       # to this pair's, so old_repos has no scraper.
     old_repos:
       status: history
-      data: govbot-history/vi-legislation-pre-fresh-DATE
+      data: govbot-history/vi-legislation-pre-fresh-2026-12-12
   vt:
     name: Vermont
     scrape_cron: 53 4 * * *
