@@ -140,8 +140,10 @@ test("sources link the official record and the govbot data file at its commit", 
 
 test("ranked against the whole chamber: top 10% A ... bottom 15% F; fewer than 5, fixed cutoffs", async () => {
   const { percentile, peerLetter, basisLine } = await import("../src/home/scorecard.ts");
-  assert.equal(percentile(5, [1, 2, 3, 4, 5]), 0.9);
-  assert.equal(percentile(1, [1, 2, 3, 4, 5]), 0.1);
+  assert.equal(percentile(5, [1, 2, 3, 4, 5]), 1);
+  assert.equal(percentile(1, [1, 2, 3, 4, 5]), 0);
+  assert.equal(percentile(1, [1, 1, 1, 0.5, 0.2]), 1, "a tie at the top is still the top");
+  assert.equal(peerLetter(1, [1, 1, 1, 1, 0.5, 0.2, 0.9, 1, 1, 1]), "A");
   assert.deepEqual([5, 4, 3, 2, 1].map((v) => peerLetter(v, [1, 2, 3, 4, 5])), ["A", "B", "C", "D", "F"]);
   // The chamber: five reps with attendance 100, 90, 80, 70, 60 percent.
   const reps = [10, 9, 8, 7, 6].map((n, i) => person(Array.from({ length: 10 }, (_, j) => vote(j, j < n ? "yes" : "not_voting")), [], `r${i}`));

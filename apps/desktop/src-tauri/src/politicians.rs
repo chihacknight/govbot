@@ -110,9 +110,35 @@ pub async fn my_chamber_audit(state: String, chamber: String, tags: Vec<String>)
         let args = chamber_audit_args(&state, &chamber, &tags)?;
         let mut c = command(app_cli()); // govbot-contract: audit
         c.args(&args).current_dir(workspace());
-        run_output(c, "govbot audit --chamber")
+        let full: Value = serde_json::from_str(&run_output(c, "govbot audit --chamber")?).map_err(|e| format!("reading govbot audit: {e}"))?;
+        Ok(for_ranking(full).to_string())
     })
     .await
+}
+
+/// A chamber's look trimmed to what ranking reads: each member, their attendance counts, and
+/// for each vote and bill only the answer or role and the issues it is on. The full look is
+/// tens of megabytes (every cited item); this is a small part of it.
+fn for_ranking(mut v: Value) -> Value {
+    let item = |x: &Value, keep: &str| {
+        serde_json::json!({ keep: x[keep], "bill": { "identifier": x["bill"]["identifier"], "title": "", "tags": x["bill"]["tags"] } })
+    };
+    if let Some(people) = v.get_mut("politicians").and_then(Value::as_array_mut) {
+        for p in people.iter_mut() {
+            let votes: Vec<Value> = p["votes"].as_array().map(|a| a.iter().map(|x| item(x, "vote")).collect()).unwrap_or_default();
+            let sponsored: Vec<Value> = p["sponsored"].as_array().map(|a| a.iter().map(|x| item(x, "role")).collect()).unwrap_or_default();
+            let mut attendance = p["attendance"].clone();
+            if let Some(o) = attendance.as_object_mut() {
+                o.remove("missed_votes");
+            }
+            *p = serde_json::json!({
+                "politician": p["politician"], "votes": votes, "sponsored": sponsored, "attendance": attendance,
+                "missed": p["missed"], "by_tag": {}, "notes": [],
+            });
+        }
+    }
+    v["feed"] = serde_json::json!([]);
+    v
 }
 
 /// What the person's politicians did on their issues: `govbot audit`'s JSON.
@@ -458,6 +484,24 @@ mod tests {
         assert!(audit_args("il", "1", "1", "1", &[]).is_err());
         assert!(audit_args("il", "1", "1", "1", &["Housing".into()]).is_err());
         assert!(audit_args("il", "1", "1", "1", &["-x".into()]).is_err());
+    }
+
+    #[test]
+    fn a_chamber_look_keeps_only_what_ranking_reads() {
+        let bill = serde_json::json!({"identifier": "HB1", "title": "A LONG TITLE", "tags": [{"tag": "housing", "score": 0.8}], "deep_link": "x"});
+        let full = serde_json::json!({"schema": 1, "state": "il", "tags": ["housing"], "coverage": {"bills_scanned": 3}, "feed": [{"text": "x"}],
+            "politicians": [{"politician": {"id": "p", "name": "Pat"}, "missed": {"roll_calls": 1},
+                "votes": [{"vote": "yes", "bill": bill, "motion": "Third Reading", "citation": {"path": "a"}}],
+                "sponsored": [{"role": "primary", "bill": bill, "citation": {"path": "b"}}],
+                "attendance": {"roll_calls": 9, "not_voting": 1, "missed_votes": [{"bill": bill}]}, "notes": ["n"]}]});
+        let s = for_ranking(full);
+        let p = &s["politicians"][0];
+        assert_eq!(p["votes"][0], serde_json::json!({"vote": "yes", "bill": {"identifier": "HB1", "title": "", "tags": [{"tag": "housing", "score": 0.8}]}}));
+        assert_eq!(p["sponsored"][0]["role"], "primary");
+        assert_eq!(p["attendance"], serde_json::json!({"roll_calls": 9, "not_voting": 1}));
+        assert_eq!(p["politician"]["name"], "Pat");
+        assert_eq!(s["feed"], serde_json::json!([]));
+        assert_eq!(s["coverage"]["bills_scanned"], 3);
     }
 
     #[test]

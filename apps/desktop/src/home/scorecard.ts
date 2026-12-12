@@ -41,8 +41,9 @@ export const RULES = {
   /** Politician Impact: attendance, and the average of the issue scores. */
   impact: { attendance: 0.4, issues: 0.6 },
   /** With at least this many in the same chamber (the politician included), letters go by
-   *  rank among them instead of the fixed cutoffs: A the top 10%, B the next 20%, C the
-   *  middle 30%, D the next 25%, F the bottom 15%. */
+   *  rank among them instead of the fixed cutoffs: A when they match or beat 90% of the
+   *  others, B 70%, C 40%, D 15%, F below (about the top 10%, next 20%, middle 30%, next 25%,
+   *  bottom 15%). */
   peers: {
     min: 5,
     cutoffs: [
@@ -54,16 +55,14 @@ export const RULES = {
   },
 } as const;
 
-/** Where `value` ranks among `values` (its own included): the share it beats, ties counting
- *  half, so the best of five is at 0.9 and the worst at 0.1. */
+/** Where `value` ranks among `values` (its own included): the share of the others it matches
+ *  or beats, so a tie never counts against anyone (many members score 100% on an issue).
+ *  The best of five distinct values is at 1, the worst at 0; alone, 1. */
 export function percentile(value: number, values: number[]): number {
-  let below = 0;
-  let same = 0;
-  for (const v of values) {
-    if (Math.abs(v - value) < 1e-9) same++;
-    else if (v < value) below++;
-  }
-  return (below + same / 2) / values.length;
+  if (values.length <= 1) return 1;
+  let atMost = 0;
+  for (const v of values) if (v <= value + 1e-9) atMost++;
+  return (atMost - 1) / (values.length - 1);
 }
 
 /** A letter by rank among chamber peers (RULES.peers). */
@@ -259,5 +258,5 @@ export function sections(g: Grades[string]): SourceSection[] {
 }
 
 export const CUTOFFS_LINE = `Letters by fixed cutoffs: ${RULES.cutoffs.map(([l, m]) => `${l} from ${pct(m)}`).join(", ")}, F below.`;
-export const RANK_LINE = "Letters by rank among all members: A the top 10%, B the next 20%, C the middle 30%, D the next 25%, F the bottom 15%.";
+export const RANK_LINE = "Letters by rank among all members: A when they match or beat 90% of the others, B 70%, C 40%, D 15%, F below.";
 export const MIN_LINE = `No letter under ${RULES.min} votes or bills.`;

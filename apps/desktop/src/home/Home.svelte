@@ -43,8 +43,9 @@
 <!-- Stands in for "Where do you live?", the issue chips and the dashboard until they are built here. -->
 <MyPoliticians {jurisdictions} {download} {progress} {claude}>
   {#snippet dashboard(audit: Audit, issues: string[], open: (b: BillRef) => void)}
-    {@const _start = startRanking(audit, issues)}
-    {@const grades = grade(audit, issues, ranking.chambers)}
+    <!-- startRanking only queues work (in a microtask), so reading it here is safe; an unread
+         {@const} would never run. -->
+    {@const grades = (startRanking(audit, issues), grade(audit, issues, ranking.chambers))}
     <div class="scorecards">
       {#each [...audit.politicians].sort(byOffice) as p (p.politician.id)}
         <Scorecard politician={p.politician} {grades} ranking={ranking.pending.includes(p.politician.office)} />
