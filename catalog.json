@@ -1154,11 +1154,20 @@
       "type": "state",
       "repos": [
         {
-          "repo": "govbot-data/oh-legislation",
-          "status": "live",
-          "sessions": "all",
-          "browse": "https://github.com/govbot-data/oh-legislation",
-          "data_json": "https://raw.githubusercontent.com/govbot-data/oh-legislation/HEAD/data.json"
+          "repo": "govbot-history/oh-legislation-pre-fresh-DATE",
+          "status": "history",
+          "sessions": "every session without its own repo below",
+          "browse": "https://github.com/govbot-history/oh-legislation-pre-fresh-DATE",
+          "data_json": "https://raw.githubusercontent.com/govbot-history/oh-legislation-pre-fresh-DATE/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/oh-136",
+          "status": "session",
+          "sessions": [
+            "136"
+          ],
+          "browse": "https://github.com/govbot-data/oh-136",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/oh-136/HEAD/data.json"
         }
       ]
     },
@@ -1588,11 +1597,20 @@
       "type": "territory",
       "repos": [
         {
-          "repo": "govbot-data/vi-legislation",
-          "status": "live",
-          "sessions": "all",
-          "browse": "https://github.com/govbot-data/vi-legislation",
-          "data_json": "https://raw.githubusercontent.com/govbot-data/vi-legislation/HEAD/data.json"
+          "repo": "govbot-history/vi-legislation-pre-fresh-DATE",
+          "status": "history",
+          "sessions": "every session without its own repo below",
+          "browse": "https://github.com/govbot-history/vi-legislation-pre-fresh-DATE",
+          "data_json": "https://raw.githubusercontent.com/govbot-history/vi-legislation-pre-fresh-DATE/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/vi-36",
+          "status": "session",
+          "sessions": [
+            "36"
+          ],
+          "browse": "https://github.com/govbot-data/vi-36",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/vi-36/HEAD/data.json"
         }
       ]
     },
