@@ -586,11 +586,14 @@ states:
     runner: proxy
     labels:
     - working
-    sessions: []
+    sessions:
+    - id: '136'
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/oh-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/oh-legislation
-      data: govbot-data/oh-legislation
+      status: history
+      data: govbot-history/oh-legislation-pre-fresh-DATE
   ok:
     name: Oklahoma
     scrape_cron: 27 5 * * *
@@ -782,11 +785,14 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '36'
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/vi-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/vi-legislation
-      data: govbot-data/vi-legislation
+      status: history
+      data: govbot-history/vi-legislation-pre-fresh-DATE
   vt:
     name: Vermont
     scrape_cron: 53 4 * * *

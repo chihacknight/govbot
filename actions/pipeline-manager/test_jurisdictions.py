@@ -66,14 +66,28 @@ class Schema(unittest.TestCase):
         with self.assertRaises(ValidationError):
             validate(cfg, schema)
 
-    def test_every_state_has_its_old_repos_and_the_running_nine_are_manual(self):
+    # The states still running in their one repo; each leaves this list in the commit that merges right
+    # after its move to session pairs (2026-12).
+    RUNNING = "dc gu mi mp nj pa usa"
+
+    def test_every_state_has_its_old_repos_and_the_running_ones_are_manual(self):
+        moved = load("moved")
         manual = sorted(c for c, e in NEW["states"].items() if e["old_repos"]["status"] == "manual")
-        self.assertEqual(manual, "dc gu mi mp nj oh pa usa vi".split())
+        self.assertEqual(manual, self.RUNNING.split())
         for code, entry in NEW["states"].items():
             old = entry["old_repos"]
-            if old["status"] == "history":
+            if old["status"] == "manual":
+                self.assertEqual((old["scraper"], old["data"]),
+                                 (f"govbot-openstates-scrapers/{code}-legislation", f"govbot-data/{code}-legislation"))
+            elif "scraper" in old:
                 self.assertEqual((old["scraper"], old["data"]),
                                  (f"govbot-history/{code}-legislation-scraper", f"govbot-history/{code}-legislation-data"))
+            else:
+                # Moved in 2026-12: the one repo went to govbot-history under its move date (a real date, not
+                # a placeholder), its scraper became a session pair's, and the state has that pair.
+                self.assertTrue(moved.is_fresh_history_name(f"govbot-data/{code}-legislation", old["data"]),
+                                f"{code}: old_repos.data {old['data']} isn't the move's history name")
+                self.assertTrue(entry["sessions"], code)
 
 
 class Tool(unittest.TestCase):

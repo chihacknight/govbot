@@ -55,9 +55,14 @@ fn texas_has_its_history_repo_its_session_pair_and_its_archive_repos() {
         archive,
         vec!["govbot-history/tx-legislation-data", "govbot-archive/tx-891", "govbot-archive/tx-892", "govbot-archive/tx-89r"]
     );
-    // A running (manual) state keeps its current repo and folder.
-    let oh: Vec<String> = git::repo_targets("oh").into_iter().map(|t| t.url).collect();
-    assert_eq!(oh, vec!["https://github.com/govbot-data/oh-legislation.git".to_string()]);
+    // A state whose one repo became a session pair (2026-12): the old repo, now in govbot-history
+    // under its move date, keeps its folder; the pair is its own.
+    let oh: Vec<(String, String, bool)> =
+        git::repo_targets("oh").into_iter().map(|t| (t.url, t.folder, t.optional)).collect();
+    assert_eq!(oh.len(), 2, "{:?}", oh);
+    assert!(oh[0].0.starts_with("https://github.com/govbot-history/oh-legislation-pre-fresh-"), "{:?}", oh);
+    assert_eq!((oh[0].1.as_str(), oh[0].2), ("oh-legislation", false));
+    assert_eq!(oh[1], ("https://github.com/govbot-data/oh-136.git".to_string(), "oh-136".to_string(), true));
 }
 
 #[test]
