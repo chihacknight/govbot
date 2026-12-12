@@ -224,7 +224,7 @@ def main():
             flagged_now[code] = {"zero_days": zero_days, "session": session_line(info)}
 
         wh_data = merged([fetch_raw(*r["scraper"].split("/", 1), ".windycivi/warning_history.json")
-                          for r in repos])
+                          for r in repos if r["scraper"]])
         if wh_data:
             recent_days = sorted(wh_data.keys())[-7:]
             recent_total = sum(wh_data[d].get("warning_count", 0) for d in recent_days)

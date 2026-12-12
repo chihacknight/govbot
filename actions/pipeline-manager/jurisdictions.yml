@@ -20,7 +20,8 @@
 #        (lower-cased; characters outside [a-z0-9._-] become "-")
 #   old_repos: the one-repo-per-state pair. status: history (moved to govbot-history,
 #              read-only for the tool) or manual (still running, managed by hand).
-#              jurisdictions.py never writes to either.
+#              jurisdictions.py never writes to either. A history state whose old scraper
+#              was renamed to a session pair's scraper (2026-12) has no `scraper:` here.
 orgs:
   scraper: govbot-openstates-scrapers
   data: govbot-data

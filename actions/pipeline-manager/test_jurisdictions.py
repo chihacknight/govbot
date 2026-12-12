@@ -49,6 +49,23 @@ class Schema(unittest.TestCase):
         from jsonschema import validate
         validate(NEW, json.loads((HERE / "jurisdictions.schema.json").read_text()))
 
+    def test_a_history_state_may_have_no_old_scraper_but_a_manual_one_must(self):
+        # 2026-12: a state's one repo becomes a session pair; its scraper is renamed to the pair's,
+        # so there is no old scraper left to name.
+        import copy
+        import json
+        from jsonschema import ValidationError, validate
+        schema = json.loads((HERE / "jurisdictions.schema.json").read_text())
+        cfg = copy.deepcopy(NEW)
+        cfg["states"]["tx"]["old_repos"] = {"status": "history", "data": "govbot-history/tx-legislation-data"}
+        validate(cfg, schema)
+        pairs, old = tool.load_pairs(cfg)
+        self.assertEqual({o for o in old if o.endswith("tx-legislation-data")}, {"govbot-history/tx-legislation-data"})
+        self.assertIn("tx-90r", {p["key"] for p in pairs})
+        cfg["states"]["tx"]["old_repos"]["status"] = "manual"
+        with self.assertRaises(ValidationError):
+            validate(cfg, schema)
+
     def test_every_state_has_its_old_repos_and_the_running_nine_are_manual(self):
         manual = sorted(c for c, e in NEW["states"].items() if e["old_repos"]["status"] == "manual")
         self.assertEqual(manual, "dc gu mi mp nj oh pa usa vi".split())

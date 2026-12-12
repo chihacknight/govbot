@@ -25,7 +25,8 @@ def state_repos(path=JURISDICTIONS):
     out = {}
     for code, st in config["states"].items():
         old = st["old_repos"]
-        repos = [{"label": code, "scraper": old["scraper"], "data": old["data"],
+        # scraper is None when the old scraper was renamed to a pair's (jurisdictions.yml).
+        repos = [{"label": code, "scraper": old.get("scraper"), "data": old["data"],
                   "running": old["status"] == "manual"}]
         for s in st.get("sessions") or []:
             key = pair_key(code, s["id"])
@@ -38,4 +39,4 @@ def state_repos(path=JURISDICTIONS):
 def running_scrapers(path=JURISDICTIONS):
     """[(label, scraper repo)] for every scraper whose workflow runs, sorted by label."""
     return sorted((r["label"], r["scraper"]) for repos in state_repos(path).values()
-                  for r in repos if r["running"])
+                  for r in repos if r["running"] and r["scraper"])

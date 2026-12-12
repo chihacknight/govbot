@@ -69,11 +69,13 @@
           },
           "old_repos": {
             "type": "object",
-            "required": ["status", "scraper", "data"],
+            "required": ["status", "data"],
             "additionalProperties": false,
+            "if": {"properties": {"status": {"const": "manual"}}},
+            "then": {"required": ["scraper"]},
             "properties": {
               "status": {"enum": ["history", "manual"], "description": "history: moved to govbot-history, read-only; manual: still running, managed by hand. jurisdictions.py writes to neither."},
-              "scraper": {"$ref": "#/$defs/repo"},
+              "scraper": {"$ref": "#/$defs/repo", "description": "The old scraper repo. Required for manual. Left out for history when the old scraper was renamed to a session pair's scraper (the 2026-12 fresh-repo move of a state's one repo): it has no separate copy, and naming the old address would read that pair twice through the redirect."},
               "data": {"$ref": "#/$defs/repo"}
             }
           }
