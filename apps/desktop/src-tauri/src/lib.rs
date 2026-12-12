@@ -30,6 +30,7 @@ mod cli_contract;
 mod connect;
 mod csv_export;
 mod exec_orders;
+mod donors;
 mod folder;
 mod jobs;
 mod overview;
@@ -1209,6 +1210,9 @@ pub fn run() {
             politicians::my_cancel,
             politicians::my_forget,
             exec_orders::exec_orders,
+            donors::donors,
+            donors::fec_key_status,
+            donors::fec_key_set,
         ])
         .setup(|app| {
             register_link_scheme(app);
