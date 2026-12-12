@@ -1,0 +1,186 @@
+<script lang="ts">
+  // The "(sources)" button and the drawer it opens: for each number, how it was worked out
+  // and every item counted, each linked to the official record and to the govbot data file it
+  // was read from. Reused by every part of Home that shows a number.
+  import { openUrl } from "@tauri-apps/plugin-opener";
+  import head from "../../assets/govbot-head-32.png";
+  import { fileUrl, officialUrl, type SourceSection } from "./sources.ts";
+
+  let {
+    title,
+    sections,
+    version = "",
+    label = "(sources)",
+  }: {
+    /** What the drawer is about, e.g. "Margaret Croke's scorecard". */
+    title: string;
+    sections: SourceSection[];
+    /** The rules the numbers follow, named in the drawer (e.g. "scorecard.v1"). */
+    version?: string;
+    label?: string;
+  } = $props();
+
+  const FEW = 25;
+  let dialog: HTMLDialogElement | null = $state(null);
+  let open = $state(false);
+  let all = $state(new Set<number>());
+
+  function show() {
+    all = new Set();
+    dialog?.showModal();
+    open = true;
+  }
+  function close() {
+    dialog?.close();
+  }
+  function go(url: string | null) {
+    if (url) void openUrl(url);
+  }
+</script>
+
+<button class="sources-btn" type="button" onclick={show} aria-haspopup="dialog" aria-label={`Sources for ${title}`}>
+  <img src={head} alt="" width="16" height="16" />
+  <span>{label}</span>
+</button>
+
+<dialog bind:this={dialog} class="sources" aria-labelledby="sources-h" onclose={() => (open = false)}>
+  {#if open}
+    <header>
+      <h2 id="sources-h"><img src={head} alt="" width="20" height="20" /> Sources: {title}</h2>
+      <button class="ghost sm" type="button" onclick={close}>Close</button>
+    </header>
+    {#if version}<p class="rules">Worked out with Govbot's {version} rules, from data on this computer.</p>{/if}
+    {#each sections as s, i (s.heading + i)}
+      <section>
+        <h3>
+          {s.heading}
+          {#if s.letter}<span class="letter">{s.letter}</span>{/if}
+          {#if s.value}<span class="value">{s.value}</span>{/if}
+        </h3>
+        {#if s.formula}<p class="formula">{s.formula}</p>{/if}
+        {#each s.notes ?? [] as n (n)}<p class="note">{n}</p>{/each}
+        {#if s.evidence.length}
+          <ul>
+            {#each all.has(i) ? s.evidence : s.evidence.slice(0, FEW) as e, j (j)}
+              {@const official = officialUrl(e)}
+              {@const file = fileUrl(e.citation)}
+              <li>
+                <span>{e.text}</span>
+                {#if official || file}
+                  <span class="links">
+                    {#if official}<button class="link" type="button" onclick={() => go(official)}>Official record ↗</button>{/if}
+                    {#if file}<button class="link" type="button" onclick={() => go(file)}>Govbot data file ↗</button>{/if}
+                  </span>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+          {#if s.evidence.length > FEW && !all.has(i)}
+            <button class="link" type="button" onclick={() => (all = new Set([...all, i]))}>Show all {s.evidence.length}</button>
+          {/if}
+        {:else if s.empty}
+          <p class="note">{s.empty}</p>
+        {/if}
+      </section>
+    {/each}
+  {/if}
+</dialog>
+
+<style>
+  .sources-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: none;
+    border: 0;
+    padding: 2px 4px;
+    color: var(--gb-link);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    border-radius: var(--gb-radius);
+  }
+  .sources-btn:hover span {
+    text-decoration: underline;
+  }
+  .sources {
+    margin: 0 0 0 auto;
+    height: 100vh;
+    max-height: 100vh;
+    width: min(560px, 100vw);
+    border: 0;
+    border-left: 1px solid var(--gb-border);
+    padding: 20px 24px;
+    background: var(--gb-elevated, var(--gb-surface));
+    color: var(--gb-text);
+    box-shadow: var(--gb-shadow);
+    overflow-y: auto;
+  }
+  .sources::backdrop {
+    background: rgb(0 0 0 / 0.35);
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+  h2 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 18px;
+    margin: 0;
+  }
+  h3 {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    font-size: 15px;
+    margin: 18px 0 4px;
+  }
+  .letter {
+    font-weight: 700;
+    font-size: 16px;
+  }
+  .value,
+  .rules,
+  .note {
+    color: var(--gb-text-2);
+    font-size: 13px;
+  }
+  .formula {
+    font-size: 13px;
+    margin: 4px 0;
+    padding: 6px 8px;
+    background: var(--gb-surface-2);
+    border-radius: var(--gb-radius);
+  }
+  ul {
+    list-style: none;
+    padding: 0;
+    margin: 6px 0;
+  }
+  li {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 0;
+    border-top: 1px solid var(--gb-border);
+    font-size: 13px;
+  }
+  .links {
+    display: flex;
+    gap: 12px;
+  }
+  .link {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--gb-link);
+    font: inherit;
+    font-size: 12px;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+</style>
