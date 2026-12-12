@@ -120,7 +120,9 @@ export function noRollCalls(p: Audited, place: string): string {
   const r = p.attendance?.reason;
   if (!r || (p.attendance?.roll_calls ?? 0) > 0) return "";
   const latest = r.latest_roll_call ? longDate(r.latest_roll_call) : "";
-  if (r.code === "speaker_not_listed") return `The ${place} record doesn't list the Speaker's votes.`;
+  // Inferred by govbot (the floor list is one name short, and this is the only member with no
+  // rows), not read from a Speaker field: so it says what was seen, not that they're the Speaker.
+  if (r.code === "speaker_not_listed") return `${place}'s floor votes list every member but one, and it's this seat; the Speaker's votes usually aren't listed.`;
   if (r.code === "joined_after_latest_votes" && r.started)
     return `Joined ${longDate(r.started)}, after the latest votes in the data${latest ? ` (${latest})` : ""}.`;
   return `No roll calls for them in the data on this computer${latest ? ` (the latest is from ${latest})` : ""}.`;
@@ -245,8 +247,15 @@ export function peerTable(audit: Audit, issues: string[]): PeerTable {
   const left_out = audit.politicians
     .filter((_, i) => rows[i][0] === null)
     .map((q) => {
-      const why = noRollCalls(q, "official");
-      return `${q.politician.name}: ${why ? why.charAt(0).toLowerCase() + why.slice(1, -1) : "too few records"}`;
+      const r = (q.attendance?.roll_calls ?? 0) === 0 ? q.attendance?.reason : null;
+      const why = !r
+        ? "too few records"
+        : r.code === "speaker_not_listed"
+          ? "the one seat the floor votes don't list (usually the Speaker's)"
+          : r.code === "joined_after_latest_votes" && r.started
+            ? `joined ${longDate(r.started)}, after the latest votes`
+            : "no roll calls found in the data";
+      return `${q.politician.name}: ${why}`;
     });
   return { members: rows.length, keys, rows, left_out };
 }
