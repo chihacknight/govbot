@@ -8,12 +8,14 @@
 pub mod chunk;
 pub mod clean;
 pub mod extracted_text;
+pub mod tokenize;
 
 use std::path::Path;
 
 pub use chunk::{split, Chunk, Identity, Options};
 pub use clean::{clean, CleaningReport};
 pub use extracted_text::ExtractedText;
+pub use tokenize::tokenize;
 
 /// One version's `*_extracted.txt`, cleaned and ready to chunk: the header block removed,
 /// then [`clean`]. The one call code outside this module needs for "this version's text".

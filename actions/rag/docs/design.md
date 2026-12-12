@@ -727,6 +727,7 @@ step one PR that also updates this document:
   Go makes for both Wyoming versions (text, section, word count) is checked exactly against
   goldens Go wrote (`tests/bill_text_chunk.rs`); `Options::default()` is the documented
   110/22, unlike Go's zero value. It keeps Go's overlap problem (§4.3) until both are fixed.
+  `tokenize.rs` too (ASCII letters and digits, lowercased, as in Go; Go's tests ported).
 - **Phase 10, index and search.** The index job above: `govbot index bills` writes BM25,
   then vectors, under `<data folder>/index/<repo>/bills/`, atomically, and commits #346's
   manifest only on success (#346's diff report stays available as a dry run); `govbot index
