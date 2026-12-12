@@ -2,53 +2,76 @@
 // the person's politicians, run one after another in the background (each reads every
 // downloaded bill; Congress reads every roll call), so Home shows the cards first and the
 // letters fill in. Only each member's numbers are kept (PeerTable), saved between launches
-// per data stamp (the state, chamber, issues and what the person's own look scanned).
+// per data stamp (stampOf: the state, chamber, issues, what the person's own look scanned and
+// the roll calls their politicians sat). Only the current stamp's results are ever shown.
 
 import { invoke } from "@tauri-apps/api/core";
 import { readAudit, type Audit } from "../politicians/audit.ts";
 import { CHAMBER_OF, RANKS_KEY, readRanks, stampOf, withRank } from "./chambers.ts";
 import { peerTable, type PeerTable } from "./scorecard.ts";
 
+/** office -> the current ranking, whether it's still running, and why it failed. */
 export const ranking = $state({ chambers: {} as Record<string, PeerTable | undefined>, pending: [] as string[], failed: {} as Record<string, string> });
 
 const done = new Map<string, PeerTable>(readRanks(localStorage.getItem(RANKS_KEY)));
-let queue: { key: string; office: string; state: string; chamber: string; tags: string[] }[] = [];
-let running = false;
+type Job = { key: string; office: string; state: string; chamber: string; tags: string[] };
+let queue: Job[] = [];
+let runningJob: Job | null = null;
+/** office -> the stamp now on screen; a result for any other stamp is dropped. */
+let current: Record<string, string> = {};
+
+function showPending() {
+  ranking.pending = [...(runningJob && current[runningJob.office] === runningJob.key ? [runningJob.office] : []), ...queue.map((q) => q.office)];
+}
 
 /** Rank the person's politicians against their whole chambers: starts what isn't known yet
- *  for this data, and shows what is. */
+ *  for this data, shows what is, and stops work for an older setup or older data. */
 export function rankAgainstChambers(audit: Audit, issues: string[]) {
   const offices = [...new Set(audit.politicians.map((p) => p.politician.office))].filter((o) => CHAMBER_OF[o]);
+  current = Object.fromEntries(offices.map((o) => [o, stampOf(audit, o, issues)]));
+  const keys = new Set(Object.values(current));
+  queue = queue.filter((q) => keys.has(q.key));
+  if (runningJob && !keys.has(runningJob.key)) void invoke("my_chamber_cancel").catch(() => {});
   const shown: Record<string, PeerTable | undefined> = {};
   for (const office of offices) {
-    const key = stampOf(audit, office, issues);
+    const key = current[office];
     const have = done.get(key);
     if (have) shown[office] = have;
-    else if (!queue.some((q) => q.key === key)) queue.push({ key, office, state: audit.state, chamber: CHAMBER_OF[office], tags: [...issues] });
+    else if (runningJob?.key !== key && !queue.some((q) => q.key === key)) queue.push({ key, office, state: audit.state, chamber: CHAMBER_OF[office], tags: [...issues] });
   }
   ranking.chambers = shown;
-  ranking.pending = queue.map((q) => q.office);
+  ranking.failed = {};
+  showPending();
   void run();
 }
 
+/** Forget me: stop ranking and drop every saved ranking. */
+export function forgetRanks() {
+  queue = [];
+  current = {};
+  done.clear();
+  localStorage.removeItem(RANKS_KEY);
+  if (runningJob) void invoke("my_chamber_cancel").catch(() => {});
+  ranking.chambers = {};
+  ranking.failed = {};
+  ranking.pending = [];
+}
+
 async function run() {
-  if (running) return;
-  running = true;
-  try {
-    while (queue.length) {
-      const job = queue[0];
-      try {
-        const t = peerTable(readAudit(await invoke<string>("my_chamber_audit", { state: job.state, chamber: job.chamber, tags: job.tags })), job.tags);
-        done.set(job.key, t);
-        localStorage.setItem(RANKS_KEY, JSON.stringify(withRank(readRanks(localStorage.getItem(RANKS_KEY)), job.key, t)));
-        ranking.chambers = { ...ranking.chambers, [job.office]: t };
-      } catch (e) {
-        ranking.failed = { ...ranking.failed, [job.office]: String(e) };
-      }
-      queue.shift();
-      ranking.pending = queue.map((q) => q.office);
+  if (runningJob) return;
+  while (queue.length) {
+    const job = (runningJob = queue.shift()!);
+    showPending();
+    try {
+      const t = peerTable(readAudit(await invoke<string>("my_chamber_audit", { state: job.state, chamber: job.chamber, tags: job.tags })), job.tags);
+      done.set(job.key, t);
+      localStorage.setItem(RANKS_KEY, JSON.stringify(withRank(readRanks(localStorage.getItem(RANKS_KEY)), job.key, t)));
+      if (current[job.office] === job.key) ranking.chambers = { ...ranking.chambers, [job.office]: t };
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      if (why !== "stopped" && current[job.office] === job.key) ranking.failed = { ...ranking.failed, [job.office]: why };
     }
-  } finally {
-    running = false;
+    runningJob = null;
+    showPending();
   }
 }

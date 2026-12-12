@@ -14,6 +14,7 @@
     grades,
     money,
     ranking = false,
+    rankError = "",
   }: {
     politician: Politician;
     /** From `grade(audit, issues)`; a politician missing from it has no activity data yet. */
@@ -22,6 +23,8 @@
     money?: Snippet;
     /** The chamber-wide ranking is still being worked out: letters may change. */
     ranking?: boolean;
+    /** Why the chamber-wide ranking failed: letters stay on the fixed cutoffs, and it says so. */
+    rankError?: string;
   } = $props();
 
   const g = $derived(grades[politician.id]);
@@ -29,7 +32,9 @@
   const rule = $derived(
     !g
       ? ""
-      : ranking
+      : rankError
+        ? `Couldn't rank against the ${g.basis.chamber}: ${rankError}. ${CUTOFFS_LINE}`
+        : ranking
         ? `Ranking against every ${g.basis.chamber} member… until then, letters by fixed cutoffs.`
         : g.basis.kind === "peers"
           ? RANK_LINE.replace("all members", rankedAmong(g.basis))
@@ -61,7 +66,7 @@
           <span class="label">{a.label}</span>
           <span class="raw">{a.value === null ? "Not enough data" : pct(a.value)}</span>
           <span class="letter" class:none={!a.letter} aria-label={a.letter ? `grade ${a.letter}` : "no grade"}>{a.letter ?? "–"}</span>
-          <button class="row-src" type="button" onclick={() => drawer?.showAt(i + 1)} aria-label={`Sources for ${politician.name}'s ${a.label} grade`} title="Sources">
+          <button class="row-src" type="button" onclick={() => drawer?.showAt(i + (g.basis.kind === "peers" ? 2 : 1))} aria-label={`Sources for ${politician.name}'s ${a.label} grade`} title="Sources">
             <img src={head} alt="" width="16" height="16" />
           </button>
         </li>
@@ -76,7 +81,14 @@
   <footer>
     {#if g}
       <Sources bind:this={drawer} title={`${politician.name}'s scorecard`} sections={sections(g)} version={RULES.version} />
-      <p class="rules">{rule} {MIN_LINE}</p>
+      <p class="rules">
+        {rule} {MIN_LINE}
+        {#if g.basis.kind === "peers"}
+          <button class="row-src" type="button" onclick={() => drawer?.showAt(1)} aria-label={`Sources for who ${politician.name} is ranked against`} title="Sources">
+            <img src={head} alt="" width="16" height="16" />
+          </button>
+        {/if}
+      </p>
     {/if}
   </footer>
 </article>
@@ -193,6 +205,10 @@
     font-weight: 400;
   }
   .empty,
+  .rules .row-src {
+    display: inline-grid;
+    vertical-align: middle;
+  }
   .rules {
     font-size: 12px;
     color: var(--gb-text-2);

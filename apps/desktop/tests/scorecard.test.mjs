@@ -204,3 +204,28 @@ test("the rule says who was ranked when some members have too few records", asyn
   assert.equal(rankedAmong({ kind: "peers", peers: 59, graded: 59, chamber: "State Senate" }), "all 59 State Senate members");
   assert.equal(rankedAmong({ kind: "peers", peers: 118, graded: 75, chamber: "State House" }), "the 75 of 118 State House members with enough records");
 });
+
+test("#502 re-review: an empty column is no letter; the stamp moves with new roll calls; the drawer says who was ranked", async () => {
+  const { peerLetter, peerTable, sections } = await import("../src/home/scorecard.ts");
+  const { stampOf } = await import("../src/home/chambers.ts");
+  assert.equal(peerLetter(1, []), null, "no one to rank against is not an A");
+  assert.equal(peerLetter(null, [1, 2]), null);
+
+  const office = "state_house";
+  const p0 = person([1, 2, 3, 4, 5, 6].map((n) => vote(n, "yes")), [spon(7, "primary")]);
+  const before = stampOf({ ...il, politicians: [p0] }, office, ["housing"]);
+  const p1 = { ...p0, attendance: { roll_calls: 40, not_voting: 0, share: 0 } };
+  assert.notEqual(stampOf({ ...il, politicians: [p1] }, office, ["housing"]), before, "new roll calls, new stamp");
+
+  const people = [0, 1, 2, 3, 4, 5].map((i) => ({ ...p0, politician: { ...p0.politician, id: `m${i}`, name: `Member ${i}` } }));
+  people[5] = { ...people[5], votes: [], sponsored: [], attendance: { roll_calls: 0, not_voting: 0, share: 0 } };
+  const chamber = { ...il, politicians: people };
+  const t = peerTable(chamber, ["housing"]);
+  assert.deepEqual(t.left_out, ["Member 5"]);
+  const g = grade({ ...il, politicians: [people[0]] }, ["housing"], { [office]: t })["m0"];
+  assert.equal(g.basis.kind, "peers");
+  const s = sections(g);
+  assert.equal(s[1].heading, "Ranked against");
+  assert.equal(s[1].value, "5 of 6");
+  assert.deepEqual(s[1].evidence.map((e) => e.text), ["Left out, too few records: Member 5"]);
+});

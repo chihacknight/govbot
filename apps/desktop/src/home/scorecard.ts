@@ -20,7 +20,7 @@ export type Grades = {
     areas: Area[];
     /** How the letters were given: by rank among `peers` in the same chamber, or by the
      *  fixed cutoffs when the audit has fewer than RULES.peers.min of them. */
-    basis: { kind: "peers"; peers: number; graded: number; chamber: string } | { kind: "fixed"; peers: number; chamber: string };
+    basis: { kind: "peers"; peers: number; graded: number; chamber: string; leftOut: string[] } | { kind: "fixed"; peers: number; chamber: string };
   };
 };
 
@@ -67,7 +67,8 @@ export function percentile(value: number, values: number[]): number {
 
 /** A letter by rank among chamber peers (RULES.peers). */
 export function peerLetter(value: number | null, values: number[]): Letter | null {
-  if (value === null) return null;
+  // No one to rank against (no member has this number): not enough data, never a top rank.
+  if (value === null || values.length === 0) return null;
   const p = percentile(value, values);
   for (const [l, min] of RULES.peers.cutoffs) if (p >= min - 1e-9) return l;
   return "F";
@@ -190,7 +191,7 @@ function card(p: Audited, issues: string[], chamber: string): Card {
 
 /** A chamber's numbers for ranking: per member, Politician Impact and each area's score
  *  (columns named by `keys`, "impact" first). Small enough to keep between launches. */
-export type PeerTable = { members: number; keys: string[]; rows: (number | null)[][] };
+export type PeerTable = { members: number; keys: string[]; rows: (number | null)[][]; left_out?: string[] };
 
 /** The ranking numbers of every politician in `audit` (a chamber-wide look), worked out the
  *  same way as the person's own cards. */
@@ -200,7 +201,9 @@ export function peerTable(audit: Audit, issues: string[]): PeerTable {
     const c = card(q, issues, q.politician.office_label);
     return [c.value, ...c.areas.map((a) => a.value)];
   });
-  return { members: rows.length, keys, rows };
+  // Who has no Politician Impact (too few records), by name, for the drawer.
+  const left_out = audit.politicians.filter((_, i) => rows[i][0] === null).map((q) => q.politician.name);
+  return { members: rows.length, keys, rows, left_out };
 }
 
 /** Every politician's scorecard: attendance, each issue, and Politician Impact.
@@ -226,7 +229,7 @@ export function grade(audit: Audit, issues: string[], chambers: Record<string, P
       const i = table!.keys.indexOf(key);
       return i < 0 ? [] : table!.rows.map((r) => r[i]).filter((v): v is number => v !== null);
     };
-    g.basis = { kind: "peers", peers: table.members, graded: column("impact").length, chamber };
+    g.basis = { kind: "peers", peers: table.members, graded: column("impact").length, chamber, leftOut: table.left_out ?? [] };
     g.impact = peerLetter(g.value, column("impact"));
     for (const a of g.areas) a.letter = peerLetter(a.value, column(a.key));
   }
@@ -248,10 +251,26 @@ export function basisLine(g: Grades[string]): string {
     : `${CUTOFFS_LINE} Fixed cutoffs, because ${b.peers <= 1 ? "no other" : `only ${b.peers}`} ${b.chamber} ${b.peers <= 1 ? "member is" : "members are"} here to rank against (ranking needs ${RULES.peers.min}).`;
 }
 
+/** The drawer's account of who the letters rank against (after Politician Impact). */
+function rankedSection(g: Grades[string]): SourceSection[] {
+  const b = g.basis;
+  if (b.kind !== "peers") return [];
+  return [
+    {
+      heading: "Ranked against",
+      value: `${b.graded} of ${b.peers}`,
+      formula: `Every ${b.chamber} member's numbers, from govbot audit --chamber on the data on this computer, worked out the same way as this card. Members without a Politician Impact (too few roll calls or graded issues) are left out.`,
+      evidence: b.leftOut.map((name) => ({ text: `Left out, too few records: ${name}` })),
+      notes: b.leftOut.length ? [`${b.leftOut.length} of ${b.peers} left out.`] : [],
+    },
+  ];
+}
+
 /** The drawer's sections for one politician: Politician Impact first, then each area. */
 export function sections(g: Grades[string]): SourceSection[] {
   return [
     { heading: "Politician Impact", letter: g.impact ?? "Not enough data", value: g.value === null ? null : pct(g.value), formula: g.formula, evidence: [], notes: [basisLine(g)] },
+    ...rankedSection(g),
     ...g.areas.map((a) => ({
       heading: a.label,
       letter: a.letter ?? "Not enough data",

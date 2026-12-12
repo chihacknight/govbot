@@ -12,7 +12,8 @@
 //!   scores every bill with the local model. Its lines stream as "govbot-progress" events
 //!   for `tag:<code>`. A few minutes for a big state. Issues of the person's own are
 //!   defined first from their words (`govbot issues --define`).
-//! - `my_cancel`: stops running `my_tag` work (Change, Forget me), which then answers "stopped".
+//! - `my_cancel`: stops running `my_tag` work and any chamber audit (Change, Forget me), which then answer "stopped".
+//! - `my_chamber_audit` / `my_chamber_cancel`: one chamber's members on the person's issues, for ranking; and stopping it.
 //! - `my_issues`: only the definitions step, for a visit to check whether the built-in
 //!   definitions changed (`presets`) and the bills need scoring again.
 //! - `my_forget`: Forget me's part in govbot.yml: `govbot issues --remove` for the topics this
@@ -107,13 +108,61 @@ pub(crate) fn chamber_audit_args(state: &str, chamber: &str, tags: &[String]) ->
 #[tauri::command]
 pub async fn my_chamber_audit(state: String, chamber: String, tags: Vec<String>) -> Result<String, String> {
     blocking(move || {
+        let started = CHAMBER_CANCELS.load(Ordering::SeqCst);
         let args = chamber_audit_args(&state, &chamber, &tags)?;
         let mut c = command(app_cli()); // govbot-contract: audit
-        c.args(&args).current_dir(workspace());
-        let full: Value = serde_json::from_str(&run_output(c, "govbot audit --chamber")?).map_err(|e| format!("reading govbot audit: {e}"))?;
+        c.args(&args).current_dir(workspace()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = c.spawn().map_err(|e| format!("govbot audit: {e}"))?;
+        let (Some(mut out), Some(mut err)) = (child.stdout.take(), child.stderr.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("govbot audit gave no output".into());
+        };
+        // Read both while it runs (a chamber's answer is tens of megabytes).
+        let out = std::thread::spawn(move || {
+            let mut v = Vec::new();
+            std::io::Read::read_to_end(&mut out, &mut v).map(|_| v)
+        });
+        let err = std::thread::spawn(move || {
+            let mut v = String::new();
+            let _ = std::io::Read::read_to_string(&mut err, &mut v);
+            v
+        });
+        let held: Held = Arc::new(Mutex::new(child));
+        *chamber_run() = Some(held.clone());
+        // A cancel before the line above found nothing to kill.
+        if CHAMBER_CANCELS.load(Ordering::SeqCst) != started {
+            let _ = held.lock().unwrap_or_else(|e| e.into_inner()).kill();
+        }
+        let status = wait_held(&held);
+        chamber_run().take_if(|h| Arc::ptr_eq(h, &held));
+        let (out, err) = (out.join().unwrap_or_else(|_| Ok(Vec::new())), err.join().unwrap_or_default());
+        if CHAMBER_CANCELS.load(Ordering::SeqCst) != started {
+            return Err("stopped".into());
+        }
+        if !status.map_err(|e| format!("govbot audit: {e}"))?.success() {
+            return Err(format!("govbot audit --chamber failed: {}", super::explain_cli_error(err.trim())));
+        }
+        let full: Value = serde_json::from_slice(&out.map_err(|e| format!("govbot audit: {e}"))?).map_err(|e| format!("reading govbot audit: {e}"))?;
         Ok(for_ranking(full).to_string())
     })
     .await
+}
+
+static CHAMBER: Mutex<Option<Held>> = Mutex::new(None);
+static CHAMBER_CANCELS: AtomicU64 = AtomicU64::new(0);
+fn chamber_run() -> std::sync::MutexGuard<'static, Option<Held>> {
+    CHAMBER.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Stops a running `my_chamber_audit` (the issues or the data changed, or Forget me); it
+/// answers "stopped".
+#[tauri::command]
+pub fn my_chamber_cancel() {
+    CHAMBER_CANCELS.fetch_add(1, Ordering::SeqCst);
+    if let Some(h) = chamber_run().as_ref() {
+        let _ = h.lock().unwrap_or_else(|e| e.into_inner()).kill();
+    }
 }
 
 /// A chamber's look trimmed to what ranking reads: each member, their attendance counts, and
@@ -413,6 +462,7 @@ fn wait_held(h: &Held) -> std::io::Result<ExitStatus> {
 /// Stops every running `my_tag` (its `logs` and `tag`); they answer "stopped".
 #[tauri::command]
 pub fn my_cancel() {
+    my_chamber_cancel();
     CANCELS.fetch_add(1, Ordering::SeqCst);
     for h in running().iter() {
         let _ = h.lock().unwrap_or_else(|e| e.into_inner()).kill();

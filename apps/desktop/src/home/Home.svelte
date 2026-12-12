@@ -48,7 +48,7 @@
     {@const grades = (startRanking(audit, issues), grade(audit, issues, ranking.chambers))}
     <div class="scorecards">
       {#each [...audit.politicians].sort(byOffice) as p (p.politician.id)}
-        <Scorecard politician={p.politician} {grades} ranking={ranking.pending.includes(p.politician.office)} />
+        <Scorecard politician={p.politician} {grades} ranking={ranking.pending.includes(p.politician.office)} rankError={ranking.failed[p.politician.office] ?? ""} />
       {/each}
     </div>
     <Recommended {audit} {issues} {open} />

@@ -1156,6 +1156,7 @@ pub fn run() {
             politicians::locate_ward,
             politicians::my_audit,
             politicians::my_chamber_audit,
+            politicians::my_chamber_cancel,
             politicians::my_tag,
             politicians::my_issues,
             politicians::my_cancel,

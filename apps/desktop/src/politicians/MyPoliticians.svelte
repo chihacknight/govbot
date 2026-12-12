@@ -8,6 +8,7 @@
   //
   // Anything that runs for a while (audit, re-scoring, the Congress job) checks `gen` after it
   // awaits: Change and Forget me bump it, so work for an older setup never writes or shows.
+  import { forgetRanks } from "../home/chambers.svelte.ts";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { tick, type Snippet } from "svelte";
@@ -379,6 +380,7 @@
     });
     localStorage.removeItem(MINE_KEY);
     localStorage.removeItem(AUDIT_KEY);
+    forgetRanks();
     mine = null;
     audit = null;
     auditError = "";
