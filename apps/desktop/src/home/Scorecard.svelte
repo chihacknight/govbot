@@ -1,0 +1,176 @@
+<script lang="ts">
+  // One politician's scorecard on Home: Politician Impact large, then a letter for attendance
+  // and for each of the person's issues, each with the raw numbers beside it. "(sources)" opens
+  // the drawer with every item counted. Involvement only, never a stance.
+  import type { Snippet } from "svelte";
+  import type { Politician } from "../politicians/audit.ts";
+  import { initials } from "../politicians/audit.ts";
+  import Sources from "./Sources.svelte";
+  import { CUTOFFS_LINE, RULES, sections, type Grades } from "./scorecard.ts";
+
+  let {
+    politician,
+    grades,
+    money,
+  }: {
+    politician: Politician;
+    /** From `grade(audit, issues)`; a politician missing from it has no activity data yet. */
+    grades: Grades;
+    /** The Money row (Money.svelte), when Home has it. */
+    money?: Snippet;
+  } = $props();
+
+  const g = $derived(grades[politician.id]);
+  const where = $derived(
+    [politician.party, politician.office_label + (politician.district ? `, district ${politician.district}` : "")].filter(Boolean).join(" · "),
+  );
+  const pct = (v: number | null) => (v === null ? "" : `${Math.round(v * 100)}%`);
+</script>
+
+<article class="score" aria-labelledby={`sc-${politician.id}`}>
+  <header>
+    <span class="avatar" aria-hidden="true">{initials(politician.name)}</span>
+    <div class="who">
+      <h3 id={`sc-${politician.id}`}>{politician.name}</h3>
+      <p>{where}</p>
+    </div>
+    <div class="impact" aria-label={g?.impact ? `Politician Impact: ${g.impact}` : "Politician Impact: not enough data"}>
+      <span class="big" class:none={!g?.impact}>{g?.impact ?? "–"}</span>
+      <span class="cap">Politician Impact</span>
+    </div>
+  </header>
+
+  {#if g}
+    <ul class="areas">
+      {#each g.areas as a (a.key)}
+        <li>
+          <span class="label">{a.label}</span>
+          <span class="raw">{a.value === null ? "Not enough data" : pct(a.value)}</span>
+          <span class="letter" class:none={!a.letter} aria-label={a.letter ? `grade ${a.letter}` : "no grade"}>{a.letter ?? "–"}</span>
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <p class="empty">No activity for them in the downloaded data yet.</p>
+  {/if}
+
+  {#if money}<div class="money">{@render money()}</div>{/if}
+
+  <footer>
+    {#if g}
+      <Sources title={`${politician.name}'s scorecard`} sections={sections(g)} version={RULES.version} />
+    {/if}
+    <span class="rules">{CUTOFFS_LINE}</span>
+  </footer>
+</article>
+
+<style>
+  .score {
+    background: var(--gb-surface);
+    border: 1px solid var(--gb-border);
+    border-radius: var(--gb-radius-lg);
+    box-shadow: var(--gb-shadow);
+    padding: 16px 18px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .avatar {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    font-size: 14px;
+    background: var(--gb-surface-2);
+    border: 1px solid var(--gb-border);
+  }
+  .who {
+    flex: 1;
+    min-width: 0;
+  }
+  h3 {
+    margin: 0;
+    font-family: var(--gb-font-display);
+    font-weight: 400;
+    font-size: 20px;
+  }
+  .who p {
+    margin: 2px 0 0;
+    font-size: 13px;
+    color: var(--gb-text-2);
+  }
+  .impact {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 76px;
+  }
+  .big {
+    font-size: 40px;
+    line-height: 1;
+    font-weight: 800;
+    color: var(--gb-primary);
+  }
+  .cap {
+    font-size: 11px;
+    color: var(--gb-text-2);
+    text-align: center;
+  }
+  .areas {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .areas li {
+    display: grid;
+    grid-template-columns: 1fr auto 32px;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    border-top: 1px solid var(--gb-border);
+    font-size: 14px;
+  }
+  .label {
+    font-weight: 600;
+  }
+  .raw {
+    color: var(--gb-text-2);
+    font-size: 13px;
+  }
+  .letter {
+    justify-self: end;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    font-weight: 800;
+    background: var(--gb-surface-2);
+    border: 1px solid var(--gb-border-strong);
+  }
+  .none {
+    color: var(--gb-text-muted);
+    font-weight: 400;
+  }
+  .empty,
+  .rules {
+    font-size: 12px;
+    color: var(--gb-text-2);
+    margin: 0;
+  }
+  footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+</style>

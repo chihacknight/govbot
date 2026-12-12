@@ -47,7 +47,7 @@
   {#if open}
     <header>
       <h2 id="sources-h"><img src={head} alt="" width="20" height="20" /> Sources: {title}</h2>
-      <button class="ghost sm" type="button" onclick={close}>Close</button>
+      <button class="close" type="button" onclick={close}>Close</button>
     </header>
     {#if version}<p class="rules">Worked out with Govbot's {version} rules, from data on this computer.</p>{/if}
     {#each sections as s, i (s.heading + i)}
@@ -124,6 +124,17 @@
     justify-content: space-between;
     align-items: center;
     gap: 12px;
+  }
+  .close {
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 5px 14px;
+    border-radius: var(--gb-radius-pill);
+    border: 1.5px solid var(--gb-text);
+    background: none;
+    color: var(--gb-text);
+    cursor: pointer;
   }
   h2 {
     display: flex;
