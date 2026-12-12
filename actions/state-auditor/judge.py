@@ -51,6 +51,7 @@ FAILURE_WORDS = {
 SKIP_LINE = re.compile(r"Bill (.+?) did not scrape due to")
 PENDING = {"queued", "in_progress", "waiting", "pending", "requested"}
 FAILED_CONCLUSIONS = {"failure", "cancelled", "timed_out", "startup_failure", "action_required"}
+EMPTY_SCRAPE = "the scrape saved no bills (0 bills, though the run reads as a fresh scrape)"
 KEEP_DAYS = 120   # verdicts kept in state.json (streaks can run for months: VI, GU)
 IDA_CLOCK_DAYS = 2  # backup-run audit days in a row before "Ida hasn't started the audit" needs you
 RETRY_HOURS = 48  # a run whose summary or failed-job log couldn't be read is retried for this long
@@ -134,6 +135,11 @@ def read_run(run, wh, wh_day_counts, now, cfg, wh_failed=False):
                 v["reason"] += f": {cause_mod.code(cause_mod.short(line))}"
             elif not (ft and ft != "NONE"):
                 v["reason"] += " (see its log)"
+        elif fresh and ft == "NONE" and s.get("distinct_bills_after") == 0:
+            # 12-12, CA 20252026: os-update failed ("no objects returned from CABillScraper"), scrape-ca.sh kept
+            # the 4 jurisdiction and organization files, and the summary said "Fresh scrape", NONE, 0 bills,
+            # every day since 12-08. A real scrape with no bills fails in OpenStates itself, so 0 is never fine.
+            v["result"], v["reason"] = "not_updated", EMPTY_SCRAPE
         elif fresh and ft == "NONE":
             v["result"] = "updated"
         else:
@@ -274,6 +280,9 @@ def _migrate_causes(verdicts, items, cleared):
         for rid, v in vs.items():
             if v.get("result") == "failed" and "cause" not in v:
                 vs[rid] = dict(v, cause=cause_mod.UNREAD)
+            # Saved before EMPTY_SCRAPE: a fresh scrape with 0 bills read as "updated" (CA 20252026, 12-08 on).
+            if v.get("result") == "updated" and v.get("via") == "summary" and v.get("bills_after") == 0:
+                vs[rid] = dict(v, result="not_updated", reason=EMPTY_SCRAPE)
     new = fleet_key(cause_mod.UNREAD)
     for d in (items, cleared):
         if OLD_FLEET_KEY in d:
