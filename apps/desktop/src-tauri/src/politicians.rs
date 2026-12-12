@@ -8,7 +8,7 @@
 //!   (schemas/govbot.audit.schema.json).
 //! - `my_tag`: finds a jurisdiction's bills on the person's issues, all on this computer:
 //!   `govbot issues --add` writes the built-in definitions of the chosen chips into the
-//!   workspace's govbot.yml (idempotent), then `govbot logs ... | govbot tag --overwrite`
+//!   workspace's govbot.yml (idempotent), then `govbot logs ... | govbot tag` (the CLI skips what it has scored)
 //!   scores every bill with the local model. Its lines stream as "govbot-progress" events
 //!   for `tag:<code>`. A few minutes for a big state. Issues of the person's own are
 //!   defined first from their words (`govbot issues --define`).
@@ -419,7 +419,7 @@ fn tag_inner(ctx: &Arc<jobs::Ctx>, code: &str, tags: &[String], own: &HashMap<St
         return Err("govbot logs gave no output".into());
     };
     let mut tag = command(app_cli());
-    tag.args(["tag", "--overwrite"])
+    tag.args(["tag"])
         .current_dir(workspace())
         .stdin(Stdio::from(bills))
         .stdout(Stdio::null())

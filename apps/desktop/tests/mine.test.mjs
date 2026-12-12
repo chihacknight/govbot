@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ISSUES, chipText, issueLabel, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress } from "../src/politicians/mine.ts";
+import { ISSUES, chipText, issueLabel, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, whatChanged, seats, tagProgress } from "../src/politicians/mine.ts";
 
 const p = (name, chamber, district, extra = {}) => ({ ocd_person: name, name, given: "", family: name, party: "Democratic", chamber, district, ...extra });
 
@@ -101,4 +101,16 @@ test("the lgbtq, government and technology chips are valid topic names that a sa
 test("chips say LGBTQ, Government operations and Technology and AI, and the others their name", () => {
   assert.deepEqual(["lgbtq", "government", "technology", "housing"].map(issueLabel), ["LGBTQ", "Government operations", "Technology & AI", "housing"]);
   assert.deepEqual(["technology", "housing", "renter-protections"].map(chipText), ["Technology & AI", "Housing", "Renter protections"]);
+});
+
+test("saving the setup again only does what changed", () => {
+  const base = { state: "il", lower: "12", upper: "6", cd: "7", ward: "42", issues: ["housing", "transit"], scored: "k" };
+  assert.equal(whatChanged(base, { ...base, issues: ["transit", "housing"] }, true), "nothing");
+  assert.equal(whatChanged(base, { ...base, cd: "8" }, true), "districts");
+  assert.equal(whatChanged(base, { ...base, ward: undefined }, true), "districts");
+  assert.equal(whatChanged(base, { ...base, issues: ["housing"] }, true), "everything");
+  assert.equal(whatChanged(base, { ...base, state: "tx" }, true), "everything");
+  assert.equal(whatChanged(base, base, false), "everything", "the data is not here");
+  assert.equal(whatChanged({ ...base, scored: undefined }, base, true), "everything", "never scored");
+  assert.equal(whatChanged(null, base, true), "everything");
 });

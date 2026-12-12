@@ -20,7 +20,7 @@
   import type { BillRef } from "../explorer/explorer.ts";
   import type { Person, Roster } from "../explorer/people.ts";
   import { day, FEED_LABEL, askClaude, billRef, byOffice, coverageLine, gaps, initials, matchNote, missedLine, readAudit, sourceLine, sponsoredFirst, type Audit } from "./audit.ts";
-  import { ISSUES, MINE_KEY, chipText, OURS_KEY, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress, type Mine } from "./mine.ts";
+  import { ISSUES, MINE_KEY, chipText, OURS_KEY, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress, whatChanged, type Mine } from "./mine.ts";
   import { congress, getCongress, resetCongress } from "./congress.svelte.ts";
 
   type Props = {
@@ -355,8 +355,25 @@
     checked = fresh;
     void go("done");
   }
-  function change() {
+  // Saving the setup again. The same place and issues change nothing (the look on screen, a score or
+  // an audit in progress carry on); other districts need a new audit only, the bills being scored
+  // already; anything else gets the data and scores it.
+  function save() {
+    const what = whatChanged(mine, draft, haveCode(draft.state));
+    if (what === "nothing") {
+      void go("done");
+      return;
+    }
+    if (what === "districts") {
+      finish(true);
+      return;
+    }
     stopWork();
+    void go("get");
+    void getData();
+  }
+  function change() {
+    // Opening the form stops nothing: a setup that ends up unchanged keeps what is running.
     draft = { ...mine! };
     getError = "";
     tagDone = {};
@@ -723,7 +740,7 @@
       <button class="ghost sm" disabled={!issueTag(other)}>Add</button>
     </form>
     <div class="actions">
-      <button class="primary" disabled={!whereDone || !draft.issues.length} onclick={() => { void go("get"); void getData(); }}>Show my politicians</button>
+      <button class="primary" disabled={!whereDone || !draft.issues.length} onclick={save}>Show my politicians</button>
     </div>
   </section>
 {:else if step === "get"}

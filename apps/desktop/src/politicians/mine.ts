@@ -91,6 +91,18 @@ export function sameIssues(a: Pick<Mine, "state" | "issues">, b: Pick<Mine, "sta
   return a.state === b.state && [...a.issues].sort().join() === [...b.issues].sort().join();
 }
 
+/** Whether two setups are the same place too: the state, its districts and the ward. */
+export function sameWhere(a: Pick<Mine, "state" | "lower" | "upper" | "cd" | "ward">, b: Pick<Mine, "state" | "lower" | "upper" | "cd" | "ward">): boolean {
+  return a.state === b.state && a.lower === b.lower && a.upper === b.upper && a.cd === b.cd && (a.ward ?? "") === (b.ward ?? "");
+}
+
+/** What saving the setup again has to do: nothing (same place and issues), only look again (same issues,
+ *  other districts: the bills are already scored), or get the data and score it. */
+export function whatChanged(prev: Mine | null, next: Mine, haveData: boolean): "nothing" | "districts" | "everything" {
+  if (!prev?.scored || !haveData || !sameIssues(prev, next)) return "everything";
+  return sameWhere(prev, next) ? "nothing" : "districts";
+}
+
 /** The `presets` fingerprint in an answer from `govbot issues --add` (via my_tag / my_issues). */
 export function presetsOf(answer: unknown): string | undefined {
   const p = (answer as { presets?: unknown } | null)?.presets;
