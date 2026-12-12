@@ -168,6 +168,11 @@
       "session": "2025"
     },
     {
+      "repo": "govbot-archive/mo-2025s1",
+      "state": "mo",
+      "session": "2025S1"
+    },
+    {
       "repo": "govbot-archive/mo-2025s2",
       "state": "mo",
       "session": "2025S2"

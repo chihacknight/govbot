@@ -416,8 +416,9 @@ class Tool(unittest.TestCase):
     def test_seed_flag_is_read_from_the_file(self):
         pairs, _ = tool.load_pairs(NEW)
         seeded = sorted(p["key"] for p in pairs if p["seed_from"])
-        # The catch-up pairs whose session no old data repo holds (HI 2025, MO 2025, MO 2025S1,
-        # NJ 221) start empty. DE 153 and SC 2025-2026 were seeded too, until they were archived.
+        # The catch-up pairs whose session no old data repo holds (HI 2025, MO 2025, NJ 221) start
+        # empty (MO 2025S1 did too, until it was archived). DE 153 and SC 2025-2026 were seeded too,
+        # until they were archived.
         self.assertEqual(seeded, ["ak-34", "ca-20252026", "ia-2025-2026", "il-104th",
                                   "ma-194th", "nc-2025", "ne-109", "nh-2026", "ny-2025-2026",
                                   "pr-2025-2028", "ri-2026", "va-2026s1", "wi-2025"])
