@@ -64,8 +64,10 @@ def files_readme(title, github, rel_base, has_documents, moved_from_main=False):
 
         It isn't a branch, so a clone of the repo doesn't download it; fetch it by name when you need it.
 
-        **Getting one file:** `https://raw.githubusercontent.com/{github}/{{commit}}/{{path}}`, where
-        `{{commit}}` is what `git ls-remote https://github.com/{github} refs/govbot/files` prints.
+        **Getting one file:** `https://raw.githubusercontent.com/{github}/refs/govbot/files/{{path}}`.
+        For a permanent link, use the commit in its place:
+        `https://raw.githubusercontent.com/{github}/{{commit}}/{{path}}`, where `{{commit}}` is what
+        `git ls-remote https://github.com/{github} refs/govbot/files` prints.
         **Getting them all:** `git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`, then
         `git show refs/govbot/files:{{path}}`.
 

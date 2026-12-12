@@ -48,7 +48,8 @@ stops at the first that fails, and prints one line per repo. For each repo, base
 ## Afterwards
 
 - The repo's next extract run reads and writes `refs/govbot/files`. Its log says `refs/govbot/files at <commit>`.
-- Links of the form `https://raw.githubusercontent.com/<org>/<repo>/files/<path>` stop working. Use the commit:
+- Links of the form `https://raw.githubusercontent.com/<org>/<repo>/files/<path>` stop working. Use
+  `https://raw.githubusercontent.com/<org>/<repo>/refs/govbot/files/<path>`. For a permanent link, use
   `https://raw.githubusercontent.com/<org>/<repo>/<commit>/<path>`, where `<commit>` is what
   `git ls-remote https://github.com/<org>/<repo> refs/govbot/files` prints.
 - **Before the first fresh repo is archived** (moved to the archive org by a transfer): test on a scratch repo

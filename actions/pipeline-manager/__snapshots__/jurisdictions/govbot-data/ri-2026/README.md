@@ -22,7 +22,7 @@ Everything under `country:us/` is the dataset: each bill's data and its action a
 The documents as the states sent them (PDFs and web pages), and the text read from them, are in each bill's `files/` folder. Where that folder lives depends on the repo:
 
 - **A fresh repo** (its `.windycivi/layout` says `two_branch`) keeps them in `refs/govbot/files`, never on `main`. That isn't a branch, so no clone downloads it, which keeps the copy small; you need it only to check a line against its source.
-  - One file: `https://raw.githubusercontent.com/govbot-data/ri-2026/<commit>/<path>`, where `<commit>` is what `git ls-remote https://github.com/govbot-data/ri-2026 refs/govbot/files` prints and `<path>` is the `original.path` of a line in `substance.jsonl`.
+  - One file: `https://raw.githubusercontent.com/govbot-data/ri-2026/refs/govbot/files/<path>`, where `<path>` is the `original.path` of a line in `substance.jsonl`. For a permanent link, put the commit in place of `refs/govbot/files`: the one `git ls-remote https://github.com/govbot-data/ri-2026 refs/govbot/files` prints. A commit link always gives the same bytes, and it's the form GitHub documents.
   - All of them: `git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`, then `git show refs/govbot/files:<path>`.
 - **An older repo** (no `.windycivi/layout`) keeps them on `main`, so the clone above already has them.
 
