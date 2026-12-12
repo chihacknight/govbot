@@ -936,7 +936,7 @@ fn run_with_progress(app: &AppHandle, args: &[&str], spec: &str, code: &str, job
     if let Some(j) = job {
         j.release(&held);
         if j.cancelled() {
-            return Err("stopped".into());
+            return Err("cancelled".into());
         }
     }
     let status = status?;

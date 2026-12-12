@@ -37,8 +37,15 @@ pub fn wait_held(h: &Held) -> std::io::Result<ExitStatus> {
 #[derive(Clone, Serialize, Debug, PartialEq)]
 pub struct Counts {
     pub done: u64,
-    pub total: u64,
+    /// None when the CLI says how many it has read but not how many there are.
+    pub total: Option<u64>,
     pub unit: String,
+}
+
+#[derive(Clone, Serialize, Debug, PartialEq)]
+pub struct Bytes {
+    pub done: u64,
+    pub total: Option<u64>,
 }
 
 /// What the window sees. Field names are the event's.
@@ -55,6 +62,8 @@ pub struct Job {
     pub step: usize,
     pub line: Option<String>,
     pub counts: Option<Counts>,
+    /// Downloads: how much has come in (from git's "1.2 MiB" on its progress lines).
+    pub bytes: Option<Bytes>,
     pub started: u64,
     pub ended: Option<u64>,
     pub eta_seconds: Option<u64>,
@@ -67,8 +76,6 @@ pub struct Job {
 pub enum Retry {
     Download { code: String, part: String },
     Tag { code: String, tags: Vec<String>, own: HashMap<String, String> },
-    Audit { state: String, lower: String, upper: String, cd: String, ward: String, tags: Vec<String> },
-    Chamber { state: String, chamber: String, tags: Vec<String> },
 }
 
 /// What a caller says about the work it asks for.
@@ -88,7 +95,8 @@ pub struct Ctx {
     app: Option<AppHandle>,
     cancelled: AtomicBool,
     children: Mutex<Vec<Held>>,
-    start: Instant,
+    /// When the current step began (the estimate is measured from here).
+    phase: Mutex<Instant>,
     last_emit: Mutex<Instant>,
 }
 
@@ -167,7 +175,6 @@ impl Ctx {
         if line.is_empty() {
             return;
         }
-        let elapsed = self.start.elapsed().as_secs_f64();
         let line = line.to_string();
         self.change(false, move |j| {
             j.line = Some(line.chars().take(300).collect());
@@ -176,9 +183,10 @@ impl Ctx {
                 j.counts = None;
             }
             if let Some((done, total)) = counts_in(&line) {
-                let unit = unit_in(&line);
-                j.counts = Some(Counts { done, total, unit });
-                j.eta_seconds = (total > 0 && done * 20 >= total && done < total).then(|| (elapsed * (total - done) as f64 / done as f64) as u64);
+                j.counts = Some(Counts { done, total: Some(total), unit: unit_in(&line) });
+            }
+            if let Some(done) = bytes_in(&line) {
+                j.bytes = Some(Bytes { done, total: None });
             }
         });
     }
@@ -192,6 +200,18 @@ impl Ctx {
             let before = (rec.job.step, rec.job.state.clone());
             f(&mut rec.job);
             let changed = before != (rec.job.step, rec.job.state.clone());
+            let mut phase = self.phase.lock().unwrap_or_else(|e| e.into_inner());
+            if rec.job.step != before.0 {
+                *phase = Instant::now();
+            }
+            // An estimate from this step's own pace: once it has run 5 s and is 5% through.
+            rec.job.eta_seconds = match &rec.job.counts {
+                Some(Counts { done, total: Some(total), .. }) if *done > 0 && done < total && done * 20 >= *total && phase.elapsed() >= Duration::from_secs(5) => {
+                    Some((phase.elapsed().as_secs_f64() * (*total - *done) as f64 / *done as f64) as u64)
+                }
+                _ => None,
+            };
+            drop(phase);
             let mut last = self.last_emit.lock().unwrap_or_else(|e| e.into_inner());
             if !(always || changed || last.elapsed() >= Duration::from_millis(100)) {
                 return;
@@ -231,6 +251,23 @@ pub fn counts_in(line: &str) -> Option<(u64, u64)> {
 }
 
 /// The word after the counts ("340/1200 bills" gives "bills"), else "items".
+/// "1.2 MiB" / "340 KiB" / "1.5 GiB" / "900 bytes" in a git progress line, as bytes.
+pub fn bytes_in(line: &str) -> Option<u64> {
+    let words: Vec<&str> = line.split(|c: char| c.is_whitespace() || c == ',' || c == '|').filter(|w| !w.is_empty()).collect();
+    for w in words.windows(2) {
+        let Ok(n) = w[0].parse::<f64>() else { continue };
+        let mul = match w[1] {
+            "bytes" | "B" => 1.0,
+            "KiB" => 1024.0,
+            "MiB" => 1_048_576.0,
+            "GiB" => 1_073_741_824.0,
+            _ => continue,
+        };
+        return Some((n * mul) as u64);
+    }
+    None
+}
+
 fn unit_in(line: &str) -> String {
     let lower = line.to_lowercase();
     for u in ["bills", "objects", "files", "roll calls", "orders", "members"] {
@@ -266,7 +303,7 @@ where
                             return res.clone();
                         }
                     }
-                    None => return Err("stopped".into()),
+                    None => return Err("cancelled".into()),
                 }
                 r = DONE.wait(r).unwrap_or_else(|e| e.into_inner());
             }
@@ -281,7 +318,7 @@ where
             app: app.cloned(),
             cancelled: AtomicBool::new(false),
             children: Mutex::new(Vec::new()),
-            start: Instant::now(),
+            phase: Mutex::new(Instant::now()),
             last_emit: Mutex::new(Instant::now()),
         });
         let job = Job {
@@ -296,6 +333,7 @@ where
             step: 0,
             line: None,
             counts: None,
+            bytes: None,
             started: now_ms(),
             ended: None,
             eta_seconds: None,
@@ -331,12 +369,12 @@ where
             _ => None,
         };
         rec.job.retryable = rec.job.state != "done" && rec.retry.is_some();
-        rec.result = Some(if cancelled { Err("stopped".into()) } else { result.clone() });
+        rec.result = Some(if cancelled { Err("cancelled".into()) } else { result.clone() });
         rec.job.clone()
     };
     DONE.notify_all();
     emit(app, &final_job);
-    if ctx.cancelled() { Err("stopped".into()) } else { result }
+    if ctx.cancelled() { Err("cancelled".into()) } else { result }
 }
 
 #[tauri::command]
@@ -380,8 +418,6 @@ pub fn job_retry(app: AppHandle, id: String) -> Result<String, String> {
         let _ = match retry {
             Retry::Download { code, part } => crate::download_job(&app, &code, &part, journey),
             Retry::Tag { code, tags, own } => crate::politicians::tag_job(&app, &code, &tags, &own, journey),
-            Retry::Audit { state, lower, upper, cd, ward, tags } => crate::politicians::audit_job(&app, &state, &lower, &upper, &cd, &ward, &tags, journey),
-            Retry::Chamber { state, chamber, tags } => crate::politicians::chamber_job(&app, &state, &chamber, &tags, journey),
         };
     });
     Ok(new_id)
@@ -440,7 +476,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         let id = state_of("test:cancel").id;
         job_cancel(id);
-        assert_eq!(t.join().unwrap(), Err("stopped".to_string()));
+        assert_eq!(t.join().unwrap(), Err("cancelled".to_string()));
         let j = state_of("test:cancel");
         assert_eq!((j.state.as_str(), j.error.as_deref()), ("cancelled", None));
     }
@@ -450,7 +486,7 @@ mod tests {
         run_with(None, spec("test:lines"), |ctx| {
             ctx.line("Reading bills on your issues: 340/1200 (28%)");
             let j = state_of("test:lines");
-            assert_eq!((j.step, j.counts.clone()), (0, Some(Counts { done: 340, total: 1200, unit: "bills".into() })));
+            assert_eq!((j.step, j.counts.clone()), (0, Some(Counts { done: 340, total: Some(1200), unit: "bills".into() })));
             ctx.step(1);
             assert_eq!(state_of("test:lines").counts, None);
             Ok(String::new())
@@ -460,6 +496,9 @@ mod tests {
 
     #[test]
     fn counts_are_read_from_the_cli_lines() {
+        assert_eq!(bytes_in("Receiving objects:  12% (48/400), 1.2 MiB | 3.0 MiB/s"), Some(1_258_291));
+        assert_eq!(bytes_in("Receiving objects: 100% (400/400), 900 bytes, done."), Some(900));
+        assert_eq!(bytes_in("Counting roll calls: 90/1200 bills"), None);
         assert_eq!(counts_in("Reading bills on your issues: 340/1200 (28%)"), Some((340, 1200)));
         assert_eq!(counts_in("Counting roll calls: 90/1200 bills (7%)"), Some((90, 1200)));
         assert_eq!(counts_in("Receiving objects:  12% (48/400), 1.2 MiB"), Some((48, 400)));

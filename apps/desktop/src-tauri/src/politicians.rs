@@ -127,7 +127,7 @@ pub(crate) fn chamber_job(app: &AppHandle, state: &str, chamber: &str, tags: &[S
         tab: "home",
         journey_id: journey,
         steps: vec!["Reading bills on your issues", "Counting roll calls"],
-        retry: Some(Retry::Chamber { state: state.into(), chamber: chamber.into(), tags: tags.to_vec() }),
+        retry: None,
     };
     jobs::run(app, spec, |ctx| {
         let text = run_audit(ctx, &args, "govbot audit --chamber")?;
@@ -195,7 +195,7 @@ pub(crate) fn audit_job(app: &AppHandle, state: &str, lower: &str, upper: &str, 
         tab: "home",
         journey_id: journey,
         steps: vec!["Reading bills on your issues", "Counting roll calls"],
-        retry: Some(Retry::Audit { state: state.into(), lower: lower.into(), upper: upper.into(), cd: cd.into(), ward: ward.into(), tags: tags.to_vec() }),
+        retry: None, // its answer goes back to the caller: the window re-asks and attaches by key
     };
     jobs::run(app, spec, |ctx| run_audit(ctx, &args, "govbot audit"))
 }
@@ -232,7 +232,7 @@ fn run_audit(ctx: &Arc<jobs::Ctx>, args: &[String], what: &str) -> Result<String
     ctx.release(&held);
     let (out, err) = (out.join().unwrap_or_else(|_| Ok(Vec::new())), err.join().unwrap_or_default());
     if ctx.cancelled() {
-        return Err("stopped".into());
+        return Err("cancelled".into());
     }
     if !status.map_err(|e| format!("{what}: {e}"))?.success() {
         return Err(format!("{what} failed: {}", super::explain_cli_error(err.trim())));
@@ -277,7 +277,7 @@ fn define_issues(tags: &[String], own: &HashMap<String, String>, started: u64) -
     // would add after the removal would stay behind.
     let _defining = DEFINING.lock().unwrap_or_else(|e| e.into_inner());
     if CANCELS.load(Ordering::SeqCst) != started {
-        return Err("stopped".into());
+        return Err("cancelled".into());
     }
     let mut ours = Vec::new();
     let result = define_into(tags, own, &mut ours);
@@ -388,7 +388,7 @@ fn tag_inner(ctx: &Arc<jobs::Ctx>, code: &str, tags: &[String], own: &HashMap<St
     let stopped = || CANCELS.load(Ordering::SeqCst) != started || ctx.cancelled();
     let added = define_issues(tags, own, started)?;
     if stopped() {
-        return Err("stopped".into());
+        return Err("cancelled".into());
     }
 
     let mut logs = command(app_cli());
@@ -448,7 +448,7 @@ fn tag_inner(ctx: &Arc<jobs::Ctx>, code: &str, tags: &[String], own: &HashMap<St
     ctx.release(&tag);
     ctx.release(&logs);
     if stopped() {
-        return Err("stopped".into());
+        return Err("cancelled".into());
     }
     // tag first: when it stops early, logs fails only because nothing reads its output.
     if !tagged.map_err(|e| format!("govbot tag: {e}"))?.success() {

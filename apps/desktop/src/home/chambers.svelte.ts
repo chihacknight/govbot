@@ -69,7 +69,7 @@ async function run() {
       if (current[job.office] === job.key) ranking.chambers = { ...ranking.chambers, [job.office]: t };
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
-      if (why !== "stopped" && current[job.office] === job.key) ranking.failed = { ...ranking.failed, [job.office]: why };
+      if (why !== "stopped" && why !== "cancelled" && current[job.office] === job.key) ranking.failed = { ...ranking.failed, [job.office]: why };
     }
     runningJob = null;
     showPending();
