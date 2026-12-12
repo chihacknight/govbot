@@ -44,6 +44,8 @@ on:
       - "apps/desktop/**"
       - "!apps/desktop/**/*.md"
       - "!apps/desktop/screenshots/**"
+      # Which Visual C++ runtime DLLs ship next to the Windows app and govbot.exe.
+      - "scripts/windows-vc-runtime.sh"
       - "actions/govbot/**"
       - "!actions/govbot/**/*.md"
       - "!actions/govbot/tests/**"

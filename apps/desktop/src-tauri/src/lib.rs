@@ -50,6 +50,12 @@ fn home() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/"))
 }
 
+/// JSON text without a leading byte-order mark: Notepad on older Windows saves UTF-8 with one,
+/// and serde_json refuses it.
+pub(crate) fn without_bom(text: &str) -> &str {
+    text.strip_prefix('\u{FEFF}').unwrap_or(text)
+}
+
 /// A program's file name on this OS: `govbot` on Mac and Linux, `govbot.exe` on Windows.
 fn exe(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
@@ -426,7 +432,7 @@ fn read_desktop_config() -> Result<Map<String, Value>, String> {
     let path = claude_desktop_config();
     match std::fs::read_to_string(&path) {
         Ok(text) if text.trim().is_empty() => Ok(Map::new()),
-        Ok(text) => match serde_json::from_str::<Value>(&text) {
+        Ok(text) => match serde_json::from_str::<Value>(without_bom(&text)) {
             Ok(Value::Object(m)) => Ok(m),
             // Never overwrite a config we can't read: the person may have hand-edited it.
             _ => Err(format!(
@@ -1064,14 +1070,71 @@ pub fn run() {
         ])
         .setup(|app| {
             register_link_scheme(app);
+            fit_to_screen(app);
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running Govbot Desktop");
 }
 
+/// The window's size and smallest size from tauri.conf.json, in logical pixels.
+const WINDOW: (f64, f64) = (1040.0, 760.0);
+const WINDOW_MIN: (f64, f64) = (760.0, 560.0);
+
+/// Size and smallest size that fit a screen's usable area (logical pixels, the taskbar or
+/// Dock left out). Windows opens a window at its set size even when that's taller than the
+/// screen: on a 1920x1080 laptop at 150% the usable height is ~690, so Govbot's bottom edge
+/// (and its resize handle) started off-screen. `None` when the window already fits.
+fn fitted(work: (f64, f64)) -> Option<((f64, f64), (f64, f64))> {
+    if WINDOW.0 <= work.0 && WINDOW.1 <= work.1 {
+        return None;
+    }
+    let size = (WINDOW.0.min(work.0), WINDOW.1.min(work.1));
+    let min = (WINDOW_MIN.0.min(size.0), WINDOW_MIN.1.min(size.1));
+    Some((size, min))
+}
+
+/// Shrink the main window to its screen when it doesn't fit, and center it there.
+fn fit_to_screen(app: &tauri::App) {
+    use tauri::{LogicalSize, Manager};
+    let Some(win) = app.get_webview_window("main") else { return };
+    let Ok(Some(monitor)) = win.current_monitor() else { return };
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area().size;
+    let Some((size, min)) = fitted((area.width as f64 / scale, area.height as f64 / scale)) else { return };
+    let _ = win.set_min_size(Some(LogicalSize::new(min.0, min.1)));
+    let _ = win.set_size(LogicalSize::new(size.0, size.1));
+    let _ = win.center();
+    connect::log("app", "window_fitted", json!({ "width": size.0, "height": size.1 }));
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_window_too_big_for_the_screen_is_shrunk_to_fit_it() {
+        assert_eq!(super::fitted((1920.0, 1040.0)), None, "a big screen keeps the set size");
+        // 1920x1080 at 150%: 1280 x ~690 usable. Height shrinks, width stays.
+        assert_eq!(super::fitted((1280.0, 690.0)), Some(((1040.0, 690.0), (760.0, 560.0))));
+        // 1366x768 at 150%: ~910 x 480 usable. The smallest size shrinks too, or the
+        // window couldn't be made to fit at all.
+        assert_eq!(super::fitted((910.0, 480.0)), Some(((910.0, 480.0), (760.0, 480.0))));
+    }
+
+    #[test]
+    fn the_fit_uses_the_window_size_set_in_tauri_conf() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let w = &conf["app"]["windows"][0];
+        let n = |k: &str| w[k].as_f64().unwrap();
+        assert_eq!(super::WINDOW, (n("width"), n("height")));
+        assert_eq!(super::WINDOW_MIN, (n("minWidth"), n("minHeight")));
+    }
+
+    #[test]
+    fn json_saved_with_a_byte_order_mark_is_read() {
+        assert_eq!(super::without_bom("\u{FEFF}{}"), "{}");
+        assert_eq!(super::without_bom("{}"), "{}");
+    }
+
     #[test]
     fn an_old_govbot_is_explained_in_plain_words() {
         let clap = "error: unrecognized subcommand 'issues'\n\nUsage: govbot [COMMAND]";

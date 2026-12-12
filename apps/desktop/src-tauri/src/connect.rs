@@ -114,7 +114,7 @@ fn record(client: &str, found: &Client) {
 pub fn claude_code_config() -> Result<Value, String> {
     let path = home().join(".claude.json");
     match std::fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str(&text)
+        Ok(text) => serde_json::from_str(crate::without_bom(&text))
             .map_err(|e| format!("{} couldn't be read: {e}", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
         Err(e) => Err(format!("{}: {e}", path.display())),

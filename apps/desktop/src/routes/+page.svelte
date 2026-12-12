@@ -6,6 +6,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount, tick } from "svelte";
   import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+  import { isMac, os, restartClaude, revealLabel } from "../platform";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
@@ -123,7 +124,6 @@
   let changingFolder = $state(false);
   let changeButton = $state<HTMLButtonElement | null>(null);
   const downloading = $derived(Object.keys(working).length > 0);
-  const revealLabel = navigator.userAgent.includes("Mac") ? "Show in Finder" : "Show in folder";
 
   /** Point the whole app at another folder (null: the default). The old folder's data stays
    *  where it is. What Claude reads and what's downloaded are re-read from the new one. */
@@ -264,12 +264,7 @@
 
   const key = (j: Jurisdiction, p: Part) => `${j.code}:${p.part}`;
 
-  const ua = navigator.userAgent;
-  const desktopBlurb = ua.includes("Windows")
-    ? "The Claude app for Windows."
-    : ua.includes("Mac")
-      ? "The Claude app for Mac."
-      : "The Claude app for Linux (beta).";
+  const desktopBlurb = { windows: "The Claude app for Windows.", mac: "The Claude app for Mac.", linux: "The Claude app for Linux (beta)." }[os];
 
   const CLIENTS: { key: ClientKey; title: string; blurb: string; get: string }[] = [
     { key: "claude_code", title: "Claude Code", blurb: "The coding assistant in your terminal and editor.", get: "https://claude.com/claude-code" },
@@ -286,7 +281,7 @@
       done:
         c.key === "claude_code"
           ? "Connected. Start a new Claude Code session and ask about a bill."
-          : "Connected. Quit and reopen Claude Desktop to load Govbot.",
+          : `Connected. ${restartClaude} to load Govbot.`,
     });
     const disconnect: Action = {
       label: "Disconnect",
@@ -309,7 +304,7 @@
           actions: [],
         };
       case "needs_restart":
-        return { pill: "Restart Claude", tone: "warn", note: "Quit and reopen Claude Desktop to load Govbot.", actions: [disconnect] };
+        return { pill: "Restart Claude", tone: "warn", note: `${restartClaude} to load Govbot.`, actions: [disconnect] };
       case "other_folder":
         return {
           pill: "Other folder",
@@ -321,7 +316,7 @@
               done:
                 c.key === "claude_code"
                   ? "Claude Code now reads this folder. Start a new Claude Code session."
-                  : "Claude Desktop now reads this folder. Quit and reopen Claude Desktop to load it.",
+                  : `Claude Desktop now reads this folder. ${restartClaude} to load it.`,
             },
             disconnect,
           ],
@@ -455,8 +450,9 @@
   // it while its label changes from checking to "Restart to update".
   const versionBusy = $derived(["installing", "checking", "downloading"].includes(updates.s.state));
   const isReady = $derived(updates.s.state === "ready" || updates.s.state === "installing");
-  const isMac = navigator.userAgent.includes("Mac");
   let fullscreen = $state(false);
+  // Only the Mac window has no title bar, so only there does the header move the window.
+  const drag = isMac ? "" : undefined;
   function applyTheme(t: Theme) {
     theme = t;
     localStorage.setItem(THEME_KEY, t);
@@ -507,10 +503,10 @@
 </script>
 
 <div class="app" inert={linkOpen}>
-  <header class="top" class:scrolled class:mac={isMac && !fullscreen} data-tauri-drag-region>
-    <div class="brand" data-tauri-drag-region>
-      <img src={mascot} alt="" width="36" height="36" draggable="false" data-tauri-drag-region />
-      <span data-tauri-drag-region>Govbot</span>
+  <header class="top" class:scrolled class:mac={isMac && !fullscreen} data-tauri-drag-region={drag}>
+    <div class="brand" data-tauri-drag-region={drag}>
+      <img src={mascot} alt="" width="36" height="36" draggable="false" data-tauri-drag-region={drag} />
+      <span data-tauri-drag-region={drag}>Govbot</span>
     </div>
     <nav class="views" aria-label="Views">
       <button aria-current={screen === "home" ? "page" : undefined} onclick={() => (screen = "home")}>Home</button>

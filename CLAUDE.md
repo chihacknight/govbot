@@ -112,7 +112,7 @@ A Tauri 2 app (Rust backend in `src-tauri/src/lib.rs`, Svelte/TS UI reusing
 `docs/src/dashboard/assets/govbot.css`) that is the easy way to connect govbot to Claude Code and
 Claude Desktop. It ships two programs as Tauri sidecars, built by `apps/desktop/scripts/build-sidecars.sh`:
 the `govbot` CLI and `govbot-mcp` (`actions/mcp` compiled by `bun build --compile`, so no Node is
-needed). Every launch copies both to `~/.govbot/bin/` and makes the data folder. The app is built around that one folder: a bar under the header shows it (Change… opens the native picker, Show in Finder), it's saved in `~/.govbot/desktop-settings.json` (`src-tauri/src/folder.rs`; invalid or missing settings fall back to `~/govbot-workspace`, nothing is moved on change), Data shows what's in it, and Connect gives it to Claude as `GOVBOT_WORKSPACE`; a client connected to another folder shows `other_folder` with a "Use this folder" action. Connect runs
+needed). Every launch copies both to `~/.govbot/bin/` and makes the data folder. The app is built around that one folder: a bar under the header shows it (Change… opens the native picker, Show in Finder / File Explorer / folder; the path shows `~` on Mac and Linux and in full on Windows), it's saved in `~/.govbot/desktop-settings.json` (`src-tauri/src/folder.rs`; invalid or missing settings fall back to `~/govbot-workspace`, nothing is moved on change), Data shows what's in it, and Connect gives it to Claude as `GOVBOT_WORKSPACE`; a client connected to another folder shows `other_folder` with a "Use this folder" action. Connect runs
 `claude mcp add govbot --scope user …` (the name must come before `-e`, which is variadic) or edits
 Claude Desktop's config (dated backup first; other entries kept; invalid JSON never overwritten).
 The header switches between Home, the Explorer and My Politicians (`src/politicians/`, see the Desktop README's "My Politicians"). Home has three sections (Connect Claude on top, Data, a coming-soon
@@ -128,8 +128,8 @@ exhaustive `view()` and logged to `~/.govbot/logs/desktop.log`; the table is in 
 Styling is flat page colour +
 lifted panes + glass for floating UI, all through `--app-*` tokens (themes override tokens). **Mac window:** no title bar
 (`titleBarStyle: "Overlay"`, `hiddenTitle`, `trafficLightPosition` 20,37 in `tauri.conf.json`): the close/minimise/zoom buttons sit
-on the header, which is the drag region (`data-tauri-drag-region`, needs `core:window:allow-start-dragging`) and leaves
-them 100px (`.top.mac`, dropped in full screen); Linux keeps its normal title bar. Screenshots draw the buttons at that spot. Release: `.github/workflows/desktop-release.yml` (Apple Silicon `.dmg`, Windows x64 NSIS `-setup.exe`, Linux; updater key `windows-x86_64`;
+on the header, which is the drag region on Mac only (`data-tauri-drag-region`, needs `core:window:allow-start-dragging`) and leaves
+them 100px (`.top.mac`, dropped in full screen); Linux and Windows keep their normal title bar. **Windows** (Dec 2026): OS words come from `src/platform.ts` (File Explorer, "quit Claude Desktop from its icon next to the clock"); `folder.rs` keeps paths in plain `C:\...` form (`dunce`, never the `\\?\` form `canonicalize` gives); JSON configs saved with a byte-order mark are read (`without_bom`); and `fit_to_screen` shrinks the window to the screen's usable area when the 1040x760 window doesn't fit (a 1080p laptop at 150%). Screenshots draw the buttons at that spot. Release: `.github/workflows/desktop-release.yml` (Apple Silicon `.dmg`, Windows x64 NSIS `-setup.exe`, Linux; updater key `windows-x86_64`;
 signs only when the Apple secrets exist). `apps/**` is on deploy-docs' fast path. **Self-update:** Tauri's updater checks `latest.json` on the
 latest GitHub release at launch and every 6 h, downloads signed updates in the background and offers
 "Restart to update" (`src/updates.svelte.ts`; release steps and signing-key rules in the README's Updates
