@@ -71,7 +71,7 @@ class Schema(unittest.TestCase):
 
     # The states still running in their one repo; each leaves this list in the commit that merges right
     # after its move to session pairs (2026-12).
-    RUNNING = "dc gu mi mp nj pa usa"
+    RUNNING = "dc mp pa usa"
 
     def test_every_state_has_its_old_repos_and_the_running_ones_are_manual(self):
         moved = load("moved")

@@ -191,11 +191,16 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: 38th
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/gu-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/gu-legislation
-      data: govbot-data/gu-legislation
+      status: history
+      data: govbot-history/gu-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '38th'
   hi:
     name: Hawaii
     scrape_cron: 3 10 * * *
@@ -363,11 +368,16 @@ states:
     runner: proxy
     labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2025-2026'
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/mi-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/mi-legislation
-      data: govbot-data/mi-legislation
+      status: history
+      data: govbot-history/mi-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '2025-2026'
   mn:
     name: Minnesota
     scrape_cron: 17 5 * * *
@@ -529,10 +539,15 @@ states:
       # newer actions and OpenStates lists 332 we never had. No `seed: true`: no old data repo
       # holds 221. Seeded by hand after apply and before its run, from the completeness audit's
       # restore (nj-legislation's raw scrapes with first_seen filled in), as MA's seed was.
+    - id: '222'
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/nj-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/nj-legislation
-      data: govbot-data/nj-legislation
+      status: history
+      data: govbot-history/nj-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '222'
   nm:
     name: New Mexico
     scrape_cron: 11 6 * * *

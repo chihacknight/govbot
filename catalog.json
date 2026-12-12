@@ -403,11 +403,23 @@
       "type": "territory",
       "repos": [
         {
-          "repo": "govbot-data/gu-legislation",
-          "status": "live",
-          "sessions": "all",
-          "browse": "https://github.com/govbot-data/gu-legislation",
-          "data_json": "https://raw.githubusercontent.com/govbot-data/gu-legislation/HEAD/data.json"
+          "repo": "govbot-history/gu-legislation-pre-fresh-2026-12-12",
+          "status": "history",
+          "sessions": [
+            "38th"
+          ],
+          "browse": "https://github.com/govbot-history/gu-legislation-pre-fresh-2026-12-12",
+          "data_json": "https://raw.githubusercontent.com/govbot-history/gu-legislation-pre-fresh-2026-12-12/HEAD/data.json",
+          "note": "an earlier copy of the sessions listed, from before they moved to their own repo below (originals on main); read them from that repo"
+        },
+        {
+          "repo": "govbot-data/gu-38th",
+          "status": "session",
+          "sessions": [
+            "38th"
+          ],
+          "browse": "https://github.com/govbot-data/gu-38th",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/gu-38th/HEAD/data.json"
         }
       ]
     },
@@ -733,11 +745,23 @@
       "type": "state",
       "repos": [
         {
-          "repo": "govbot-data/mi-legislation",
-          "status": "live",
-          "sessions": "all",
-          "browse": "https://github.com/govbot-data/mi-legislation",
-          "data_json": "https://raw.githubusercontent.com/govbot-data/mi-legislation/HEAD/data.json"
+          "repo": "govbot-history/mi-legislation-pre-fresh-2026-12-12",
+          "status": "history",
+          "sessions": [
+            "2025-2026"
+          ],
+          "browse": "https://github.com/govbot-history/mi-legislation-pre-fresh-2026-12-12",
+          "data_json": "https://raw.githubusercontent.com/govbot-history/mi-legislation-pre-fresh-2026-12-12/HEAD/data.json",
+          "note": "an earlier copy of the sessions listed, from before they moved to their own repo below (originals on main); read them from that repo"
+        },
+        {
+          "repo": "govbot-data/mi-2025-2026",
+          "status": "session",
+          "sessions": [
+            "2025-2026"
+          ],
+          "browse": "https://github.com/govbot-data/mi-2025-2026",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/mi-2025-2026/HEAD/data.json"
         }
       ]
     },
@@ -1026,11 +1050,14 @@
       "type": "state",
       "repos": [
         {
-          "repo": "govbot-data/nj-legislation",
-          "status": "live",
-          "sessions": "every session without its own repo below",
-          "browse": "https://github.com/govbot-data/nj-legislation",
-          "data_json": "https://raw.githubusercontent.com/govbot-data/nj-legislation/HEAD/data.json"
+          "repo": "govbot-history/nj-legislation-pre-fresh-2026-12-12",
+          "status": "history",
+          "sessions": [
+            "222"
+          ],
+          "browse": "https://github.com/govbot-history/nj-legislation-pre-fresh-2026-12-12",
+          "data_json": "https://raw.githubusercontent.com/govbot-history/nj-legislation-pre-fresh-2026-12-12/HEAD/data.json",
+          "note": "an earlier copy of the sessions listed, from before they moved to their own repo below (originals on main); read them from that repo"
         },
         {
           "repo": "govbot-data/nj-221",
@@ -1040,6 +1067,15 @@
           ],
           "browse": "https://github.com/govbot-data/nj-221",
           "data_json": "https://raw.githubusercontent.com/govbot-data/nj-221/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/nj-222",
+          "status": "session",
+          "sessions": [
+            "222"
+          ],
+          "browse": "https://github.com/govbot-data/nj-222",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/nj-222/HEAD/data.json"
         }
       ]
     },
