@@ -250,3 +250,29 @@ test("no roll calls at all: the reason in words, and no number or letter anywher
   assert.equal(grade({ ...il, politicians: [fed] }, ["housing"], {}, "Illinois").p1.why.startsWith("Joined"), true);
   assert.deepEqual(peerTable({ ...il, politicians: [speaker] }, ["housing"]).left_out, ["Pat Rep: the one seat the floor votes don't list (usually the Speaker's)"]);
 });
+
+test("a chamber with no roll calls at all: said once, no attendance grade, issues on sponsorship only", async () => {
+  const { billsOnly, billsOnlyLine, noRollCalls } = await import("../src/home/scorecard.ts");
+  const ma = (sponsored, id) => ({ ...person([], sponsored, id), attendance: { roll_calls: 0, not_voting: 0, share: null, reason: { code: "none_found" } } });
+  const busy = ma([1, 2, 3, 4, 5].map((n) => spon(n, n < 3 ? "primary" : "cosponsor")), "a");
+  const quiet = ma([spon(9, "primary")], "b");
+  assert.ok(billsOnly(busy));
+  assert.equal(noRollCalls(busy, "Massachusetts"), "", "no per-member none_found sentence");
+  const g = grade({ ...il, state: "ma", politicians: [busy, quiet] }, ["housing"], {}, "Massachusetts");
+  assert.equal(g.a.billsOnly, billsOnlyLine("Massachusetts"));
+  assert.match(g.a.billsOnly, /^Massachusetts's records in govbot have no roll-call votes yet, so there's no attendance grade/);
+  assert.equal(g.a.why, undefined);
+  const [att, housing] = g.a.areas;
+  assert.equal(att.letter, null);
+  assert.ok(att.billsOnly);
+  assert.equal(housing.billsOnly, true);
+  assert.equal(housing.value, 1, "2 sponsored + 3 co-sponsored = 12 points, full marks at 6");
+  assert.equal(housing.letter, "A");
+  assert.match(housing.formula, /^Sponsorship only/);
+  assert.equal(g.a.impact, null);
+  assert.equal(g.b.areas[1].letter, null, "one bill is under the minimum");
+  // A member whose chamber has roll calls but who has none is still explained per member.
+  const solo = { ...person([], []), attendance: { roll_calls: 0, not_voting: 0, share: null, reason: { code: "none_found", latest_roll_call: "2026-05-31" } } };
+  assert.ok(!billsOnly(solo));
+  assert.match(noRollCalls(solo, "Illinois"), /^No roll calls for them/);
+});

@@ -45,6 +45,9 @@
     <!-- startRanking only queues work (in a microtask), so reading it here is safe; an unread
          {@const} would never run. -->
     {@const grades = (startRanking(audit, issues), grade(audit, issues, ranking.chambers, jurisdictions.find((j) => j.code === audit.state)?.name))}
+    {#each [...new Set(Object.values(grades).map((g) => g.billsOnly).filter(Boolean))] as line (line)}
+      <p class="bills-only" role="note">{line}</p>
+    {/each}
     <div class="scorecards">
       {#each [...audit.politicians].sort(byOffice) as p (p.politician.id)}
         <Scorecard politician={p.politician} {grades} ranking={ranking.pending.includes(p.politician.office)} rankError={ranking.failed[p.politician.office] ?? ""} />
@@ -61,5 +64,12 @@
     grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
     gap: 16px;
     margin: 12px 0 24px;
+  }
+  .bills-only {
+    margin: 0 0 12px;
+    padding: 10px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--gb-border);
+    font-size: 14px;
   }
 </style>

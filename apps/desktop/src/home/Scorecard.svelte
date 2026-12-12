@@ -69,14 +69,16 @@
   {:else if g}
     <ul class="areas">
       {#each g.areas as a, i (a.key)}
+        {#if !(a.key === "attendance" && a.billsOnly)}
         <li>
           <span class="label">{a.label}</span>
-          <span class="raw">{a.value === null ? "Not enough data" : pct(a.value)}</span>
+          <span class="raw">{a.value === null ? "Not enough data" : pct(a.value)}{#if a.billsOnly && a.value !== null}<span class="only"> · bills only</span>{/if}</span>
           <span class="letter" class:none={!a.letter} aria-label={a.letter ? `grade ${a.letter}` : "no grade"}>{a.letter ?? "–"}</span>
           <button class="row-src" type="button" onclick={() => drawer?.showAt(i + (g.basis.kind === "peers" ? 2 : 1))} aria-label={`Sources for ${politician.name}'s ${a.label} grade`} title="Sources">
             <img src={head} alt="" width="16" height="16" />
           </button>
         </li>
+        {/if}
       {/each}
     </ul>
   {:else}
@@ -88,7 +90,7 @@
   <footer>
     {#if g}
       <Sources bind:this={drawer} title={`${politician.name}'s scorecard`} sections={sections(g)} version={RULES.version} />
-      {#if !g.why}<p class="rules">
+      {#if !g.why}<p class="rules">{#if g.billsOnly}Issues graded on the bills they sponsored only (no roll-call votes in the data). {/if}
         {rule} {MIN_LINE}
         {#if g.basis.kind === "peers"}
           <button class="row-src" type="button" onclick={() => drawer?.showAt(1)} aria-label={`Sources for who ${politician.name} is ranked against`} title="Sources">
@@ -212,6 +214,10 @@
     font-weight: 400;
   }
   .empty,
+  .only {
+    color: var(--gb-text-2);
+    font-size: 12px;
+  }
   .why {
     margin: 12px 0 4px;
     padding: 10px 12px;

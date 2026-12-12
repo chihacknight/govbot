@@ -11,7 +11,7 @@ import type { Evidence, SourceSection } from "./sources.ts";
 
 export type { Evidence } from "./sources.ts";
 export type Letter = "A" | "B" | "C" | "D" | "F";
-export type Area = { key: "attendance" | string; label: string; letter: Letter | null; value: number | null; formula: string; evidence: Evidence[]; notes?: string[]; empty?: string; why?: string };
+export type Area = { key: "attendance" | string; label: string; letter: Letter | null; value: number | null; formula: string; evidence: Evidence[]; notes?: string[]; empty?: string; why?: string; billsOnly?: boolean };
 export type Grades = {
   [politicianId: string]: {
     impact: Letter | null;
@@ -20,6 +20,9 @@ export type Grades = {
     areas: Area[];
     /** Why there's no record to grade them on (no roll calls at all), in plain words. */
     why?: string;
+    /** Their chamber has no roll calls in the data at all: said once on Home (this sentence),
+     *  no attendance grade, and issues graded on sponsorship only. */
+    billsOnly?: string;
     /** How the letters were given: by rank among `peers` in the same chamber, or by the
      *  fixed cutoffs when the audit has fewer than RULES.peers.min of them. */
     basis: { kind: "peers"; peers: number; graded: number; chamber: string; leftOut: string[] } | { kind: "fixed"; peers: number; chamber: string };
@@ -116,9 +119,21 @@ export function longDate(d: string): string {
 
 /** Why someone has no roll calls at all (govbot audit's attendance.reason), in plain words;
  *  "" when they have some. `place`: whose record ("Illinois", "Congress"). */
+/** Their chamber has no roll calls in the data at all (govbot found none, and no latest one):
+ *  a bills-only record, said once for the chamber rather than per member. */
+export function billsOnly(p: Audited): boolean {
+  const r = p.attendance?.reason;
+  return !!r && (p.attendance?.roll_calls ?? 0) === 0 && r.code === "none_found" && !r.latest_roll_call;
+}
+
+/** The chamber-level sentence for a bills-only record. */
+export function billsOnlyLine(place: string): string {
+  return `${place}'s records in govbot have no roll-call votes yet, so there's no attendance grade. Issues are graded on the bills they sponsored only.`;
+}
+
 export function noRollCalls(p: Audited, place: string): string {
   const r = p.attendance?.reason;
-  if (!r || (p.attendance?.roll_calls ?? 0) > 0) return "";
+  if (!r || (p.attendance?.roll_calls ?? 0) > 0 || billsOnly(p)) return "";
   const latest = r.latest_roll_call ? longDate(r.latest_roll_call) : "";
   // Inferred by govbot (the floor list is one name short, and this is the only member with no
   // rows), not read from a Speaker field: so it says what was seen, not that they're the Speaker.
@@ -129,6 +144,17 @@ export function noRollCalls(p: Audited, place: string): string {
 }
 
 export function attendance(p: Audited, place = ""): Area {
+  if (billsOnly(p)) {
+    return {
+      key: "attendance",
+      label: "Attendance",
+      letter: null,
+      value: null,
+      billsOnly: true,
+      formula: `No attendance grade: ${place}'s records in govbot have no roll-call votes yet.`,
+      evidence: [],
+    };
+  }
   const why = noRollCalls(p, place);
   if (why) {
     return {
@@ -166,7 +192,7 @@ export function attendance(p: Audited, place = ""): Area {
 /** One issue: 60% voting on its roll calls, 40% writing its bills (sponsored 3 points,
  *  co-sponsored 2, full marks at 6). No roll calls on it, or fewer than RULES.min votes and
  *  bills together: not enough data for a letter. */
-export function issueArea(p: Audited, issue: string): Area {
+export function issueArea(p: Audited, issue: string, sponsorshipOnly = false): Area {
   const r = RULES.issue;
   const words = issue.replace(/-/g, " ");
   const votes = p.votes.filter((v) => onIssue(v.bill.tags, issue));
@@ -180,6 +206,13 @@ export function issueArea(p: Audited, issue: string): Area {
   const evidence = [...bills.map(sponsorEvidence), ...votes.map((v) => voteEvidence(v, v.vote === "not_voting"))];
   const wrote = `${plural(led, "bill")} sponsored and ${co(joined)} on ${words}: ${points} of ${r.fullMarks} points`;
   const base = { key: issue, label: issueLabel(issue), evidence };
+  if (sponsorshipOnly) {
+    // No roll calls in the chamber's data: the bills they wrote are all there is to go on.
+    if (bills.length < RULES.min) {
+      return { ...base, billsOnly: true, letter: null, value: null, formula: `Not enough data: sponsorship only (no roll-call votes in the data), and ${wrote}, from fewer than ${RULES.min} bills.` };
+    }
+    return { ...base, billsOnly: true, letter: letterFor(authoring), value: authoring, formula: `Sponsorship only (no roll-call votes in the data): ${wrote} (${pct(authoring)}).` };
+  }
   if (votes.length === 0) {
     return { ...base, letter: null, value: null, formula: `Not enough data: no recorded votes on ${words} in the downloaded data. For the record, ${wrote}.` };
   }
@@ -207,12 +240,14 @@ type Card = Grades[string];
  *  attendance and at least one graded issue. */
 function card(p: Audited, issues: string[], chamber: string, place = ""): Card {
   const att = attendance(p, place);
-  const areas = [att, ...issues.map((i) => issueArea(p, i))];
+  const areas = [att, ...issues.map((i) => issueArea(p, i, !!att.billsOnly))];
   const scored = areas.slice(1).filter((a) => a.value !== null) as (Area & { value: number })[];
   const w = RULES.impact;
   let value: number | null = null;
   let formula: string;
-  if (att.why) {
+  if (att.billsOnly) {
+    formula = "Not enough data: Politician Impact needs an attendance grade, and their chamber has no roll-call votes in the data yet. Each issue is graded on sponsorship alone.";
+  } else if (att.why) {
     formula = `No grade: ${att.why}`;
   } else if (att.value === null) {
     formula = "Not enough data: Politician Impact needs an attendance grade, and there isn't one.";
@@ -228,7 +263,7 @@ function card(p: Audited, issues: string[], chamber: string, place = ""): Card {
     for (const a of areas) Object.assign(a, { letter: null, value: null });
     return { impact: null, value: null, formula, areas, why: att.why, basis: { kind: "fixed", peers: 0, chamber } };
   }
-  return { impact: letterFor(value), value, formula, areas, basis: { kind: "fixed", peers: 0, chamber } };
+  return { impact: letterFor(value), value, formula, areas, ...(att.billsOnly ? { billsOnly: billsOnlyLine(place) } : {}), basis: { kind: "fixed", peers: 0, chamber } };
 }
 
 /** A chamber's numbers for ranking: per member, Politician Impact and each area's score
@@ -245,7 +280,7 @@ export function peerTable(audit: Audit, issues: string[]): PeerTable {
   });
   // Who has no Politician Impact (too few records), by name, for the drawer.
   const left_out = audit.politicians
-    .filter((_, i) => rows[i][0] === null)
+    .filter((_, i) => rows[i].every((v) => v === null))
     .map((q) => {
       const r = (q.attendance?.roll_calls ?? 0) === 0 ? q.attendance?.reason : null;
       const why = !r
@@ -283,7 +318,7 @@ export function grade(audit: Audit, issues: string[], chambers: Record<string, P
       const i = table!.keys.indexOf(key);
       return i < 0 ? [] : table!.rows.map((r) => r[i]).filter((v): v is number => v !== null);
     };
-    g.basis = { kind: "peers", peers: table.members, graded: column("impact").length, chamber, leftOut: table.left_out ?? [] };
+    g.basis = { kind: "peers", peers: table.members, graded: table.rows.filter((r) => r.some((v) => v !== null)).length, chamber, leftOut: table.left_out ?? [] };
     g.impact = peerLetter(g.value, column("impact"));
     for (const a of g.areas) a.letter = peerLetter(a.value, column(a.key));
   }
@@ -313,7 +348,7 @@ function rankedSection(g: Grades[string]): SourceSection[] {
     {
       heading: "Ranked against",
       value: `${b.graded} of ${b.peers}`,
-      formula: `Every ${b.chamber} member's numbers, from govbot audit --chamber on the data on this computer, worked out the same way as this card. Members without a Politician Impact (too few roll calls or graded issues) are left out.`,
+      formula: `Every ${b.chamber} member's numbers, from govbot audit --chamber on the data on this computer, worked out the same way as this card. Members with nothing graded (too few roll calls, votes or bills) are left out.`,
       evidence: b.leftOut.map((who) => ({ text: `Left out: ${who}` })),
       notes: b.leftOut.length ? [`${b.leftOut.length} of ${b.peers} left out.`] : [],
     },
