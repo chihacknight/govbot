@@ -1097,7 +1097,7 @@ pub(crate) fn download_job(app: &AppHandle, code: &str, part: &str, journey: Opt
 }
 
 /// A jurisdiction's name for a job title: the catalog's, else its code.
-fn catalog_name(code: &str) -> String {
+pub(crate) fn catalog_name(code: &str) -> String {
     serde_json::from_str::<Value>(CATALOG)
         .ok()
         .and_then(|c| c["jurisdictions"].as_array().and_then(|a| a.iter().find(|j| j["code"] == code).and_then(|j| j["name"].as_str().map(String::from))))
