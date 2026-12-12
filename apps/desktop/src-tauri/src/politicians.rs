@@ -51,7 +51,7 @@ fn valid_tag(t: &str) -> Result<(), String> {
     }
 }
 
-pub(crate) fn audit_args(state: &str, lower: &str, upper: &str, cd: &str, tags: &[String]) -> Result<Vec<String>, String> {
+pub(crate) fn audit_args(state: &str, lower: &str, upper: &str, cd: &str, ward: &str, tags: &[String]) -> Result<Vec<String>, String> {
     if state.len() != 2 {
         return Err(format!("{state:?} isn't a state"));
     }
@@ -69,6 +69,13 @@ pub(crate) fn audit_args(state: &str, lower: &str, upper: &str, cd: &str, tags: 
             valid_district(d)?;
             args.push(format!("--{flag}={d}"));
         }
+    }
+    // A Chicago ward: its alderperson is audited from the City Council's own records.
+    if !ward.is_empty() {
+        if ward.len() > 2 || !ward.bytes().all(|b| b.is_ascii_digit()) || ward == "0" {
+            return Err(format!("{ward:?} isn't a ward number"));
+        }
+        args.push(format!("--ward={ward}"));
     }
     args.push(format!("--tags={}", tags.join(",")));
     args.push(format!("--govbot-dir={}", data_dir().display()));
@@ -192,9 +199,9 @@ fn for_ranking(mut v: Value) -> Value {
 
 /// What the person's politicians did on their issues: `govbot audit`'s JSON.
 #[tauri::command]
-pub async fn my_audit(state: String, lower: String, upper: String, cd: String, tags: Vec<String>) -> Result<String, String> {
+pub async fn my_audit(state: String, lower: String, upper: String, cd: String, ward: Option<String>, tags: Vec<String>) -> Result<String, String> {
     blocking(move || {
-        let args = audit_args(&state, &lower, &upper, &cd, &tags)?;
+        let args = audit_args(&state, &lower, &upper, &cd, ward.as_deref().unwrap_or(""), &tags)?;
         let mut c = command(app_cli()); // govbot-contract: audit
         c.args(&args).current_dir(workspace());
         run_output(c, "govbot audit")
@@ -587,19 +594,24 @@ mod tests {
     #[test]
     fn audit_arguments_are_checked_before_they_reach_the_cli() {
         let tags = vec!["housing".to_string(), "renter-protections".to_string()];
-        let a = audit_args("il", "12", "6", "7", &tags).unwrap();
+        let a = audit_args("il", "12", "6", "7", "", &tags).unwrap();
         assert_eq!(&a[..6], ["audit", "--state=il", "--lower=12", "--upper=6", "--cd=7", "--tags=housing,renter-protections"]);
         assert!(a[6].starts_with("--govbot-dir="));
-        assert!(audit_args("il", "at-large", "6", "12A", &tags).is_ok());
+        assert!(audit_args("il", "at-large", "6", "12A", "", &tags).is_ok());
         // Massachusetts names its districts; Nebraska has no lower house, DC no state houses.
-        assert_eq!(audit_args("ma", "14th Suffolk", "1st Middlesex", "8", &tags).unwrap()[2], "--lower=14th Suffolk");
-        assert_eq!(&audit_args("ne", "", "12", "2", &tags).unwrap()[..4], ["audit", "--state=ne", "--upper=12", "--cd=2"]);
+        assert_eq!(audit_args("ma", "14th Suffolk", "1st Middlesex", "8", "", &tags).unwrap()[2], "--lower=14th Suffolk");
+        assert_eq!(&audit_args("ne", "", "12", "2", "", &tags).unwrap()[..4], ["audit", "--state=ne", "--upper=12", "--cd=2"]);
         for (s, l, u, c) in [("usa", "1", "1", "1"), ("IL", "1", "1", "1"), ("il", "--yes", "1", "1"), ("il", "1", "a\nb", "1"), ("il", "1", "1", &"9".repeat(41))] {
-            assert!(audit_args(s, l, u, c, &tags).is_err(), "{s} {l} {u} {c}");
+            assert!(audit_args(s, l, u, c, "", &tags).is_err(), "{s} {l} {u} {c}");
         }
-        assert!(audit_args("il", "1", "1", "1", &[]).is_err());
-        assert!(audit_args("il", "1", "1", "1", &["Housing".into()]).is_err());
-        assert!(audit_args("il", "1", "1", "1", &["-x".into()]).is_err());
+        assert!(audit_args("il", "1", "1", "1", "", &[]).is_err());
+        let w = audit_args("il", "12", "6", "7", "42", &tags).unwrap();
+        assert!(w.contains(&"--ward=42".to_string()), "{w:?}");
+        for bad in ["0", "420", "4x", "-1", "42 "] {
+            assert!(audit_args("il", "12", "6", "7", bad, &tags).is_err(), "{bad}");
+        }
+        assert!(audit_args("il", "1", "1", "1", "", &["Housing".into()]).is_err());
+        assert!(audit_args("il", "1", "1", "1", "", &["-x".into()]).is_err());
     }
 
     #[test]

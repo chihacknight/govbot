@@ -414,7 +414,7 @@
   // `govbot audit` reads every downloaded bill, which can take a minute, so the last answer
   // for the same districts and issues is kept and shown at once while a fresh one is read.
   const AUDIT_KEY = "govbot-my-politicians-audit";
-  const auditKey = (m: Mine) => JSON.stringify([m.state, m.lower, m.upper, m.cd, m.issues]);
+  const auditKey = (m: Mine) => JSON.stringify([m.state, m.lower, m.upper, m.cd, m.ward ?? "", m.issues]);
   let auditRun = 0;
   async function runAudit(m: Mine) {
     const run = ++auditRun;
@@ -428,7 +428,7 @@
       localStorage.removeItem(AUDIT_KEY);
     }
     try {
-      const text = await invoke<string>("my_audit", { state: m.state, lower: m.lower, upper: m.upper, cd: m.cd, tags: m.issues });
+      const text = await invoke<string>("my_audit", { state: m.state, lower: m.lower, upper: m.upper, cd: m.cd, ward: m.ward ?? "", tags: m.issues });
       if (run !== auditRun) return; // a newer look, or a newer setup (Change, Forget me), replaces this one
       audit = readAudit(text);
       try {
