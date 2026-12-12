@@ -172,11 +172,15 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
     for code in [req.state.as_str(), "us"] {
         if let Ok(r) = roster::load_roster(&req.data_dir, code) {
             for p in r.people {
+                let fam = p.family.to_lowercase();
                 if code != "us" {
-                    let fam = p.family.to_lowercase();
                     *families.entry((p.chamber.clone(), fam.clone())).or_default() += 1;
                     family_of.insert(p.ocd_person.clone(), fam);
                 } else if let Some(st) = &p.state {
+                    // Congress's floor votes also write a bare surname when it is the only one in the chamber.
+                    let office = if p.chamber == "upper" { "us_senate" } else { "us_house" };
+                    *families.entry((office.to_string(), fam.clone())).or_default() += 1;
+                    family_of.insert(p.ocd_person.clone(), fam);
                     // Congress's roll calls write `Davis (IL)` (House) or `Durbin (D-IL)` (Senate).
                     congress_spellings.insert(p.ocd_person.clone(), vec![format!("{} ({})", p.family, st.to_uppercase()), format!("{} ({}-{})", p.family, p.party.chars().next().unwrap_or('?'), st.to_uppercase())]);
                 }
@@ -409,9 +413,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                     let seated = !pol.start.is_empty() && pol.start.as_str() <= e.start_date.as_str();
                     let unique_seated = |row: &names::RawVoteRow| -> bool {
                         seated
-                            && !pol.office.starts_with("us_")
-                            && !r.unlinked_surname_only_spellings.contains(&row.voter_name)
-                            && family_of.get(&pol.id).is_some_and(|f| f.eq_ignore_ascii_case(row.voter_name.trim()) && families.get(&(pol.chamber.clone(), f.clone())) == Some(&1))
+                            && family_of.get(&pol.id).is_some_and(|f| f.eq_ignore_ascii_case(row.voter_name.trim()) && families.get(&(fam_chamber(pol), f.clone())) == Some(&1))
                     };
                     let usable = |row: &names::RawVoteRow| -> bool {
                         let by_index = r.confidence_for_row(row, scope.as_deref()).is_some_and(|c| c > Confidence::None);
@@ -451,7 +453,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                 // A bare surname we could not link is left out; say so.
                 if !r.unlinked_surname_only_spellings.is_empty() {
                     for s in &r.unlinked_surname_only_spellings {
-                        if family_of.get(&pol.id).is_some_and(|f| f.eq_ignore_ascii_case(s.trim()) && families.get(&(pol.chamber.clone(), f.clone())) == Some(&1)) {
+                        if family_of.get(&pol.id).is_some_and(|f| f.eq_ignore_ascii_case(s.trim()) && families.get(&(fam_chamber(pol), f.clone())) == Some(&1)) {
                             continue;
                         }
                         if !unmatched.iter().any(|u: &Value| u["as_written"] == json!(s)) {
@@ -646,6 +648,11 @@ struct Attendance {
 /// The row of a roll call that is this member's, by the same rules as the per-issue counts:
 /// the name index must link the spelling (an exact spelling, or one for a member seated by
 /// the vote date), or the bare surname must be one seated member's in that chamber.
+/// The key a member's surname is counted under: a state chamber is `lower`/`upper`, Congress's `us_house`/`us_senate`.
+fn fam_chamber(pol: &Politician) -> String {
+    if pol.office.starts_with("us_") { pol.office.to_string() } else { pol.chamber.clone() }
+}
+
 fn member_row<'a>(
     pol: &Politician,
     r: &NameMatch,
@@ -657,9 +664,7 @@ fn member_row<'a>(
     let seated = !pol.start.is_empty() && pol.start.as_str() <= e.start_date.as_str();
     let unique_seated = |row: &names::RawVoteRow| -> bool {
         seated
-            && !pol.office.starts_with("us_")
-            && !r.unlinked_surname_only_spellings.contains(&row.voter_name)
-            && family_of.get(&pol.id).is_some_and(|f| f.eq_ignore_ascii_case(row.voter_name.trim()) && families.get(&(pol.chamber.clone(), f.clone())) == Some(&1))
+            && family_of.get(&pol.id).is_some_and(|f| f.eq_ignore_ascii_case(row.voter_name.trim()) && families.get(&(fam_chamber(pol), f.clone())) == Some(&1))
     };
     e.votes.iter().find(|row| {
         let by_index = r.confidence_for_row(row, scope).is_some_and(|c| c > Confidence::None);
@@ -675,14 +680,28 @@ fn resolve(pol: &Politician, index: Option<&NameIndex>, aliases: &[String]) -> (
     names.push(pol.name.clone());
     names.extend(aliases.iter().filter(|a| !a.contains('(')).cloned());
     let mut ambiguous = false;
+    let mut found: Option<NameMatch> = None;
     for n in &names {
         let m = index.resolve(n);
         if m.is_attributable(Confidence::Medium) {
-            return (Some(m), None);
-        }
-        if m.candidates.len() > 1 {
+            match &mut found {
+                None => found = Some(m),
+                // The roster's other spellings of the same person ("Harper, Sonya M" for "Sonya Harper"):
+                // the records spell one person several ways, and the first hit alone would miss the rest.
+                Some(f) => {
+                    for c in m.candidates {
+                        if !f.candidates.contains(&c) {
+                            f.candidates.push(c);
+                        }
+                    }
+                }
+            }
+        } else if m.candidates.len() > 1 {
             ambiguous = true;
         }
+    }
+    if let Some(m) = found {
+        return (Some(m), None);
     }
     let why = if ambiguous {
         format!("{} could be more than one person in the records, so nothing was attributed.", pol.name)

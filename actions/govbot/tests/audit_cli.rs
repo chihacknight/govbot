@@ -296,3 +296,20 @@ fn a_ward_with_no_council_roster_says_why_and_chamber_refuses_a_location() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("can't be combined"), "{}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn a_member_the_records_spell_with_a_middle_initial_still_gets_every_roll_call() {
+    let dir = tempfile::tempdir().unwrap();
+    // The bill names "Margaret Croke"; one roll call says "Croke, Margaret A", the next just "Croke".
+    let mut croke = person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12");
+    croke["other_names"] = serde_json::json!(["Croke, Margaret A"]);
+    il_workspace(dir.path(), vec![croke], "lower", "2026-05-29", &[("Croke, Margaret A", "yes")]);
+    let repos = dir.path().join("govbot_data/repos");
+    bill(&repos, "HB2", &[]);
+    let b2 = repos.join(d("il-104th/country:us/state:il/sessions/104th/bills/HB2"));
+    write(&b2.join("vote_event_logs.jsonl"), &vote_line("HB2", "2026-05-30", &[("Croke", "not voting")]));
+    let a = run_audit(dir.path(), &["--state", "il", "--chamber", "lower", "--tags", "housing"]);
+    let att = &a["politicians"][0]["attendance"];
+    assert_eq!(att["roll_calls"], 2, "both spellings are one person: {a}");
+    assert_eq!(att["not_voting"], 1);
+}
