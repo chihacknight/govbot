@@ -402,3 +402,68 @@ fn only_the_one_unaccounted_for_member_can_be_called_the_speaker() {
     assert_eq!(code(&b, "Sam Speaker"), "none_found", "{b}");
     assert_eq!(code(&b, "Una Unlisted"), "none_found", "{b}");
 }
+
+#[test]
+fn accents_and_hyphenated_surnames_still_match_a_bare_surname_on_a_roll_call() {
+    let dir = tempfile::tempdir().unwrap();
+    il_workspace(dir.path(),
+        vec![person("ocd-person/b", "Nanette Barragán", "Barragán", "lower", "12"), person("ocd-person/s", "Mike Simmons-Gessesse", "Simmons-Gessesse", "lower", "40"),
+             person("ocd-person/k", "Sydney Kamlager", "Kamlager-Dove", "lower", "41")],
+        "lower", "2026-05-29", &[("Barragan", "yes"), ("Simmons", "yes"), ("Kamlager-Dove", "no")]);
+    let a = run_audit(dir.path(), &["--state", "il", "--chamber", "lower", "--tags", "housing"]);
+    for n in ["Nanette Barragán", "Mike Simmons-Gessesse", "Sydney Kamlager"] {
+        let e = a["politicians"].as_array().unwrap().iter().find(|p| p["politician"]["name"] == n).unwrap();
+        assert_eq!(e["attendance"]["roll_calls"], 1, "{n}: {e}");
+    }
+}
+
+#[test]
+fn a_bare_hyphen_part_shared_by_two_members_is_not_guessed() {
+    let dir = tempfile::tempdir().unwrap();
+    il_workspace(dir.path(),
+        vec![person("ocd-person/s", "Mike Simmons-Gessesse", "Simmons-Gessesse", "lower", "40"), person("ocd-person/t", "Tina Simmons", "Simmons", "lower", "41")],
+        "lower", "2026-05-29", &[("Simmons", "yes")]);
+    let a = run_audit(dir.path(), &["--state", "il", "--chamber", "lower", "--tags", "housing"]);
+    let mike = a["politicians"].as_array().unwrap().iter().find(|p| p["politician"]["name"] == "Mike Simmons-Gessesse").unwrap();
+    assert_eq!(mike["attendance"]["roll_calls"], 0, "two members could be 'Simmons': {mike}");
+}
+
+#[test]
+fn congress_rolls_match_by_the_members_own_id_even_when_the_name_is_ambiguous() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("govbot_data");
+    let mk = |id: &str, name: &str, given: &str, family: &str, st: &str, bio: &str| {
+        let mut p = person(id, name, family, "lower", "1");
+        p["given"] = given.into();
+        p["state"] = st.into();
+        p["bioguide"] = bio.into();
+        p["chamber"] = "lower".into();
+        p
+    };
+    write(&data.join("roster/il.json"), &serde_json::json!({"schema": 1, "state": "il", "generated_at": "x", "people": []}).to_string());
+    write(&data.join("roster/us.json"), &serde_json::json!({"schema": 1, "state": "us", "generated_at": "x", "people": [
+        mk("ocd-person/a", "Austin Scott", "Austin", "Scott", "ga", "S001189"), mk("ocd-person/f", "Scott Franklin", "Scott", "Franklin", "fl", "F000472"),
+        mk("ocd-person/l", "Lois Frankel", "Lois", "Frankel", "fl", "F000462")]}).to_string());
+    let m = serde_json::json!({"legislative_session": "119", "identifier": "HR1", "title": "HR1 TITLE", "classification": ["bill"], "sponsorships": [],
+        "actions": [{"description": "Introduced", "date": "2026-02-12", "classification": []}]});
+    let b = data.join(d("repos/usa-legislation/country:us/state:usa/sessions/119/bills/HR1"));
+    write(&b.join("metadata.json"), &m.to_string());
+    let rows = serde_json::json!([
+        {"option": "yes", "voter_name": "Scott, Austin", "voter_id": "", "note": "S001189"},
+        {"option": "no", "voter_name": "Franklin, Scott", "voter_id": "", "note": "F000472"},
+        {"option": "yes", "voter_name": "Frankel, Lois", "voter_id": "", "note": "F000462"}]);
+    let ev = serde_json::json!({"id": "x", "chamber": "lower", "vote_event": {"motion_text": "Passage", "start_date": "2026-05-29", "result": "pass", "bill_identifier": "HR1",
+        "organization": "~{\"classification\": \"lower\"}", "counts": [{"option": "yes", "value": 2}], "votes": rows}});
+    write(&b.join("vote_event_logs.jsonl"), &(ev.to_string() + "\n"));
+    let ws = dir.path().join("ws");
+    write(&ws.join("govbot.yml"), "tags:\n  housing:\n    description: rent\n");
+    write(&ws.join(d("country:us/state:usa/sessions/119/tags/housing.tag.json")),
+        r#"{"tag_config":{"threshold":0.5},"bills":{"HR1":{"score":{"final_score":0.9}}},"scored_bills":["HR1"]}"#);
+    let a = run_audit(dir.path(), &["--state", "il", "--chamber", "us_house", "--tags", "housing"]);
+    for (n, vote) in [("Austin Scott", "yes"), ("Scott Franklin", "no"), ("Lois Frankel", "yes")] {
+        let e = a["politicians"].as_array().unwrap().iter().find(|p| p["politician"]["name"] == n).unwrap_or_else(|| panic!("{n} missing: {a}"));
+        assert_eq!(e["attendance"]["roll_calls"], 1, "{n}: {e}");
+        assert_eq!(e["votes"][0]["vote"], vote, "{n}: {e}");
+        assert_eq!(e["votes"][0]["match"]["method"], "bioguide");
+    }
+}
