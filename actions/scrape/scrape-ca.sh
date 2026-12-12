@@ -106,7 +106,14 @@ fi
 
 echo "Found ${COUNT_JSON} JSON files for California" | tee -a "$SCRAPE_LOG"
 
-if [ "$COUNT_JSON" -gt 0 ]; then
+# Bills only: a failed os-update still leaves the jurisdiction and organization files. CA 20252026's
+# runs from 2026-12-08 on saved those 4 files and 0 bills, and they were copied with --delete and
+# published as a fresh scrape. So copy and tar only when the scrape succeeded and saved a bill;
+# otherwise make no tarball, and action.yml takes its fallback path ("📦 Nightly fallback").
+BILL_JSON=0
+[ -d "$JSON_DIR" ] && BILL_JSON=$(find "$JSON_DIR" -type f -name 'bill_*.json' | wc -l | tr -d ' ')
+
+if [ "$exit_code" -eq 0 ] && [ "$BILL_JSON" -gt 0 ]; then
   # Copy files and create tarball (same as regular scrape.sh)
   mkdir -p "${OUTPUT_DIR}/_data/${STATE}"
 
@@ -128,7 +135,25 @@ if [ "$COUNT_JSON" -gt 0 ]; then
   cp scrape-snapshot-nightly.tgz "${OUTPUT_DIR}/scrape-snapshot-nightly.tgz"
   echo "✅ Created local scrape tarball"
 else
-  echo "ℹ️ No files found; MySQL setup may need additional configuration."
+  echo "⚠️ CA scrape failed (exit code ${exit_code}) or saved no bills (${COUNT_JSON} files, ${BILL_JSON} bills);" \
+       "copying nothing, so the run uses the nightly fallback." | tee -a "$SCRAPE_LOG"
+fi
+
+# Failure type, as scrape.sh sets it (its list starts near scrape.sh:540). "no objects returned" is
+# S1_OUT_OF_SESSION there, which action.yml treats as benign (no warning). That fits only when no
+# session is named: then OpenStates' active sessions really can be empty. When a session is named, an
+# empty result means the session or its data is wrong (CA 20252026: the daily file has none of its
+# bills), so it is S3_SESSION_CONFIG, which action.yml warns about.
+if [ "$exit_code" -eq 0 ] && [ "$BILL_JSON" -gt 0 ]; then
+  FAILURE_TYPE="NONE"
+elif grep -qE "no objects returned" "$SCRAPE_LOG" 2>/dev/null; then
+  if [ -n "$SESSION" ]; then
+    FAILURE_TYPE="S3_SESSION_CONFIG"
+  else
+    FAILURE_TYPE="S1_OUT_OF_SESSION"
+  fi
+else
+  FAILURE_TYPE="UNKNOWN"
 fi
 
 # Parse logs and create summary (simplified for now)
@@ -139,6 +164,7 @@ cat > "${OUTPUT_DIR}/scrape-summary.json" <<EOF
 {
   "state": "ca",
   "exit_code": ${exit_code},
+  "failure_type": "${FAILURE_TYPE}",
   "objects": {
     "bill": ${BILL_COUNT:-0},
     "vote_event": ${VOTE_EVENT_COUNT:-0},
@@ -156,6 +182,12 @@ cat > "${OUTPUT_DIR}/scrape-summary.json" <<EOF
 EOF
 
 echo "📊 CA scrape summary written" | tee -a "$SCRAPE_LOG"
+
+# The same contract as scrape.sh: the summary and check steps in action.yml read these from GITHUB_ENV.
+if [ -n "${GITHUB_ENV:-}" ]; then
+  echo "SCRAPE_FAILURE_TYPE=${FAILURE_TYPE}" >> "$GITHUB_ENV"
+  echo "SCRAPE_EXIT_CODE=${exit_code}" >> "$GITHUB_ENV"
+fi
 
 exit $exit_code
 
