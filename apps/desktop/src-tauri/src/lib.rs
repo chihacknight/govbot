@@ -22,7 +22,7 @@ use serde_json::{json, Map, Value};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 
 #[cfg(test)]
@@ -31,6 +31,7 @@ mod connect;
 mod csv_export;
 mod exec_orders;
 mod folder;
+mod jobs;
 mod overview;
 mod politicians;
 mod people;
@@ -880,7 +881,7 @@ struct Progress {
 
 /// Run a govbot data command for one part of a jurisdiction (`spec`, e.g. `il:current`),
 /// streaming its output lines to the window as `govbot-progress` events tagged `code`.
-fn run_with_progress(app: &AppHandle, args: &[&str], spec: &str, code: &str) -> Result<String, String> {
+fn run_with_progress(app: &AppHandle, args: &[&str], spec: &str, code: &str, job: Option<&Arc<jobs::Ctx>>) -> Result<String, String> {
     let mut c = command(app_cli()); // govbot-contract: callers
     c.args(args)
         .arg(spec)
@@ -890,6 +891,12 @@ fn run_with_progress(app: &AppHandle, args: &[&str], spec: &str, code: &str) -> 
         .stderr(Stdio::piped());
     let mut child = c.spawn().map_err(|e| format!("govbot: {e}"))?;
     let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    // A job can kill it; the loop below then ends at once.
+    let held = jobs::hold(child);
+    if let Some(j) = job {
+        j.adopt(&held);
+    }
     let app2 = app.clone();
     let code2 = code.to_string();
     let out_thread = std::thread::spawn(move || {
@@ -903,7 +910,7 @@ fn run_with_progress(app: &AppHandle, args: &[&str], spec: &str, code: &str) -> 
         all
     });
     let mut lines = Vec::new();
-    if let Some(s) = child.stderr.take() {
+    if let Some(s) = stderr {
         // git's "Receiving objects: 12/400 (  3%)" redraws one line with `\r`, so read up to
         // either line end: split on `\n` alone, the window saw nothing until the download ended.
         let mut last_pct = None;
@@ -916,13 +923,23 @@ fn run_with_progress(app: &AppHandle, args: &[&str], spec: &str, code: &str) -> 
                 last_pct = pct;
             }
             let _ = app.emit("govbot-progress", Progress { code: code.to_string(), line: piece.clone() });
+            if let Some(j) = job {
+                j.line(&piece);
+            }
             if pct.is_none() {
                 lines.push(piece);
             }
         }
     }
     lines.extend(out_thread.join().unwrap_or_default());
-    let status = child.wait().map_err(|e| e.to_string())?;
+    let status = jobs::wait_held(&held).map_err(|e| e.to_string());
+    if let Some(j) = job {
+        j.release(&held);
+        if j.cancelled() {
+            return Err("cancelled".into());
+        }
+    }
+    let status = status?;
     let text = lines.join("\n");
     // `govbot clone` exits 0 even when a repo fails, and says so in its summary.
     if !status.success() || text.contains("❌") {
@@ -933,7 +950,7 @@ fn run_with_progress(app: &AppHandle, args: &[&str], spec: &str, code: &str) -> 
 }
 
 /// The pieces of a stream split at `\n` or `\r`, empty ones dropped.
-fn progress_pieces<R: BufRead>(mut r: R) -> impl Iterator<Item = String> {
+pub(crate) fn progress_pieces<R: BufRead>(mut r: R) -> impl Iterator<Item = String> {
     std::iter::from_fn(move || loop {
         let mut buf = Vec::new();
         let mut ended = false;
@@ -1025,7 +1042,7 @@ fn read_catalog(codes: &[String]) -> Result<String, String> {
 /// (a release built from a commit before the command existed). Raw clap output ("error:
 /// unrecognized subcommand 'issues' Usage: ...") means nothing to them. Anything else is
 /// passed through as it was.
-fn explain_cli_error(stderr: &str) -> String {
+pub(crate) fn explain_cli_error(stderr: &str) -> String {
     if stderr.contains("unrecognized subcommand") || stderr.contains("unexpected argument") {
         "The govbot that came with this version of Govbot Desktop is too old for this. Update Govbot Desktop to the latest version and try again.".to_string()
     } else {
@@ -1047,20 +1064,44 @@ fn run_output(mut c: Command, what: &str) -> Result<String, String> {
     }
 }
 
-/// Download one part of a jurisdiction, or update it if it's already here.
+/// Download one part of a jurisdiction, or update it if it's already here. A job: asking again
+/// while it runs attaches to the same download.
 #[tauri::command]
-async fn download(app: AppHandle, code: String, part: String) -> Result<String, String> {
-    let spec = spec(&code, &part)?;
-    blocking(move || {
-        let done = run_with_progress(&app, &["clone"], &spec, &spec);
+async fn download(app: AppHandle, code: String, part: String, journey_id: Option<String>) -> Result<String, String> {
+    blocking(move || download_job(&app, &code, &part, journey_id)).await
+}
+
+pub(crate) fn download_job(app: &AppHandle, code: &str, part: &str, journey: Option<String>) -> Result<String, String> {
+    let spec = spec(code, part)?;
+    let name = catalog_name(code);
+    let job = jobs::Spec {
+        kind: "download",
+        key: format!("download:{spec}"),
+        title: format!("Downloading {name}"),
+        tab: "settings",
+        journey_id: journey,
+        steps: vec!["Downloading", "Preparing the bill list", "Getting the list of officials"],
+        retry: Some(jobs::Retry::Download { code: code.into(), part: part.into() }),
+    };
+    jobs::run(app, job, |ctx| {
+        let done = run_with_progress(app, &["clone"], &spec, &spec, Some(ctx));
         if done.is_ok() {
-            warm_catalog(&app, &code, &spec);
+            ctx.step(1);
+            warm_catalog(app, code, &spec);
+            ctx.step(2);
             // The people list needs the roster; a failure here must not fail the download.
-            people::fetch_quietly(&code);
+            people::fetch_quietly(code);
         }
         done
     })
-    .await
+}
+
+/// A jurisdiction's name for a job title: the catalog's, else its code.
+pub(crate) fn catalog_name(code: &str) -> String {
+    serde_json::from_str::<Value>(CATALOG)
+        .ok()
+        .and_then(|c| c["jurisdictions"].as_array().and_then(|a| a.iter().find(|j| j["code"] == code).and_then(|j| j["name"].as_str().map(String::from))))
+        .unwrap_or_else(|| code.to_uppercase())
 }
 
 /// Builds the CLI's bill list for a state right after it was downloaded, so the first time
@@ -1095,7 +1136,7 @@ fn warm_catalog(app: &AppHandle, code: &str, spec: &str) {
 #[tauri::command]
 async fn remove(app: AppHandle, code: String, part: String) -> Result<String, String> {
     let spec = spec(&code, &part)?;
-    blocking(move || run_with_progress(&app, &["delete"], &spec, &spec)).await
+    blocking(move || run_with_progress(&app, &["delete"], &spec, &spec, None)).await
 }
 
 /// Makes govbot:// links open this copy of the app. The installers (.deb, .rpm, the Windows
@@ -1136,6 +1177,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             setup,
             versions,
+            jobs::jobs_list,
+            jobs::job_cancel,
+            jobs::job_retry,
             status,
             workspace_info,
             set_workspace,

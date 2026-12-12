@@ -31,6 +31,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 
 use super::{app_cli, blocking, command, data_dir, run_output, valid_code, workspace, Progress};
+use crate::jobs::{self, Retry, Spec};
 
 /// A district as the roster writes it: "12", "12A", "at-large", "14th Suffolk". It goes to the
 /// CLI as `--lower=<d>`, one argument, so only a leading "-" or a control character is refused.
@@ -113,63 +114,42 @@ pub(crate) fn chamber_audit_args(state: &str, chamber: &str, tags: &[String]) ->
 /// Every member of a chamber on the person's issues: `govbot audit --chamber`'s JSON, for
 /// ranking. Slow on a big chamber (a minute or so), so Home shows the cards first.
 #[tauri::command]
-pub async fn my_chamber_audit(state: String, chamber: String, tags: Vec<String>) -> Result<String, String> {
-    blocking(move || {
-        let started = CHAMBER_CANCELS.load(Ordering::SeqCst);
-        let args = chamber_audit_args(&state, &chamber, &tags)?;
-        let mut c = command(app_cli()); // govbot-contract: audit
-        c.args(&args).current_dir(workspace()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = c.spawn().map_err(|e| format!("govbot audit: {e}"))?;
-        let (Some(mut out), Some(mut err)) = (child.stdout.take(), child.stderr.take()) else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("govbot audit gave no output".into());
-        };
-        // Read both while it runs (a chamber's answer is tens of megabytes).
-        let out = std::thread::spawn(move || {
-            let mut v = Vec::new();
-            std::io::Read::read_to_end(&mut out, &mut v).map(|_| v)
-        });
-        let err = std::thread::spawn(move || {
-            let mut v = String::new();
-            let _ = std::io::Read::read_to_string(&mut err, &mut v);
-            v
-        });
-        let held: Held = Arc::new(Mutex::new(child));
-        *chamber_run() = Some(held.clone());
-        // A cancel before the line above found nothing to kill.
-        if CHAMBER_CANCELS.load(Ordering::SeqCst) != started {
-            let _ = held.lock().unwrap_or_else(|e| e.into_inner()).kill();
-        }
-        let status = wait_held(&held);
-        chamber_run().take_if(|h| Arc::ptr_eq(h, &held));
-        let (out, err) = (out.join().unwrap_or_else(|_| Ok(Vec::new())), err.join().unwrap_or_default());
-        if CHAMBER_CANCELS.load(Ordering::SeqCst) != started {
-            return Err("stopped".into());
-        }
-        if !status.map_err(|e| format!("govbot audit: {e}"))?.success() {
-            return Err(format!("govbot audit --chamber failed: {}", super::explain_cli_error(err.trim())));
-        }
-        let full: Value = serde_json::from_slice(&out.map_err(|e| format!("govbot audit: {e}"))?).map_err(|e| format!("reading govbot audit: {e}"))?;
-        Ok(for_ranking(full).to_string())
-    })
-    .await
+pub async fn my_chamber_audit(app: AppHandle, state: String, chamber: String, tags: Vec<String>, journey_id: Option<String>) -> Result<String, String> {
+    blocking(move || chamber_job(&app, &state, &chamber, &tags, journey_id)).await
 }
 
-static CHAMBER: Mutex<Option<Held>> = Mutex::new(None);
-static CHAMBER_CANCELS: AtomicU64 = AtomicU64::new(0);
-fn chamber_run() -> std::sync::MutexGuard<'static, Option<Held>> {
-    CHAMBER.lock().unwrap_or_else(|e| e.into_inner())
+pub(crate) fn chamber_job(app: &AppHandle, state: &str, chamber: &str, tags: &[String], journey: Option<String>) -> Result<String, String> {
+    let args = chamber_audit_args(state, chamber, tags)?;
+    let spec = Spec {
+        kind: "chamber_audit",
+        key: format!("chamber:{state}:{chamber}|{}", tags.join(",")),
+        title: format!("Ranking the {}", chamber_name(state, chamber)),
+        tab: "home",
+        journey_id: journey,
+        steps: vec!["Reading bills on your issues", "Counting roll calls"],
+        retry: None,
+    };
+    jobs::run(app, spec, |ctx| {
+        let text = run_audit(ctx, &args, "govbot audit --chamber")?;
+        let full: Value = serde_json::from_str(&text).map_err(|e| format!("reading govbot audit: {e}"))?;
+        Ok(for_ranking(full).to_string())
+    })
+}
+
+fn chamber_name(state: &str, chamber: &str) -> String {
+    match chamber {
+        "us_house" => "U.S. House".into(),
+        "us_senate" => "U.S. Senate".into(),
+        "lower" => format!("{} House", state.to_uppercase()),
+        _ => format!("{} Senate", state.to_uppercase()),
+    }
 }
 
 /// Stops a running `my_chamber_audit` (the issues or the data changed, or Forget me); it
 /// answers "stopped".
 #[tauri::command]
 pub fn my_chamber_cancel() {
-    CHAMBER_CANCELS.fetch_add(1, Ordering::SeqCst);
-    if let Some(h) = chamber_run().as_ref() {
-        let _ = h.lock().unwrap_or_else(|e| e.into_inner()).kill();
-    }
+    jobs::cancel_kinds(&["chamber_audit"]);
 }
 
 /// A chamber's look trimmed to what ranking reads: each member, their attendance counts, and
@@ -197,16 +177,67 @@ fn for_ranking(mut v: Value) -> Value {
     v
 }
 
-/// What the person's politicians did on their issues: `govbot audit`'s JSON.
+/// What the person's politicians did on their issues: `govbot audit`'s JSON. A job: the same
+/// look asked for twice at once is one run.
 #[tauri::command]
-pub async fn my_audit(state: String, lower: String, upper: String, cd: String, ward: Option<String>, tags: Vec<String>) -> Result<String, String> {
-    blocking(move || {
-        let args = audit_args(&state, &lower, &upper, &cd, ward.as_deref().unwrap_or(""), &tags)?;
-        let mut c = command(app_cli()); // govbot-contract: audit
-        c.args(&args).current_dir(workspace());
-        run_output(c, "govbot audit")
-    })
-    .await
+#[allow(clippy::too_many_arguments)]
+pub async fn my_audit(app: AppHandle, state: String, lower: String, upper: String, cd: String, ward: Option<String>, tags: Vec<String>, journey_id: Option<String>) -> Result<String, String> {
+    blocking(move || audit_job(&app, &state, &lower, &upper, &cd, ward.as_deref().unwrap_or(""), &tags, journey_id)).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn audit_job(app: &AppHandle, state: &str, lower: &str, upper: &str, cd: &str, ward: &str, tags: &[String], journey: Option<String>) -> Result<String, String> {
+    let args = audit_args(state, lower, upper, cd, ward, tags)?;
+    let spec = Spec {
+        kind: "audit",
+        key: format!("audit:{state}|{lower}|{upper}|{cd}|{ward}|{}", tags.join(",")),
+        title: "Auditing your politicians".into(),
+        tab: "home",
+        journey_id: journey,
+        steps: vec!["Reading bills on your issues", "Counting roll calls"],
+        retry: None, // its answer goes back to the caller: the window re-asks and attaches by key
+    };
+    jobs::run(app, spec, |ctx| run_audit(ctx, &args, "govbot audit"))
+}
+
+/// `govbot audit`'s stdout, while its stderr lines (its progress) go to the job. Killed when the
+/// job is cancelled, which answers "stopped".
+fn run_audit(ctx: &Arc<jobs::Ctx>, args: &[String], what: &str) -> Result<String, String> {
+    let mut c = command(app_cli()); // govbot-contract: audit
+    c.args(args).current_dir(workspace()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = c.spawn().map_err(|e| format!("{what}: {e}"))?;
+    let (Some(mut out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("{what} gave no output"));
+    };
+    // Read both while it runs (a chamber's answer is tens of megabytes).
+    let out = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        std::io::Read::read_to_end(&mut out, &mut v).map(|_| v)
+    });
+    let ctx2 = ctx.clone();
+    let err = std::thread::spawn(move || {
+        let mut all = String::new();
+        for piece in super::progress_pieces(BufReader::new(err)) {
+            ctx2.line(&piece);
+            all.push_str(&piece);
+            all.push('\n');
+        }
+        all
+    });
+    let held = jobs::hold(child);
+    ctx.adopt(&held);
+    let status = jobs::wait_held(&held);
+    ctx.release(&held);
+    let (out, err) = (out.join().unwrap_or_else(|_| Ok(Vec::new())), err.join().unwrap_or_default());
+    if ctx.cancelled() {
+        return Err("cancelled".into());
+    }
+    if !status.map_err(|e| format!("{what}: {e}"))?.success() {
+        return Err(format!("{what} failed: {}", super::explain_cli_error(err.trim())));
+    }
+    String::from_utf8(out.map_err(|e| format!("{what}: {e}"))?).map_err(|e| format!("{what}: {e}"))
 }
 
 /// Keywords from someone's own words when the CLI can't derive any: the words of three
@@ -246,7 +277,7 @@ fn define_issues(tags: &[String], own: &HashMap<String, String>, started: u64) -
     // would add after the removal would stay behind.
     let _defining = DEFINING.lock().unwrap_or_else(|e| e.into_inner());
     if CANCELS.load(Ordering::SeqCst) != started {
-        return Err("stopped".into());
+        return Err("cancelled".into());
     }
     let mut ours = Vec::new();
     let result = define_into(tags, own, &mut ours);
@@ -352,12 +383,12 @@ pub async fn my_forget(saved: Vec<String>) -> Result<String, String> {
 }
 
 /// `started`: CANCELS when the command was called, so a cancel at any point stops it.
-fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String, String>, started: u64) -> Result<Value, String> {
+fn tag_inner(ctx: &Arc<jobs::Ctx>, code: &str, tags: &[String], own: &HashMap<String, String>, started: u64) -> Result<Value, String> {
     valid_code(code)?;
-    let stopped = || CANCELS.load(Ordering::SeqCst) != started;
+    let stopped = || CANCELS.load(Ordering::SeqCst) != started || ctx.cancelled();
     let added = define_issues(tags, own, started)?;
     if stopped() {
-        return Err("stopped".into());
+        return Err("cancelled".into());
     }
 
     let mut logs = command(app_cli());
@@ -389,6 +420,8 @@ fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String,
     };
     let err = tag.stderr.take();
     let (logs, tag) = (hold(logs), hold(tag));
+    ctx.adopt(&logs);
+    ctx.adopt(&tag);
     // A cancel between the check above and `hold` found nothing to kill.
     if stopped() {
         for h in [&tag, &logs] {
@@ -398,7 +431,10 @@ fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String,
     let mut last = Vec::new();
     if let Some(err) = err {
         for line in BufReader::new(err).lines().map_while(Result::ok) {
-            let _ = app.emit("govbot-progress", Progress { code: format!("tag:{code}"), line: line.clone() });
+            if let Some(app) = ctx.app() {
+                let _ = app.emit("govbot-progress", Progress { code: format!("tag:{code}"), line: line.clone() });
+            }
+            ctx.line(&line);
             last.push(line);
             if last.len() > 20 {
                 last.remove(0);
@@ -409,8 +445,10 @@ fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String,
     let listed = wait_held(&logs);
     release(&tag);
     release(&logs);
+    ctx.release(&tag);
+    ctx.release(&logs);
     if stopped() {
-        return Err("stopped".into());
+        return Err("cancelled".into());
     }
     // tag first: when it stops early, logs fails only because nothing reads its output.
     if !tagged.map_err(|e| format!("govbot tag: {e}"))?.success() {
@@ -434,9 +472,27 @@ pub async fn my_issues(tags: Vec<String>, own: HashMap<String, String>) -> Resul
 /// Find a jurisdiction's bills on the person's issues (see the module notes). Returns
 /// `govbot issues --add`'s answer: `{added, existing, unknown}`.
 #[tauri::command]
-pub async fn my_tag(app: AppHandle, code: String, tags: Vec<String>, own: HashMap<String, String>) -> Result<String, String> {
+pub async fn my_tag(app: AppHandle, code: String, tags: Vec<String>, own: HashMap<String, String>, journey_id: Option<String>) -> Result<String, String> {
+    blocking(move || tag_job(&app, &code, &tags, &own, journey_id)).await
+}
+
+pub(crate) fn tag_job(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String, String>, journey: Option<String>) -> Result<String, String> {
     let started = CANCELS.load(Ordering::SeqCst);
-    blocking(move || tag_inner(&app, &code, &tags, &own, started).map(|v| v.to_string())).await
+    let spec = Spec {
+        kind: "tag",
+        key: format!("tag:{code}|{}|{}", tags.join(","), {
+            // Two different issues of their own words are different work.
+            let mut o: Vec<_> = own.iter().filter(|(k, _)| tags.contains(k)).map(|(k, v)| format!("{k}={v}")).collect();
+            o.sort();
+            o.join(";")
+        }),
+        title: format!("Finding your bills in {}", super::catalog_name(code)),
+        tab: "home",
+        journey_id: journey,
+        steps: vec!["Finding your bills"],
+        retry: Some(Retry::Tag { code: code.into(), tags: tags.to_vec(), own: own.clone() }),
+    };
+    jobs::run(app, spec, |ctx| tag_inner(ctx, code, tags, own, started).map(|v| v.to_string()))
 }
 
 // The `logs | tag` children of running `my_tag` calls, so `my_cancel` can stop them when the
@@ -469,7 +525,7 @@ fn wait_held(h: &Held) -> std::io::Result<ExitStatus> {
 /// Stops every running `my_tag` (its `logs` and `tag`); they answer "stopped".
 #[tauri::command]
 pub fn my_cancel() {
-    my_chamber_cancel();
+    jobs::cancel_kinds(&["tag", "audit", "chamber_audit"]);
     CANCELS.fetch_add(1, Ordering::SeqCst);
     for h in running().iter() {
         let _ = h.lock().unwrap_or_else(|e| e.into_inner()).kill();
