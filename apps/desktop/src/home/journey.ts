@@ -45,6 +45,9 @@ export type StepDef = {
   /** What it's doing while it runs, when the job's own step name isn't the best words. */
   doing?: string;
   match: (key: string) => boolean;
+  /** Only jobs of this journey (one setup) count; a job with no journey (a download from
+   *  Settings) still does. */
+  journey?: string;
   parts?: number;
   partUnit?: string;
   already?: string;
@@ -55,7 +58,7 @@ export type StepDef = {
 export function stepFromJobs(def: StepDef, all: Job[], left: Record<string, number | null> = {}): Step {
   const base: Step = { id: def.id, label: def.label, state: "next" };
   if (def.skip) return { ...base, state: "skipped", note: def.skip };
-  const mine = latestByKey(all.filter((j) => def.match(j.key)));
+  const mine = latestByKey(all.filter((j) => def.match(j.key) && !(def.journey && j.journey_id && j.journey_id !== def.journey)));
   const parts = def.parts ?? 1;
   const ended = mine.filter((j) => j.state === "done").length;
   const part = parts > 1 ? `${ended} of ${parts} ${def.partUnit ?? "parts"}` : undefined;

@@ -9,7 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { readAudit, type Audit } from "../politicians/audit.ts";
 import { CHAMBER_OF, RANKS_KEY, readRanks, stampOf, withRank } from "./chambers.ts";
 import { peerTable, type PeerTable } from "./scorecard.ts";
-import { onRetry } from "../jobs.svelte.ts";
+import { currentJourney, onRetry } from "../jobs.svelte.ts";
 
 // Retry from the journey panel or the header list: rank again for the look on screen.
 let last: { audit: Audit; issues: string[] } | null = null;
@@ -77,7 +77,7 @@ async function run() {
     const job = (runningJob = queue.shift()!);
     showPending();
     try {
-      const t = peerTable(readAudit(await invoke<string>("my_chamber_audit", { state: job.state, chamber: job.chamber, tags: job.tags, journeyId: "first-run" })), job.tags);
+      const t = peerTable(readAudit(await invoke<string>("my_chamber_audit", { state: job.state, chamber: job.chamber, tags: job.tags, journeyId: currentJourney() || null })), job.tags);
       done.set(job.key, t);
       localStorage.setItem(RANKS_KEY, JSON.stringify(withRank(readRanks(localStorage.getItem(RANKS_KEY)), job.key, t)));
       if (current[job.office] === job.key) ranking.chambers = { ...ranking.chambers, [job.office]: t };

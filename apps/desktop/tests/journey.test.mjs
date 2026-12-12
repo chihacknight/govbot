@@ -109,3 +109,22 @@ test("moving counts round so digits don't flicker; time left settles instead of 
   const next = smoothLeft(burst, 10000, t0 + 11_000, { left: first, at: t0 + 10_000 });
   assert.ok(next > 60 && next < 90, `smoothed: ${next}`);
 });
+
+test("only this setup's jobs make up its steps: an old failure or old chambers don't count", async () => {
+  const { stepFromJobs } = await import("../src/home/journey.ts");
+  const now = "home:new";
+  const tag = { id: "tag", label: "Finding bills", match: (k) => k.startsWith("tag:il|"), journey: now };
+  const oldFail = job({ id: "o", key: "tag:il|guns|", journey_id: "home:old", state: "failed", error: "x", started: 1, ended: 2 });
+  const doneNow = job({ id: "n", key: "tag:il|housing|", journey_id: now, state: "done", started: 3, ended: 4 });
+  assert.equal(stepFromJobs(tag, [oldFail, doneNow]).state, "done", "an earlier setup's failure doesn't keep it failed");
+  assert.equal(stepFromJobs(tag, [oldFail]).state, "next");
+  const fromSettings = job({ id: "s", key: "tag:il|housing|", journey_id: null, state: "running", started: 5 });
+  assert.equal(stepFromJobs(tag, [fromSettings]).state, "current", "work with no journey still shows");
+
+  const rank = { id: "rank", label: "Ranking", match: (k) => k.startsWith("chamber:il:"), journey: now, parts: 2, partUnit: "chambers" };
+  const old = ["lower", "upper"].map((c, i) => job({ id: `old${i}`, key: `chamber:il:${c}|guns`, journey_id: "home:old", state: "done", ended: 1 }));
+  const mine = [job({ id: "m1", key: "chamber:il:lower|housing", journey_id: now, state: "done", ended: 2 }), job({ id: "m2", key: "chamber:il:upper|housing", journey_id: now, started: 3 })];
+  const s = stepFromJobs(rank, [...old, ...mine]);
+  assert.equal(s.state, "current");
+  assert.equal(s.part, "1 of 2 chambers", "old chambers don't inflate the count");
+});

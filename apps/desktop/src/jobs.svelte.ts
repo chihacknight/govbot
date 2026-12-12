@@ -65,6 +65,14 @@ export function startJobs() {
 
 export const allJobs = () => Object.values(jobs.byId);
 
+// The journey the work now belongs to: one per setup (state, districts, issues), so a job
+// for an earlier setup never counts toward this one's steps.
+let journeyNow = "";
+export function setJourney(id: string) {
+  journeyNow = id;
+}
+export const currentJourney = () => journeyNow;
+
 export function cancelJob(id: string) {
   void invoke("job_cancel", { id }).catch(() => {});
 }

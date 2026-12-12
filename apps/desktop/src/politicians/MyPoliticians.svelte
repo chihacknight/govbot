@@ -12,7 +12,7 @@
   import { forgetRanks, ranking } from "../home/chambers.svelte.ts";
   import JourneyPanel from "../home/JourneyPanel.svelte";
   import type { StepDef } from "../home/journey.ts";
-  import { onRetry } from "../jobs.svelte.ts";
+  import { onRetry, setJourney } from "../jobs.svelte.ts";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { tick, type Snippet } from "svelte";
@@ -230,7 +230,7 @@
     }
     await loadRosters(code);
     try {
-      const answer = JSON.parse(await invoke<string>("my_tag", { code, tags: draft.issues, own: ownOf(draft), journeyId: "first-run" }));
+      const answer = JSON.parse(await invoke<string>("my_tag", { code, tags: draft.issues, own: ownOf(draft), journeyId: journeyOf(draft) }));
       noteOurs(f, answer);
       if (g !== gen) return;
       draft.presets = presetsOf(answer);
@@ -256,6 +256,7 @@
   // finds it unfinished starts it again.
   const congressPending = $derived(!!mine && mine.congress !== scoredKey(mine));
   function startCongress(m: Mine) {
+    journeyOf(m);
     getCongress({ key: scoredKey(m), tags: m.issues, own: ownOf(m) }, () => haveCode("usa"), download);
   }
   // Congress downloads by itself only when the person started the data in this session, or it
@@ -285,7 +286,7 @@
       noteOurs(f, answer);
       if (g !== gen || !definitionsChanged(m, answer)) return;
       refreshing = true;
-      const got = JSON.parse(await invoke<string>("my_tag", { code: m.state, tags: m.issues, own: ownOf(m) }));
+      const got = JSON.parse(await invoke<string>("my_tag", { code: m.state, tags: m.issues, own: ownOf(m), journeyId: journeyOf(m) }));
       noteOurs(f, got);
       if (g !== gen) return;
       const next: Mine = { ...m, presets: presetsOf(got) ?? presetsOf(answer) };
@@ -425,7 +426,7 @@
       localStorage.removeItem(AUDIT_KEY);
     }
     try {
-      const text = await invoke<string>("my_audit", { state: m.state, lower: m.lower, upper: m.upper, cd: m.cd, ward: m.ward ?? "", tags: m.issues, journeyId: "first-run" });
+      const text = await invoke<string>("my_audit", { state: m.state, lower: m.lower, upper: m.upper, cd: m.cd, ward: m.ward ?? "", tags: m.issues, journeyId: journeyOf(m) });
       if (run !== auditRun) return; // a newer look, or a newer setup (Change, Forget me), replaces this one
       audit = readAudit(text);
       try {
@@ -464,28 +465,37 @@
   }
   // The whole path as steps, for the journey panel (JourneyPanel reads each step's state from
   // the app's jobs, by key): first run and the work that keeps going after it.
+  /** This setup's journey: its jobs, and only its, make up the steps. */
+  function journeyOf(m: Mine): string {
+    const id = `home:${auditKey(m)}`;
+    setJourney(id);
+    return id;
+  }
   const journeyDefs = $derived.by((): StepDef[] => {
     const m = step === "get" ? draft : mine;
     const code = m?.state;
     if (!m || !code || (step !== "get" && step !== "done")) return [];
+    const journey = `home:${auditKey(m)}`;
     const name = nameOf(code);
     const rankedAll = ranking.offices.length > 0 && !ranking.pending.length && ranking.offices.every((o) => ranking.chambers[o]);
     const defs: StepDef[] = [
-      { id: "get", label: `Downloading ${name}`, doneLabel: `Downloaded ${name}`, match: (k) => k.startsWith(`download:${code}:`), already: haveCode(code) ? "already on this computer" : undefined },
+      { id: "get", label: `Downloading ${name}`, doneLabel: `Downloaded ${name}`, match: (k) => k === `download:${code}:current`, already: haveCode(code) ? "already on this computer" : undefined },
       {
         id: "tag",
         label: "Finding bills on your issues",
         doneLabel: "Found the bills on your issues",
         doing: `Finding bills on ${issueWords(m.issues)}`,
         match: (k) => k.startsWith(`tag:${code}|`),
+        journey,
         already: tagDone[code] || (step === "done" && !refreshing) ? "done" : undefined,
       },
-      { id: "audit", label: "Checking what your politicians did", doneLabel: "Checked what your politicians did", match: (k) => k.startsWith(`audit:${code}|`), already: audit && !auditing ? "done" : undefined },
+      { id: "audit", label: "Checking what your politicians did", doneLabel: "Checked what your politicians did", match: (k) => k.startsWith(`audit:${code}|`), journey, already: audit && !auditing ? "done" : undefined },
       {
         id: "rank",
         label: "Ranking against their chambers",
         doneLabel: "Ranked against their chambers",
         match: (k) => k.startsWith(`chamber:${code}:`),
+        journey,
         parts: ranking.offices.length || undefined,
         partUnit: "chambers",
         already: rankedAll ? "kept from last time" : undefined,
@@ -493,7 +503,8 @@
       {
         id: "congress",
         label: "Congress",
-        match: (k) => k.startsWith("download:usa:") || k.startsWith("tag:usa|"),
+        match: (k) => k === "download:usa:current" || k.startsWith("tag:usa|"),
+        journey,
         parts: haveCode("usa") ? 1 : 2,
         partUnit: "parts",
         already: !congressPending ? "ready" : undefined,
