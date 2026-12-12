@@ -72,8 +72,7 @@ fn pick_fec_id<'a>(ids: &'a [String], chamber: &str, state: &str) -> Option<&'a 
     let st = state.to_ascii_uppercase();
     ids.iter()
         .map(String::as_str)
-        .filter(|id| id.starts_with(office) && id.get(2..4) == Some(st.as_str()))
-        .last()
+        .rfind(|id| id.starts_with(office) && id.get(2..4) == Some(st.as_str()))
 }
 
 /// `{bioguide: {fec: [..], opensecrets}}` from congress-legislators' file.
@@ -91,7 +90,7 @@ fn id_map(legislators: &Value) -> Value {
 /// Employers that say who doesn't have one. The FEC sums them like firms; they aren't.
 fn not_an_employer(name: &str) -> bool {
     const NONE: &[&str] = &[
-        "", "NONE", "N/A", "NA", "NOT EMPLOYED", "UNEMPLOYED", "SELF", "SELF EMPLOYED", "SELF-EMPLOYED",
+        "", "NULL", "NONE", "N/A", "NA", "NOT EMPLOYED", "UNEMPLOYED", "SELF", "SELF EMPLOYED", "SELF-EMPLOYED",
         "RETIRED", "HOMEMAKER", "STUDENT", "INFORMATION REQUESTED", "INFORMATION REQUESTED PER BEST EFFORTS",
         "REQUESTED", "NOT PROVIDED", "DISABLED",
     ];
@@ -156,10 +155,10 @@ fn top_pacs(rows: &[Value]) -> Vec<Value> {
         let p = &mut pacs[i];
         p.total += amount;
         p.count += 1;
-        if let Some(u) = r["pdf_url"].as_str() {
-            if !p.filings.iter().any(|f| f == u) {
-                p.filings.push(u.to_string());
-            }
+        if let Some(u) = r["pdf_url"].as_str()
+            && !p.filings.iter().any(|f| f == u)
+        {
+            p.filings.push(u.to_string());
         }
     }
     pacs.sort_by(|a, b| b.total.total_cmp(&a.total).then(a.name.cmp(&b.name)));
@@ -189,7 +188,7 @@ fn summary(bioguide: &str, cand: &str, opensecrets: Option<&str>, cycle: u32, fe
         "cycle": cycle,
         "fetched_at": fetched,
         "fetched": date_of(fetched),
-        "source": "OpenFEC API, api.open.fec.gov (live data)",
+        "source": "OpenFEC API, api.open.fec.gov",
         "totals": {
             "receipts": num("receipts"),
             "individuals": num("individual_contributions"),
@@ -295,15 +294,9 @@ async fn fetch(bioguide: &str, chamber: &str, state: &str, key: &str) -> Result<
 pub async fn donors(bioguide: String, chamber: String, state: String, key: Option<String>, refresh: bool) -> Result<Value, String> {
     bioguide_ok(&bioguide)?;
     let file = donors_dir().join(format!("{bioguide}.json"));
-    if !refresh {
-        if let Some(v) = blocking({
-            let f = file.clone();
-            move || read_saved(&f, false)
-        })
-        .await
-        {
-            return Ok(v);
-        }
+    let saved = file.clone();
+    if !refresh && let Some(v) = blocking(move || read_saved(&saved, false)).await {
+        return Ok(v);
     }
     let key = key.filter(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric())).unwrap_or_else(|| "DEMO_KEY".into());
     match fetch(&bioguide, &chamber, &state, &key).await {
@@ -380,7 +373,8 @@ mod tests {
             {"employer": "KIRKLAND & ELLIS LLP", "total": 43625.0, "count": 23},
             {"employer": "Northwestern University", "total": 15500.0, "count": 9},
             {"employer": "SIDLEY AUSTIN, L.L.P.", "total": 13200.0, "count": 4},
-            {"employer": null, "total": 5.0, "count": 1}
+            {"employer": null, "total": 5.0, "count": 1},
+            {"employer": "NULL", "total": 10070.0, "count": 9}
         ]))
         .unwrap();
         let top = top_employers(&rows);
