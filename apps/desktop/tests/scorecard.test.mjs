@@ -221,11 +221,58 @@ test("#502 re-review: an empty column is no letter; the stamp moves with new rol
   people[5] = { ...people[5], votes: [], sponsored: [], attendance: { roll_calls: 0, not_voting: 0, share: 0 } };
   const chamber = { ...il, politicians: people };
   const t = peerTable(chamber, ["housing"]);
-  assert.deepEqual(t.left_out, ["Member 5"]);
+  assert.deepEqual(t.left_out, ["Member 5: too few records"]);
   const g = grade({ ...il, politicians: [people[0]] }, ["housing"], { [office]: t })["m0"];
   assert.equal(g.basis.kind, "peers");
   const s = sections(g);
   assert.equal(s[1].heading, "Ranked against");
   assert.equal(s[1].value, "5 of 6");
-  assert.deepEqual(s[1].evidence.map((e) => e.text), ["Left out, too few records: Member 5"]);
+  assert.deepEqual(s[1].evidence.map((e) => e.text), ["Left out: Member 5: too few records"]);
+});
+
+test("no roll calls at all: the reason in words, and no number or letter anywhere on the card", async () => {
+  const { noRollCalls, longDate, peerTable } = await import("../src/home/scorecard.ts");
+  const none = (reason) => ({ ...person([], [spon(1, "primary"), spon(2, "primary")]), attendance: { roll_calls: 0, not_voting: 0, share: null, reason } });
+  const speaker = none({ code: "speaker_not_listed", latest_roll_call: "2026-05-31" });
+  const late = none({ code: "joined_after_latest_votes", started: "2026-06-25", latest_roll_call: "2026-05-31" });
+  const missing = none({ code: "none_found", latest_roll_call: "2026-05-31" });
+  assert.equal(longDate("2026-06-25"), "Jun 25, 2026");
+  assert.equal(noRollCalls(speaker, "Illinois"), "Illinois's floor votes list every member but one, and it's this seat; the Speaker's votes usually aren't listed.");
+  assert.equal(noRollCalls(late, "Illinois"), "Joined Jun 25, 2026, after the latest votes in the data (May 31, 2026).");
+  assert.equal(noRollCalls(missing, "Illinois"), "No roll calls for them in the data on this computer (the latest is from May 31, 2026).");
+  assert.equal(noRollCalls({ ...speaker, attendance: { ...speaker.attendance, roll_calls: 3, reason: null } }, "Illinois"), "");
+  const g = grade({ ...il, politicians: [speaker] }, ["housing"], {}, "Illinois").p1;
+  assert.equal(g.why, "Illinois's floor votes list every member but one, and it's this seat; the Speaker's votes usually aren't listed.");
+  assert.equal(g.impact, null);
+  assert.ok(g.areas.every((a) => a.letter === null && a.value === null), "no 0% and no letter");
+  assert.match(sections(g)[1].formula, /^No grade: Illinois's floor votes list every member but one/);
+  const fed = { ...late, politician: { ...late.politician, office: "us_house" } };
+  assert.equal(grade({ ...il, politicians: [fed] }, ["housing"], {}, "Illinois").p1.why.startsWith("Joined"), true);
+  assert.deepEqual(peerTable({ ...il, politicians: [speaker] }, ["housing"]).left_out, ["Pat Rep: the one seat the floor votes don't list (usually the Speaker's)"]);
+});
+
+test("a chamber with no roll calls at all: said once, no attendance grade, issues on sponsorship only", async () => {
+  const { billsOnly, billsOnlyLine, noRollCalls } = await import("../src/home/scorecard.ts");
+  const ma = (sponsored, id) => ({ ...person([], sponsored, id), attendance: { roll_calls: 0, not_voting: 0, share: null, reason: { code: "none_found" } } });
+  const busy = ma([1, 2, 3, 4, 5].map((n) => spon(n, n < 3 ? "primary" : "cosponsor")), "a");
+  const quiet = ma([spon(9, "primary")], "b");
+  assert.ok(billsOnly(busy));
+  assert.equal(noRollCalls(busy, "Massachusetts"), "", "no per-member none_found sentence");
+  const g = grade({ ...il, state: "ma", politicians: [busy, quiet] }, ["housing"], {}, "Massachusetts");
+  assert.equal(g.a.billsOnly, billsOnlyLine("Massachusetts"));
+  assert.match(g.a.billsOnly, /^Massachusetts's records in govbot have no roll-call votes yet, so there's no attendance grade/);
+  assert.equal(g.a.why, undefined);
+  const [att, housing] = g.a.areas;
+  assert.equal(att.letter, null);
+  assert.ok(att.billsOnly);
+  assert.equal(housing.billsOnly, true);
+  assert.equal(housing.value, 1, "2 sponsored + 3 co-sponsored = 12 points, full marks at 6");
+  assert.equal(housing.letter, "A");
+  assert.match(housing.formula, /^Sponsorship only/);
+  assert.equal(g.a.impact, null);
+  assert.equal(g.b.areas[1].letter, null, "one bill is under the minimum");
+  // A member whose chamber has roll calls but who has none is still explained per member.
+  const solo = { ...person([], []), attendance: { roll_calls: 0, not_voting: 0, share: null, reason: { code: "none_found", latest_roll_call: "2026-05-31" } } };
+  assert.ok(!billsOnly(solo));
+  assert.match(noRollCalls(solo, "Illinois"), /^No roll calls for them/);
 });
