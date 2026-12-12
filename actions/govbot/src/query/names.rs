@@ -131,7 +131,7 @@ pub struct NameMatch {
 }
 
 impl NameMatch {
-    fn unmatched() -> Self {
+    pub fn unmatched() -> Self {
         Self {
             method: MatchMethod::Unmatched,
             confidence: Confidence::None,

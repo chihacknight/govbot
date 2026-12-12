@@ -172,14 +172,14 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
     for code in [req.state.as_str(), "us"] {
         if let Ok(r) = roster::load_roster(&req.data_dir, code) {
             for p in r.people {
-                let fam = p.family.to_lowercase();
+                let fam = fold(&p.family);
                 if code != "us" {
-                    *families.entry((p.chamber.clone(), fam.clone())).or_default() += 1;
+                    count_family(&mut families, &p.chamber, &fam);
                     family_of.insert(p.ocd_person.clone(), fam);
                 } else if let Some(st) = &p.state {
                     // Congress's floor votes also write a bare surname when it is the only one in the chamber.
                     let office = if p.chamber == "upper" { "us_senate" } else { "us_house" };
-                    *families.entry((office.to_string(), fam.clone())).or_default() += 1;
+                    count_family(&mut families, office, &fam);
                     family_of.insert(p.ocd_person.clone(), fam);
                     // Congress's roll calls write `Davis (IL)` (House) or `Durbin (D-IL)` (Senate).
                     congress_spellings.insert(p.ocd_person.clone(), vec![format!("{} ({})", p.family, st.to_uppercase()), format!("{} ({}-{})", p.family, p.party.chars().next().unwrap_or('?'), st.to_uppercase())]);
@@ -349,6 +349,17 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
         } else {
             resolve(pol, indexes.get(loc), congress_spellings.get(&pol.id).into_iter().chain(aliases.get(&pol.id)).flatten().cloned().collect::<Vec<String>>().as_slice(), family_of.get(&pol.id).map(String::as_str).unwrap_or_else(|| pol.name.rsplit(' ').next().unwrap_or("")))
         };
+        // Congress: a roll call carries the member's own id, so a name that can't be told apart (two
+        // Scotts, two Grahams) or can't be found is no obstacle: the id alone is enough.
+        let (resolved, unmatched_note) = match (resolved, pol.office.starts_with("us_") && pol.bioguide.is_some() && checked.contains(loc)) {
+            (None, true) => {
+                let mut m = NameMatch::unmatched();
+                m.method = names::MatchMethod::Bioguide;
+                m.confidence = Confidence::High;
+                (Some(m), Some(format!("{} was found by member id only (the name alone was ambiguous or not found): roll calls are matched by id, and bills count only where their sponsors list ids.", pol.name)))
+            }
+            (r, _) => (r, unmatched_note),
+        };
         resolutions.push(resolved.clone());
         let mut entry_notes: Vec<String> = Vec::new();
         let mut unmatched: Vec<Value> = Vec::new();
@@ -413,17 +424,29 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                     let seated = !pol.start.is_empty() && pol.start.as_str() <= e.start_date.as_str();
                     let unique_seated = |row: &names::RawVoteRow| -> bool {
                         seated
-                            && family_of.get(&pol.id).is_some_and(|f| f.eq_ignore_ascii_case(row.voter_name.trim()) && families.get(&(fam_chamber(pol), f.clone())) == Some(&1))
+                            && family_of.get(&pol.id).is_some_and(|f| bare_is_mine(&families, &fam_chamber(pol), f, &row.voter_name))
                     };
                     let usable = |row: &names::RawVoteRow| -> bool {
+                        if by_bioguide(pol, row) || by_surname_state(pol, row, &e.start_date) {
+                            return true;
+                        }
                         let by_index = r.confidence_for_row(row, scope.as_deref()).is_some_and(|c| c > Confidence::None);
                         // A spelling linked only by surname must also be a member seated by then.
                         let exact = r.knows(&row.voter_name);
-                        (by_index && (exact || seated)) || unique_seated(row)
+                        // A bare surname the name index linked is still no one's when another member answers to it too.
+                        let bare_ok = exact || family_of.get(&pol.id).is_none_or(|f| bare_is_mine(&families, &fam_chamber(pol), f, &row.voter_name));
+                        (by_index && bare_ok && (exact || seated)) || unique_seated(row)
                     };
                     let Some(row) = e.votes.iter().find(|row| usable(row)) else { continue };
                     let mut c = r.confidence_for_row(row, scope.as_deref()).unwrap_or(Confidence::Medium);
                     let mut method = method_name(&r.for_spelling(&row.voter_name));
+                    if by_bioguide(pol, row) {
+                        c = Confidence::High;
+                        method = "bioguide".to_string();
+                    } else if by_surname_state(pol, row, &e.start_date) {
+                        c = Confidence::High;
+                        method = "surname_state".to_string();
+                    }
                     // A bare surname is a high-confidence read when the roster shows exactly one
                     // member of this chamber with it and they were seated by the vote date.
                     if (method == "surname_only_spelling" || r.confidence_for_row(row, scope.as_deref()).is_none()) && unique_seated(row) {
@@ -453,7 +476,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                 // A bare surname we could not link is left out; say so.
                 if !r.unlinked_surname_only_spellings.is_empty() {
                     for s in &r.unlinked_surname_only_spellings {
-                        if family_of.get(&pol.id).is_some_and(|f| f.eq_ignore_ascii_case(s.trim()) && families.get(&(fam_chamber(pol), f.clone())) == Some(&1)) {
+                        if family_of.get(&pol.id).is_some_and(|f| bare_is_mine(&families, &fam_chamber(pol), f, s)) {
                             continue;
                         }
                         if !unmatched.iter().any(|u: &Value| u["as_written"] == json!(s)) {
@@ -547,7 +570,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             counted[i].newest_roll_call = Some(newest.clone());
             counted[i].start = pol.start.clone();
             // The chamber's floor votes list one name fewer than it has members: the presiding officer.
-            let seats: usize = families.iter().filter(|((c, _), _)| c == &fam_chamber(pol)).map(|(_, n)| *n).sum();
+            let seats: usize = families.iter().filter(|((c, k), _)| c == &fam_chamber(pol) && k.starts_with("f:")).map(|(_, n)| *n).sum();
             // Floor votes are the biggest roll calls (committees are small): the largest size seen at least 10 times.
             let modal = sizes.iter().filter(|(_, n)| **n >= 10).map(|(k, _)| *k).max();
             counted[i].presiding_omitted = !pol.office.starts_with("us_") && seats > 1 && modal == Some(seats - 1);
@@ -565,7 +588,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             }
         }
         for (chamber, (members, zero)) in &groups {
-            let seats: usize = families.iter().filter(|((c, _), _)| c == chamber).map(|(_, n)| *n).sum();
+            let seats: usize = families.iter().filter(|((c, k), _)| c == chamber && k.starts_with("f:")).map(|(_, n)| *n).sum();
             let sole = *members == seats && zero.len() == 1;
             for &i in &who {
                 if &fam_chamber(&reps.politicians[i]) == chamber && !(sole && zero[0] == i) {
@@ -702,6 +725,87 @@ struct Attendance {
 /// The row of a roll call that is this member's, by the same rules as the per-issue counts:
 /// the name index must link the spelling (an exact spelling, or one for a member seated by
 /// the vote date), or the bare surname must be one seated member's in that chamber.
+/// "Graham (R-SC)" (Senate) or "Davis (IL)" (House): this member's surname, state and, when the row
+/// gives one, party, and they were seated on the vote date. Two members with one surname in a state
+/// are told apart by who held the seat then.
+fn by_surname_state(pol: &Politician, row: &names::RawVoteRow, vote_date: &str) -> bool {
+    if !pol.office.starts_with("us_") || pol.start.is_empty() || pol.start.as_str() > vote_date {
+        return false;
+    }
+    // Another member's own bioguide id on the row settles it: not this member.
+    if let Some(id) = names::member_id(&row.note) {
+        if id.len() == 7 && !pol.bioguide.as_ref().is_some_and(|g| g.eq_ignore_ascii_case(&id)) {
+            return false;
+        }
+    }
+    let name = row.voter_name.trim();
+    let (Some(open), true) = (name.rfind('('), name.ends_with(')')) else { return false };
+    let (surname, tag) = (fold(name[..open].trim()), name[open + 1..name.len() - 1].trim().to_uppercase());
+    let (party, state) = match tag.split_once('-') {
+        Some((p, st)) => (Some(p.trim()), st.trim()),
+        None => (None, tag.as_str()),
+    };
+    let family = fold(&pol.name.rsplit(' ').next().unwrap_or_default().to_string());
+    surname == family
+        && state.eq_ignore_ascii_case(&pol.state)
+        && party.is_none_or(|p| pol.party.to_uppercase().starts_with(p))
+}
+
+/// Whether a roll-call row carries this member's own id (Congress writes the bioguide id in `note`).
+fn by_bioguide(pol: &Politician, row: &names::RawVoteRow) -> bool {
+    pol.bioguide.as_ref().is_some_and(|g| names::member_id(&row.note).is_some_and(|id| id.eq_ignore_ascii_case(g)))
+}
+
+/// A name without accents or case: "Barragán" and "barragan" are one.
+fn fold(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.trim().to_lowercase().chars() {
+        match c {
+            'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ā' => out.push('a'),
+            'ç' => out.push('c'),
+            'é' | 'è' | 'ê' | 'ë' | 'ē' => out.push('e'),
+            'í' | 'ì' | 'î' | 'ï' | 'ī' => out.push('i'),
+            'ñ' => out.push('n'),
+            'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ō' => out.push('o'),
+            'ú' | 'ù' | 'û' | 'ü' | 'ū' => out.push('u'),
+            'ý' | 'ÿ' => out.push('y'),
+            'ß' => out.push_str("ss"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The part of a hyphenated surname before the hyphen ("kamlager-dove" gives "kamlager").
+fn first_part(folded: &str) -> &str {
+    folded.split('-').next().unwrap_or(folded)
+}
+
+/// Counts a surname, whole (`f:`) and, for a hyphenated one, by its first part (`p:`): rolls call
+/// "Simmons" for Simmons-Gessesse and "Kamlager-Dove" for Kamlager.
+fn count_family(families: &mut BTreeMap<(String, String), usize>, chamber: &str, folded: &str) {
+    *families.entry((chamber.to_string(), format!("f:{folded}"))).or_default() += 1;
+    *families.entry((chamber.to_string(), format!("p:{}", first_part(folded)))).or_default() += 1;
+}
+
+/// Whether a bare surname on a roll call is this member's: their surname (accents ignored) or its first
+/// part, and nobody else in the chamber has it.
+fn bare_is_mine(families: &BTreeMap<(String, String), usize>, chamber: &str, family: &str, row_name: &str) -> bool {
+    let row = fold(row_name);
+    // A whole-surname row is no safer than a part: "Simmons" is nobody's when another member is Simmons-Gessesse.
+    if row == family && families.get(&(chamber.to_string(), format!("p:{}", first_part(&row)))) != Some(&1) {
+        return false;
+    }
+    let key = if row == family {
+        format!("f:{row}")
+    } else if row == first_part(family) {
+        format!("p:{row}")
+    } else {
+        return false;
+    };
+    families.get(&(chamber.to_string(), key)) == Some(&1)
+}
+
 /// The key a member's surname is counted under: a state chamber is `lower`/`upper`, Congress's `us_house`/`us_senate`.
 fn fam_chamber(pol: &Politician) -> String {
     if pol.office.starts_with("us_") { pol.office.to_string() } else { pol.chamber.clone() }
@@ -718,12 +822,16 @@ fn member_row<'a>(
     let seated = !pol.start.is_empty() && pol.start.as_str() <= e.start_date.as_str();
     let unique_seated = |row: &names::RawVoteRow| -> bool {
         seated
-            && family_of.get(&pol.id).is_some_and(|f| f.eq_ignore_ascii_case(row.voter_name.trim()) && families.get(&(fam_chamber(pol), f.clone())) == Some(&1))
+            && family_of.get(&pol.id).is_some_and(|f| bare_is_mine(families, &fam_chamber(pol), f, &row.voter_name))
     };
     e.votes.iter().find(|row| {
+        if by_bioguide(pol, row) || by_surname_state(pol, row, &e.start_date) {
+            return true;
+        }
         let by_index = r.confidence_for_row(row, scope).is_some_and(|c| c > Confidence::None);
         let exact = r.knows(&row.voter_name);
-        (by_index && (exact || seated)) || unique_seated(row)
+        let bare_ok = exact || family_of.get(&pol.id).is_none_or(|f| bare_is_mine(families, &fam_chamber(pol), f, &row.voter_name));
+        (by_index && bare_ok && (exact || seated)) || unique_seated(row)
     })
 }
 
@@ -745,7 +853,11 @@ fn resolve(pol: &Politician, index: Option<&NameIndex>, aliases: &[String], fami
                 Some(f) => {
                     // Each spelling keeps its own method and confidence. A roster alias is only the
                     // same person if it has this person's surname.
-                    let family_ok = |c: &str| c.to_lowercase().contains(&family.to_lowercase());
+                    let family = fold(family);
+                    let family_ok = |c: &str| {
+                        let c = fold(c);
+                        c.contains(&family) || c.contains(first_part(&family))
+                    };
                     for c in m.candidates {
                         if !f.candidates.contains(&c) && family_ok(&c) {
                             f.extra_spellings.insert(c, (m.method, m.confidence));
