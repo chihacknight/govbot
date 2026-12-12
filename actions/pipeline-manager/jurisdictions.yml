@@ -425,11 +425,16 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '24'
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/mp-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/mp-legislation
-      data: govbot-data/mp-legislation
+      status: history
+      data: govbot-history/mp-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '24'
   ms:
     name: Mississippi
     scrape_cron: 21 5 * * *
@@ -648,11 +653,16 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2025-2026'
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/pa-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/pa-legislation
-      data: govbot-data/pa-legislation
+      status: history
+      data: govbot-history/pa-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '2025-2026'
   pr:
     name: Puerto Rico
     scrape_cron: 39 4 * * *
@@ -759,11 +769,16 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '119'
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/usa-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/usa-legislation
-      data: govbot-data/usa-legislation
+      status: history
+      data: govbot-history/usa-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '119'
   ut:
     name: Utah
     scrape_cron: 13 6 * * *
