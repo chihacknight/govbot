@@ -338,7 +338,7 @@ pub fn data_repos(locale: &str) -> &'static [(&'static str, &'static str)] {
         "ca" => &[("govbot-history/ca-legislation-data", "ca-legislation"), ("govbot-data/ca-20252026", "ca-20252026"), ("govbot-data/ca-20272028", "ca-20272028"), ("govbot-archive/ca-20252026-special-session-1", "ca-20252026-special-session-1")],
         "co" => &[("govbot-history/co-legislation-data", "co-legislation"), ("govbot-archive/co-2025a", "co-2025a"), ("govbot-archive/co-2025b", "co-2025b"), ("govbot-archive/co-2026a", "co-2026a")],
         "ct" => &[("govbot-history/ct-legislation-data", "ct-legislation"), ("govbot-archive/ct-2025", "ct-2025"), ("govbot-archive/ct-2026", "ct-2026")],
-        "dc" => &[("govbot-data/dc-legislation", "dc-legislation")],
+        "dc" => &[("govbot-history/dc-legislation-pre-fresh-2026-12-12", "dc-legislation"), ("govbot-data/dc-26", "dc-26")],
         "de" => &[("govbot-history/de-legislation-data", "de-legislation"), ("govbot-archive/de-153", "de-153")],
         "fl" => &[("govbot-history/fl-legislation-data", "fl-legislation"), ("govbot-data/fl-2027", "fl-2027"), ("govbot-archive/fl-2026", "fl-2026"), ("govbot-archive/fl-2026d", "fl-2026d"), ("govbot-archive/fl-2026f", "fl-2026f")],
         "ga" => &[("govbot-history/ga-legislation-data", "ga-legislation"), ("govbot-archive/ga-2025_26", "ga-2025_26")],
@@ -394,6 +394,7 @@ pub fn data_repos(locale: &str) -> &'static [(&'static str, &'static str)] {
 /// Old repos that only repeat sessions with their own repo (jurisdictions.yml's
 /// old_repos.sessions): a plain clone leaves them out, `<locale>:archive` clones them.
 pub const ON_REQUEST_ONLY: &[&str] = &[
+    "govbot-history/dc-legislation-pre-fresh-2026-12-12",
     "govbot-history/gu-legislation-pre-fresh-2026-12-12",
     "govbot-history/mi-legislation-pre-fresh-2026-12-12",
     "govbot-history/mp-legislation-pre-fresh-2026-12-12",
@@ -433,6 +434,7 @@ pub fn locale_for_folder(folder: &str) -> Option<&'static str> {
         "ct-2025" => Some("ct"),
         "ct-2026" => Some("ct"),
         "dc-legislation" => Some("dc"),
+        "dc-26" => Some("dc"),
         "de-legislation" => Some("de"),
         "de-153" => Some("de"),
         "fl-legislation" => Some("fl"),

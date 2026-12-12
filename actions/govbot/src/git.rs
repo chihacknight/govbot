@@ -1200,8 +1200,12 @@ mod part_tests {
         assert!(!repo_targets("il:current")[0].optional);
         assert!(!repo_targets("il:archive")[0].optional);
 
-        // A live one-repo locale is all current.
-        assert!(repo_targets("dc:archive").is_empty());
-        assert_eq!(repo_targets("dc:current").len(), repo_targets("dc").len());
+        // DC, whose one repo became the dc-26 pair (2026-12): the old copy holds only that session,
+        // so a plain clone is the current part alone and `dc:archive` is the old copy.
+        let paths = |spec: &str| -> Vec<String> { repo_targets(spec).into_iter().map(|t| t.path).collect() };
+        assert_eq!(paths("dc"), paths("dc:current"));
+        assert_eq!(paths("dc"), vec!["govbot-data/dc-26".to_string()]);
+        assert_eq!(paths("dc:archive").len(), 1);
+        assert!(paths("dc:archive")[0].starts_with("govbot-history/dc-legislation-pre-fresh-"));
     }
 }

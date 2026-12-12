@@ -138,11 +138,17 @@ states:
     - DC_API_KEY
     labels:
     - working
-    sessions: []
+    sessions:
+    - id: '26'
+      # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
+      # govbot-data/dc-legislation, now old_repos.data in govbot-history. Its scraper was renamed
+      # to this pair's, so old_repos has no scraper.
+      # Council Period 26 ends 2026-12-31; OpenStates lists 27 from 2027-01-02, which needs its own pair.
     old_repos:
-      status: manual
-      scraper: govbot-openstates-scrapers/dc-legislation
-      data: govbot-data/dc-legislation
+      status: history
+      data: govbot-history/dc-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '26'
   de:
     name: Delaware
     scrape_cron: 7 4 * * *

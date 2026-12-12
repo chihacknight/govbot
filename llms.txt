@@ -36,8 +36,7 @@ Everything is plain JSON that you can fetch over HTTPS. There is nothing to down
   session id lower-cased. Example: Texas 90R → `govbot-data/tx-90r`.
 - **Every other session**: the jurisdiction's older repository, which holds all its earlier
   sessions. It's in `govbot-history`, for most as `{code}-legislation-data` (example: Illinois →
-  `govbot-history/il-legislation-data`); a jurisdiction not moved yet still has it at
-  `govbot-data/{code}-legislation`.
+  `govbot-history/il-legislation-data`).
 - `catalog.json` lists every jurisdiction's repositories (`repos[]`, with the sessions each
   holds). When unsure, read it. The old address `govbot-data/{code}-legislation` still
   redirects to the moved repository.

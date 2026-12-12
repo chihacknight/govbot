@@ -293,11 +293,23 @@
       "type": "district",
       "repos": [
         {
-          "repo": "govbot-data/dc-legislation",
-          "status": "live",
-          "sessions": "all",
-          "browse": "https://github.com/govbot-data/dc-legislation",
-          "data_json": "https://raw.githubusercontent.com/govbot-data/dc-legislation/HEAD/data.json"
+          "repo": "govbot-history/dc-legislation-pre-fresh-2026-12-12",
+          "status": "history",
+          "sessions": [
+            "26"
+          ],
+          "browse": "https://github.com/govbot-history/dc-legislation-pre-fresh-2026-12-12",
+          "data_json": "https://raw.githubusercontent.com/govbot-history/dc-legislation-pre-fresh-2026-12-12/HEAD/data.json",
+          "note": "an earlier copy of the sessions listed, from before they moved to their own repo below (originals on main); read them from that repo"
+        },
+        {
+          "repo": "govbot-data/dc-26",
+          "status": "session",
+          "sessions": [
+            "26"
+          ],
+          "browse": "https://github.com/govbot-data/dc-26",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/dc-26/HEAD/data.json"
         }
       ]
     },

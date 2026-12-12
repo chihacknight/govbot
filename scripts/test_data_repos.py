@@ -16,8 +16,6 @@ assert d.repo_for("il", "104th") == "govbot-data/il-104th"
 # sessions from the old repo, now in govbot-history under its move date.
 assert d.repo_for("oh", "136") == "govbot-data/oh-136"
 assert d.repo_for("oh", "135").startswith("govbot-history/oh-legislation-pre-fresh-"), d.repo_for("oh", "135")
-# A running state keeps today's repo.
-assert d.repo_for("dc", "26") == "govbot-data/dc-legislation"
 # A session with its own pair; every other session of the state stays in the old repo...
 assert d.repo_for("tx", "90R") == "govbot-data/tx-90r"
 assert d.repo_for("tx", "88R") == "govbot-history/tx-legislation-data"
