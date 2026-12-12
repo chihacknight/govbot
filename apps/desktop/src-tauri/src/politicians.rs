@@ -480,7 +480,12 @@ pub(crate) fn tag_job(app: &AppHandle, code: &str, tags: &[String], own: &HashMa
     let started = CANCELS.load(Ordering::SeqCst);
     let spec = Spec {
         kind: "tag",
-        key: format!("tag:{code}|{}", tags.join(",")),
+        key: format!("tag:{code}|{}|{}", tags.join(","), {
+            // Two different issues of their own words are different work.
+            let mut o: Vec<_> = own.iter().filter(|(k, _)| tags.contains(k)).map(|(k, v)| format!("{k}={v}")).collect();
+            o.sort();
+            o.join(";")
+        }),
         title: format!("Finding your bills in {}", code.to_uppercase()),
         tab: "home",
         journey_id: journey,

@@ -115,6 +115,12 @@ struct Reg {
 static REG: Mutex<Reg> = Mutex::new(Reg { jobs: Vec::new(), next: 1 });
 static DONE: Condvar = Condvar::new();
 
+thread_local! {
+    /// Set by `job_retry` on the thread that re-runs the work: the id of the job that work becomes (or
+    /// attaches to) is sent here.
+    static ANNOUNCE: std::cell::RefCell<Option<std::sync::mpsc::Sender<String>>> = const { std::cell::RefCell::new(None) };
+}
+
 fn reg() -> std::sync::MutexGuard<'static, Reg> {
     REG.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -278,6 +284,14 @@ fn unit_in(line: &str) -> String {
     "items".to_string()
 }
 
+fn announce(id: &str) {
+    ANNOUNCE.with(|a| {
+        if let Some(tx) = a.borrow_mut().take() {
+            let _ = tx.send(id.to_string());
+        }
+    });
+}
+
 /// Run `work` as a job, on this (background) thread, and answer with its result. If a job for
 /// the same `key` is already queued or running, wait for that one and answer with its result.
 pub fn run<F>(app: &AppHandle, spec: Spec, work: F) -> Result<String, String>
@@ -293,9 +307,11 @@ where
 {
     let (ctx, snapshot) = {
         let mut r = reg();
-        if let Some(i) = r.jobs.iter().position(|j| j.job.key == spec.key && (j.job.state == "running" || j.job.state == "queued")) {
+        // A job that was cancelled but is still winding down is not the work being asked for now.
+        if let Some(i) = r.jobs.iter().position(|j| j.job.key == spec.key && (j.job.state == "running" || j.job.state == "queued") && !j.ctx.cancelled()) {
             // Attach: the same work, so the same answer.
             let id = r.jobs[i].job.id.clone();
+            announce(&id);
             loop {
                 match r.jobs.iter().find(|j| j.job.id == id) {
                     Some(rec) => {
@@ -340,6 +356,7 @@ where
             error: None,
             retryable: false,
         };
+        announce(&job.id);
         r.jobs.push(Rec { job: job.clone(), ctx: ctx.clone(), result: None, retry: spec.retry.clone() });
         (ctx, job)
     };
@@ -412,15 +429,16 @@ pub fn job_retry(app: AppHandle, id: String) -> Result<String, String> {
         }
         (rec.retry.clone().ok_or("that job can't be run again")?, rec.job.journey_id.clone())
     };
-    // The new job's id is the registry's next one; the work runs on its own thread.
-    let new_id = format!("j{}", reg().next);
+    // The work runs on its own thread and says which job it became (or attached to).
+    let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
+        ANNOUNCE.with(|a| *a.borrow_mut() = Some(tx));
         let _ = match retry {
             Retry::Download { code, part } => crate::download_job(&app, &code, &part, journey),
             Retry::Tag { code, tags, own } => crate::politicians::tag_job(&app, &code, &tags, &own, journey),
         };
     });
-    Ok(new_id)
+    rx.recv_timeout(Duration::from_secs(10)).map_err(|_| "the job didn't start".to_string())
 }
 
 #[cfg(test)]
@@ -456,6 +474,25 @@ mod tests {
         assert_eq!(RAN.load(Ordering::SeqCst), 1);
         let j = state_of("test:attach");
         assert_eq!((j.state.as_str(), j.step, j.journey_id.as_deref()), ("done", 2, Some("first-run")));
+    }
+
+    #[test]
+    fn a_cancelled_job_still_winding_down_is_not_attached_to() {
+        let t = std::thread::spawn(|| {
+            run_with(None, spec("test:wind"), |ctx| {
+                while !ctx.cancelled() {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                std::thread::sleep(Duration::from_millis(300)); // slow to stop
+                Err("killed".into())
+            })
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        job_cancel(state_of("test:wind").id);
+        // The same work asked for again: a new run, not the cancelled one's "cancelled".
+        let again = run_with(None, spec("test:wind"), |_| Ok("fresh".into()));
+        assert_eq!(again, Ok("fresh".to_string()));
+        assert_eq!(t.join().unwrap(), Err("cancelled".to_string()));
     }
 
     #[test]
