@@ -313,3 +313,20 @@ fn a_member_the_records_spell_with_a_middle_initial_still_gets_every_roll_call()
     assert_eq!(att["roll_calls"], 2, "both spellings are one person: {a}");
     assert_eq!(att["not_voting"], 1);
 }
+
+#[test]
+fn a_member_with_no_roll_calls_gets_a_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut late = person("ocd-person/l", "Late Joiner", "Joiner", "lower", "40");
+    late["start"] = serde_json::json!("2026-09-01");
+    il_workspace(dir.path(), vec![person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12"), late], "lower", "2026-05-29", &[("Croke", "yes")]);
+    let a = run_audit(dir.path(), &["--state", "il", "--chamber", "lower", "--tags", "housing"]);
+    let people = a["politicians"].as_array().unwrap();
+    let croke = people.iter().find(|p| p["politician"]["name"] == "Margaret Croke").unwrap();
+    assert!(croke["attendance"]["reason"].is_null(), "{croke}");
+    let late = people.iter().find(|p| p["politician"]["name"] == "Late Joiner").unwrap();
+    let r = &late["attendance"]["reason"];
+    assert_eq!(r["code"], "joined_after_latest_votes", "{late}");
+    assert_eq!(r["started"], "2026-09-01");
+    assert_eq!(r["latest_roll_call"], "2026-05-29");
+}

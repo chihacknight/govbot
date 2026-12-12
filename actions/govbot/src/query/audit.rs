@@ -504,11 +504,18 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
         for &i in &who {
             counted[i].sessions.push(format!("{jur}/{session}"));
         }
+        // What the roll calls of each chamber look like, to explain a member with none.
+        let mut shape: BTreeMap<String, (String, BTreeMap<usize, u64>)> = BTreeMap::new();
         let _ = scan::for_each_bill(&repos_dir, jurisdiction, Some(&session), |bill| {
             for e in scan::vote_events(&bill, &repos_dir) {
                 if !in_range(&e.start_date) || !e.has_member_votes() {
                     continue;
                 }
+                let sh = shape.entry(normalize_chamber(&e.chamber).to_string()).or_default();
+                if e.start_date > sh.0 {
+                    sh.0 = e.start_date.clone();
+                }
+                *sh.1.entry(e.votes.len()).or_default() += 1;
                 let scope = vote_scope(jurisdiction, &e.chamber, &session);
                 for &i in &who {
                     let pol = &reps.politicians[i];
@@ -534,11 +541,34 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             }
             Ok(scan::ControlFlow::Continue)
         });
+        for &i in &who {
+            let pol = &reps.politicians[i];
+            let Some((newest, sizes)) = shape.get(pol.chamber.as_str()) else { continue };
+            counted[i].newest_roll_call = Some(newest.clone());
+            counted[i].start = pol.start.clone();
+            // The chamber's floor votes list one name fewer than it has members: the presiding officer.
+            let seats: usize = families.iter().filter(|((c, _), _)| c == &fam_chamber(pol)).map(|(_, n)| *n).sum();
+            // Floor votes are the biggest roll calls (committees are small): the largest size seen at least 10 times.
+            let modal = sizes.iter().filter(|(_, n)| **n >= 10).map(|(k, _)| *k).max();
+            counted[i].presiding_omitted = !pol.office.starts_with("us_") && seats > 1 && modal == Some(seats - 1);
+        }
     }
     for (entry, a) in audited.iter_mut().zip(counted) {
         let mut missed = a.missed;
         missed.sort_by(|x, y| y["date"].as_str().cmp(&x["date"].as_str()));
-        entry["attendance"] = json!({"roll_calls": a.rolls, "not_voting": a.not_voting,
+        // Why there are none, when there are none.
+        let reason = if a.rolls > 0 || a.sessions.is_empty() {
+            Value::Null
+        } else {
+            let start = a.start.clone();
+            match &a.newest_roll_call {
+                Some(newest) if !start.is_empty() && start.as_str() > newest.as_str() => json!({"code": "joined_after_latest_votes", "started": start, "latest_roll_call": newest}),
+                Some(newest) if a.presiding_omitted => json!({"code": "speaker_not_listed", "latest_roll_call": newest}),
+                Some(newest) => json!({"code": "none_found", "latest_roll_call": newest}),
+                None => json!({"code": "none_found"}),
+            }
+        };
+        entry["attendance"] = json!({"roll_calls": a.rolls, "not_voting": a.not_voting, "reason": reason,
             "share": if a.rolls == 0 { Value::Null } else { json!(a.not_voting as f64 / a.rolls as f64) },
             "sessions": a.sessions, "missed_votes": missed});
     }
@@ -643,6 +673,9 @@ struct Attendance {
     not_voting: u64,
     sessions: Vec<String>,
     missed: Vec<Value>,
+    newest_roll_call: Option<String>,
+    start: String,
+    presiding_omitted: bool,
 }
 
 /// The row of a roll call that is this member's, by the same rules as the per-issue counts:
