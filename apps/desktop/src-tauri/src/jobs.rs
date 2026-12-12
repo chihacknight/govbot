@@ -1,0 +1,473 @@
+//! One central runner for long work. Every long command (download, tag, audit, chamber audit)
+//! runs as a job here: it gets an id, says what step it is on and how far along, can be
+//! cancelled or retried, and a second request for the same work attaches to the one already
+//! running instead of starting another.
+//!
+//! The window hears about it through one event, `job`, which always carries the whole job
+//! (never a patch). `jobs_list` gives the running jobs and the last hour's, so a window opened
+//! or reloaded later sees them. The shape is written up in
+//! `reports/audit-tab/cli-desktop/jobs-shape.md`.
+
+use std::collections::HashMap;
+use std::process::{Child, ExitStatus};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter};
+
+/// A child process one job can kill.
+pub type Held = Arc<Mutex<Child>>;
+
+pub fn hold(c: Child) -> Held {
+    Arc::new(Mutex::new(c))
+}
+
+/// Waits without keeping the child locked, so a cancel can kill it meanwhile.
+pub fn wait_held(h: &Held) -> std::io::Result<ExitStatus> {
+    loop {
+        if let Some(status) = h.lock().unwrap_or_else(|e| e.into_inner()).try_wait()? {
+            return Ok(status);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[derive(Clone, Serialize, Debug, PartialEq)]
+pub struct Counts {
+    pub done: u64,
+    pub total: u64,
+    pub unit: String,
+}
+
+/// What the window sees. Field names are the event's.
+#[derive(Clone, Serialize, Debug)]
+pub struct Job {
+    pub id: String,
+    pub key: String,
+    pub kind: String,
+    pub title: String,
+    pub tab: String,
+    pub journey_id: Option<String>,
+    pub state: String,
+    pub steps: Vec<String>,
+    pub step: usize,
+    pub line: Option<String>,
+    pub counts: Option<Counts>,
+    pub started: u64,
+    pub ended: Option<u64>,
+    pub eta_seconds: Option<u64>,
+    pub error: Option<String>,
+    pub retryable: bool,
+}
+
+/// What a retry runs again: the arguments of the command that made the job.
+#[derive(Clone, Debug)]
+pub enum Retry {
+    Download { code: String, part: String },
+    Tag { code: String, tags: Vec<String>, own: HashMap<String, String> },
+    Audit { state: String, lower: String, upper: String, cd: String, ward: String, tags: Vec<String> },
+    Chamber { state: String, chamber: String, tags: Vec<String> },
+}
+
+/// What a caller says about the work it asks for.
+pub struct Spec {
+    pub kind: &'static str,
+    pub key: String,
+    pub title: String,
+    pub tab: &'static str,
+    pub journey_id: Option<String>,
+    pub steps: Vec<&'static str>,
+    pub retry: Option<Retry>,
+}
+
+/// The running side of a job: its progress, its cancel flag, and the children to kill.
+pub struct Ctx {
+    id: String,
+    app: Option<AppHandle>,
+    cancelled: AtomicBool,
+    children: Mutex<Vec<Held>>,
+    start: Instant,
+    last_emit: Mutex<Instant>,
+}
+
+struct Rec {
+    job: Job,
+    ctx: Arc<Ctx>,
+    result: Option<Result<String, String>>,
+    retry: Option<Retry>,
+}
+
+struct Reg {
+    jobs: Vec<Rec>,
+    next: u64,
+}
+
+static REG: Mutex<Reg> = Mutex::new(Reg { jobs: Vec::new(), next: 1 });
+static DONE: Condvar = Condvar::new();
+
+fn reg() -> std::sync::MutexGuard<'static, Reg> {
+    REG.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+fn emit(app: Option<&AppHandle>, job: &Job) {
+    if let Some(app) = app {
+        let _ = app.emit("job", job);
+    }
+}
+
+impl Ctx {
+    pub fn app(&self) -> Option<&AppHandle> {
+        self.app.as_ref()
+    }
+
+    /// Whether the person (or a Forget me) asked for this job to stop.
+    pub fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// A child this job must kill if it is cancelled. Killed at once if the cancel came first.
+    pub fn adopt(&self, h: &Held) {
+        self.children.lock().unwrap_or_else(|e| e.into_inner()).push(h.clone());
+        if self.cancelled() {
+            let _ = h.lock().unwrap_or_else(|e| e.into_inner()).kill();
+        }
+    }
+
+    pub fn release(&self, h: &Held) {
+        self.children.lock().unwrap_or_else(|e| e.into_inner()).retain(|x| !Arc::ptr_eq(x, h));
+    }
+
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        for h in self.children.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            let _ = h.lock().unwrap_or_else(|e| e.into_inner()).kill();
+        }
+    }
+
+    /// Move to a step of the job's list (by index), clearing the counts of the one before.
+    pub fn step(&self, step: usize) {
+        self.change(true, |j| {
+            if j.step != step {
+                j.step = step;
+                j.counts = None;
+                j.eta_seconds = None;
+            }
+        });
+    }
+
+    /// A raw progress line from the CLI: kept, and read for "N/M" counts and a step label.
+    pub fn line(&self, line: &str) {
+        let line = line.trim();
+        if line.is_empty() {
+            return;
+        }
+        let elapsed = self.start.elapsed().as_secs_f64();
+        let line = line.to_string();
+        self.change(false, move |j| {
+            j.line = Some(line.chars().take(300).collect());
+            if let Some(i) = j.steps.iter().position(|s| line.to_lowercase().contains(&s.to_lowercase())).filter(|&i| i != j.step) {
+                j.step = i;
+                j.counts = None;
+            }
+            if let Some((done, total)) = counts_in(&line) {
+                let unit = unit_in(&line);
+                j.counts = Some(Counts { done, total, unit });
+                j.eta_seconds = (total > 0 && done * 20 >= total && done < total).then(|| (elapsed * (total - done) as f64 / done as f64) as u64);
+            }
+        });
+    }
+
+    /// Applies a change and tells the window. Plain progress is sent at most ten times a second;
+    /// a step or state change always.
+    fn change(&self, always: bool, f: impl FnOnce(&mut Job)) {
+        let snapshot = {
+            let mut r = reg();
+            let Some(rec) = r.jobs.iter_mut().find(|r| r.job.id == self.id) else { return };
+            let before = (rec.job.step, rec.job.state.clone());
+            f(&mut rec.job);
+            let changed = before != (rec.job.step, rec.job.state.clone());
+            let mut last = self.last_emit.lock().unwrap_or_else(|e| e.into_inner());
+            if !(always || changed || last.elapsed() >= Duration::from_millis(100)) {
+                return;
+            }
+            *last = Instant::now();
+            rec.job.clone()
+        };
+        emit(self.app.as_ref(), &snapshot);
+    }
+}
+
+/// "340/1200" inside a line: the last pair of numbers around a "/", with an optional "(48/400)".
+pub fn counts_in(line: &str) -> Option<(u64, u64)> {
+    let b = line.as_bytes();
+    let mut found = None;
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'/' && i > 0 && b[i - 1].is_ascii_digit() && b.get(i + 1).is_some_and(u8::is_ascii_digit) {
+            let mut s = i;
+            while s > 0 && (b[s - 1].is_ascii_digit() || b[s - 1] == b',') {
+                s -= 1;
+            }
+            let mut e = i + 1;
+            while e < b.len() && (b[e].is_ascii_digit() || b[e] == b',') {
+                e += 1;
+            }
+            let num = |t: &str| t.replace(',', "").parse::<u64>().ok();
+            if let Some((d, t)) = num(&line[s..i]).zip(num(&line[i + 1..e])).filter(|(d, t)| *t > 0 && d <= t) {
+                found = Some((d, t));
+            }
+            i = e;
+        } else {
+            i += 1;
+        }
+    }
+    found
+}
+
+/// The word after the counts ("340/1200 bills" gives "bills"), else "items".
+fn unit_in(line: &str) -> String {
+    let lower = line.to_lowercase();
+    for u in ["bills", "objects", "files", "roll calls", "orders", "members"] {
+        if lower.contains(u) {
+            return u.to_string();
+        }
+    }
+    "items".to_string()
+}
+
+/// Run `work` as a job, on this (background) thread, and answer with its result. If a job for
+/// the same `key` is already queued or running, wait for that one and answer with its result.
+pub fn run<F>(app: &AppHandle, spec: Spec, work: F) -> Result<String, String>
+where
+    F: FnOnce(&Arc<Ctx>) -> Result<String, String>,
+{
+    run_with(Some(app), spec, work)
+}
+
+fn run_with<F>(app: Option<&AppHandle>, spec: Spec, work: F) -> Result<String, String>
+where
+    F: FnOnce(&Arc<Ctx>) -> Result<String, String>,
+{
+    let (ctx, snapshot) = {
+        let mut r = reg();
+        if let Some(i) = r.jobs.iter().position(|j| j.job.key == spec.key && (j.job.state == "running" || j.job.state == "queued")) {
+            // Attach: the same work, so the same answer.
+            let id = r.jobs[i].job.id.clone();
+            loop {
+                match r.jobs.iter().find(|j| j.job.id == id) {
+                    Some(rec) => {
+                        if let Some(res) = &rec.result {
+                            return res.clone();
+                        }
+                    }
+                    None => return Err("stopped".into()),
+                }
+                r = DONE.wait(r).unwrap_or_else(|e| e.into_inner());
+            }
+        }
+        // Forget what ended over an hour ago.
+        let cutoff = now_ms().saturating_sub(3_600_000);
+        r.jobs.retain(|j| j.job.ended.is_none_or(|e| e >= cutoff));
+        let id = format!("j{}", r.next);
+        r.next += 1;
+        let ctx = Arc::new(Ctx {
+            id: id.clone(),
+            app: app.cloned(),
+            cancelled: AtomicBool::new(false),
+            children: Mutex::new(Vec::new()),
+            start: Instant::now(),
+            last_emit: Mutex::new(Instant::now()),
+        });
+        let job = Job {
+            id,
+            key: spec.key.clone(),
+            kind: spec.kind.to_string(),
+            title: spec.title.clone(),
+            tab: spec.tab.to_string(),
+            journey_id: spec.journey_id.clone(),
+            state: "running".into(),
+            steps: spec.steps.iter().map(|s| s.to_string()).collect(),
+            step: 0,
+            line: None,
+            counts: None,
+            started: now_ms(),
+            ended: None,
+            eta_seconds: None,
+            error: None,
+            retryable: false,
+        };
+        r.jobs.push(Rec { job: job.clone(), ctx: ctx.clone(), result: None, retry: spec.retry.clone() });
+        (ctx, job)
+    };
+    emit(app, &snapshot);
+
+    let result = work(&ctx);
+
+    let final_job = {
+        let mut r = reg();
+        let rec = r.jobs.iter_mut().find(|j| j.job.id == ctx.id).expect("a running job stays in the registry");
+        let cancelled = ctx.cancelled();
+        rec.job.state = if cancelled {
+            "cancelled"
+        } else if result.is_err() {
+            "failed"
+        } else {
+            "done"
+        }
+        .into();
+        rec.job.ended = Some(now_ms());
+        rec.job.eta_seconds = None;
+        if rec.job.state == "done" {
+            rec.job.step = rec.job.steps.len();
+        }
+        rec.job.error = match (&result, cancelled) {
+            (Err(e), false) => Some(e.clone()),
+            _ => None,
+        };
+        rec.job.retryable = rec.job.state != "done" && rec.retry.is_some();
+        rec.result = Some(if cancelled { Err("stopped".into()) } else { result.clone() });
+        rec.job.clone()
+    };
+    DONE.notify_all();
+    emit(app, &final_job);
+    if ctx.cancelled() { Err("stopped".into()) } else { result }
+}
+
+#[tauri::command]
+pub fn jobs_list() -> Vec<Job> {
+    let cutoff = now_ms().saturating_sub(3_600_000);
+    let mut v: Vec<Job> = reg().jobs.iter().map(|r| r.job.clone()).filter(|j| j.ended.is_none_or(|e| e >= cutoff)).collect();
+    v.sort_by_key(|j| std::cmp::Reverse(j.started));
+    v
+}
+
+#[tauri::command]
+pub fn job_cancel(id: String) {
+    let ctx = reg().jobs.iter().find(|r| r.job.id == id && r.job.state == "running").map(|r| r.ctx.clone());
+    if let Some(ctx) = ctx {
+        ctx.cancel();
+    }
+}
+
+/// Stops every running job of these kinds (Change and Forget me stop the scoring and audits).
+pub fn cancel_kinds(kinds: &[&str]) {
+    let ctxs: Vec<Arc<Ctx>> = reg().jobs.iter().filter(|r| r.job.state == "running" && kinds.contains(&r.job.kind.as_str())).map(|r| r.ctx.clone()).collect();
+    for c in ctxs {
+        c.cancel();
+    }
+}
+
+/// Runs a failed or cancelled job's work again, and answers with the new job's id.
+#[tauri::command]
+pub fn job_retry(app: AppHandle, id: String) -> Result<String, String> {
+    let (retry, journey) = {
+        let r = reg();
+        let rec = r.jobs.iter().find(|r| r.job.id == id).ok_or("that job is gone")?;
+        if !rec.job.retryable {
+            return Err("that job can't be run again".into());
+        }
+        (rec.retry.clone().ok_or("that job can't be run again")?, rec.job.journey_id.clone())
+    };
+    // The new job's id is the registry's next one; the work runs on its own thread.
+    let new_id = format!("j{}", reg().next);
+    std::thread::spawn(move || {
+        let _ = match retry {
+            Retry::Download { code, part } => crate::download_job(&app, &code, &part, journey),
+            Retry::Tag { code, tags, own } => crate::politicians::tag_job(&app, &code, &tags, &own, journey),
+            Retry::Audit { state, lower, upper, cd, ward, tags } => crate::politicians::audit_job(&app, &state, &lower, &upper, &cd, &ward, &tags, journey),
+            Retry::Chamber { state, chamber, tags } => crate::politicians::chamber_job(&app, &state, &chamber, &tags, journey),
+        };
+    });
+    Ok(new_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(key: &str) -> Spec {
+        Spec { kind: "audit", key: key.into(), title: "t".into(), tab: "home", journey_id: Some("first-run".into()), steps: vec!["One", "Two"], retry: None }
+    }
+
+    fn state_of(id_key: &str) -> Job {
+        jobs_list().into_iter().find(|j| j.key == id_key).unwrap()
+    }
+
+    #[test]
+    fn a_second_request_for_the_same_work_attaches_instead_of_running_twice() {
+        use std::sync::atomic::AtomicUsize;
+        static RAN: AtomicUsize = AtomicUsize::new(0);
+        let first = std::thread::spawn(|| {
+            run_with(None, spec("test:attach"), |_| {
+                RAN.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(400));
+                Ok("answer".into())
+            })
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let second = run_with(None, spec("test:attach"), |_| {
+            RAN.fetch_add(1, Ordering::SeqCst);
+            Ok("other".into())
+        });
+        assert_eq!(second, Ok("answer".to_string()));
+        assert_eq!(first.join().unwrap(), Ok("answer".to_string()));
+        assert_eq!(RAN.load(Ordering::SeqCst), 1);
+        let j = state_of("test:attach");
+        assert_eq!((j.state.as_str(), j.step, j.journey_id.as_deref()), ("done", 2, Some("first-run")));
+    }
+
+    #[test]
+    fn a_failed_job_says_why_and_a_cancelled_one_answers_stopped() {
+        let r = run_with(None, spec("test:fail"), |_| Err("no network".into()));
+        assert_eq!(r, Err("no network".to_string()));
+        let j = state_of("test:fail");
+        assert_eq!((j.state.as_str(), j.error.as_deref()), ("failed", Some("no network")));
+
+        let t = std::thread::spawn(|| {
+            run_with(None, spec("test:cancel"), |ctx| {
+                while !ctx.cancelled() {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err("killed".into())
+            })
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let id = state_of("test:cancel").id;
+        job_cancel(id);
+        assert_eq!(t.join().unwrap(), Err("stopped".to_string()));
+        let j = state_of("test:cancel");
+        assert_eq!((j.state.as_str(), j.error.as_deref()), ("cancelled", None));
+    }
+
+    #[test]
+    fn progress_lines_set_the_step_and_counts() {
+        run_with(None, spec("test:lines"), |ctx| {
+            ctx.line("Reading bills on your issues: 340/1200 (28%)");
+            let j = state_of("test:lines");
+            assert_eq!((j.step, j.counts.clone()), (0, Some(Counts { done: 340, total: 1200, unit: "bills".into() })));
+            ctx.step(1);
+            assert_eq!(state_of("test:lines").counts, None);
+            Ok(String::new())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn counts_are_read_from_the_cli_lines() {
+        assert_eq!(counts_in("Reading bills on your issues: 340/1200 (28%)"), Some((340, 1200)));
+        assert_eq!(counts_in("Counting roll calls: 90/1200 bills (7%)"), Some((90, 1200)));
+        assert_eq!(counts_in("Receiving objects:  12% (48/400), 1.2 MiB"), Some((48, 400)));
+        assert_eq!(counts_in("Tagging 1,200/12,000 bills"), Some((1200, 12000)));
+        assert_eq!(counts_in("no numbers here"), None);
+        assert_eq!(counts_in("a/b 5/0"), None);
+        assert_eq!(counts_in("9/3"), None);
+        assert_eq!(unit_in("90/1200 bills"), "bills");
+        assert_eq!(unit_in("5/6"), "items");
+    }
+}
