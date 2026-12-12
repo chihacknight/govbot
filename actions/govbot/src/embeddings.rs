@@ -42,6 +42,10 @@ pub struct TagFile {
     /// readers must not treat as either complete or unscored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scored_bills: Option<std::collections::BTreeSet<String>>,
+    /// Which definition and text each bill was scored with (see `tagcache`), so a rerun skips
+    /// what is unchanged. `None` in older files: they are scored again once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scored_under: Option<crate::tagcache::ScoredUnder>,
 }
 
 /// Metadata about the tag file
@@ -143,6 +147,10 @@ pub const DEFAULT_BATCH_SIZE: usize = 32;
 pub struct EmbeddingService {
     session: Session,
     tokenizer: Tokenizer,
+    /// Vectors already made for the same text; see `embed`. `None`: always run the model.
+    cache: Option<crate::tagcache::VectorCache>,
+    /// Texts this service sent to the model (cache misses and uncached calls).
+    pub model_texts: usize,
 }
 
 impl EmbeddingService {
@@ -160,19 +168,48 @@ impl EmbeddingService {
 
         let session = Session::builder()?.commit_from_file(model_path)?;
 
-        Ok(Self { session, tokenizer })
+        Ok(Self { session, tokenizer, cache: None, model_texts: 0 })
     }
 
     /// Embed one text (a batch of one); see [`EmbeddingService::embed_batch`].
+    /// Uses the vector cache when one is set: the same text never runs the model twice.
     pub fn embed(&mut self, text: &str) -> anyhow::Result<Array1<f32>> {
+        if let Some(v) = self.cache.as_mut().and_then(|c| c.get(text)) {
+            return Ok(Array1::from(v));
+        }
         let mut out = self.embed_batch(&[text])?;
-        Ok(Array1::from(out.remove(0)))
+        let v = out.remove(0);
+        if let Some(c) = self.cache.as_mut() {
+            c.put(text, &v);
+        }
+        Ok(Array1::from(v))
+    }
+
+    /// Swaps the vector cache, flushing the old one first. Returns the old one.
+    pub fn set_cache(&mut self, cache: Option<crate::tagcache::VectorCache>) -> anyhow::Result<Option<crate::tagcache::VectorCache>> {
+        if let Some(old) = self.cache.as_mut() {
+            old.flush()?;
+        }
+        Ok(std::mem::replace(&mut self.cache, cache))
+    }
+
+    pub fn flush_cache(&mut self) -> anyhow::Result<()> {
+        match self.cache.as_mut() {
+            Some(c) => c.flush(),
+            None => Ok(()),
+        }
+    }
+
+    /// (vectors reused, texts embedded) since this service started.
+    pub fn cache_stats(&self) -> (usize, usize) {
+        (self.cache.as_ref().map_or(0, |c| c.hits), self.model_texts)
     }
 
     /// Embed many texts, [`DEFAULT_BATCH_SIZE`] per model call, padding within a batch.
     /// Returns one L2-normalised vector per input, in input order.
     pub fn embed_batch(&mut self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
         let mut out = Vec::with_capacity(texts.len());
+        self.model_texts += texts.len();
         for chunk in texts.chunks(DEFAULT_BATCH_SIZE) {
             self.embed_chunk(chunk, &mut out)?;
         }
@@ -307,7 +344,20 @@ impl TagMatcher {
         tokenizer_path: P,
         tags_path: P,
     ) -> anyhow::Result<Self> {
+        Self::from_files_cached(model_path, tokenizer_path, tags_path, None)
+    }
+
+    /// Like `from_files`, with a vector cache for the topics' own texts (descriptions,
+    /// examples), so a topic that has not changed is not embedded again. The cache stays on
+    /// the service for bills until `set_cache` swaps it.
+    pub fn from_files_cached<P: AsRef<Path>>(
+        model_path: P,
+        tokenizer_path: P,
+        tags_path: P,
+        cache: Option<crate::tagcache::VectorCache>,
+    ) -> anyhow::Result<Self> {
         let mut embeddings = EmbeddingService::new(&model_path, &tokenizer_path)?;
+        embeddings.cache = cache;
 
         // Load tags YAML
         let tag_defs = load_tags_config(tags_path)?;
@@ -347,6 +397,7 @@ impl TagMatcher {
             tags_map.insert(tag.name.clone(), tag);
         }
 
+        embeddings.flush_cache()?;
         Ok(Self {
             embeddings: std::sync::Mutex::new(embeddings),
             tag_embeddings,
@@ -473,6 +524,28 @@ impl TagMatcher {
         &self,
         value: &serde_json::Value,
     ) -> anyhow::Result<Vec<(String, ScoreBreakdown)>> {
+        self.match_json_value_for(value, None)
+    }
+
+    /// Like `match_json_value`, scoring only the named topics (all when `only` is `None`).
+    /// The bill is embedded once however many topics are asked for, and not at all when its
+    /// vector is cached.
+    pub fn match_json_value_for(
+        &self,
+        value: &serde_json::Value,
+        only: Option<&std::collections::HashSet<String>>,
+    ) -> anyhow::Result<Vec<(String, ScoreBreakdown)>> {
+        let mut results = self.score_json_value_for(value, only)?;
+        results.retain(|(name, b)| self.tags.get(name).is_some_and(|d| b.final_score >= d.threshold as f64));
+        Ok(results)
+    }
+
+    /// Scores of the named topics (all when `only` is `None`), matched or not, best first.
+    pub fn score_json_value_for(
+        &self,
+        value: &serde_json::Value,
+        only: Option<&std::collections::HashSet<String>>,
+    ) -> anyhow::Result<Vec<(String, ScoreBreakdown)>> {
         let text = ocd_files_select_default(value);
         let kw_text = keyword_text(value);
         let ex_text = exclude_text(value);
@@ -481,6 +554,9 @@ impl TagMatcher {
 
         let mut results = Vec::new();
         for (name, tag_def) in &self.tags {
+            if only.is_some_and(|set| !set.contains(name)) {
+                continue;
+            }
             let score_breakdown = self.calculate_composite_score(
                 &log_embedding,
                 &kw_text,
@@ -489,9 +565,7 @@ impl TagMatcher {
                 tag_def,
                 &mut *embeddings,
             );
-            if score_breakdown.final_score >= tag_def.threshold as f64 {
-                results.push((name.clone(), score_breakdown));
-            }
+            results.push((name.clone(), score_breakdown));
         }
 
         // Sort descending by final score
@@ -501,6 +575,20 @@ impl TagMatcher {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         Ok(results)
+    }
+
+    /// Swaps the vector cache (see `EmbeddingService::set_cache`).
+    pub fn set_cache(&self, cache: Option<crate::tagcache::VectorCache>) -> anyhow::Result<()> {
+        self.embeddings.lock().unwrap().set_cache(cache).map(|_| ())
+    }
+
+    pub fn flush_cache(&self) -> anyhow::Result<()> {
+        self.embeddings.lock().unwrap().flush_cache()
+    }
+
+    /// (vectors reused, texts embedded) since the matcher was built.
+    pub fn cache_stats(&self) -> (usize, usize) {
+        self.embeddings.lock().unwrap().cache_stats()
     }
 
     /// Access tag definitions (name -> definition)
