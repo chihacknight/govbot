@@ -438,6 +438,15 @@ A repo is converted in two steps, on a full-history clone:
 The formatter refuses to write to a repo that still has old-style `logs/` folders,
 so a bill is never split across layouts.
 
+### Where the originals are: one branch or two
+
+Separate from the logs layout above. Each bill's `files/` folder holds the documents as the states sent them
+and the text extracted from them. In an older repo it is on `main`, under the bill. A fresh repo has
+`.windycivi/layout` containing `two_branch`: `main` holds the data and each bill's `substance.jsonl` and no
+original, and the `files/` folders are on the `files` branch at the same paths. `files` is only added to,
+never merged into `main`, and pushed before `main`. A repo has the marker or it doesn't; extract and format
+stop on a `files` branch or a pointer without it. Details: `actions/extract/utils/files_branch.py`.
+
 **Any change to a vote's member rows is a correction, renames included** (decided
 2026-11-24). On 2026-01-01 GA's scraper renamed one voter from "ISLAM PARKES" to
 "PARKES" across past roll calls, which gave 756 GA votes a second line with nothing

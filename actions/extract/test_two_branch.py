@@ -72,7 +72,7 @@ class Repo:
                  "versions": versions}, indent=2))
         git(src, "add", "-A")
         git(src, "commit", "-qm", "data")
-        git(root, "init", "-q", "--bare", str(self.bare))
+        git(root, "init", "-q", "--bare", "-b", "main", str(self.bare))
         git(self.bare, "config", "uploadpack.allowFilter", "true")
         git(self.bare, "config", "uploadpack.allowAnySHA1InWant", "true")
         git(src, "push", "-q", str(self.bare), "main")
