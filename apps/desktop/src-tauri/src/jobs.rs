@@ -75,6 +75,7 @@ pub struct Job {
 #[derive(Clone, Debug)]
 pub enum Retry {
     Download { code: String, part: String },
+    Remove { code: String, part: String },
     Tag { code: String, tags: Vec<String>, own: HashMap<String, String> },
 }
 
@@ -435,6 +436,7 @@ pub fn job_retry(app: AppHandle, id: String) -> Result<String, String> {
         ANNOUNCE.with(|a| *a.borrow_mut() = Some(tx));
         let _ = match retry {
             Retry::Download { code, part } => crate::download_job(&app, &code, &part, journey),
+            Retry::Remove { code, part } => crate::remove_job(&app, &code, &part, journey),
             Retry::Tag { code, tags, own } => crate::politicians::tag_job(&app, &code, &tags, &own, journey),
         };
     });

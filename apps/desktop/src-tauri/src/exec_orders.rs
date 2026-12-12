@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{app_cli, blocking, command, data_dir, run_output, workspace};
+use crate::jobs::{self, Spec};
 
 /// How many of the newest executive orders to read (about a year and a half of them).
 pub const FETCH: usize = 200;
@@ -304,17 +305,42 @@ fn presets() -> Result<Vec<Preset>, String> {
     serde_json::from_str(&out).map_err(|e| format!("govbot issues --list: {e}"))
 }
 
+/// The Federal Register fetch as a job (one at a time: a second ask waits for the first). Its answer
+/// is the cache, which travels through the job as JSON text.
+async fn fetch_job(app: tauri::AppHandle) -> Result<Cache, String> {
+    let text = blocking(move || {
+        let spec = Spec {
+            kind: "exec_orders",
+            key: "exec_orders".into(),
+            title: "Reading recent executive orders".into(),
+            tab: "home",
+            journey_id: None,
+            steps: vec!["Asking the Federal Register"],
+            retry: None,
+        };
+        jobs::run(&app, spec, |ctx| {
+            let c = tauri::async_runtime::block_on(fetch())?;
+            if ctx.cancelled() {
+                return Err("cancelled".into());
+            }
+            serde_json::to_string(&c).map_err(|e| e.to_string())
+        })
+    })
+    .await?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
 /// Recent federal executive orders that count for these issues (issue slugs, as in `my_audit`).
 /// `refresh` refetches even when the copy on this computer is recent.
 #[tauri::command]
-pub async fn exec_orders(issues: Vec<String>, refresh: bool) -> Result<Value, String> {
+pub async fn exec_orders(app: tauri::AppHandle, issues: Vec<String>, refresh: bool) -> Result<Value, String> {
     let presets = blocking(presets).await?;
     let path = cache_path();
     let cached = read_cache(&path);
     let mut unsaved = None;
     let (cache, stale) = match cached {
         Some(c) if !refresh && fresh(&c, chrono::Utc::now()) => (c, None),
-        old => match fetch().await {
+        old => match fetch_job(app).await {
             Ok(c) => {
                 // A copy that can't be saved (a read-only folder, say) is still a good answer.
                 if let Err(e) = write_cache(&path, &c) {
