@@ -23,6 +23,9 @@ pub struct AuditRequest {
     pub tags_dir: PathBuf,
     pub state: String,
     pub location: Location,
+    /// Audit every seated member of one chamber (`lower`, `upper`, `us_house`, `us_senate`)
+    /// instead of the people at `location`.
+    pub chamber: Option<String>,
     pub tags: Vec<String>,
     /// `90d` or `YYYY-MM-DD`.
     pub since: Option<String>,
@@ -52,6 +55,11 @@ struct KeptBill {
     sponsorships: Vec<scan::Sponsorship>,
     by_id: Vec<(String, scan::Sponsorship)>,
     events: Vec<(VoteEventRecord, Option<String>)>,
+    /// Chicago's own flag for housekeeping items (permits, appointments): a roll call on one
+    /// counts toward attendance, not toward involvement.
+    routine: bool,
+    /// (person id, primary, name as written) for data that names its sponsors by id (Chicago).
+    person_sponsors: Vec<(String, bool, String)>,
     citation: Citation,
 }
 
@@ -119,10 +127,20 @@ fn signed(metadata: &Value) -> Option<(String, String)> {
 
 pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
     let repos_dir = req.data_dir.join("repos");
-    let reps = reps::lookup(&req.data_dir, &req.state, req.location.clone())?;
+    let reps = match &req.chamber {
+        Some(c) => reps::chamber(&req.data_dir, &req.state, c)?,
+        None => reps::lookup(&req.data_dir, &req.state, req.location.clone())?,
+    };
     let mut notes: Vec<String> = reps.notes.clone();
     for m in &reps.missing {
         notes.push(m.reason.clone());
+    }
+    // A ward alone (no state or U.S. districts asked for) is a council-only audit: the
+    // state and federal gaps are not news then.
+    let loc = &req.location;
+    let ward_only = loc.ward.is_some() && loc.lower.is_none() && loc.upper.is_none() && loc.congressional.is_none();
+    if ward_only {
+        notes.clear();
     }
     let since = match &req.since {
         Some(s) => Some(parse_since(s, today)?),
@@ -177,9 +195,14 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
     let mut per_tag: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let (mut scanned, mut tagged_n) = (0usize, 0usize);
     let need_federal = reps.politicians.iter().any(|p| p.office.starts_with("us_"));
-    let mut jurisdictions = vec![Jurisdiction::new(&req.state)];
+    let national = req.chamber.as_deref().is_some_and(|c| c.starts_with("us_"));
+    let mut jurisdictions = if ward_only || national { Vec::new() } else { vec![Jurisdiction::new(&req.state)] };
     if need_federal {
         jurisdictions.push(Jurisdiction::new("usa"));
+    }
+    // An alderperson's votes are in the council's own data (`chi`), read by voter id.
+    if reps.politicians.iter().any(|p| p.office == "alderperson") {
+        jurisdictions.push(Jurisdiction::new(crate::layout::CHICAGO));
     }
     for jurisdiction in &jurisdictions {
         let sessions = scan::sessions(&repos_dir, jurisdiction);
@@ -188,7 +211,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             continue;
         }
         let mut index = NameIndex::new();
-        let state_people = if jurisdiction.is_federal() { None } else { roster::load_roster(&req.data_dir, &req.state).ok() };
+        let state_people = if jurisdiction.is_federal() || jurisdiction.locale == crate::layout::CHICAGO { None } else { roster::load_roster(&req.data_dir, &req.state).ok() };
         for session in &sessions {
             // The seated members' names (and the spellings records use for them), per chamber,
             // are what lets a floor vote that prints only `Croke` be read as Margaret Croke:
@@ -291,6 +314,10 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                         sponsorships: bill.sponsorships(),
                         by_id: bill.sponsorships_by_id(),
                         events: events.into_iter().map(|e| { let sc = vote_scope(jurisdiction, &e.chamber, session); (e, sc) }).collect(),
+                        routine: bill.metadata.pointer("/extras/routine").and_then(Value::as_bool).unwrap_or(false),
+                        person_sponsors: bill.metadata.get("sponsorships").and_then(Value::as_array).into_iter().flatten().filter_map(|s| {
+                            Some((s.get("person_id")?.as_str()?.to_string(), s.get("primary").and_then(Value::as_bool).unwrap_or(false), s.get("name").and_then(Value::as_str).unwrap_or_default().to_string()))
+                        }).collect(),
                         citation: bill.citation.clone(),
                     });
                 }
@@ -303,7 +330,13 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
     let mut audited = Vec::new();
     let mut feed: Vec<(String, Value)> = Vec::new();
 
+    let mut resolutions: Vec<Option<NameMatch>> = Vec::new();
     for pol in &reps.politicians {
+        if pol.office == "alderperson" {
+            audited.push(audit_alder(pol, &kept, checked.contains(crate::layout::CHICAGO), &in_range, &mut feed));
+            resolutions.push(None);
+            continue;
+        }
         let loc = if pol.office.starts_with("us_") { "usa" } else { req.state.as_str() };
         let (resolved, unmatched_note) = if !checked.contains(loc) {
             let who = if loc == "usa" { "Congress".to_string() } else { req.state.to_uppercase() };
@@ -311,6 +344,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
         } else {
             resolve(pol, indexes.get(loc), congress_spellings.get(&pol.id).into_iter().chain(aliases.get(&pol.id)).flatten().cloned().collect::<Vec<String>>().as_slice())
         };
+        resolutions.push(resolved.clone());
         let mut entry_notes: Vec<String> = Vec::new();
         let mut unmatched: Vec<Value> = Vec::new();
         if let Some(n) = unmatched_note {
@@ -446,6 +480,61 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
         audited.push(entry);
     }
 
+    // Attendance: every roll call of the current session, not only those on the issues.
+    let mut counted: Vec<Attendance> = reps.politicians.iter().map(|_| Attendance::default()).collect();
+    for jurisdiction in &jurisdictions {
+        let Some(session) = scan::sessions(&repos_dir, jurisdiction).last().cloned() else { continue };
+        let jur = jurisdiction.locale.clone();
+        let wants = |pol: &Politician| -> bool {
+            let mine = if pol.office == "alderperson" { crate::layout::CHICAGO } else if pol.office.starts_with("us_") { "usa" } else { req.state.as_str() };
+            mine == jur
+        };
+        let who: Vec<usize> = (0..reps.politicians.len()).filter(|&i| wants(&reps.politicians[i]) && (reps.politicians[i].office == "alderperson" || resolutions[i].is_some())).collect();
+        if who.is_empty() {
+            continue;
+        }
+        for &i in &who {
+            counted[i].sessions.push(format!("{jur}/{session}"));
+        }
+        let _ = scan::for_each_bill(&repos_dir, jurisdiction, Some(&session), |bill| {
+            for e in scan::vote_events(&bill, &repos_dir) {
+                if !in_range(&e.start_date) || !e.has_member_votes() {
+                    continue;
+                }
+                let scope = vote_scope(jurisdiction, &e.chamber, &session);
+                for &i in &who {
+                    let pol = &reps.politicians[i];
+                    if normalize_chamber(&e.chamber) != pol.chamber.as_str() {
+                        continue;
+                    }
+                    let row = if pol.office == "alderperson" {
+                        e.votes.iter().find(|r| r.voter_id == pol.id)
+                    } else {
+                        resolutions[i].as_ref().and_then(|r| member_row(pol, r, &e, scope.as_deref(), &families, &family_of))
+                    };
+                    let Some(row) = row else { continue };
+                    let a = &mut counted[i];
+                    a.rolls += 1;
+                    if vote_kind(&row.option) == "not_voting" {
+                        a.not_voting += 1;
+                        a.missed.push(json!({
+                            "bill": {"jurisdiction": jur, "session": session, "identifier": bill.identifier, "title": bill.title(),
+                                "deep_link": format!("govbot://bill/{}/{}/{}", jur, session, bill.identifier.split_whitespace().collect::<String>())},
+                            "date": e.start_date, "motion": e.motion_text, "citation": cit(&e.citation)}));
+                    }
+                }
+            }
+            Ok(scan::ControlFlow::Continue)
+        });
+    }
+    for (entry, a) in audited.iter_mut().zip(counted) {
+        let mut missed = a.missed;
+        missed.sort_by(|x, y| y["date"].as_str().cmp(&x["date"].as_str()));
+        entry["attendance"] = json!({"roll_calls": a.rolls, "not_voting": a.not_voting,
+            "share": if a.rolls == 0 { Value::Null } else { json!(a.not_voting as f64 / a.rolls as f64) },
+            "sessions": a.sessions, "missed_votes": missed});
+    }
+
     // The least-scored issue decides: one fully scored issue must not make the rest look done.
     let tagged_fraction = if tags.is_empty() || !unscored.is_empty() || tags.iter().any(|t| per_tag.get(t).map_or(true, |e| e.1 == 0)) {
         Value::Null
@@ -469,6 +558,108 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             "tagged_fraction": tagged_fraction,
             "notes": notes},
     }))
+}
+
+/// One alderperson's record, from the council's own ids: sponsorships by `person_id` and
+/// roll-call rows by `voter_id` (no name guessing). Housekeeping items Chicago flags as
+/// routine add to the missed-vote count (attendance) but not to sponsorships, votes or the
+/// per-issue counts (involvement).
+fn audit_alder(pol: &Politician, kept: &[KeptBill], checked: bool, in_range: &dyn Fn(&str) -> bool, feed: &mut Vec<(String, Value)>) -> Value {
+    let mut notes: Vec<String> = Vec::new();
+    if !checked {
+        notes.push(format!("The Chicago City Council hasn't been checked against your issues yet, so nothing is shown for {}.", pol.name));
+    }
+    let mut by_tag: BTreeMap<String, Value> = BTreeMap::new();
+    let (mut sponsored, mut votes) = (Vec::new(), Vec::new());
+    let (mut rolls, mut not_voting) = (0u64, 0u64);
+    let who = format!("{} ({})", pol.name, pol.office_label);
+    for b in kept.iter().filter(|b| b.jurisdiction == crate::layout::CHICAGO) {
+        let bump = |key: &str, by_tag: &mut BTreeMap<String, Value>| {
+            for (t, _) in &b.tags {
+                let v = by_tag.entry(t.clone()).or_insert_with(|| json!({"sponsored":0,"cosponsored":0,"yes":0,"no":0,"not_voting":0}));
+                v[key] = json!(v[key].as_u64().unwrap_or(0) + 1);
+            }
+        };
+        if !b.routine {
+            if let Some((_, primary, written)) = b.person_sponsors.iter().find(|(id, _, _)| *id == pol.id) {
+                let date = b.introduced.clone();
+                if date.as_deref().map_or(true, |d| in_range(d)) {
+                    let m = json!({"confidence": "exact", "method": "person_id", "as_written": written});
+                    bump(if *primary { "sponsored" } else { "cosponsored" }, &mut by_tag);
+                    sponsored.push(json!({"bill": bill_ref(b), "role": if *primary {"primary"} else {"cosponsor"}, "date": date, "match": m, "citation": cit(&b.citation)}));
+                    if let Some(d) = &date {
+                        let text = if *primary { format!("{who} introduced {} {}", b.identifier, q(&b.title)) } else { format!("{who} co-sponsored {} {}", b.identifier, q(&b.title)) };
+                        feed.push((d.clone(), json!({"date": d, "kind": if *primary {"introduced"} else {"sponsored"}, "politician_id": pol.id, "text": text, "bill": bill_ref(b), "match": m, "citation": cit(&b.citation)})));
+                    }
+                }
+            }
+        }
+        for (e, _) in &b.events {
+            if !in_range(&e.start_date) {
+                continue;
+            }
+            let Some(row) = e.votes.iter().find(|r| r.voter_id == pol.id) else { continue };
+            let kind = vote_kind(&row.option);
+            rolls += 1;
+            if kind == "not_voting" {
+                not_voting += 1;
+            }
+            if b.routine || kind == "other" {
+                continue;
+            }
+            bump(kind, &mut by_tag);
+            let count = |k: &str| -> i64 { e.counts.iter().filter(|(o, _)| vote_kind(o) == k && k != "other").map(|(_, n)| *n).sum() };
+            let outcome = match e.result.as_str() { "pass" => "pass", "fail" => "fail", _ => "unknown" };
+            let text = format!("{who} {} on {} {}, {}", label(kind, &row.option).to_lowercase(), b.identifier, q(&b.title), q(&e.motion_text.to_lowercase()));
+            let item_match = json!({"confidence": "exact", "method": "voter_id", "as_written": row.voter_name});
+            feed.push((e.start_date.clone(), json!({"date": &e.start_date, "kind": "voted", "politician_id": pol.id, "text": text,
+                "bill": bill_ref(b), "vote": kind, "match": item_match.clone(), "citation": cit(&e.citation)})));
+            votes.push(json!({"bill": bill_ref(b), "vote": kind, "label": label(kind, &row.option), "date": e.start_date, "motion": e.motion_text,
+                "chamber": pol.chamber, "outcome": outcome,
+                "counts": {"yes": count("yes"), "no": count("no"), "not_voting": count("not_voting"), "other": e.counts.iter().filter(|(o, _)| vote_kind(o) == "other").map(|(_, n)| *n).sum::<i64>()},
+                "match": item_match, "citation": cit(&e.citation)}));
+        }
+    }
+    votes.sort_by(|a, b| b["date"].as_str().cmp(&a["date"].as_str()));
+    sponsored.sort_by(|a, b| b["date"].as_str().cmp(&a["date"].as_str()));
+    json!({
+        "politician": pol, "sponsored": sponsored, "votes": votes,
+        "missed": {"roll_calls": rolls, "not_voting": not_voting, "share": if rolls == 0 { Value::Null } else { json!(not_voting as f64 / rolls as f64) }},
+        "by_tag": by_tag, "notes": notes,
+    })
+}
+
+#[derive(Default)]
+struct Attendance {
+    rolls: u64,
+    not_voting: u64,
+    sessions: Vec<String>,
+    missed: Vec<Value>,
+}
+
+/// The row of a roll call that is this member's, by the same rules as the per-issue counts:
+/// the name index must link the spelling (an exact spelling, or one for a member seated by
+/// the vote date), or the bare surname must be one seated member's in that chamber.
+fn member_row<'a>(
+    pol: &Politician,
+    r: &NameMatch,
+    e: &'a VoteEventRecord,
+    scope: Option<&str>,
+    families: &BTreeMap<(String, String), usize>,
+    family_of: &BTreeMap<String, String>,
+) -> Option<&'a names::RawVoteRow> {
+    let seated = !pol.start.is_empty() && pol.start.as_str() <= e.start_date.as_str();
+    let unique_seated = |row: &names::RawVoteRow| -> bool {
+        seated
+            && !pol.office.starts_with("us_")
+            && !r.unlinked_surname_only_spellings.contains(&row.voter_name)
+            && family_of.get(&pol.id).is_some_and(|f| f.eq_ignore_ascii_case(row.voter_name.trim()) && families.get(&(pol.chamber.clone(), f.clone())) == Some(&1))
+    };
+    e.votes.iter().find(|row| {
+        let by_index = r.confidence_for_row(row, scope).is_some_and(|c| c > Confidence::None);
+        let exact = r.candidates.contains(&row.voter_name);
+        (by_index && (exact || seated)) || unique_seated(row)
+    })
 }
 
 fn resolve(pol: &Politician, index: Option<&NameIndex>, aliases: &[String]) -> (Option<NameMatch>, Option<String>) {

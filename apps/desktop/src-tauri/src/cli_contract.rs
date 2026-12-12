@@ -22,7 +22,7 @@ const CONTRACT: &[(&[&str], &[&str])] = &[
     (&["logs"], &["--join", "--filter", "--limit", "--repos", "--govbot-dir"]),
     (&["tag"], &["--overwrite"]),
     (&["locate"], &["--dry-run"]),
-    (&["reps"], &["--state", "--lower", "--upper", "--cd", "--point", "--govbot-dir"]),
+    (&["reps"], &["--state", "--lower", "--upper", "--cd", "--point-stdin", "--govbot-dir"]),
 ];
 
 const SOURCES: &[(&str, &str)] = &[

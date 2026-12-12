@@ -99,6 +99,8 @@
   let addressOpen = $state(!saved);
   let address = $state("");
   let asking = $state(false);
+  let wardNearLine = $state(false);
+  let wardNote = $state("");
   let looking = $state(false);
   let lookupError = $state("");
   let lookupNote = $state("");
@@ -129,9 +131,14 @@
       };
       // Chicago: the ward comes from the point, looked up on this computer; the point isn't kept.
       draft.ward = undefined;
+      wardNearLine = false;
+      wardNote = "";
       if (got.point && got.state === "il") {
         try {
-          draft.ward = (await invoke<string>("locate_ward", { state: got.state, lower: draft.lower, upper: draft.upper, cd: draft.cd, lat: got.point.lat, lon: got.point.lon })) || undefined;
+          const w = JSON.parse(await invoke<string>("locate_ward", { state: got.state, lower: draft.lower, upper: draft.upper, cd: draft.cd, lat: got.point.lat, lon: got.point.lon })) as { ward: string; near_line: boolean; note: string };
+          draft.ward = w.ward || undefined;
+          wardNearLine = w.near_line;
+          wardNote = w.note;
         } catch {
           // A ward is a bonus; the districts above stand without it.
         }
@@ -543,10 +550,16 @@
       {#if lookupError}<p class="error" role="alert">{lookupError}</p>{/if}
       {#if lookupNote}<p class="note" role="alert">{lookupNote}</p>{/if}
     </details>
-    {#if draft.ward}<p class="note ward">Chicago ward {draft.ward}</p>{/if}
+    {#if draft.ward}
+      <p class="note ward">
+        Chicago ward {draft.ward}, from the City of Chicago's ward map
+        (<a href="https://data.cityofchicago.org/d/p293-wvbd" target="_blank" rel="noopener">source</a>), matched on this computer.
+        {#if wardNearLine}Your address is close to a ward line, so check the ward on <a href="https://www.chicago.gov/city/en/depts/dgs/provdrs/ward_boundaries.html" target="_blank" rel="noopener">chicago.gov</a>.{/if}
+      </p>
+    {:else if wardNote}<p class="note ward">{wardNote}</p>{/if}
     <label class="field">
       <span>State</span>
-      <select bind:value={draft.state} onchange={() => { draft.lower = draft.upper = draft.cd = ""; draft.ward = undefined; }}>
+      <select bind:value={draft.state} onchange={() => { draft.lower = draft.upper = draft.cd = ""; draft.ward = undefined; wardNearLine = false; wardNote = ""; }}>
         <option value="" disabled>Choose a state</option>
         {#each states as s (s.code)}<option value={s.code}>{s.name}</option>{/each}
       </select>

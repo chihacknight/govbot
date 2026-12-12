@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 
 use super::{app_cli, blocking, command, data_dir, run_output, valid_code, workspace, Progress};
@@ -391,13 +391,17 @@ pub async fn locate_address(address: String) -> Result<String, String> {
 }
 
 /// The Chicago ward for a point (from `locate_address`), looked up on this computer from the
-/// ward boundaries in the data folder: `govbot reps --point`. "" when there is no ward or no
-/// boundary file yet. The point is not kept.
+/// ward boundaries in the data folder: `govbot reps --point-stdin` (the point goes in on
+/// stdin, not on the command line). Answers `{ward, near_line, note}`: ward "" when there is
+/// none; `note` says when the ward map isn't on this computer. The point is not kept.
 #[tauri::command]
 pub async fn locate_ward(state: String, lower: String, upper: String, cd: String, lat: f64, lon: f64) -> Result<String, String> {
     blocking(move || {
-        if state != "il" || !lat.is_finite() || !lon.is_finite() || lat.abs() > 90.0 || lon.abs() > 180.0 {
-            return Ok(String::new());
+        if state != "il" {
+            return Ok(r#"{"ward":"","near_line":false,"note":""}"#.to_string());
+        }
+        if !lat.is_finite() || !lon.is_finite() || lat.abs() > 90.0 || lon.abs() > 180.0 {
+            return Err("That point is not on the map.".into());
         }
         for d in [&lower, &upper, &cd] {
             if !d.is_empty() {
@@ -405,21 +409,56 @@ pub async fn locate_ward(state: String, lower: String, upper: String, cd: String
             }
         }
         let mut c = command(app_cli());
-        c.args(["reps", "--state=il", &format!("--point={lat},{lon}"), &format!("--govbot-dir={}", data_dir().display())]).current_dir(workspace());
+        c.args(["reps", "--state=il", "--point-stdin", &format!("--govbot-dir={}", data_dir().display())])
+            .current_dir(workspace())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         for (flag, d) in [("lower", &lower), ("upper", &upper), ("cd", &cd)] {
             if !d.is_empty() {
                 c.arg(format!("--{flag}={d}"));
             }
         }
-        let answer: Value = serde_json::from_str(&run_output(c, "govbot reps")?).map_err(|e| format!("reading govbot reps: {e}"))?;
-        Ok(answer["location"]["ward"].as_str().unwrap_or_default().to_string())
+        let mut child = c.spawn().map_err(|e| format!("govbot reps: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            writeln!(stdin, "{lat},{lon}").map_err(|e| format!("govbot reps: {e}"))?;
+        }
+        let out = child.wait_with_output().map_err(|e| format!("govbot reps: {e}"))?;
+        if !out.status.success() {
+            return Err(crate::explain_cli_error(String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        let answer: Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("reading govbot reps: {e}"))?;
+        Ok(ward_answer(&answer))
     })
     .await
+}
+
+/// `{ward, near_line, note}` from `govbot reps`'s JSON: the ward's number, whether the point
+/// is close to its boundary, and the CLI's note about a missing ward map (the one mentioning
+/// "ward map").
+fn ward_answer(reps: &Value) -> String {
+    let note = reps["notes"].as_array().into_iter().flatten().filter_map(Value::as_str).find(|n| n.contains("ward map")).unwrap_or_default();
+    json!({
+        "ward": reps["location"]["ward"].as_str().unwrap_or_default(),
+        "near_line": reps["location"]["ward_near_line"].as_bool().unwrap_or(false),
+        "note": note,
+    })
+    .to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ward_answer_carries_the_caveats() {
+        let near = json!({"location": {"ward": "42", "ward_near_line": true}, "notes": []});
+        assert_eq!(serde_json::from_str::<Value>(&ward_answer(&near)).unwrap(), json!({"ward": "42", "near_line": true, "note": ""}));
+        let none = json!({"location": {}, "notes": ["The Chicago ward map is not on this computer (x), so no ward was looked up."]});
+        let v: Value = serde_json::from_str(&ward_answer(&none)).unwrap();
+        assert_eq!(v["ward"], "");
+        assert!(v["note"].as_str().unwrap().contains("ward map"));
+    }
 
     #[test]
     fn an_address_is_one_short_line() {

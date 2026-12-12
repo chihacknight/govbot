@@ -8,6 +8,20 @@ use serde_json::Value;
 /// no ward or the file has none we can read. Features carry the number in `ward`, `WARD`,
 /// `ward_id` or `Ward`; geometry is Polygon or MultiPolygon (holes respected).
 pub fn ward_for(geojson: &Value, p: Point) -> Option<String> {
+    ward_hit(geojson, p).map(|h| h.ward)
+}
+
+/// A ward, and whether the point is within [`NEAR_METRES`] of its boundary (an address close
+/// to a ward line can be on either side once the geocoder's own error is counted).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hit {
+    pub ward: String,
+    pub near_line: bool,
+}
+
+pub const NEAR_METRES: f64 = 50.0;
+
+pub fn ward_hit(geojson: &Value, p: Point) -> Option<Hit> {
     for f in geojson.get("features")?.as_array()? {
         let Some(geom) = f.get("geometry") else { continue };
         let polygons: Vec<&Value> = match geom.get("type").and_then(Value::as_str) {
@@ -15,17 +29,40 @@ pub fn ward_for(geojson: &Value, p: Point) -> Option<String> {
             Some("MultiPolygon") => geom.get("coordinates")?.as_array()?.iter().collect(),
             _ => continue,
         };
-        if polygons.iter().any(|poly| in_polygon(poly, p)) {
+        if let Some(poly) = polygons.iter().find(|poly| in_polygon(poly, p)) {
+            let near_line = distance_to_rings(poly, p) <= NEAR_METRES;
             let props = f.get("properties")?;
             for k in ["ward", "WARD", "ward_id", "Ward"] {
                 if let Some(v) = props.get(k) {
                     let text = v.as_str().map(String::from).or_else(|| v.as_f64().map(|n| (n as i64).to_string()))?;
-                    return Some(text.trim_start_matches('0').to_string()).filter(|t| !t.is_empty());
+                    return Some(text.trim_start_matches('0').to_string()).filter(|t| !t.is_empty()).map(|ward| Hit { ward, near_line });
                 }
             }
         }
     }
     None
+}
+
+/// Metres from `p` to the nearest edge of any ring of one polygon (a local flat-earth
+/// approximation, fine over a city).
+fn distance_to_rings(rings: &Value, p: Point) -> f64 {
+    let (kx, ky) = (111_320.0 * p.lat.to_radians().cos(), 110_540.0);
+    let mut best = f64::INFINITY;
+    for ring in rings.as_array().into_iter().flatten() {
+        let pts: Vec<(f64, f64)> = ring
+            .as_array()
+            .map(|a| a.iter().filter_map(|c| Some(((c.get(0)?.as_f64()? - p.lon) * kx, (c.get(1)?.as_f64()? - p.lat) * ky))).collect())
+            .unwrap_or_default();
+        for w in pts.windows(2) {
+            let ((x1, y1), (x2, y2)) = (w[0], w[1]);
+            let (dx, dy) = (x2 - x1, y2 - y1);
+            let len2 = dx * dx + dy * dy;
+            let t = if len2 == 0.0 { 0.0 } else { (-(x1 * dx + y1 * dy) / len2).clamp(0.0, 1.0) };
+            let (cx, cy) = (x1 + t * dx, y1 + t * dy);
+            best = best.min((cx * cx + cy * cy).sqrt());
+        }
+    }
+    best
 }
 
 /// `rings` is [outer, hole, hole...]; inside means in the outer ring and in no hole.
@@ -77,6 +114,9 @@ mod tests {
         assert_eq!(at(5.0, 5.0), None, "inside the hole");
         assert_eq!(at(5.0, 45.0).as_deref(), Some("42"), "second part of a MultiPolygon");
         assert_eq!(at(5.0, 15.0), None, "between wards");
+        // 0.0001 degrees of longitude is about 8 m at this latitude: near the line; 2.0 is far from it.
+        assert!(ward_hit(&g, Point { lat: 2.0, lon: 0.0001 }).unwrap().near_line);
+        assert!(!ward_hit(&g, Point { lat: 2.0, lon: 2.0 }).unwrap().near_line);
         assert_eq!(ward_for(&json!({"nope": 1}), Point { lat: 1.0, lon: 1.0 }), None);
     }
 }

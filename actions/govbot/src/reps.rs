@@ -19,6 +19,9 @@ pub struct Location {
     /// Chicago ward number, when the point fell in a ward of the boundaries on this computer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ward: Option<String>,
+    /// True when the point is within about 50 m of the ward's boundary: say so, the ward may be next door.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ward_near_line: bool,
     pub sent_to_census: bool,
 }
 
@@ -94,6 +97,37 @@ fn politician(p: &Person, office: &'static str, label: &'static str, state: &str
     }
 }
 
+/// Everyone who holds a seat in one chamber, for ranking people against their peers:
+/// `lower` / `upper` (the state's own houses), `us_house` / `us_senate` (the whole national
+/// chamber, every state). `state` is the state asked about; it names the state roster.
+pub fn chamber(data_dir: &Path, state: &str, which: &str) -> anyhow::Result<Reps> {
+    roster::check_code(state)?;
+    let mut out = Reps {
+        schema: 1,
+        state: state.to_string(),
+        location: Location { method: "districts", lower: None, upper: None, congressional: None, point: None, ward: None, ward_near_line: false, sent_to_census: false },
+        politicians: vec![],
+        missing: vec![],
+        notes: vec![],
+    };
+    let (code, chamber, office, label): (&str, &str, &'static str, &'static str) = match which {
+        "lower" => (state, "lower", "state_house", "State House"),
+        "upper" => (state, "upper", "state_senate", "State Senate"),
+        "us_house" => ("us", "lower", "us_house", "U.S. House"),
+        "us_senate" => ("us", "upper", "us_senate", "U.S. Senate"),
+        other => anyhow::bail!("unknown chamber {other:?}: use lower, upper, us_house or us_senate"),
+    };
+    let r = roster::load_roster(data_dir, code)?;
+    for p in r.people.iter().filter(|p| p.chamber == chamber) {
+        let st = p.state.clone().unwrap_or_else(|| state.to_string());
+        out.politicians.push(politician(p, office, label, &st));
+    }
+    if out.politicians.is_empty() {
+        out.missing.push(Missing { office, district: None, reason: format!("The {code} roster has no members of that chamber.") });
+    }
+    Ok(out)
+}
+
 /// Resolve a location (already reduced to district numbers) against the rosters in
 /// `data_dir`. `state` is the lowercase two-letter code.
 pub fn lookup(data_dir: &Path, state: &str, location: Location) -> anyhow::Result<Reps> {
@@ -156,6 +190,22 @@ pub fn lookup(data_dir: &Path, state: &str, location: Location) -> anyhow::Resul
     if state_roster.is_err() {
         out.notes.push(format!("The {} roster is missing, so state legislators are not listed.", state.to_uppercase()));
     }
+    // Chicago: the ward (from a point) names an alderperson in the council's own roster
+    // (`roster/chi.json`, chamber "legislature", the seat is the ward number).
+    if let (Some(ward), "il") = (location.ward.as_deref(), state) {
+        match roster::load_roster(data_dir, crate::layout::CHICAGO) {
+            Err(_) => out.missing.push(Missing { office: "alderperson", district: Some(ward.into()), reason: "The Chicago City Council roster is not downloaded yet.".into() }),
+            Ok(r) => {
+                let found: Vec<&Person> = r.people.iter().filter(|p| p.district.as_deref().is_some_and(|d| same_district(d, ward))).collect();
+                if found.is_empty() {
+                    out.missing.push(Missing { office: "alderperson", district: Some(ward.into()), reason: format!("The council roster has no alderperson for ward {ward}.") });
+                }
+                for p in found {
+                    out.politicians.push(politician(p, "alderperson", "Alderperson", state));
+                }
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -216,7 +266,7 @@ mod tests {
     }
 
     fn loc(lower: &str, upper: &str, cd: Option<&str>) -> Location {
-        Location { method: "districts", lower: Some(lower.into()), upper: Some(upper.into()), congressional: cd.map(String::from), point: None, ward: None, sent_to_census: false }
+        Location { method: "districts", lower: Some(lower.into()), upper: Some(upper.into()), congressional: cd.map(String::from), point: None, ward: None, ward_near_line: false, sent_to_census: false }
     }
 
     #[test]
@@ -280,6 +330,7 @@ pub fn location_from_home(home: &crate::locate::Home) -> Location {
         congressional: pick("cd"),
         point: None,
         ward: None,
+        ward_near_line: false,
         sent_to_census: true,
     }
 }
