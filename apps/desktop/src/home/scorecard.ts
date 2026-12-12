@@ -289,7 +289,12 @@ type Card = Grades[string];
 function card(p: Audited, issues: string[], chamber: string, place = ""): Card {
   const att = attendance(p, place);
   const areas = [att, ...issues.map((i) => issueArea(p, i, !!att.billsOnly))];
-  const scored = areas.slice(1).filter((a) => a.value !== null) as (Area & { value: number })[];
+  // Issues graded on bills alone stay out of Politician Impact: it ranks against members
+  // whose issues come from votes and bills, and a bills-only number isn't comparable.
+  const graded = areas.slice(1).filter((a) => a.value !== null) as (Area & { value: number })[];
+  const scored = graded.filter((a) => !a.billsOnly);
+  const billsOnly = graded.length - scored.length;
+  const leftOut = billsOnly ? ` ${billsOnly === 1 ? "One issue graded on bills alone is" : `${billsOnly} issues graded on bills alone are`} left out of it, since a bills-only number isn't comparable with one from votes and bills.` : "";
   const w = RULES.impact;
   let value: number | null = null;
   let formula: string;
@@ -300,11 +305,13 @@ function card(p: Audited, issues: string[], chamber: string, place = ""): Card {
   } else if (att.value === null) {
     formula = "Not enough data: Politician Impact needs an attendance grade, and there isn't one.";
   } else if (!scored.length) {
-    formula = "Not enough data: Politician Impact needs at least one of your issues graded, and none has enough votes and bills.";
+    formula = billsOnly
+      ? `Not enough data: Politician Impact needs at least one of your issues graded on votes, and none is.${leftOut}`
+      : "Not enough data: Politician Impact needs at least one of your issues graded, and none has enough votes and bills.";
   } else {
     const avg = scored.reduce((s, a) => s + a.value, 0) / scored.length;
     value = w.attendance * att.value + w.issues * avg;
-    formula = `40% attendance (${pct(att.value)}) and 60% the average of ${plural(scored.length, "graded issue")} (${pct(avg)}). Score ${pct(value)}.`;
+    formula = `40% attendance (${pct(att.value)}) and 60% the average of ${plural(scored.length, "graded issue")} (${pct(avg)}). Score ${pct(value)}.${leftOut}`;
   }
   if (att.why) {
     // No roll calls at all: nothing on the card gets a number or a letter.

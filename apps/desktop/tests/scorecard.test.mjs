@@ -410,3 +410,22 @@ test("bills-only rows rank only among bills-only rows; under 5 of them, fixed cu
   assert.equal(few.letter, "A");
   assert.match(few.notes.at(-1), /^Only \d+ State House members? (is|are) graded on Housing by bills alone, fewer than 5, so this letter uses the fixed cutoffs/);
 });
+
+test("issues graded on bills alone stay out of Politician Impact", () => {
+  const five = (tag) => [3, 4, 6, 7, 8].map((n) => spon(n, "primary", [tag]));
+  const votes = [1, 2, 5, 9, 10].map((n) => vote(n, "yes"));
+  // Housing from votes and bills; schools from bills alone.
+  const p = person(votes, [...five("housing"), ...five("schools")].map((x, i) => ({ ...x, bill: { ...x.bill, id: `b${i}`, identifier: `HB${i}` } })));
+  const g = grade({ ...il, politicians: [p] }, ["housing", "schools"]).p1;
+  const [att, housing, schools] = g.areas;
+  assert.ok(!housing.billsOnly);
+  assert.ok(schools.billsOnly);
+  assert.equal(g.value, 0.4 * att.value + 0.6 * housing.value, "only the vote-based issue is averaged");
+  assert.match(g.formula, /average of 1 graded issue .*One issue graded on bills alone is left out of it/);
+  // Only bills-only issues: no Impact, and it says why.
+  const q = person(votes.map((v) => ({ ...v, bill: { ...v.bill, tags: ["other"] } })), five("schools"));
+  const h = grade({ ...il, politicians: [q] }, ["schools"]).p1;
+  assert.equal(h.areas[1].billsOnly, true);
+  assert.equal(h.impact, null);
+  assert.match(h.formula, /^Not enough data: Politician Impact needs at least one of your issues graded on votes, and none is\. One issue graded on bills alone is left out/);
+});
