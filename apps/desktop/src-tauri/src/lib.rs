@@ -50,6 +50,12 @@ fn home() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/"))
 }
 
+/// JSON text without a leading byte-order mark: Notepad on older Windows saves UTF-8 with one,
+/// and serde_json refuses it.
+pub(crate) fn without_bom(text: &str) -> &str {
+    text.strip_prefix('\u{FEFF}').unwrap_or(text)
+}
+
 /// A program's file name on this OS: `govbot` on Mac and Linux, `govbot.exe` on Windows.
 fn exe(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
@@ -77,6 +83,41 @@ fn installed_mcp() -> PathBuf {
     bin_dir().join(exe("govbot-mcp"))
 }
 
+/// %LOCALAPPDATA% on Windows (also set by the tests).
+pub(crate) fn local_app_data() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join("AppData").join("Local"))
+}
+
+/// The Microsoft Store (MSIX) build of Claude Desktop, if installed: its package folder in
+/// `<local>\Packages` (`Claude_<publisher id>`). Windows gives such an app its own copy of
+/// AppData, so its settings live in `LocalCache\Roaming\Claude` there, not in %APPDATA%,
+/// and Govbot reported it "Not installed".
+pub(crate) fn claude_store_package(local: &Path) -> Option<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(local.join("Packages"))
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().to_ascii_lowercase().starts_with("claude_"))
+        .map(|e| e.path())
+        .collect();
+    found.sort();
+    found.pop()
+}
+
+/// Claude Desktop's settings folder on Windows: the Store build's own AppData copy when that
+/// build is installed (and the older installer's isn't, unless the Store one has settings),
+/// else %APPDATA%\Claude.
+fn windows_desktop_dir(local: &Path, roaming: &Path) -> PathBuf {
+    if let Some(pkg) = claude_store_package(local) {
+        let dir = pkg.join("LocalCache").join("Roaming").join("Claude");
+        if dir.is_dir() || !local.join("AnthropicClaude").exists() {
+            return dir;
+        }
+    }
+    roaming.join("Claude")
+}
+
 /// Claude Desktop's settings folder: where it keeps `claude_desktop_config.json` and its
 /// extensions. Mac and Windows are Anthropic's builds; there is no official Linux build,
 /// and the community ones use `~/.config/Claude`.
@@ -84,10 +125,10 @@ fn claude_desktop_dir() -> PathBuf {
     if cfg!(target_os = "macos") {
         home().join("Library").join("Application Support").join("Claude")
     } else if cfg!(windows) {
-        std::env::var_os("APPDATA")
+        let roaming = std::env::var_os("APPDATA")
             .map(PathBuf::from)
-            .unwrap_or_else(|| home().join("AppData").join("Roaming"))
-            .join("Claude")
+            .unwrap_or_else(|| home().join("AppData").join("Roaming"));
+        windows_desktop_dir(&local_app_data(), &roaming)
     } else {
         std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
@@ -426,7 +467,7 @@ fn read_desktop_config() -> Result<Map<String, Value>, String> {
     let path = claude_desktop_config();
     match std::fs::read_to_string(&path) {
         Ok(text) if text.trim().is_empty() => Ok(Map::new()),
-        Ok(text) => match serde_json::from_str::<Value>(&text) {
+        Ok(text) => match serde_json::from_str::<Value>(without_bom(&text)) {
             Ok(Value::Object(m)) => Ok(m),
             // Never overwrite a config we can't read: the person may have hand-edited it.
             _ => Err(format!(
@@ -855,9 +896,21 @@ fn run_with_progress(app: &AppHandle, args: &[&str], spec: &str, code: &str) -> 
     });
     let mut lines = Vec::new();
     if let Some(s) = child.stderr.take() {
-        for line in BufReader::new(s).lines().map_while(Result::ok) {
-            let _ = app.emit("govbot-progress", Progress { code: code.to_string(), line: line.clone() });
-            lines.push(line);
+        // git's "Receiving objects: 12/400 (  3%)" redraws one line with `\r`, so read up to
+        // either line end: split on `\n` alone, the window saw nothing until the download ended.
+        let mut last_pct = None;
+        for piece in progress_pieces(BufReader::new(s)) {
+            let pct = git_percent(&piece);
+            if pct.is_some() {
+                if pct == last_pct {
+                    continue; // thousands of redraws; pass on each new percentage only
+                }
+                last_pct = pct;
+            }
+            let _ = app.emit("govbot-progress", Progress { code: code.to_string(), line: piece.clone() });
+            if pct.is_none() {
+                lines.push(piece);
+            }
         }
     }
     lines.extend(out_thread.join().unwrap_or_default());
@@ -869,6 +922,45 @@ fn run_with_progress(app: &AppHandle, args: &[&str], spec: &str, code: &str) -> 
     } else {
         Ok(text)
     }
+}
+
+/// The pieces of a stream split at `\n` or `\r`, empty ones dropped.
+fn progress_pieces<R: BufRead>(mut r: R) -> impl Iterator<Item = String> {
+    std::iter::from_fn(move || loop {
+        let mut buf = Vec::new();
+        let mut ended = false;
+        loop {
+            let avail = match r.fill_buf() {
+                Ok(a) if !a.is_empty() => a,
+                _ => {
+                    ended = true;
+                    break;
+                }
+            };
+            if let Some(i) = avail.iter().position(|&b| b == b'\n' || b == b'\r') {
+                buf.extend_from_slice(&avail[..i]);
+                r.consume(i + 1);
+                break;
+            }
+            let n = avail.len();
+            buf.extend_from_slice(avail);
+            r.consume(n);
+        }
+        let piece = String::from_utf8_lossy(&buf).trim().to_string();
+        if !piece.is_empty() {
+            return Some(piece);
+        }
+        if ended {
+            return None;
+        }
+    })
+}
+
+/// The percentage in a git progress line ("Receiving objects: 12/400 (  3%)").
+fn git_percent(line: &str) -> Option<u32> {
+    let rest = line.strip_prefix("Receiving objects:")?;
+    let open = rest.find('(')?;
+    rest[open + 1..].split('%').next()?.trim().parse().ok()
 }
 
 fn valid_code(code: &str) -> Result<(), String> {
@@ -1064,14 +1156,106 @@ pub fn run() {
         ])
         .setup(|app| {
             register_link_scheme(app);
+            fit_to_screen(app);
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running Govbot Desktop");
 }
 
+/// The window's size and smallest size from tauri.conf.json, in logical pixels.
+const WINDOW: (f64, f64) = (1040.0, 760.0);
+const WINDOW_MIN: (f64, f64) = (760.0, 560.0);
+
+/// Size and smallest size that fit a screen's usable area (logical pixels, the taskbar or
+/// Dock left out). Windows opens a window at its set size even when that's taller than the
+/// screen: on a 1920x1080 laptop at 150% the usable height is ~690, so Govbot's bottom edge
+/// (and its resize handle) started off-screen. `None` when the window already fits.
+fn fitted(work: (f64, f64)) -> Option<((f64, f64), (f64, f64))> {
+    if WINDOW.0 <= work.0 && WINDOW.1 <= work.1 {
+        return None;
+    }
+    let size = (WINDOW.0.min(work.0), WINDOW.1.min(work.1));
+    let min = (WINDOW_MIN.0.min(size.0), WINDOW_MIN.1.min(size.1));
+    Some((size, min))
+}
+
+/// Shrink the main window to its screen when it doesn't fit, and center it there.
+fn fit_to_screen(app: &tauri::App) {
+    use tauri::{LogicalSize, Manager};
+    let Some(win) = app.get_webview_window("main") else { return };
+    let Ok(Some(monitor)) = win.current_monitor() else { return };
+    let scale = monitor.scale_factor();
+    let area = monitor.work_area().size;
+    let Some((size, min)) = fitted((area.width as f64 / scale, area.height as f64 / scale)) else { return };
+    let _ = win.set_min_size(Some(LogicalSize::new(min.0, min.1)));
+    let _ = win.set_size(LogicalSize::new(size.0, size.1));
+    let _ = win.center();
+    connect::log("app", "window_fitted", json!({ "width": size.0, "height": size.1 }));
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_window_too_big_for_the_screen_is_shrunk_to_fit_it() {
+        assert_eq!(super::fitted((1920.0, 1040.0)), None, "a big screen keeps the set size");
+        // 1920x1080 at 150%: 1280 x ~690 usable. Height shrinks, width stays.
+        assert_eq!(super::fitted((1280.0, 690.0)), Some(((1040.0, 690.0), (760.0, 560.0))));
+        // 1366x768 at 150%: ~910 x 480 usable. The smallest size shrinks too, or the
+        // window couldn't be made to fit at all.
+        assert_eq!(super::fitted((910.0, 480.0)), Some(((910.0, 480.0), (760.0, 480.0))));
+    }
+
+    #[test]
+    fn the_fit_uses_the_window_size_set_in_tauri_conf() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let w = &conf["app"]["windows"][0];
+        let n = |k: &str| w[k].as_f64().unwrap();
+        assert_eq!(super::WINDOW, (n("width"), n("height")));
+        assert_eq!(super::WINDOW_MIN, (n("minWidth"), n("minHeight")));
+    }
+
+    #[test]
+    fn the_microsoft_store_claude_desktop_is_found_and_its_own_settings_folder_used() {
+        let t = std::env::temp_dir().join(format!("govbot-msix-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let (local, roaming) = (t.join("Local"), t.join("Roaming"));
+        std::fs::create_dir_all(&local).unwrap();
+        assert_eq!(super::claude_store_package(&local), None);
+        assert_eq!(super::windows_desktop_dir(&local, &roaming), roaming.join("Claude"), "the classic install");
+        let pkg = local.join("Packages").join("Claude_pzs8sxrjxfjjc");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::create_dir_all(local.join("Packages").join("Microsoft.WindowsCalculator_8wekyb3d8bbwe")).unwrap();
+        assert_eq!(super::claude_store_package(&local), Some(pkg.clone()));
+        let store_dir = pkg.join("LocalCache").join("Roaming").join("Claude");
+        assert_eq!(super::windows_desktop_dir(&local, &roaming), store_dir, "Store build only");
+        // Both installed: the older installer's folder wins until the Store build has settings.
+        std::fs::create_dir_all(local.join("AnthropicClaude")).unwrap();
+        assert_eq!(super::windows_desktop_dir(&local, &roaming), roaming.join("Claude"));
+        std::fs::create_dir_all(&store_dir).unwrap();
+        assert_eq!(super::windows_desktop_dir(&local, &roaming), store_dir);
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn download_progress_is_read_as_git_redraws_it() {
+        let raw = "🔁 Syncing 1 repos\n\nReceiving objects: 1/400 (  0%)\rReceiving objects: 12/400 (  3%)\r\
+                   Receiving objects: 400/400 (100%)... done.                    \n✅ il cloned\n";
+        let pieces: Vec<String> = super::progress_pieces(raw.as_bytes()).collect();
+        assert_eq!(pieces.len(), 5, "{pieces:?}");
+        assert_eq!(pieces[2], "Receiving objects: 12/400 (  3%)");
+        assert_eq!(super::git_percent(&pieces[2]), Some(3));
+        assert_eq!(super::git_percent(&pieces[3]), Some(100));
+        assert_eq!(super::git_percent("Receiving objects: 57..."), None, "no total yet");
+        assert_eq!(super::git_percent("✅ il cloned"), None);
+    }
+
+    #[test]
+    fn json_saved_with_a_byte_order_mark_is_read() {
+        assert_eq!(super::without_bom("\u{FEFF}{}"), "{}");
+        assert_eq!(super::without_bom("{}"), "{}");
+    }
+
     #[test]
     fn an_old_govbot_is_explained_in_plain_words() {
         let clap = "error: unrecognized subcommand 'issues'\n\nUsage: govbot [COMMAND]";

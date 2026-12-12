@@ -5,6 +5,7 @@
   // Tab stays inside it; the Explorer puts focus back on the row that opened it.
   import { invoke } from "@tauri-apps/api/core";
   import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+  import { revealLabel } from "../platform";
   import { onMount, tick } from "svelte";
   import { loadRoster, type Loaded as RosterLoaded } from "./rosterStore.ts";
   import { matchSponsor, partyShort, rosterCode, seatLabel } from "./people.ts";
@@ -43,7 +44,6 @@
   let panel: HTMLElement;
   let closeButton: HTMLButtonElement;
   const ACTIONS_SHOWN = 8;
-  const revealLabel = navigator.userAgent.includes("Mac") ? "Show in Finder" : "Show in folder";
 
   async function load() {
     loading = true;

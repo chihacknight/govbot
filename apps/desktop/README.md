@@ -154,7 +154,7 @@ situation the app doesn't handle yet is still on record.
 
 | State | How it's detected | Card shows | Actions |
 |---|---|---|---|
-| `not_installed` | Code: no `claude` on the login PATH. Desktop: no `Claude.app` (Mac), no `%LOCALAPPDATA%\AnthropicClaude` or settings folder (Windows), no settings folder (Linux) | Not installed | Get Claude ↗ |
+| `not_installed` | Code: no `claude` on the login PATH. Desktop: no `Claude.app` (Mac), no `%LOCALAPPDATA%\AnthropicClaude`, no Microsoft Store package (`%LOCALAPPDATA%\Packages\Claude_*`) and no settings folder (Windows), no settings folder (Linux) | Not installed | Get Claude ↗ |
 | `not_connected` | No `govbot` server in Claude Code's user config (`~/.claude.json`) / Claude Desktop's `mcpServers` | Not connected | Connect |
 | `connected` | Our entry (command = `~/.govbot/bin/govbot-mcp`), program present; Code: `claude mcp get` says `✔ Connected` | Connected | Disconnect |
 | `connected_via_extension` | Desktop only: the govbot `.mcpb` extension is installed and turned on | Connected (manage it in Claude's settings; it has its own folder setting the app can't change) | none |
@@ -226,12 +226,13 @@ The app keeps itself up to date with Tauri's updater (`src/updates.svelte.ts`,
    offline check stays silent.
 
 What each install type updates: Mac `.app` and Linux AppImage update
-in place. A Linux `.deb` installed system-wide may not be writable by the app; then the
+in place; on Windows the updater runs the new NSIS installer quietly (`installMode: passive`,
+per-user, so no admin prompt). A Linux `.deb` installed system-wide may not be writable by the app; then the
 banner links to the download page.
 
 **Releasing a version:** nothing to do. Every merge to main that changes the app (anything
 under `apps/desktop/` except Markdown and `screenshots/`) builds every platform, signs the
-update files (`*.app.tar.gz`, `.AppImage`, `.deb`, each with a `.sig`), writes `latest.json`
+update files (`*.app.tar.gz`, `-setup.exe`, `.AppImage`, `.deb`, each with a `.sig`), writes `latest.json`
 (`scripts/latest-json.py`), tags the merge commit `desktop-v<version>` and publishes it all as
 the repo's latest release, with the merged PRs as release notes. The version is MAJOR.MINOR from
 `src-tauri/tauri.conf.json` plus the next patch number after the newest release (0.1.1, 0.1.2 …),
@@ -257,15 +258,15 @@ the website's download page (`docs/src/download/index.md`) links through
 `releases/latest/download/<name>`. Mac builds are signed and notarized when the Apple secrets
 listed in the workflow are set.
 
-Next: a Windows build (add it back to the workflow matrix, NSIS, with signing), and the volunteer "Helper" screen (see the plan in the
+Next: signing the Windows installer (so SmartScreen stops warning), and the volunteer "Helper" screen (see the plan in the
 PR description).
 
 ## The folder
 
 The whole app points at one folder (the workspace). Data is downloaded to `<folder>/govbot_data`,
 and Connect passes the same folder to Claude as `GOVBOT_WORKSPACE`. **Change…** opens the system
-folder picker (`tauri-plugin-dialog`, permission `dialog:allow-open` only); **Show in Finder** uses the
-opener plugin. The choice is saved in `~/.govbot/desktop-settings.json` as `{ "workspace": "/abs/path" }`
+folder picker (`tauri-plugin-dialog`, permission `dialog:allow-open` only); **Show in Finder** (File Explorer on Windows) uses the
+opener plugin. Windows shows the folder's full path, not `~`. The choice is saved in `~/.govbot/desktop-settings.json` as `{ "workspace": "/abs/path" }`
 (`src-tauri/src/folder.rs`). The app only writes to the chosen folder and `~/.govbot`.
 
 - A picked folder must be an absolute path, a folder (made if missing), writable, not a drive root

@@ -48,13 +48,15 @@ fn saved_in(file: &Path) -> Result<Option<PathBuf>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{} couldn't be read: {e}", file.display())),
     };
+    let text = crate::without_bom(&text);
     if text.trim().is_empty() {
         return Ok(None);
     }
-    let value: Value = serde_json::from_str(&text)
+    let value: Value = serde_json::from_str(text)
         .map_err(|e| format!("{} isn't valid JSON: {e}", file.display()))?;
     let Some(raw) = value.get("workspace") else { return Ok(None) };
-    let path = PathBuf::from(raw.as_str().ok_or("the saved folder isn't text")?);
+    // An older Windows build saved the `\\?\C:\...` form `canonicalize` returns; read it plainly.
+    let path = dunce::simplified(Path::new(raw.as_str().ok_or("the saved folder isn't text")?)).to_path_buf();
     usable(&path)?;
     Ok(Some(path))
 }
@@ -82,8 +84,12 @@ pub fn workspace() -> PathBuf {
     current().0
 }
 
-/// A path for the window: the home folder shown as `~`.
+/// A path for the window: the home folder shown as `~` on Mac and Linux. Windows shows the
+/// full path, since `~` means nothing to most Windows users.
 pub fn shown(path: &Path) -> String {
+    if cfg!(windows) {
+        return path.display().to_string();
+    }
     match path.strip_prefix(home()) {
         Ok(rest) if rest.as_os_str().is_empty() => "~".into(),
         Ok(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
@@ -91,9 +97,15 @@ pub fn shown(path: &Path) -> String {
     }
 }
 
+/// A folder's real path, in the plain form (`C:\Users\...`, not Windows' `\\?\C:\Users\...`,
+/// which other programs and `cmd` can't use), or the path as given when it doesn't exist.
+fn real(p: &Path) -> PathBuf {
+    dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
 /// Whether two paths name the same folder (a trailing slash, `/tmp` vs `/private/tmp`).
 pub fn same_folder(a: &Path, b: &Path) -> bool {
-    let norm = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let norm = |p: &Path| real(p);
     a == b || norm(a) == norm(b)
 }
 
@@ -108,7 +120,11 @@ pub fn prepare(raw: &str) -> Result<PathBuf, String> {
     if path.parent().is_none() {
         return Err("Choose a folder inside the drive, not the drive itself.".into());
     }
-    let inside_settings = |p: &Path| p.starts_with(home().join(".govbot"));
+    // Both spellings of the settings folder: as written, and its real path (on Windows the
+    // real path also fixes the letter case, so `c:\users\jane\.govbot` is caught too).
+    let own = home().join(".govbot");
+    let own_real = real(&own);
+    let inside_settings = |p: &Path| p.starts_with(&own) || p.starts_with(&own_real);
     const OWN: &str = "That folder is where Govbot keeps its own settings. Choose another.";
     if inside_settings(&path) {
         return Err(OWN.into());
@@ -121,7 +137,7 @@ pub fn prepare(raw: &str) -> Result<PathBuf, String> {
     let probe = path.join(format!(".govbot-write-test-{}", std::process::id()));
     std::fs::write(&probe, "").map_err(|_| format!("Govbot can't write to {}. Choose another folder.", path.display()))?;
     let _ = std::fs::remove_file(&probe);
-    let real = path.canonicalize().map_err(|e| e.to_string())?;
+    let real = dunce::canonicalize(&path).map_err(|e| e.to_string())?;
     if inside_settings(&real) {
         return Err(OWN.into());
     }
