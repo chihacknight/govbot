@@ -140,8 +140,8 @@ fn chamber_name(state: &str, chamber: &str) -> String {
     match chamber {
         "us_house" => "U.S. House".into(),
         "us_senate" => "U.S. Senate".into(),
-        "lower" => format!("{} House", state.to_uppercase()),
-        _ => format!("{} Senate", state.to_uppercase()),
+        "lower" => format!("{} House", super::catalog_name(state)),
+        _ => format!("{} Senate", super::catalog_name(state)),
     }
 }
 
@@ -500,7 +500,11 @@ pub(crate) fn tag_job(app: &AppHandle, code: &str, tags: &[String], own: &HashMa
             o.sort();
             o.join(";")
         }),
-        title: if code == "chi" { "Finding Chicago council matters on your issues".into() } else { format!("Finding your bills in {}", super::catalog_name(code)) },
+        title: match code {
+            "chi" => "Finding Chicago council matters on your issues".into(),
+            "usa" => "Finding your bills in Congress".into(),
+            _ => format!("Finding your bills in {}", super::catalog_name(code)),
+        },
         tab: "home",
         journey_id: journey,
         steps: vec!["Finding your bills"],
