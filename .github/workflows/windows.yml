@@ -243,6 +243,54 @@ jobs:
       # With the install folder as NSIS lays it out, govbot.exe runs and the app loads; with
       # the programs alone, govbot.exe fails with STATUS_DLL_NOT_FOUND (0xC0000135 =
       # -1073741515) and the app (static C runtime) still loads.
+      # The runner's screen is small (1024x768), smaller than the window Govbot asks for, so this
+      # is the case fit_to_screen is for: the whole window, title bar included, must be on screen.
+      - name: Govbot Desktop's window fits a small screen, title bar included
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type @'
+          using System; using System.Runtime.InteropServices;
+          public static class W {
+            [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+            [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+          }
+          '@
+          [W]::SetProcessDPIAware() | Out-Null
+          $app = Start-Process "$env:GITHUB_WORKSPACE\apps\desktop\src-tauri\target\x86_64-pc-windows-msvc\release\govbot-desktop.exe" -PassThru
+          $t = [Diagnostics.Stopwatch]::StartNew()
+          while ($t.Elapsed.TotalSeconds -lt 60) {
+            $app.Refresh()
+            if ($app.MainWindowHandle -ne 0) { break }
+            Start-Sleep 1
+          }
+          if ($app.MainWindowHandle -eq 0) { throw 'no window in 60 s' }
+          Start-Sleep 8   # the fit runs in setup; let the page draw for the screenshot
+          $r = New-Object W+R
+          [W]::GetWindowRect($app.MainWindowHandle, [ref]$r) | Out-Null
+          $work = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+          "screen $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds), work area $work"
+          "window: left $($r.L) top $($r.T) right $($r.Rt) bottom $($r.B)"
+          $shot = New-Object System.Drawing.Bitmap ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width), ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height)
+          [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $shot.Size)
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\shots" -Force | Out-Null
+          $shot.Save("$env:RUNNER_TEMP\shots\govbot-desktop-window.png")
+          Get-Content "$env:USERPROFILE\.govbot\logs\desktop.log" -ErrorAction SilentlyContinue | Select-String window_fitted
+          Stop-Process -Id $app.Id -Force
+          # Windows 10/11 frames have an invisible resize border of a few px outside the visible
+          # edge; allow 10 px for it.
+          if ($r.T -lt $work.Top - 10 -or $r.B -gt $work.Bottom + 10 -or $r.L -lt $work.Left - 10 -or $r.Rt -gt $work.Right + 10) {
+            throw 'the window runs off the screen'
+          }
+      - name: Upload the window screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: govbot-desktop-window
+          path: ${{ runner.temp }}/shots/
+          if-no-files-found: ignore
       - name: The installed programs start on a Windows without the Visual C++ runtime
         shell: pwsh
         run: |
