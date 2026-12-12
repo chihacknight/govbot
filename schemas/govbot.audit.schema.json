@@ -509,6 +509,35 @@
                   }
                 }
               }
+            },
+            "reason": {
+              "description": "Why roll_calls is 0, else null.",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "code"
+                  ],
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        "speaker_not_listed",
+                        "joined_after_latest_votes",
+                        "none_found"
+                      ]
+                    },
+                    "started": {
+                      "type": "string"
+                    },
+                    "latest_roll_call": {
+                      "type": "string"
+                    }
+                  }
+                }
+              ]
             }
           }
         }

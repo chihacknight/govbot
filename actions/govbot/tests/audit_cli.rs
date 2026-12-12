@@ -296,3 +296,109 @@ fn a_ward_with_no_council_roster_says_why_and_chamber_refuses_a_location() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("can't be combined"), "{}", String::from_utf8_lossy(&out.stderr));
 }
+
+#[test]
+fn a_member_the_records_spell_with_a_middle_initial_still_gets_every_roll_call() {
+    let dir = tempfile::tempdir().unwrap();
+    // The bill names "Margaret Croke"; one roll call says "Croke, Margaret A", the next just "Croke".
+    let mut croke = person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12");
+    croke["other_names"] = serde_json::json!(["Croke, Margaret A"]);
+    il_workspace(dir.path(), vec![croke], "lower", "2026-05-29", &[("Croke, Margaret A", "yes")]);
+    let repos = dir.path().join("govbot_data/repos");
+    bill(&repos, "HB2", &[]);
+    let b2 = repos.join(d("il-104th/country:us/state:il/sessions/104th/bills/HB2"));
+    write(&b2.join("vote_event_logs.jsonl"), &vote_line("HB2", "2026-05-30", &[("Croke", "not voting")]));
+    let a = run_audit(dir.path(), &["--state", "il", "--chamber", "lower", "--tags", "housing"]);
+    let att = &a["politicians"][0]["attendance"];
+    assert_eq!(att["roll_calls"], 2, "both spellings are one person: {a}");
+    assert_eq!(att["not_voting"], 1);
+}
+
+#[test]
+fn a_member_with_no_roll_calls_gets_a_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut late = person("ocd-person/l", "Late Joiner", "Joiner", "lower", "40");
+    late["start"] = serde_json::json!("2026-09-01");
+    il_workspace(dir.path(), vec![person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12"), late], "lower", "2026-05-29", &[("Croke", "yes")]);
+    let a = run_audit(dir.path(), &["--state", "il", "--chamber", "lower", "--tags", "housing"]);
+    let people = a["politicians"].as_array().unwrap();
+    let croke = people.iter().find(|p| p["politician"]["name"] == "Margaret Croke").unwrap();
+    assert!(croke["attendance"]["reason"].is_null(), "{croke}");
+    let late = people.iter().find(|p| p["politician"]["name"] == "Late Joiner").unwrap();
+    let r = &late["attendance"]["reason"];
+    assert_eq!(r["code"], "joined_after_latest_votes", "{late}");
+    assert_eq!(r["started"], "2026-09-01");
+    assert_eq!(r["latest_roll_call"], "2026-05-29");
+}
+
+#[test]
+fn every_spelling_keeps_its_own_method_and_confidence() {
+    let dir = tempfile::tempdir().unwrap();
+    // "Margaret Croke" (bill line), an exact roster alias, an initial-only alias, and a bare surname.
+    let mut croke = person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12");
+    croke["other_names"] = serde_json::json!(["Croke, Margaret A", "Croke, M"]);
+    il_workspace(dir.path(), vec![croke], "lower", "2026-05-29", &[("Croke, Margaret A", "yes")]);
+    let repos = dir.path().join("govbot_data/repos");
+    for (id, who) in [("HB2", "Croke, M"), ("HB3", "Croke")] {
+        bill(&repos, id, &[("Margaret Croke", false)]);
+        let b = repos.join(d(&format!("il-104th/country:us/state:il/sessions/104th/bills/{id}")));
+        write(&b.join("vote_event_logs.jsonl"), &vote_line(id, "2026-05-30", &[(who, "yes")]));
+    }
+    let ws = dir.path().join("ws");
+    write(&ws.join(d("country:us/state:il/sessions/104th/tags/housing.tag.json")),
+        r#"{"tag_config":{"threshold":0.5},"bills":{"HB1":{"score":{"final_score":0.9}},"HB2":{"score":{"final_score":0.9}},"HB3":{"score":{"final_score":0.9}}},"scored_bills":["HB1","HB2","HB3"]}"#);
+    let a = run_audit(dir.path(), &["--state", "il", "--lower", "12", "--tags", "housing"]);
+    let votes = a["politicians"][0]["votes"].as_array().unwrap();
+    let by = |id: &str| votes.iter().find(|v| v["bill"]["identifier"] == id).unwrap_or_else(|| panic!("{id} missing: {a}"))["match"].clone();
+    let full = by("HB1");
+    let initial = by("HB2");
+    let bare = by("HB3");
+    eprintln!("full {full}\ninitial {initial}\nbare {bare}");
+    assert_ne!(full["confidence"], "medium", "{full}");
+    assert_eq!(bare["method"], "unique_surname_in_chamber");
+    assert_eq!(bare["confidence"], "high");
+    // The initial-only alias must not borrow the full name's confidence.
+    let rank = |c: &serde_json::Value| ["medium", "high", "exact"].iter().position(|x| c == x).unwrap();
+    assert!(rank(&initial["confidence"]) <= rank(&full["confidence"]), "{initial} vs {full}");
+}
+
+#[test]
+fn a_roster_alias_with_someone_elses_surname_is_not_merged_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut croke = person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12");
+    croke["other_names"] = serde_json::json!(["Zoe Other"]);
+    il_workspace(dir.path(), vec![croke, person("ocd-person/h2", "Zoe Other", "Other", "lower", "40")], "lower", "2026-05-29", &[("Margaret Croke", "yes"), ("Zoe Other", "no")]);
+    let a = run_audit(dir.path(), &["--state", "il", "--chamber", "lower", "--tags", "housing"]);
+    let croke = a["politicians"].as_array().unwrap().iter().find(|p| p["politician"]["name"] == "Margaret Croke").unwrap();
+    assert_eq!(croke["attendance"]["roll_calls"], 1, "Zoe's vote is not Margaret's: {croke}");
+}
+
+#[test]
+fn only_the_one_unaccounted_for_member_can_be_called_the_speaker() {
+    // Four seats; floor votes list three names. Croke, Other and Third are listed. Speaker (the fourth) is not.
+    let make = |dir: &std::path::Path, extra_zero: bool| {
+        let mut roster = vec![person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12"), person("ocd-person/h2", "Zoe Other", "Other", "lower", "40"),
+            person("ocd-person/h3", "Tom Third", "Third", "lower", "41"), person("ocd-person/h4", "Sam Speaker", "Speaker", "lower", "7")];
+        if extra_zero { roster.push(person("ocd-person/h5", "Una Unlisted", "Unlisted", "lower", "8")); }
+        // With a second member missing, a name the roster doesn't know keeps the count at seats - 1.
+        let rows: Vec<(&str, &str)> = if extra_zero { vec![("Croke", "yes"), ("Other", "yes"), ("Third", "yes"), ("Ghost", "yes")] } else { vec![("Croke", "yes"), ("Other", "yes"), ("Third", "yes")] };
+        il_workspace(dir, roster, "lower", "2026-05-29", &rows);
+        let repos = dir.join("govbot_data/repos");
+        for k in 0..10 {
+            let id = format!("HB{}", 10 + k);
+            bill(&repos, &id, &[]);
+            let b = repos.join(d(&format!("il-104th/country:us/state:il/sessions/104th/bills/{id}")));
+            write(&b.join("vote_event_logs.jsonl"), &vote_line(&id, "2026-05-30", &rows));
+        }
+        run_audit(dir, &["--state", "il", "--chamber", "lower", "--tags", "housing"])
+    };
+    let code = |a: &Value, name: &str| a["politicians"].as_array().unwrap().iter().find(|p| p["politician"]["name"] == name).unwrap()["attendance"]["reason"]["code"].clone();
+    let dir = tempfile::tempdir().unwrap();
+    let a = make(dir.path(), false);
+    assert_eq!(code(&a, "Sam Speaker"), "speaker_not_listed", "{a}");
+    // A second member with no rows: nobody can be told they are the Speaker.
+    let dir2 = tempfile::tempdir().unwrap();
+    let b = make(dir2.path(), true);
+    assert_eq!(code(&b, "Sam Speaker"), "none_found", "{b}");
+    assert_eq!(code(&b, "Una Unlisted"), "none_found", "{b}");
+}
