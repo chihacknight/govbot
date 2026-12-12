@@ -1,0 +1,450 @@
+//! Money for members of Congress: who gives to their campaign this cycle, from the FEC's
+//! OpenFEC API (api.open.fec.gov). Pass 1 of the "Audit your Politicians" donors plan: live
+//! data, fetched on request and saved in the workspace as `donors/<bioguide>.json` with the
+//! fetch time and FEC links, so the window can show its work and a second look costs nothing.
+//!
+//! Aggregates only. FEC law bars using individual contributors' names and addresses, so this
+//! keeps totals, PAC and party committee receipts (committees, not people) and the FEC's own
+//! sums by employer. No person's name or address is read or saved.
+//!
+//! - The bioguide id is turned into FEC candidate ids with the public-domain
+//!   unitedstates/congress-legislators file, saved as `donors/fec-ids.json` for a week.
+//! - One member costs 4 API calls: totals, the principal committee, employers, PAC receipts.
+//!   The FEC's DEMO_KEY allows about 10 calls an hour per address, so the window passes a key
+//!   when the person has one, and a saved answer is reused for a week.
+
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use super::{blocking, connect, workspace};
+
+const API: &str = "https://api.open.fec.gov/v1";
+const LEGISLATORS: &str = "https://unitedstates.github.io/congress-legislators/legislators-current.json";
+const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
+/// PAC receipts read per member, largest first (one page). The rest are counted in `pacs_read`.
+const PAC_ROWS: usize = 100;
+const TOP: usize = 10;
+
+fn donors_dir() -> PathBuf {
+    workspace().join("donors")
+}
+
+/// A bioguide id is one capital letter and six digits; anything else could be a path.
+fn bioguide_ok(id: &str) -> Result<(), String> {
+    let b = id.as_bytes();
+    if b.len() == 7 && b[0].is_ascii_uppercase() && b[1..].iter().all(u8::is_ascii_digit) {
+        Ok(())
+    } else {
+        Err(format!("{id:?} isn't a bioguide id"))
+    }
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// `YYYY-MM-DD` for a Unix time (days to civil date, proleptic Gregorian).
+fn date_of(secs: u64) -> String {
+    let z = (secs / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// The FEC's two-year cycle a date falls in: named by its even year.
+fn cycle_of(date: &str) -> u32 {
+    let y: u32 = date.get(..4).and_then(|y| y.parse().ok()).unwrap_or(2026);
+    y + y % 2
+}
+
+/// The candidate id for the seat held now: `H` for the House, `S` for the Senate, in the
+/// member's state. The file lists every id a person ever ran under (Durbin has a House one,
+/// Krishnamoorthi a Senate one too); the last matching one is the newest.
+fn pick_fec_id<'a>(ids: &'a [String], chamber: &str, state: &str) -> Option<&'a str> {
+    let office = if chamber == "upper" || chamber == "us_senate" { 'S' } else { 'H' };
+    let st = state.to_ascii_uppercase();
+    ids.iter()
+        .map(String::as_str)
+        .filter(|id| id.starts_with(office) && id.get(2..4) == Some(st.as_str()))
+        .last()
+}
+
+/// `{bioguide: {fec: [..], opensecrets}}` from congress-legislators' file.
+fn id_map(legislators: &Value) -> Value {
+    let mut out = Map::new();
+    for p in legislators.as_array().into_iter().flatten() {
+        let id = &p["id"];
+        if let Some(b) = id["bioguide"].as_str() {
+            out.insert(b.into(), json!({ "fec": id["fec"], "opensecrets": id["opensecrets"] }));
+        }
+    }
+    Value::Object(out)
+}
+
+/// Employers that say who doesn't have one. The FEC sums them like firms; they aren't.
+fn not_an_employer(name: &str) -> bool {
+    const NONE: &[&str] = &[
+        "", "NONE", "N/A", "NA", "NOT EMPLOYED", "UNEMPLOYED", "SELF", "SELF EMPLOYED", "SELF-EMPLOYED",
+        "RETIRED", "HOMEMAKER", "STUDENT", "INFORMATION REQUESTED", "INFORMATION REQUESTED PER BEST EFFORTS",
+        "REQUESTED", "NOT PROVIDED", "DISABLED",
+    ];
+    NONE.contains(&name)
+}
+
+/// One firm under one name: "KIRKLAND & ELLIS LLP" and "KIRKLAND & ELLIS" add up.
+fn employer_key(name: &str) -> String {
+    let mut n = name.trim().to_ascii_uppercase().replace('.', "").replace(',', " ");
+    for end in [" LLP", " LLC", " INC", " CORP", " CORPORATION", " CO", " LTD", " PC", " PLLC"] {
+        let t = n.trim_end().to_string();
+        n = t.strip_suffix(end).map(str::to_string).unwrap_or(t);
+    }
+    n.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The top employers from `schedule_a/by_employer` rows, with no-employer answers left out
+/// and spellings of one firm added up.
+fn top_employers(rows: &[Value]) -> Vec<Value> {
+    let mut sums: Vec<(String, f64, u64)> = Vec::new();
+    for r in rows {
+        let key = employer_key(r["employer"].as_str().unwrap_or(""));
+        if not_an_employer(&key) {
+            continue;
+        }
+        let (t, c) = (r["total"].as_f64().unwrap_or(0.0), r["count"].as_u64().unwrap_or(0));
+        match sums.iter_mut().find(|s| s.0 == key) {
+            Some(s) => (s.1, s.2) = (s.1 + t, s.2 + c),
+            None => sums.push((key, t, c)),
+        }
+    }
+    sums.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    sums.into_iter().take(TOP).map(|(name, total, count)| json!({ "name": name, "total": total, "count": count })).collect()
+}
+
+/// PAC receipts (Form 3 line 11C, from other political committees) summed by giver, with
+/// each one's FEC page and the filings the money was reported in.
+fn top_pacs(rows: &[Value]) -> Vec<Value> {
+    struct Pac {
+        name: String,
+        id: String,
+        total: f64,
+        count: u64,
+        filings: Vec<String>,
+    }
+    let mut pacs: Vec<Pac> = Vec::new();
+    for r in rows {
+        if r["memo_code"].as_str() == Some("X") {
+            continue; // a memo line repeats money counted elsewhere
+        }
+        let name = r["contributor_name"].as_str().unwrap_or("").trim().to_string();
+        let id = r["contributor_id"].as_str().unwrap_or("").to_string();
+        let amount = r["contribution_receipt_amount"].as_f64().unwrap_or(0.0);
+        let key = if id.is_empty() { &name } else { &id };
+        let i = match pacs.iter().position(|p| if id.is_empty() { &p.name == key } else { &p.id == key }) {
+            Some(i) => i,
+            None => {
+                pacs.push(Pac { name, id: id.clone(), total: 0.0, count: 0, filings: Vec::new() });
+                pacs.len() - 1
+            }
+        };
+        let p = &mut pacs[i];
+        p.total += amount;
+        p.count += 1;
+        if let Some(u) = r["pdf_url"].as_str() {
+            if !p.filings.iter().any(|f| f == u) {
+                p.filings.push(u.to_string());
+            }
+        }
+    }
+    pacs.sort_by(|a, b| b.total.total_cmp(&a.total).then(a.name.cmp(&b.name)));
+    pacs.into_iter()
+        .take(TOP)
+        .map(|p| {
+            let url = (!p.id.is_empty()).then(|| format!("https://www.fec.gov/data/committee/{}/", p.id));
+            json!({ "name": p.name, "committee_id": p.id, "total": p.total, "count": p.count, "fec_url": url, "filings": p.filings })
+        })
+        .collect()
+}
+
+/// The saved answer, built from the four API answers. Pure, so the tests cover it.
+#[allow(clippy::too_many_arguments)]
+fn summary(bioguide: &str, cand: &str, opensecrets: Option<&str>, cycle: u32, fetched: u64, totals: &Value, committee: &Value, employers: &Value, pacs: &Value) -> Value {
+    let t = &totals["results"][0];
+    let num = |k: &str| t[k].as_f64();
+    let com_id = committee["committee_id"].as_str().unwrap_or("");
+    let pac_rows = pacs["results"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let emp_rows = employers["results"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let fec = "https://www.fec.gov/data";
+    json!({
+        "schema": 1,
+        "bioguide": bioguide,
+        "fec_candidate_id": cand,
+        "committee": { "id": com_id, "name": committee["name"], "fec_url": format!("{fec}/committee/{com_id}/?cycle={cycle}") },
+        "cycle": cycle,
+        "fetched_at": fetched,
+        "fetched": date_of(fetched),
+        "source": "OpenFEC API, api.open.fec.gov (live data)",
+        "totals": {
+            "receipts": num("receipts"),
+            "individuals": num("individual_contributions"),
+            "pacs": num("other_political_committee_contributions"),
+            "parties": num("political_party_committee_contributions"),
+            "candidate": num("candidate_contribution"),
+            "coverage_start": t["coverage_start_date"].as_str().and_then(|d| d.get(..10)),
+            "coverage_end": t["coverage_end_date"].as_str().and_then(|d| d.get(..10)),
+            "last_report": t["last_report_type_full"],
+        },
+        "top_pacs": top_pacs(pac_rows),
+        "pacs_read": { "rows": pac_rows.len(), "of": pacs["pagination"]["count"] },
+        "top_employers": top_employers(emp_rows),
+        "links": {
+            "fec_candidate": format!("{fec}/candidate/{cand}/?cycle={cycle}&election_full=false"),
+            "fec_pacs": format!("{fec}/receipts/?committee_id={com_id}&two_year_transaction_period={cycle}&line_number=F3-11C"),
+            "fec_employers": format!("{fec}/receipts/individual-contributions/?committee_id={com_id}&two_year_transaction_period={cycle}"),
+            "opensecrets": opensecrets.map(|c| format!("https://www.opensecrets.org/members-of-congress/summary?cid={c}")),
+        },
+    })
+}
+
+/// A saved file younger than a week, or any saved file when `stale_ok`.
+fn read_saved(file: &Path, stale_ok: bool) -> Option<Value> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    let age = now_secs().saturating_sub(v["fetched_at"].as_u64()?);
+    (v["schema"] == 1 && (stale_ok || age < KEEP.as_secs())).then_some(v)
+}
+
+fn save(file: &Path, v: &Value) -> Result<(), String> {
+    std::fs::create_dir_all(file.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
+    let tmp = file.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(v).unwrap_or_default()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, file).map_err(|e| e.to_string())
+}
+
+async fn get(client: &reqwest::Client, url: &str) -> Result<Value, String> {
+    let r = client.get(url).send().await.map_err(|e| format!("couldn't reach the FEC: {e}"))?;
+    match r.status().as_u16() {
+        200 => r.json().await.map_err(|e| format!("the FEC's answer wasn't JSON: {e}")),
+        429 => Err("The FEC's demo key allows about 10 requests an hour. Try again in an hour, or add a free api.data.gov key.".into()),
+        403 => Err("The FEC refused the API key.".into()),
+        s => Err(format!("the FEC answered {s}")),
+    }
+}
+
+fn client() -> Result<reqwest::Client, String> {
+    // reqwest is built without a TLS provider of its own (as for the updater): use ring.
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    reqwest::Client::builder()
+        .user_agent("govbot-desktop")
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+async fn fec_ids(client: &reqwest::Client, dir: &Path) -> Result<Value, String> {
+    let file = dir.join("fec-ids.json");
+    if let Some(v) = read_saved(&file, false) {
+        return Ok(v);
+    }
+    let fresh = async {
+        let r = client.get(LEGISLATORS).send().await.map_err(|e| e.to_string())?;
+        let list: Value = r.error_for_status().map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+        Ok::<_, String>(json!({ "schema": 1, "fetched_at": now_secs(), "source": LEGISLATORS, "ids": id_map(&list) }))
+    };
+    match fresh.await {
+        Ok(v) => {
+            save(&file, &v)?;
+            Ok(v)
+        }
+        Err(e) => read_saved(&file, true).ok_or(format!("couldn't get the FEC ids of members of Congress: {e}")),
+    }
+}
+
+async fn fetch(bioguide: &str, chamber: &str, state: &str, key: &str) -> Result<Value, String> {
+    let dir = donors_dir();
+    let client = client()?;
+    let ids = fec_ids(&client, &dir).await?;
+    let entry = &ids["ids"][bioguide];
+    let list: Vec<String> = entry["fec"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+    let cand = pick_fec_id(&list, chamber, state).ok_or(format!("no FEC candidate id for {bioguide}"))?;
+    let fetched = now_secs();
+    let cycle = cycle_of(&date_of(fetched));
+    let k = format!("api_key={key}");
+    let totals = get(&client, &format!("{API}/candidate/{cand}/totals/?{k}&cycle={cycle}&election_full=false")).await?;
+    let coms = get(&client, &format!("{API}/candidate/{cand}/committees/?{k}&designation=P&cycle={cycle}")).await?;
+    let committee = coms["results"][0].clone();
+    let com = committee["committee_id"].as_str().ok_or(format!("the FEC lists no campaign committee for {cand} in {cycle}"))?;
+    let employers = get(&client, &format!("{API}/schedules/schedule_a/by_employer/?{k}&committee_id={com}&cycle={cycle}&sort=-total&per_page=40")).await?;
+    let pacs = get(&client, &format!("{API}/schedules/schedule_a/?{k}&committee_id={com}&two_year_transaction_period={cycle}&line_number=F3-11C&sort=-contribution_receipt_amount&per_page={PAC_ROWS}")).await?;
+    let v = summary(bioguide, cand, entry["opensecrets"].as_str(), cycle, fetched, &totals, &committee, &employers, &pacs);
+    save(&dir.join(format!("{bioguide}.json")), &v)?;
+    Ok(v)
+}
+
+/// A member's money this cycle, as `donors/<bioguide>.json` holds it. A saved answer under a
+/// week old is used as is unless `refresh`; when the FEC can't be reached (or the demo key is
+/// used up), an older saved answer is returned with `"stale": true` and the reason.
+#[tauri::command]
+pub async fn donors(bioguide: String, chamber: String, state: String, key: Option<String>, refresh: bool) -> Result<Value, String> {
+    bioguide_ok(&bioguide)?;
+    let file = donors_dir().join(format!("{bioguide}.json"));
+    if !refresh {
+        if let Some(v) = blocking({
+            let f = file.clone();
+            move || read_saved(&f, false)
+        })
+        .await
+        {
+            return Ok(v);
+        }
+    }
+    let key = key.filter(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric())).unwrap_or_else(|| "DEMO_KEY".into());
+    match fetch(&bioguide, &chamber, &state, &key).await {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            connect::log("app", "donors_failed", json!({ "bioguide": bioguide, "error": e }));
+            match read_saved(&file, true) {
+                Some(mut v) => {
+                    v["stale"] = json!(e);
+                    Ok(v)
+                }
+                None => Err(e),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bioguide_id_is_a_letter_and_six_digits() {
+        assert!(bioguide_ok("K000391").is_ok());
+        for bad in ["", "k000391", "K00039", "K0003911", "../x", "K00039a", "KK00391"] {
+            assert!(bioguide_ok(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn dates_and_cycles() {
+        assert_eq!(date_of(0), "1970-01-01");
+        assert_eq!(date_of(1_765_584_000), "2025-12-13");
+        assert_eq!(date_of(951_782_400), "2000-02-29");
+        assert_eq!(cycle_of("2025-12-13"), 2026);
+        assert_eq!(cycle_of("2026-12-12"), 2026);
+        assert_eq!(cycle_of("2027-01-02"), 2028);
+    }
+
+    #[test]
+    fn the_id_for_the_seat_held_now() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let raja = s(&["H6IL08147", "S6IL00482"]);
+        assert_eq!(pick_fec_id(&raja, "lower", "il"), Some("H6IL08147"));
+        assert_eq!(pick_fec_id(&raja, "upper", "IL"), Some("S6IL00482"));
+        let durbin = s(&["S6IL00151", "H2IL20026"]);
+        assert_eq!(pick_fec_id(&durbin, "us_senate", "il"), Some("S6IL00151"));
+        assert_eq!(pick_fec_id(&s(&["H8CA01109", "H0IL05096"]), "lower", "il"), Some("H0IL05096"), "the member's own state");
+        assert_eq!(pick_fec_id(&s(&["S6IL00151"]), "lower", "il"), None);
+        assert_eq!(pick_fec_id(&[], "lower", "il"), None);
+    }
+
+    #[test]
+    fn ids_by_bioguide() {
+        let list = json!([
+            {"id": {"bioguide": "K000391", "fec": ["H6IL08147"], "opensecrets": "N00033240"}},
+            {"id": {"bioguide": "X000001"}},
+            {"name": "no id"}
+        ]);
+        let m = id_map(&list);
+        assert_eq!(m["K000391"]["fec"][0], "H6IL08147");
+        assert_eq!(m["K000391"]["opensecrets"], "N00033240");
+        assert!(m["X000001"]["fec"].is_null());
+        assert_eq!(m.as_object().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn employers_leave_out_no_employer_and_add_up_one_firm() {
+        let rows: Vec<Value> = serde_json::from_value(json!([
+            {"employer": "NOT EMPLOYED", "total": 677791.0, "count": 738},
+            {"employer": "SELF EMPLOYED", "total": 386730.0, "count": 184},
+            {"employer": "KIRKLAND & ELLIS", "total": 127500.0, "count": 42},
+            {"employer": "RETIRED", "total": 65700.0, "count": 26},
+            {"employer": "KIRKLAND & ELLIS LLP", "total": 43625.0, "count": 23},
+            {"employer": "Northwestern University", "total": 15500.0, "count": 9},
+            {"employer": "SIDLEY AUSTIN, L.L.P.", "total": 13200.0, "count": 4},
+            {"employer": null, "total": 5.0, "count": 1}
+        ]))
+        .unwrap();
+        let top = top_employers(&rows);
+        assert_eq!(top.len(), 3, "{top:?}");
+        assert_eq!(top[0], json!({"name": "KIRKLAND & ELLIS", "total": 171125.0, "count": 65}));
+        assert_eq!(top[1]["name"], "NORTHWESTERN UNIVERSITY");
+        assert_eq!(top[2]["name"], "SIDLEY AUSTIN");
+    }
+
+    #[test]
+    fn pacs_add_up_by_committee_and_skip_memo_lines() {
+        let rows: Vec<Value> = serde_json::from_value(json!([
+            {"contributor_name": "HALLMARK CARDS, INC. PAC (HALLPAC)", "contributor_id": "C00000059", "contribution_receipt_amount": 5000.0, "pdf_url": "https://docquery.fec.gov/a", "memo_code": null},
+            {"contributor_name": "REALTORS PAC", "contributor_id": "C00030718", "contribution_receipt_amount": 3500.0, "pdf_url": "https://docquery.fec.gov/b"},
+            {"contributor_name": "HALLMARK CARDS INC PAC", "contributor_id": "C00000059", "contribution_receipt_amount": 2500.0, "pdf_url": "https://docquery.fec.gov/b"},
+            {"contributor_name": "REALTORS PAC", "contributor_id": "C00030718", "contribution_receipt_amount": 9999.0, "memo_code": "X"},
+            {"contributor_name": "NO ID PAC", "contributor_id": null, "contribution_receipt_amount": 100.0}
+        ]))
+        .unwrap();
+        let top = top_pacs(&rows);
+        assert_eq!(top.len(), 3);
+        assert_eq!(top[0]["total"], 7500.0);
+        assert_eq!(top[0]["count"], 2);
+        assert_eq!(top[0]["fec_url"], "https://www.fec.gov/data/committee/C00000059/");
+        assert_eq!(top[0]["filings"], json!(["https://docquery.fec.gov/a", "https://docquery.fec.gov/b"]));
+        assert_eq!(top[1]["total"], 3500.0, "the memo line isn't counted again");
+        assert!(top[2]["fec_url"].is_null());
+    }
+
+    #[test]
+    fn the_saved_answer_has_totals_links_and_no_people() {
+        let totals = json!({"results": [{"receipts": 3916222.12, "individual_contributions": 3163235.47, "other_political_committee_contributions": 366600.0, "political_party_committee_contributions": 0.0, "candidate_contribution": 0.0, "coverage_start_date": "2025-01-01T00:00:00", "coverage_end_date": "2026-09-30T00:00:00", "last_report_type_full": "OCTOBER QUARTERLY"}]});
+        let committee = json!({"committee_id": "C00575092", "name": "FRIENDS OF RAJA FOR CONGRESS"});
+        let employers = json!({"results": [{"employer": "KIRKLAND & ELLIS", "total": 127500.0, "count": 42}]});
+        let pacs = json!({"pagination": {"count": 121}, "results": [{"contributor_name": "HALLPAC", "contributor_id": "C00000059", "contribution_receipt_amount": 5000.0}]});
+        let v = summary("K000391", "H6IL08147", Some("N00033240"), 2026, 1_765_584_000, &totals, &committee, &employers, &pacs);
+        assert_eq!(v["fetched"], "2025-12-13");
+        assert_eq!(v["totals"]["pacs"], 366600.0);
+        assert_eq!(v["totals"]["coverage_end"], "2026-09-30");
+        assert_eq!(v["pacs_read"], json!({"rows": 1, "of": 121}));
+        assert_eq!(v["committee"]["fec_url"], "https://www.fec.gov/data/committee/C00575092/?cycle=2026");
+        assert_eq!(v["links"]["opensecrets"], "https://www.opensecrets.org/members-of-congress/summary?cid=N00033240");
+        assert!(v["links"]["fec_pacs"].as_str().unwrap().contains("line_number=F3-11C"));
+        let text = v.to_string();
+        for field in ["contributor_first_name", "contributor_street", "contributor_zip", "contributor_occupation"] {
+            assert!(!text.contains(field), "{field}");
+        }
+        let none = summary("K000391", "H6IL08147", None, 2026, 0, &json!({}), &json!({}), &json!({}), &json!({}));
+        assert!(none["links"]["opensecrets"].is_null());
+        assert_eq!(none["top_pacs"], json!([]));
+    }
+
+    #[test]
+    fn a_saved_answer_is_kept_a_week() {
+        let d = std::env::temp_dir().join(format!("govbot-donors-{}", std::process::id()));
+        let f = d.join("K000391.json");
+        assert!(read_saved(&f, true).is_none(), "never fetched");
+        save(&f, &json!({"schema": 1, "fetched_at": now_secs() - 3600})).unwrap();
+        assert!(read_saved(&f, false).is_some());
+        save(&f, &json!({"schema": 1, "fetched_at": now_secs() - 8 * 86_400})).unwrap();
+        assert!(read_saved(&f, false).is_none(), "older than a week");
+        assert!(read_saved(&f, true).is_some(), "but kept for when the FEC can't be reached");
+        std::fs::write(&f, "{ nope").unwrap();
+        assert!(read_saved(&f, true).is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
