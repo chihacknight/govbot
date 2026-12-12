@@ -240,11 +240,30 @@
       getting = false;
       return;
     }
+    await tagChicago(g);
+    if (g !== gen) return;
     draft.scored = scoredKey(draft);
     getting = false;
     finish(true);
   }
 
+  /** A Chicago ward: the City Council's matters on the issues too (after the state). Best effort: when the
+   *  council's data isn't on this computer yet the Chicago card says it has nothing scored. */
+  async function tagChicago(g: number) {
+    if (!(mine?.ward || draft.ward) || g !== gen) return;
+    try {
+      noteOurs(forgets, JSON.parse(await invoke<string>("my_tag", { code: "chi", tags: draft.issues, own: ownOf(draft), journeyId: journeyOf(draft) })));
+    } catch {
+      // Not downloaded, or stopped: the card explains.
+    }
+  }
+  async function chicagoThenFinish() {
+    getting = true;
+    const g = gen;
+    await tagChicago(g);
+    getting = false;
+    if (g === gen) finish(true);
+  }
   $effect(() => {
     // A returning person whose data is all here goes straight to the dashboard.
     // Same state and issues as last scored: the definitions check on the dashboard decides
@@ -288,6 +307,8 @@
       refreshing = true;
       const got = JSON.parse(await invoke<string>("my_tag", { code: m.state, tags: m.issues, own: ownOf(m), journeyId: journeyOf(m) }));
       noteOurs(f, got);
+      if (g !== gen) return;
+      if (m.ward) await tagChicago(g);
       if (g !== gen) return;
       const next: Mine = { ...m, presets: presetsOf(got) ?? presetsOf(answer) };
       next.scored = scoredKey(next);
@@ -365,7 +386,14 @@
       return;
     }
     if (what === "districts") {
-      finish(true);
+      // A ward newly found: the council's matters get scored too.
+      if (draft.ward && draft.ward !== mine?.ward) {
+        stopWork();
+        void go("get");
+        void chicagoThenFinish();
+      } else {
+        finish(true);
+      }
       return;
     }
     stopWork();

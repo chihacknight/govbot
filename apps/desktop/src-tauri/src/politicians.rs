@@ -500,7 +500,7 @@ pub(crate) fn tag_job(app: &AppHandle, code: &str, tags: &[String], own: &HashMa
             o.sort();
             o.join(";")
         }),
-        title: format!("Finding your bills in {}", super::catalog_name(code)),
+        title: if code == "chi" { "Finding Chicago council matters on your issues".into() } else { format!("Finding your bills in {}", super::catalog_name(code)) },
         tab: "home",
         journey_id: journey,
         steps: vec!["Finding your bills"],
