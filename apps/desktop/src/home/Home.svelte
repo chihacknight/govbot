@@ -8,6 +8,11 @@
   import ConnectBanner from "./ConnectBanner.svelte";
   import Placeholder from "./Placeholder.svelte";
   import MyPoliticians from "../politicians/MyPoliticians.svelte";
+  import { byOffice, type Audit } from "../politicians/audit.ts";
+  import type { BillRef } from "../explorer/explorer.ts";
+  import Scorecard from "./Scorecard.svelte";
+  import Recommended from "./Recommended.svelte";
+  import { grade } from "./scorecard.ts";
 
   /** Where the person lives: districts only, the address itself is never kept. */
   export type HomeDistricts = { state: string; lower: string; upper: string; cd: string; ward?: string; point?: { lat: number; lon: number } };
@@ -25,8 +30,24 @@
 <ConnectBanner connected={claude} {onconnect} />
 
 <!-- Stands in for "Where do you live?", the issue chips and the dashboard until they are built here. -->
-<MyPoliticians {jurisdictions} {download} {progress} {claude} />
-
-<Placeholder name="Scorecards" owner="explorer" props="Scorecard politician audited grades; Sources drawer" />
-<Placeholder name="Recommended bill updates" owner="explorer" props="Recommended audit issues" />
+<MyPoliticians {jurisdictions} {download} {progress} {claude}>
+  {#snippet dashboard(audit: Audit, issues: string[], open: (b: BillRef) => void)}
+    {@const grades = grade(audit, issues)}
+    <div class="scorecards">
+      {#each [...audit.politicians].sort(byOffice) as p (p.politician.id)}
+        <Scorecard politician={p.politician} {grades} />
+      {/each}
+    </div>
+    <Recommended {audit} {issues} {open} />
+  {/snippet}
+</MyPoliticians>
 <Placeholder name="Executive orders" owner="p2p" props="ExecOrders issues" />
+
+<style>
+  .scorecards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+    gap: 16px;
+    margin: 12px 0 24px;
+  }
+</style>
