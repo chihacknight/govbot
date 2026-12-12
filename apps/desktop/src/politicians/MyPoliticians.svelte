@@ -15,7 +15,7 @@
   import type { BillRef } from "../explorer/explorer.ts";
   import type { Person, Roster } from "../explorer/people.ts";
   import { day, FEED_LABEL, askClaude, billRef, byOffice, coverageLine, gaps, initials, matchNote, missedLine, readAudit, sourceLine, sponsoredFirst, type Audit } from "./audit.ts";
-  import { ISSUES, MINE_KEY, issueLabel, OURS_KEY, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress, type Mine } from "./mine.ts";
+  import { ISSUES, MINE_KEY, chipText, OURS_KEY, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress, type Mine } from "./mine.ts";
   import { congress, getCongress, resetCongress } from "./congress.svelte.ts";
 
   type Props = {
@@ -104,16 +104,23 @@
   let looking = $state(false);
   let lookupError = $state("");
   let lookupNote = $state("");
+  let lookupStatus = $state("");
   async function lookUp() {
     looking = true;
+    lookupStatus = "Looking up…";
     lookupError = "";
     lookupNote = "";
     try {
       const got = fromLocate(await invoke<string>("locate_address", { address }));
       if (!got) throw new Error("the lookup's answer couldn't be read");
-      if (!states.some((s) => s.code === got.state)) throw new Error(`Govbot doesn't have ${got.state.toUpperCase()} yet`);
+      // The state list may still be loading (a first run): only a loaded list can say "not here".
+      if (states.length && !states.some((s) => s.code === got.state)) throw new Error(`Govbot doesn't have ${got.state.toUpperCase()} yet`);
       const sameState = got.state === draft.state;
-      if (!rosters[got.state]) await loadRosters(got.state);
+      if (!rosters[got.state]) {
+        lookupStatus = `Getting ${nameOf(got.state)}'s list of officials…`;
+        await loadRosters(got.state);
+        if (!rosters[got.state]) throw new Error(rosterError.replace(/^Error: /, "") || `Couldn't get ${nameOf(got.state)}'s list of officials.`);
+      }
       const st = rosters[got.state] ?? [];
       const us = rosters.us ?? [];
       // The roster's spelling of each district; one the lookup didn't find keeps the person's pick.
@@ -152,11 +159,11 @@
         lookupNote = `The lookup didn't find your ${missing.join(", ")} district${missing.length > 1 ? "s" : ""}: please pick ${missing.length > 1 ? "them" : "it"} below.`;
         manualOpen = true;
       }
+      // Answered: the address is dropped. After an error it stays, so it can be tried again.
+      address = "";
     } catch (e) {
       lookupError = String(e).replace(/^Error: /, "");
     } finally {
-      // The address is dropped once it's answered, whether or not the lookup worked.
-      address = "";
       asking = false;
       looking = false;
     }
@@ -535,6 +542,7 @@
           <p class="notice" id="address-notice" role="alert">Look this up with the U.S. Census? Only the address is sent; it isn't saved.</p>
           <div class="row">
             <button class="primary sm" disabled={looking}>{looking ? "Looking up…" : "Yes, look it up"}</button>
+            {#if looking}<span class="small" role="status">{lookupStatus}</span>{/if}
             <button type="button" class="ghost sm" disabled={looking} onclick={() => { asking = false; address = ""; manualOpen = true; }}>No, pick my districts</button>
           </div>
         {:else}
@@ -614,10 +622,10 @@
     <p class="lede">Choose a few. Govbot finds the bills about them on your computer.</p>
     <div class="chips" role="group" aria-label="Issues">
       {#each ISSUES as t (t)}
-        <button class="chip" aria-pressed={draft.issues.includes(t)} onclick={() => toggle(t)}>{#if draft.issues.includes(t)}<span aria-hidden="true">✓&nbsp;</span>{/if}{issueLabel(t)}</button>
+        <button class="chip" aria-pressed={draft.issues.includes(t)} onclick={() => toggle(t)}>{#if draft.issues.includes(t)}<span aria-hidden="true">✓&nbsp;</span>{/if}{chipText(t)}</button>
       {/each}
       {#each draft.issues.filter((t) => !(ISSUES as readonly string[]).includes(t)) as t (t)}
-        <button class="chip" aria-pressed="true" onclick={() => toggle(t)}><span aria-hidden="true">✓&nbsp;</span>{t.replace(/-/g, " ")}</button>
+        <button class="chip" aria-pressed="true" onclick={() => toggle(t)}><span aria-hidden="true">✓&nbsp;</span>{chipText(t)}</button>
       {/each}
     </div>
     <form class="row" onsubmit={(e) => { e.preventDefault(); addOther(); }}>
@@ -900,7 +908,6 @@
   }
   .chip {
     font: inherit;
-    text-transform: capitalize;
     padding: 6px 14px;
     border-radius: var(--gb-radius-pill);
     border: 1px solid var(--gb-border-strong);
