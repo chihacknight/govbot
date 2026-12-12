@@ -115,7 +115,19 @@ pub fn repo_targets(spec: &str) -> Vec<RepoTarget> {
     let (locale, part) = split_part(spec);
     let targets = all_repo_targets(locale);
     match part {
-        None => targets,
+        None => {
+            // An old repo that only repeats sessions with their own repo (e.g. a state's one repo
+            // kept from before its 2026-12 move, originals on main) is left out of a plain clone;
+            // `<locale>:archive` clones it. The first repo left is the one that must exist.
+            let mut kept: Vec<RepoTarget> = targets
+                .into_iter()
+                .filter(|t| !crate::locale_generated::ON_REQUEST_ONLY.contains(&t.path.as_str()))
+                .collect();
+            if let Some(first) = kept.first_mut() {
+                first.optional = false;
+            }
+            kept
+        }
         Some(part) => {
             let mut kept: Vec<RepoTarget> = targets
                 .into_iter()
@@ -178,9 +190,13 @@ fn all_repo_targets(locale: &str) -> Vec<RepoTarget> {
         .collect()
 }
 
-/// The local folders of a locale's repositories (cloned or not).
+/// The local folders of a locale's repositories (cloned or not), including an old repo a plain
+/// clone leaves out (it may have been cloned with `<locale>:archive`).
 pub fn repo_folders(locale: &str) -> Vec<String> {
-    repo_targets(locale).into_iter().map(|t| t.folder).collect()
+    match split_part(locale) {
+        (code, None) => all_repo_targets(code).into_iter().map(|t| t.folder).collect(),
+        _ => repo_targets(locale).into_iter().map(|t| t.folder).collect(),
+    }
 }
 
 /// Session folders whose data a session pair also holds, so readers must skip them.

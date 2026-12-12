@@ -391,6 +391,13 @@ pub fn data_repos(locale: &str) -> &'static [(&'static str, &'static str)] {
     }
 }
 
+/// Old repos that only repeat sessions with their own repo (jurisdictions.yml's
+/// old_repos.sessions): a plain clone leaves them out, `<locale>:archive` clones them.
+pub const ON_REQUEST_ONLY: &[&str] = &[
+    "govbot-history/oh-legislation-pre-fresh-2026-12-12",
+    "govbot-history/vi-legislation-pre-fresh-2026-12-12",
+];
+
 /// The locale a local repo folder belongs to (the reverse of data_repos).
 pub fn locale_for_folder(folder: &str) -> Option<&'static str> {
     match folder {

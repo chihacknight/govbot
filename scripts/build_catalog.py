@@ -46,11 +46,17 @@ def build(catalog, config, archived):
         archive = archived.get(code, {})
         # A pair for an archived session (a catch-up) is not listed: the archive repo holds it.
         pair_ids = [str(s["id"]) for s in st.get("sessions") or [] if str(s["id"]) not in archive]
+        held = [str(s) for s in old.get("sessions") or []]
         repos = [repo_entry(
             old["data"],
             "history" if old["status"] == "history" else "live",
-            "every session without its own repo below" if pair_ids or archive else "all",
+            held or ("every session without its own repo below" if pair_ids or archive else "all"),
         )]
+        if held and all(s in pair_ids or s in archive for s in held):
+            # A state's one repo kept from before its move to session repos (jurisdictions.yml's
+            # old_repos.sessions): the same sessions as their own repos below, as they were then.
+            repos[0]["note"] = ("an earlier copy of the sessions listed, from before they moved to their own "
+                                "repo below (originals on main); read them from that repo")
         repos += [repo_entry(f"{data_org}/{pair_key(code, sid)}", "session", [sid]) for sid in pair_ids]
         repos += [repo_entry(full, "archive", [sid]) for sid, full in sorted(archive.items())]
         jurisdictions.append({"code": code, "name": st["name"], "type": types.get(code, "state"),

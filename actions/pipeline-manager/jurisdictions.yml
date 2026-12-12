@@ -21,7 +21,9 @@
 #   old_repos: the one-repo-per-state pair. status: history (moved to govbot-history,
 #              read-only for the tool) or manual (still running, managed by hand).
 #              jurisdictions.py never writes to either. A history state whose old scraper
-#              was renamed to a session pair's scraper (2026-12) has no `scraper:` here.
+#              was renamed to a session pair's scraper (2026-12) has no `scraper:` here, and
+#              lists the sessions its old data repo holds (`sessions:`): when each has its own
+#              repo, `govbot clone <st>` leaves the old one out (`<st>:archive` clones it).
 orgs:
   scraper: govbot-openstates-scrapers
   data: govbot-data
@@ -594,6 +596,8 @@ states:
     old_repos:
       status: history
       data: govbot-history/oh-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '136'
   ok:
     name: Oklahoma
     scrape_cron: 27 5 * * *
@@ -793,6 +797,8 @@ states:
     old_repos:
       status: history
       data: govbot-history/vi-legislation-pre-fresh-2026-12-12
+      sessions:
+      - '36'
   vt:
     name: Vermont
     scrape_cron: 53 4 * * *

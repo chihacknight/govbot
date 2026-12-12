@@ -54,7 +54,9 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           govbot clone vi < /dev/null
-          test -d govbot_data/repos/vi-legislation/country_us/state_vi/sessions
+          # vi-36 since vi's 2026-12 move; a nightly built before it still clones vi-legislation.
+          test -d govbot_data/repos/vi-36/country_us/state_vi/sessions \
+            || test -d govbot_data/repos/vi-legislation/country_us/state_vi/sessions
           govbot query bills --jurisdiction vi --limit 1 > bills.json
           grep -q '"path": "country:us/state:vi/sessions/' bills.json
       - name: govbot update from the published nightly

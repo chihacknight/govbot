@@ -58,6 +58,9 @@ class Schema(unittest.TestCase):
         schema = json.loads((HERE / "jurisdictions.schema.json").read_text())
         cfg = copy.deepcopy(NEW)
         cfg["states"]["tx"]["old_repos"] = {"status": "history", "data": "govbot-history/tx-legislation-data"}
+        with self.assertRaises(ValidationError):  # without a scraper, it says which sessions the old repo holds
+            validate(cfg, schema)
+        cfg["states"]["tx"]["old_repos"]["sessions"] = ["90R"]
         validate(cfg, schema)
         pairs, old = tool.load_pairs(cfg)
         self.assertEqual({o for o in old if o.endswith("tx-legislation-data")}, {"govbot-history/tx-legislation-data"})
@@ -87,7 +90,10 @@ class Schema(unittest.TestCase):
                 # a placeholder), its scraper became a session pair's, and the state has that pair.
                 self.assertTrue(moved.is_fresh_history_name(f"govbot-data/{code}-legislation", old["data"]),
                                 f"{code}: old_repos.data {old['data']} isn't the move's history name")
-                self.assertTrue(entry["sessions"], code)
+                # It lists what the old repo holds, and here that's only sessions with their own pair,
+                # so `govbot clone` leaves the old copy out (locale_generated.rs ON_REQUEST_ONLY).
+                pairs = {str(s["id"]) for s in entry["sessions"]}
+                self.assertTrue(old["sessions"] and set(old["sessions"]) <= pairs, code)
 
 
 class Tool(unittest.TestCase):

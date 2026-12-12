@@ -55,14 +55,19 @@ fn texas_has_its_history_repo_its_session_pair_and_its_archive_repos() {
         archive,
         vec!["govbot-history/tx-legislation-data", "govbot-archive/tx-891", "govbot-archive/tx-892", "govbot-archive/tx-89r"]
     );
-    // A state whose one repo became a session pair (2026-12): the old repo, now in govbot-history
-    // under its move date, keeps its folder; the pair is its own.
+    // A state whose one repo became a session pair (2026-12): its old repo (now in govbot-history
+    // under its move date) holds only that session, so a plain clone takes the pair alone, which
+    // must exist; `oh:archive` takes the old copy, and its folder still belongs to oh.
     let oh: Vec<(String, String, bool)> =
         git::repo_targets("oh").into_iter().map(|t| (t.url, t.folder, t.optional)).collect();
-    assert_eq!(oh.len(), 2, "{:?}", oh);
-    assert!(oh[0].0.starts_with("https://github.com/govbot-history/oh-legislation-pre-fresh-"), "{:?}", oh);
-    assert_eq!((oh[0].1.as_str(), oh[0].2), ("oh-legislation", false));
-    assert_eq!(oh[1], ("https://github.com/govbot-data/oh-136.git".to_string(), "oh-136".to_string(), true));
+    assert_eq!(oh, vec![("https://github.com/govbot-data/oh-136.git".to_string(), "oh-136".to_string(), false)]);
+    let old: Vec<(String, String, bool)> =
+        git::repo_targets("oh:archive").into_iter().map(|t| (t.url, t.folder, t.optional)).collect();
+    assert_eq!(old.len(), 1, "{:?}", old);
+    assert!(old[0].0.starts_with("https://github.com/govbot-history/oh-legislation-pre-fresh-"), "{:?}", old);
+    assert_eq!((old[0].1.as_str(), old[0].2), ("oh-legislation", false));
+    assert_eq!(git::repo_folders("oh"), vec!["oh-legislation".to_string(), "oh-136".to_string()]);
+    assert_eq!(git::repo_folders("oh:current"), vec!["oh-136".to_string()]);
 }
 
 #[test]
