@@ -204,6 +204,19 @@ if [ "${STATE}" = "nh" ] || [ "${STATE}" = "az" ] || [ "${STATE}" = "wi" ] || [ 
   FASTMODE_FLAG=""
 fi
 
+# WI: 60 RPM isn't enough either. docs.legis.wisconsin.gov answers 429 after about
+# 230-260 requests in any 5 minutes, whatever the rate (2026-12-11 run 48888210905
+# at ~55 RPM: refused after 186-262 GETs in each attempt; 12-10 at ~100 RPM: after
+# 262). 40 RPM stays under it (200 per 5 minutes). scrapelib's default waits of
+# 10/20/40 s are shorter than the window, so one refused page ended each attempt;
+# --retry_wait 60 gives 60/120/240 s (7 minutes), which outlasts it. (--retries
+# would do nothing: openstates-core reads SCRAPELIB_RETRY_ATTEMPTS, not the
+# SCRAPELIB_RETRIES it sets.) robots.txt sets no crawl delay (checked 2026-12-12).
+RATE_FLAGS=()
+if [ "${STATE}" = "wi" ]; then
+  RATE_FLAGS=(--rpm 40 --retry_wait 60)
+fi
+
 for i in 1 2 3; do
   echo "::group::📥 docker pull ${DOCKER_IMAGE}"
   docker pull ${DOCKER_IMAGE} || true
@@ -214,7 +227,7 @@ for i in 1 2 3; do
       -v "$(pwd)/_working/_cache":/opt/openstates/openstates/_cache \
       "${DOCKER_ENV_FLAGS[@]+"${DOCKER_ENV_FLAGS[@]}"}" \
       ${DOCKER_IMAGE} \
-      ${STATE} "${SCRAPER_ARGS[@]}" --scrape ${FASTMODE_FLAG} 2>&1 | tee -a "$SCRAPE_LOG" | awk -f "$FOLD_LOG"
+      ${STATE} "${SCRAPER_ARGS[@]}" --scrape ${FASTMODE_FLAG} "${RATE_FLAGS[@]+"${RATE_FLAGS[@]}"}" 2>&1 | tee -a "$SCRAPE_LOG" | awk -f "$FOLD_LOG"
   then
     exit_code=0
     break
