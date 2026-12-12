@@ -41,6 +41,9 @@ export const ISSUES = [
   "immigration",
   "labor",
   "voting",
+  "lgbtq",
+  "government",
+  "technology",
 ] as const;
 
 /** A free-text issue as a tag name: lower case, words joined by "-", nothing else. */

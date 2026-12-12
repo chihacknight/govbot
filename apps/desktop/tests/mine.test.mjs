@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress } from "../src/politicians/mine.ts";
+import { ISSUES, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress } from "../src/politicians/mine.ts";
 
 const p = (name, chamber, district, extra = {}) => ({ ocd_person: name, name, given: "", family: name, party: "Democratic", chamber, district, ...extra });
 
@@ -83,4 +83,12 @@ test("mergeOurs keeps each topic govbot added once, and survives a bad saved val
   assert.deepEqual(mergeOurs('["housing"]', { ours: ["housing", "rent"] }), ["housing", "rent"]);
   assert.deepEqual(mergeOurs('["housing"]', { added: ["x"] }), ["housing"]);
   assert.deepEqual(mergeOurs("not json", { ours: [1, "rent"] }), ["rent"]);
+});
+
+test("the lgbtq, government and technology chips are valid topic names that a saved setup keeps", () => {
+  for (const t of ["lgbtq", "government", "technology"]) {
+    assert.ok(ISSUES.includes(t), t);
+    assert.equal(issueTag(t), t);
+  }
+  assert.deepEqual(readMine(JSON.stringify({ state: "il", issues: ["lgbtq", "government", "technology"] })).issues, ["lgbtq", "government", "technology"]);
 });

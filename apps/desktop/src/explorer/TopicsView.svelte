@@ -2,7 +2,7 @@
   // The Explorer's Topics tab: the downloaded bills by topic (housing, schools, taxes…), with
   // each topic's places; choosing a place opens its bills filtered to that topic. Counts come
   // from the same catalog rows as the Bills tab (catalogStore). A place whose bills were never
-  // sorted by topic can be, here, on this computer: `my_tag` with the twelve built-in issues,
+  // sorted by topic can be, here, on this computer: `my_tag` with the built-in issues,
   // the same scoring My Politicians runs (a few minutes for a big state; the first time also
   // downloads the matching model, about 90 MB).
   import { untrack } from "svelte";
@@ -68,7 +68,7 @@
     <div class="unsorted">
       <p>
         <b>Not sorted by topic yet:</b> {unsorted.map((p) => p.name).join(", ")}. Govbot can sort their bills into
-        twelve topics on this computer. It takes a few minutes for a big state; the first time it also
+        topics on this computer. It takes a few minutes for a big state; the first time it also
         downloads the matching model (about 90 MB).
       </p>
       {#if topicSort.running}

@@ -1,6 +1,6 @@
 // The Topics tab's "Sort by topic" run, kept here rather than in the view so leaving the tab
 // neither loses its progress nor lets a second run start; and the places it has sorted,
-// remembered on this computer, so a place where none of the twelve topics matched a bill
+// remembered on this computer, so a place where none of the built-in topics matched a bill
 // isn't offered again. A place is keyed by folder + code + its data's stamp: new data (a
 // download or update) can be sorted again.
 import { invoke } from "@tauri-apps/api/core";
