@@ -194,9 +194,14 @@ To try it without touching your real Claude settings, start it with another home
 `HOME=/tmp/govbot-try src-tauri/target/release/bundle/macos/Govbot.app/Contents/MacOS/govbot-desktop`.
 
 The mascot is a plain crop of the middle robot in `assets/govbot-mascot.jpeg`:
-`assets/govbot.png` (on its paper, the app icon: `npx tauri icon assets/govbot.png` makes
-`src-tauri/icons/`) and `assets/govbot-clear.png` (paper made transparent by
+`assets/govbot.png` (on its paper) and `assets/govbot-clear.png` (paper made transparent by
 `scripts/mascot-transparent.py`, used in the window so it sits on the page colour).
+
+The app icon is the same robot alone on transparency (no paper, shadow or signature), filling
+the square, so it sits on the taskbar or Dock like other apps: `assets/govbot-icon.png`, cut from
+Erin Grumieaux's scan by `python3 scripts/build_govbot_art.py` (repo root). Then
+`npx tauri icon assets/govbot-icon.png` makes `src-tauri/icons/` (delete the `android/` and `ios/`
+folders it also writes).
 
 The UI reuses the site's design system (`docs/src/dashboard/assets/govbot.css`) and flags;
 it opens in the light theme, and the header's Theme menu switches to the dark theme or Match
