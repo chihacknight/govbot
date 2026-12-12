@@ -104,8 +104,9 @@ run_case az az 58th-1st-regular ""
 expect "docker args" "$ARGS" "az bills session=58th-1st-regular --scrape"
 
 echo "WI and AK have no fastmode (their sites answer 429 to unthrottled requests)"
+echo "  WI also runs at 40 RPM with 60 s retry waits (429s after ~230-260 requests in 5 minutes)"
 run_case wi wi 2025 ""
-expect "docker args" "$ARGS" "wi bills session=2025 --scrape"
+expect "docker args" "$ARGS" "wi bills session=2025 --scrape --rpm 40 --retry_wait 60"
 run_case ak ak 34 ""
 expect "docker args" "$ARGS" "ak bills session=34 --scrape"
 
