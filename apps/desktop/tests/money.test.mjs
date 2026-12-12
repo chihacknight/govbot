@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dollars, hasFec, linkIssues, linkWord, moneySections } from "../src/home/money.ts";
+import { dollars, hasFec, linkIssues, linkWord, moneySections, topPacLine } from "../src/home/money.ts";
 
 // Shaped like donors/<bioguide>.json (src-tauri/src/donors.rs), with real FEC names.
 const d = {
@@ -82,4 +82,15 @@ test("the drawer shows totals, givers, links and the fetch date", () => {
   const none = moneySections({ ...d, top_pacs: [], top_employers: [] }, ["housing"], String);
   assert.equal(none.length, 3);
   assert.equal(none[1].evidence.length, 0);
+});
+
+test("a tie at the top names no PAC", () => {
+  assert.equal(topPacLine(d), "Top PAC: NATIONAL ASSOCIATION OF REALTORS PAC ($5.0K).");
+  const pac = (name) => ({ name, total: 5000, count: 2 });
+  const tied = { ...d, top_pacs: [pac("ABBVIE PAC"), pac("HUMANA PAC")], pacs_at_top: 14 };
+  assert.equal(topPacLine(tied), "At least 14 PACs gave the most, $5.0K each.", "only 100 of 121 receipts read");
+  assert.equal(topPacLine({ ...tied, pacs_read: { rows: 50, of: 50 } }), "14 PACs gave the most, $5.0K each.");
+  const old = { ...tied, pacs_at_top: undefined, pacs_read: { rows: 2, of: 2 } };
+  assert.equal(topPacLine(old), "2 PACs gave the most, $5.0K each.", "older saved files count the list");
+  assert.equal(topPacLine({ ...d, top_pacs: [] }), "");
 });

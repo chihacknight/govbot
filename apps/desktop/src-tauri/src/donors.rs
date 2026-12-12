@@ -127,8 +127,9 @@ fn top_employers(rows: &[Value]) -> Vec<Value> {
 }
 
 /// PAC receipts (Form 3 line 11C, from other political committees) summed by giver, with
-/// each one's FEC page and the filings the money was reported in.
-fn top_pacs(rows: &[Value]) -> Vec<Value> {
+/// each one's FEC page and the filings the money was reported in. Also how many gave the
+/// largest sum: often many PACs give the same legal maximum, and then none of them is "the top".
+fn top_pacs(rows: &[Value]) -> (Vec<Value>, usize) {
     struct Pac {
         name: String,
         id: String,
@@ -162,13 +163,16 @@ fn top_pacs(rows: &[Value]) -> Vec<Value> {
         }
     }
     pacs.sort_by(|a, b| b.total.total_cmp(&a.total).then(a.name.cmp(&b.name)));
-    pacs.into_iter()
+    let at_top = pacs.first().map_or(0, |top| pacs.iter().filter(|p| p.total == top.total).count());
+    let list = pacs
+        .into_iter()
         .take(TOP)
         .map(|p| {
             let url = (!p.id.is_empty()).then(|| format!("https://www.fec.gov/data/committee/{}/", p.id));
             json!({ "name": p.name, "committee_id": p.id, "total": p.total, "count": p.count, "fec_url": url, "filings": p.filings })
         })
-        .collect()
+        .collect();
+    (list, at_top)
 }
 
 /// The saved answer, built from the four API answers. Pure, so the tests cover it.
@@ -178,6 +182,7 @@ fn summary(bioguide: &str, cand: &str, opensecrets: Option<&str>, cycle: u32, fe
     let num = |k: &str| t[k].as_f64();
     let com_id = committee["committee_id"].as_str().unwrap_or("");
     let pac_rows = pacs["results"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let (pac_list, pacs_at_top) = top_pacs(pac_rows);
     let emp_rows = employers["results"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let fec = "https://www.fec.gov/data";
     json!({
@@ -199,7 +204,8 @@ fn summary(bioguide: &str, cand: &str, opensecrets: Option<&str>, cycle: u32, fe
             "coverage_end": t["coverage_end_date"].as_str().and_then(|d| d.get(..10)),
             "last_report": t["last_report_type_full"],
         },
-        "top_pacs": top_pacs(pac_rows),
+        "top_pacs": pac_list,
+        "pacs_at_top": pacs_at_top,
         "pacs_read": { "rows": pac_rows.len(), "of": pacs["pagination"]["count"] },
         "top_employers": top_employers(emp_rows),
         "links": {
@@ -394,8 +400,12 @@ mod tests {
             {"contributor_name": "NO ID PAC", "contributor_id": null, "contribution_receipt_amount": 100.0}
         ]))
         .unwrap();
-        let top = top_pacs(&rows);
+        let (top, at_top) = top_pacs(&rows);
         assert_eq!(top.len(), 3);
+        assert_eq!(at_top, 1);
+        let tied: Vec<Value> = (0..12).map(|i| json!({"contributor_name": format!("PAC {i:02}"), "contributor_id": format!("C{i:08}"), "contribution_receipt_amount": 5000.0})).collect();
+        let (list, at_top) = top_pacs(&tied);
+        assert_eq!((list.len(), at_top), (10, 12), "ties are counted past the ten kept");
         assert_eq!(top[0]["total"], 7500.0);
         assert_eq!(top[0]["count"], 2);
         assert_eq!(top[0]["fec_url"], "https://www.fec.gov/data/committee/C00000059/");
@@ -415,6 +425,7 @@ mod tests {
         assert_eq!(v["totals"]["pacs"], 366600.0);
         assert_eq!(v["totals"]["coverage_end"], "2026-09-30");
         assert_eq!(v["pacs_read"], json!({"rows": 1, "of": 121}));
+        assert_eq!(v["pacs_at_top"], 1);
         assert_eq!(v["committee"]["fec_url"], "https://www.fec.gov/data/committee/C00575092/?cycle=2026");
         assert_eq!(v["links"]["opensecrets"], "https://www.opensecrets.org/members-of-congress/summary?cid=N00033240");
         assert!(v["links"]["fec_pacs"].as_str().unwrap().contains("line_number=F3-11C"));

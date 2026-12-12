@@ -22,6 +22,8 @@ export type Donors = {
   totals: { receipts: number | null; individuals: number | null; pacs: number | null; parties: number | null; candidate: number | null; coverage_start: string | null; coverage_end: string | null; last_report: string | null };
   top_pacs: Giver[];
   pacs_read: { rows: number; of: number | null };
+  /** How many PACs gave the largest sum (often the legal maximum). Older saved files lack it. */
+  pacs_at_top?: number;
   top_employers: Giver[];
   links: { fec_candidate: string; fec_pacs: string; fec_employers: string; opensecrets: string | null };
   /** Set when this is an older saved copy because the FEC couldn't be reached: the reason. */
@@ -87,6 +89,17 @@ export function linkIssues(d: Donors, issues: string[]): Linked[] {
     if (givers.length) out.push({ issue, total: givers.reduce((s, g) => s + g.total, 0), givers });
   }
   return out;
+}
+
+/** The PAC sentence on the row. When several gave the same largest sum, none of them is "the
+ *  top PAC": say how many gave it instead of naming the first alphabetically. */
+export function topPacLine(d: Donors): string {
+  const top = d.top_pacs[0];
+  if (!top) return "";
+  const tied = d.pacs_at_top ?? d.top_pacs.filter((g) => g.total === top.total).length;
+  if (tied <= 1) return `Top PAC: ${top.name} (${dollars(top.total)}).`;
+  const some = d.pacs_read.of !== null && d.pacs_read.rows < d.pacs_read.of ? "At least " : "";
+  return `${some}${tied} PACs gave the most, ${dollars(top.total)} each.`;
 }
 
 /** "$3.9M", "$366.6K", "$950". */

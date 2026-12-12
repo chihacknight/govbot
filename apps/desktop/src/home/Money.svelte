@@ -20,7 +20,7 @@
   import type { Politician } from "../politicians/audit.ts";
   import Sources from "./Sources.svelte";
   import { issueLabel } from "./scorecard.ts";
-  import { dollars, hasFec, linkIssues, moneySections, type Donors } from "./money.ts";
+  import { dollars, hasFec, linkIssues, moneySections, topPacLine, type Donors } from "./money.ts";
 
   let { politician, issues }: { politician: Politician; issues: string[] } = $props();
 
@@ -64,7 +64,7 @@
       {#if donors}
         <p class="line">
           Raised <strong>{dollars(donors.totals.receipts)}</strong> in {donors.cycle - 1}-{donors.cycle}{#if pacShare !== null}, {pacShare}% from PACs{/if}.
-          {#if donors.top_pacs[0]}Top PAC: {donors.top_pacs[0].name} ({dollars(donors.top_pacs[0].total)}).{/if}
+          {topPacLine(donors)}
         </p>
         {#each linked as l (l.issue)}
           <p class="line linked">{dollars(l.total)} from donors linked to {issueLabel(l.issue)} <span class="by-name">(linked by name)</span></p>
