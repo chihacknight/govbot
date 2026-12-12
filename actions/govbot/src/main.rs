@@ -1244,6 +1244,7 @@ async fn run_logs_command(cmd: Command) -> anyhow::Result<()> {
             git_dir: &git_dir,
             select: select.as_str(),
             filter_manager: &filter_manager,
+            metadata: std::cell::RefCell::new(None),
         };
         let mut file_count = 0;
 
@@ -1326,6 +1327,36 @@ struct LogsRun<'a> {
     git_dir: &'a PathBuf,
     select: &'a str,
     filter_manager: &'a govbot::FilterManager,
+    /// The last bill folder's metadata.json, read and parsed once: a bill's log entries come one
+    /// after another, and re-reading it for each one made the join ~10x slower than the logs.
+    metadata: std::cell::RefCell<Option<(PathBuf, Result<serde_json::Value, String>)>>,
+}
+
+impl LogsRun<'_> {
+    /// The parsed metadata.json at `path`, or what went wrong (said once per bill folder).
+    fn bill_metadata(&self, path: &std::path::Path) -> Result<serde_json::Value, String> {
+        let mut last = self.metadata.borrow_mut();
+        if let Some((p, loaded)) = last.as_ref() {
+            if p == path {
+                return loaded.clone().map_err(|_| String::new());
+            }
+        }
+        let loaded = if !path.exists() {
+            Err(format!("Warning: Metadata file does not exist: {}", path.display()))
+        } else {
+            fs::read_to_string(path)
+                .map_err(|e| format!("Error reading metadata from {}: {}", path.display(), e))
+                .and_then(|text| {
+                    serde_json::from_str::<serde_json::Value>(&text)
+                        .map_err(|e| format!("Error parsing metadata JSON from {}: {}", path.display(), e))
+                })
+        };
+        if let Err(message) = &loaded {
+            eprintln!("{message}");
+        }
+        *last = Some((path.to_path_buf(), loaded.clone()));
+        loaded.map_err(|_| String::new())
+    }
 }
 
 /// Build, filter and print one `govbot logs` line for a log entry. Returns whether
@@ -1342,7 +1373,7 @@ fn emit_log_entry(
     timestamp: Option<&str>,
     repo_name: &str,
 ) -> bool {
-    let LogsRun { join_specs, join_tags, git_dir, select, filter_manager } = run;
+    let LogsRun { join_specs, join_tags, git_dir, select, filter_manager, .. } = run;
     let (join_tags, select) = (*join_tags, *select);
     let git_dir: &PathBuf = git_dir;
     // Extract bill_id early (before moving json_value)
@@ -1371,48 +1402,25 @@ fn emit_log_entry(
             "bill" => {
                 // metadata.json sits in the bill folder, beside the .jsonl logs
                 // (or one level above an old-layout logs/ folder).
-                let metadata_path = Some(bill_dir.join("metadata.json"));
-
-                if let Some(ref metadata_path) = metadata_path {
-                    if metadata_path.exists() {
-                        match fs::read_to_string(metadata_path) {
-                            Ok(metadata_contents) => {
-                                match serde_json::from_str::<serde_json::Value>(&metadata_contents) {
-                                    Ok(metadata_value) => {
-                                        // If field_path is specified, extract just that field
-                                        // Otherwise, include the full bill data
-                                        if field_path.is_empty() {
-                                            // No field path specified, include full bill data
-                                            output.insert("bill".to_string(), metadata_value);
-                                        } else {
-                                            // Extract specific field(s) from bill data
-                                            if let Some(field_value) = extract_json_field(&metadata_value, field_path) {
-                                                // Use the full join path as the key (e.g., "bill.title")
-                                                let output_key = format!("{}.{}", dataset_name, field_path.join("."));
-                                                output.insert(output_key, field_value);
-                                            } else {
-                                                eprintln!("Warning: Field path {:?} not found in metadata from {}", field_path, metadata_path.display());
-                                            }
-                                        }
-
-                                        // Add bill source path
-                                        let bill_source_path = compute_relative_source_path(metadata_path, &git_dir);
-                                        sources.insert("bill".to_string(), serde_json::Value::String(bill_source_path));
-                                    }
-                                    Err(e) => {
-                                        eprintln!("Error parsing metadata JSON from {}: {}", metadata_path.display(), e);
-                                    }
-                                }
-                            }
-                            Err(e) => {
-                                eprintln!("Error reading metadata from {}: {}", metadata_path.display(), e);
-                            }
-                        }
+                let metadata_path = bill_dir.join("metadata.json");
+                // Problems were already printed (once) by `bill_metadata`.
+                if let Ok(metadata_value) = run.bill_metadata(&metadata_path) {
+                    // If field_path is specified, extract just that field
+                    // Otherwise, include the full bill data
+                    if field_path.is_empty() {
+                        // No field path specified, include full bill data
+                        output.insert("bill".to_string(), metadata_value);
+                    } else if let Some(field_value) = extract_json_field(&metadata_value, field_path) {
+                        // Use the full join path as the key (e.g., "bill.title")
+                        let output_key = format!("{}.{}", dataset_name, field_path.join("."));
+                        output.insert(output_key, field_value);
                     } else {
-                        eprintln!("Warning: Metadata file does not exist: {}", metadata_path.display());
+                        eprintln!("Warning: Field path {:?} not found in metadata from {}", field_path, metadata_path.display());
                     }
-                } else {
-                    eprintln!("Warning: Could not determine metadata path for log entry: {}", source_path_str);
+
+                    // Add bill source path
+                    let bill_source_path = compute_relative_source_path(&metadata_path, &git_dir);
+                    sources.insert("bill".to_string(), serde_json::Value::String(bill_source_path));
                 }
             }
             _ => {
