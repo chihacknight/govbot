@@ -300,6 +300,9 @@ jobs:
       - name: scrape.sh session / scrapers arguments (offline, fake docker)
         run: bash actions/scrape/test_scrape_args.sh
 
+      - name: scrape-ca.sh copies nothing from a failed scrape (offline, fake docker)
+        run: bash actions/scrape/test_scrape_ca.sh
+
   format-snapshots:
     runs-on: ubuntu-latest
     needs: detect-changes
