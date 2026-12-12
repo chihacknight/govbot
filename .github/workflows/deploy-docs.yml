@@ -127,7 +127,7 @@ jobs:
             | grep -vE '^tamara-notes/' \
             | grep -vE '^apps/' \
             | grep -vE '^\.github/' \
-            | grep -vE '^scripts/(requirements\.txt|test_[^/]*\.py)$' \
+            | grep -vE '^scripts/(requirements\.txt|test_[^/]*\.py|build_chi_council\.py)$' \
             || true)"
           if printf '%s\n' "$CHANGED" | grep -qx '.github/workflows/deploy-docs.yml'; then
             REST="$REST .github/workflows/deploy-docs.yml"
