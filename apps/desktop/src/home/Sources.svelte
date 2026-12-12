@@ -1,8 +1,13 @@
+<script lang="ts" module>
+  let instances = 0;
+</script>
+
 <script lang="ts">
   // The "(sources)" button and the drawer it opens: for each number, how it was worked out
   // and every item counted, each linked to the official record and to the govbot data file it
   // was read from. Reused by every part of Home that shows a number.
   import { openUrl } from "@tauri-apps/plugin-opener";
+  import { tick } from "svelte";
   import head from "../../assets/govbot-head-32.png";
   import { commitGone, fileUrl, officialUrl, type SourceSection } from "./sources.ts";
 
@@ -25,6 +30,15 @@
   let open = $state(false);
   let all = $state(new Set<number>());
 
+  const uid = `src${++instances}`;
+  /** Open the drawer at one section (its heading focused), e.g. from a card's row. */
+  export async function showAt(i: number) {
+    show();
+    await tick();
+    const h = document.getElementById(`${uid}-${i}`);
+    h?.scrollIntoView({ block: "start" });
+    h?.focus();
+  }
   // repo@commit -> gone from GitHub: its file links point at HEAD instead.
   let gone = $state(new Set<string>());
   function show() {
@@ -51,16 +65,16 @@
   <span>{label}</span>
 </button>
 
-<dialog bind:this={dialog} class="sources" aria-labelledby="sources-h" onclose={() => (open = false)}>
+<dialog bind:this={dialog} class="sources" aria-labelledby={`${uid}-h`} onclose={() => (open = false)}>
   {#if open}
     <header>
-      <h2 id="sources-h"><img src={head} alt="" width="20" height="20" /> Sources: {title}</h2>
+      <h2 id={`${uid}-h`}><img src={head} alt="" width="20" height="20" /> Sources: {title}</h2>
       <button class="close" type="button" onclick={close}>Close</button>
     </header>
     {#if version}<p class="rules">Worked out with Govbot's {version} rules, from data on this computer.</p>{/if}
     {#each sections as s, i (s.heading + i)}
       <section>
-        <h3>
+        <h3 id={`${uid}-${i}`} tabindex="-1">
           {s.heading}
           {#if s.letter}<span class="letter">{s.letter}</span>{/if}
           {#if s.value}<span class="value">{s.value}</span>{/if}
@@ -108,6 +122,13 @@
     font-size: 13px;
     cursor: pointer;
     border-radius: var(--gb-radius);
+  }
+  h3:focus {
+    outline: none;
+  }
+  h3:focus-visible {
+    outline: 2px solid var(--gb-primary);
+    outline-offset: 2px;
   }
   .sources-btn:hover span {
     text-decoration: underline;

@@ -6,21 +6,35 @@
   import type { Politician } from "../politicians/audit.ts";
   import { initials } from "../politicians/audit.ts";
   import Sources from "./Sources.svelte";
-  import { CUTOFFS_LINE, RULES, sections, type Grades } from "./scorecard.ts";
+  import head from "../../assets/govbot-head-32.png";
+  import { CUTOFFS_LINE, MIN_LINE, RANK_LINE, RULES, sections, type Grades } from "./scorecard.ts";
 
   let {
     politician,
     grades,
     money,
+    ranking = false,
   }: {
     politician: Politician;
     /** From `grade(audit, issues)`; a politician missing from it has no activity data yet. */
     grades: Grades;
     /** The Money row (Money.svelte), when Home has it. */
     money?: Snippet;
+    /** The chamber-wide ranking is still being worked out: letters may change. */
+    ranking?: boolean;
   } = $props();
 
   const g = $derived(grades[politician.id]);
+  let drawer: { showAt: (i: number) => void } | null = $state(null);
+  const rule = $derived(
+    !g
+      ? ""
+      : ranking
+        ? `Ranking against every ${g.basis.chamber} member… until then, letters by fixed cutoffs.`
+        : g.basis.kind === "peers"
+          ? RANK_LINE.replace("all members", `all ${g.basis.peers} ${g.basis.chamber} members`)
+          : CUTOFFS_LINE,
+  );
   const where = $derived(
     [politician.party, politician.office_label + (politician.district ? `, district ${politician.district}` : "")].filter(Boolean).join(" · "),
   );
@@ -42,11 +56,14 @@
 
   {#if g}
     <ul class="areas">
-      {#each g.areas as a (a.key)}
+      {#each g.areas as a, i (a.key)}
         <li>
           <span class="label">{a.label}</span>
           <span class="raw">{a.value === null ? "Not enough data" : pct(a.value)}</span>
           <span class="letter" class:none={!a.letter} aria-label={a.letter ? `grade ${a.letter}` : "no grade"}>{a.letter ?? "–"}</span>
+          <button class="row-src" type="button" onclick={() => drawer?.showAt(i + 1)} aria-label={`Sources for ${politician.name}'s ${a.label} grade`} title="Sources">
+            <img src={head} alt="" width="16" height="16" />
+          </button>
         </li>
       {/each}
     </ul>
@@ -58,9 +75,9 @@
 
   <footer>
     {#if g}
-      <Sources title={`${politician.name}'s scorecard`} sections={sections(g)} version={RULES.version} />
+      <Sources bind:this={drawer} title={`${politician.name}'s scorecard`} sections={sections(g)} version={RULES.version} />
+      <p class="rules">{rule} {MIN_LINE}</p>
     {/if}
-    {#if g}<span class="rules">{g.basis.kind === "peers" ? `Letters by rank among ${g.basis.peers} ${g.basis.chamber} members.` : CUTOFFS_LINE}</span>{/if}
   </footer>
 </article>
 
@@ -131,7 +148,7 @@
   }
   .areas li {
     display: grid;
-    grid-template-columns: 1fr auto 32px;
+    grid-template-columns: 1fr auto 32px 24px;
     align-items: center;
     gap: 10px;
     padding: 6px 0;
@@ -155,6 +172,21 @@
     font-weight: 800;
     background: var(--gb-surface-2);
     border: 1px solid var(--gb-border-strong);
+  }
+  .row-src {
+    background: none;
+    border: 0;
+    padding: 2px;
+    cursor: pointer;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    opacity: 0.75;
+  }
+  .row-src:hover,
+  .row-src:focus-visible {
+    opacity: 1;
+    background: var(--gb-hover);
   }
   .none {
     color: var(--gb-text-muted);

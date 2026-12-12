@@ -74,6 +74,47 @@ pub(crate) fn audit_args(state: &str, lower: &str, upper: &str, cd: &str, tags: 
     Ok(args)
 }
 
+/// The chambers `govbot audit --chamber` can read whole.
+const CHAMBERS: &[&str] = &["lower", "upper", "us_house", "us_senate"];
+
+/// `govbot audit` for every seated member of one chamber (the scorecard ranks the person's
+/// politicians against them).
+pub(crate) fn chamber_audit_args(state: &str, chamber: &str, tags: &[String]) -> Result<Vec<String>, String> {
+    if state.len() != 2 {
+        return Err(format!("{state:?} isn't a state"));
+    }
+    valid_code(state)?;
+    if !CHAMBERS.contains(&chamber) {
+        return Err(format!("{chamber:?} isn't a chamber"));
+    }
+    if tags.is_empty() {
+        return Err("choose at least one issue".into());
+    }
+    for t in tags {
+        valid_tag(t)?;
+    }
+    Ok(vec![
+        "audit".to_string(),
+        format!("--state={state}"),
+        format!("--chamber={chamber}"),
+        format!("--tags={}", tags.join(",")),
+        format!("--govbot-dir={}", data_dir().display()),
+    ])
+}
+
+/// Every member of a chamber on the person's issues: `govbot audit --chamber`'s JSON, for
+/// ranking. Slow on a big chamber (a minute or so), so Home shows the cards first.
+#[tauri::command]
+pub async fn my_chamber_audit(state: String, chamber: String, tags: Vec<String>) -> Result<String, String> {
+    blocking(move || {
+        let args = chamber_audit_args(&state, &chamber, &tags)?;
+        let mut c = command(app_cli()); // govbot-contract: audit
+        c.args(&args).current_dir(workspace());
+        run_output(c, "govbot audit --chamber")
+    })
+    .await
+}
+
 /// What the person's politicians did on their issues: `govbot audit`'s JSON.
 #[tauri::command]
 pub async fn my_audit(state: String, lower: String, upper: String, cd: String, tags: Vec<String>) -> Result<String, String> {
@@ -417,6 +458,17 @@ mod tests {
         assert!(audit_args("il", "1", "1", "1", &[]).is_err());
         assert!(audit_args("il", "1", "1", "1", &["Housing".into()]).is_err());
         assert!(audit_args("il", "1", "1", "1", &["-x".into()]).is_err());
+    }
+
+    #[test]
+    fn chamber_audit_takes_only_known_chambers() {
+        let tags = vec!["housing".to_string()];
+        let a = chamber_audit_args("il", "lower", &tags).unwrap();
+        assert_eq!(a[..4], ["audit", "--state=il", "--chamber=lower", "--tags=housing"]);
+        assert!(chamber_audit_args("il", "--all", &tags).is_err());
+        assert!(chamber_audit_args("il", "senate", &tags).is_err());
+        assert!(chamber_audit_args("il", "upper", &[]).is_err());
+        assert!(chamber_audit_args("illinois", "upper", &tags).is_err());
     }
 
     #[test]

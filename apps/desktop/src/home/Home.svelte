@@ -13,6 +13,17 @@
   import Scorecard from "./Scorecard.svelte";
   import Recommended from "./Recommended.svelte";
   import { grade } from "./scorecard.ts";
+  import { rankAgainstChambers, ranking } from "./chambers.svelte.ts";
+
+  // The chamber-wide ranking starts (in the background) once per look; the cards show first.
+  let ranked: Audit | null = null;
+  function startRanking(audit: Audit, issues: string[]): null {
+    if (ranked !== audit) {
+      ranked = audit;
+      queueMicrotask(() => rankAgainstChambers(audit, issues));
+    }
+    return null;
+  }
 
   /** Where the person lives: districts only, the address itself is never kept. */
   export type HomeDistricts = { state: string; lower: string; upper: string; cd: string; ward?: string; point?: { lat: number; lon: number } };
@@ -32,10 +43,11 @@
 <!-- Stands in for "Where do you live?", the issue chips and the dashboard until they are built here. -->
 <MyPoliticians {jurisdictions} {download} {progress} {claude}>
   {#snippet dashboard(audit: Audit, issues: string[], open: (b: BillRef) => void)}
-    {@const grades = grade(audit, issues)}
+    {@const _start = startRanking(audit, issues)}
+    {@const grades = grade(audit, issues, ranking.chambers)}
     <div class="scorecards">
       {#each [...audit.politicians].sort(byOffice) as p (p.politician.id)}
-        <Scorecard politician={p.politician} {grades} />
+        <Scorecard politician={p.politician} {grades} ranking={ranking.pending.includes(p.politician.office)} />
       {/each}
     </div>
     <Recommended {audit} {issues} {open} />

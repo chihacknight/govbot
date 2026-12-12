@@ -25,15 +25,31 @@ test("letters follow the scorecard.v1 cutoffs", () => {
   assert.deepEqual([0.95, 0.9, 0.85, 0.75, 0.65, 0.59, null].map(letterFor), ["A", "A", "B", "C", "D", "F", null]);
 });
 
-test("attendance counts every answer as voting and lists the missed votes", () => {
-  const p = person([vote(1, "yes"), vote(2, "no"), vote(3, "other"), vote(4, "not_voting")], []);
+test("attendance counts every answer as voting and lists the missed votes; under 5 roll calls, no letter", () => {
+  const p = person([vote(1, "yes"), vote(2, "no"), vote(3, "other"), vote(4, "not_voting"), vote(5, "yes")], []);
   const a = attendance(p);
-  assert.equal(a.value, 0.75);
-  assert.equal(a.letter, "C");
+  assert.equal(a.value, 0.8);
+  assert.equal(a.letter, "B");
   assert.equal(a.evidence.length, 1);
   assert.match(a.evidence[0].text, /^Didn't vote on HB4 BILL 4: Third Reading, 2026-03-01$/);
-  assert.match(a.formula, /Voted on 3 of 4 recorded votes \(75%\)/);
-  assert.equal(attendance(person([], [])).letter, null);
+  assert.match(a.formula, /Voted on 4 of 5 roll calls on your issues only/);
+  const few = attendance(person([vote(1, "yes"), vote(2, "yes")], []));
+  assert.equal(few.letter, null);
+  assert.match(few.formula, /^Not enough data: 2 recorded votes .*fewer than 5/);
+});
+
+test("attendance comes from every roll call of the session when govbot gives it, whatever the issues", () => {
+  const p = person([vote(1, "yes")], []);
+  p.attendance = { roll_calls: 200, not_voting: 10, share: 0.05, sessions: ["il/104th"], missed_votes: [{ bill: bill(7, []), date: "2026-01-02", motion: "Third Reading", citation: cite(7) }] };
+  const a = attendance(p);
+  assert.equal(a.value, 0.95);
+  assert.equal(a.letter, "A");
+  assert.match(a.formula, /Voted on 190 of 200 roll calls in il\/104th, on every bill \(95%\)/);
+  assert.equal(a.evidence[0].text, "Didn't vote on HB7 BILL 7: Third Reading, 2026-01-02");
+  assert.ok(a.evidence[0].citation);
+  assert.deepEqual(a.notes, ["1 of the 10 missed votes are listed."]);
+  // The same person graded on other issues: attendance doesn't move.
+  assert.equal(grade({ ...il, politicians: [p] }, ["guns"]).p1.areas[0].value, grade({ ...il, politicians: [p] }, ["housing"]).p1.areas[0].value);
 });
 
 test("an issue grade is 60% voting on it and 40% writing its bills, a no counting like a yes", () => {
@@ -44,40 +60,52 @@ test("an issue grade is 60% voting on it and 40% writing its bills, a no countin
   assert.equal(h.letter, "C");
   assert.equal(h.evidence.length, 6, "2 bills and 4 votes, the schools ones left out");
   assert.ok(h.evidence.every((e) => e.citation), "every item is cited");
-  const allYes = issueArea(person([vote(1, "yes"), vote(2, "yes")], [spon(3, "primary"), spon(4, "primary")]), "housing");
-  const allNo = issueArea(person([vote(1, "no"), vote(2, "no")], [spon(3, "primary"), spon(4, "primary")]), "housing");
+  const allYes = issueArea(person([vote(1, "yes"), vote(2, "yes"), vote(5, "yes")], [spon(3, "primary"), spon(4, "primary")]), "housing");
+  const allNo = issueArea(person([vote(1, "no"), vote(2, "no"), vote(5, "no")], [spon(3, "primary"), spon(4, "primary")]), "housing");
   assert.equal(allYes.value, allNo.value, "involvement, never a stance");
   assert.equal(allYes.letter, "A");
 });
 
-test("an issue with no recorded votes has no letter, but says what they wrote", () => {
-  const a = issueArea(person([vote(1, "yes", ["schools"])], [spon(2, "cosponsor")]), "housing");
-  assert.equal(a.letter, null);
-  assert.match(a.formula, /^Not enough data: no recorded votes on housing/);
-  assert.match(a.formula, /0 bills sponsored and 1 co-sponsored on housing: 2 of 6 points/);
+test("an issue needs a recorded vote and 5 votes and bills together for a letter", () => {
+  const none = issueArea(person([vote(1, "yes", ["schools"])], [spon(2, "cosponsor")]), "housing");
+  assert.equal(none.letter, null);
+  assert.match(none.formula, /^Not enough data: no recorded votes on housing/);
+  assert.match(none.formula, /0 bills sponsored and 1 co-sponsored on housing: 2 of 6 points/);
+  const thin = issueArea(person([vote(1, "yes"), vote(2, "yes")], [spon(3, "primary")]), "housing");
+  assert.equal(thin.letter, null);
+  assert.match(thin.formula, /2 recorded votes and 1 bill on housing, fewer than 5 together/);
 });
 
-test("Politician Impact is 40% attendance and 60% the issue average, with what's there", () => {
-  const p = person([vote(1, "yes"), vote(2, "not_voting", ["transit"])], [spon(3, "primary"), spon(4, "primary")]);
+test("Politician Impact is 40% attendance and 60% the graded issues, and needs both", () => {
+  const votes = [1, 2, 3, 4].map((n) => vote(n, "yes")).concat([5, 6, 7, 8, 9, 10].map((n) => vote(n, "not_voting", ["transit"])));
+  const p = person(votes, [spon(11, "primary"), spon(12, "primary")]);
   const g = grade({ ...il, politicians: [p] }, ["housing", "transit", "guns"]).p1;
-  // attendance 50%; housing 100%; transit 0% (missed its only vote, wrote nothing); guns: no data.
-  assert.ok(Math.abs(g.value - (0.4 * 0.5 + 0.6 * 0.5)) < 1e-9);
-  assert.equal(g.impact, "F");
+  // attendance 40%; housing 100%; transit 0%; guns: no data.
+  assert.ok(Math.abs(g.value - (0.4 * 0.4 + 0.6 * 0.5)) < 1e-9);
   assert.deepEqual(g.areas.map((a) => a.letter), ["F", "A", "F", null]);
   const s = sections(g);
   assert.equal(s[0].heading, "Politician Impact");
   assert.equal(s.at(-1).letter, "Not enough data");
+  const noIssue = grade({ ...il, politicians: [p] }, ["guns"]).p1;
+  assert.equal(noIssue.impact, null);
+  assert.match(noIssue.formula, /needs at least one of your issues graded/);
+  const noAtt = grade({ ...il, politicians: [person([vote(1, "yes")], [spon(2, "primary"), spon(3, "primary"), spon(4, "primary"), spon(5, "primary")])] }, ["housing"]).p1;
+  assert.equal(noAtt.impact, null);
+  assert.match(noAtt.formula, /needs an attendance grade/);
 });
 
-test("the IL fixture grades every politician with an impact letter and cited evidence", () => {
+test("the IL fixture grades every politician, each grade or 'not enough data' explained and cited", () => {
   const g = grade(il, il.tags);
   assert.equal(Object.keys(g).length, il.politicians.length);
   for (const p of il.politicians) {
-    const card = g[p.politician.id];
-    assert.equal(card.areas[0].key, "attendance");
-    assert.equal(card.areas.length, 1 + il.tags.length);
-    assert.ok(card.impact, `${p.politician.name} has an impact letter`);
-    for (const a of card.areas) for (const e of a.evidence) assert.ok(e.citation?.path, `${a.label} evidence is cited`);
+    const c = g[p.politician.id];
+    assert.equal(c.areas[0].key, "attendance");
+    assert.equal(c.areas.length, 1 + il.tags.length);
+    assert.ok(c.impact || /^Not enough data/.test(c.formula));
+    for (const a of c.areas) {
+      assert.ok(a.letter || /^Not enough data/.test(a.formula), `${a.label}: a letter or why not`);
+      for (const e of a.evidence) assert.ok(e.citation?.path, `${a.label} evidence is cited`);
+    }
   }
 });
 
@@ -110,23 +138,26 @@ test("sources link the official record and the govbot data file at its commit", 
   assert.equal(officialUrl({ text: "x", url: "javascript:alert(1)" }), null);
 });
 
-test("with 5+ in a chamber, letters go by rank: top 10% A ... bottom 15% F", async () => {
+test("ranked against the whole chamber: top 10% A ... bottom 15% F; fewer than 5, fixed cutoffs", async () => {
   const { percentile, peerLetter, basisLine } = await import("../src/home/scorecard.ts");
   assert.equal(percentile(5, [1, 2, 3, 4, 5]), 0.9);
   assert.equal(percentile(1, [1, 2, 3, 4, 5]), 0.1);
   assert.deepEqual([5, 4, 3, 2, 1].map((v) => peerLetter(v, [1, 2, 3, 4, 5])), ["A", "B", "C", "D", "F"]);
-  // Five state reps with attendance 100, 90, 80, 70, 60 percent.
+  // The chamber: five reps with attendance 100, 90, 80, 70, 60 percent.
   const reps = [10, 9, 8, 7, 6].map((n, i) => person(Array.from({ length: 10 }, (_, j) => vote(j, j < n ? "yes" : "not_voting")), [], `r${i}`));
-  const g = grade({ ...il, politicians: reps }, ["housing"]);
-  assert.deepEqual(reps.map((_, i) => g[`r${i}`].areas[0].letter), ["A", "B", "C", "D", "F"]);
-  assert.equal(g.r0.basis.kind, "peers");
-  assert.match(basisLine(g.r0), /rank among the 5 State House members/);
-  // Fewer than five: fixed cutoffs, and the drawer says why.
-  const few = grade({ ...il, politicians: reps.slice(0, 2) }, ["housing"]);
-  assert.equal(few.r1.areas[0].letter, "A", "90% is an A by the fixed cutoffs");
-  assert.equal(few.r1.basis.kind, "fixed");
-  assert.match(basisLine(few.r1), /only 2 State House members to rank against, fewer than 5/);
-  assert.match(sections(few.r1)[0].notes[0], /fixed cutoffs/);
+  const chamber = { ...il, politicians: reps };
+  // The person's own look has only their rep (r1, 90%): by the fixed cutoffs an A.
+  const mine = { ...il, politicians: [reps[1]] };
+  const fixed = grade(mine, ["housing"]);
+  assert.equal(fixed.r1.areas[0].letter, "A");
+  assert.equal(fixed.r1.basis.kind, "fixed");
+  assert.match(basisLine(fixed.r1), /Fixed cutoffs, because no other State House member is here to rank against \(ranking needs 5\)/);
+  // With the chamber: second of five, a B.
+  const ranked = grade(mine, ["housing"], { state_house: chamber });
+  assert.equal(ranked.r1.areas[0].letter, "B");
+  assert.equal(ranked.r1.basis.kind, "peers");
+  assert.match(basisLine(ranked.r1), /rank among all 5 State House members/);
+  assert.match(sections(ranked.r1)[0].notes[0], /rank among all 5/);
 });
 
 test("a cited commit GitHub no longer has links the file at HEAD", async () => {
@@ -142,4 +173,16 @@ test("a cited commit GitHub no longer has links the file at HEAD", async () => {
   assert.equal(await commitGone({ ...cite(9), commit: "limited" }, fake(403)), false, "rate limited counts as there");
   assert.equal(await commitGone({ ...cite(9), commit: "offline" }, async () => { throw new Error("offline"); }), false);
   assert.match(fileUrl(c, true), /\/blob\/HEAD\//);
+});
+
+test("chamber looks: one stamp per data and issues, trimmed to what ranking reads, same grades", async () => {
+  const { stampOf, slim, CHAMBER_OF } = await import("../src/home/chambers.ts");
+  assert.equal(CHAMBER_OF.state_house, "lower");
+  assert.equal(stampOf(il, "state_house", ["schools", "housing"]), stampOf(il, "state_house", ["housing", "schools"]));
+  assert.notEqual(stampOf(il, "state_house", ["housing"]), stampOf({ ...il, coverage: { ...il.coverage, bills_tagged: 1 } }, "state_house", ["housing"]));
+  const s = slim(il);
+  assert.equal(s.feed.length, 0);
+  assert.ok(JSON.stringify(s).length < JSON.stringify(il).length);
+  const values = (g) => Object.values(g).map((c) => [c.value, ...c.areas.map((a) => a.value)]);
+  assert.deepEqual(values(grade(s, il.tags)), values(grade(il, il.tags)), "slimming changes no number");
 });

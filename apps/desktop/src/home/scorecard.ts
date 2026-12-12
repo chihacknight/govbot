@@ -36,6 +36,8 @@ export const RULES = {
   ] as [Letter, number][],
   /** An issue's score: voting on its roll calls, and writing its bills. */
   issue: { voting: 0.6, authoring: 0.4, sponsored: 3, cosponsored: 2, fullMarks: 6 },
+  /** Fewer roll calls (attendance), or votes and bills together (an issue): no letter. */
+  min: 5,
   /** Politician Impact: attendance, and the average of the issue scores. */
   impact: { attendance: 0.4, issues: 0.6 },
   /** With at least this many in the same chamber (the politician included), letters go by
@@ -101,29 +103,37 @@ function sponsorEvidence(s: Sponsorship): Evidence {
   return { text: `${s.role === "primary" ? "Sponsored" : "Co-sponsored"} ${billName(s.bill)}, ${when(s.date)}${uncertain(s.match)}`, citation: s.citation };
 }
 
-/** Attendance: the share of roll calls they voted on (any answer counts as voting). */
+/** Attendance: the share of all the session's roll calls they voted on (any answer counts as
+ *  voting), from `attendance` (every bill's roll calls, whatever the issues). An older govbot
+ *  without it: the roll calls on the person's issues, said so. Fewer than RULES.min: no letter. */
 export function attendance(p: Audited): Area {
-  const total = p.votes.length;
-  const missed = p.votes.filter((v) => v.vote === "not_voting");
-  if (total === 0) {
-    return { key: "attendance", label: "Attendance", letter: null, value: null, formula: "No recorded votes for them in the downloaded data, so no attendance grade.", evidence: [] };
+  const all = p.attendance;
+  const total = all ? all.roll_calls : p.votes.length;
+  const missed: Evidence[] = all
+    ? (all.missed_votes ?? []).map((m) => ({ text: `Didn't vote on ${billName(m.bill)}: ${m.motion || "roll call"}, ${when(m.date)}`, citation: m.citation }))
+    : p.votes.filter((v) => v.vote === "not_voting").map((v) => voteEvidence(v, true));
+  const missedN = all ? all.not_voting : missed.length;
+  const scope = all ? `${all.sessions?.length ? `in ${all.sessions.join(", ")}` : "in the downloaded sessions"}, on every bill` : "on your issues only (this version of govbot doesn't count every roll call yet)";
+  const notes = all && all.missed_votes && all.missed_votes.length < missedN ? [`${missed.length} of the ${missedN} missed votes are listed.`] : undefined;
+  const base = { key: "attendance", label: "Attendance", evidence: missed, empty: "They missed none.", notes };
+  if (total < RULES.min) {
+    return { ...base, letter: null, value: null, formula: `Not enough data: ${plural(total, "recorded vote")} ${scope}, fewer than ${RULES.min}.` };
   }
-  const value = (total - missed.length) / total;
+  const value = (total - missedN) / total;
   return {
-    key: "attendance",
-    label: "Attendance",
+    ...base,
     letter: letterFor(value),
     value,
-    formula: `Voted on ${(total - missed.length).toLocaleString("en-US")} of ${plural(total, "recorded vote")} (${pct(value)}). Listed below: the ${plural(missed.length, "vote")} they missed.`,
-    evidence: missed.map((v) => voteEvidence(v, true)),
-    empty: "They missed none.",
+    formula: `Voted on ${(total - missedN).toLocaleString("en-US")} of ${plural(total, "roll call")} ${scope} (${pct(value)}). Listed below: the ${plural(missedN, "vote")} they missed.`,
   };
 }
 
 /** One issue: 60% voting on its roll calls, 40% writing its bills (sponsored 3 points,
- *  co-sponsored 2, full marks at 6). No roll calls on it: not enough data for a letter. */
+ *  co-sponsored 2, full marks at 6). No roll calls on it, or fewer than RULES.min votes and
+ *  bills together: not enough data for a letter. */
 export function issueArea(p: Audited, issue: string): Area {
   const r = RULES.issue;
+  const words = issue.replace(/-/g, " ");
   const votes = p.votes.filter((v) => onIssue(v.bill.tags, issue));
   const missed = votes.filter((v) => v.vote === "not_voting").length;
   const voted = votes.length - missed;
@@ -133,70 +143,77 @@ export function issueArea(p: Audited, issue: string): Area {
   const points = led * r.sponsored + joined * r.cosponsored;
   const authoring = Math.min(1, points / r.fullMarks);
   const evidence = [...bills.map(sponsorEvidence), ...votes.map((v) => voteEvidence(v, v.vote === "not_voting"))];
-  const wrote = `${plural(led, "bill")} sponsored and ${co(joined)} on ${issue.replace(/-/g, " ")}: ${points} of ${r.fullMarks} points`;
+  const wrote = `${plural(led, "bill")} sponsored and ${co(joined)} on ${words}: ${points} of ${r.fullMarks} points`;
+  const base = { key: issue, label: issueLabel(issue), evidence };
   if (votes.length === 0) {
+    return { ...base, letter: null, value: null, formula: `Not enough data: no recorded votes on ${words} in the downloaded data. For the record, ${wrote}.` };
+  }
+  if (votes.length + bills.length < RULES.min) {
     return {
-      key: issue,
-      label: issueLabel(issue),
+      ...base,
       letter: null,
       value: null,
-      formula: `Not enough data: no recorded votes on ${issue.replace(/-/g, " ")} in the downloaded data. For the record, ${wrote}.`,
-      evidence,
+      formula: `Not enough data: ${plural(votes.length, "recorded vote")} and ${plural(bills.length, "bill")} on ${words}, fewer than ${RULES.min} together.`,
     };
   }
   const voting = voted / votes.length;
   const value = r.voting * voting + r.authoring * authoring;
   return {
-    key: issue,
-    label: issueLabel(issue),
+    ...base,
     letter: letterFor(value),
     value,
-    formula: `Voted on ${voted} of ${plural(votes.length, "recorded vote")} on ${issue.replace(/-/g, " ")} (${pct(voting)}, 60% of the grade); ${wrote} (${pct(authoring)}, 40%). Score ${pct(value)}.`,
-    evidence,
+    formula: `Voted on ${voted} of ${plural(votes.length, "recorded vote")} on ${words} (${pct(voting)}, 60% of the grade); ${wrote} (${pct(authoring)}, 40%). Score ${pct(value)}.`,
   };
 }
 
-/** Every politician's scorecard: attendance, each issue, and Politician Impact. */
-export function grade(audit: Audit, issues: string[]): Grades {
-  const out: Grades = {};
-  for (const p of audit.politicians) {
-    const att = attendance(p);
-    const areas = [att, ...issues.map((i) => issueArea(p, i))];
-    const scored = areas.slice(1).filter((a) => a.value !== null) as (Area & { value: number })[];
-    const avg = scored.length ? scored.reduce((s, a) => s + a.value, 0) / scored.length : null;
-    let value: number | null = null;
-    let formula: string;
-    const w = RULES.impact;
-    if (att.value !== null && avg !== null) {
-      value = w.attendance * att.value + w.issues * avg;
-      formula = `40% attendance (${pct(att.value)}) and 60% the average of ${plural(scored.length, "issue grade")} (${pct(avg)}). Score ${pct(value)}.`;
-    } else if (att.value !== null) {
-      value = att.value;
-      formula = `Attendance only (${pct(att.value)}): none of your issues had recorded votes to grade.`;
-    } else if (avg !== null) {
-      value = avg;
-      formula = `The average of ${plural(scored.length, "issue grade")} (${pct(avg)}): no attendance data.`;
-    } else {
-      formula = "Not enough data for a grade: no recorded votes for them in the downloaded data.";
-    }
-    out[p.politician.id] = { impact: letterFor(value), value, formula, areas, basis: { kind: "fixed", peers: 1, chamber: p.politician.office_label } };
+type Card = Grades[string];
+
+/** One politician's numbers with the fixed-cutoff letters. Politician Impact needs graded
+ *  attendance and at least one graded issue. */
+function card(p: Audited, issues: string[], chamber: string): Card {
+  const att = attendance(p);
+  const areas = [att, ...issues.map((i) => issueArea(p, i))];
+  const scored = areas.slice(1).filter((a) => a.value !== null) as (Area & { value: number })[];
+  const w = RULES.impact;
+  let value: number | null = null;
+  let formula: string;
+  if (att.value === null) {
+    formula = "Not enough data: Politician Impact needs an attendance grade, and there isn't one.";
+  } else if (!scored.length) {
+    formula = "Not enough data: Politician Impact needs at least one of your issues graded, and none has enough votes and bills.";
+  } else {
+    const avg = scored.reduce((s, a) => s + a.value, 0) / scored.length;
+    value = w.attendance * att.value + w.issues * avg;
+    formula = `40% attendance (${pct(att.value)}) and 60% the average of ${plural(scored.length, "graded issue")} (${pct(avg)}). Score ${pct(value)}.`;
   }
-  // Enough of the same chamber in this audit: grade each number by rank among them.
-  const byOffice = new Map<string, string[]>();
-  for (const p of audit.politicians) byOffice.set(p.politician.office, [...(byOffice.get(p.politician.office) ?? []), p.politician.id]);
-  for (const [, ids] of byOffice) {
-    for (const id of ids) out[id].basis.peers = ids.length;
-    if (ids.length < RULES.peers.min) continue;
-    const cards = ids.map((id) => out[id]);
-    const values = (pick: (g: Grades[string]) => number | null) => cards.map(pick).filter((v): v is number => v !== null);
-    const impacts = values((g) => g.value);
-    for (const g of cards) {
-      g.basis = { kind: "peers", peers: ids.length, chamber: g.basis.chamber };
-      g.impact = peerLetter(g.value, impacts);
-      g.areas.forEach((a, i) => {
-        a.letter = peerLetter(a.value, values((h) => h.areas[i].value));
-      });
+  return { impact: letterFor(value), value, formula, areas, basis: { kind: "fixed", peers: 0, chamber } };
+}
+
+/** Every politician's scorecard: attendance, each issue, and Politician Impact.
+ *  `chambers` (office to a chamber-wide `govbot audit --chamber`): with RULES.peers.min or more
+ *  members, letters go by rank among them; else the fixed cutoffs. */
+export function grade(audit: Audit, issues: string[], chambers: Record<string, Audit | undefined> = {}): Grades {
+  const out: Grades = {};
+  const pools = new Map<string, Card[]>();
+  for (const p of audit.politicians) {
+    const office = p.politician.office;
+    const chamber = p.politician.office_label;
+    const g = card(p, issues, chamber);
+    out[p.politician.id] = g;
+    const members = chambers[office]?.politicians ?? audit.politicians.filter((q) => q.politician.office === office);
+    g.basis.peers = members.length;
+    if (members.length < RULES.peers.min) continue;
+    let pool = pools.get(office);
+    if (!pool) {
+      pool = members.map((q) => card(q, issues, chamber));
+      pools.set(office, pool);
     }
+    const among = (pick: (c: Card) => number | null) => pool!.map(pick).filter((v): v is number => v !== null);
+    g.basis = { kind: "peers", peers: members.length, chamber };
+    g.impact = peerLetter(g.value, among((c) => c.value));
+    g.areas.forEach((a, i) => {
+      a.letter = peerLetter(a.value, among((c) => c.areas[i].value));
+    });
   }
   return out;
 }
@@ -205,8 +222,8 @@ export function grade(audit: Audit, issues: string[]): Grades {
 export function basisLine(g: Grades[string]): string {
   const b = g.basis;
   return b.kind === "peers"
-    ? `Letters by rank among the ${b.peers} ${b.chamber} members in this look: A the top 10%, B the next 20%, C the middle 30%, D the next 25%, F the bottom 15%.`
-    : `Letters by fixed cutoffs (${CUTOFFS_LINE.replace(/^Letters: /, "").replace(/\.$/, "")}): this look has ${b.peers === 1 ? "no other" : `only ${b.peers}`} ${b.chamber} ${b.peers === 1 ? "member" : "members"} to rank against, fewer than ${RULES.peers.min}.`;
+    ? `${RANK_LINE.replace("members", `${b.peers} ${b.chamber} members`)} Each number is ranked against theirs, worked out the same way.`
+    : `${CUTOFFS_LINE} Fixed cutoffs, because ${b.peers <= 1 ? "no other" : `only ${b.peers}`} ${b.chamber} ${b.peers <= 1 ? "member is" : "members are"} here to rank against (ranking needs ${RULES.peers.min}).`;
 }
 
 /** The drawer's sections for one politician: Politician Impact first, then each area. */
@@ -225,4 +242,6 @@ export function sections(g: Grades[string]): SourceSection[] {
   ];
 }
 
-export const CUTOFFS_LINE = `Letters: ${RULES.cutoffs.map(([l, m]) => `${l} from ${pct(m)}`).join(", ")}, F below.`;
+export const CUTOFFS_LINE = `Letters by fixed cutoffs: ${RULES.cutoffs.map(([l, m]) => `${l} from ${pct(m)}`).join(", ")}, F below.`;
+export const RANK_LINE = "Letters by rank among all members: A the top 10%, B the next 20%, C the middle 30%, D the next 25%, F the bottom 15%.";
+export const MIN_LINE = `No letter under ${RULES.min} votes or bills.`;
