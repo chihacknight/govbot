@@ -7,7 +7,7 @@
   import { initials } from "../politicians/audit.ts";
   import Sources from "./Sources.svelte";
   import head from "../../assets/govbot-head-32.png";
-  import { CUTOFFS_LINE, MIN_LINE, RANK_LINE, RULES, ordinal, placeSectionIndex, rankedAmong, sections, type Grades } from "./scorecard.ts";
+  import { CUTOFFS_LINE, MIN_LINE, RANK_LINE, RULES, ordinal, rankedAmong, sections, type Grades } from "./scorecard.ts";
 
   let {
     politician,
@@ -32,7 +32,7 @@
   } = $props();
 
   const g = $derived(grades[politician.id]);
-  let drawer: { showAt: (i: number) => void } | null = $state(null);
+  let drawer: { showAt: (id: string) => void } | null = $state(null);
   const rule = $derived(
     !g
       ? ""
@@ -66,7 +66,7 @@
   {#if g?.why}
     <p class="why">
       {g.why}
-      <button class="row-src" type="button" onclick={() => drawer?.showAt(1)} aria-label={`Sources for why ${politician.name} has no grade`} title="Sources">
+      <button class="row-src" type="button" onclick={() => drawer?.showAt("area:attendance")} aria-label={`Sources for why ${politician.name} has no grade`} title="Sources">
         <img src={head} alt="" width="16" height="16" />
       </button>
     </p>
@@ -79,14 +79,14 @@
           <span class="raw" class:wide={a.value === null}>{a.value === null ? (a.instead ?? "Not enough data") : pct(a.value)}{#if a.billsOnly && a.value !== null && !a.rank?.billsOnly}<span class="only">&nbsp;· bills only</span>{/if}</span>
           {#if a.value !== null}
             {#if a.rank}
-              <button class="rank" type="button" onclick={() => drawer?.showAt(placeSectionIndex(g, a.key))}>
+              <button class="rank" type="button" onclick={() => drawer?.showAt(`place:${a.key}`)}>
                 <span aria-hidden="true">{ordinal(a.rank.pos)} of {a.rank.of}{a.rank.billsOnly ? " on bills only" : ""}</span>
                 <span class="sr">{ordinal(a.rank.pos)} of the {a.rank.of} {g.basis.chamber} members {a.rank.billsOnly ? "graded on bills only" : "with a number"} for {a.label}; show the list</span>
               </button>
             {:else}<span class="rank"></span>{/if}
           {/if}
           <span class="letter" class:none={!a.letter} aria-label={a.letter ? `grade ${a.letter}` : "no grade"}>{a.letter ?? "–"}</span>
-          <button class="row-src" type="button" onclick={() => drawer?.showAt(i + (g.basis.kind === "peers" ? 2 : 1))} aria-label={`Sources for ${politician.name}'s ${a.label} grade`} title="Sources">
+          <button class="row-src" type="button" onclick={() => drawer?.showAt(`area:${a.key}`)} aria-label={`Sources for ${politician.name}'s ${a.label} grade`} title="Sources">
             <img src={head} alt="" width="16" height="16" />
           </button>
         </li>
@@ -105,7 +105,7 @@
       {#if !g.why}<p class="rules">{#if g.billsOnly}Issues graded on the bills they sponsored only (no roll-call votes in the data). {/if}
         {rule} {MIN_LINE}
         {#if g.basis.kind === "peers"}
-          <button class="row-src" type="button" onclick={() => drawer?.showAt(1)} aria-label={`Sources for who ${politician.name} is ranked against`} title="Sources">
+          <button class="row-src" type="button" onclick={() => drawer?.showAt("ranked")} aria-label={`Sources for who ${politician.name} is ranked against`} title="Sources">
             <img src={head} alt="" width="16" height="16" />
           </button>
         {/if}

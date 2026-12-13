@@ -317,7 +317,7 @@ test("unscored notes become one plain line per place, with Sort them now", async
 });
 
 test("a ranked row's place has its source: what's ranked, among whom, everyone's number", async () => {
-  const { peerTable, sections, placeSectionIndex } = await import("../src/home/scorecard.ts");
+  const { peerTable, sections } = await import("../src/home/scorecard.ts");
   const p0 = person([1, 2, 3, 4, 5, 6].map((n) => vote(n, "yes")), [spon(7, "primary")]);
   const people = [0, 1, 2, 3, 4, 5].map((i) => ({ ...p0, politician: { ...p0.politician, id: `m${i}`, name: `Member ${i}` }, votes: p0.votes.map((v, k) => (k < i ? { ...v, vote: "not_voting" } : v)) }));
   const t = peerTable({ ...il, politicians: people }, ["housing"]);
@@ -325,17 +325,17 @@ test("a ranked row's place has its source: what's ranked, among whom, everyone's
   const housing = g.areas.find((a) => a.key === "housing");
   assert.deepEqual([housing.rank.pos, housing.rank.of], [3, 6]);
   const all = sections(g);
-  const i = placeSectionIndex(g, "housing");
+  const i = all.findIndex((s) => s.id === "place:housing");
   assert.equal(all[i].heading, "Housing: place in the State House");
   assert.equal(all[i].value, "3rd of 6");
   assert.match(all[i].formula, /^Ranked by Housing score, highest first, among the 6 State House members with this number/);
   assert.equal(all[i].evidence.length, 6);
   assert.match(all[i].evidence[2].text, /^3rd\. Member 2: \d+% \(this card\)$/);
-  assert.match(all[0 + placeSectionIndex(g, "attendance")].formula, /^Ranked by attendance/);
+  assert.match(all.find((s) => s.id === "place:attendance").formula, /^Ranked by attendance/);
   // A table kept from before names: the place still has its rule, and says the list comes later.
   const old = { ...t, names: undefined, ids: undefined };
   const s2 = sections(grade({ ...il, politicians: [people[2]] }, ["housing"], { state_house: old }).m2);
-  assert.match(s2[placeSectionIndex(g, "housing")].notes[1], /appears after the next ranking/);
+  assert.match(s2.find((s) => s.id === "place:housing").notes[1], /appears after the next ranking/);
   assert.match(all[i].notes[0], /^This card: \d+%, 3rd of 6\.$/);
 });
 
@@ -376,7 +376,7 @@ test("a non-voting House delegate's attendance says why, not 'Not enough data'",
 });
 
 test("bills-only rows rank only among bills-only rows; under 5 of them, fixed cutoffs, said so", async () => {
-  const { peerTable, sections, placeSectionIndex } = await import("../src/home/scorecard.ts");
+  const { peerTable, sections } = await import("../src/home/scorecard.ts");
   // m0-m5 voted on housing; b0-b(n-1) have no housing votes but 5+ housing bills.
   const voter = (i) => {
     const p = person([1, 2, 3, 4, 5, 6].map((n) => vote(n, i % 2 ? "yes" : "not_voting")), [spon(7, "primary")], `m${i}`);
@@ -397,7 +397,7 @@ test("bills-only rows rank only among bills-only rows; under 5 of them, fixed cu
   assert.equal(h.rank.billsOnly, true);
   assert.deepEqual([h.rank.pos, h.rank.of], [1, 5]);
   assert.ok(h.rank.list.every((m) => m.name.startsWith("Writer")), "no voters in a bills-only ranking");
-  const sec = sections(g)[placeSectionIndex(g, "housing")];
+  const sec = sections(g).find((s) => s.id === "place:housing");
   assert.equal(sec.heading, "Housing: place among bills-only members");
   assert.match(sec.value, /on bills only$/);
   assert.match(sec.formula, /members also graded on Housing by bills alone/);
@@ -441,4 +441,22 @@ test("a chamber ranking is dropped when its place's bills were being re-scored w
   assert.equal(scoringSince([j("tag:usa|a|", "done", 900)], "usa", 1000), false, "finished before it started");
   assert.equal(scoringSince([j("tag:il|a|", "running", null)], "usa", 1000), false, "another place");
   assert.equal(scoringSince([j("audit:il|x", "running", null)], "il", 1000), false, "not a tag job");
+});
+
+test("every row of a card opens the drawer at its own section", async () => {
+  const { peerTable } = await import("../src/home/scorecard.ts");
+  for (const peers of [false, true]) {
+    const p = person([1, 2, 3, 4, 5, 6].map((n) => vote(n, "yes")), [spon(7, "primary")]);
+    const people = peers ? [0, 1, 2, 3, 4, 5].map((i) => ({ ...p, politician: { ...p.politician, id: `m${i}` } })) : [p];
+    const t = peerTable({ ...il, politicians: people }, ["housing", "schools"]);
+    const g = Object.values(grade({ ...il, politicians: [people[0]] }, ["housing", "schools"], peers ? { state_house: t } : {}))[0];
+    assert.equal(g.basis.kind, peers ? "peers" : "fixed");
+    const all = sections(g);
+    for (const a of g.areas) {
+      assert.equal(all.find((s) => s.id === `area:${a.key}`)?.heading, a.label);
+      if (a.rank) assert.match(all.find((s) => s.id === `place:${a.key}`).heading, new RegExp(`^${a.label}: place`));
+    }
+    assert.equal(all.some((s) => s.id === "ranked"), peers);
+    assert.equal(new Set(all.map((s) => s.id)).size, all.length, "ids are unique");
+  }
 });
