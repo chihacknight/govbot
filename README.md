@@ -101,7 +101,13 @@ govbot --help              # see all commands and options
 
 # 🏛️ Govbot Legislation Data Catalogs
 
-Formatted legislation data for all 56 jurisdictions is available at [github.com/govbot-data](https://github.com/orgs/govbot-data/repositories) (live, one repo per legislative session from 2027) and [github.com/govbot-history](https://github.com/orgs/govbot-history/repositories) (one repo per jurisdiction with every session up to 2026, full git history). `govbot clone` gets both; [catalog.json](catalog.json) lists every repo.
+Formatted legislation data for all 56 jurisdictions is published as plain files in three GitHub organisations:
+
+- **[govbot-data](https://github.com/govbot-data)**: live sessions, one repo per legislative session (for example `govbot-data/il-104th`). Its front page shows which states we're scraping now and when the others start.
+- **[govbot-archive](https://github.com/orgs/govbot-archive/repositories)**: finished sessions, one repo per session (for example `govbot-archive/wy-2026`).
+- **[govbot-history](https://github.com/orgs/govbot-history/repositories)**: the older repos, one per jurisdiction with full git history (for example `govbot-history/il-legislation-data`), kept for the record. Sessions that never got their own repo are read from here.
+
+**What's complete and what's missing, state by state:** the [Catalog](https://getgovbot.org/catalog/). [catalog.json](catalog.json) lists the repos for scripts, and `govbot clone` downloads a jurisdiction's repos.
 
 - All 50 US states
 - Federal (USA)
@@ -111,25 +117,27 @@ Formatted legislation data for all 56 jurisdictions is available at [github.com/
 
 ### Data Structure
 
-Each jurisdiction has its own repo. The root of that repo IS the dataset — no wrapper folders:
+Each session has its own repo. The root of that repo IS the dataset — no wrapper folders:
 
 ```
-{state}-legislation/
+{code}-{session}/                          # e.g. il-104th, usa-119
+├── README.md                              # What's in this repo, known gaps, how to get the originals
 ├── country:us/
-│   └── state:{code}/                  # state:usa (federal), state:il, state:tx, etc.
+│   └── state:{code}/                      # state:usa (federal), state:il, state:tx, etc.
 │       └── sessions/{session_id}/
-│           ├── bills/{bill_id}/
-│           │   ├── metadata.json      # Bill metadata + _processing timestamps
-│           │   ├── action_logs.jsonl  # Every action, one per line, append-only (repos not yet converted: logs/*.json)
-│           │   ├── vote_event_logs.jsonl  # Every roll call, one per line, append-only
-│           │   └── files/             # Bill text: original .pdf/.xml/.html + *_extracted.txt
-│           └── events/                # Committee hearings, etc.
-└── .windycivi/                        # Pipeline metadata (committed & reused)
-    ├── sessions.json                  # Session id -> name/dates
-    ├── bill_session_mapping.json      # Bill-to-session mappings
-    ├── latest_timestamp_seen.txt      # Incremental-processing cursor
-    └── errors/                        # Text-extraction failures, missing-session bills, orphan tracking
+│           └── bills/{bill_id}/
+│               ├── metadata.json          # Bill metadata: every version with its link, + _processing timestamps
+│               ├── action_logs.jsonl      # Every action, one per line, append-only
+│               ├── vote_event_logs.jsonl  # Every roll call and how each legislator voted (bills with votes), one per line, append-only
+│               └── substance.jsonl        # What the bill says, piece by piece, each with where it came from
+└── .windycivi/                            # Pipeline metadata (committed & reused)
+    ├── sessions.json                      # Session id -> name/dates
+    ├── bill_session_mapping.json          # Bill-to-session mappings
+    ├── latest_timestamp_seen.txt          # Incremental-processing cursor
+    └── errors/                            # Text-extraction failures, missing-session bills, orphan tracking
 ```
+
+**The originals.** Every PDF, XML and web page is kept byte for byte as the state published it, but not on `main`: it's in `refs/govbot/files`, at the same paths, so a normal clone stays small. One file: `https://raw.githubusercontent.com/govbot-data/{repo}/refs/govbot/files/{path}`. All of them: `git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`. Each repo's README explains this. (The govbot-archive and govbot-history repos keep them on `main`, in each bill's `files/` folder.)
 
 Federal and state jurisdictions share one path pattern (`state:usa` for federal), so downstream tooling doesn't need special-casing.
 
