@@ -31,16 +31,16 @@ use tauri::AppHandle;
 const API: &str = "https://api.open.fec.gov/v1";
 const LEGISLATORS: &str = "https://unitedstates.github.io/congress-legislators/legislators-current.json";
 const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
-/// Giving committees and employer names read per member, largest first (one page each). The
-/// rest are counted in `pacs_read` and `employers_read`.
-const PAC_ROWS: usize = 20;
+/// PAC gifts and employer names read per member, largest first (one page each; 100 is the
+/// FEC's page limit). The rest are counted in `pacs_read` and `employers_read`.
+const PAC_ROWS: usize = 100;
 const EMPLOYER_ROWS: usize = 40;
 const TOP: usize = 5;
 /// What the row says when the FEC's hourly limit is used up.
 const LIMIT: &str = "FEC limit reached; try again later.";
 /// The shape of `donors/<bioguide>.json` this code writes. An older shape is still shown, but
 /// is fetched again at the next chance.
-const SHAPE: u64 = 2;
+const SHAPE: u64 = 3;
 
 fn donors_dir() -> PathBuf {
     workspace().join("donors")
@@ -194,19 +194,27 @@ fn top_employers(rows: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-/// Committees that gave to the campaign, from `schedule_b/by_recipient_id` (the FEC's sums of
-/// what each committee reported giving it), largest first. The candidate's own committees
-/// (joint fundraisers moving money in) are left out: they pass on others' gifts. Also how many
-/// gave the largest sum: often many give the same legal maximum, and then none is "the top".
+/// PACs that gave to the campaign: the principal committee's itemized receipts on FEC Form 3
+/// line 11C ("other political committees"), the line its PAC total adds up, summed by giving
+/// committee, largest first. Transfers from joint fundraisers (line 12) and conduits passing on
+/// individuals' gifts (line 11A) are on other lines, so no names are matched. The candidate's
+/// own committees are left out too, and memo lines (`memo_code` X), which only explain another
+/// line. Also how many gave the largest sum: often many give the same legal maximum, and then
+/// none is "the top".
 fn top_pacs(rows: &[Value], own: &[String], com: &str, cycle: u32) -> (Vec<Value>, usize) {
-    let mut givers: Vec<(&str, &str, f64, u64)> = rows
-        .iter()
-        .filter_map(|r| {
-            let id = r["committee_id"].as_str().filter(|c| committee_ok(c))?;
-            (!own.iter().any(|o| o == id)).then(|| (id, r["committee_name"].as_str().unwrap_or("").trim(), r["total"].as_f64().unwrap_or(0.0), r["count"].as_u64().unwrap_or(0)))
-        })
-        .filter(|g| g.2 > 0.0)
-        .collect();
+    let mut givers: Vec<(&str, &str, f64, u64)> = Vec::new();
+    for r in rows {
+        let Some(id) = r["contributor_id"].as_str().filter(|c| committee_ok(c)) else { continue };
+        if own.iter().any(|o| o == id) || r["memo_code"].as_str() == Some("X") {
+            continue;
+        }
+        let amount = r["contribution_receipt_amount"].as_f64().unwrap_or(0.0);
+        match givers.iter_mut().find(|g| g.0 == id) {
+            Some(g) => (g.2, g.3) = (g.2 + amount, g.3 + 1),
+            None => givers.push((id, r["contributor_name"].as_str().unwrap_or("").trim(), amount, 1)),
+        }
+    }
+    givers.retain(|g| g.2 > 0.0);
     givers.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.1.cmp(b.1)));
     let at_top = givers.first().map_or(0, |top| givers.iter().filter(|g| g.2 == top.2).count());
     let list = givers
@@ -216,7 +224,7 @@ fn top_pacs(rows: &[Value], own: &[String], com: &str, cycle: u32) -> (Vec<Value
             json!({
                 "name": name, "committee_id": id, "total": total, "count": count,
                 "fec_url": format!("https://www.fec.gov/data/committee/{id}/"),
-                "filings": [format!("https://www.fec.gov/data/disbursements/?committee_id={id}&recipient_name={com}&two_year_transaction_period={cycle}")],
+                "filings": [format!("https://www.fec.gov/data/receipts/?committee_id={com}&contributor_name={id}&two_year_transaction_period={cycle}")],
             })
         })
         .collect();
@@ -263,7 +271,7 @@ fn summary(bioguide: &str, cand: &str, opensecrets: Option<&str>, (cycle, why): 
         "employers_read": { "rows": emp_rows.len(), "of": employers["pagination"]["count"] },
         "links": {
             "fec_candidate": format!("{fec}/candidate/{cand}/?cycle={cycle}&election_full=false"),
-            "fec_pacs": format!("{fec}/receipts/?committee_id={com_id}&two_year_transaction_period={cycle}"),
+            "fec_pacs": format!("{fec}/receipts/?committee_id={com_id}&two_year_transaction_period={cycle}&line_number=F3-11C"),
             "fec_employers": format!("{fec}/receipts/individual-contributions/?committee_id={com_id}&two_year_transaction_period={cycle}"),
             "fec_individuals": format!("{fec}/receipts/individual-contributions/?committee_id={com_id}&two_year_transaction_period={cycle}"),
             "opensecrets": opensecrets.map(|c| format!("https://www.opensecrets.org/members-of-congress/summary?cid={c}")),
@@ -382,7 +390,7 @@ async fn fetch(bioguide: &str, chamber: &str, state: &str, key: &str) -> Result<
         return Err(format!("the FEC lists no campaign committee for {cand}"));
     }
     let employers = get(&client, &format!("{API}/schedules/schedule_a/by_employer/?committee_id={com}&cycle={cycle}&sort=-total&per_page={EMPLOYER_ROWS}"), key).await?;
-    let pacs = get(&client, &format!("{API}/schedules/schedule_b/by_recipient_id/?recipient_id={com}&cycle={cycle}&sort=-total&per_page={PAC_ROWS}"), key).await?;
+    let pacs = get(&client, &format!("{API}/schedules/schedule_a/?committee_id={com}&two_year_transaction_period={cycle}&line_number=F3-11C&sort=-contribution_receipt_amount&per_page={PAC_ROWS}"), key).await?;
     let mut v = summary(bioguide, cand, entry["opensecrets"].as_str(), (cycle, why), fetched, t, (&com, name.as_deref()), &own, &employers, &pacs);
     v["current_cycle"] = json!(current);
     v["current_receipts"] = json!(rows.iter().find(|r| r["cycle"].as_u64() == Some(current.into())).and_then(|r| r["receipts"].as_f64()));
@@ -663,11 +671,14 @@ mod tests {
     #[test]
     fn givers_are_committees_without_the_candidates_own() {
         let rows: Vec<Value> = serde_json::from_value(json!([
-            {"committee_id": "C00000059", "committee_name": "HALLMARK CARDS PAC", "total": 5000.0, "count": 2},
-            {"committee_id": "C00999999", "committee_name": "DUCKWORTH VICTORY FUND", "total": 900000.0, "count": 12},
-            {"committee_id": "C00030718", "committee_name": "REALTORS PAC", "total": 3500.0, "count": 1},
-            {"committee_id": "../x", "committee_name": "BAD", "total": 1.0e9, "count": 1},
-            {"committee_id": "C00000001", "committee_name": "NOTHING", "total": 0.0, "count": 0}
+            {"contributor_id": "C00000059", "contributor_name": "HALLMARK CARDS PAC", "contribution_receipt_amount": 3000.0},
+            {"contributor_id": "C00999999", "contributor_name": "DUCKWORTH VICTORY FUND", "contribution_receipt_amount": 900000.0},
+            {"contributor_id": "C00030718", "contributor_name": "REALTORS PAC", "contribution_receipt_amount": 3500.0},
+            {"contributor_id": "C00000059", "contributor_name": "HALLMARK CARDS PAC", "contribution_receipt_amount": 2000.0},
+            {"contributor_id": "C00030718", "contributor_name": "REALTORS PAC", "contribution_receipt_amount": 3500.0, "memo_code": "X"},
+            {"contributor_id": "../x", "contributor_name": "BAD", "contribution_receipt_amount": 1.0e9},
+            {"contributor_id": null, "contributor_name": "NO ID", "contribution_receipt_amount": 1.0e6},
+            {"contributor_id": "C00000001", "contributor_name": "NOTHING", "contribution_receipt_amount": 0.0}
         ]))
         .unwrap();
         let own = vec!["C00575092".to_string(), "C00999999".to_string()];
@@ -675,10 +686,11 @@ mod tests {
         assert_eq!(top.len(), 2, "{top:?}");
         assert_eq!(at_top, 1);
         assert_eq!(top[0]["name"], "HALLMARK CARDS PAC");
-        assert_eq!(top[0]["count"], 2);
+        assert_eq!((top[0]["total"].as_f64(), top[0]["count"].as_u64()), (Some(5000.0), Some(2)), "a committee's gifts add up");
+        assert_eq!(top[1]["total"], 3500.0, "a memo line doesn't count twice");
         assert_eq!(top[0]["fec_url"], "https://www.fec.gov/data/committee/C00000059/");
-        assert_eq!(top[0]["filings"][0], "https://www.fec.gov/data/disbursements/?committee_id=C00000059&recipient_name=C00575092&two_year_transaction_period=2026");
-        let tied: Vec<Value> = (0..12).map(|i| json!({"committee_name": format!("PAC {i:02}"), "committee_id": format!("C{i:08}"), "total": 5000.0, "count": 1})).collect();
+        assert_eq!(top[0]["filings"][0], "https://www.fec.gov/data/receipts/?committee_id=C00575092&contributor_name=C00000059&two_year_transaction_period=2026");
+        let tied: Vec<Value> = (0..12).map(|i| json!({"contributor_name": format!("PAC {i:02}"), "contributor_id": format!("C{i:08}"), "contribution_receipt_amount": 5000.0})).collect();
         let (list, at_top) = top_pacs(&tied, &[], "C00575092", 2026);
         assert_eq!((list.len(), at_top), (5, 12), "ties are counted past the five kept");
     }
@@ -706,7 +718,7 @@ mod tests {
     fn the_saved_answer_has_totals_links_and_no_people() {
         let t = json!({"cycle": 2026, "receipts": 3916222.12, "individual_contributions": 3163235.47, "other_political_committee_contributions": 366600.0, "political_party_committee_contributions": 0.0, "candidate_contribution": 0.0, "coverage_start_date": "2025-01-01T00:00:00", "coverage_end_date": "2026-09-30T00:00:00", "last_report_type_full": "OCTOBER QUARTERLY"});
         let employers = json!({"pagination": {"count": 102}, "results": [{"employer": "KIRKLAND & ELLIS", "total": 127500.0, "count": 42}]});
-        let pacs = json!({"pagination": {"count": 121}, "results": [{"committee_name": "HALLPAC", "committee_id": "C00000059", "total": 5000.0, "count": 1, "contributor_first_name": "JANE", "contributor_street_1": "1 MAIN ST", "contributor_zip": "60602", "contributor_occupation": "LAWYER"}]});
+        let pacs = json!({"pagination": {"count": 121}, "results": [{"contributor_name": "HALLPAC", "contributor_id": "C00000059", "contribution_receipt_amount": 5000.0, "contributor_first_name": "JANE", "contributor_street_1": "1 MAIN ST", "contributor_zip": "60602", "contributor_occupation": "LAWYER"}]});
         let own = vec!["C00575092".to_string()];
         let v = summary("K000391", "H6IL08147", Some("N00033240"), (2026, "current"), 1_765_584_000, &t, ("C00575092", Some("FRIENDS OF RAJA FOR CONGRESS")), &own, &employers, &pacs);
         assert_eq!(v["fetched"], "2025-12-13");

@@ -1,6 +1,6 @@
 <script lang="ts">
   // The Money row on a member of Congress's scorecard: what their campaign raised, the share
-  // from PACs and from individuals, the top five PACs and party committees, and the top five
+  // from PACs and from individuals, the top five PACs, and the top five
   // employers of individual donors, each with its FEC sources. Home fetches it once in the
   // background (fec.svelte.ts); the row shows the saved copy (donors.rs), so a look costs no
   // FEC call. Donors' names stay on the FEC's site; "Open on OpenSecrets" is theirs to read.
@@ -86,7 +86,7 @@
       </p>
       {#if cycleNote(donors)}<p class="meta">{cycleNote(donors)}</p>{/if}
 
-      <h4>Top PACs and party committees {@render src(SECTION.pacs, "top PACs")}</h4>
+      <h4>Top PACs {@render src(SECTION.pacs, "top PACs")}</h4>
       {#if tieNote(donors)}<p class="meta">{tieNote(donors)}</p>{/if}
       {#if donors.top_pacs.length}
         <ol>

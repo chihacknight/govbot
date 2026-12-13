@@ -105,7 +105,7 @@ export function moneySections(d: Donors): SourceSection[] {
   const cycle = cycleName(d.cycle);
   const live = `Live data from the FEC (${d.source}), fetched ${d.fetched}. Reports filed through ${t.last_report ?? "the latest report"}.`;
   const notes = [live, ...(cycleNote(d) ? [cycleNote(d)] : []), ...(d.stale ? [`Couldn't refresh: ${d.stale}`] : [])];
-  const pacsRead = d.pacs_read.of !== null && d.pacs_read.rows < d.pacs_read.of ? ` Read the ${d.pacs_read.rows} largest of ${d.pacs_read.of}.` : "";
+  const pacsRead = d.pacs_read.of !== null && d.pacs_read.rows < d.pacs_read.of ? ` Read the ${d.pacs_read.rows} largest of ${d.pacs_read.of} gifts.` : "";
   const emp = d.employers_read;
   const empRead = emp ? ` Read ${employersRead(emp)}.` : "";
   const individuals = d.links.fec_individuals ?? d.links.fec_employers;
@@ -127,11 +127,11 @@ export function moneySections(d: Donors): SourceSection[] {
       evidence: [{ text: `FEC candidate ${d.fec_candidate_id}: financial summary`, url: d.links.fec_candidate }],
     },
     {
-      heading: "Top PACs and party committees",
+      heading: "Top PACs",
       value: dollars(t.pacs),
-      formula: d.shape
-        ? `What each committee reported giving the principal committee in ${cycle} (the FEC's sums of their disbursements; memo lines left out, so nothing counts twice). The candidate's own committees, such as joint fundraisers passing on others' gifts, are left out.${pacsRead}`
-        : `Contributions from other political committees (FEC Form 3, line 11C) to the principal committee, added up by committee. An older saved copy: read the ${d.pacs_read.rows} largest of ${d.pacs_read.of ?? "?"} receipts.`,
+      formula: d.shape === 2
+        ? `What each committee reported giving the principal committee in ${cycle} (the FEC's sums of their disbursements). An older saved copy: it can include joint fundraisers and conduits.`
+        : `Gifts from PACs and other political committees to the principal committee in ${cycle} (FEC Form 3, line 11C: the line the ${dollars(t.pacs)} PAC total adds up), summed by committee. Transfers from joint fundraisers and conduits such as ActBlue are on other lines, so they aren't here.${pacsRead}`,
       notes: tieNote(d) ? [tieNote(d)] : undefined,
       evidence: d.top_pacs.slice(0, 5).map((g): Evidence => ({ text: `${g.name}: ${dollars(g.total)} in ${gifts(g.count)}`, url: g.filings?.[0] ?? g.fec_url ?? undefined })),
       empty: `No committee gave in ${cycle}.`,
