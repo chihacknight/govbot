@@ -144,12 +144,31 @@ def from_congress_executive(path, today):
     return out
 
 
+# A checked-in entry this close to its term's end is due a check: warn ahead, not after.
+DUE_DAYS = 30
+
+
+def check_due(path, today):
+    """Lines for the checked-in entries whose term has ended or ends within DUE_DAYS, as GitHub
+    warnings (they show in the run's summary), so an office never drops out of the published
+    roster unnoticed."""
+    soon = (datetime.date.fromisoformat(today) + datetime.timedelta(days=DUE_DAYS)).isoformat()
+    out = []
+    for e in yaml.safe_load(Path(path).read_text(encoding="utf-8")) or []:
+        end = _s(e.get("end"))
+        if end and end < today:
+            out.append(f"::warning file={path}::{e.get('name')} ({e.get('label')}): the term ended {end}, so the office is left out of the published roster. Check the office's page and update the entry.")
+        elif end and end <= soon:
+            out.append(f"::warning file={path}::{e.get('name')} ({e.get('label')}): the term ends {end}. Check the office's page for who holds it next and update the entry before then.")
+    return out
+
+
 def from_extra(path, today):
-    """The checked-in entries, by jurisdiction; an entry whose term has ended is left out."""
+    """The checked-in entries, by jurisdiction; an entry whose term has ended is left out (and
+    check_due warns about it)."""
     out = {}
     for e in yaml.safe_load(Path(path).read_text(encoding="utf-8")) or []:
         if not _current(e, today):
-            print(f"warning: {e.get('name')} ({e.get('label')}): the term in {path} ended {e.get('end')}; check the office's page again", file=sys.stderr)
             continue
         place = _s(e.get("city")) or _s(e["place"])
         entry = {"office": _s(e["office"]), "label": _s(e["label"]), "level": _s(e["level"]), "place": place,
@@ -204,13 +223,18 @@ def main(argv=None):
                     help="Checked-in entries for offices no open roster has (default: scripts/executive_extra.yml)")
     ap.add_argument("--outdir", required=True, help="Where to write <code>.json")
     args = ap.parse_args(argv)
-    rosters = build(args.people_dir, args.congress_executive, args.extra)
+    today = datetime.date.today().isoformat()
+    rosters = build(args.people_dir, args.congress_executive, args.extra, today)
     if not rosters:
         print("error: no executive officials found; writing nothing", file=sys.stderr)
         return 1
     n = write(args.outdir, rosters)
     print(f"wrote executive roster to {args.outdir}: {n} officials in {', '.join(sorted(rosters))}")
-    return 0
+    due = check_due(args.extra, today) if args.extra else []
+    for line in due:
+        print(line)
+    # Written either way (the rest is current); a nonzero exit makes the deploy step say so too.
+    return 3 if due else 0
 
 
 if __name__ == "__main__":

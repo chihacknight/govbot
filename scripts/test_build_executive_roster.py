@@ -179,5 +179,22 @@ class Build(unittest.TestCase):
         self.assertFalse((empty / "o").exists())
 
 
+class Due(unittest.TestCase):
+    def test_an_ended_or_ending_entry_warns_in_the_run_summary_and_exits_nonzero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _yml(root / "people", "data/il/executive/Jay-Governor.yml", GOV)
+            extra = root / "extra.yml"
+            extra.write_text(EXTRA, encoding="utf-8")
+            lines = r.check_due(extra, "2026-11-01")
+            self.assertEqual(len(lines), 1, lines)
+            self.assertTrue(lines[0].startswith(f"::warning file={extra}::Past Term (Treasurer): the term ended 2026-01-01"), lines[0])
+            soon = r.check_due(extra, "2026-12-20")
+            self.assertTrue(any("Cara Comptroller (Comptroller): the term ends 2027-01-10" in x for x in soon), soon)
+            out = root / "out"
+            self.assertEqual(r.main(["--people-dir", str(root / "people"), "--extra", str(extra), "--outdir", str(out)]), 3)
+            self.assertTrue((out / "il.json").exists(), "the current entries are still written")
+
+
 if __name__ == "__main__":
     unittest.main()

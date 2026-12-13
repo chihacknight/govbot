@@ -820,6 +820,14 @@ fn executives_at(req: &AuditRequest, ward_only: bool, today: chrono::NaiveDate) 
                 notes.push(format!("{} ({}) is in the downloaded roster with a term that ended {}, so they are left out until the roster is refreshed.", o.name, o.label, o.end));
                 continue;
             }
+            // On a handover day both terms count (ends and starts are inclusive): the one who
+            // started later holds the office.
+            if let Some(i) = officials.iter().position(|x: &roster::Official| x.place == o.place && x.office == o.office) {
+                if officials[i].start < o.start {
+                    officials[i] = o;
+                }
+                continue;
+            }
             officials.push(o);
         }
     }

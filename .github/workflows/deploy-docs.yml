@@ -232,7 +232,7 @@ jobs:
             python3 scripts/build_executive_roster.py \
               --people-dir ${{ runner.temp }}/openstates-people $exe_arg \
               --outdir docs/src/roster/executive \
-              || echo "::warning::executive roster build failed"
+              || echo "::warning::executive roster: not fully built, or a checked-in entry in scripts/executive_extra.yml has ended or ends soon (see the warnings above)"
           else
             echo "::warning::could not clone openstates/people; keeping committed people.json"
           fi

@@ -545,6 +545,12 @@ fn the_coverage_counts_name_each_tag_file_they_came_from() {
     assert_eq!(read[0]["file"], d("country:us/state:il/sessions/104th/tags/housing.tag.json"));
     assert_eq!((read[0]["bills"].as_u64(), read[0]["scored"].as_u64(), read[0]["on_issue"].as_u64()), (Some(1), Some(1), Some(1)));
     assert_eq!(a["coverage"]["bills_tagged"], 1);
+}
+
+fn chrono_today() -> String {
+    chrono::Utc::now().format("%Y-%m-%d").to_string()
+}
+
 /// An executive roster entry; `name` is "Given Family".
 fn official(office: &str, level: &str, place: &str, name: &str, start: &str, end: &str) -> Value {
     let (given, family) = name.split_once(' ').unwrap();
@@ -566,14 +572,17 @@ fn executives_show_only_what_the_records_show_for_their_office() {
     write(&ws.join("govbot.yml"), "tags:\n  housing:\n    description: rent\n");
     write(&data.join("roster/il.json"), &serde_json::json!({"schema": 1, "state": "il", "generated_at": "x", "people": []}).to_string());
     write(&data.join("roster/us.json"), &serde_json::json!({"schema": 1, "state": "us", "generated_at": "x", "people": []}).to_string());
+    // Terms end far ahead (the audit reads today's date), except the Treasurer's, which has ended.
     write(&data.join("roster/executive/us.json"), &serde_json::json!({"schema": 1, "state": "us", "generated_at": "x", "officials": [
-        official("president", "federal", "us", "Pat President", "2025-01-20", "2029-01-20"),
-        official("vice_president", "federal", "us", "Vic Veep", "2025-01-20", "2029-01-20")]}).to_string());
+        official("president", "federal", "us", "Pat President", "2025-01-20", "2099-01-20"),
+        official("vice_president", "federal", "us", "Vic Veep", "2025-01-20", "2099-01-20"),
+        // Handover day: the outgoing President's term ends the day the new one's starts.
+        official("president", "federal", "us", "Old President", "2017-01-20", &chrono_today())]}).to_string());
     write(&data.join("roster/executive/il.json"), &serde_json::json!({"schema": 1, "state": "il", "generated_at": "x", "officials": [
-        official("governor", "state", "il", "Gus Governor", "2019-01-14", "2027-01-04"),
-        official("comptroller", "state", "il", "Cara Comptroller", "", "2027-01-10"),
+        official("governor", "state", "il", "Gus Governor", "2019-01-14", "2099-01-04"),
+        official("comptroller", "state", "il", "Cara Comptroller", "", "2099-01-10"),
         official("treasurer", "state", "il", "Old Treasurer", "", "2026-01-01"),
-        official("mayor", "city", "chi", "Max Mayor", "2023-05-15", "2027-05-16")]}).to_string());
+        official("mayor", "city", "chi", "Max Mayor", "2023-05-15", "2099-05-16")]}).to_string());
 
     // Illinois: HB1 signed, HB2 vetoed, HB3 only sent to the Governor (no executive action yet).
     for (id, action, class) in [("HB1", "Governor Approved", "executive-signature"), ("HB2", "Governor Vetoed", "executive-veto"), ("HB3", "Sent to the Governor", "executive-receipt")] {
@@ -625,6 +634,8 @@ fn executives_show_only_what_the_records_show_for_their_office() {
     assert_eq!(gov["by_tag"]["housing"]["signed"], 1);
 
     assert_eq!(kinds(&by("president")), ["signed HR1"], "{ex}");
+    assert_eq!(by("president")["official"]["name"], "Pat President", "one President on a handover day: {ex}");
+    assert_eq!(ex["officials"].as_array().unwrap().iter().filter(|o| o["official"]["office"] == "president").count(), 1);
     let vp = by("vice_president");
     assert_eq!(kinds(&vp), ["tie_break HR1"], "a tied vote that failed credits no one: {vp}");
     assert_eq!(vp["did"][0]["counts"]["yes"], 50);

@@ -157,7 +157,7 @@
         "notes"
       ],
       "additionalProperties": false,
-      "description": "The elected executives who govern the place asked about (President and Vice President, the state's statewide officials, and a Chicago ward's city officials), from the executive rosters `govbot roster` downloads. They don't vote on bills, so they get no involvement counts: `did` lists only what the records show for the office. Absent from a `--chamber` audit.",
+      "description": "The elected executives who govern the place asked about (President and Vice President, the state's statewide officials, and a Chicago ward's city officials), from the executive rosters `govbot roster` downloads. They don't vote on bills, so they get no involvement counts: `did` lists only what the records show for the office. Empty (no officials, no notes) for a `--chamber` audit.",
       "properties": {
         "officials": {
           "type": "array",

@@ -280,9 +280,14 @@ impl ExecutiveRoster {
             bail!("unsupported executive roster schema {} (this govbot reads schema {}); update govbot", r.schema, SCHEMA);
         }
         check_code(&r.state)?;
+        let is_day = |d: &str| d.is_empty() || chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").is_ok();
         for o in &r.officials {
-            if !(o.source_url.starts_with("https://") || o.source_url.starts_with("http://")) {
-                bail!("executive roster entry {} has no source link", o.name);
+            if !o.source_url.starts_with("https://") {
+                bail!("executive roster entry {} has no https source link", o.name);
+            }
+            // Terms are compared as YYYY-MM-DD text: "2027" would sort before "2027-01-04".
+            if !is_day(&o.start) || !is_day(&o.end) {
+                bail!("executive roster entry {} has a term date that isn't YYYY-MM-DD ({:?} to {:?})", o.name, o.start, o.end);
             }
         }
         Ok(r)
@@ -516,6 +521,8 @@ mod tests {
     fn an_executive_roster_needs_a_source_link_for_every_official_and_knows_who_is_in_office() {
         assert!(ExecutiveRoster::parse(&exec_doc("", "2027-01-04")).is_err(), "no source, no entry");
         assert!(ExecutiveRoster::parse(&exec_doc("javascript:alert(1)", "2027-01-04")).is_err());
+        assert!(ExecutiveRoster::parse(&exec_doc("http://example.org/x", "2027-01-04")).is_err(), "https only");
+        assert!(ExecutiveRoster::parse(&exec_doc("https://example.org/x", "2027")).is_err(), "a year alone would compare wrong");
         let r = ExecutiveRoster::parse(&exec_doc("https://example.org/x", "2027-01-04")).unwrap();
         let gov = &r.officials[0];
         assert!(gov.in_office("2027-01-04"), "the last day still counts");
