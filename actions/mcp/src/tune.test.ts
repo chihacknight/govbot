@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { measure, parseScores, pickSample, toJudge, type ScoredBill } from "./tune.js";
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { cacheDir, measure, parseScores, pickSample, toJudge, type ScoredBill } from "./tune.js";
 
 const v = (score: number, match: boolean, excluded_by: string[] = []) => ({ score, match, keywords: match ? ["rent"] : [], excluded_by });
 
@@ -75,4 +79,20 @@ test("precision and recall come from the labels, with the bills that change", ()
 test("the CLI's score lines parse", () => {
   const line = JSON.stringify({ id: "x", title: "T", split: "train", current: { score: 0.72, match: true, keywords: ["rent"], excluded_by: [] } });
   assert.equal(parseScores(`${line}\n\n${line}\n`).length, 2);
+});
+
+test("the score cache is this user's own folder, and one others can write to is not used", { skip: process.getuid === undefined }, () => {
+  const root = mkdtempSync(join(tmpdir(), "tune-cache-test-"));
+  const before = process.env.TMPDIR;
+  process.env.TMPDIR = root;
+  try {
+    const dir = cacheDir();
+    assert.equal(dir, join(root, `govbot-tune-${process.getuid!()}`));
+    chmodSync(dir!, 0o777);
+    assert.equal(cacheDir(), null);
+  } finally {
+    if (before === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = before;
+    rmSync(root, { recursive: true, force: true });
+  }
 });
