@@ -68,7 +68,7 @@
       <h3 class="council">Chicago City Council</h3>
       <div class="scorecards">
         {#each council as p (p.politician.id)}
-          <Scorecard politician={p.politician} {grades} ranking={false} rankError="" improve={improveFor(audit, p.politician.office)} />
+          <Scorecard politician={p.politician} {grades} ranking={false} rankError="" />
         {/each}
       </div>
     {/if}

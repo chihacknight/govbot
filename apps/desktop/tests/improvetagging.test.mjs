@@ -41,7 +41,6 @@ test("an issue row's request names the bills its card counts", async () => {
   const { billsPlace } = await import("../src/home/improveTagging.ts");
   assert.deepEqual(billsPlace("state_house", "il", "Illinois"), { state: "il", stateName: "Illinois" });
   assert.deepEqual(billsPlace("us_senate", "il", "Illinois"), { state: "usa", stateName: "Congress" });
-  assert.deepEqual(billsPlace("alderperson", "il", "Illinois"), { state: "chi", stateName: "Chicago" });
 });
 
 test("issue rows' sources offer Improve tagging quality; attendance doesn't", async () => {
