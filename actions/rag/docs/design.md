@@ -497,7 +497,7 @@ snippet — just not by line span.
 | 9 | Rust: read, clean, chunk (`govbot`), goldens equal to Go's | Done |
 | 10 | Rust: `govbot index bills` (BM25, then vectors) and `govbot query passages`; eval parity with Phase 6 | 10a–10c (BM25 build, search, parity, job controls) done; 10d (vectors, hybrid) done |
 | 11 | MCP: `search_bill_text` tool in `govbot-mcp`, server instructions, a scenario | Built; the scenario not yet run in Claude Desktop |
-| 12 | Desktop: build the index after each download | Planned |
+| 12 | Desktop: build the index after each download | Built; not yet run as an app |
 | 13 | Read `substance.jsonl` once the data repos use the lean layout (§3.2) | Planned |
 
 **Phase 0–3, measured on the real full IL+USA+WY corpus**: 30,674 bills, 503,778
@@ -909,6 +909,25 @@ step one PR that also updates this document:
   state (none, BM25 only, vectors n of total), so Claude can say a state isn't searchable yet
   and how to start the job. Snapshot (`surface.json`), unit
   tests, and a scenario (`scenarios/bill-text-search.yml`).
+- *Phase 12 (Dec 13, 2026): Desktop runs the job.* `apps/desktop/src-tauri/src/index_job.rs`
+  runs `govbot index bills --govbot-dir <data>` as its own process at launch (the window asks
+  once setup is done) and after every download, unless the person pressed Stop; decided with the
+  lead's "separate, controllable job" and the person's choices (Dec 13): quitting stops it and
+  the next launch resumes, it starts by itself, and it builds both stages. Low priority: `renice
+  -n 10` right after the spawn on Mac and Linux, before the CLI loads the model or starts workers
+  (their threads inherit it); `BELOW_NORMAL_PRIORITY_CLASS` on Windows. One job at a time is the
+  CLI's lock; the app adds "run once more" when a download lands during a build (the build lists
+  repos when it starts). Stop kills the process (safe) and sets `index_paused` in
+  desktop-settings.json until Resume; quitting (`RunEvent::Exit`) and a folder change kill it
+  without pausing. The window (`src/searchIndex.ts`, 8 tests) shows one line under the Data
+  heading (making searchable: "Illinois: understanding meaning, 40% (about 35 min left)" with
+  Stop; paused with Resume; failed with its last line; all searchable; or "Not searchable yet:
+  …" with "Make searchable") and, on each downloaded tile, "Searchable by Claude", "Searchable
+  by words, by meaning 8%" or "Not searchable yet", grouped by a new `jurisdiction` field in
+  `govbot index status`'s repo rows (folder names like `il-104th` don't match the catalog's).
+  `cli_contract.rs` lists `index bills` and `index status`. Deleting a state leaves its
+  `index/<repo>` folder (searched no more, since search reads only cloned repos); removing it
+  with the data is left for later.
 - **Phase 12, Desktop.** After each download the app starts the index job as its own
   low-priority process (never inside the download, and a failure never fails it), and the Data
   section shows its status with Stop and Resume. `cli_contract.rs` lists `index bills` and

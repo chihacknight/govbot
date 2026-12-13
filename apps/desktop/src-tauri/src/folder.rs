@@ -3,7 +3,8 @@
 //! The whole app is built around one folder (the "workspace"). Downloads go to
 //! `<folder>/govbot_data`, and Connect hands the same folder to Claude as
 //! `GOVBOT_WORKSPACE`. The person's choice lives in `~/.govbot/desktop-settings.json`
-//! (`{ "workspace": "/absolute/path" }`); without it the folder is `~/govbot-workspace`,
+//! (`{ "workspace": "/absolute/path" }`, beside the app's other settings such as
+//! `index_paused`); without it the folder is `~/govbot-workspace`,
 //! the MCP server's default.
 //!
 //! A settings file that is missing, unreadable, not JSON or names a folder that can't be
@@ -129,19 +130,30 @@ pub fn prepare(raw: &str) -> Result<PathBuf, String> {
 }
 
 /// Save the choice (`None` goes back to the default) in `file`, keeping any other keys
-/// already there. A settings file that isn't valid JSON is replaced: it only ever held this.
+/// already there.
 fn save_in(file: &Path, folder: Option<&Path>) -> Result<(), String> {
-    let mut settings: Map<String, Value> = std::fs::read_to_string(file)
+    set_in(file, "workspace", folder.map(|p| json!(p)))
+}
+
+/// Every setting in `file`; empty when it is missing or not a JSON object.
+fn settings_in(file: &Path) -> Map<String, Value> {
+    std::fs::read_to_string(file)
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| if let Value::Object(m) = v { Some(m) } else { None })
-        .unwrap_or_default();
-    match folder {
-        Some(p) => {
-            settings.insert("workspace".into(), json!(p));
+        .unwrap_or_default()
+}
+
+/// Set one key in `file` (`None` removes it), keeping the others, and write it whole. A
+/// settings file that isn't valid JSON is replaced: it only ever holds these few keys.
+fn set_in(file: &Path, key: &str, value: Option<Value>) -> Result<(), String> {
+    let mut settings = settings_in(file);
+    match value {
+        Some(v) => {
+            settings.insert(key.into(), v);
         }
         None => {
-            settings.remove("workspace");
+            settings.remove(key);
         }
     }
     if let Some(dir) = file.parent() {
@@ -155,6 +167,16 @@ fn save_in(file: &Path, folder: Option<&Path>) -> Result<(), String> {
 
 pub fn save(folder: Option<&Path>) -> Result<(), String> {
     save_in(&settings_path(), folder)
+}
+
+/// Another of the app's settings (`index_paused`: see index_job.rs), or `None`.
+pub fn setting(key: &str) -> Option<Value> {
+    settings_in(&settings_path()).remove(key)
+}
+
+/// Save another of the app's settings (`None` removes it), keeping the rest.
+pub fn set_setting(key: &str, value: Option<Value>) -> Result<(), String> {
+    set_in(&settings_path(), key, value)
 }
 
 #[cfg(test)]

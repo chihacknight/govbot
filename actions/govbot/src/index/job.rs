@@ -105,7 +105,9 @@ pub fn status(repos_dir: &Path, index_root: &Path) -> Value {
         .into_iter()
         .map(|repo| {
             let state = index_state(&repos_dir.join(&repo), &store::kind_dir(index_root, &repo, IndexKind::Bills));
-            json!({ "repo": repo, "bills": state.row(&repo) })
+            // The locale code (`il` for il-104th), so a reader can group repos by jurisdiction.
+            let jurisdiction = crate::locale_generated::locale_for_folder(&repo);
+            json!({ "repo": repo, "jurisdiction": jurisdiction, "bills": state.row(&repo) })
         })
         .collect();
     json!({

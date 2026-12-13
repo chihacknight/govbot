@@ -30,6 +30,7 @@ mod cli_contract;
 mod connect;
 mod csv_export;
 mod folder;
+mod index_job;
 mod overview;
 mod politicians;
 mod people;
@@ -478,7 +479,7 @@ fn workspace_info() -> Folder {
 /// Point the app at a folder (`None`: back to the default). Nothing in the old folder is
 /// moved or copied. Claude's connection is only reported on afterwards, not rewritten.
 #[tauri::command]
-async fn set_workspace(path: Option<String>) -> Result<Folder, String> {
+async fn set_workspace(app: AppHandle, path: Option<String>) -> Result<Folder, String> {
     blocking(move || {
         let chosen = match path {
             Some(raw) => Some(folder::prepare(&raw)?),
@@ -488,6 +489,8 @@ async fn set_workspace(path: Option<String>) -> Result<Folder, String> {
         let now = workspace();
         std::fs::create_dir_all(data_dir()).map_err(|e| e.to_string())?;
         connect::log("app", "workspace_changed", json!({ "path": now.display().to_string() }));
+        // The search index job belongs to a folder: the old one's stops, the new one's starts.
+        index_job::restart(&app);
         Ok(folder_info())
     })
     .await
@@ -957,6 +960,8 @@ async fn download(app: AppHandle, code: String, part: String) -> Result<String, 
             warm_catalog(&app, &code, &spec);
             // The people list needs the roster; a failure here must not fail the download.
             people::fetch_quietly(&code);
+            // Make its text searchable, in the background (see index_job.rs).
+            index_job::start(&app);
         }
         done
     })
@@ -1061,13 +1066,23 @@ pub fn run() {
             politicians::my_issues,
             politicians::my_cancel,
             politicians::my_forget,
+            index_job::index_status,
+            index_job::index_start,
+            index_job::index_stop,
+            index_job::index_resume,
         ])
         .setup(|app| {
             register_link_scheme(app);
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Govbot Desktop");
+        .build(tauri::generate_context!())
+        .expect("error while building Govbot Desktop")
+        .run(|_app, event| {
+            // Quitting stops the search index job; the next launch carries on (index_job.rs).
+            if let tauri::RunEvent::Exit = event {
+                index_job::kill();
+            }
+        });
 }
 
 #[cfg(test)]
