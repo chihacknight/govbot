@@ -550,7 +550,7 @@ enum Command {
         #[arg(long)]
         file: Option<PathBuf>,
     },
-    /// Download the per-district legislator roster (who holds which seat) into <govbot-dir>/roster/
+    /// Download the per-district legislator roster (who holds which seat), and who holds the executive offices, into <govbot-dir>/roster/
     Roster {
         /// Jurisdiction codes to fetch (e.g. mn wy). The federal roster (us) is always fetched too.
         #[arg(long = "state", num_args = 1..)]
@@ -560,7 +560,7 @@ enum Command {
         #[arg(long = "govbot-dir")]
         govbot_dir: Option<String>,
 
-        /// Install a roster file built offline (scripts/build_people_roster.py --by-district) instead of downloading
+        /// Install a roster file built offline (scripts/build_people_roster.py --by-district, or an executive roster from scripts/build_executive_roster.py) instead of downloading
         #[arg(long = "from-file")]
         from_file: Option<PathBuf>,
 
@@ -582,6 +582,13 @@ fn run_roster_command(cmd: Command) -> anyhow::Result<()> {
         .unwrap_or_else(|| PathBuf::from("govbot_data"));
 
     if let Some(file) = from_file {
+        // An executive roster (scripts/build_executive_roster.py) has officials, not people.
+        let text = std::fs::read_to_string(&file).map_err(|e| anyhow::anyhow!("reading {}: {e}", file.display()))?;
+        if serde_json::from_str::<serde_json::Value>(&text).ok().is_some_and(|v| v.get("officials").is_some()) {
+            let r = roster::install_executive_from_text(&data_dir, &text)?;
+            println!("installed {}", roster::executive_summary(&r));
+            return Ok(());
+        }
         let r = roster::install_from_file(&data_dir, &file)?;
         println!("installed {}", roster::summary(&r));
         return Ok(());
@@ -604,14 +611,16 @@ fn run_roster_command(cmd: Command) -> anyhow::Result<()> {
             .into_iter()
             .map(|c| {
                 let r = roster::fetch_roster(&dir, &c, &url_base);
-                (c, r)
+                // Who holds the executive offices (President, Governor, Mayor), where published.
+                let e = if c == govbot::layout::CHICAGO { None } else { Some(roster::fetch_executive(&dir, &c, &url_base)) };
+                (c, r, e)
             })
             .collect::<Vec<_>>()
     })
     .join()
     .map_err(|_| anyhow::anyhow!("roster download thread panicked"))?;
     let mut failed = false;
-    for (code, result) in results {
+    for (code, result, executive) in results {
         match result {
             Ok(status) => {
                 let r = roster::load_roster(&data_dir, &code)?;
@@ -622,6 +631,16 @@ fn run_roster_command(cmd: Command) -> anyhow::Result<()> {
                 failed = true;
                 eprintln!("{}: {:#}", code, e);
             }
+        }
+        // The executive roster is extra: one that is missing or fails is said, not fatal.
+        match executive {
+            None => {}
+            Some(Ok(roster::Fetched::NotPublished)) => println!("{code} executive: none published yet"),
+            Some(Ok(status)) => match roster::load_executive(&data_dir, &code) {
+                Ok(r) => println!("{} ({})", roster::executive_summary(&r), if status == roster::Fetched::Updated { "updated" } else { "up to date" }),
+                Err(e) => eprintln!("{code} executive: {e:#}"),
+            },
+            Some(Err(e)) => eprintln!("{code} executive: {e:#}"),
         }
     }
     if failed {

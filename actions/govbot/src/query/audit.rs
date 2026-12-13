@@ -60,6 +60,9 @@ struct KeptBill {
     routine: bool,
     /// (person id, primary, name as written) for data that names its sponsors by id (Chicago).
     person_sponsors: Vec<(String, bool, String)>,
+    /// The executive's own actions on it (date, as written, signed/vetoed/line_item_veto),
+    /// by the action's classification: what a President or Governor did with it.
+    exec_actions: Vec<(String, String, &'static str)>,
     citation: Citation,
 }
 
@@ -154,6 +157,23 @@ fn earliest(metadata: &Value) -> Option<String> {
     metadata.get("actions")?.as_array()?.iter().filter_map(|a| a.get("date")?.as_str()).min().map(|d| d[..d.len().min(10)].to_string())
 }
 
+fn exec_actions(metadata: &Value) -> Vec<(String, String, &'static str)> {
+    let mut out = Vec::new();
+    for a in metadata.get("actions").and_then(Value::as_array).into_iter().flatten() {
+        let kinds = a.get("classification").and_then(Value::as_array);
+        let kind = kinds.into_iter().flatten().find_map(|c| match c.as_str() {
+            Some("executive-signature") => Some("signed"),
+            Some("executive-veto") => Some("vetoed"),
+            Some("executive-veto-line-item") => Some("line_item_veto"),
+            _ => None,
+        });
+        if let (Some(kind), Some(date), Some(text)) = (kind, a.get("date").and_then(Value::as_str), a.get("description").and_then(Value::as_str)) {
+            out.push((date.chars().take(10).collect(), clean_action(text), kind));
+        }
+    }
+    out
+}
+
 fn signed(metadata: &Value) -> Option<(String, String)> {
     metadata.get("actions")?.as_array()?.iter().filter(|a| {
         a.get("classification").and_then(Value::as_array).is_some_and(|c| c.iter().any(|x| matches!(x.as_str(), Some("executive-signature") | Some("became-law"))))
@@ -236,14 +256,15 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
     let (mut scanned, mut tagged_n) = (0usize, 0usize);
     // (jurisdiction, session, tag, tag file relative to tags_dir, bills scored, bills in the session)
     let mut read: Vec<(String, String, String, String, usize, usize)> = Vec::new();
-    let need_federal = reps.politicians.iter().any(|p| p.office.starts_with("us_"));
+    let (officials, exec_notes) = if req.chamber.is_some() { (Vec::new(), Vec::new()) } else { executives_at(req, ward_only, today) };
+    let need_federal = reps.politicians.iter().any(|p| p.office.starts_with("us_")) || officials.iter().any(|o| o.level == "federal");
     let national = req.chamber.as_deref().is_some_and(|c| c.starts_with("us_"));
     let mut jurisdictions = if ward_only || national { Vec::new() } else { vec![Jurisdiction::new(&req.state)] };
     if need_federal {
         jurisdictions.push(Jurisdiction::new("usa"));
     }
     // An alderperson's votes are in the council's own data (`chi`), read by voter id.
-    if reps.politicians.iter().any(|p| p.office == "alderperson") {
+    if reps.politicians.iter().any(|p| p.office == "alderperson") || officials.iter().any(|o| o.level == "city") {
         jurisdictions.push(Jurisdiction::new(crate::layout::CHICAGO));
     }
     for jurisdiction in &jurisdictions {
@@ -366,6 +387,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                         person_sponsors: bill.metadata.get("sponsorships").and_then(Value::as_array).into_iter().flatten().filter_map(|s| {
                             Some((s.get("person_id")?.as_str()?.to_string(), s.get("primary").and_then(Value::as_bool).unwrap_or(false), s.get("name").and_then(Value::as_str).unwrap_or_default().to_string()))
                         }).collect(),
+                        exec_actions: exec_actions(&bill.metadata),
                         citation: bill.citation.clone(),
                     });
                 }
@@ -679,11 +701,15 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             notes.push(format!("No roll-call votes by member are recorded for the {on_topic} {label_} bills on your issues, so \"no votes\" there means no record, not that anyone skipped a vote."));
         }
     }
+    let executives: Vec<Value> = officials.iter().map(|o| {
+        let jur = match o.level.as_str() { "federal" => "usa", "city" => o.place.as_str(), _ => req.state.as_str() };
+        audit_official(o, jur, &kept, checked.contains(jur), &in_range)
+    }).collect();
     feed.sort_by(|a, b| b.0.cmp(&a.0));
     notes.dedup();
     Ok(json!({
         "schema": 1, "generated_at": chrono::Utc::now().to_rfc3339(), "state": req.state, "tags": tags, "since": since,
-        "politicians": audited, "feed": feed.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
+        "politicians": audited, "executives": {"officials": executives, "notes": exec_notes}, "feed": feed.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
         "coverage": {"sessions": sessions_seen, "unscored": unscored, "bills_scanned": scanned, "bills_tagged": tagged_n,
             "read": read.iter().map(|(j, sess, t, file, scored, bills)| json!({"session": format!("{j}/{sess}"), "tag": t, "file": file, "scored": scored, "bills": bills,
                 "on_issue": kept.iter().filter(|b| &b.jurisdiction == j && &b.session == sess && b.tags.iter().any(|(x, _)| x == t)).count()})).collect::<Vec<_>>(),
@@ -759,6 +785,128 @@ fn audit_alder(pol: &Politician, kept: &[KeptBill], checked: bool, in_range: &dy
         "missed": {"roll_calls": rolls, "not_voting": not_voting, "share": if rolls == 0 { Value::Null } else { json!(not_voting as f64 / rolls as f64) }},
         "by_tag": by_tag, "notes": notes,
     })
+}
+
+/// The elected executives who govern the place asked about, from the executive rosters:
+/// the President and Vice President and the state's officials (unless the audit is of a ward
+/// alone), and the city's when a Chicago ward is given. Anyone whose term in the roster has
+/// ended is left out with a note, never shown as still in office.
+fn executives_at(req: &AuditRequest, ward_only: bool, today: chrono::NaiveDate) -> (Vec<roster::Official>, Vec<String>) {
+    let today = today.format("%Y-%m-%d").to_string();
+    let chicago = req.location.ward.is_some() && req.state == "il";
+    let mut codes: Vec<&str> = Vec::new();
+    if !ward_only {
+        codes.push("us");
+    }
+    if (!ward_only || chicago) && req.state != "us" {
+        codes.push(req.state.as_str());
+    }
+    let (mut officials, mut notes) = (Vec::new(), Vec::new());
+    for code in codes {
+        let r = match roster::load_executive(&req.data_dir, code) {
+            Ok(r) => r,
+            Err(_) => {
+                let whose = if code == "us" { "the President and Vice President".to_string() } else { format!("the {} executive offices", code.to_uppercase()) };
+                notes.push(format!("Who holds {whose} isn't downloaded yet, so they aren't listed. Downloading the data again fetches it."));
+                continue;
+            }
+        };
+        for o in r.officials {
+            let city = o.level == "city";
+            if (city && !(chicago && o.place == crate::layout::CHICAGO)) || (!city && ward_only) {
+                continue;
+            }
+            if !o.in_office(&today) {
+                notes.push(format!("{} ({}) is in the downloaded roster with a term that ended {}, so they are left out until the roster is refreshed.", o.name, o.label, o.end));
+                continue;
+            }
+            // On a handover day both terms count (ends and starts are inclusive): the one who
+            // started later holds the office.
+            if let Some(i) = officials.iter().position(|x: &roster::Official| x.place == o.place && x.office == o.office) {
+                if officials[i].start < o.start {
+                    officials[i] = o;
+                }
+                continue;
+            }
+            officials.push(o);
+        }
+    }
+    (officials, notes)
+}
+
+/// Sponsor names as the council writes them ("Johnson, Brandon", "Valencia, Anna M."): the
+/// official's family name, a comma, then their first given name, nothing guessed past that.
+fn written_as(written: &str, o: &roster::Official) -> bool {
+    let first = o.given.split_whitespace().next().unwrap_or("");
+    if o.family.is_empty() || first.is_empty() {
+        return false;
+    }
+    let w = fold(written);
+    let want = format!("{}, {}", fold(&o.family), fold(first));
+    w == want || w.starts_with(&format!("{want} "))
+}
+
+/// What one executive did on the asked issues, each item with its citation. Only what the
+/// records can show for the office: a President's or Governor's signatures and vetoes (the
+/// bill's own executive actions), a tied Senate vote that passed (which takes the Vice
+/// President's vote), and the council matters a Mayor or City Clerk introduced. Any other
+/// office is `covered: false`: nothing in the downloaded data records its work.
+fn audit_official(o: &roster::Official, jur: &str, kept: &[KeptBill], checked: bool, in_range: &dyn Fn(&str) -> bool) -> Value {
+    let in_term = |d: &str| {
+        let d = d.get(..10).unwrap_or(d);
+        (o.start.is_empty() || d >= o.start.as_str()) && (o.end.is_empty() || d <= o.end.as_str()) && in_range(d)
+    };
+    let covered = matches!(o.office.as_str(), "president" | "governor" | "vice_president" | "mayor" | "city_clerk");
+    let mut notes: Vec<String> = Vec::new();
+    let mut did: Vec<Value> = Vec::new();
+    let mut by_tag: BTreeMap<String, BTreeMap<String, u64>> = BTreeMap::new();
+    let mut add = |b: &KeptBill, kind: &str, item: Value, did: &mut Vec<Value>| {
+        for (t, _) in &b.tags {
+            *by_tag.entry(t.clone()).or_default().entry(kind.to_string()).or_default() += 1;
+        }
+        did.push(item);
+    };
+    if covered && !checked {
+        let place = match jur { "usa" => "Congress".to_string(), c if c == crate::layout::CHICAGO => "The Chicago City Council".to_string(), c => c.to_uppercase() };
+        notes.push(format!("{place} hasn't been checked against your issues yet, so nothing is shown for {}.", o.name));
+    }
+    for b in kept.iter().filter(|b| b.jurisdiction == jur) {
+        match o.office.as_str() {
+            "president" | "governor" => {
+                for (date, written, kind) in b.exec_actions.iter().filter(|(d, _, _)| in_term(d)) {
+                    let verb = match *kind { "signed" => "signed", "vetoed" => "vetoed", _ => "used a line-item veto on" };
+                    add(b, kind, json!({"kind": kind, "date": date, "text": format!("{} {verb} {} {}", o.name, b.identifier, q(&b.title)),
+                        "action": written, "bill": bill_ref(b), "match": {"method": "executive_action", "as_written": written}, "citation": cit(&b.citation)}), &mut did);
+                }
+            }
+            "vice_president" => {
+                for (e, _) in &b.events {
+                    let count = |k: &str| -> i64 {
+                        if e.counts.is_empty() { e.votes.iter().filter(|r| vote_kind(&r.option) == k).count() as i64 } else { e.counts.iter().filter(|(c, _)| vote_kind(c) == k).map(|(_, n)| *n).sum() }
+                    };
+                    let (yes, no) = (count("yes"), count("no"));
+                    if e.chamber != "upper" || e.result != "pass" || yes == 0 || yes != no || !in_term(&e.start_date) {
+                        continue;
+                    }
+                    add(b, "tie_break", json!({"kind": "tie_break", "date": e.start_date.get(..10).unwrap_or(&e.start_date), "motion": e.motion_text,
+                        "text": format!("The Senate passed {} {} on a {yes} to {no} tie ({}); a tie passes only with the Vice President's vote", b.identifier, q(&b.title), e.motion_text.to_lowercase()),
+                        "counts": {"yes": yes, "no": no}, "bill": bill_ref(b), "match": {"method": "tied_senate_vote"}, "citation": cit(&e.citation)}), &mut did);
+                }
+            }
+            "mayor" | "city_clerk" if !b.routine => {
+                if let Some((_, primary, written)) = b.person_sponsors.iter().find(|(_, _, w)| written_as(w, o)) {
+                    let Some(date) = b.introduced.clone().filter(|d| in_term(d)) else { continue };
+                    let kind = if *primary { "introduced" } else { "cosponsored" };
+                    let verb = if *primary { "introduced" } else { "co-sponsored" };
+                    add(b, kind, json!({"kind": kind, "date": date, "text": format!("{} {verb} {} {}", o.name, b.identifier, q(&b.title)),
+                        "bill": bill_ref(b), "match": {"method": "sponsor_name", "as_written": written}, "citation": cit(&b.citation)}), &mut did);
+                }
+            }
+            _ => {}
+        }
+    }
+    did.sort_by(|a, b| b["date"].as_str().cmp(&a["date"].as_str()));
+    json!({"official": o, "covered": covered, "did": did, "by_tag": by_tag, "notes": notes})
 }
 
 #[derive(Default)]
