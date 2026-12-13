@@ -7,6 +7,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { readAudit, type Audit } from "../politicians/audit.ts";
+import { MINE_KEY, readMine } from "../politicians/mine.ts";
 import { CHAMBER_OF, RANKS_KEY, readRanks, stampOf, withRank } from "./chambers.ts";
 import { peerTable, type PeerTable } from "./scorecard.ts";
 import { currentJourney, onRetry } from "../jobs.svelte.ts";
@@ -40,7 +41,8 @@ export function rankAgainstChambers(audit: Audit, issues: string[]) {
   const offices = [...new Set(audit.politicians.map((p) => p.politician.office))].filter((o) => CHAMBER_OF[o]);
   last = { audit, issues };
   ranking.offices = offices;
-  current = Object.fromEntries(offices.map((o) => [o, stampOf(audit, o, issues)]));
+  const presets = readMine(localStorage.getItem(MINE_KEY))?.presets ?? "";
+  current = Object.fromEntries(offices.map((o) => [o, stampOf(audit, o, issues, presets)]));
   const keys = new Set(Object.values(current));
   queue = queue.filter((q) => keys.has(q.key));
   if (runningJob && !keys.has(runningJob.key)) void invoke("my_chamber_cancel").catch(() => {});

@@ -7,15 +7,16 @@ import type { PeerTable } from "./scorecard.ts";
  *  national chamber). */
 export const CHAMBER_OF: Record<string, string> = { state_house: "lower", state_senate: "upper", us_house: "us_house", us_senate: "us_senate" };
 
-/** What a ranking is for: this data and these issues. */
-export function stampOf(audit: Audit, office: string, issues: string[]): string {
+/** What a ranking is for: this data and these issues, as defined now (`presets`: the definitions'
+ *  fingerprint, so re-scoring after a definition change never reuses an older ranking). */
+export function stampOf(audit: Audit, office: string, issues: string[], presets = ""): string {
   const c = audit.coverage;
   // New roll calls don't change the bill counts, but they do change the roll calls the
   // person's own politicians in this chamber sat (and their votes): so those are in it too.
   const own = audit.politicians
     .filter((p) => p.politician.office === office)
     .map((p) => [p.politician.id, p.attendance?.roll_calls ?? null, p.votes.length, p.sponsored.length]);
-  return JSON.stringify([audit.state, office, [...issues].sort(), c.sessions, c.bills_scanned, c.bills_tagged, own]);
+  return JSON.stringify([audit.state, office, [...issues].sort(), presets, c.sessions, c.bills_scanned, c.bills_tagged, own]);
 }
 
 export const RANKS_KEY = "govbot-chamber-ranks";

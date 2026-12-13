@@ -184,6 +184,7 @@ test("chamber rankings: one stamp per data and issues, kept as small tables betw
   assert.equal(CHAMBER_OF.state_house, "lower");
   assert.equal(stampOf(il, "state_house", ["schools", "housing"]), stampOf(il, "state_house", ["housing", "schools"]));
   assert.notEqual(stampOf(il, "state_house", ["housing"]), stampOf({ ...il, coverage: { ...il.coverage, bills_tagged: 1 } }, "state_house", ["housing"]));
+  assert.notEqual(stampOf(il, "state_house", ["housing"], "a"), stampOf(il, "state_house", ["housing"], "b"), "new definitions never reuse an older ranking");
   const t = peerTable(il, il.tags);
   assert.equal(t.members, il.politicians.length);
   assert.deepEqual(t.keys, ["impact", "attendance", ...il.tags]);
