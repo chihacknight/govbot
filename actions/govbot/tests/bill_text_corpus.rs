@@ -26,7 +26,8 @@ fn metadata(id: &str, title: &str, subjects: &str) -> String {
 }
 
 fn bills_dir(repos: &Path, repo: &str) -> std::path::PathBuf {
-    repos.join(repo).join("country:us/state:il/sessions/104th/bills")
+    // `country:us/state:il` as this computer's disk spells it (`country_us/state_il` on Windows).
+    repos.join(repo).join(govbot::layout::state_dir("il")).join("sessions/104th/bills")
 }
 
 /// HB3262: Introduced, an amendment and Engrossed (Engrossed should win). HB9999: only an
