@@ -430,3 +430,15 @@ test("issues graded on bills alone stay out of Politician Impact", () => {
   assert.equal(h.impact, null);
   assert.match(h.formula, /^Not enough data: Politician Impact needs at least one of your issues graded on votes, and none is\. One issue graded on bills alone is left out/);
 });
+
+test("a chamber ranking is dropped when its place's bills were being re-scored while it read them", async () => {
+  const { scoringSince, taggedPlace } = await import("../src/home/chambers.ts");
+  assert.equal(taggedPlace("us_house", "il"), "usa");
+  assert.equal(taggedPlace("lower", "il"), "il");
+  const j = (key, state, ended) => ({ key, state, ended });
+  assert.equal(scoringSince([j("tag:usa|a,b|", "running", null)], "usa", 1000), true, "still running");
+  assert.equal(scoringSince([j("tag:usa|a|", "done", 1500)], "usa", 1000), true, "finished while it read");
+  assert.equal(scoringSince([j("tag:usa|a|", "done", 900)], "usa", 1000), false, "finished before it started");
+  assert.equal(scoringSince([j("tag:il|a|", "running", null)], "usa", 1000), false, "another place");
+  assert.equal(scoringSince([j("audit:il|x", "running", null)], "il", 1000), false, "not a tag job");
+});

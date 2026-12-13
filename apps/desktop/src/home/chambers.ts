@@ -36,3 +36,13 @@ export function readRanks(text: string | null): [string, PeerTable][] {
 export function withRank(saved: [string, PeerTable][], stamp: string, table: PeerTable): [string, PeerTable][] {
   return [...saved.filter(([s]) => s !== stamp), [stamp, table] as [string, PeerTable]].slice(-KEEP);
 }
+
+/** The place whose scored bills a chamber ranking reads: Congress for the U.S. chambers, else the state. */
+export const taggedPlace = (chamber: string, state: string): string => (chamber.startsWith("us_") ? "usa" : state);
+
+/** Was that place's bills being scored at any moment since `since` (ms)? A chamber ranking that
+ *  read the tag files meanwhile saw some issues re-scored and others not: its numbers are half
+ *  old, half new, and must not be kept. `jobs`: `{ key, state, ended }` as the job list gives. */
+export function scoringSince(jobs: { key: string; state: string; ended: number | null }[], place: string, since: number): boolean {
+  return jobs.some((j) => j.key.startsWith(`tag:${place}|`) && (j.state === "running" || (j.ended ?? Infinity) >= since));
+}
