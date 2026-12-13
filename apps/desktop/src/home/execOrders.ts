@@ -1,6 +1,7 @@
 // Federal executive orders on the person's issues: the `exec_orders` command's answer
 // (src-tauri/src/exec_orders.rs), and how its "(sources)" drawer shows its work.
 
+import { invoke } from "@tauri-apps/api/core";
 import type { SourceSection } from "./sources.ts";
 
 export type OrderMatch = { issue: string; label: string; keywords: string[] };
@@ -95,4 +96,19 @@ export function sections(a: ExecOrders): SourceSection[] {
       ],
     },
   ];
+}
+
+// The executive orders section and the President's card both read the orders: one call in
+// flight per issue list, so the Federal Register is asked once.
+const inFlight = new Map<string, Promise<ExecOrders>>();
+
+/** `exec_orders` for these issues (cached by the app for a day; `refresh` asks again). */
+export function loadOrders(issues: string[], refresh = false, call: typeof invoke = invoke): Promise<ExecOrders> {
+  const key = `${refresh ? "r" : ""}|${issues.join(",")}`;
+  let p = inFlight.get(key);
+  if (!p) {
+    p = call<ExecOrders>("exec_orders", { issues: [...issues], refresh }).finally(() => inFlight.delete(key));
+    inFlight.set(key, p);
+  }
+  return p;
 }

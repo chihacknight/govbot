@@ -78,6 +78,8 @@ export type Audit = {
   tags: string[];
   since: string | null;
   politicians: Audited[];
+  /** The place's elected executives (newer govbot; home/executives.ts reads it). */
+  executives?: import("../home/executives.ts").Executives;
   feed: FeedItem[];
   coverage: {
     sessions: string[];

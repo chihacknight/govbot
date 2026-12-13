@@ -173,6 +173,24 @@ they care about, read from data on this computer.
 - **Chicago** (`sources.rs`): a Chicago ward's alderperson is audited from the City Council's own
   records; its tags are written under `state:il/place:chicago`.
 
+## Home: executive branch
+
+`src/home/Executives.svelte` (logic in `executives.ts`) sits below the legislators' scorecards: the
+elected executives of the person's address from `govbot audit`'s `executives` (President and Vice
+President, the state's statewide officials, and for a Chicago ward the Mayor, City Clerk and City
+Treasurer; roster in `govbot_data/roster/executive/`, fetched by `govbot roster`).
+
+- **No involvement level**: they don't vote on bills, so there's nothing to compare; the card says
+  "No rating" (`NO_RATING`, the scorecards' word) and the section says why once. Instead each issue row says what the records show: signed and vetoed
+  bills (President, Governor), tied Senate votes that passed (Vice President), council matters
+  introduced (Mayor, City Clerk), and the President's executive orders on the issue (the same
+  `exec_orders` answer as the section below, one call between them via `loadOrders`).
+- **Show its work**: each row opens the (sources) drawer at that issue with every item, its
+  official record and data file; the card links where the name comes from (Open States,
+  congress-legislators, or the office's own page with the day it was checked).
+- Offices the data records nothing for (Lt. Governor, Attorney General, ...) get one line each under
+  "Also in office", never an empty card.
+
 ## Home: executive orders
 
 `src/home/ExecOrders.svelte` lists the newest federal executive orders that touch the person's
