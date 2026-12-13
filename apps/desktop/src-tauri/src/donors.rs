@@ -216,7 +216,7 @@ fn top_pacs(rows: &[Value], own: &[String], com: &str, cycle: u32) -> (Vec<Value
             json!({
                 "name": name, "committee_id": id, "total": total, "count": count,
                 "fec_url": format!("https://www.fec.gov/data/committee/{id}/"),
-                "filings": [format!("https://www.fec.gov/data/receipts/?committee_id={com}&contributor_name={id}&two_year_transaction_period={cycle}")],
+                "filings": [format!("https://www.fec.gov/data/disbursements/?committee_id={id}&recipient_name={com}&two_year_transaction_period={cycle}")],
             })
         })
         .collect();
@@ -677,7 +677,7 @@ mod tests {
         assert_eq!(top[0]["name"], "HALLMARK CARDS PAC");
         assert_eq!(top[0]["count"], 2);
         assert_eq!(top[0]["fec_url"], "https://www.fec.gov/data/committee/C00000059/");
-        assert_eq!(top[0]["filings"][0], "https://www.fec.gov/data/receipts/?committee_id=C00575092&contributor_name=C00000059&two_year_transaction_period=2026");
+        assert_eq!(top[0]["filings"][0], "https://www.fec.gov/data/disbursements/?committee_id=C00000059&recipient_name=C00575092&two_year_transaction_period=2026");
         let tied: Vec<Value> = (0..12).map(|i| json!({"committee_name": format!("PAC {i:02}"), "committee_id": format!("C{i:08}"), "total": 5000.0, "count": 1})).collect();
         let (list, at_top) = top_pacs(&tied, &[], "C00575092", 2026);
         assert_eq!((list.len(), at_top), (5, 12), "ties are counted past the five kept");

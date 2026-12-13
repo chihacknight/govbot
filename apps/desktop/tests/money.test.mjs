@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SECTION, cycleNote, dollars, hasFec, individualShare, isUnavailable, moneySections, openSecretsUrl, pacShare, tieNote } from "../src/home/money.ts";
+import { SECTION, cycleNote, dollars, employersRead, hasFec, individualShare, isUnavailable, moneySections, openSecretsUrl, pacShare, tieNote } from "../src/home/money.ts";
 
 // Shaped like donors/<bioguide>.json (src-tauri/src/donors.rs), with real FEC names.
 const d = {
@@ -54,6 +54,7 @@ test("the drawer shows totals, both shares, givers, employers, the FEC's donor l
   assert.equal(s[SECTION.pacs].evidence[0].url, "https://docquery.fec.gov/a", "a committee links to its filings");
   assert.match(s[2].formula, /own committees.*left out.*Read the 20 largest of 121/);
   assert.match(s[SECTION.employers].formula, /over \$200.*Read the 40 largest of 102 employer names/);
+  assert.equal(employersRead({ rows: 34, of: 34 }), "all 34 employer names");
   assert.equal(s[SECTION.individuals].evidence[0].url, d.links.fec_individuals);
   assert.match(s[4].formula, /doesn't show donors' names/);
   const old = moneySections({ ...d, shape: undefined, employers_read: undefined });

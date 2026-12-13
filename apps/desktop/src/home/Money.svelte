@@ -10,7 +10,7 @@
   import Sources from "./Sources.svelte";
   import head from "../../assets/govbot-head-32.png";
   import { clock, fecKey, fecRun, readFecKey } from "./fec.svelte.ts";
-  import { SECTION, cycleName, cycleNote, dollars, hasFec, individualShare, isUnavailable, moneySections, openSecretsUrl, pacShare, tieNote, type Donors, type Unavailable } from "./money.ts";
+  import { SECTION, cycleName, cycleNote, dollars, employersRead, hasFec, individualShare, isUnavailable, moneySections, openSecretsUrl, pacShare, tieNote, type Donors, type Unavailable } from "./money.ts";
 
   let { politician }: { politician: Politician } = $props();
 
@@ -116,7 +116,7 @@
         <p class="meta">No employers reported in {cycleName(donors.cycle)}.</p>
       {/if}
       <p class="meta">
-        From itemized gifts over $200{#if donors.employers_read}; the {donors.employers_read.rows} largest employer names of {donors.employers_read.of ?? "?"}{/if}.
+        From itemized gifts over $200{#if donors.employers_read}; {employersRead(donors.employers_read)}{/if}.
         Donors' names: <button class="link" type="button" onclick={() => go(donors.links.fec_individuals ?? donors.links.fec_employers)}>the FEC's list ↗</button>
       </p>
 

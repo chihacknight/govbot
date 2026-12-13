@@ -51,6 +51,11 @@ export function hasFec(p: Politician): boolean {
   return (p.office === "us_house" || p.office === "us_senate") && /^[A-Z]\d{6}$/.test(p.bioguide ?? "");
 }
 
+/** Which employer names the list comes from: all of them, or the largest few. */
+export function employersRead(r: { rows: number; of: number | null }): string {
+  return r.of !== null && r.rows >= r.of ? `all ${r.of} employer names` : `the ${r.rows} largest of ${r.of ?? "?"} employer names`;
+}
+
 /** Said over the committee list when several gave the same largest sum: then none of them is
  *  "the top", and the five listed are a pick among equals. */
 export function tieNote(d: Donors): string {
@@ -102,7 +107,7 @@ export function moneySections(d: Donors): SourceSection[] {
   const notes = [live, ...(cycleNote(d) ? [cycleNote(d)] : []), ...(d.stale ? [`Couldn't refresh: ${d.stale}`] : [])];
   const pacsRead = d.pacs_read.of !== null && d.pacs_read.rows < d.pacs_read.of ? ` Read the ${d.pacs_read.rows} largest of ${d.pacs_read.of}.` : "";
   const emp = d.employers_read;
-  const empRead = emp ? ` Read the ${emp.rows} largest of ${emp.of ?? "?"} employer names.` : "";
+  const empRead = emp ? ` Read ${employersRead(emp)}.` : "";
   const individuals = d.links.fec_individuals ?? d.links.fec_employers;
   return [
     {
