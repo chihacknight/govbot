@@ -41,7 +41,10 @@
   }
   // repo@commit -> gone from GitHub: its file links point at HEAD instead.
   let gone = $state(new Set<string>());
+  // Whatever opened the drawer (this button or a card row's): focus goes back there on close.
+  let opener: HTMLElement | null = null;
   function show() {
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     all = new Set();
     dialog?.showModal();
     open = true;
@@ -55,6 +58,23 @@
   function close() {
     dialog?.close();
   }
+  function closed() {
+    open = false;
+    opener?.focus();
+    opener = null;
+  }
+  // A click on the dimmed backdrop lands on the dialog itself, outside its box: close.
+  function backdrop(e: MouseEvent) {
+    if (e.target !== dialog || !dialog) return;
+    const r = dialog.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close();
+  }
+  function keys(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+    }
+  }
   function go(url: string | null) {
     if (url) void openUrl(url);
   }
@@ -65,11 +85,11 @@
   <span>{label}</span>
 </button>
 
-<dialog bind:this={dialog} class="sources" aria-labelledby={`${uid}-h`} onclose={() => (open = false)}>
+<dialog bind:this={dialog} class="sources" aria-labelledby={`${uid}-h`} onclose={closed} onclick={backdrop} onkeydown={keys}>
   {#if open}
     <header>
       <h2 id={`${uid}-h`}><img src={head} alt="" width="20" height="20" /> Sources: {title}</h2>
-      <button class="close" type="button" onclick={close}>Close</button>
+      <button class="close" type="button" onclick={close} aria-label={`Close sources for ${title}`}><span aria-hidden="true">✕</span> Close</button>
     </header>
     {#if version}<p class="rules">Worked out with Govbot's {version} rules, from data on this computer.</p>{/if}
     {#each sections as s, i (s.heading + i)}
@@ -149,13 +169,25 @@
   .sources::backdrop {
     background: rgb(0 0 0 / 0.35);
   }
+  /* Pinned while the drawer scrolls, so Close is always in reach. */
   header {
+    position: sticky;
+    top: -20px;
+    z-index: 1;
+    margin: -20px -24px 0;
+    padding: 14px 24px;
+    background: var(--gb-elevated, var(--gb-surface));
+    border-bottom: 1px solid var(--gb-border);
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 12px;
   }
   .close {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     font: inherit;
     font-size: 13px;
     font-weight: 600;
@@ -166,6 +198,13 @@
     color: var(--gb-text);
     cursor: pointer;
   }
+  .close:hover {
+    background: var(--gb-hover);
+  }
+  .close:focus-visible {
+    outline: 2px solid var(--gb-primary);
+    outline-offset: 2px;
+  }
   h2 {
     display: flex;
     align-items: center;
@@ -174,6 +213,7 @@
     margin: 0;
   }
   h3 {
+    scroll-margin-top: 72px;
     display: flex;
     align-items: baseline;
     gap: 10px;
