@@ -11,6 +11,8 @@
 //!                 PHASE8_THREADS=<n, or unset for all cores> [PHASE8_OUT=<vectors.jsonl>]
 //!   PHASE8=scan   PHASE8_N=<vectors> PHASE8_FILE=<scratch file>
 //!       write N random 384-dim vectors, then time reading them back and a brute-force scan
+//!   PHASE8=load   GOVBOT_DIR=<data, after `govbot index bills`>
+//!       open each repo's keyword index as a search would, and time a few term lookups
 //! ```
 
 use std::io::{BufRead, Write};
@@ -36,6 +38,7 @@ fn phase8() {
         "text" => text(),
         "embed" => embed(),
         "scan" => scan(),
+        "load" => load(),
         other => panic!("unknown PHASE8 mode {other}"),
     }
 }
@@ -215,4 +218,34 @@ fn block_scan(path: &Path, query: &[f32], block: usize) -> f32 {
         }
     }
     best
+}
+
+fn load() {
+    let index_root = PathBuf::from(env("GOVBOT_DIR")).join("index");
+    let mut repos: Vec<_> = std::fs::read_dir(&index_root).unwrap().flatten().map(|e| e.path()).collect();
+    repos.sort();
+    for repo in repos {
+        let kind_dir = repo.join("bills");
+        let start = Instant::now();
+        let Some(idx) = govbot::index::bills::build::open_current(&kind_dir).unwrap() else { continue };
+        let open = start.elapsed().as_secs_f64();
+        if idx.meta.docs == 0 {
+            continue;
+        }
+        let mut line = format!(
+            "load {}: {} docs, {} terms, open {:.3} s;",
+            idx.meta.repo, idx.meta.docs, idx.meta.terms, open
+        );
+        for term in ["landlord", "rent", "tenant", "the"] {
+            let start = Instant::now();
+            let postings = idx.postings(term).unwrap();
+            line += &format!(" {term} {} in {:.4} s;", postings.len(), start.elapsed().as_secs_f64());
+        }
+        let start = Instant::now();
+        for id in (0..idx.meta.docs).step_by((idx.meta.docs as usize / 10).max(1)).take(10) {
+            idx.doc(id).unwrap();
+        }
+        line += &format!(" 10 passages read in {:.4} s", start.elapsed().as_secs_f64());
+        println!("{line}");
+    }
 }

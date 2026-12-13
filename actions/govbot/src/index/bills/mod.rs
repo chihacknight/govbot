@@ -5,6 +5,8 @@
 //! The Go code in `actions/rag/` is the reference: each file here names the Go file it ports,
 //! and the Go eval harness checks the two give the same results.
 
+pub mod bm25;
+pub mod build;
 pub mod chunk;
 pub mod clean;
 pub mod corpus;

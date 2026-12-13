@@ -771,6 +771,26 @@ step one PR that also updates this document:
   text, and the same version picked for every bill (`tests/bill_text_corpus.rs` covers the
   rules and the two-repo case on a small fixture). Phase 9 is complete apart from the mock
   data for Phase 10's snapshot tests.
+- *Phase 10a done (Dec 12, 2026): the keyword index and `govbot index bills`.* `bm25.rs`
+  writes and reads one repo's index folder (meta.json; bills.bin; docs.bin + docs.off;
+  doclen.bin; terms.bin, a sorted dictionary; postings.bin, document gaps and frequencies as
+  varints). Postings collect in memory up to 32 MB, spill to sorted segment files and are merged
+  at the end (a test checks a one-document-per-segment build is byte-identical to a one-segment
+  build). `build.rs` builds a repo from the Phase 9 pieces: one identity document per bill
+  (`Identity::header("")`) plus its passages, BM25 lengths in words as before. A key (format,
+  chunk settings, HEAD commit, sessions read) decides whether a repo is current; each build goes
+  to `bm25-<key>/` and `bm25.current` switches to it in one rename, so a search never sees a
+  half-built index. `govbot index bills` now builds (`--dry-run` is the old report,
+  `--commit-manifest` keeps its meaning) and records #346's manifest after a successful build.
+  The manifest hashes metadata and votes but not bill text, so the commit, not the manifest,
+  decides a rebuild. Measured on the full data folder (11 repos): **3 min 46 s, peak 104 MB**
+  (the Go build peaked at 8.6 GB); old `<state>-legislation` copies of sessions now held by a
+  session pair are skipped (`no_bills`); `wy-2025` and `ca-20272028` have no bill text in their
+  repos at all. About 700 MB on disk, mostly passage text kept for snippets. Opening an index
+  takes 7 to 16 ms and a term's postings under 1 ms even for "the" (431,000 Congress passages);
+  peak 51 MB with every index open (warm cache; PHASE8=load in `tests/phase8_measure.rs`).
+  Building is one repo after another on one thread; parallel repos, the lock, status and
+  stop/resume are 10c.
 - **Phase 10, index and search.** The index job above: `govbot index bills` writes BM25,
   then vectors, under `<data folder>/index/<repo>/bills/`, atomically, and commits #346's
   manifest only on success (#346's diff report stays available as a dry run); `govbot index

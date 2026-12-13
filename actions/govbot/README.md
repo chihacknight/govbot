@@ -53,7 +53,8 @@ govbot logs                # stream legislative activity as JSON Lines
 govbot logs | govbot tag   # process and tag data
 govbot build               # generate RSS feeds
 govbot load                # load bill metadata into DuckDB
-govbot index bills         # show which bills changed since the index was built (builders land in follow-up PRs)
+govbot index bills         # build the search index of downloaded bill text (skips repos already current)
+govbot index bills --dry-run   # only show which bills changed since the index was built
 govbot query catalog --jurisdiction il   # every bill as one compact JSON row (cached; for the Desktop Explorer)
 govbot query bill --jurisdiction il --identifier "HB 304"   # one bill in full, with its roll calls
 govbot roster --state wy   # download who holds each seat (wy + federal) into govbot_data/roster/

@@ -100,8 +100,12 @@ enum Command {
         no_sizes: bool,
     },
 
-    /// Compute which bills changed since each index was last built (index builders come later).
-    /// Prints `{repos:[{repo, kind, added, changed, removed}]}` for every cloned repo.
+    /// Build the search index of downloaded bill text, and report which bills changed.
+    ///
+    /// `govbot index bills` builds each cloned repo's keyword index under
+    /// <govbot-dir>/index/<repo>/bills/, skipping a repo whose index is current. Prints
+    /// `{repos:[{repo, kind, added, changed, removed, bm25}]}`; progress goes to stderr.
+    /// People have no index yet, so `people` only reports.
     Index {
         /// Which index: bills | people | all
         #[arg(value_parser = ["bills", "people", "all"], default_value = "all")]
@@ -111,7 +115,11 @@ enum Command {
         #[arg(long = "govbot-dir")]
         govbot_dir: Option<String>,
 
-        /// Record the current state as built, so the next run reports no changes
+        /// Only report which bills changed; build and write nothing
+        #[arg(long, conflicts_with = "commit_manifest")]
+        dry_run: bool,
+
+        /// Record the current state as built without building, so the next run reports no changes
         #[arg(long)]
         commit_manifest: bool,
 
@@ -3186,13 +3194,21 @@ async fn real_main() -> anyhow::Result<()> {
         Some(Command::Index {
             kind,
             govbot_dir,
+            dry_run,
             commit_manifest,
             ids,
         }) => {
             let repos_dir = get_govbot_dir(govbot_dir)?;
             let index_root = repos_dir.parent().unwrap_or(&repos_dir).join("index");
             let kinds = govbot::index::kinds_for(&kind);
-            let out = govbot::index::run(&repos_dir, &index_root, &kinds, commit_manifest, ids)?;
+            let mode = if dry_run {
+                govbot::index::Mode::DryRun
+            } else if commit_manifest {
+                govbot::index::Mode::CommitManifest
+            } else {
+                govbot::index::Mode::Build
+            };
+            let out = govbot::index::run(&repos_dir, &index_root, &kinds, mode, ids)?;
             println!("{out}");
             Ok(())
         }
