@@ -180,8 +180,8 @@ elected executives of the person's address from `govbot audit`'s `executives` (P
 President, the state's statewide officials, and for a Chicago ward the Mayor, City Clerk and City
 Treasurer; roster in `govbot_data/roster/executive/`, fetched by `govbot roster`).
 
-- **No letter grades**: they don't vote on bills, so the card shows a dash and "No grade", and the
-  section says why once. Instead each issue row says what the records show: signed and vetoed
+- **No involvement level**: they don't vote on bills, so there's nothing to compare; the card says
+  "No rating" (`NO_RATING`, the scorecards' word) and the section says why once. Instead each issue row says what the records show: signed and vetoed
   bills (President, Governor), tied Senate votes that passed (Vice President), council matters
   introduced (Mayor, City Clerk), and the President's executive orders on the issue (the same
   `exec_orders` answer as the section below, one call between them via `loadOrders`).

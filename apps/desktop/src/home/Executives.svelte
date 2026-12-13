@@ -1,15 +1,15 @@
 <script lang="ts">
   // Home, "Executive branch": the elected executives of the person's address, below the
-  // legislators' scorecards. The same card, without letter grades (they don't vote on bills):
+  // legislators' scorecards. The same card, without an involvement level (they don't vote on bills):
   // per issue, what the records show they did, with every item in the (sources) drawer. Offices
   // the downloaded data can't see into get one compact line each, never an empty card.
   import { openUrl } from "@tauri-apps/plugin-opener";
   import Sources from "./Sources.svelte";
   import head from "../../assets/govbot-head-32.png";
   import { initials } from "../politicians/audit.ts";
-  import { issueLabel } from "./scorecard.ts";
+  import { NO_RATING, issueLabel } from "./scorecard.ts";
   import { day, loadOrders, type ExecOrders } from "./execOrders.ts";
-  import { NOT_COVERED_LINE, NO_GRADE_LINE, countLine, sections, sourceLine, split, title, type Executives } from "./executives.ts";
+  import { NOT_COVERED_LINE, NO_LEVEL_LINE, countLine, sections, sourceLine, split, title, type Executives } from "./executives.ts";
 
   let { executives, issues, stateName }: { executives: Executives | undefined; issues: string[]; stateName: string } = $props();
 
@@ -23,7 +23,10 @@
   $effect(() => {
     const mine = ++latest;
     const want = [...issues];
-    if (!hasPresident || !want.length) return;
+    if (!hasPresident || !want.length) {
+      orders = null;
+      return;
+    }
     loadOrders(want).then(
       (a) => { if (mine === latest) orders = a; },
       () => { if (mine === latest) orders = null; },
@@ -38,7 +41,7 @@
 {#if executives && (executives.officials.length || executives.notes.length)}
   <section class="exec" aria-labelledby="exec-h">
     <h2 id="exec-h">Executive branch</h2>
-    <p class="sub">{NO_GRADE_LINE}</p>
+    <p class="sub">{NO_LEVEL_LINE}</p>
     {#each executives.notes as n (n)}<p class="note-line">{n}</p>{/each}
 
     {#if parts.cards.length}
@@ -54,10 +57,7 @@
                 <h3 id={`ex-${k}`}>{o.name}</h3>
                 <p>{[title(o, stateName), o.party].filter(Boolean).join(" · ")}</p>
               </div>
-              <div class="nograde">
-                <span class="dash" aria-hidden="true">–</span>
-                <span class="cap">No grade</span>
-              </div>
+              <span class="nolevel">{NO_RATING}</span>
             </header>
             <p class="what">What they did on your issues</p>
             <ul class="areas">
@@ -165,21 +165,10 @@
     font-size: 13px;
     color: var(--gb-text-2);
   }
-  .nograde {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    min-width: 76px;
-  }
-  .dash {
-    font-size: 40px;
-    line-height: 1;
-    font-weight: 800;
-    color: var(--gb-text-muted);
-  }
-  .cap {
-    font-size: 11px;
+  .nolevel {
+    font-size: 12px;
     color: var(--gb-text-2);
+    white-space: nowrap;
   }
   .what {
     margin: 4px 0 0;
@@ -217,7 +206,9 @@
   .row-src {
     background: none;
     border: 0;
-    padding: 2px;
+    padding: 4px; /* a 24 px target around the 16 px icon */
+    min-width: 24px;
+    min-height: 24px;
     cursor: pointer;
     border-radius: 6px;
     display: grid;

@@ -1,7 +1,7 @@
 // Home, "Executive branch": the elected executives of the person's address (`govbot audit`'s
 // `executives`, schemas/govbot.audit.schema.json) and what the records show they did on the
-// person's issues. No letter grades: they don't vote on bills, so the scorecard's voting and
-// authoring grades don't fit. Pure, so `npm test` covers it.
+// person's issues. No involvement level: they don't vote on bills, so there's nothing to compare
+// them on. Pure, so `npm test` covers it.
 
 import type { BillRefOut, Citation } from "../politicians/audit.ts";
 import { issueLabel } from "./scorecard.ts";
@@ -36,8 +36,8 @@ export type Did = {
 export type Executive = { official: Official; covered: boolean; did: Did[]; by_tag: Record<string, Partial<Record<DidKind, number>>>; notes: string[] };
 export type Executives = { officials: Executive[]; notes: string[] };
 
-/** Said once above the cards. */
-export const NO_GRADE_LINE = "No letter grades here: executives don't vote on bills, so the voting and authoring grades don't fit. Below is what the records show they did on your issues.";
+/** Said once above the cards, in the scorecards' involvement words (#542). */
+export const NO_LEVEL_LINE = "No involvement level here: executives don't vote on bills, so there's nothing to compare. Below is what the records show they did on your issues.";
 /** Said once above the offices the data can't see into. */
 export const NOT_COVERED_LINE = "The downloaded data doesn't record what these offices do, so nothing is shown for them.";
 
