@@ -474,6 +474,26 @@ fn tag_inner(ctx: &Arc<jobs::Ctx>, code: &str, tags: &[String], own: &HashMap<St
     Ok(added)
 }
 
+/// The fingerprint of each chosen issue's definition as it is in govbot.yml now (`govbot issues
+/// --show`): a topic Claude tuned changes it, which the built-in `presets` fingerprint can't see.
+/// Chamber rankings are kept per these, so a re-scored topic never reuses an older ranking.
+#[tauri::command]
+pub async fn my_definitions(tags: Vec<String>) -> Result<String, String> {
+    blocking(move || {
+        let mut out = serde_json::Map::new();
+        for t in &tags {
+            valid_tag(t)?;
+            let mut c = command(app_cli());
+            c.args(["issues", "--show", t]).current_dir(workspace()); // govbot-contract: issues
+            // A topic not defined here yet has no fingerprint (the ranking waits for its scoring anyway).
+            let fp = run_output(c, "govbot issues --show").ok().and_then(|o| serde_json::from_str::<Value>(&o).ok()).and_then(|v| v["fingerprint"].as_str().map(String::from));
+            out.insert(t.clone(), fp.map_or(Value::Null, Value::String));
+        }
+        Ok(Value::Object(out).to_string())
+    })
+    .await
+}
+
 /// Bring the workspace's definitions of the person's issues up to date, without scoring
 /// anything (quick). Desktop compares `presets` and `updated` with what the bills were last
 /// scored for, and scores them again when the definitions changed.

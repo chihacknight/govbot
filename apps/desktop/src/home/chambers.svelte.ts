@@ -7,6 +7,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { readAudit, type Audit } from "../politicians/audit.ts";
+import { MINE_KEY, readMine } from "../politicians/mine.ts";
 import { CHAMBER_OF, RANKS_KEY, readRanks, stampOf, withRank } from "./chambers.ts";
 import { peerTable, type PeerTable } from "./scorecard.ts";
 import { currentJourney, onRetry } from "../jobs.svelte.ts";
@@ -36,11 +37,26 @@ function showPending() {
 
 /** Rank the person's politicians against their whole chambers: starts what isn't known yet
  *  for this data, shows what is, and stops work for an older setup or older data. */
-export function rankAgainstChambers(audit: Audit, issues: string[]) {
-  const offices = [...new Set(audit.politicians.map((p) => p.politician.office))].filter((o) => CHAMBER_OF[o]);
+export async function rankAgainstChambers(audit: Audit, issues: string[]) {
   last = { audit, issues };
+  const mine = ++asked;
+  // The definitions as they are in govbot.yml now (a topic Claude tuned changes its fingerprint,
+  // which the built-in presets' one can't see); the ranking is kept per these.
+  let prints = "";
+  try {
+    prints = await invoke<string>("my_definitions", { tags: issues });
+  } catch {
+    // Without them the key still has the presets' fingerprint and the bill counts.
+  }
+  if (mine !== asked) return; // a newer look asked while this waited
+  startRanking(audit, issues, `${readMine(localStorage.getItem(MINE_KEY))?.presets ?? ""}|${prints}`);
+}
+let asked = 0;
+
+function startRanking(audit: Audit, issues: string[], presets: string) {
+  const offices = [...new Set(audit.politicians.map((p) => p.politician.office))].filter((o) => CHAMBER_OF[o]);
   ranking.offices = offices;
-  current = Object.fromEntries(offices.map((o) => [o, stampOf(audit, o, issues)]));
+  current = Object.fromEntries(offices.map((o) => [o, stampOf(audit, o, issues, presets)]));
   const keys = new Set(Object.values(current));
   queue = queue.filter((q) => keys.has(q.key));
   if (runningJob && !keys.has(runningJob.key)) void invoke("my_chamber_cancel").catch(() => {});
@@ -59,6 +75,7 @@ export function rankAgainstChambers(audit: Audit, issues: string[]) {
 
 /** Forget me: stop ranking and drop every saved ranking. */
 export function forgetRanks() {
+  asked++;
   queue = [];
   current = {};
   done.clear();

@@ -12,7 +12,7 @@
   import { forgetRanks, ranking } from "../home/chambers.svelte.ts";
   import JourneyPanel from "../home/JourneyPanel.svelte";
   import type { StepDef } from "../home/journey.ts";
-  import { onRetry, setJourney } from "../jobs.svelte.ts";
+  import { allJobs, onRetry, setJourney } from "../jobs.svelte.ts";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { tick, type Snippet } from "svelte";
@@ -561,9 +561,11 @@
     if (m.ward) defs.push({ id: "chicago", label: "Chicago City Council", match: (k) => k.startsWith("download:chi:") || k.startsWith("tag:chi|"), journey, doing: (k) => (k.startsWith("tag:chi|") ? `Finding Chicago council matters on ${issueWords(m.issues)}` : undefined), already: "read with your politicians" });
     return defs;
   });
+  /** Is that place's bills being sorted right now (the journey panel shows it)? Then its "Sort them now" waits. */
+  const sortingNow = (code: string): boolean => allJobs().some((j) => j.state === "running" && j.key.startsWith(`tag:${code}|`));
   /** "Housing, Transit and Policing" */
   function issueWords(tags: string[]): string {
-    const w = tags.map((t) => t.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase()));
+    const w = tags.map(chipText);
     return w.length > 1 ? `${w.slice(0, -1).join(", ")} and ${w.at(-1)}` : (w[0] ?? "your issues");
   }
   // Retry from the panel or the header list: ask again; the app attaches to the same job.
@@ -789,7 +791,7 @@
 {:else if mine}
   <div class="bar">
     <p class="lede">
-      {[nameOf(mine.state), mine.lower && `House ${mine.lower}`, mine.upper && `Senate ${mine.upper}`, mine.cd && `U.S. House ${mine.cd}`, mine.issues.map((t) => t.replace(/-/g, " ")).join(", ")].filter(Boolean).join(" · ")}
+      {[nameOf(mine.state), mine.lower && `House ${mine.lower}`, mine.upper && `Senate ${mine.upper}`, mine.cd && `U.S. House ${mine.cd}`, mine.ward && `Ward ${mine.ward}`, mine.issues.map(chipText).join(", ")].filter(Boolean).join(" · ")}
     </p>
     <div class="row">
       <button class="ghost sm" onclick={change}>Change</button>
@@ -828,7 +830,7 @@
     {/if}
     <div class="coverage">
       <p>{coverageLine(audit.coverage)}</p>
-      {#each plainNotes(audit.coverage.notes.filter((n) => !(congressPending && /Congress/.test(n))), nameOf) as n (n.text)}
+      {#each plainNotes(audit.coverage.notes.filter((n) => !(congressPending && /Congress/.test(n))), nameOf).filter((n) => !n.sort || !sortingNow(n.sort)) as n (n.text)}
         <p>
           {n.text}
           {#if n.sort}
