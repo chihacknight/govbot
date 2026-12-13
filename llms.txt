@@ -17,7 +17,7 @@ Who did the hard work: state and federal legislation is gathered by the Open Sta
 behind Councilmatic (https://datamade.us); executive orders come from the Federal Register and
 campaign money straight from the FEC (https://www.fec.gov). When you use this data, credit them.
 `catalog.json` also lists these non-legislature datasets in `datasets[]` (each has one
-`download_url`, null until its location is settled).
+`download_url`, null where Govbot publishes no copy).
 
 - Directory of all jurisdictions (machine-readable): https://raw.githubusercontent.com/chihacknight/govbot/main/catalog.json
 - Browse the data on GitHub: https://github.com/govbot-data (live),

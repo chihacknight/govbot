@@ -114,8 +114,8 @@
 <h2 id="more-data" class="gl-h2">More than legislatures</h2>
 <p class="gl-p">Beyond state and federal bills, Govbot reads three more kinds of public records. Each credits whoever did the hard work of collecting it.</p>
 <ul class="cat-more">
-<li id="chicago"><strong>Chicago City Council</strong> (2023-2027 term): matters, actions, roll-call votes and aldermen. Powered by <a href="https://datamade.us" target="_blank" rel="noopener">DataMade</a> (<a href="https://chicago.councilmatic.org" target="_blank" rel="noopener">Councilmatic</a>), from the City Clerk's records. Download location: to be announced.</li>
-<li id="executive-orders"><strong>Federal executive orders</strong>: title, number, date and a link to each order's official page. From the <a href="https://www.federalregister.gov" target="_blank" rel="noopener">Federal Register</a>. Download location: to be announced.</li>
+<li id="chicago"><strong>Chicago City Council</strong> (2023-2027 term): matters, actions, roll-call votes and aldermen. Powered by <a href="https://datamade.us" target="_blank" rel="noopener">DataMade</a> (<a href="https://chicago.councilmatic.org" target="_blank" rel="noopener">Councilmatic</a>), from the City Clerk's eLMS. <a href="https://github.com/chihacknight/govbot/releases/download/chi-data/chi-data.zip">Download (zip)</a>.</li>
+<li id="executive-orders"><strong>Federal executive orders</strong>: title, number, date and a link to each order's official page. Fetched by the app from the <a href="https://www.federalregister.gov/developers/documentation/api/v1" target="_blank" rel="noopener">Federal Register</a>; Govbot does not republish it.</li>
 <li id="campaign-money"><strong>Campaign money</strong> for members of Congress: straight from the <a href="https://www.fec.gov" target="_blank" rel="noopener">FEC (fec.gov)</a>. The Desktop app reads it live with your own FEC key; Govbot does not republish it.</li>
 </ul>
 <p class="gl-p cat-note">State and federal legislation is powered by <a href="https://openstates.org" target="_blank" rel="noopener">Open States</a>. The same list is in <code>catalog.json</code> under <code>datasets</code>.</p>

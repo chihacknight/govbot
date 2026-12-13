@@ -24,7 +24,7 @@ export const CREDITS: Record<CreditKind, Credit> = {
       { text: "DataMade", url: "https://datamade.us" },
       { text: "Councilmatic", url: "https://chicago.councilmatic.org" },
     ],
-    tail: "Chicago City Council data, from the City Clerk's records.",
+    tail: "Chicago City Council data, from the City Clerk's eLMS.",
   },
   execOrders: {
     lead: "Executive orders from the",
