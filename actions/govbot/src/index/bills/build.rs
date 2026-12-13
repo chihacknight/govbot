@@ -133,6 +133,7 @@ pub fn build_repo(repos_dir: &Path, kind_dir: &Path, repo: &str, memory_budget: 
             session,
             title: id.title.clone(),
             path: crate::layout::repo_path(&rel.to_string_lossy().replace('\\', "/")),
+            first_doc: 0, // set by the writer
         })?;
 
         let header = id.header("");

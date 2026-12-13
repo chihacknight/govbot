@@ -139,12 +139,14 @@ enum Command {
     /// codes: `ocd-jurisdiction/country:us/state:il/government`,
     /// `ocd-division/country:us/state:il/sldl:4`, or simply `il`.
     Query {
-        /// What to ask for: bills | votes | people | coverage | catalog | bill
+        /// What to ask for: bills | votes | people | coverage | catalog | bill | passages
         /// (catalog: every bill as a compact row, uncapped and cached; takes only
         /// --jurisdiction, --session, --govbot-dir and --tags-dir.
         /// bill: one bill in full with its roll calls; needs one --jurisdiction and
-        /// --identifier, takes --session)
-        #[arg(value_parser = ["bills", "votes", "people", "coverage", "catalog", "bill"])]
+        /// --identifier, takes --session.
+        /// passages: the passages of bill text that best answer --text, from the index
+        /// `govbot index bills` builds; takes --jurisdiction, --session, --limit (default 10))
+        #[arg(value_parser = ["bills", "votes", "people", "coverage", "catalog", "bill", "passages"])]
         kind: String,
 
         /// Jurisdictions, as OCD ids or locale codes (default: everything cloned)
@@ -2040,6 +2042,36 @@ async fn run_query_command(cmd: Command) -> anyhow::Result<()> {
         };
         let response =
             govbot::query::bill::run(&repos_dir, &tags_dir, jurisdiction, session.as_deref(), identifier)?;
+        println!("{}", serde_json::to_string_pretty(&response)?);
+        return Ok(());
+    }
+
+    if kind == govbot::query::QueryKind::Passages {
+        for (flag, given) in [
+            ("identifier", identifier.is_some()),
+            ("person", person.is_some()),
+            ("tag", tag.is_some()),
+            ("min-score", min_score.is_some()),
+            ("subject", subject.is_some()),
+            ("motion", motion.is_some()),
+            ("chamber", chamber.is_some()),
+        ] {
+            if given {
+                anyhow::bail!(
+                    "`--{flag}` does not apply to `query passages`, which searches bill text. \
+                     Put a bill number in --text, or use `query bills`."
+                );
+            }
+        }
+        let index_root = repos_dir.parent().unwrap_or(&repos_dir).join("index");
+        let response = govbot::query::passages::run(
+            &repos_dir,
+            &index_root,
+            &resolved,
+            session.as_deref(),
+            text.as_deref().unwrap_or(""),
+            limit.unwrap_or(govbot::query::passages::DEFAULT_LIMIT),
+        )?;
         println!("{}", serde_json::to_string_pretty(&response)?);
         return Ok(());
     }

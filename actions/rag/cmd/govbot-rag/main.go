@@ -73,6 +73,7 @@ Usage:
   govbot-rag embed --index <path> --out <vectors> [--resume] [--limit N]
   govbot-rag search --index <path> "<query>" [--limit N] [--mode bm25|dense|hybrid --vectors <file>]
   govbot-rag eval --index <path> --gold <file.jsonl>... [--k N] [--json] [--mode bm25|dense|hybrid --vectors <file>]
+  govbot-rag eval --mode govbot --govbot-dir <dir> --gold <file.jsonl>... [--govbot <bin>] [--jurisdictions ca,il,usa,wy]
   govbot-rag gold-seed --govbot-dir <dir> [--jurisdiction <locale>]... \
                         --out-identifier <file.jsonl> --out-title <file.jsonl> [--max N]
   govbot-rag gold-subjects --govbot-dir <dir> --jurisdiction <locale> [--min N] [--max N] [--samples N]
@@ -125,6 +126,8 @@ Usage:
     --sweep-k         hybrid only: comma-separated k values (e.g. 5,10,30,60,200); print a row per
                       value instead of one report. Queries are embedded once and re-fused per value.
     --sweep-weight    hybrid only: the same for --dense-weight (e.g. 1,1.5,2,3,5)
+    --mode govbot     score the Rust port instead: runs '<--govbot> query passages' per query over
+                      --govbot-dir (after 'govbot index bills' there), searching --jurisdictions
     --ignore-scope    a gold query may be scoped to one jurisdiction (results from others are set
                       aside before scoring); this scores it against every jurisdiction instead
 
@@ -350,7 +353,10 @@ func runEval(args []string) {
 	indexPath := fs.String("index", "", "path to an index built with 'govbot-rag index --out' (required)")
 	k := fs.Int("k", 10, "cutoff for recall@k and nDCG@k, in distinct bills")
 	asJSON := fs.Bool("json", false, "print the full report as JSON")
-	mode := fs.String("mode", "bm25", "bm25 or dense")
+	mode := fs.String("mode", "bm25", "bm25, dense, hybrid or govbot")
+	govbotBin := fs.String("govbot", "govbot", "with --mode govbot: the govbot binary to run")
+	govbotDir := fs.String("govbot-dir", "", "with --mode govbot: the folder holding repos/ and the index govbot built")
+	govbotJurisdictions := fs.String("jurisdictions", "ca,il,usa,wy", "with --mode govbot: jurisdictions to search; the order breaks score ties, and the Go index holds repos in name order")
 	vectors := fs.String("vectors", "", "with --mode dense: the vector file for this index")
 	ollamaURL := fs.String("ollama-url", "http://localhost:11434", "with --mode dense: Ollama address")
 	hfe := addHybridFlags(fs)
@@ -361,8 +367,8 @@ func runEval(args []string) {
 	fs.Var(&goldPaths, "gold", "gold-set JSONL file (repeatable)")
 	fs.Parse(args)
 
-	if *indexPath == "" || len(goldPaths) == 0 {
-		fmt.Fprintln(os.Stderr, "error: --index and at least one --gold are required")
+	if len(goldPaths) == 0 || (*indexPath == "" && *mode != "govbot") || (*mode == "govbot" && *govbotDir == "") {
+		fmt.Fprintln(os.Stderr, "error: at least one --gold is required, and --index (or, with --mode govbot, --govbot-dir)")
 		os.Exit(2)
 	}
 	if *k < 1 {
@@ -380,14 +386,20 @@ func runEval(args []string) {
 			gold[i].Jurisdiction = ""
 		}
 	}
-	idx, err := index.Load(*indexPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "error loading index: %v\n", err)
-		os.Exit(1)
+	// The Go index is loaded only for the Go searchers: govbot reads its own.
+	var idx *index.Index
+	if *mode != "govbot" {
+		idx, err = index.Load(*indexPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error loading index: %v\n", err)
+			os.Exit(1)
+		}
 	}
 
 	var searcher eval.Searcher
 	switch *mode {
+	case "govbot":
+		searcher = eval.GovbotSearcher(*govbotBin, *govbotDir, strings.Split(*govbotJurisdictions, ","), eval.DefaultChunkDepth)
 	case "bm25":
 		searcher = eval.BM25Searcher(idx, eval.DefaultChunkDepth)
 	case "dense":
@@ -415,7 +427,7 @@ func runEval(args []string) {
 		}
 		searcher = eval.HybridSearcher(base, eval.DefaultChunkDepth)
 	default:
-		fmt.Fprintf(os.Stderr, "error: --mode must be bm25, dense, or hybrid, got %q\n", *mode)
+		fmt.Fprintf(os.Stderr, "error: --mode must be bm25, dense, hybrid or govbot, got %q\n", *mode)
 		os.Exit(2)
 	}
 	if *sweepK != "" || *sweepWeight != "" {

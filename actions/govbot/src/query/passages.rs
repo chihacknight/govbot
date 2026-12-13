@@ -1,0 +1,397 @@
+//! `govbot query passages`: the passages of bill text that best answer a question.
+//!
+//! Reads the keyword indexes `govbot index bills` writes (see `crate::index::bills::bm25`)
+//! for the asked-for jurisdictions, and answers in one of two ways:
+//!
+//! 1. **By bill number.** If the question is a bill identifier ("HB 1376"), or contains one
+//!    that some indexed bill has ("what does HB0002 do"), the answer is that bill's passages in
+//!    order. Bill numbers are compared without case or spaces but never without zeros: Wyoming's
+//!    HB0002 and Illinois' HB2 are different bills.
+//! 2. **By words.** Otherwise the question is split into terms with the same rule the index
+//!    used, and every passage holding a term is scored with BM25, best first.
+//!
+//! **BM25**, for each query term in a passage:
+//!
+//! ```text
+//! idf × f·(k1+1) / (f + k1·(1 − b + b·len/avglen))      k1 = 1.2, b = 0.75
+//! idf = ln((N − df + 0.5)/(df + 0.5) + 1)
+//! ```
+//!
+//! f is how often the term occurs in the passage, len its words, N the number of documents,
+//! df how many hold the term. Rare words count for more (idf); a word repeated many times
+//! stops adding much (k1); long passages are discounted (b). When several repos are searched,
+//! N, df and the average length are summed across them first, so scores from different states
+//! compare fairly. Each bill's identity line ("HB0002 · Fast Track Permits Act. · WY 2026") is
+//! a document too, so words in a title count.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::LazyLock;
+
+use anyhow::{bail, Result};
+use regex::Regex;
+use serde_json::{json, Value};
+
+use super::ocd::Jurisdiction;
+use super::scan;
+use crate::index::bills::bm25::{Bm25Index, DocKind};
+use crate::index::bills::build::open_current;
+use crate::index::bills::tokenize;
+use crate::index::store::{kind_dir, IndexKind};
+
+const K1: f64 = 1.2;
+const B: f64 = 0.75;
+/// Passages returned when `--limit` isn't given.
+pub const DEFAULT_LIMIT: usize = 10;
+/// The most `--limit` allows. High because the accuracy checks rank thousands of passages to
+/// find ten bills; a person or an AI wants ten.
+pub const MAX_LIMIT: usize = 5000;
+
+/// One repo's index, opened, and which state it belongs to.
+struct Source {
+    state: String,
+    repo: String,
+    index: Bm25Index,
+}
+
+/// A passage found: which source, which document, its score (None for a bill-number match).
+struct Hit {
+    source: usize,
+    doc: u32,
+    score: Option<f64>,
+}
+
+/// Answers `text` over the indexes of `jurisdictions`. `index_root` is `<govbot_data>/index`.
+pub fn run(
+    repos_dir: &Path,
+    index_root: &Path,
+    jurisdictions: &[Jurisdiction],
+    session: Option<&str>,
+    text: &str,
+    limit: usize,
+) -> Result<Value> {
+    if text.trim().is_empty() {
+        bail!("`query passages` needs --text, e.g. `govbot query passages --text \"landlord raise rent\"`.");
+    }
+    if limit == 0 || limit > MAX_LIMIT {
+        bail!("--limit must be between 1 and {MAX_LIMIT}.");
+    }
+
+    let mut sources = Vec::new();
+    let mut coverage = Vec::new();
+    let mut caveats = Vec::new();
+    for j in jurisdictions {
+        let mut repos = Vec::new();
+        let roots = scan::cloned_roots(repos_dir, j);
+        if roots.is_empty() {
+            caveats.push(format!("Nothing is downloaded for {}: run `govbot clone {}`.", j.locale, j.locale));
+        }
+        for (repo, _) in roots {
+            let head = scan::head_commit_id(&repos_dir.join(&repo));
+            match open_current(&kind_dir(index_root, &repo, IndexKind::Bills)) {
+                // Made by another govbot version, or damaged: skip it, say so, answer from the rest.
+                Err(e) => {
+                    caveats.push(format!("{repo}'s search index can't be read, so its bills were not searched ({e})."));
+                    repos.push(json!({ "repo": repo, "index": "unreadable" }));
+                }
+                Ok(None) => {
+                    caveats.push(format!(
+                        "{repo} has no search index yet, so its bills were not searched: run `govbot index bills`."
+                    ));
+                    repos.push(json!({ "repo": repo, "index": "missing" }));
+                }
+                Ok(Some(index)) => {
+                    let outdated = index.meta.commit.is_some() && index.meta.commit != head;
+                    if outdated {
+                        caveats.push(format!(
+                            "{repo}'s search index is older than its data, so the newest bill text may be missing: run `govbot index bills`."
+                        ));
+                    }
+                    repos.push(json!({
+                        "repo": repo,
+                        "index": if outdated { "outdated" } else { "ready" },
+                        "commit": index.meta.commit.as_deref().map(scan::short_sha),
+                        "bills": index.meta.bills,
+                        "bills_without_text": index.meta.bills_without_text,
+                        "passages": index.meta.docs - index.meta.bills,
+                    }));
+                    sources.push(Source { state: j.locale.clone(), repo, index });
+                }
+            }
+        }
+        coverage.push(json!({ "jurisdiction": j.locale, "repos": repos }));
+    }
+    if sources.is_empty() {
+        bail!("None of the asked-for jurisdictions has a search index yet. Run `govbot index bills` first.");
+    }
+
+    let in_session = |s: &Source, bill: u32| -> bool {
+        let Some(want) = session else { return true };
+        let b = s.index.bill(bill);
+        b.session == want || session_folder(&b.path) == Some(want)
+    };
+
+    let (mode, matched, mut hits) = match identifier_match(&sources, text, &in_session) {
+        Some((id, hits)) => ("identifier", Some(id), hits),
+        None => ("bm25", None, rank_bm25(&sources, &tokenize(text), &in_session)?),
+    };
+
+    let total = hits.len();
+    hits.truncate(limit);
+    let mut results = Vec::with_capacity(hits.len());
+    for hit in &hits {
+        let s = &sources[hit.source];
+        let doc = s.index.doc(hit.doc)?;
+        let bill = s.index.bill(doc.bill);
+        results.push(json!({
+            "state": s.state,
+            "session": bill.session,
+            "id": bill.identifier,
+            "bill": bill_folder(&bill.path),
+            "title": bill.title,
+            "kind": match doc.kind { DocKind::Identity => "identity", DocKind::Passage => "passage" },
+            "section": doc.section,
+            "text": doc.body,
+            "scores": { "bm25": hit.score },
+            "citation": {
+                "repo": s.repo,
+                "commit": s.index.meta.commit.as_deref().map(scan::short_sha),
+                "path": bill.path,
+            },
+        }));
+    }
+
+    match matched {
+        Some(id) => caveats.push(format!("Matched {id:?} as a bill number, so these are that bill's passages in order, not ranked by relevance.")),
+        None if total == 0 => caveats.push("No indexed bill text contains any word of the question.".to_string()),
+        None => {}
+    }
+    caveats.push(
+        "Passages are excerpts of each bill's most final version (enrolled, else engrossed, else introduced); amendments are not searched."
+            .to_string(),
+    );
+
+    Ok(json!({
+        "query": {
+            "type": "passages",
+            "text": text,
+            "jurisdictions": jurisdictions.iter().map(|j| j.locale.clone()).collect::<Vec<_>>(),
+            "session": session,
+            "mode": mode,
+        },
+        "results": results,
+        "truncation": { "returned": results.len(), "total_matching": total, "limit": limit },
+        "coverage": coverage,
+        "caveats": caveats,
+    }))
+}
+
+/// Scores every passage and identity line holding a query term; best first, ties in index
+/// order so the same question always gives the same answer.
+fn rank_bm25(sources: &[Source], terms: &[String], in_session: &dyn Fn(&Source, u32) -> bool) -> Result<Vec<Hit>> {
+    let n: u64 = sources.iter().map(|s| u64::from(s.index.meta.docs)).sum();
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    let total_words: u64 = sources.iter().map(|s| s.index.meta.total_words).sum();
+    let avg_len = total_words as f64 / n as f64;
+
+    // A term typed twice counts once: idf is about the bills, not the question.
+    let mut seen = HashSet::new();
+    let unique: Vec<&String> = terms.iter().filter(|t| seen.insert(t.as_str())).collect();
+
+    // One score per document; 0 means no query term (a real match always scores above 0).
+    let mut scores: Vec<Vec<f64>> = sources.iter().map(|s| vec![0.0; s.index.meta.docs as usize]).collect();
+    for term in unique {
+        let df: u64 = sources.iter().map(|s| u64::from(s.index.df(term))).sum();
+        if df == 0 {
+            continue;
+        }
+        let idf = ((n as f64 - df as f64 + 0.5) / (df as f64 + 0.5) + 1.0).ln();
+        for (i, s) in sources.iter().enumerate() {
+            for (doc, freq) in s.index.postings(term)? {
+                let f = f64::from(freq);
+                let len = f64::from(s.index.doc_len(doc));
+                let tf = f * (K1 + 1.0) / (f + K1 * (1.0 - B + B * len / avg_len));
+                scores[i][doc as usize] += idf * tf;
+            }
+        }
+    }
+
+    let mut hits = Vec::new();
+    for (i, per_doc) in scores.into_iter().enumerate() {
+        let s = &sources[i];
+        for (doc, score) in per_doc.into_iter().enumerate() {
+            let doc = doc as u32;
+            if score > 0.0 && session_filter_passes(s, doc, in_session) {
+                hits.push(Hit { source: i, doc, score: Some(score) });
+            }
+        }
+    }
+    hits.sort_unstable_by(|a, b| {
+        b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal).then((a.source, a.doc).cmp(&(b.source, b.doc)))
+    });
+    Ok(hits)
+}
+
+/// Whether document `doc`'s bill is in the asked-for session. Reads the document's bill
+/// number from disk only when a session was asked for.
+fn session_filter_passes(s: &Source, doc: u32, in_session: &dyn Fn(&Source, u32) -> bool) -> bool {
+    // Bills' documents are contiguous: the bill is the last one starting at or before `doc`.
+    let bills = s.index.bills();
+    let i = bills.partition_point(|b| b.first_doc <= doc).saturating_sub(1);
+    in_session(s, i as u32)
+}
+
+/// Bill-shaped words in a question: 1 to 8 letters, an optional space, 1 to 6 digits
+/// ("HB0002", "SB 575", "HJRES 5"). A shape only: a candidate counts when a bill has it.
+static IDENTIFIER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i-u)\b[a-z]{1,8}\s?[0-9]{1,6}\b").expect("valid regex"));
+
+fn normalize_identifier(s: &str) -> String {
+    s.split_whitespace().collect::<String>().to_lowercase()
+}
+
+/// The bill-number answer (see the module docs): the matched text and the passages of every
+/// bill with that identifier, taking turns so one long bill can't hide the others.
+fn identifier_match(sources: &[Source], text: &str, in_session: &dyn Fn(&Source, u32) -> bool) -> Option<(String, Vec<Hit>)> {
+    let whole = std::iter::once(text.to_string());
+    let found = IDENTIFIER.find_iter(text).map(|m| m.as_str().to_string());
+    for candidate in whole.chain(found) {
+        let wanted = normalize_identifier(&candidate);
+        if wanted.is_empty() {
+            continue;
+        }
+        let mut bills: Vec<Vec<Hit>> = Vec::new();
+        for (i, s) in sources.iter().enumerate() {
+            for (b, bill) in s.index.bills().iter().enumerate() {
+                if normalize_identifier(&bill.identifier) == wanted && in_session(s, b as u32) {
+                    bills.push(s.index.passages_of(b as u32).map(|doc| Hit { source: i, doc, score: None }).collect());
+                }
+            }
+        }
+        if bills.iter().all(Vec::is_empty) {
+            continue;
+        }
+        let mut hits = Vec::new();
+        let longest = bills.iter().map(Vec::len).max().unwrap_or(0);
+        let mut iters: Vec<_> = bills.into_iter().map(Vec::into_iter).collect();
+        for _ in 0..longest {
+            hits.extend(iters.iter_mut().filter_map(Iterator::next));
+        }
+        return Some((candidate.trim().to_string(), hits));
+    }
+    None
+}
+
+/// "country:us/state:wy/sessions/2026/bills/HB0002/files/x.txt" → "HB0002".
+fn bill_folder(path: &str) -> &str {
+    path.split_once("/bills/").and_then(|(_, rest)| rest.split('/').next()).unwrap_or("")
+}
+
+/// "country:us/state:wy/sessions/2026/bills/..." → "2026".
+fn session_folder(path: &str) -> Option<&str> {
+    path.split_once("/sessions/").and_then(|(_, rest)| rest.split('/').next())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_bill_shaped_words() {
+        let found: Vec<_> = IDENTIFIER.find_iter("show me HB0002, SB 575 and HJRES 5 in chapter 13").map(|m| m.as_str()).collect();
+        assert_eq!(found, ["HB0002", "SB 575", "HJRES 5", "chapter 13"]);
+        assert_eq!(normalize_identifier(" HB  0002 "), "hb0002");
+        assert_ne!(normalize_identifier("HB2"), normalize_identifier("HB0002"));
+    }
+
+    use crate::index::bills::bm25::{BillEntry, DocEntry, Meta, Writer};
+
+    /// An index of one bill whose passages have these words (each word one term).
+    fn index_of(dir: &Path, passages: &[&str]) -> Source {
+        let mut w = Writer::create(dir, 1 << 20).unwrap();
+        let bill = BillEntry {
+            identifier: "HB1".into(),
+            session: "2026".into(),
+            title: String::new(),
+            path: "country:us/state:wy/sessions/2026/bills/HB1/files/x.txt".into(),
+            first_doc: 0,
+        };
+        let b = w.add_bill(&bill).unwrap();
+        for p in passages {
+            let terms: Vec<String> = p.split_whitespace().map(str::to_string).collect();
+            let doc = DocEntry { kind: DocKind::Passage, bill: b, section: String::new(), body: p.to_string() };
+            w.add_doc(&doc, terms.len(), &terms).unwrap();
+        }
+        let meta = Meta {
+            format: 0,
+            repo: "r".into(),
+            jurisdiction: "wy".into(),
+            commit: None,
+            key: String::new(),
+            bills: 0,
+            bills_without_text: 0,
+            docs: 0,
+            total_words: 0,
+            terms: 0,
+            chunk_target_words: 110,
+            chunk_overlap_words: 22,
+            built_at: String::new(),
+        };
+        w.finish(meta).unwrap();
+        Source { state: "wy".into(), repo: "r".into(), index: Bm25Index::open(dir).unwrap() }
+    }
+
+    fn all(_: &Source, _: u32) -> bool {
+        true
+    }
+
+    fn scores(sources: &[Source], query: &str) -> Vec<(usize, u32, f64)> {
+        let terms: Vec<String> = query.split_whitespace().map(str::to_string).collect();
+        rank_bm25(sources, &terms, &all).unwrap().into_iter().map(|h| (h.source, h.doc, h.score.unwrap())).collect()
+    }
+
+    /// Go's hand-worked example: documents "rent", "rent rent", "other"; N = 3, average
+    /// length 4/3, "rent" in 2 of them. The expected numbers come from the formula written out.
+    #[test]
+    fn scores_match_the_formula_worked_by_hand() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = index_of(&tmp.path().join("i"), &["rent", "rent rent", "other"]);
+        let idf = ((3.0 - 2.0 + 0.5) / (2.0 + 0.5) + 1.0_f64).ln();
+        let tf1 = 1.0 * 2.2 / (1.0 + 1.2 * (0.25 + 0.75 * 1.0 / (4.0 / 3.0)));
+        let tf2 = 4.4 / 3.65; // 2·2.2 / (2 + 1.2·(0.25 + 0.75·2/(4/3)))
+        let got = scores(&[s], "rent rent"); // a repeated query word counts once
+        assert_eq!(got.len(), 2, "the document without \"rent\" is not a match");
+        assert_eq!((got[0].1, got[1].1), (1, 0));
+        assert!((got[0].2 - idf * tf2).abs() < 1e-9, "{got:?}");
+        assert!((got[1].2 - idf * tf1).abs() < 1e-9, "{got:?}");
+        assert!(scores(&[], "rent").is_empty());
+    }
+
+    /// Two repos are scored with their counts added together, so splitting documents across
+    /// repos changes no score: a bill in a small state doesn't win by its state being small.
+    #[test]
+    fn several_repos_score_as_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let docs = ["rent control", "rent rent lease", "lease terms", "other words here", "rent"];
+        let one = scores(&[index_of(&tmp.path().join("one"), &docs)], "rent lease");
+        let split = [index_of(&tmp.path().join("a"), &docs[..2]), index_of(&tmp.path().join("b"), &docs[2..])];
+        let two: Vec<(usize, u32, f64)> = scores(&split, "rent lease")
+            .into_iter()
+            .map(|(source, doc, score)| (0, doc + if source == 1 { 2 } else { 0 }, score))
+            .collect();
+        assert_eq!(one.len(), two.len());
+        for (a, b) in one.iter().zip(&two) {
+            assert_eq!(a.1, b.1);
+            assert!((a.2 - b.2).abs() < 1e-12, "{one:?} vs {two:?}");
+        }
+    }
+
+    #[test]
+    fn reads_folders_from_a_path() {
+        let p = "country:us/state:ca/sessions/20252026/bills/AB1/files/AB1_extracted.txt";
+        assert_eq!(bill_folder(p), "AB1");
+        assert_eq!(session_folder(p), Some("20252026"));
+    }
+}

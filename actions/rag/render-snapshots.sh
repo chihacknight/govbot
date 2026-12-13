@@ -15,6 +15,13 @@
 #   eval/gold-ca-subjects.jsonl                         govbot-rag gold-subjects --queries eval/gold-ca-subjects.tsv
 # (eval/gold-handwritten* is not part of the baseline until its labels are verified.)
 #
+# GOVBOT (optional) is a govbot binary with `query passages`; set it to also score the Rust port
+# (eval-govbot-*.json, Phase 10b), which must equal eval-bm25-*.json but for the order of tied
+# results. It searches GOVBOT_PARITY_DIR: a folder whose repos/ holds only the four
+# *-legislation repos at the commits below, already indexed by `$GOVBOT index bills --govbot-dir
+# <it>`. A whole data folder won't do: govbot reads a session from its newer session repo, the Go
+# index from the old repo. Hard-linked copies cost no space: cp -al <data>/repos/il-legislation ...
+#
 # The output depends on the cloned data, so __snapshots__/eval-bm25-corpus.txt records each
 # repo's commit; a diff there explains a diff in the numbers.
 set -euo pipefail
@@ -72,5 +79,14 @@ if [ -n "${VECTORS:-}" ]; then
   # Hybrid without the identifier shortcut, to show what the shortcut is worth.
   "$tmp/govbot-rag" eval --index "$tmp/index.gob" --mode hybrid --vectors "$VECTORS" --no-identifier-shortcut \
     --gold eval/gold-identifier.jsonl --k 10 --json > __snapshots__/eval-hybrid-noshortcut-identifier.json
+fi
+if [ -n "${GOVBOT:-}" ]; then
+  : "${GOVBOT_PARITY_DIR:?set GOVBOT_PARITY_DIR (see the header) to score GOVBOT}"
+  for set in identifier title ca-subjects; do
+    "$tmp/govbot-rag" eval --mode govbot --govbot "$GOVBOT" --govbot-dir "$GOVBOT_PARITY_DIR" \
+      --gold "eval/gold-$set.jsonl" --k 10 --json > "__snapshots__/eval-govbot-$set.json"
+  done
+  "$tmp/govbot-rag" eval --mode govbot --govbot "$GOVBOT" --govbot-dir "$GOVBOT_PARITY_DIR" \
+    --gold eval/gold-ca-subjects.jsonl --k 10 --json --ignore-scope > __snapshots__/eval-govbot-ca-subjects-unscoped.json
 fi
 echo "wrote __snapshots__/"

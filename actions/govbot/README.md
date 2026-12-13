@@ -57,6 +57,7 @@ govbot index bills         # build the search index of downloaded bill text (ski
 govbot index bills --dry-run   # only show which bills changed since the index was built
 govbot query catalog --jurisdiction il   # every bill as one compact JSON row (cached; for the Desktop Explorer)
 govbot query bill --jurisdiction il --identifier "HB 304"   # one bill in full, with its roll calls
+govbot query passages --jurisdiction il --text "landlord raise rent mid-lease"   # passages of bill text, best first (after `govbot index bills`)
 govbot roster --state wy   # download who holds each seat (wy + federal) into govbot_data/roster/
 govbot sign verify --keyring keyring.json msg.json   # check a P2P signed message
 govbot locate              # address (on stdin) to your district numbers

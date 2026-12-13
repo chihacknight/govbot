@@ -1,0 +1,90 @@
+---
+source: tests/query_passages.rs
+expression: out
+---
+{
+  "caveats": [
+    "Passages are excerpts of each bill's most final version (enrolled, else engrossed, else introduced); amendments are not searched."
+  ],
+  "coverage": [
+    {
+      "jurisdiction": "wy",
+      "repos": [
+        {
+          "bills": 1,
+          "bills_without_text": 9,
+          "commit": null,
+          "index": "ready",
+          "passages": 15,
+          "repo": "wy-legislation"
+        }
+      ]
+    },
+    {
+      "jurisdiction": "gu",
+      "repos": [
+        {
+          "bills": 0,
+          "bills_without_text": 5,
+          "commit": null,
+          "index": "ready",
+          "passages": 0,
+          "repo": "gu-legislation"
+        }
+      ]
+    }
+  ],
+  "query": {
+    "jurisdictions": [
+      "wy",
+      "gu"
+    ],
+    "mode": "bm25",
+    "session": null,
+    "text": "residential building permit timeline",
+    "type": "passages"
+  },
+  "results": [
+    {
+      "bill": "HB0002",
+      "citation": {
+        "commit": null,
+        "path": "country:us/state:wy/sessions/2026/bills/HB0002/files/HB0002_Enrolled_extracted.txt",
+        "repo": "wy-legislation"
+      },
+      "id": "HB0002",
+      "kind": "passage",
+      "scores": {
+        "bm25": 6.221967272199199
+      },
+      "section": "§16-13-102",
+      "session": "2026",
+      "state": "wy",
+      "text": "16-13-102. Permitting timeline for residential building permits. (a) As used in this section: (i) \"Application\" means a residential building permit application submitted by an applicant for the construction of a dwelling that: (A) Is not more than three (3) stories above grade plane in height; (B) Does not have accessory structures that are more than three (3) stories above grade plane in height; (C) Has not more than three thousand (3,000) square feet of finished floor area per dwelling unit or townhouse unit; and (D) Is regulated under the most recent version of the International Residential Code adopted by the local government entity. (ii) \"Delivered by electronic means\" includes delivery",
+      "title": "Fast Track Permits Act."
+    },
+    {
+      "bill": "HB0002",
+      "citation": {
+        "commit": null,
+        "path": "country:us/state:wy/sessions/2026/bills/HB0002/files/HB0002_Enrolled_extracted.txt",
+        "repo": "wy-legislation"
+      },
+      "id": "HB0002",
+      "kind": "passage",
+      "scores": {
+        "bm25": 3.4048673322675995
+      },
+      "section": "Section 1",
+      "session": "2026",
+      "state": "wy",
+      "text": "Section 1. W.S. 16-13-101 and 16-13-102 are created to read: CHAPTER 13 BUILDING PERMIT TIMELINES ",
+      "title": "Fast Track Permits Act."
+    }
+  ],
+  "truncation": {
+    "limit": 2,
+    "returned": 2,
+    "total_matching": 7
+  }
+}

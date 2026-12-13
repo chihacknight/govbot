@@ -1,0 +1,3651 @@
+{
+  "k": 10,
+  "overall": {
+    "queries": 300,
+    "recall": 1,
+    "mrr": 1,
+    "ndcg": 1,
+    "top_score_mean": 0,
+    "top_score_min": 0,
+    "top_score_max": 0
+  },
+  "by_category": {
+    "identifier": {
+      "queries": 300,
+      "recall": 1,
+      "mrr": 1,
+      "ndcg": 1,
+      "top_score_mean": 0,
+      "top_score_min": 0,
+      "top_score_max": 0
+    }
+  },
+  "per_query": [
+    {
+      "id": "seed-id-0",
+      "category": "identifier",
+      "text": "show me AB1",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB1",
+        "ca/20252026 Special Session 1/AB1"
+      ]
+    },
+    {
+      "id": "seed-id-1",
+      "category": "identifier",
+      "text": "show me AB1077",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB1077"
+      ]
+    },
+    {
+      "id": "seed-id-2",
+      "category": "identifier",
+      "text": "show me AB1177",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB1177"
+      ]
+    },
+    {
+      "id": "seed-id-3",
+      "category": "identifier",
+      "text": "show me AB1277",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB1277"
+      ]
+    },
+    {
+      "id": "seed-id-4",
+      "category": "identifier",
+      "text": "show me AB1377",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB1377"
+      ]
+    },
+    {
+      "id": "seed-id-5",
+      "category": "identifier",
+      "text": "show me AB1477",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB1477"
+      ]
+    },
+    {
+      "id": "seed-id-6",
+      "category": "identifier",
+      "text": "show me AB1577",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB1577"
+      ]
+    },
+    {
+      "id": "seed-id-7",
+      "category": "identifier",
+      "text": "show me AB1675",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB1675"
+      ]
+    },
+    {
+      "id": "seed-id-8",
+      "category": "identifier",
+      "text": "show me AB1774",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB1774"
+      ]
+    },
+    {
+      "id": "seed-id-9",
+      "category": "identifier",
+      "text": "show me AB1873",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB1873"
+      ]
+    },
+    {
+      "id": "seed-id-10",
+      "category": "identifier",
+      "text": "show me AB1972",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB1972"
+      ]
+    },
+    {
+      "id": "seed-id-11",
+      "category": "identifier",
+      "text": "show me AB2071",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB2071"
+      ]
+    },
+    {
+      "id": "seed-id-12",
+      "category": "identifier",
+      "text": "show me AB2170",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB2170"
+      ]
+    },
+    {
+      "id": "seed-id-13",
+      "category": "identifier",
+      "text": "show me AB227",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB227"
+      ]
+    },
+    {
+      "id": "seed-id-14",
+      "category": "identifier",
+      "text": "show me AB2368",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB2368"
+      ]
+    },
+    {
+      "id": "seed-id-15",
+      "category": "identifier",
+      "text": "show me AB2467",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB2467"
+      ]
+    },
+    {
+      "id": "seed-id-16",
+      "category": "identifier",
+      "text": "show me AB2566",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB2566"
+      ]
+    },
+    {
+      "id": "seed-id-17",
+      "category": "identifier",
+      "text": "show me AB2665",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB2665"
+      ]
+    },
+    {
+      "id": "seed-id-18",
+      "category": "identifier",
+      "text": "show me AB2764",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB2764"
+      ]
+    },
+    {
+      "id": "seed-id-19",
+      "category": "identifier",
+      "text": "show me AB347",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB347"
+      ]
+    },
+    {
+      "id": "seed-id-20",
+      "category": "identifier",
+      "text": "show me AB446",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB446"
+      ]
+    },
+    {
+      "id": "seed-id-21",
+      "category": "identifier",
+      "text": "show me AB546",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB546"
+      ]
+    },
+    {
+      "id": "seed-id-22",
+      "category": "identifier",
+      "text": "show me AB646",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB646"
+      ]
+    },
+    {
+      "id": "seed-id-23",
+      "category": "identifier",
+      "text": "show me AB746",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB746"
+      ]
+    },
+    {
+      "id": "seed-id-24",
+      "category": "identifier",
+      "text": "show me AB846",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB846"
+      ]
+    },
+    {
+      "id": "seed-id-25",
+      "category": "identifier",
+      "text": "show me AB946",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AB946"
+      ]
+    },
+    {
+      "id": "seed-id-26",
+      "category": "identifier",
+      "text": "show me ACR125",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/ACR125"
+      ]
+    },
+    {
+      "id": "seed-id-27",
+      "category": "identifier",
+      "text": "show me ACR223",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/ACR223"
+      ]
+    },
+    {
+      "id": "seed-id-28",
+      "category": "identifier",
+      "text": "show me AJR21",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/AJR21"
+      ]
+    },
+    {
+      "id": "seed-id-29",
+      "category": "identifier",
+      "text": "show me HR50",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/HR50",
+        "il/104th/HR50",
+        "usa/119/HR 50"
+      ]
+    },
+    {
+      "id": "seed-id-30",
+      "category": "identifier",
+      "text": "show me SB105",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/SB105",
+        "il/104th/SB105"
+      ]
+    },
+    {
+      "id": "seed-id-31",
+      "category": "identifier",
+      "text": "show me SB1149",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/SB1149",
+        "il/104th/SB1149"
+      ]
+    },
+    {
+      "id": "seed-id-32",
+      "category": "identifier",
+      "text": "show me SB1248",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/SB1248",
+        "il/104th/SB1248"
+      ]
+    },
+    {
+      "id": "seed-id-33",
+      "category": "identifier",
+      "text": "show me SB1346",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/SB1346",
+        "il/104th/SB1346"
+      ]
+    },
+    {
+      "id": "seed-id-34",
+      "category": "identifier",
+      "text": "show me SB1445",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/SB1445",
+        "il/104th/SB1445"
+      ]
+    },
+    {
+      "id": "seed-id-35",
+      "category": "identifier",
+      "text": "show me SB242",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/SB242",
+        "il/104th/SB242"
+      ]
+    },
+    {
+      "id": "seed-id-36",
+      "category": "identifier",
+      "text": "show me SB342",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/SB342",
+        "il/104th/SB342"
+      ]
+    },
+    {
+      "id": "seed-id-37",
+      "category": "identifier",
+      "text": "show me SB442",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/SB442",
+        "il/104th/SB442"
+      ]
+    },
+    {
+      "id": "seed-id-38",
+      "category": "identifier",
+      "text": "show me SB541",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/SB541",
+        "il/104th/SB541"
+      ]
+    },
+    {
+      "id": "seed-id-39",
+      "category": "identifier",
+      "text": "show me SB640",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/SB640",
+        "il/104th/SB640"
+      ]
+    },
+    {
+      "id": "seed-id-40",
+      "category": "identifier",
+      "text": "show me SB739",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/SB739",
+        "il/104th/SB739"
+      ]
+    },
+    {
+      "id": "seed-id-41",
+      "category": "identifier",
+      "text": "show me SB838",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/SB838",
+        "il/104th/SB838"
+      ]
+    },
+    {
+      "id": "seed-id-42",
+      "category": "identifier",
+      "text": "show me SB937",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/SB937",
+        "il/104th/SB937"
+      ]
+    },
+    {
+      "id": "seed-id-43",
+      "category": "identifier",
+      "text": "show me SCR132",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/SCR132"
+      ]
+    },
+    {
+      "id": "seed-id-44",
+      "category": "identifier",
+      "text": "show me SCR54",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/SCR54"
+      ]
+    },
+    {
+      "id": "seed-id-45",
+      "category": "identifier",
+      "text": "show me SR137",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "ca/20252026/SR137",
+        "il/104th/SR137"
+      ]
+    },
+    {
+      "id": "seed-id-46",
+      "category": "identifier",
+      "text": "show me HB1008",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB1008"
+      ]
+    },
+    {
+      "id": "seed-id-47",
+      "category": "identifier",
+      "text": "show me HB1107",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB1107"
+      ]
+    },
+    {
+      "id": "seed-id-48",
+      "category": "identifier",
+      "text": "show me HB1206",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB1206"
+      ]
+    },
+    {
+      "id": "seed-id-49",
+      "category": "identifier",
+      "text": "show me HB1305",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB1305"
+      ]
+    },
+    {
+      "id": "seed-id-50",
+      "category": "identifier",
+      "text": "show me HB1404",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB1404"
+      ]
+    },
+    {
+      "id": "seed-id-51",
+      "category": "identifier",
+      "text": "show me HB1503",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB1503"
+      ]
+    },
+    {
+      "id": "seed-id-52",
+      "category": "identifier",
+      "text": "show me HB1602",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB1602"
+      ]
+    },
+    {
+      "id": "seed-id-53",
+      "category": "identifier",
+      "text": "show me HB1700",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB1700"
+      ]
+    },
+    {
+      "id": "seed-id-54",
+      "category": "identifier",
+      "text": "show me HB180",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB180"
+      ]
+    },
+    {
+      "id": "seed-id-55",
+      "category": "identifier",
+      "text": "show me HB19",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB19"
+      ]
+    },
+    {
+      "id": "seed-id-56",
+      "category": "identifier",
+      "text": "show me HB1999",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB1999"
+      ]
+    },
+    {
+      "id": "seed-id-57",
+      "category": "identifier",
+      "text": "show me HB2097",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB2097"
+      ]
+    },
+    {
+      "id": "seed-id-58",
+      "category": "identifier",
+      "text": "show me HB2196",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB2196"
+      ]
+    },
+    {
+      "id": "seed-id-59",
+      "category": "identifier",
+      "text": "show me HB2294",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB2294"
+      ]
+    },
+    {
+      "id": "seed-id-60",
+      "category": "identifier",
+      "text": "show me HB2393",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB2393"
+      ]
+    },
+    {
+      "id": "seed-id-61",
+      "category": "identifier",
+      "text": "show me HB2492",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB2492"
+      ]
+    },
+    {
+      "id": "seed-id-62",
+      "category": "identifier",
+      "text": "show me HB2591",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB2591"
+      ]
+    },
+    {
+      "id": "seed-id-63",
+      "category": "identifier",
+      "text": "show me HB2690",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB2690"
+      ]
+    },
+    {
+      "id": "seed-id-64",
+      "category": "identifier",
+      "text": "show me HB279",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB279"
+      ]
+    },
+    {
+      "id": "seed-id-65",
+      "category": "identifier",
+      "text": "show me HB2889",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB2889"
+      ]
+    },
+    {
+      "id": "seed-id-66",
+      "category": "identifier",
+      "text": "show me HB2987",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB2987"
+      ]
+    },
+    {
+      "id": "seed-id-67",
+      "category": "identifier",
+      "text": "show me HB3085",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB3085"
+      ]
+    },
+    {
+      "id": "seed-id-68",
+      "category": "identifier",
+      "text": "show me HB3184",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB3184"
+      ]
+    },
+    {
+      "id": "seed-id-69",
+      "category": "identifier",
+      "text": "show me HB3283",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB3283"
+      ]
+    },
+    {
+      "id": "seed-id-70",
+      "category": "identifier",
+      "text": "show me HB3382",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB3382"
+      ]
+    },
+    {
+      "id": "seed-id-71",
+      "category": "identifier",
+      "text": "show me HB3481",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB3481"
+      ]
+    },
+    {
+      "id": "seed-id-72",
+      "category": "identifier",
+      "text": "show me HB358",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB358"
+      ]
+    },
+    {
+      "id": "seed-id-73",
+      "category": "identifier",
+      "text": "show me HB3679",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB3679"
+      ]
+    },
+    {
+      "id": "seed-id-74",
+      "category": "identifier",
+      "text": "show me HB3778",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB3778"
+      ]
+    },
+    {
+      "id": "seed-id-75",
+      "category": "identifier",
+      "text": "show me HB3877",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB3877"
+      ]
+    },
+    {
+      "id": "seed-id-76",
+      "category": "identifier",
+      "text": "show me HB3976",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB3976"
+      ]
+    },
+    {
+      "id": "seed-id-77",
+      "category": "identifier",
+      "text": "show me HB4074",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB4074"
+      ]
+    },
+    {
+      "id": "seed-id-78",
+      "category": "identifier",
+      "text": "show me HB4173",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB4173"
+      ]
+    },
+    {
+      "id": "seed-id-79",
+      "category": "identifier",
+      "text": "show me HB4271",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB4271"
+      ]
+    },
+    {
+      "id": "seed-id-80",
+      "category": "identifier",
+      "text": "show me HB4370",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB4370"
+      ]
+    },
+    {
+      "id": "seed-id-81",
+      "category": "identifier",
+      "text": "show me HB447",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB447"
+      ]
+    },
+    {
+      "id": "seed-id-82",
+      "category": "identifier",
+      "text": "show me HB4569",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB4569"
+      ]
+    },
+    {
+      "id": "seed-id-83",
+      "category": "identifier",
+      "text": "show me HB4668",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB4668"
+      ]
+    },
+    {
+      "id": "seed-id-84",
+      "category": "identifier",
+      "text": "show me HB4767",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB4767"
+      ]
+    },
+    {
+      "id": "seed-id-85",
+      "category": "identifier",
+      "text": "show me HB4865",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB4865"
+      ]
+    },
+    {
+      "id": "seed-id-86",
+      "category": "identifier",
+      "text": "show me HB4964",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB4964"
+      ]
+    },
+    {
+      "id": "seed-id-87",
+      "category": "identifier",
+      "text": "show me HB5062",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB5062"
+      ]
+    },
+    {
+      "id": "seed-id-88",
+      "category": "identifier",
+      "text": "show me HB5161",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB5161"
+      ]
+    },
+    {
+      "id": "seed-id-89",
+      "category": "identifier",
+      "text": "show me HB5260",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB5260"
+      ]
+    },
+    {
+      "id": "seed-id-90",
+      "category": "identifier",
+      "text": "show me HB536",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB536"
+      ]
+    },
+    {
+      "id": "seed-id-91",
+      "category": "identifier",
+      "text": "show me HB5459",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB5459"
+      ]
+    },
+    {
+      "id": "seed-id-92",
+      "category": "identifier",
+      "text": "show me HB5557",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB5557"
+      ]
+    },
+    {
+      "id": "seed-id-93",
+      "category": "identifier",
+      "text": "show me HB5656",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB5656"
+      ]
+    },
+    {
+      "id": "seed-id-94",
+      "category": "identifier",
+      "text": "show me HB5755",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB5755"
+      ]
+    },
+    {
+      "id": "seed-id-95",
+      "category": "identifier",
+      "text": "show me HB623",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB623"
+      ]
+    },
+    {
+      "id": "seed-id-96",
+      "category": "identifier",
+      "text": "show me HB722",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB722"
+      ]
+    },
+    {
+      "id": "seed-id-97",
+      "category": "identifier",
+      "text": "show me HB821",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB821"
+      ]
+    },
+    {
+      "id": "seed-id-98",
+      "category": "identifier",
+      "text": "show me HB92",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HB92"
+      ]
+    },
+    {
+      "id": "seed-id-99",
+      "category": "identifier",
+      "text": "show me HJR3",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HJR3"
+      ]
+    },
+    {
+      "id": "seed-id-100",
+      "category": "identifier",
+      "text": "show me HR152",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HR152",
+        "usa/119/HR 152"
+      ]
+    },
+    {
+      "id": "seed-id-101",
+      "category": "identifier",
+      "text": "show me HR262",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HR262",
+        "usa/119/HR 262"
+      ]
+    },
+    {
+      "id": "seed-id-102",
+      "category": "identifier",
+      "text": "show me HR372",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HR372",
+        "usa/119/HR 372"
+      ]
+    },
+    {
+      "id": "seed-id-103",
+      "category": "identifier",
+      "text": "show me HR482",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HR482",
+        "usa/119/HR 482"
+      ]
+    },
+    {
+      "id": "seed-id-104",
+      "category": "identifier",
+      "text": "show me HR592",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HR592",
+        "usa/119/HR 592"
+      ]
+    },
+    {
+      "id": "seed-id-105",
+      "category": "identifier",
+      "text": "show me HR701",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HR701",
+        "usa/119/HR 701"
+      ]
+    },
+    {
+      "id": "seed-id-106",
+      "category": "identifier",
+      "text": "show me HR811",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HR811",
+        "usa/119/HR 811"
+      ]
+    },
+    {
+      "id": "seed-id-107",
+      "category": "identifier",
+      "text": "show me HR921",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HR921",
+        "usa/119/HR 921"
+      ]
+    },
+    {
+      "id": "seed-id-108",
+      "category": "identifier",
+      "text": "show me SB1479",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB1479"
+      ]
+    },
+    {
+      "id": "seed-id-109",
+      "category": "identifier",
+      "text": "show me SB1589",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB1589"
+      ]
+    },
+    {
+      "id": "seed-id-110",
+      "category": "identifier",
+      "text": "show me SB1699",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB1699"
+      ]
+    },
+    {
+      "id": "seed-id-111",
+      "category": "identifier",
+      "text": "show me SB1808",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB1808"
+      ]
+    },
+    {
+      "id": "seed-id-112",
+      "category": "identifier",
+      "text": "show me SB1918",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB1918"
+      ]
+    },
+    {
+      "id": "seed-id-113",
+      "category": "identifier",
+      "text": "show me SB2028",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB2028"
+      ]
+    },
+    {
+      "id": "seed-id-114",
+      "category": "identifier",
+      "text": "show me SB2138",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB2138"
+      ]
+    },
+    {
+      "id": "seed-id-115",
+      "category": "identifier",
+      "text": "show me SB2248",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB2248"
+      ]
+    },
+    {
+      "id": "seed-id-116",
+      "category": "identifier",
+      "text": "show me SB2358",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB2358"
+      ]
+    },
+    {
+      "id": "seed-id-117",
+      "category": "identifier",
+      "text": "show me SB2468",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB2468"
+      ]
+    },
+    {
+      "id": "seed-id-118",
+      "category": "identifier",
+      "text": "show me SB2577",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB2577"
+      ]
+    },
+    {
+      "id": "seed-id-119",
+      "category": "identifier",
+      "text": "show me SB2687",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB2687"
+      ]
+    },
+    {
+      "id": "seed-id-120",
+      "category": "identifier",
+      "text": "show me SB2797",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB2797"
+      ]
+    },
+    {
+      "id": "seed-id-121",
+      "category": "identifier",
+      "text": "show me SB2907",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB2907"
+      ]
+    },
+    {
+      "id": "seed-id-122",
+      "category": "identifier",
+      "text": "show me SB3017",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB3017"
+      ]
+    },
+    {
+      "id": "seed-id-123",
+      "category": "identifier",
+      "text": "show me SB3127",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB3127"
+      ]
+    },
+    {
+      "id": "seed-id-124",
+      "category": "identifier",
+      "text": "show me SB3236",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB3236"
+      ]
+    },
+    {
+      "id": "seed-id-125",
+      "category": "identifier",
+      "text": "show me SB3346",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB3346"
+      ]
+    },
+    {
+      "id": "seed-id-126",
+      "category": "identifier",
+      "text": "show me SB3456",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB3456"
+      ]
+    },
+    {
+      "id": "seed-id-127",
+      "category": "identifier",
+      "text": "show me SB3566",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB3566"
+      ]
+    },
+    {
+      "id": "seed-id-128",
+      "category": "identifier",
+      "text": "show me SB3676",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB3676"
+      ]
+    },
+    {
+      "id": "seed-id-129",
+      "category": "identifier",
+      "text": "show me SB3786",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB3786"
+      ]
+    },
+    {
+      "id": "seed-id-130",
+      "category": "identifier",
+      "text": "show me SB3896",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB3896"
+      ]
+    },
+    {
+      "id": "seed-id-131",
+      "category": "identifier",
+      "text": "show me SB4005",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB4005"
+      ]
+    },
+    {
+      "id": "seed-id-132",
+      "category": "identifier",
+      "text": "show me SB4115",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SB4115"
+      ]
+    },
+    {
+      "id": "seed-id-133",
+      "category": "identifier",
+      "text": "show me SJR32",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SJR32"
+      ]
+    },
+    {
+      "id": "seed-id-134",
+      "category": "identifier",
+      "text": "show me SR204",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SR204"
+      ]
+    },
+    {
+      "id": "seed-id-135",
+      "category": "identifier",
+      "text": "show me SR315",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SR315"
+      ]
+    },
+    {
+      "id": "seed-id-136",
+      "category": "identifier",
+      "text": "show me SR425",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SR425"
+      ]
+    },
+    {
+      "id": "seed-id-137",
+      "category": "identifier",
+      "text": "show me SR534",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SR534"
+      ]
+    },
+    {
+      "id": "seed-id-138",
+      "category": "identifier",
+      "text": "show me SR644",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SR644"
+      ]
+    },
+    {
+      "id": "seed-id-139",
+      "category": "identifier",
+      "text": "show me SR754",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/SR754"
+      ]
+    },
+    {
+      "id": "seed-id-140",
+      "category": "identifier",
+      "text": "show me HCONRES 1",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HCONRES 1"
+      ]
+    },
+    {
+      "id": "seed-id-141",
+      "category": "identifier",
+      "text": "show me HCONRES 95",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HCONRES 95"
+      ]
+    },
+    {
+      "id": "seed-id-142",
+      "category": "identifier",
+      "text": "show me HJRES 194",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HJRES 194"
+      ]
+    },
+    {
+      "id": "seed-id-143",
+      "category": "identifier",
+      "text": "show me HR 10001",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 10001"
+      ]
+    },
+    {
+      "id": "seed-id-144",
+      "category": "identifier",
+      "text": "show me HR 10203",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 10203"
+      ]
+    },
+    {
+      "id": "seed-id-145",
+      "category": "identifier",
+      "text": "show me HR 1036",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "il/104th/HR1036",
+        "usa/119/HR 1036"
+      ]
+    },
+    {
+      "id": "seed-id-146",
+      "category": "identifier",
+      "text": "show me HR 1146",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 1146"
+      ]
+    },
+    {
+      "id": "seed-id-147",
+      "category": "identifier",
+      "text": "show me HR 1256",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 1256"
+      ]
+    },
+    {
+      "id": "seed-id-148",
+      "category": "identifier",
+      "text": "show me HR 1366",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 1366"
+      ]
+    },
+    {
+      "id": "seed-id-149",
+      "category": "identifier",
+      "text": "show me HR 1476",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 1476"
+      ]
+    },
+    {
+      "id": "seed-id-150",
+      "category": "identifier",
+      "text": "show me HR 1586",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 1586"
+      ]
+    },
+    {
+      "id": "seed-id-151",
+      "category": "identifier",
+      "text": "show me HR 1695",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 1695"
+      ]
+    },
+    {
+      "id": "seed-id-152",
+      "category": "identifier",
+      "text": "show me HR 1805",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 1805"
+      ]
+    },
+    {
+      "id": "seed-id-153",
+      "category": "identifier",
+      "text": "show me HR 1915",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 1915"
+      ]
+    },
+    {
+      "id": "seed-id-154",
+      "category": "identifier",
+      "text": "show me HR 2025",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 2025"
+      ]
+    },
+    {
+      "id": "seed-id-155",
+      "category": "identifier",
+      "text": "show me HR 2135",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 2135"
+      ]
+    },
+    {
+      "id": "seed-id-156",
+      "category": "identifier",
+      "text": "show me HR 2245",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 2245"
+      ]
+    },
+    {
+      "id": "seed-id-157",
+      "category": "identifier",
+      "text": "show me HR 2354",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 2354"
+      ]
+    },
+    {
+      "id": "seed-id-158",
+      "category": "identifier",
+      "text": "show me HR 2464",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 2464"
+      ]
+    },
+    {
+      "id": "seed-id-159",
+      "category": "identifier",
+      "text": "show me HR 2574",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 2574"
+      ]
+    },
+    {
+      "id": "seed-id-160",
+      "category": "identifier",
+      "text": "show me HR 2684",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 2684"
+      ]
+    },
+    {
+      "id": "seed-id-161",
+      "category": "identifier",
+      "text": "show me HR 2794",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 2794"
+      ]
+    },
+    {
+      "id": "seed-id-162",
+      "category": "identifier",
+      "text": "show me HR 2904",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 2904"
+      ]
+    },
+    {
+      "id": "seed-id-163",
+      "category": "identifier",
+      "text": "show me HR 3014",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 3014"
+      ]
+    },
+    {
+      "id": "seed-id-164",
+      "category": "identifier",
+      "text": "show me HR 3123",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 3123"
+      ]
+    },
+    {
+      "id": "seed-id-165",
+      "category": "identifier",
+      "text": "show me HR 3233",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 3233"
+      ]
+    },
+    {
+      "id": "seed-id-166",
+      "category": "identifier",
+      "text": "show me HR 3343",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 3343"
+      ]
+    },
+    {
+      "id": "seed-id-167",
+      "category": "identifier",
+      "text": "show me HR 3453",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 3453"
+      ]
+    },
+    {
+      "id": "seed-id-168",
+      "category": "identifier",
+      "text": "show me HR 3563",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 3563"
+      ]
+    },
+    {
+      "id": "seed-id-169",
+      "category": "identifier",
+      "text": "show me HR 3673",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 3673"
+      ]
+    },
+    {
+      "id": "seed-id-170",
+      "category": "identifier",
+      "text": "show me HR 3782",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 3782"
+      ]
+    },
+    {
+      "id": "seed-id-171",
+      "category": "identifier",
+      "text": "show me HR 3892",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 3892"
+      ]
+    },
+    {
+      "id": "seed-id-172",
+      "category": "identifier",
+      "text": "show me HR 4002",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 4002"
+      ]
+    },
+    {
+      "id": "seed-id-173",
+      "category": "identifier",
+      "text": "show me HR 4112",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 4112"
+      ]
+    },
+    {
+      "id": "seed-id-174",
+      "category": "identifier",
+      "text": "show me HR 4222",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 4222"
+      ]
+    },
+    {
+      "id": "seed-id-175",
+      "category": "identifier",
+      "text": "show me HR 4332",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 4332"
+      ]
+    },
+    {
+      "id": "seed-id-176",
+      "category": "identifier",
+      "text": "show me HR 4442",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 4442"
+      ]
+    },
+    {
+      "id": "seed-id-177",
+      "category": "identifier",
+      "text": "show me HR 4551",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 4551"
+      ]
+    },
+    {
+      "id": "seed-id-178",
+      "category": "identifier",
+      "text": "show me HR 4662",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 4662"
+      ]
+    },
+    {
+      "id": "seed-id-179",
+      "category": "identifier",
+      "text": "show me HR 4772",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 4772"
+      ]
+    },
+    {
+      "id": "seed-id-180",
+      "category": "identifier",
+      "text": "show me HR 4882",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 4882"
+      ]
+    },
+    {
+      "id": "seed-id-181",
+      "category": "identifier",
+      "text": "show me HR 4992",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 4992"
+      ]
+    },
+    {
+      "id": "seed-id-182",
+      "category": "identifier",
+      "text": "show me HR 5102",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 5102"
+      ]
+    },
+    {
+      "id": "seed-id-183",
+      "category": "identifier",
+      "text": "show me HR 5214",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 5214"
+      ]
+    },
+    {
+      "id": "seed-id-184",
+      "category": "identifier",
+      "text": "show me HR 5324",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 5324"
+      ]
+    },
+    {
+      "id": "seed-id-185",
+      "category": "identifier",
+      "text": "show me HR 5434",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 5434"
+      ]
+    },
+    {
+      "id": "seed-id-186",
+      "category": "identifier",
+      "text": "show me HR 5544",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 5544"
+      ]
+    },
+    {
+      "id": "seed-id-187",
+      "category": "identifier",
+      "text": "show me HR 5654",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 5654"
+      ]
+    },
+    {
+      "id": "seed-id-188",
+      "category": "identifier",
+      "text": "show me HR 5764",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 5764"
+      ]
+    },
+    {
+      "id": "seed-id-189",
+      "category": "identifier",
+      "text": "show me HR 5874",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 5874"
+      ]
+    },
+    {
+      "id": "seed-id-190",
+      "category": "identifier",
+      "text": "show me HR 5983",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 5983"
+      ]
+    },
+    {
+      "id": "seed-id-191",
+      "category": "identifier",
+      "text": "show me HR 6093",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 6093"
+      ]
+    },
+    {
+      "id": "seed-id-192",
+      "category": "identifier",
+      "text": "show me HR 6203",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 6203"
+      ]
+    },
+    {
+      "id": "seed-id-193",
+      "category": "identifier",
+      "text": "show me HR 6313",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 6313"
+      ]
+    },
+    {
+      "id": "seed-id-194",
+      "category": "identifier",
+      "text": "show me HR 6423",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 6423"
+      ]
+    },
+    {
+      "id": "seed-id-195",
+      "category": "identifier",
+      "text": "show me HR 6533",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 6533"
+      ]
+    },
+    {
+      "id": "seed-id-196",
+      "category": "identifier",
+      "text": "show me HR 6642",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 6642"
+      ]
+    },
+    {
+      "id": "seed-id-197",
+      "category": "identifier",
+      "text": "show me HR 6752",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 6752"
+      ]
+    },
+    {
+      "id": "seed-id-198",
+      "category": "identifier",
+      "text": "show me HR 6862",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 6862"
+      ]
+    },
+    {
+      "id": "seed-id-199",
+      "category": "identifier",
+      "text": "show me HR 6972",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 6972"
+      ]
+    },
+    {
+      "id": "seed-id-200",
+      "category": "identifier",
+      "text": "show me HR 7082",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 7082"
+      ]
+    },
+    {
+      "id": "seed-id-201",
+      "category": "identifier",
+      "text": "show me HR 7192",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 7192"
+      ]
+    },
+    {
+      "id": "seed-id-202",
+      "category": "identifier",
+      "text": "show me HR 7302",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 7302"
+      ]
+    },
+    {
+      "id": "seed-id-203",
+      "category": "identifier",
+      "text": "show me HR 7411",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 7411"
+      ]
+    },
+    {
+      "id": "seed-id-204",
+      "category": "identifier",
+      "text": "show me HR 7521",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 7521"
+      ]
+    },
+    {
+      "id": "seed-id-205",
+      "category": "identifier",
+      "text": "show me HR 7631",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 7631"
+      ]
+    },
+    {
+      "id": "seed-id-206",
+      "category": "identifier",
+      "text": "show me HR 7741",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 7741"
+      ]
+    },
+    {
+      "id": "seed-id-207",
+      "category": "identifier",
+      "text": "show me HR 7851",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 7851"
+      ]
+    },
+    {
+      "id": "seed-id-208",
+      "category": "identifier",
+      "text": "show me HR 7961",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 7961"
+      ]
+    },
+    {
+      "id": "seed-id-209",
+      "category": "identifier",
+      "text": "show me HR 8070",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 8070"
+      ]
+    },
+    {
+      "id": "seed-id-210",
+      "category": "identifier",
+      "text": "show me HR 8180",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 8180"
+      ]
+    },
+    {
+      "id": "seed-id-211",
+      "category": "identifier",
+      "text": "show me HR 8290",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 8290"
+      ]
+    },
+    {
+      "id": "seed-id-212",
+      "category": "identifier",
+      "text": "show me HR 8400",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 8400"
+      ]
+    },
+    {
+      "id": "seed-id-213",
+      "category": "identifier",
+      "text": "show me HR 8510",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 8510"
+      ]
+    },
+    {
+      "id": "seed-id-214",
+      "category": "identifier",
+      "text": "show me HR 8620",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 8620"
+      ]
+    },
+    {
+      "id": "seed-id-215",
+      "category": "identifier",
+      "text": "show me HR 8730",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 8730"
+      ]
+    },
+    {
+      "id": "seed-id-216",
+      "category": "identifier",
+      "text": "show me HR 8839",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 8839"
+      ]
+    },
+    {
+      "id": "seed-id-217",
+      "category": "identifier",
+      "text": "show me HR 8950",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 8950"
+      ]
+    },
+    {
+      "id": "seed-id-218",
+      "category": "identifier",
+      "text": "show me HR 9060",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 9060"
+      ]
+    },
+    {
+      "id": "seed-id-219",
+      "category": "identifier",
+      "text": "show me HR 9172",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 9172"
+      ]
+    },
+    {
+      "id": "seed-id-220",
+      "category": "identifier",
+      "text": "show me HR 9284",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 9284"
+      ]
+    },
+    {
+      "id": "seed-id-221",
+      "category": "identifier",
+      "text": "show me HR 9394",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 9394"
+      ]
+    },
+    {
+      "id": "seed-id-222",
+      "category": "identifier",
+      "text": "show me HR 9504",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 9504"
+      ]
+    },
+    {
+      "id": "seed-id-223",
+      "category": "identifier",
+      "text": "show me HR 9618",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 9618"
+      ]
+    },
+    {
+      "id": "seed-id-224",
+      "category": "identifier",
+      "text": "show me HR 9741",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 9741"
+      ]
+    },
+    {
+      "id": "seed-id-225",
+      "category": "identifier",
+      "text": "show me HR 9872",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 9872"
+      ]
+    },
+    {
+      "id": "seed-id-226",
+      "category": "identifier",
+      "text": "show me HR 9993",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HR 9993"
+      ]
+    },
+    {
+      "id": "seed-id-227",
+      "category": "identifier",
+      "text": "show me HRES 1091",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HRES 1091"
+      ]
+    },
+    {
+      "id": "seed-id-228",
+      "category": "identifier",
+      "text": "show me HRES 1190",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HRES 1190"
+      ]
+    },
+    {
+      "id": "seed-id-229",
+      "category": "identifier",
+      "text": "show me HRES 1289",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HRES 1289"
+      ]
+    },
+    {
+      "id": "seed-id-230",
+      "category": "identifier",
+      "text": "show me HRES 1389",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HRES 1389"
+      ]
+    },
+    {
+      "id": "seed-id-231",
+      "category": "identifier",
+      "text": "show me HRES 1489",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HRES 1489"
+      ]
+    },
+    {
+      "id": "seed-id-232",
+      "category": "identifier",
+      "text": "show me HRES 225",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HRES 225"
+      ]
+    },
+    {
+      "id": "seed-id-233",
+      "category": "identifier",
+      "text": "show me HRES 324",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HRES 324"
+      ]
+    },
+    {
+      "id": "seed-id-234",
+      "category": "identifier",
+      "text": "show me HRES 423",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HRES 423"
+      ]
+    },
+    {
+      "id": "seed-id-235",
+      "category": "identifier",
+      "text": "show me HRES 521",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HRES 521"
+      ]
+    },
+    {
+      "id": "seed-id-236",
+      "category": "identifier",
+      "text": "show me HRES 620",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HRES 620"
+      ]
+    },
+    {
+      "id": "seed-id-237",
+      "category": "identifier",
+      "text": "show me HRES 72",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HRES 72"
+      ]
+    },
+    {
+      "id": "seed-id-238",
+      "category": "identifier",
+      "text": "show me HRES 819",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HRES 819"
+      ]
+    },
+    {
+      "id": "seed-id-239",
+      "category": "identifier",
+      "text": "show me HRES 918",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/HRES 918"
+      ]
+    },
+    {
+      "id": "seed-id-240",
+      "category": "identifier",
+      "text": "show me S 1018",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 1018"
+      ]
+    },
+    {
+      "id": "seed-id-241",
+      "category": "identifier",
+      "text": "show me S 1118",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 1118"
+      ]
+    },
+    {
+      "id": "seed-id-242",
+      "category": "identifier",
+      "text": "show me S 1217",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 1217"
+      ]
+    },
+    {
+      "id": "seed-id-243",
+      "category": "identifier",
+      "text": "show me S 1317",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 1317"
+      ]
+    },
+    {
+      "id": "seed-id-244",
+      "category": "identifier",
+      "text": "show me S 1417",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 1417"
+      ]
+    },
+    {
+      "id": "seed-id-245",
+      "category": "identifier",
+      "text": "show me S 1517",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 1517"
+      ]
+    },
+    {
+      "id": "seed-id-246",
+      "category": "identifier",
+      "text": "show me S 1617",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 1617"
+      ]
+    },
+    {
+      "id": "seed-id-247",
+      "category": "identifier",
+      "text": "show me S 1717",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 1717"
+      ]
+    },
+    {
+      "id": "seed-id-248",
+      "category": "identifier",
+      "text": "show me S 1816",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 1816"
+      ]
+    },
+    {
+      "id": "seed-id-249",
+      "category": "identifier",
+      "text": "show me S 1916",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 1916"
+      ]
+    },
+    {
+      "id": "seed-id-250",
+      "category": "identifier",
+      "text": "show me S 2015",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 2015"
+      ]
+    },
+    {
+      "id": "seed-id-251",
+      "category": "identifier",
+      "text": "show me S 2114",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 2114"
+      ]
+    },
+    {
+      "id": "seed-id-252",
+      "category": "identifier",
+      "text": "show me S 2213",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 2213"
+      ]
+    },
+    {
+      "id": "seed-id-253",
+      "category": "identifier",
+      "text": "show me S 2312",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 2312"
+      ]
+    },
+    {
+      "id": "seed-id-254",
+      "category": "identifier",
+      "text": "show me S 2411",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 2411"
+      ]
+    },
+    {
+      "id": "seed-id-255",
+      "category": "identifier",
+      "text": "show me S 251",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 251"
+      ]
+    },
+    {
+      "id": "seed-id-256",
+      "category": "identifier",
+      "text": "show me S 2609",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 2609"
+      ]
+    },
+    {
+      "id": "seed-id-257",
+      "category": "identifier",
+      "text": "show me S 2708",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 2708"
+      ]
+    },
+    {
+      "id": "seed-id-258",
+      "category": "identifier",
+      "text": "show me S 2807",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 2807"
+      ]
+    },
+    {
+      "id": "seed-id-259",
+      "category": "identifier",
+      "text": "show me S 2906",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 2906"
+      ]
+    },
+    {
+      "id": "seed-id-260",
+      "category": "identifier",
+      "text": "show me S 3005",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 3005"
+      ]
+    },
+    {
+      "id": "seed-id-261",
+      "category": "identifier",
+      "text": "show me S 3103",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 3103"
+      ]
+    },
+    {
+      "id": "seed-id-262",
+      "category": "identifier",
+      "text": "show me S 3202",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 3202"
+      ]
+    },
+    {
+      "id": "seed-id-263",
+      "category": "identifier",
+      "text": "show me S 3301",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 3301"
+      ]
+    },
+    {
+      "id": "seed-id-264",
+      "category": "identifier",
+      "text": "show me S 3400",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 3400"
+      ]
+    },
+    {
+      "id": "seed-id-265",
+      "category": "identifier",
+      "text": "show me S 350",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 350"
+      ]
+    },
+    {
+      "id": "seed-id-266",
+      "category": "identifier",
+      "text": "show me S 36",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 36"
+      ]
+    },
+    {
+      "id": "seed-id-267",
+      "category": "identifier",
+      "text": "show me S 3699",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 3699"
+      ]
+    },
+    {
+      "id": "seed-id-268",
+      "category": "identifier",
+      "text": "show me S 3797",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 3797"
+      ]
+    },
+    {
+      "id": "seed-id-269",
+      "category": "identifier",
+      "text": "show me S 3896",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 3896"
+      ]
+    },
+    {
+      "id": "seed-id-270",
+      "category": "identifier",
+      "text": "show me S 3995",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 3995"
+      ]
+    },
+    {
+      "id": "seed-id-271",
+      "category": "identifier",
+      "text": "show me S 4094",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 4094"
+      ]
+    },
+    {
+      "id": "seed-id-272",
+      "category": "identifier",
+      "text": "show me S 4193",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 4193"
+      ]
+    },
+    {
+      "id": "seed-id-273",
+      "category": "identifier",
+      "text": "show me S 4292",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 4292"
+      ]
+    },
+    {
+      "id": "seed-id-274",
+      "category": "identifier",
+      "text": "show me S 4390",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 4390"
+      ]
+    },
+    {
+      "id": "seed-id-275",
+      "category": "identifier",
+      "text": "show me S 449",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 449"
+      ]
+    },
+    {
+      "id": "seed-id-276",
+      "category": "identifier",
+      "text": "show me S 4589",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 4589"
+      ]
+    },
+    {
+      "id": "seed-id-277",
+      "category": "identifier",
+      "text": "show me S 4688",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 4688"
+      ]
+    },
+    {
+      "id": "seed-id-278",
+      "category": "identifier",
+      "text": "show me S 4787",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 4787"
+      ]
+    },
+    {
+      "id": "seed-id-279",
+      "category": "identifier",
+      "text": "show me S 4886",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 4886"
+      ]
+    },
+    {
+      "id": "seed-id-280",
+      "category": "identifier",
+      "text": "show me S 4987",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 4987"
+      ]
+    },
+    {
+      "id": "seed-id-281",
+      "category": "identifier",
+      "text": "show me S 5100",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 5100"
+      ]
+    },
+    {
+      "id": "seed-id-282",
+      "category": "identifier",
+      "text": "show me S 520",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 520"
+      ]
+    },
+    {
+      "id": "seed-id-283",
+      "category": "identifier",
+      "text": "show me S 593",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 593"
+      ]
+    },
+    {
+      "id": "seed-id-284",
+      "category": "identifier",
+      "text": "show me S 692",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 692"
+      ]
+    },
+    {
+      "id": "seed-id-285",
+      "category": "identifier",
+      "text": "show me S 792",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 792"
+      ]
+    },
+    {
+      "id": "seed-id-286",
+      "category": "identifier",
+      "text": "show me S 892",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 892"
+      ]
+    },
+    {
+      "id": "seed-id-287",
+      "category": "identifier",
+      "text": "show me S 990",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/S 990"
+      ]
+    },
+    {
+      "id": "seed-id-288",
+      "category": "identifier",
+      "text": "show me SJRES 156",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/SJRES 156"
+      ]
+    },
+    {
+      "id": "seed-id-289",
+      "category": "identifier",
+      "text": "show me SJRES 65",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/SJRES 65"
+      ]
+    },
+    {
+      "id": "seed-id-290",
+      "category": "identifier",
+      "text": "show me SRES 164",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/SRES 164"
+      ]
+    },
+    {
+      "id": "seed-id-291",
+      "category": "identifier",
+      "text": "show me SRES 263",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/SRES 263"
+      ]
+    },
+    {
+      "id": "seed-id-292",
+      "category": "identifier",
+      "text": "show me SRES 362",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/SRES 362"
+      ]
+    },
+    {
+      "id": "seed-id-293",
+      "category": "identifier",
+      "text": "show me SRES 461",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/SRES 461"
+      ]
+    },
+    {
+      "id": "seed-id-294",
+      "category": "identifier",
+      "text": "show me SRES 56",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/SRES 56"
+      ]
+    },
+    {
+      "id": "seed-id-295",
+      "category": "identifier",
+      "text": "show me SRES 659",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/SRES 659"
+      ]
+    },
+    {
+      "id": "seed-id-296",
+      "category": "identifier",
+      "text": "show me SRES 758",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "usa/119/SRES 758"
+      ]
+    },
+    {
+      "id": "seed-id-297",
+      "category": "identifier",
+      "text": "show me HB0006",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "wy/2026/HB0006"
+      ]
+    },
+    {
+      "id": "seed-id-298",
+      "category": "identifier",
+      "text": "show me HB0116",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "wy/2026/HB0116"
+      ]
+    },
+    {
+      "id": "seed-id-299",
+      "category": "identifier",
+      "text": "show me SF0026",
+      "recall": 1,
+      "reciprocal_rank": 1,
+      "ndcg": 1,
+      "top_score": 0,
+      "retrieved": [
+        "wy/2026/SF0026"
+      ]
+    }
+  ]
+}

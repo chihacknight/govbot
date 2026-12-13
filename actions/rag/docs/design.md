@@ -465,9 +465,13 @@ optional per-list weight; plain RRF is all ones.
 `mode` is `"identifier"`, `"bm25"`, `"dense"`, `"hybrid"`, or `"lookup"` (an exact bill
 fetched by jurisdiction + session + id, `search.LookupBill`, Phase 7); `dense`/`rrf` stay
 `null` when a method didn't run, so the shape never changes under a caller once it exists.
-The shipped version (Phase 10) keeps this shape as `schemas/govbot.query.passages.schema.json`,
-adding the `bill` key (`state~session~id`, the key Govbot's site and Desktop links use) and a
-coverage list naming which repos were searched and which have no index yet.
+The shipped version (Phase 10b) keeps its substance in `schemas/govbot.query.passages.schema.json`
+but speaks govbot's own vocabulary: each result is `state, session, id, bill` (the bill folder,
+which with state and session is `govbot query bill`'s key, as in `query catalog`), `title, kind,
+section`, the whole passage as `text` (about 110 words; Go cut a 240-character snippet), `scores`
+and a `citation {repo, commit, path}` like every other `govbot query` row. A `coverage` list names
+each repo asked for and its index: ready, outdated (older than the repo's commit, still searched),
+missing or unreadable (not searched, with a caveat).
 `kind` (`"passage"` or `"identity"`, §4.6) is additive — introduced after this contract
 was first written, without changing anything already in it.
 Every result carries repository + commit + path — a citation without a commit is a
@@ -489,9 +493,9 @@ snippet — just not by line span.
 | 5 | Dense retrieval — embeddings (Ollama) + exact cosine vector store | Built and measured |
 | 6 | RRF fusion + tuning — three-way ablation (BM25/dense/hybrid) | Built and measured |
 | 7 | Go MCP server over the same packages (`cmd/govbot-rag-mcp`) | Prototype; superseded by 8–12 |
-| 8 | Measure for the port: CPU embedding speed, Ollama vs ONNX vectors, index load time | Planned |
-| 9 | Rust: read, clean, chunk (`govbot`), goldens equal to Go's | Planned |
-| 10 | Rust: `govbot index bills` (BM25, then vectors) and `govbot query passages`; eval parity with Phase 6 | Planned |
+| 8 | Measure for the port: CPU embedding speed, Ollama vs ONNX vectors, index load time | Done |
+| 9 | Rust: read, clean, chunk (`govbot`), goldens equal to Go's | Done |
+| 10 | Rust: `govbot index bills` (BM25, then vectors) and `govbot query passages`; eval parity with Phase 6 | 10a, 10b (BM25 build, search, parity) done; 10c job controls, 10d vectors next |
 | 11 | MCP: `search_bill_text` tool in `govbot-mcp`, server instructions, a scenario | Planned |
 | 12 | Desktop: build the index after each download | Planned |
 | 13 | Read `substance.jsonl` once the data repos use the lean layout (§3.2) | Planned |
@@ -791,6 +795,24 @@ step one PR that also updates this document:
   peak 51 MB with every index open (warm cache; PHASE8=load in `tests/phase8_measure.rs`).
   Building is one repo after another on one thread; parallel repos, the lock, status and
   stop/resume are 10c.
+- *Phase 10b done (Dec 12, 2026): `govbot query passages` and BM25 parity.* `query/passages.rs`
+  opens the indexes of the asked-for jurisdictions' repos and answers a bill number (the whole
+  question, else the first bill-shaped word some indexed bill has; case and spaces ignored,
+  zeros not) with that bill's passages, several same-numbered bills taking turns; anything else
+  with BM25. Several repos are scored as one corpus: N, df and the average length are summed
+  first (a unit test checks that splitting documents across repos changes no score). The index
+  format went to 2: each bill records its first document, so a bill's passages are a range. One
+  question costs about 0.07 s and 95 MB on the four-state corpus. **Parity:** the eval gained
+  `--mode govbot`, which runs `govbot query passages` per gold query
+  (`__snapshots__/eval-govbot-*.json`; `render-snapshots.sh` runs it when `GOVBOT` and
+  `GOVBOT_PARITY_DIR` are set). Over the same four `*-legislation` repos (built by govbot: the
+  same 37,851 bills, 729 without text and 1,071,625 passages as the Go index) the identifier,
+  title, Gold A and unscoped Gold A reports equal the Go BM25 ones in every overall and per-category
+  number and in every query's top score. Of 678 query runs, three rank lists differ, from two
+  queries, all by the order of tied results: Go's index holds California's special session before its regular one, govbot's
+  after ("show me AB1"; "personal income tax credits", where a run of passages share one score,
+  24.997687). A whole data folder can't be used for this check: govbot reads a session from its
+  newer session repo, the Go index read the old one.
 - **Phase 10, index and search.** The index job above: `govbot index bills` writes BM25,
   then vectors, under `<data folder>/index/<repo>/bills/`, atomically, and commits #346's
   manifest only on success (#346's diff report stays available as a dry run); `govbot index

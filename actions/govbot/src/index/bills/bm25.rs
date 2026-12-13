@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! meta.json      format, repo, commit, counts (see [`Meta`])
-//! bills.bin      one record per bill: identifier, session, title, text file path
+//! bills.bin      one record per bill: identifier, session, title, text file path, first document
 //! docs.bin       one record per document: kind, bill number, section, body
 //! docs.off       where each record of docs.bin starts (u64 each, one more than there are docs)
 //! doclen.bin     words in each document (u32 each); BM25 needs it for every match
@@ -33,7 +33,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
 /// Bump when any file's layout changes; an index of another format is rebuilt.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 /// Postings held in memory before they go to a segment file. About this much RAM.
 pub const DEFAULT_MEMORY_BUDGET: usize = 32 << 20;
 
@@ -64,6 +64,8 @@ pub struct BillEntry {
     /// The indexed version's text file, relative to the repo, in the repo's own names
     /// (`country:us/...`, also on Windows).
     pub path: String,
+    /// Its first document (the identity line); its passages follow it, up to the next bill's.
+    pub first_doc: u32,
 }
 
 /// One document: a passage or a bill's identity line.
@@ -230,12 +232,14 @@ impl Writer {
         })
     }
 
-    /// Adds a bill; returns its number for [`Writer::add_doc`].
+    /// Adds a bill; returns its number for [`Writer::add_doc`]. Add a bill's documents right
+    /// after it: its first document is the next one added (`bill.first_doc` is ignored).
     pub fn add_bill(&mut self, bill: &BillEntry) -> Result<u32> {
         self.scratch.clear();
         for s in [&bill.identifier, &bill.session, &bill.title, &bill.path] {
             put_str(&mut self.scratch, s);
         }
+        put_varint(&mut self.scratch, u64::from(self.n_docs));
         let mut rec = Vec::with_capacity(self.scratch.len() + 4);
         put_varint(&mut rec, self.scratch.len() as u64);
         rec.extend_from_slice(&self.scratch);
@@ -479,7 +483,13 @@ impl Bm25Index {
         let mut bills = Vec::with_capacity(meta.bills as usize);
         while !c.done() {
             let _len = c.varint()?;
-            bills.push(BillEntry { identifier: c.string()?, session: c.string()?, title: c.string()?, path: c.string()? });
+            bills.push(BillEntry {
+                identifier: c.string()?,
+                session: c.string()?,
+                title: c.string()?,
+                path: c.string()?,
+                first_doc: c.varint()? as u32,
+            });
         }
 
         if terms.len() != meta.terms as usize
@@ -543,6 +553,18 @@ impl Bm25Index {
     pub fn bill(&self, i: u32) -> &BillEntry {
         &self.bills[i as usize]
     }
+
+    /// Every bill, in the order they were added.
+    pub fn bills(&self) -> &[BillEntry] {
+        &self.bills
+    }
+
+    /// Bill `i`'s passages: the documents after its identity line, up to the next bill's.
+    pub fn passages_of(&self, i: u32) -> std::ops::Range<u32> {
+        let start = self.bills[i as usize].first_doc + 1;
+        let end = self.bills.get(i as usize + 1).map_or(self.meta.docs, |b| b.first_doc);
+        start..end
+    }
 }
 
 #[cfg(test)]
@@ -582,6 +604,7 @@ mod tests {
                     session: "2026".into(),
                     title: format!("Title {i}"),
                     path: format!("country:us/state:wy/sessions/2026/bills/{id}/files/x_extracted.txt"),
+                    first_doc: 0,
                 })
                 .unwrap();
             let ident = format!("{id} title {i} wy 2026");
@@ -617,6 +640,9 @@ mod tests {
         assert_eq!(idx.bill(d.bill).identifier, "HB2");
         assert_eq!(idx.doc(4).unwrap().kind, DocKind::Identity);
         assert_eq!(idx.doc_len(4), 5);
+        assert_eq!(idx.bill(1).first_doc, 4);
+        assert_eq!(idx.passages_of(1), 5..8);
+        assert_eq!(idx.passages_of(2), 9..12);
     }
 
     /// A tiny budget forces a segment per document; the merged files must be byte-for-byte the
