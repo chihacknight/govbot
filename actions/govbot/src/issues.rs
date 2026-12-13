@@ -104,7 +104,7 @@ fn topic_names(text: &str) -> Option<Vec<String>> {
 
 /// Edit `text` so `remove` topics are gone and `entries` are in, keeping comments when the
 /// edit can be made in place and the result checks out; otherwise through the YAML value.
-fn edit_tags(text: &str, entries: &[(String, Mapping)], remove: &[String]) -> Result<String> {
+pub(crate) fn edit_tags(text: &str, entries: &[(String, Mapping)], remove: &[String]) -> Result<String> {
     let mut edited = text.to_string();
     for r in remove {
         edited = remove_topic(&edited, r);
@@ -134,7 +134,7 @@ fn edit_tags(text: &str, entries: &[(String, Mapping)], remove: &[String]) -> Re
     rewrite_tags(text, entries, remove)
 }
 
-fn write_atomic(yml: &Path, text: &str) -> Result<()> {
+pub(crate) fn write_atomic(yml: &Path, text: &str) -> Result<()> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let tmp = yml.with_extension(format!("yml.{}.{}.tmp", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::write(&tmp, text)?;
@@ -146,7 +146,7 @@ fn write_atomic(yml: &Path, text: &str) -> Result<()> {
 
 /// The file's text and its topic names. A missing file is empty; any other read error stops the
 /// command, so a file that cannot be read is never replaced by a fresh one.
-fn existing_topics(yml: &Path) -> Result<(String, Vec<String>)> {
+pub(crate) fn existing_topics(yml: &Path) -> Result<(String, Vec<String>)> {
     let text = match std::fs::read_to_string(yml) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -256,7 +256,7 @@ const OLDER_BUILTINS: &[(&str, &str)] = &[
 ];
 
 /// Fingerprint of a whole topic definition: its fields in sorted order as compact JSON.
-fn fingerprint(def: &Value) -> String {
+pub(crate) fn fingerprint(def: &Value) -> String {
     use sha2::{Digest, Sha256};
     fn sorted(v: &Value) -> serde_json::Value {
         match v {
@@ -320,7 +320,7 @@ pub fn list_json() -> Value {
     serde_yaml::to_value(rows).unwrap_or(Value::Null)
 }
 
-fn definition(p: &Preset) -> Value {
+pub(crate) fn definition(p: &Preset) -> Value {
     let mut m = Mapping::new();
     m.insert("description".into(), p.description.into());
     m.insert("examples".into(), Value::Sequence(vec![p.example.into()]));
@@ -411,6 +411,36 @@ pub fn remove(yml: &Path, slugs: &[String]) -> Result<Removed> {
         write_atomic(yml, &edit_tags(&text, &[], &out.removed)?)?;
     }
     Ok(out)
+}
+
+/// Put `def` in place of topic `slug`'s block, where it was, keeping every other line. None when the
+/// block can't be found or the result doesn't check out (the caller then edits through `edit_tags`).
+pub(crate) fn replace_in_place(text: &str, slug: &str, def: &Mapping) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let i = lines.iter().position(|l| {
+        let t = l.trim_start();
+        indent(l) > 0 && (t.trim_end() == format!("{slug}:") || t.starts_with(&format!("{slug}: #")))
+    })?;
+    let at = indent(lines[i]);
+    let mut end = i + 1;
+    while end < lines.len() && (lines[end].trim().is_empty() || indent(lines[end]) > at) {
+        end += 1;
+    }
+    while end > i + 1 && lines[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+    let mut out: String = lines[..i].iter().map(|l| format!("{l}\n")).collect();
+    out.push_str(&block(&[(slug.to_string(), def.clone())], at));
+    out.extend(lines[end..].iter().map(|l| format!("{l}\n")));
+    // Trust it only if the topic now reads as `def` and everything else is as it was.
+    let before: Value = serde_yaml::from_str(text).ok()?;
+    let after: Value = serde_yaml::from_str(&out).ok()?;
+    let (Value::Mapping(b), Value::Mapping(a)) = (&before, &after) else { return None };
+    let same_rest = b.len() == a.len() && b.iter().all(|(k, v)| k.as_str() == Some("tags") || a.get(k) == Some(v));
+    let (Some(Value::Mapping(bt)), Some(Value::Mapping(at_))) = (b.get("tags"), a.get("tags")) else { return None };
+    let same_topics = bt.len() == at_.len() && bt.iter().all(|(k, v)| if k.as_str() == Some(slug) { at_.get(k) == Some(&Value::Mapping(def.clone())) } else { at_.get(k) == Some(v) });
+    (same_rest && same_topics).then_some(out)
 }
 
 /// Delete one topic's block (its `name:` line and everything indented deeper) from `text`,

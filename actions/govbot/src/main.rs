@@ -522,6 +522,30 @@ enum Command {
         /// Distinctive words for --define, comma separated (default: taken from the description)
         #[arg(long, num_args = 1.., value_delimiter = ',')]
         keywords: Vec<String>,
+        /// Print one topic's definition, whether it is a built-in one changed here, and its changes, as JSON
+        #[arg(long, value_name = "NAME")]
+        show: Option<String>,
+        /// Read bills (`govbot logs --join bill`) on stdin and print each one's score for this topic as
+        /// JSON lines, with a fixed train/heldout split. Writes nothing. With --with, also the proposed definition's
+        #[arg(long, value_name = "NAME")]
+        score: Option<String>,
+        /// Replace this topic's definition with the one in --with, and record the change in
+        /// govbot_data/issues/changelog.jsonl
+        #[arg(long, value_name = "NAME")]
+        replace: Option<String>,
+        /// A definition file (YAML or JSON: description, include_keywords, exclude_keywords, threshold),
+        /// or `builtin` for the built-in one, for --score and --replace
+        #[arg(long = "with", value_name = "FILE")]
+        with_def: Option<String>,
+        /// A JSON file of what the change is based on (sample, before/after numbers), kept in the changelog, for --replace
+        #[arg(long, value_name = "FILE")]
+        evidence: Option<PathBuf>,
+        /// Put back this topic's definition from before its latest recorded change
+        #[arg(long, value_name = "NAME")]
+        undo: Option<String>,
+        /// Where the model is, for --score (default: $CWD/govbot_data, or GOVBOT_DIR)
+        #[arg(long = "govbot-dir")]
+        govbot_dir: Option<PathBuf>,
         /// The govbot.yml to change (default: ./govbot.yml)
         #[arg(long)]
         file: Option<PathBuf>,
@@ -2162,6 +2186,31 @@ fn ensure_embedding_files(model_dir: &std::path::Path) -> bool {
 
 /// Tag result structure: (tag_key, score_breakdown)
 
+/// `govbot issues --score`: bills on stdin, one scored line per bill on stdout, nothing written.
+fn score_issue(yml: &std::path::Path, slug: &str, with: Option<&str>, govbot_dir: Option<PathBuf>) -> anyhow::Result<()> {
+    let tags = govbot::issues_tune::tags_for_scoring(yml, slug, with)?;
+    let model_dir = govbot_dir
+        .or_else(|| std::env::var("GOVBOT_DIR").ok().map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("govbot_data"));
+    fs::create_dir_all(&model_dir)?;
+    let matcher = if ensure_embedding_files(&model_dir) {
+        TagMatcher::from_definitions(model_dir.join("model.onnx"), model_dir.join("tokenizer.json"), tags.clone())
+            .inspect_err(|e| eprintln!("The model did not load ({e}); scoring by keywords only."))
+            .ok()
+    } else {
+        eprintln!("The model is not available; scoring by keywords only.");
+        None
+    };
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let n = govbot::issues_tune::score_stream(stdin.lock(), io::BufWriter::new(stdout.lock()), &tags, |v| match &matcher {
+        Some(m) => m.score_json_value(v),
+        None => Ok(govbot::issues_tune::keyword_scores(v, &tags)),
+    })?;
+    eprintln!("Scored {n} bills for {slug}{}.", if with.is_some() { " (current and proposed)" } else { "" });
+    Ok(())
+}
+
 async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
     let Command::Tag {
         tag_name,
@@ -3040,18 +3089,40 @@ async fn real_main() -> anyhow::Result<()> {
             }
             Ok(())
         }
-        Some(Command::Issues { list, add, remove, define, description, keywords, file }) => {
-            if (define.is_some() as u8) + (!add.is_empty() as u8) + (!remove.is_empty() as u8) > 1 {
-                anyhow::bail!("use one of --define, --add or --remove");
+        Some(Command::Issues { list, add, remove, define, description, keywords, show, score, replace, with_def, evidence, undo, govbot_dir, file }) => {
+            use anyhow::Context;
+            let picked = [define.is_some(), !add.is_empty(), !remove.is_empty(), show.is_some(), score.is_some(), replace.is_some(), undo.is_some()];
+            if picked.iter().filter(|p| **p).count() > 1 {
+                anyhow::bail!("use one of --define, --add, --remove, --show, --score, --replace or --undo");
+            }
+            let path = file.clone().unwrap_or_else(|| PathBuf::from("govbot.yml"));
+            if let Some(slug) = show {
+                println!("{}", serde_json::to_string_pretty(&govbot::issues_tune::show(&path, &slug)?)?);
+                return Ok(());
+            }
+            if let Some(slug) = undo {
+                println!("{}", serde_json::to_string_pretty(&govbot::issues_tune::undo(&path, &slug)?)?);
+                return Ok(());
+            }
+            if let Some(slug) = replace {
+                let with = with_def.context("--replace needs --with <definition file> (or --with builtin)")?;
+                let new = govbot::issues_tune::read_definition(&slug, &with)?;
+                let evidence = match evidence {
+                    Some(e) => Some(serde_json::from_str(&fs::read_to_string(&e).with_context(|| format!("could not read {}", e.display()))?).context("--evidence must be a JSON file")?),
+                    None => None,
+                };
+                println!("{}", serde_json::to_string_pretty(&govbot::issues_tune::replace(&path, &slug, &new, evidence)?)?);
+                return Ok(());
+            }
+            if let Some(slug) = score {
+                return score_issue(&path, &slug, with_def.as_deref(), govbot_dir);
             }
             if !remove.is_empty() {
-                let path = file.unwrap_or_else(|| PathBuf::from("govbot.yml"));
                 let out = govbot::issues::remove(&path, &remove)?;
                 println!("{}", serde_json::to_string_pretty(&out)?);
                 return Ok(());
             }
             if let Some(slug) = define {
-                let path = file.unwrap_or_else(|| PathBuf::from("govbot.yml"));
                 let out = govbot::issues::define(&path, &slug, &description.unwrap_or_default(), &keywords)?;
                 println!("{}", serde_json::to_string_pretty(&out)?);
                 return Ok(());
@@ -3061,9 +3132,8 @@ async fn real_main() -> anyhow::Result<()> {
                 return Ok(());
             }
             if add.is_empty() {
-                anyhow::bail!("use --list, --add housing,schools, --remove <names>, or --define <name> --description <text>");
+                anyhow::bail!("use --list, --add housing,schools, --remove <names>, --define <name> --description <text>, --show, --score, --replace or --undo <name>");
             }
-            let path = file.unwrap_or_else(|| PathBuf::from("govbot.yml"));
             let out = govbot::issues::add(&path, &add)?;
             println!("{}", serde_json::to_string_pretty(&out)?);
             Ok(())

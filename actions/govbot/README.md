@@ -174,6 +174,23 @@ govbot issues --define renter-protections --description "Eviction limits, rent c
 govbot issues --remove housing,renter-protections   # take topics out of govbot.yml (comments kept); prints {removed, missing}; tag files already made stay
 ```
 
+Tuning one topic (what Desktop's "Improve tagging quality" and the MCP's `sample_topic_bills`,
+`measure_topic_definition` and `save_topic_definition` run):
+
+```bash
+govbot issues --show housing                  # its definition, whether it's a built-in changed here ("tuned"), and its history
+govbot query catalog --jurisdiction il | jq -c '.bills[]' \
+  | govbot issues --score housing --with prop.yml   # one JSON line per bill: score and match now and with prop.yml, split train/heldout; writes nothing
+govbot issues --replace housing --with prop.yml [--evidence ev.json]   # write it; the old one goes in govbot_data/issues/changelog.jsonl
+govbot issues --replace housing --with builtin  # back to the built-in definition
+govbot issues --undo housing                  # put back the definition from before the latest change
+```
+
+`--score` also reads `govbot logs --join bill` lines. Each bill's split is fixed by its id, so a
+proposal can be measured on held-out bills nobody looked at while writing it. A built-in topic
+changed this way stays as it is (`--add` leaves it alone) until it is replaced with `builtin`.
+`--undo` refuses when the topic was edited by hand after its last recorded change.
+
 The fifteen (housing, schools, policing, climate, taxes, health, transit, guns, abortion, immigration, labor, voting, lgbtq, government, technology)
 carry `include_keywords` and a 0.72 threshold; without keywords a topic matches almost nothing. Desktop's issue
 chips and the MCP's `save_my_values` (`presets`) both use this one list (`src/issues.rs`).

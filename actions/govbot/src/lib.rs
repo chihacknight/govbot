@@ -14,6 +14,7 @@ pub mod filter;
 pub mod git;
 pub mod index;
 pub mod issues;
+pub mod issues_tune;
 pub mod layout;
 pub mod locale_generated;
 pub mod locate;

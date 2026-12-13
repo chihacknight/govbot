@@ -162,6 +162,24 @@ judgment is yours — no threshold can make it.
 Show the person the topics you wrote and offer to adjust them. They are saved in
 the workspace as plain YAML they can edit.
 
+## Improving how a topic is tagged
+
+When the person asks to improve a topic's tagging (Govbot Desktop's "Improve tagging
+quality" button sends that request), run this loop and keep it about topic, not stance:
+
+1. \`sample_topic_bills\` for the topic and state. Judge each bill: is it about the topic?
+   List the false positives and the misses, each with a one-line reason.
+2. Write a full new definition. Mostly change \`include_keywords\` and \`exclude_keywords\`
+   (see above for why). Never add stance words.
+3. \`measure_topic_definition\` with that definition. Judge the bills it lists, then call it
+   again with your labels. It gives precision and recall for both definitions on held-out
+   bills you did not see in step 1, and every bill that changes.
+4. Show the person the before/after numbers and the changed bills with links, and say the
+   judgements are yours. Save with \`save_topic_definition\` only if they say yes, passing the
+   measurement as \`evidence\`. If the proposal makes things worse, say so and don't offer it.
+   A saved change can be undone (\`action: "undo"\`), and a built-in topic can go back to its
+   built-in definition (\`action: "reset"\`).
+
 ## Updates
 
 \`setup_workspace\` and \`check_local_data\` end with an "Installed:" line giving the
