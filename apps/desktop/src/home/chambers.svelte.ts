@@ -95,7 +95,15 @@ async function run() {
     showPending();
     const place = taggedPlace(job.chamber, job.state);
     // Not while that place's bills are being scored: the tag files are half old, half new.
+    // Scoring takes minutes and the ranking itself takes longer, so looking every 2 s costs
+    // nothing and loses nothing.
     while (scoringSince(allJobs(), place, Date.now()) && current[job.office] === job.key) await new Promise((r) => setTimeout(r, 2000));
+    if (current[job.office] !== job.key) {
+      // The look changed while it waited: this ranking is for data no one is looking at.
+      runningJob = null;
+      showPending();
+      continue;
+    }
     const began = Date.now();
     try {
       const t = peerTable(readAudit(await invoke<string>("my_chamber_audit", { state: job.state, chamber: job.chamber, tags: job.tags, journeyId: currentJourney() || null })), job.tags);
