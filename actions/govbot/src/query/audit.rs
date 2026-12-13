@@ -234,6 +234,8 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
     // Per issue: bills scored for it, and bills there were, over every session read.
     let mut per_tag: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let (mut scanned, mut tagged_n) = (0usize, 0usize);
+    // (jurisdiction, session, tag, tag file relative to tags_dir, bills scored, bills in the session)
+    let mut read: Vec<(String, String, String, String, usize, usize)> = Vec::new();
     let need_federal = reps.politicians.iter().any(|p| p.office.starts_with("us_"));
     let national = req.chamber.as_deref().is_some_and(|c| c.starts_with("us_"));
     let mut jurisdictions = if ward_only || national { Vec::new() } else { vec![Jurisdiction::new(&req.state)] };
@@ -309,6 +311,10 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                 let e = per_tag.entry(t.clone()).or_default();
                 e.0 += mine.len().min(total_bills);
                 e.1 += total_bills;
+                // What the coverage line counts, file by file, for its (sources).
+                let file = TagScores::session_dir(&req.tags_dir, jurisdiction, session).join(format!("{t}.tag.json"));
+                let file = file.strip_prefix(&req.tags_dir).unwrap_or(&file).components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
+                read.push((jurisdiction.locale.clone(), session.clone(), t.clone(), file, mine.len().min(total_bills), total_bills));
             }
             let mut progress = Progress::new("Reading bills on your issues", "", ids.len());
             for id in ids {
@@ -679,6 +685,8 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
         "schema": 1, "generated_at": chrono::Utc::now().to_rfc3339(), "state": req.state, "tags": tags, "since": since,
         "politicians": audited, "feed": feed.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
         "coverage": {"sessions": sessions_seen, "unscored": unscored, "bills_scanned": scanned, "bills_tagged": tagged_n,
+            "read": read.iter().map(|(j, sess, t, file, scored, bills)| json!({"session": format!("{j}/{sess}"), "tag": t, "file": file, "scored": scored, "bills": bills,
+                "on_issue": kept.iter().filter(|b| &b.jurisdiction == j && &b.session == sess && b.tags.iter().any(|(x, _)| x == t)).count()})).collect::<Vec<_>>(),
             "tagged_fraction": tagged_fraction,
             "notes": notes},
     }))

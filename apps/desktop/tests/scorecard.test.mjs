@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { readAudit } from "../src/politicians/audit.ts";
 import { attendance, grade, issueArea, letterFor, sections, RULES } from "../src/home/scorecard.ts";
 import { recommend, evidenceOf, RULE } from "../src/home/recommended.ts";
-import { fileUrl, officialUrl } from "../src/home/sources.ts";
+import { fileUrl, linkLabel, officialLink } from "../src/home/sources.ts";
 
 const il = readAudit(readFileSync(new URL("./fixtures/audit/audit.il.json", import.meta.url), "utf8"));
 const cite = (n) => ({ repo: "il-104th", commit: "abc1234", path: `country:us/state:il/sessions/104th/bills/HB${n}/logs.json#L2`, source_url: `https://ilga.gov/${n}` });
@@ -134,8 +134,18 @@ test("sources link the official record and the govbot data file at its commit", 
   assert.equal(fileUrl(cite(5)), "https://github.com/govbot-data/il-104th/blob/abc1234/country%3Aus/state%3Ail/sessions/104th/bills/HB5/logs.json#L2");
   assert.match(fileUrl({ repo: "il-legislation-data", path: "a/b.json" }), /^https:\/\/github.com\/govbot-history\/il-legislation-data\/blob\/HEAD\/a\/b.json$/);
   assert.equal(fileUrl(undefined), null);
-  assert.equal(officialUrl({ text: "x", citation: cite(5) }), "https://ilga.gov/5");
-  assert.equal(officialUrl({ text: "x", url: "javascript:alert(1)" }), null);
+  assert.deepEqual(officialLink({ text: "x", citation: cite(5) }), { url: "https://ilga.gov/5", host: "ilga.gov", official: true });
+  assert.equal(officialLink({ text: "x", url: "javascript:alert(1)" }), null);
+  assert.equal(officialLink({ text: "x", url: "https://user@evil.example/x" }), null);
+  const other = officialLink({ text: "x", url: "https://evil.example/www.ilga.gov/x" });
+  assert.equal(linkLabel(other), "Source page (evil.example)", "a host that isn't a government site is never called official");
+  assert.equal(linkLabel(officialLink({ text: "x", url: "https://ilga.gov.evil.example/x" })), "Source page (ilga.gov.evil.example)");
+  for (const u of ["https://www.federalregister.gov/d/1", "https://www.congress.gov/bill/1", "https://legis.state.ak.us/x", "https://www.chicityclerk.com/x", "https://chicityclerkelms.chicago.gov/Matter/?matterId=1"]) {
+    assert.equal(officialLink({ text: "x", url: u }).official, true, u);
+  }
+  for (const u of ["https://www.opensecrets.org/x", "https://chicago.councilmatic.org/x", "https://example.com/x"]) {
+    assert.equal(officialLink({ text: "x", url: u }).official, false, u);
+  }
 });
 
 test("ranked against the whole chamber: top 10% A ... bottom 15% F; fewer than 5, fixed cutoffs", async () => {

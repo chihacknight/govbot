@@ -9,6 +9,8 @@
   // Anything that runs for a while (audit, re-scoring, the Congress job) checks `gen` after it
   // awaits: Change and Forget me bump it, so work for an older setup never writes or shows.
   import { plainNotes } from "../home/notes.ts";
+  import { coverageSections } from "../home/coverage.ts";
+  import Sources from "../home/Sources.svelte";
   import { forgetRanks, ranking } from "../home/chambers.svelte.ts";
   import JourneyPanel from "../home/JourneyPanel.svelte";
   import type { StepDef } from "../home/journey.ts";
@@ -807,7 +809,7 @@
         </div>
       </div>
       {#if lookupFound}<p class="small">Found from your address. The address was not saved.</p>{/if}
-      {#if lookupNote}<p class="note" role="alert">{lookupNote}</p>{/if}
+      {#if lookupNote}<p class="note" role="status">{lookupNote}</p>{/if}
       {@render wardBox()}
       {#if mine && !sameWhere(mine, draft)}
         <button class="link" onclick={keepPlace}>(Keep my saved place)</button>
@@ -893,7 +895,8 @@
   {/if}
   <JourneyPanel defs={journeyDefs} readyAfter="audit" ready={`Your ${nameOf(mine.state)} cards are ready below.`} />
   {#if auditError}
-    <p class="error" role="alert">Couldn't read what your politicians did: {auditError}</p>
+    <!-- Not an alert: the journey panel just above announces the failed step. -->
+    <p class="error">Couldn't read what your politicians did: {auditError}</p>
     <button class="ghost sm" onclick={() => mine && runAudit(mine)}>Try again</button>
   {:else if audit}
     {@const missing = gaps(audit, nameOf(audit.state), seatsGiven)}
@@ -903,7 +906,7 @@
       </div>
     {/if}
     <div class="coverage">
-      <p>{coverageLine(audit.coverage)}</p>
+      <p>{coverageLine(audit.coverage)} <Sources title="Bills on your issues" sections={coverageSections(audit.coverage, nameOf)} version="coverage.v1" /></p>
       {#each plainNotes(audit.coverage.notes.filter((n) => !(congressPending && /Congress/.test(n))), nameOf).filter((n) => !n.sort || !sortingNow(n.sort)) as n (n.text)}
         <p>
           {n.text}

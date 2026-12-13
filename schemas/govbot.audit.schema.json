@@ -112,6 +112,41 @@
               }
             }
           }
+        },
+        "read": {
+          "type": "array",
+          "description": "Each tag file the counts came from: one per session and issue, with the bills in that session, how many the file scored, and how many are on the issue (the bills counted in bills_tagged). `file` is relative to the folder `govbot tag` wrote to.",
+          "items": {
+            "type": "object",
+            "required": [
+              "session",
+              "tag",
+              "file",
+              "scored",
+              "bills",
+              "on_issue"
+            ],
+            "properties": {
+              "session": {
+                "type": "string"
+              },
+              "tag": {
+                "type": "string"
+              },
+              "file": {
+                "type": "string"
+              },
+              "scored": {
+                "type": "integer"
+              },
+              "bills": {
+                "type": "integer"
+              },
+              "on_issue": {
+                "type": "integer"
+              }
+            }
+          }
         }
       }
     }

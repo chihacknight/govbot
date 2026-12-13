@@ -9,7 +9,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { tick } from "svelte";
   import head from "../../assets/govbot-head-32.png";
-  import { commitGone, fileUrl, officialUrl, type SourceSection } from "./sources.ts";
+  import { commitGone, fileUrl, linkLabel, officialLink, type SourceSection } from "./sources.ts";
 
   let {
     title,
@@ -36,8 +36,7 @@
   /** Open the drawer at one section (its heading focused), e.g. from a card's row: by the
    *  section's id ("area:housing"), so it lands on that section whatever comes before it. */
   export async function showAt(id: string) {
-    show();
-    await tick();
+    await show();
     const i = Math.max(0, sections.findIndex((s) => s.id === id));
     const h = document.getElementById(`${uid}-${i}`);
     h?.scrollIntoView({ block: "start" });
@@ -47,12 +46,15 @@
   let gone = $state(new Set<string>());
   // Whatever opened the drawer (this button or a card row's): focus goes back there on close.
   let opener: HTMLElement | null = null;
-  function show() {
+  // The content renders first, then the dialog opens: showModal focuses its first control, which
+  // must exist by then (else the first open focuses an empty, unnamed dialog).
+  async function show() {
     said = {};
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     all = new Set();
-    dialog?.showModal();
     open = true;
+    await tick();
+    dialog?.showModal();
     const cites = new Map(sections.flatMap((s) => s.evidence).filter((e) => e.citation?.commit).map((e) => [`${e.citation!.repo}@${e.citation!.commit}`, e.citation!]));
     for (const [key, c] of cites) {
       void commitGone(c).then((g) => {
@@ -85,9 +87,11 @@
   }
 </script>
 
-<button class="sources-btn" type="button" onclick={show} aria-haspopup="dialog" aria-label={`Sources for ${title}`}>
+<!-- The name starts with the visible words ("(sources)", "(see all in sources)") so voice control
+     finds it by what it says; the hidden rest says what for. -->
+<button class="sources-btn" type="button" onclick={show} aria-haspopup="dialog">
   <img src={head} alt="" width="16" height="16" />
-  <span>{label}</span>
+  <span>{label}</span><span class="sr"> for {title}</span>
 </button>
 
 <dialog bind:this={dialog} class="sources" aria-labelledby={`${uid}-h`} onclose={closed} onclick={backdrop} onkeydown={keys}>
@@ -117,15 +121,15 @@
         {#if s.evidence.length}
           <ul>
             {#each all.has(i) ? s.evidence : s.evidence.slice(0, FEW) as e, j (j)}
-              {@const official = officialUrl(e)}
+              {@const official = officialLink(e)}
               {@const moved = !!e.citation && gone.has(`${e.citation.repo}@${e.citation.commit}`)}
               {@const file = fileUrl(e.citation, moved)}
               <li>
                 <span>{e.text}</span>
                 {#if official || file}
                   <span class="links">
-                    {#if official}<button class="link" type="button" onclick={() => go(official)}>Official record ↗</button>{/if}
-                    {#if file}<button class="link" type="button" onclick={() => go(file)} title={moved ? `The data has changed since this was read (at ${e.citation?.commit}); this opens the file as it is now.` : undefined}>{moved ? "Govbot data file (data has since changed) ↗" : "Govbot data file ↗"}</button>{/if}
+                    {#if official}<button class="link" type="button" onclick={() => go(official.url)} title={official.url}>{linkLabel(official)} ↗</button>{/if}
+                    {#if file}<button class="link" type="button" onclick={() => go(file)} title={moved ? `The data has changed since this was read (at ${e.citation?.commit}); this opens the file as it is now.` : undefined}>{moved ? "Govbot data file (github.com; data has since changed) ↗" : "Govbot data file (github.com) ↗"}</button>{/if}
                   </span>
                 {/if}
               </li>
@@ -143,6 +147,14 @@
 </dialog>
 
 <style>
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
   .sources-btn {
     display: inline-flex;
     align-items: center;

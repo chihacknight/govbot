@@ -532,3 +532,17 @@ fn a_member_found_only_by_id_says_so() {
         assert!(e["notes"].to_string().contains("by member id only"), "{e}");
     }
 }
+
+#[test]
+fn the_coverage_counts_name_each_tag_file_they_came_from() {
+    let dir = tempfile::tempdir().unwrap();
+    il_workspace(dir.path(), vec![person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12")], "lower", "2026-05-29", &[("Croke", "yes")]);
+    let a = run_audit(dir.path(), &["--state", "il", "--lower", "12", "--tags", "housing"]);
+    let read = &a["coverage"]["read"];
+    assert_eq!(read.as_array().unwrap().len(), 1, "{a}");
+    assert_eq!(read[0]["session"], "il/104th");
+    assert_eq!(read[0]["tag"], "housing");
+    assert_eq!(read[0]["file"], d("country:us/state:il/sessions/104th/tags/housing.tag.json"));
+    assert_eq!((read[0]["bills"].as_u64(), read[0]["scored"].as_u64(), read[0]["on_issue"].as_u64()), (Some(1), Some(1), Some(1)));
+    assert_eq!(a["coverage"]["bills_tagged"], 1);
+}

@@ -70,6 +70,7 @@
     {#each [...new Set(Object.values(grades).map((g) => g.billsOnly).filter(Boolean))] as line (line)}
       <p class="bills-only" role="note">{line}</p>
     {/each}
+    <h2 class="group">Your legislators</h2>
     <div class="scorecards">
       {#each sorted.filter((p) => p.politician.office !== "alderperson") as p (p.politician.id)}
         <Scorecard politician={p.politician} {grades} ranking={ranking.pending.includes(p.politician.office)} rankError={ranking.failed[p.politician.office] ?? ""} improve={improveFor(audit, p.politician.office)}>
@@ -78,7 +79,7 @@
       {/each}
     </div>
     {#if council.length}
-      <h3 class="council">Chicago City Council</h3>
+      <h2 class="group">Chicago City Council</h2>
       <div class="scorecards">
         {#each council as p (p.politician.id)}
           <Scorecard politician={p.politician} {grades} ranking={false} rankError="" />
@@ -92,7 +93,7 @@
 </MyPoliticians>
 
 <style>
-  .council {
+  .group {
     margin: 8px 0 0;
     font-size: 20px;
   }

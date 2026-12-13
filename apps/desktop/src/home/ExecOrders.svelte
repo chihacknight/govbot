@@ -132,7 +132,7 @@
     color: var(--gb-red);
   }
   .warn {
-    color: var(--gb-amber);
+    color: var(--gb-amber-hi); /* text-strength amber: 5.2:1 on the light page */
   }
   ol {
     list-style: none;
