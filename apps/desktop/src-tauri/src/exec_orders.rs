@@ -131,6 +131,11 @@ fn read_cache(p: &Path) -> Option<Cache> {
     Some(c)
 }
 
+/// What the saved copy holds, for Settings' Data list: when it was fetched and how many orders.
+pub fn saved_summary() -> Option<(String, usize)> {
+    read_cache(&cache_path()).map(|c| (c.fetched_at, c.orders.len()))
+}
+
 fn write_cache(p: &Path, c: &Cache) -> Result<(), String> {
     let dir = p.parent().ok_or("no folder for the cache")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
