@@ -9,6 +9,8 @@ export type Evidence = { text: string; citation?: Citation; url?: string };
 /** One number in the drawer: its heading, the letter or value, how it was worked out, and
  *  every item counted. `notes` say what it can't see (coverage gaps, uncertain matches). */
 export type SourceSection = {
+  /** What the section is about ("area:housing"), for opening the drawer right at it. */
+  id?: string;
   heading: string;
   letter?: string | null;
   value?: string | null;

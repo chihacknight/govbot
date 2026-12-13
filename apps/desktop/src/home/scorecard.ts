@@ -434,6 +434,7 @@ function rankedSection(g: Grades[string]): SourceSection[] {
   if (b.kind !== "peers") return [];
   return [
     {
+      id: "ranked",
       heading: "Ranked against",
       value: `${b.graded} of ${b.peers}`,
       formula: `Every ${b.chamber} member's numbers, from govbot audit --chamber on the data on this computer, worked out the same way as this card. Members with nothing graded (too few roll calls, votes or bills) are left out.`,
@@ -450,13 +451,6 @@ export function placeOf(office: string, stateName: string): string {
 }
 
 /** The drawer's sections for one politician: Politician Impact first, then each area. */
-/** Where each ranked row's place is in the drawer: after Politician Impact, Ranked against
- *  and every area, one section per ranked area. -1 when it has none. */
-export function placeSectionIndex(g: Grades[string], key: string): number {
-  const ranked = g.areas.filter((a) => a.rank);
-  const k = ranked.findIndex((a) => a.key === key);
-  return k < 0 ? -1 : 1 + rankedSection(g).length + g.areas.length + k;
-}
 
 /** One ranked row's place: what's ranked, among whom, and everyone's number. */
 function placeSection(g: Grades[string], a: Area): SourceSection {
@@ -474,6 +468,7 @@ function placeSection(g: Grades[string], a: Area): SourceSection {
     ? `among the ${r.of} ${g.basis.chamber} members also graded on ${a.label} by bills alone (no recorded votes on it), since a bills-only number isn't comparable with one from votes and bills`
     : `among the ${r.of} ${g.basis.chamber} members with this number${a.key === "attendance" ? "" : " from votes and bills (members graded on bills alone rank separately)"}`;
   return {
+    id: `place:${a.key}`,
     heading: r.billsOnly ? `${a.label}: place among bills-only members` : `${a.label}: place in the ${g.basis.chamber}`,
     value: `${ordinal(r.pos)} of ${r.of}${r.billsOnly ? " on bills only" : ""}`,
     formula: `Ranked by ${what}, highest first, ${among} (ties share the better place). The same chamber ranking the letter uses: govbot audit --chamber on the data on this computer, each member's number worked out the same way as this card.`,
@@ -488,9 +483,10 @@ function placeSection(g: Grades[string], a: Area): SourceSection {
 /** `act`: what an area's section offers to do about it (issue rows: improve their tagging). */
 export function sections(g: Grades[string], act?: (a: Area) => SourceSection["action"]): SourceSection[] {
   return [
-    { heading: "Politician Impact", letter: g.impact ?? (g.why ? "No grade" : "Not enough data"), value: g.value === null ? null : pct(g.value), formula: g.formula, evidence: [], notes: [basisLine(g)] },
+    { id: "impact", heading: "Politician Impact", letter: g.impact ?? (g.why ? "No grade" : "Not enough data"), value: g.value === null ? null : pct(g.value), formula: g.formula, evidence: [], notes: [basisLine(g)] },
     ...rankedSection(g),
     ...g.areas.map((a) => ({
+      id: `area:${a.key}`,
       heading: a.label,
       letter: a.letter ?? (a.why ? "No grade" : "Not enough data"),
       value: a.value === null ? null : pct(a.value),

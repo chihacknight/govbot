@@ -33,10 +33,12 @@
   let said = $state<Record<number, string>>({});
 
   const uid = `src${++instances}`;
-  /** Open the drawer at one section (its heading focused), e.g. from a card's row. */
-  export async function showAt(i: number) {
+  /** Open the drawer at one section (its heading focused), e.g. from a card's row: by the
+   *  section's id ("area:housing"), so it lands on that section whatever comes before it. */
+  export async function showAt(id: string) {
     show();
     await tick();
+    const i = Math.max(0, sections.findIndex((s) => s.id === id));
     const h = document.getElementById(`${uid}-${i}`);
     h?.scrollIntoView({ block: "start" });
     h?.focus();
