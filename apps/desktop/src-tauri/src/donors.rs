@@ -11,13 +11,14 @@
 //!   unitedstates/congress-legislators file, saved as `donors/fec-ids.json` for a week.
 //! - One member costs 3 or 4 API calls, all of them the FEC's own aggregates: totals for every
 //!   cycle (one call), the candidate's committees (once; saved after that), the sums by employer
-//!   and the sums by giving committee. Three members fit the shared DEMO_KEY (about 30 calls an
-//!   hour per address, often less). A person can save their own free api.data.gov key
+//!   and the sums by giving committee. The shared DEMO_KEY may allow only 10 calls before
+//!   a wait of hours, so a fetch can stop part way and finish later. A person can save their own free api.data.gov key
 //!   (`fec_key_set`, kept in `~/.govbot/fec-key`, never shown back or logged: it goes in the
 //!   `X-Api-Key` header, not the URL). A saved answer is reused for a week.
 //! - Home fetches a person's members once, in the background (`donors_all`, one `fec` job).
 //!   On a 429 it stops, keeps what it has, and notes the time it may try again in
-//!   `donors/limit.json` (an hour on), so nothing calls the FEC before then.
+//!   `donors/limit.json` (the FEC's Retry-After: on the shared demo key this VM saw 10 calls
+//!   and then a six-hour wait), so nothing calls the FEC before then.
 
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -36,7 +37,7 @@ const PAC_ROWS: usize = 20;
 const EMPLOYER_ROWS: usize = 40;
 const TOP: usize = 5;
 /// What the row says when the FEC's hourly limit is used up.
-const LIMIT: &str = "FEC limit reached, try again in an hour.";
+const LIMIT: &str = "FEC limit reached; try again later.";
 /// The shape of `donors/<bioguide>.json` this code writes. An older shape is still shown, but
 /// is fetched again at the next chance.
 const SHAPE: u64 = 2;
@@ -297,7 +298,12 @@ async fn get(client: &reqwest::Client, url: &str, key: &str) -> Result<Value, St
     let r = client.get(url).header("X-Api-Key", key).send().await.map_err(|e| redact(&format!("couldn't reach the FEC: {}", e.without_url()), key))?;
     match r.status().as_u16() {
         200 => r.json().await.map_err(|e| redact(&format!("the FEC's answer wasn't JSON: {}", e.without_url()), key)),
-        429 => Err(LIMIT.into()),
+        429 => {
+            // How long the FEC asks us to wait (the shared demo key: often hours, not one).
+            let secs = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
+            RETRY_AFTER.store(secs.unwrap_or(3600), std::sync::atomic::Ordering::Relaxed);
+            Err(LIMIT.into())
+        }
         403 => Err("The FEC refused the API key saved in Settings.".into()),
         s => Err(format!("the FEC answered {s}")),
     }
@@ -394,9 +400,13 @@ fn limited_until(file: &Path) -> Option<u64> {
     v["until"].as_u64().filter(|&u| u > now_secs())
 }
 
-/// The limit was hit: no FEC calls for an hour.
+/// The FEC's last `Retry-After`, in seconds (an hour when it gave none).
+static RETRY_AFTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(3600);
+
+/// The limit was hit: no FEC calls until the FEC said to try again (an hour if it didn't say).
 fn hit_limit(file: &Path) -> u64 {
-    let until = now_secs() + 3600;
+    let wait = RETRY_AFTER.load(std::sync::atomic::Ordering::Relaxed).clamp(60, 24 * 3600);
+    let until = now_secs() + wait;
     let _ = save(file, &json!({ "until": until }));
     until
 }
@@ -730,11 +740,14 @@ mod tests {
         assert_eq!(limited_until(&f), Some(until));
         save(&f, &json!({"until": now_secs() - 1})).unwrap();
         assert_eq!(limited_until(&f), None, "an hour later the FEC may be asked again");
+        RETRY_AFTER.store(21_601, std::sync::atomic::Ordering::Relaxed);
+        assert!(hit_limit(&f) >= now_secs() + 21_600, "the FEC's Retry-After (six hours on the demo key here)");
+        RETRY_AFTER.store(3600, std::sync::atomic::Ordering::Relaxed);
         let _ = std::fs::remove_dir_all(&d);
     }
 
     /// Save members' money before a demo, in the app's workspace, so the stage needs no FEC
-    /// calls (the shared demo key allows at most 30 an hour, 3 or 4 per member):
+    /// calls (the shared demo key may allow only 10, 3 or 4 per member):
     /// `GOVBOT_DONORS="D000563:upper:il,D000096:lower:il" cargo test --lib prefetch -- --ignored`
     /// (uses the key saved in Settings, if any).
     #[test]

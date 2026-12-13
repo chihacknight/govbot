@@ -1,6 +1,6 @@
 <script lang="ts">
   // Settings: a key of one's own for the FEC's API, for the Money rows on Home. Without one the
-  // app uses the FEC's shared demo key, about 30 calls an hour (3 or 4 per member of Congress). The key is
+  // app uses the FEC's shared demo key: as few as 10 calls before a wait of hours (3 or 4 per member of Congress). The key is
   // saved by the app (~/.govbot/fec-key), never shown back here and never put in a URL or log.
   import { invoke } from "@tauri-apps/api/core";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -36,7 +36,7 @@
 <div class="fec-key">
   <h2 id="fec-key-h">FEC data key</h2>
   <p>
-    {saved ? "Your own key is saved." : "Using the FEC's shared demo key: at most 30 requests an hour per internet address, often fewer; each member of Congress takes 3 or 4."}
+    {saved ? "Your own key is saved." : "Using the FEC's shared demo key, shared by everyone on your internet connection: sometimes only 10 requests, then a wait of hours. Each member of Congress takes 3 or 4."}
     A free key from <button class="link" type="button" onclick={() => void openUrl(SIGNUP)}>api.data.gov ↗</button> allows 1,000 an hour.
   </p>
   <form

@@ -60,7 +60,7 @@
   const pacs = $derived(donors ? pacShare(donors) : null);
   const people = $derived(donors ? individualShare(donors) : null);
   const limitLine = $derived(fecRun.limitedUntil && fecRun.limitedUntil * 1000 > Date.now() ? `FEC limit reached; Govbot tries again at ${clock(fecRun.limitedUntil)}.` : "");
-  const DEMO = "Uses the FEC's shared demo key: at most 30 requests an hour, often fewer. A free key in Settings allows 1,000.";
+  const DEMO = "Uses the FEC's shared demo key: sometimes only 10 requests, then a wait of hours. A free key in Settings allows 1,000 an hour.";
   const go = (url: string) => void openUrl(url);
 </script>
 
