@@ -4,6 +4,8 @@
   // bill updates, executive orders and how your issues are found. Until the address input
   // (Where) exists, the existing My Politicians flow stands in for the first sections and hands
   // its audit and issues to the dashboard below.
+  import { improveIssue } from "./improve.ts";
+  import { billsPlace } from "./improveTagging.ts";
   import ConnectBanner from "./ConnectBanner.svelte";
   import MyPoliticians from "../politicians/MyPoliticians.svelte";
   import { byOffice, type Audit } from "../politicians/audit.ts";
@@ -36,6 +38,12 @@
     onconnect: () => void;
   };
   let { jurisdictions, download, progress, claude, onconnect }: Props = $props();
+
+  /** A card's issue rows hand their tagging to Claude for the bills the card counts. */
+  function improveFor(audit: Audit, office: string) {
+    const where = billsPlace(office, audit.state, jurisdictions.find((j) => j.code === audit.state)?.name ?? audit.state.toUpperCase());
+    return (slug: string) => improveIssue({ slug, ...where, claude });
+  }
 </script>
 
 <ConnectBanner connected={claude} {onconnect} />
@@ -53,7 +61,7 @@
     {/each}
     <div class="scorecards">
       {#each sorted.filter((p) => p.politician.office !== "alderperson") as p (p.politician.id)}
-        <Scorecard politician={p.politician} {grades} ranking={ranking.pending.includes(p.politician.office)} rankError={ranking.failed[p.politician.office] ?? ""} />
+        <Scorecard politician={p.politician} {grades} ranking={ranking.pending.includes(p.politician.office)} rankError={ranking.failed[p.politician.office] ?? ""} improve={improveFor(audit, p.politician.office)} />
       {/each}
     </div>
     {#if council.length}

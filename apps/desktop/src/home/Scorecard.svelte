@@ -15,6 +15,7 @@
     money,
     ranking = false,
     rankError = "",
+    improve,
   }: {
     politician: Politician;
     /** From `grade(audit, issues)`; a politician missing from it has no activity data yet. */
@@ -25,6 +26,9 @@
     ranking?: boolean;
     /** Why the chamber-wide ranking failed: letters stay on the fixed cutoffs, and it says so. */
     rankError?: string;
+    /** Hands an issue's tagging over to Claude for this card's bills (Home's improveIssue);
+     *  each issue's sources offers it. Gives the line to show after. */
+    improve?: (slug: string) => Promise<string>;
   } = $props();
 
   const g = $derived(grades[politician.id]);
@@ -97,7 +101,7 @@
 
   <footer>
     {#if g}
-      <Sources bind:this={drawer} title={`${politician.name}'s scorecard`} sections={sections(g)} version={RULES.version} />
+      <Sources bind:this={drawer} title={`${politician.name}'s scorecard`} sections={sections(g, (a) => (improve && a.key !== "attendance" ? { label: "Improve tagging quality", aria: `Improve tagging quality for ${a.label}`, hint: `If ${a.label} misses bills or counts unrelated ones, Claude can check a sample, suggest better keywords and show what would change. Nothing changes unless you say yes.`, run: () => improve(a.key) } : undefined))} version={RULES.version} />
       {#if !g.why}<p class="rules">{#if g.billsOnly}Issues graded on the bills they sponsored only (no roll-call votes in the data). {/if}
         {rule} {MIN_LINE}
         {#if g.basis.kind === "peers"}
