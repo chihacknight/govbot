@@ -1230,6 +1230,7 @@ pub fn run() {
             sources::remove_chicago,
             improve_tagging::issue_presets,
             donors::donors,
+            donors::donors_all,
             donors::fec_key_status,
             donors::fec_key_set,
         ])

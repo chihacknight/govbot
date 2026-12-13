@@ -1,30 +1,30 @@
 <script lang="ts">
   // Settings: a key of one's own for the FEC's API, for the Money rows on Home. Without one the
-  // app uses the FEC's demo key, about 10 calls an hour (4 per member of Congress). The key is
+  // app uses the FEC's shared demo key: as few as 10 calls before a wait of hours (3 or 4 per member of Congress). The key is
   // saved by the app (~/.govbot/fec-key), never shown back here and never put in a URL or log.
   import { invoke } from "@tauri-apps/api/core";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { onMount } from "svelte";
+  import { fecKey, fetchMoneyAgain, readFecKey } from "./fec.svelte.ts";
 
   const SIGNUP = "https://api.data.gov/signup/";
 
-  let saved = $state(false);
+  const saved = $derived(fecKey.saved === true);
   let typed = $state("");
   let busy = $state(false);
   let message = $state("");
 
-  onMount(async () => {
-    saved = await invoke<boolean>("fec_key_status").catch(() => false);
-  });
+  onMount(() => void readFecKey());
 
   async function set(key: string) {
     busy = true;
     message = "";
     try {
       await invoke("fec_key_set", { key });
-      saved = key.trim() !== "";
+      fecKey.saved = key.trim() !== "";
+      if (fecKey.saved) fetchMoneyAgain();
       typed = "";
-      message = saved ? "Saved. Money rows now use your key." : "Removed. Money rows use the FEC's demo key.";
+      message = fecKey.saved ? "Saved. Money rows now use your key." : "Removed. Money rows use the FEC's demo key.";
     } catch (e) {
       message = String(e);
     } finally {
@@ -33,10 +33,10 @@
   }
 </script>
 
-<section class="fec-key" aria-labelledby="fec-key-h">
-  <h3 id="fec-key-h">FEC data key</h3>
+<div class="fec-key">
+  <h2 id="fec-key-h">FEC data key</h2>
   <p>
-    {saved ? "Your own key is saved." : "Using the FEC's demo key: about 10 requests an hour, enough for two or three members of Congress."}
+    {saved ? "Your own key is saved." : "Using the FEC's shared demo key, shared by everyone on your internet connection: sometimes only 10 requests, then a wait of hours. Each member of Congress takes 3 or 4."}
     A free key from <button class="link" type="button" onclick={() => void openUrl(SIGNUP)}>api.data.gov ↗</button> allows 1,000 an hour.
   </p>
   <form
@@ -51,12 +51,12 @@
     {#if saved}<button type="button" disabled={busy} onclick={() => void set("")}>Remove</button>{/if}
   </form>
   {#if message}<p class="message" role="status">{message}</p>{/if}
-</section>
+</div>
 
 <style>
-  .fec-key h3 {
+  .fec-key h2 {
     margin: 0 0 4px;
-    font-size: 16px;
+    font-size: 20px;
   }
   .fec-key p {
     margin: 0 0 8px;

@@ -16,6 +16,7 @@
   import JobsMenu from "../JobsMenu.svelte";
   import OtherSources from "../OtherSources.svelte";
   import { size, when } from "../format.ts";
+  import FecKey from "../home/FecKey.svelte";
   import { aboutLines, type Versions } from "../aboutVersions";
   import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
   import { flagFor } from "../explorer/flags.ts";
@@ -828,6 +829,8 @@
 
       <OtherSources />
     </section>
+
+    <section id="fec" aria-labelledby="fec-key-h"><FecKey /></section>
 
     <section id="contribute">
       <div class="section-head">
