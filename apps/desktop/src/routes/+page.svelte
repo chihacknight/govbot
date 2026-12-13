@@ -92,6 +92,19 @@
   // Home). A tile's Explore button opens the Explorer on that jurisdiction; a finished
   // download offers it.
   let screen = $state<"home" | "explorer" | "settings">("home");
+  // Each tab keeps its own scroll place: a tab opens where it was left, a new one at the top
+  // (the page is one scroll, so Settings used to open halfway down the Home list).
+  const scrollOf: Record<string, number> = {};
+  let leftTab = "home";
+  // $effect.pre: runs before the DOM switches, while the old tab still has its height (afterwards
+  // Home is hidden and the browser has already clamped the scroll).
+  $effect.pre(() => {
+    const now = screen;
+    if (now === leftTab) return;
+    scrollOf[leftTab] = window.scrollY;
+    leftTab = now;
+    void tick().then(() => window.scrollTo(0, scrollOf[now] ?? 0));
+  });
   let exploreRequest = $state<{ code: string; n: number } | null>(null);
   let justDownloaded = $state<{ code: string; name: string } | null>(null);
   function explore(code: string) {
