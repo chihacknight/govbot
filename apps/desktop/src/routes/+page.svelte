@@ -96,7 +96,9 @@
   // (the page is one scroll, so Settings used to open halfway down the Home list).
   const scrollOf: Record<string, number> = {};
   let leftTab = "home";
-  $effect(() => {
+  // $effect.pre: runs before the DOM switches, while the old tab still has its height (afterwards
+  // Home is hidden and the browser has already clamped the scroll).
+  $effect.pre(() => {
     const now = screen;
     if (now === leftTab) return;
     scrollOf[leftTab] = window.scrollY;
