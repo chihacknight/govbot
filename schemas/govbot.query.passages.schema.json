@@ -98,7 +98,8 @@
           "properties": {
             "repo": { "type": "string" },
             "commit": { "type": ["string", "null"] },
-            "path": { "type": "string", "description": "The text file the passage came from, relative to the repo, with `:` folder names on every system" }
+            "path": { "type": "string", "description": "The text file the passage came from, relative to the repo, with `:` folder names on every system" },
+            "source_url": { "type": ["string", "null"], "description": "The bill's official page (the legislature's), from its metadata.json as `query bills` gives it; null if it has none" }
           }
         }
       }

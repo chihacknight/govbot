@@ -55,7 +55,8 @@ expression: out
       "citation": {
         "commit": null,
         "path": "country:us/state:wy/sessions/2026/bills/HB0002/files/HB0002_Enrolled_extracted.txt",
-        "repo": "wy-legislation"
+        "repo": "wy-legislation",
+        "source_url": "https://wyoleg.gov/Legislation/2026/HB0002"
       },
       "id": "HB0002",
       "kind": "passage",
@@ -75,7 +76,8 @@ expression: out
       "citation": {
         "commit": null,
         "path": "country:us/state:wy/sessions/2026/bills/HB0002/files/HB0002_Enrolled_extracted.txt",
-        "repo": "wy-legislation"
+        "repo": "wy-legislation",
+        "source_url": "https://wyoleg.gov/Legislation/2026/HB0002"
       },
       "id": "HB0002",
       "kind": "passage",

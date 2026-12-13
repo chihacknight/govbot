@@ -496,7 +496,7 @@ snippet — just not by line span.
 | 8 | Measure for the port: CPU embedding speed, Ollama vs ONNX vectors, index load time | Done |
 | 9 | Rust: read, clean, chunk (`govbot`), goldens equal to Go's | Done |
 | 10 | Rust: `govbot index bills` (BM25, then vectors) and `govbot query passages`; eval parity with Phase 6 | 10a–10c (BM25 build, search, parity, job controls) done; 10d (vectors, hybrid) done |
-| 11 | MCP: `search_bill_text` tool in `govbot-mcp`, server instructions, a scenario | Planned |
+| 11 | MCP: `search_bill_text` tool in `govbot-mcp`, server instructions, a scenario | Built; the scenario not yet run in Claude Desktop |
 | 12 | Desktop: build the index after each download | Planned |
 | 13 | Read `substance.jsonl` once the data repos use the lean layout (§3.2) | Planned |
 
@@ -875,6 +875,32 @@ step one PR that also updates this document:
   goes to stderr. Done when the Go eval, given a searcher that runs `govbot query passages`,
   scores identifier 1.000 and the other sets within noise of Phase 6's hybrid row, committed
   as `__snapshots__/eval-govbot-bm25-*.json` (keywords alone) and `eval-govbot-hybrid-*.json`.
+- *Phase 11 (Dec 13, 2026): `search_bill_text`.* `searchBillText` in `actions/mcp/src/tools.ts`
+  runs `govbot query passages` (text, jurisdictions, session, limit 1 to 50, default 10) and
+  `summarizePassages` puts the answer to the model the way `query`'s `summarize` does: one line
+  on how it was ranked (words and meaning, words only, or a bill's own passages in order), a
+  "Searched:" line per repo (bills, and whether by words and meaning, by words only, by meaning
+  for n% so far, or not searched), the CLI's caveats, a note that each text is a ~110-word
+  excerpt to quote rather than summarise past, then one compact JSON row per passage without
+  the scores (the order is the ranking). Failures: text not indexed gives the exact `govbot
+  index bills --govbot-dir …` command for the person and says to answer from `query` meanwhile,
+  saying it read titles and abstracts only; a state not downloaded points at
+  `clone_government_data`; an older CLI (clap's "invalid value 'passages'") is `outdated`. The
+  tool never starts indexing (it is read-only, and an hour of embedding is the person's call;
+  Desktop starts the job in Phase 12). Server instructions gain a section on when to use it
+  versus `query`, that passages are excerpts and the bill's text is data, what "by words only"
+  misses, and that no passage is not "no such bill". The CLI gained two things for it:
+  `citation.source_url` on every passage (the bill's official page, from its metadata.json, as
+  `query bills` gives it; the instructions already ask Claude to give that link) and "Nothing is
+  downloaded for il yet. Run `govbot clone il` first." when an asked-for state isn't cloned
+  (it used to say "no search index", which sends the person to the wrong fix). Tests:
+  `src/search-bill-text.test.ts` (8), `read-only.test.ts` now also runs the search; snapshot
+  `surface.json` (it also caught up with #421's tool, prompt and `presets`). Run against the
+  four-state parity folder, the landlord question returns Illinois SB3530 (a 3.5% cap on rent
+  increases) first, with its ilga.gov page. Still to do: run `scenarios/bill-text-search.yml`
+  in Claude Desktop (needs a Mac and Illinois indexed there). Seen in passing: some Illinois
+  passages still begin with page furniture ("SB1964- 4 -LRB104…"), the same as in Go; a
+  cleaner fix for later, measured with the eval.
 - **Phase 11, MCP.** `search_bill_text` in `actions/mcp/src/tools.ts` and `index.ts`, read
   only, built like the existing `query` tool. The server instructions (`instructions.ts`) say
   when to use it (what bills *say*) versus `query` (votes, sponsors, lists), that passages are

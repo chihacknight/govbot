@@ -38,7 +38,7 @@
 //! compare fairly. Each bill's identity line ("HB0002 · Fast Track Permits Act. · WY 2026") is
 //! a document too, so words in a title count.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -152,6 +152,10 @@ pub fn run(
         coverage.push(json!({ "jurisdiction": j.locale, "repos": repos }));
     }
     if sources.is_empty() {
+        if coverage.iter().all(|c| c["repos"].as_array().is_none_or(|r| r.is_empty())) {
+            let codes: Vec<&str> = jurisdictions.iter().map(|j| j.locale.as_str()).collect();
+            bail!("Nothing is downloaded for {} yet. Run `govbot clone {}` first.", codes.join(", "), codes.join(" "));
+        }
         bail!("None of the asked-for jurisdictions has a search index yet. Run `govbot index bills` first.");
     }
 
@@ -176,10 +180,16 @@ pub fn run(
     let total = hits.len();
     hits.truncate(limit);
     let mut results = Vec::with_capacity(hits.len());
+    // The bill's official page, read from its metadata.json once per bill returned.
+    let mut source_urls = HashMap::new();
     for hit in &hits {
         let s = &sources[hit.source];
         let doc = s.index.doc(hit.doc)?;
         let bill = s.index.bill(doc.bill);
+        let source_url = source_urls
+            .entry((hit.source, doc.bill))
+            .or_insert_with(|| official_source_url(repos_dir, &s.repo, &bill.path))
+            .clone();
         results.push(json!({
             "state": s.state,
             "session": bill.session,
@@ -194,6 +204,7 @@ pub fn run(
                 "repo": s.repo,
                 "commit": s.index.meta.commit.as_deref().map(scan::short_sha),
                 "path": bill.path,
+                "source_url": source_url,
             },
         }));
     }
@@ -464,6 +475,14 @@ fn identifier_match(sources: &[Source], text: &str, in_session: &dyn Fn(&Source,
         return Some((candidate.trim().to_string(), hits));
     }
     None
+}
+
+/// The official page of the bill whose text file is `path` (relative to the repo, `:` names),
+/// from the bill's metadata.json, as `query bills` gives it; `None` if it can't be read.
+fn official_source_url(repos_dir: &Path, repo: &str, path: &str) -> Option<String> {
+    let (bill_dir, _) = path.split_once("/files/")?;
+    let raw = std::fs::read(repos_dir.join(repo).join(crate::layout::on_disk(bill_dir)).join("metadata.json")).ok()?;
+    scan::official_source_url(&serde_json::from_slice(&raw).ok()?)
 }
 
 /// "country:us/state:wy/sessions/2026/bills/HB0002/files/x.txt" → "HB0002".

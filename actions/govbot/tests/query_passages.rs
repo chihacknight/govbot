@@ -85,6 +85,9 @@ fn says_when_there_is_no_index() {
     let out = govbot(data.path(), &["query", "passages", "--jurisdiction", "wy", "--text", "permits"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("govbot index bills"));
+    // A state that isn't downloaded at all needs a clone, not an index.
+    let out = govbot(data.path(), &["query", "passages", "--jurisdiction", "il", "--text", "permits"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Nothing is downloaded for il yet. Run `govbot clone il` first."), "{}", String::from_utf8_lossy(&out.stderr));
 
     // One repo indexed, one not: an answer, with the gap named.
     assert!(govbot(data.path(), &["index", "bills", "--stage", "bm25"]).status.success());
