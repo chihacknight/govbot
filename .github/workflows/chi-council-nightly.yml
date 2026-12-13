@@ -1,7 +1,7 @@
 # Nightly Chicago City Council data.
 #
 # DataMade publishes a SQLite snapshot of Chicago's council (from the City Clerk's
-# Legistar) to the nightly release of datamade/chicago-council-scrapers. This job
+# eLMS records) to the nightly release of datamade/chicago-council-scrapers. This job
 # checks whether that file changed and, if so, runs scripts/build_chi_council.py and
 # attaches ONE file, chi-data.zip, to the `chi-data` release of this repo. Govbot
 # Desktop downloads it and unpacks it into its data folder:
