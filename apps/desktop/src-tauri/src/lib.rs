@@ -25,8 +25,8 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 
-#[cfg(test)]
 mod chi_data;
+#[cfg(test)]
 mod cli_contract;
 mod connect;
 mod csv_export;
