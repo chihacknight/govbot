@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use govbot::{git, layout};
-use govbot::{TagMatcher, hash_text, TagFile, TagFileMetadata, BillTagResult};
+use govbot::{TagMatcher, hash_text};
 use govbot::selectors::ocd_files_select_default;
 use govbot::publish::{load_config, get_repos_from_config, filter_by_tags, deduplicate_entries, sort_by_timestamp};
 use govbot::rss;
@@ -12,7 +12,6 @@ use serde_json;
 use jwalk::WalkDir;
 use std::fs;
 use std::process::Command as ProcessCommand;
-use std::collections::HashMap;
 
 /// Write a line to stdout, gracefully handling broken pipe errors
 /// This is essential for piping to tools like yq, jq, etc.
@@ -380,7 +379,7 @@ enum Command {
         #[arg(long = "govbot-dir")]
         govbot_dir: Option<String>,
 
-        /// Force re-tagging even if bill already exists in tag files
+        /// Score every bill again for every topic. Without it, only new topics, topics whose definition changed, and new or changed bills are scored
         #[arg(long)]
         overwrite: bool,
     },
@@ -2137,84 +2136,6 @@ fn ensure_embedding_files(model_dir: &std::path::Path) -> bool {
 }
 
 /// Tag result structure: (tag_key, score_breakdown)
-type TagResult = (String, govbot::ScoreBreakdown);
-
-/// Check if a bill is already tagged in tag file(s) for the given session
-/// If tag_name is Some, only checks that specific tag file
-/// Returns a list of tag names that contain this bill
-/// Write a tag file so a reader (`govbot audit`, running while tagging goes on) sees either the old
-/// file or the new one, never half of one: write beside it, then rename over it.
-fn write_tag_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    fs::write(&tmp, text)?;
-    fs::rename(&tmp, path)
-}
-
-fn check_existing_tags(
-    tags_dir: &PathBuf,
-    bill_id: &str,
-    tag_name: Option<&str>,
-) -> anyhow::Result<Vec<String>> {
-    let mut matched_tags = Vec::new();
-    
-    if !tags_dir.exists() {
-        return Ok(matched_tags);
-    }
-    
-    // If a specific tag is requested, only check that tag file
-    if let Some(requested_tag) = tag_name {
-        let tag_path = tags_dir.join(format!("{}.tag.json", requested_tag));
-        if tag_path.exists() {
-            match fs::read_to_string(&tag_path) {
-                Ok(contents) => {
-                    if let Ok(tag_file) = serde_json::from_str::<TagFile>(&contents) {
-                        if tag_file.bills.contains_key(bill_id) {
-                            matched_tags.push(requested_tag.to_string());
-                        }
-                    }
-                }
-                Err(_) => {
-                    // Tag file exists but can't be read - return empty
-                }
-            }
-        }
-        return Ok(matched_tags);
-    }
-    
-    // Otherwise, scan all .tag.json files in the tags directory
-    for entry in fs::read_dir(tags_dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        
-        if let Some(ext) = path.extension() {
-            if ext == "json" {
-                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    // Remove .tag suffix if present (e.g., "budget.tag" -> "budget")
-                    let tag_name = stem.strip_suffix(".tag").unwrap_or(stem);
-                    
-                    match fs::read_to_string(&path) {
-                        Ok(contents) => {
-                            if let Ok(tag_file) = serde_json::from_str::<TagFile>(&contents) {
-                                // Check if bill_id exists in bills map
-                                if tag_file.bills.contains_key(bill_id) {
-                                    matched_tags.push(tag_name.to_string());
-                                }
-                            }
-                        }
-                        Err(_) => {
-                            // Skip files that can't be read
-                            continue;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    
-    Ok(matched_tags)
-}
 
 async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
     let Command::Tag {
@@ -2253,6 +2174,8 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
     let tag_defs = govbot::embeddings::load_tags_config(&default_tags_cfg)
         .map_err(|e| anyhow::anyhow!("Failed to parse govbot.yml: {}", e))?;
 
+    let cache_model_id = govbot::tagcache::model_id(&model_path, &tokenizer_path);
+
     // Try embedding mode first
     let embedding_matcher = if ensure_embedding_files(&model_dir) {
         let tags_path = default_tags_cfg.clone();
@@ -2262,7 +2185,15 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
         eprintln!("  Tokenizer: {}", tokenizer_path.display());
         eprintln!("  Tags config: {}", tags_path.display());
 
-        match TagMatcher::from_files(&model_path, &tokenizer_path, &tags_path) {
+        // Topic vectors are kept by text, so a topic that has not changed is not embedded again.
+        let issue_cache = match govbot::tagcache::VectorCache::open(&model_dir.join("index").join("_issues"), &cache_model_id) {
+            Ok(cache) => Some(cache),
+            Err(e) => {
+                eprintln!("Warning: not using the vector cache for topics: {e}");
+                None
+            }
+        };
+        match TagMatcher::from_files_cached(&model_path, &tokenizer_path, &tags_path, issue_cache) {
             Ok(matcher) => Some(matcher),
             Err(e) => {
                 eprintln!("Warning: Failed to initialize embedding matcher: {}", e);
@@ -2294,25 +2225,82 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
         current_dir
     };
     
-    // Read JSON lines from stdin
-    let stdin = io::stdin();
-    let reader = BufReader::new(stdin.lock());
-    
+    // Vectors made for a topic's text or a bill's text are kept (see `tagcache`), and so is
+    // which bills were scored under which definition, so a rerun does only what changed.
+    let model_name = if embedding_matcher.is_some() {
+        model_path.to_string_lossy().to_string()
+    } else {
+        "keyword-fallback".to_string()
+    };
+    let scoring_key = govbot::tagcache::scoring_key(
+        embedding_matcher.as_ref().map(|_| cache_model_id.as_str()),
+        govbot::tagcache::SCORER_VERSION,
+    );
+    let mut cache_repo: Option<String> = None;
+
+    // The input is kept in a file first, so the run knows up front how many bills it will score
+    // (after skipping what an earlier run already scored) and can show real progress.
+    let spool = SpoolFile(model_dir.join(format!("tag-input-{}.jsonl", std::process::id())));
+    {
+        let mut out = io::BufWriter::new(fs::File::create(&spool.0)?);
+        io::copy(&mut io::stdin().lock(), &mut out)?;
+        out.flush()?;
+    }
+    let reader = BufReader::new(fs::File::open(&spool.0)?);
+
     let mut processed_count = 0;
     let mut skipped_count = 0;
     let mut read_count: usize = 0;
 
-    // Bill ids scored in this run, per session tags directory. Written into every
-    // evaluated topic's tag file once stdin ends (see `record_scored_bills`), so a
-    // session that was scored but matched nothing still gets a tag file, and
-    // `query bills --tag` can tell how much of a session has been scored.
-    let mut scored_this_run: std::collections::BTreeMap<PathBuf, std::collections::BTreeSet<String>> =
-        std::collections::BTreeMap::new();
-    // Bills already scored in this run, with the topics they matched.
+    // Every topic this run evaluates: the requested one, or all of them.
+    let evaluated_topics: Vec<&govbot::TagDefinition> = tag_defs
+        .iter()
+        .filter(|td| tag_name.as_ref().map_or(true, |requested| td.name == *requested))
+        .collect();
+    // Tag files held in memory per session folder, written every so often and at the end.
+    let mut sessions: std::collections::BTreeMap<PathBuf, govbot::tagcache::SessionTags> = std::collections::BTreeMap::new();
+    // Bills already scored in this run, with the topics they matched. A bill has a log entry per
+    // action, so one run sees it many times: score it once.
     let mut seen_bills: std::collections::HashMap<(PathBuf, String), Vec<String>> = std::collections::HashMap::new();
-    
-    eprintln!("Reading JSON lines from stdin...");
-    
+    let mut scored_since_flush = 0usize;
+
+    // The topic to tag must exist.
+    if let Some(ref requested_tag) = tag_name {
+        if !tag_defs.iter().any(|td| td.name == *requested_tag) {
+            return Err(anyhow::anyhow!(
+                "Tag '{}' not found in govbot.yml. Available tags: {}",
+                requested_tag,
+                tag_defs.iter().map(|td| td.name.clone()).collect::<Vec<_>>().join(", ")
+            ));
+        }
+    }
+
+    // Pass 1: load each session's tag files and count the bills that need scoring.
+    eprintln!("Checking which bills are already scored...");
+    let mut to_score = 0usize;
+    {
+        let mut counted: std::collections::HashSet<(PathBuf, String)> = std::collections::HashSet::new();
+        for line in BufReader::new(fs::File::open(&spool.0)?).lines() {
+            let line = line?;
+            let Ok(json) = serde_json::from_str::<serde_json::Value>(line.trim()) else { continue };
+            let Some((tags_dir, bill_id, text)) = tag_target(&json, &base_output_dir) else { continue };
+            if !counted.insert((tags_dir.clone(), bill_id.clone())) {
+                continue;
+            }
+            if !sessions.contains_key(&tags_dir) {
+                let session = govbot::tagcache::SessionTags::load(&tags_dir, &evaluated_topics, &model_name, &scoring_key, overwrite)?;
+                for line in session.describe(&tags_dir) {
+                    eprintln!("{line}");
+                }
+                sessions.insert(tags_dir.clone(), session);
+            }
+            if !sessions[&tags_dir].needing_score(&bill_id, &govbot::tagcache::short_hash(&text)).is_empty() {
+                to_score += 1;
+            }
+        }
+    }
+    let mut progress = TagProgress::new(to_score);
+
     for line_result in reader.lines() {
         let line = line_result?;
         let line = line.trim();
@@ -2323,7 +2311,7 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
             }
             continue;
         }
-        
+
         read_count += 1;
         // Parse JSON line (assumes default selector format)
         match serde_json::from_str::<serde_json::Value>(line) {
@@ -2335,12 +2323,13 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
 
                 // Extract text from JSON for embedding comparison
                 let bill_text = ocd_files_select_default(&json_value);
-                
+
                 // Extract path info from sources.log (default selector format)
-                let path_info = json_value
+                let log_path = json_value
                     .get("sources")
                     .and_then(|sources| sources.get("log"))
-                    .and_then(|path| path.as_str())
+                    .and_then(|path| path.as_str());
+                let path_info = log_path
                     .and_then(|log_path| layout::path_info(log_path))
                     .or_else(|| {
                         // Fallback: use default values if we can't determine
@@ -2354,7 +2343,7 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
                         let text_hash = hash_text(&bill_text);
                         format!("entry_{}", &text_hash[..8])
                     });
-                    
+
                     // Determine tags directory
                     let tags_dir = base_output_dir
                         .join(layout::folder("country", &country))
@@ -2362,230 +2351,50 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
                         .join("sessions")
                         .join(&session_id)
                         .join("tags");
-                    
-                    // Validate tag_name if provided
-                    if let Some(ref requested_tag) = tag_name {
-                        if !tag_defs.iter().any(|td| td.name == *requested_tag) {
-                            return Err(anyhow::anyhow!(
-                                "Tag '{}' not found in govbot.yml. Available tags: {}",
-                                requested_tag,
-                                tag_defs.iter().map(|td| td.name.clone()).collect::<Vec<_>>().join(", ")
-                            ));
+
+                    // Bill vectors live with the repo's index, so point the cache there.
+                    if let Some(matcher) = embedding_matcher.as_ref() {
+                        let repo = log_path.and_then(repo_folder_of).unwrap_or_else(|| "_".to_string());
+                        if cache_repo.as_deref() != Some(repo.as_str()) {
+                            let dir = model_dir.join("index").join(&repo).join("bills");
+                            match govbot::tagcache::VectorCache::open(&dir, &cache_model_id) {
+                                Ok(cache) => {
+                                    eprintln!("Bill vectors for {repo}: {} cached ({})", cache.len(), dir.display());
+                                    matcher.set_cache(Some(cache))?;
+                                }
+                                Err(e) => {
+                                    eprintln!("Warning: not using the vector cache for {repo}: {e}");
+                                    matcher.set_cache(None)?;
+                                }
+                            }
+                            cache_repo = Some(repo);
                         }
                     }
-                    
-                    // Fast path: check if bill is already tagged (unless overwrite is set)
-                    let mut matched_tags: Vec<String> = Vec::new();
-                    let mut should_run_tagging = overwrite;
-                    
-                    // A bill has a log entry per action, so one run sees it many times. Score it
-                    // once: later entries reuse the first result instead of re-reading every tag
-                    // file and re-running the model (this was most of a state's tagging time).
+
+                    let matched_tags: Vec<String>;
                     if let Some(previous) = seen_bills.get(&(tags_dir.clone(), bill_id.clone())) {
                         matched_tags = previous.clone();
-                        should_run_tagging = false;
-                    } else if !overwrite {
-                        match check_existing_tags(&tags_dir, &bill_id, tag_name.as_deref()) {
-                            Ok(existing_tags) => {
-                                if !existing_tags.is_empty() {
-                                    // Bill is already tagged - output the line and skip tagging
-                                    matched_tags = existing_tags;
-                                    should_run_tagging = false;
-                                } else {
-                                    // Bill not found in tag file(s) - need to run tagging
-                                    should_run_tagging = true;
-                                }
-                            }
-                            Err(e) => {
-                                // Error checking tags - run tagging to be safe
-                                eprintln!("Warning: Error checking existing tags for {}: {}", bill_id, e);
-                                should_run_tagging = true;
-                            }
+                    } else {
+                        if !sessions.contains_key(&tags_dir) {
+                            let session = govbot::tagcache::SessionTags::load(&tags_dir, &evaluated_topics, &model_name, &scoring_key, overwrite)?;
+                            sessions.insert(tags_dir.clone(), session);
                         }
-                    }
-                    
-                    // Run tagging logic if needed
-                    if should_run_tagging {
-                        scored_this_run
-                            .entry(tags_dir.clone())
-                            .or_default()
-                            .insert(bill_id.clone());
-
-                        // Choose strategy based on mode
-                        let mut tags: Vec<TagResult> = if let Some(matcher) = embedding_matcher.as_ref() {
-                            match matcher.match_json_value(&json_value) {
-                                Ok(results) => results,
-                                Err(e) => {
-                                    eprintln!("Error running embedding matcher for bill {}: {}", bill_id, e);
-                                    eprintln!("Falling back to keyword-based matching for this entry.");
-                                    // Fall back to keyword matching for this entry
-                                    govbot::embeddings::match_tags_keywords(&tag_defs, &json_value)
-                                }
-                            }
-                        } else {
-                            // Use keyword-based fallback matcher
-                            govbot::embeddings::match_tags_keywords(&tag_defs, &json_value)
-                        };
-                        
-                        // Filter to specific tag if requested
-                        if let Some(ref requested_tag) = tag_name {
-                            tags.retain(|(tag, _)| tag == requested_tag);
+                        let session = sessions.get_mut(&tags_dir).expect("loaded above");
+                        let (matches, scored) =
+                            govbot::tagcache::score_bill(session, embedding_matcher.as_ref(), &tag_defs, &json_value, &bill_id, &bill_text);
+                        if scored {
+                            scored_since_flush += 1;
+                            progress.step();
                         }
-                        
-                        // Extract tag names from results
-                        matched_tags = tags.iter().map(|(tag_name, _)| tag_name.clone()).collect();
+                        matched_tags = matches;
                         seen_bills.insert((tags_dir.clone(), bill_id.clone()), matched_tags.clone());
-                        
-                        // Save tags to files if we found matches
-                        if !tags.is_empty() {
-                            let text_hash = hash_text(&bill_text);
-                            
-                            // Write per-tag files immediately
-                            fs::create_dir_all(&tags_dir)?;
-
-                            // Get current timestamp for metadata
-                            let now = chrono::Utc::now().to_rfc3339();
-                            let model_path_str = if embedding_matcher.is_some() {
-                                model_path.to_string_lossy().to_string()
-                            } else {
-                                "keyword-fallback".to_string()
-                            };
-
-                            for (tag_key, score_breakdown) in tags {
-                                let tag_path = tags_dir.join(format!("{}.tag.json", tag_key));
-
-                                // Load or create TagFile structure
-                                let mut tag_file: TagFile = if tag_path.exists() {
-                                        match fs::read_to_string(&tag_path) {
-                                            Ok(contents) => {
-                                                serde_json::from_str(&contents).unwrap_or_else(|_| {
-                                                    // If parsing fails, create a new TagFile
-                                                    let tag_def = tag_defs
-                                                        .iter()
-                                                        .find(|td| td.name == tag_key)
-                                                        .cloned()
-                                                        .unwrap_or_else(|| govbot::TagDefinition {
-                                                            name: tag_key.clone(),
-                                                            description: String::new(),
-                                                            examples: Vec::new(),
-                                                            include_keywords: Vec::new(),
-                                                            exclude_keywords: Vec::new(),
-                                                            negative_examples: Vec::new(),
-                                                            threshold: 0.5,
-                                                        });
-                                                    
-                                                    let tag_config_hash = hash_text(&serde_json::to_string(&tag_def).unwrap_or_default());
-                                                    
-                                                    TagFile {
-                                                        metadata: TagFileMetadata {
-                                                            last_run: now.clone(),
-                                                            model: model_path_str.clone(),
-                                                            tag_config_hash,
-                                                        },
-                                                        tag_config: tag_def,
-                                                        text_cache: HashMap::new(),
-                                                        bills: HashMap::new(),
-                                                        scored_bills: None,
-                                                    }
-                                                })
-                                            }
-                                            Err(_) => {
-                                                // Create new TagFile
-                                                let tag_def = tag_defs
-                                                    .iter()
-                                                    .find(|td| td.name == tag_key)
-                                                    .cloned()
-                                                    .unwrap_or_else(|| govbot::TagDefinition {
-                                                        name: tag_key.clone(),
-                                                        description: String::new(),
-                                                        examples: Vec::new(),
-                                                        include_keywords: Vec::new(),
-                                                        exclude_keywords: Vec::new(),
-                                                        negative_examples: Vec::new(),
-                                                        threshold: 0.5,
-                                                    });
-                                                
-                                                let tag_config_hash = hash_text(&serde_json::to_string(&tag_def)?);
-                                                
-                                                TagFile {
-                                                    metadata: TagFileMetadata {
-                                                        last_run: now.clone(),
-                                                        model: model_path_str.clone(),
-                                                        tag_config_hash,
-                                                    },
-                                                    tag_config: tag_def,
-                                                    text_cache: HashMap::new(),
-                                                    bills: HashMap::new(),
-                                                    scored_bills: None,
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        // Create new TagFile
-                                        let tag_def = tag_defs
-                                            .iter()
-                                            .find(|td| td.name == tag_key)
-                                            .cloned()
-                                            .unwrap_or_else(|| govbot::TagDefinition {
-                                                name: tag_key.clone(),
-                                                description: String::new(),
-                                                examples: Vec::new(),
-                                                include_keywords: Vec::new(),
-                                                exclude_keywords: Vec::new(),
-                                                negative_examples: Vec::new(),
-                                                threshold: 0.5,
-                                            });
-                                        
-                                        let tag_config_hash = hash_text(&serde_json::to_string(&tag_def)?);
-                                        
-                                        TagFile {
-                                            metadata: TagFileMetadata {
-                                                last_run: now.clone(),
-                                                model: model_path_str.clone(),
-                                                tag_config_hash,
-                                            },
-                                            tag_config: tag_def,
-                                            text_cache: HashMap::new(),
-                                            bills: HashMap::new(),
-                                            scored_bills: None,
-                                        }
-                                    };
-
-                                // Update metadata
-                                tag_file.metadata.last_run = now.clone();
-                                tag_file.metadata.model = model_path_str.clone();
-                                
-                                // Update tag config if it changed
-                                let current_tag_def = tag_defs
-                                    .iter()
-                                    .find(|td| td.name == tag_key)
-                                    .cloned()
-                                    .unwrap_or_else(|| tag_file.tag_config.clone());
-                                
-                                let current_config_hash = hash_text(&serde_json::to_string(&current_tag_def)?);
-                                if current_config_hash != tag_file.metadata.tag_config_hash {
-                                    tag_file.tag_config = current_tag_def;
-                                    tag_file.metadata.tag_config_hash = current_config_hash;
-                                }
-                                
-                                // Add text to cache if not present
-                                if !tag_file.text_cache.contains_key(&text_hash) {
-                                    tag_file.text_cache.insert(text_hash.clone(), bill_text.clone());
-                                }
-                                
-                                // Add/update bill result
-                                tag_file.bills.insert(bill_id.to_string(), BillTagResult {
-                                    text_hash: text_hash.clone(),
-                                    score: score_breakdown,
-                                });
-
-                                // Write updated TagFile
-                                let json_string = serde_json::to_string_pretty(&tag_file)?;
-                                write_tag_file(&tag_path, &json_string)?;
-                            }
-                        }
                     }
-                    
+
+                    if scored_since_flush >= 2000 {
+                        govbot::tagcache::flush_tag_state(&mut sessions, embedding_matcher.as_ref())?;
+                        scored_since_flush = 0;
+                    }
+
                     // Output the line if it matches tags (filter mode)
                     // If a specific tag was requested, only output if that tag matches
                     // Otherwise, output if any tag matches
@@ -2594,11 +2403,11 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
                     } else {
                         !matched_tags.is_empty()
                     };
-                    
+
                     if should_output {
                         write_json_line(line)?;
                     }
-                    
+
                     processed_count += 1;
                     if processed_count % 50 == 0 {
                         eprintln!("Processed {} entries (matched: {} tags)...", processed_count, matched_tags.len());
@@ -2618,98 +2427,89 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
             eprintln!("Read {} lines (processed {}, skipped {})...", read_count, processed_count, skipped_count);
         }
     }
-    
-    // Every topic this run evaluated: the requested one, or all of them.
-    let evaluated_topics: Vec<&govbot::TagDefinition> = tag_defs
-        .iter()
-        .filter(|td| tag_name.as_ref().map_or(true, |requested| td.name == *requested))
-        .collect();
-    let model_name = if embedding_matcher.is_some() {
-        model_path.to_string_lossy().to_string()
-    } else {
-        "keyword-fallback".to_string()
-    };
-    for (tags_dir, bill_ids) in &scored_this_run {
-        for tag_def in &evaluated_topics {
-            // A bill scored again that no longer matches this topic must lose its old match
-            // (an older run's keywords may have matched it): the file reflects this run's definition.
-            let stale: std::collections::BTreeSet<String> = bill_ids
-                .iter()
-                .filter(|b| !seen_bills.get(&(tags_dir.clone(), (*b).clone())).is_some_and(|m| m.contains(&tag_def.name)))
-                .cloned()
-                .collect();
-            record_scored_bills(tags_dir, tag_def, bill_ids, &stale, &model_name)?;
+
+    progress.finish();
+    govbot::tagcache::flush_tag_state(&mut sessions, embedding_matcher.as_ref())?;
+    for (tags_dir, session) in &sessions {
+        for line in session.summary(tags_dir) {
+            eprintln!("{line}");
         }
+    }
+    if let Some(matcher) = embedding_matcher.as_ref() {
+        let (reused, embedded) = matcher.cache_stats();
+        eprintln!("Model: {embedded} text(s) embedded, {reused} vector(s) reused from the cache.");
     }
 
     eprintln!("\nProcessed: {}, Skipped: {}", processed_count, skipped_count);
     eprintln!("\n✅ Tagging complete!");
-    
+
     Ok(())
 }
 
-/// Add `bill_ids` to the `scored_bills` of one topic's tag file in one session,
-/// creating the file (with empty `bills`) if nothing matched there.
-///
-/// Matches were already written as they were found, so this only records which
-/// bills were looked at. Bills already in `bills` count as scored too: a file from
-/// before `scored_bills` existed, or a run interrupted before reaching this point,
-/// still proves those were scored.
-///
-/// An existing file that does not parse is an error naming it, not something to
-/// overwrite: it may hold scores that took a long time to compute.
-fn record_scored_bills(
-    tags_dir: &std::path::Path,
-    tag_def: &govbot::TagDefinition,
-    bill_ids: &std::collections::BTreeSet<String>,
-    no_longer_matching: &std::collections::BTreeSet<String>,
-    model_name: &str,
-) -> anyhow::Result<()> {
-    let tag_path = tags_dir.join(format!("{}.tag.json", tag_def.name));
-    let now = chrono::Utc::now().to_rfc3339();
-    let mut tag_file: TagFile = match fs::read_to_string(&tag_path) {
-        Ok(contents) => serde_json::from_str(&contents).map_err(|e| {
-            anyhow::anyhow!(
-                "Tag file {} is not valid: {}. Fix or delete it, then run `govbot tag` again.",
-                tag_path.display(),
-                e
-            )
-        })?,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => TagFile {
-            metadata: TagFileMetadata {
-                last_run: now.clone(),
-                model: model_name.to_string(),
-                tag_config_hash: hash_text(&serde_json::to_string(tag_def)?),
-            },
-            tag_config: tag_def.clone(),
-            text_cache: HashMap::new(),
-            bills: HashMap::new(),
-            scored_bills: None,
-        },
-        Err(e) => {
-            return Err(anyhow::anyhow!("Could not read tag file {}: {}", tag_path.display(), e))
+/// The input spooled to disk; removed when dropped, however the run ends.
+struct SpoolFile(PathBuf);
+impl Drop for SpoolFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// `Finding bills on your issues: N/M bills (P%)` on stderr, at most once a second and once at
+/// the end. N counts bills scored, M the bills this run scores (known before it starts).
+struct TagProgress {
+    total: usize,
+    done: usize,
+    last: std::time::Instant,
+}
+impl TagProgress {
+    fn new(total: usize) -> Self {
+        TagProgress { total, done: 0, last: std::time::Instant::now() }
+    }
+    fn line(&self) {
+        let pct = if self.total == 0 { 100 } else { self.done * 100 / self.total };
+        eprintln!("Finding bills on your issues: {}/{} bills ({}%)", self.done, self.total, pct);
+    }
+    fn step(&mut self) {
+        self.done += 1;
+        if self.last.elapsed() >= std::time::Duration::from_secs(1) && self.done < self.total {
+            self.last = std::time::Instant::now();
+            self.line();
         }
-    };
-
-    for b in no_longer_matching {
-        tag_file.bills.remove(b);
     }
-    // Every bill in `bills` was scored with the definition now in the file.
-    let hash = hash_text(&serde_json::to_string(tag_def)?);
-    if hash != tag_file.metadata.tag_config_hash {
-        tag_file.tag_config = tag_def.clone();
-        tag_file.metadata.tag_config_hash = hash;
+    fn finish(&self) {
+        self.line();
     }
-    let mut scored = tag_file.scored_bills.take().unwrap_or_default();
-    scored.extend(tag_file.bills.keys().cloned());
-    scored.extend(bill_ids.iter().cloned());
-    tag_file.scored_bills = Some(scored);
-    tag_file.metadata.last_run = now;
-    tag_file.metadata.model = model_name.to_string();
+}
 
-    fs::create_dir_all(tags_dir)?;
-    write_tag_file(&tag_path, &serde_json::to_string_pretty(&tag_file)?)?;
-    Ok(())
+/// Where a log entry's tags go and which bill it is: (session `tags` folder, bill id, text the
+/// model sees). The same reading the scoring loop does, used to count work before it starts.
+fn tag_target(json: &serde_json::Value, base_output_dir: &std::path::Path) -> Option<(PathBuf, String, String)> {
+    let text = ocd_files_select_default(json);
+    let (country, state, session_id) = json
+        .get("sources")
+        .and_then(|s| s.get("log"))
+        .and_then(|p| p.as_str())
+        .and_then(layout::path_info)
+        .unwrap_or_else(|| ("us".to_string(), "unknown".to_string(), "unknown".to_string()));
+    let bill_id = json
+        .get("id")
+        .and_then(|id| id.as_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!("entry_{}", &hash_text(&text)[..8]));
+    let tags_dir = base_output_dir
+        .join(layout::folder("country", &country))
+        .join(layout::folder("state", &state))
+        .join("sessions")
+        .join(&session_id)
+        .join("tags");
+    Some((tags_dir, bill_id, text))
+}
+
+/// The repo folder name (`il-104th`) from a log path like `.../repos/il-104th/country:us/...`.
+fn repo_folder_of(log_path: &str) -> Option<String> {
+    let parts: Vec<&str> = log_path.split(['/', '\\']).collect();
+    let i = parts.iter().position(|p| *p == "repos")?;
+    parts.get(i + 1).filter(|p| !p.is_empty() && !p.contains(':')).map(|p| p.to_string())
 }
 
 async fn run_build_command(cmd: Command) -> anyhow::Result<()> {
