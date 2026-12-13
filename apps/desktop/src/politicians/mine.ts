@@ -103,6 +103,36 @@ export function whatChanged(prev: Mine | null, next: Mine, haveData: boolean): "
   return sameWhere(prev, next) ? "nothing" : "districts";
 }
 
+/** Why the save button is off, in plain words, or "" when it can be pressed. One reason, the
+ *  first that applies: nothing changed (editing), no state, the seat list loading or failed, a
+ *  district still to pick, no issue. `seats`: how many seats each chamber has in the list. */
+export function saveBlocker(a: {
+  stateName: string;
+  state: string;
+  editing: boolean;
+  /** Editing, and the place is the saved one: its districts are known to be valid. */
+  placeSaved?: boolean;
+  changed: boolean;
+  rosterBusy: boolean;
+  rosterReady: boolean;
+  rosterError: boolean;
+  seats: { lower: number; upper: number; cd: number };
+  picked: { lower: boolean; upper: boolean; cd: boolean };
+  issues: number;
+}): string {
+  if (a.editing && !a.changed) return "No changes yet.";
+  if (!a.state) return "Choose where you live.";
+  // An issue-only change doesn't need the seat list: the saved districts stand.
+  if (a.editing && a.placeSaved) return a.issues ? "" : "Choose at least one issue.";
+  if (a.rosterBusy || (!a.rosterReady && !a.rosterError)) return `Loading the list of ${a.stateName}'s seats…`;
+  if (a.rosterError || !a.rosterReady) return `Couldn't load ${a.stateName}'s seats. Try again, or choose a different state.`;
+  if (a.seats.lower && !a.picked.lower) return "Pick your State House district.";
+  if (a.seats.upper && !a.picked.upper) return "Pick your State Senate district.";
+  if (a.seats.cd && !a.picked.cd) return "Pick your U.S. House district.";
+  if (!a.issues) return "Choose at least one issue.";
+  return "";
+}
+
 /** The `presets` fingerprint in an answer from `govbot issues --add` (via my_tag / my_issues). */
 export function presetsOf(answer: unknown): string | undefined {
   const p = (answer as { presets?: unknown } | null)?.presets;
