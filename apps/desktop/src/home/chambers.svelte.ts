@@ -9,9 +9,19 @@ import { invoke } from "@tauri-apps/api/core";
 import { readAudit, type Audit } from "../politicians/audit.ts";
 import { CHAMBER_OF, RANKS_KEY, readRanks, stampOf, withRank } from "./chambers.ts";
 import { peerTable, type PeerTable } from "./scorecard.ts";
+import { currentJourney, onRetry } from "../jobs.svelte.ts";
+
+// Retry from the journey panel or the header list: rank again for the look on screen.
+let last: { audit: Audit; issues: string[] } | null = null;
+onRetry("chamber:", () => {
+  if (last) {
+    ranking.failed = {};
+    rankAgainstChambers(last.audit, last.issues);
+  }
+});
 
 /** office -> the current ranking, whether it's still running, and why it failed. */
-export const ranking = $state({ chambers: {} as Record<string, PeerTable | undefined>, pending: [] as string[], failed: {} as Record<string, string> });
+export const ranking = $state({ chambers: {} as Record<string, PeerTable | undefined>, pending: [] as string[], failed: {} as Record<string, string>, offices: [] as string[] });
 
 const done = new Map<string, PeerTable>(readRanks(localStorage.getItem(RANKS_KEY)));
 type Job = { key: string; office: string; state: string; chamber: string; tags: string[] };
@@ -28,6 +38,8 @@ function showPending() {
  *  for this data, shows what is, and stops work for an older setup or older data. */
 export function rankAgainstChambers(audit: Audit, issues: string[]) {
   const offices = [...new Set(audit.politicians.map((p) => p.politician.office))].filter((o) => CHAMBER_OF[o]);
+  last = { audit, issues };
+  ranking.offices = offices;
   current = Object.fromEntries(offices.map((o) => [o, stampOf(audit, o, issues)]));
   const keys = new Set(Object.values(current));
   queue = queue.filter((q) => keys.has(q.key));
@@ -52,9 +64,11 @@ export function forgetRanks() {
   done.clear();
   localStorage.removeItem(RANKS_KEY);
   if (runningJob) void invoke("my_chamber_cancel").catch(() => {});
+  last = null;
   ranking.chambers = {};
   ranking.failed = {};
   ranking.pending = [];
+  ranking.offices = [];
 }
 
 async function run() {
@@ -63,7 +77,7 @@ async function run() {
     const job = (runningJob = queue.shift()!);
     showPending();
     try {
-      const t = peerTable(readAudit(await invoke<string>("my_chamber_audit", { state: job.state, chamber: job.chamber, tags: job.tags })), job.tags);
+      const t = peerTable(readAudit(await invoke<string>("my_chamber_audit", { state: job.state, chamber: job.chamber, tags: job.tags, journeyId: currentJourney() || null })), job.tags);
       done.set(job.key, t);
       localStorage.setItem(RANKS_KEY, JSON.stringify(withRank(readRanks(localStorage.getItem(RANKS_KEY)), job.key, t)));
       if (current[job.office] === job.key) ranking.chambers = { ...ranking.chambers, [job.office]: t };

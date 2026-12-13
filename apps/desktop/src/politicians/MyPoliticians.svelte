@@ -9,7 +9,10 @@
   // Anything that runs for a while (audit, re-scoring, the Congress job) checks `gen` after it
   // awaits: Change and Forget me bump it, so work for an older setup never writes or shows.
   import { plainNotes } from "../home/notes.ts";
-  import { forgetRanks } from "../home/chambers.svelte.ts";
+  import { forgetRanks, ranking } from "../home/chambers.svelte.ts";
+  import JourneyPanel from "../home/JourneyPanel.svelte";
+  import type { StepDef } from "../home/journey.ts";
+  import { onRetry, setJourney } from "../jobs.svelte.ts";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { tick, type Snippet } from "svelte";
@@ -191,7 +194,6 @@
   // Getting the data: the state's current session, the rosters, then the state's bills scored
   // for the issues. Congress follows on the dashboard (congress.svelte.ts), so the state's
   // cards show in a few minutes instead of waiting for both.
-  const needed = $derived(draft.state ? [draft.state, "usa"] : []);
   let getError = $state("");
   let getting = $state(false);
   // Then each jurisdiction's bills are scored against the issues on this computer
@@ -228,7 +230,7 @@
     }
     await loadRosters(code);
     try {
-      const answer = JSON.parse(await invoke<string>("my_tag", { code, tags: draft.issues, own: ownOf(draft) }));
+      const answer = JSON.parse(await invoke<string>("my_tag", { code, tags: draft.issues, own: ownOf(draft), journeyId: journeyOf(draft) }));
       noteOurs(f, answer);
       if (g !== gen) return;
       draft.presets = presetsOf(answer);
@@ -242,13 +244,7 @@
     getting = false;
     finish(true);
   }
-  function rowText(code: string, have: boolean): string {
-    if (code === "usa") return congress.phase === "done" && congress.key === scoredKey(draft) ? "Ready" : `Next, while you look at ${nameOf(draft.state)}'s politicians`;
-    if (tagDone[code]) return "Ready";
-    if (tagLine[code]) return `Finding bills on your issues: ${tagLine[code]}`;
-    if (!have) return progress(code) ?? (getting ? "Waiting to download…" : "To download");
-    return getting ? "Waiting to find bills on your issues…" : "Downloaded; your issues still to be found (a few minutes)";
-  }
+
   $effect(() => {
     // A returning person whose data is all here goes straight to the dashboard.
     // Same state and issues as last scored: the definitions check on the dashboard decides
@@ -260,6 +256,7 @@
   // finds it unfinished starts it again.
   const congressPending = $derived(!!mine && mine.congress !== scoredKey(mine));
   function startCongress(m: Mine) {
+    journeyOf(m);
     getCongress({ key: scoredKey(m), tags: m.issues, own: ownOf(m) }, () => haveCode("usa"), download);
   }
   // Congress downloads by itself only when the person started the data in this session, or it
@@ -289,7 +286,7 @@
       noteOurs(f, answer);
       if (g !== gen || !definitionsChanged(m, answer)) return;
       refreshing = true;
-      const got = JSON.parse(await invoke<string>("my_tag", { code: m.state, tags: m.issues, own: ownOf(m) }));
+      const got = JSON.parse(await invoke<string>("my_tag", { code: m.state, tags: m.issues, own: ownOf(m), journeyId: journeyOf(m) }));
       noteOurs(f, got);
       if (g !== gen) return;
       const next: Mine = { ...m, presets: presetsOf(got) ?? presetsOf(answer) };
@@ -429,7 +426,7 @@
       localStorage.removeItem(AUDIT_KEY);
     }
     try {
-      const text = await invoke<string>("my_audit", { state: m.state, lower: m.lower, upper: m.upper, cd: m.cd, ward: m.ward ?? "", tags: m.issues });
+      const text = await invoke<string>("my_audit", { state: m.state, lower: m.lower, upper: m.upper, cd: m.cd, ward: m.ward ?? "", tags: m.issues, journeyId: journeyOf(m) });
       if (run !== auditRun) return; // a newer look, or a newer setup (Change, Forget me), replaces this one
       audit = readAudit(text);
       try {
@@ -466,6 +463,74 @@
       sorting = { ...sorting, [code]: false };
     }
   }
+  // The whole path as steps, for the journey panel (JourneyPanel reads each step's state from
+  // the app's jobs, by key): first run and the work that keeps going after it.
+  /** This setup's journey: its jobs, and only its, make up the steps. */
+  function journeyOf(m: Mine): string {
+    const id = `home:${auditKey(m)}`;
+    setJourney(id);
+    return id;
+  }
+  const journeyDefs = $derived.by((): StepDef[] => {
+    const m = step === "get" ? draft : mine;
+    const code = m?.state;
+    if (!m || !code || (step !== "get" && step !== "done")) return [];
+    const journey = `home:${auditKey(m)}`;
+    const name = nameOf(code);
+    const rankedAll = ranking.offices.length > 0 && !ranking.pending.length && ranking.offices.every((o) => ranking.chambers[o]);
+    const defs: StepDef[] = [
+      { id: "get", label: `Downloading ${name}`, doneLabel: `Downloaded ${name}`, match: (k) => k === `download:${code}:current`, already: haveCode(code) ? "already on this computer" : undefined },
+      {
+        id: "tag",
+        label: "Finding bills on your issues",
+        doneLabel: "Found the bills on your issues",
+        doing: `Finding bills on ${issueWords(m.issues)}`,
+        match: (k) => k.startsWith(`tag:${code}|`),
+        journey,
+        already: tagDone[code] || (step === "done" && !refreshing) ? "done" : undefined,
+      },
+      { id: "audit", label: "Checking what your politicians did", doneLabel: "Checked what your politicians did", match: (k) => k.startsWith(`audit:${code}|`), journey, already: audit && !auditing ? "done" : undefined },
+      {
+        id: "rank",
+        label: "Ranking against their chambers",
+        doneLabel: "Ranked against their chambers",
+        match: (k) => k.startsWith(`chamber:${code}:`),
+        journey,
+        parts: ranking.offices.length || undefined,
+        partUnit: "chambers",
+        already: rankedAll ? "kept from last time" : undefined,
+      },
+      {
+        id: "congress",
+        label: "Congress",
+        match: (k) => k === "download:usa:current" || k.startsWith("tag:usa|"),
+        journey,
+        parts: haveCode("usa") ? 1 : 2,
+        partUnit: "parts",
+        doing: (k) => (k.startsWith("tag:usa|") ? `Finding Congress's bills on ${issueWords(m.issues)}` : undefined),
+        already: !congressPending ? "ready" : undefined,
+        skip: congressAsk ? "waiting for you to ask" : undefined,
+      },
+    ];
+    if (m.ward) defs.push({ id: "chicago", label: "Chicago City Council", match: (k) => k.startsWith("download:chi:"), already: "read with your politicians" });
+    return defs;
+  });
+  /** "Housing, Transit and Policing" */
+  function issueWords(tags: string[]): string {
+    const w = tags.map((t) => t.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase()));
+    return w.length > 1 ? `${w.slice(0, -1).join(", ")} and ${w.at(-1)}` : (w[0] ?? "your issues");
+  }
+  // Retry from the panel or the header list: ask again; the app attaches to the same job.
+  onRetry("audit:", () => {
+    auditError = "";
+    if (mine) void runAudit(mine);
+  });
+  onRetry("tag:", (j) => {
+    if (j.key.startsWith("tag:usa|")) {
+      if (mine) startCongress(mine);
+    } else if (step === "get") void getData();
+    else if (mine) void recheck(mine);
+  });
   const nameById = $derived(new Map(cards.map((c) => [c.politician.id, c.politician.name])));
   const VOTE_CLASS: Record<string, string> = { yes: "yes", no: "no", not_voting: "nv", other: "nv" };
 
@@ -668,19 +733,11 @@
       minutes. Finding them happens on this computer; the first time, Govbot also downloads the model it uses for that (about 90 MB).
       Congress follows while you look at your state's politicians.
     </p>
-    <ul class="getting">
-      {#each needed as code (code)}
-        {@const j = jurisdictions.find((x) => x.code === code)}
-        <li>
-          <b>{code === "usa" ? "Congress" : nameOf(code)}</b>
-          <span class="small">{rowText(code, !!j?.have)}</span>
-        </li>
-      {/each}
-    </ul>
-    {#if getError}<p class="error" role="alert">Didn't finish: {getError}</p>{/if}
+    <JourneyPanel defs={journeyDefs} />
+    {#if getError && !getting}<p class="error" role="alert">Didn't finish: {getError}</p>{/if}
     <div class="actions">
       <button class="ghost" onclick={() => go("where")} disabled={getting}>Back</button>
-      <button class="primary" onclick={getData} aria-disabled={getting}>{getting ? "Working…" : "Get the data and show my politicians"}</button>
+      {#if !getting}<button class="primary" onclick={getData}>Get the data and show my politicians</button>{/if}
     </div>
   </section>
 {:else if mine}
@@ -709,11 +766,10 @@
   {/if}
   {#if refreshing}
     <p class="note">{REFRESHING}{audit ? " This is your last look until then." : ""}</p>
-  {:else if auditing}
-    <p class="note">
-      {audit ? "Showing your last look; checking the data on this computer for anything new…" : "Checking what your politicians did on your issues. The first look can take a minute or two."}
-    </p>
+  {:else if auditing && audit}
+    <p class="note">Showing your last look while the steps below check the data on this computer for anything new.</p>
   {/if}
+  <JourneyPanel defs={journeyDefs} readyAfter="audit" ready={`Your ${nameOf(mine.state)} cards are ready below.`} />
   {#if auditError}
     <p class="error" role="alert">Couldn't read what your politicians did: {auditError}</p>
     <button class="ghost sm" onclick={() => mine && runAudit(mine)}>Try again</button>
@@ -956,17 +1012,6 @@
     background: var(--gb-primary);
     border-color: var(--gb-primary);
     color: var(--gb-on-primary, #fff);
-  }
-  .getting {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-  }
-  .getting li {
-    display: flex;
-    justify-content: space-between;
-    padding: 10px 0;
-    border-bottom: 1px solid var(--gb-border);
   }
   .bar {
     display: flex;

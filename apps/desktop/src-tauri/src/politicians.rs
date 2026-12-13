@@ -235,9 +235,23 @@ fn run_audit(ctx: &Arc<jobs::Ctx>, args: &[String], what: &str) -> Result<String
         return Err("cancelled".into());
     }
     if !status.map_err(|e| format!("{what}: {e}"))?.success() {
-        return Err(format!("{what} failed: {}", super::explain_cli_error(err.trim())));
+        return Err(format!("{what} failed: {}", super::explain_cli_error(&error_lines(&err))));
     }
     String::from_utf8(out.map_err(|e| format!("{what}: {e}"))?).map_err(|e| format!("{what}: {e}"))
+}
+
+/// A progress line from the CLI ("Counting roll calls: 4000/12809 bills (31%)"): what it says
+/// went on, not what went wrong.
+fn is_progress(line: &str) -> bool {
+    let Some((_, rest)) = line.trim().rsplit_once(": ") else { return false };
+    let count = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == ',');
+    rest.ends_with("%)") && rest.split_whitespace().next().and_then(|nm| nm.split_once('/')).is_some_and(|(n, m)| count(n) && count(m))
+}
+
+/// What went wrong, from a failed run's stderr: its last lines, without the progress lines.
+fn error_lines(err: &str) -> String {
+    let lines: Vec<&str> = err.lines().map(str::trim).filter(|l| !l.is_empty() && !is_progress(l)).collect();
+    lines[lines.len().saturating_sub(12)..].join("\n")
 }
 
 /// Keywords from someone's own words when the CLI can't derive any: the words of three
@@ -686,6 +700,17 @@ mod tests {
         assert_eq!(p["politician"]["name"], "Pat");
         assert_eq!(s["feed"], serde_json::json!([]));
         assert_eq!(s["coverage"]["bills_scanned"], 3);
+    }
+
+    #[test]
+    fn a_failed_audit_says_what_went_wrong_without_its_progress_lines() {
+        let err = "Reading bills on your issues: 1/682 (0%)\nReading bills on your issues: 682/682 (100%)\nCounting roll calls: 4,000/12,809 bills (31%)\nError: No space left on device (os error 28)\n";
+        assert_eq!(error_lines(err), "Error: No space left on device (os error 28)");
+        assert!(is_progress("Counting roll calls: 12809/12809 bills (100%)"));
+        assert!(!is_progress("Error: reading HB1: 3/4 fields (bad)"));
+        assert!(!is_progress("Note: 50% of bills scored"));
+        let many: String = (0..30).map(|i| format!("line {i}\n")).collect();
+        assert_eq!(error_lines(&many).lines().count(), 12, "only the last lines");
     }
 
     #[test]

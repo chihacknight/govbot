@@ -63,6 +63,41 @@ struct KeptBill {
     citation: Citation,
 }
 
+/// Progress on stderr for a long loop, for people and for the Desktop app (which shows it as
+/// the step's counts): "Reading bills on your issues: 120/1703 (7%)", at most about once a
+/// second and once at the end. On a terminal one line is rewritten in place.
+struct Progress {
+    what: &'static str,
+    unit: &'static str,
+    done: usize,
+    total: usize,
+    last: Option<std::time::Instant>,
+    tty: bool,
+}
+
+impl Progress {
+    fn new(what: &'static str, unit: &'static str, total: usize) -> Self {
+        use std::io::IsTerminal;
+        Progress { what, unit, done: 0, total, last: None, tty: std::io::stderr().is_terminal() }
+    }
+    fn tick(&mut self) {
+        self.done += 1;
+        let end = self.done >= self.total;
+        if !end && self.last.is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1000)) {
+            return;
+        }
+        self.last = Some(std::time::Instant::now());
+        let total = self.total.max(self.done);
+        let pct = (self.done * 100).checked_div(total).unwrap_or(100);
+        let unit = if self.unit.is_empty() { String::new() } else { format!(" {}", self.unit) };
+        if self.tty {
+            eprint!("\r{}: {}/{}{} ({}%){}", self.what, self.done, total, unit, pct, if end { "\n" } else { "" });
+        } else {
+            eprintln!("{}: {}/{}{} ({}%)", self.what, self.done, total, unit, pct);
+        }
+    }
+}
+
 fn cit(c: &Citation) -> Value {
     json!({"repo": c.repo, "commit": c.commit, "path": c.path, "source_url": c.source_url})
 }
@@ -275,7 +310,9 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
                 e.0 += mine.len().min(total_bills);
                 e.1 += total_bills;
             }
+            let mut progress = Progress::new("Reading bills on your issues", "", ids.len());
             for id in ids {
+                progress.tick();
                 let folder: String = id.chars().filter(|c| !c.is_whitespace()).collect();
                 for bill in scan::find_bill_folder(&repos_dir, jurisdiction, Some(session), &folder) {
                     if !seen_bills.insert(format!("{}|{}", bill.citation.repo, bill.citation.path)) {
@@ -529,7 +566,12 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
         }
         // What the roll calls of each chamber look like, to explain a member with none.
         let mut shape: BTreeMap<String, (String, BTreeMap<usize, u64>)> = BTreeMap::new();
+        let bills_here = std::fs::read_dir(scan::jurisdiction_root(&repos_dir, jurisdiction).map(|r| r.join(&session).join("bills")).unwrap_or_default())
+            .map(|d| d.count())
+            .unwrap_or(0);
+        let mut progress = Progress::new("Counting roll calls", "bills", bills_here);
         let _ = scan::for_each_bill(&repos_dir, jurisdiction, Some(&session), |bill| {
+            progress.tick();
             for e in scan::vote_events(&bill, &repos_dir) {
                 if !in_range(&e.start_date) || !e.has_member_votes() {
                     continue;
