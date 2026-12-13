@@ -32,6 +32,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("politicians.rs", include_str!("politicians.rs")),
     ("overview.rs", include_str!("overview.rs")),
     ("exec_orders.rs", include_str!("exec_orders.rs")),
+    ("improve_tagging.rs", include_str!("improve_tagging.rs")),
 ];
 
 /// The quoted strings in `text`, in order (no escapes: the calls here don't use them).

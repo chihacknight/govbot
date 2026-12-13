@@ -175,6 +175,16 @@ issues (`exec_orders`, `src-tauri/src/exec_orders.rs`).
   Federal Register can't be reached or answers with no orders, the last copy is shown and the page
   says so; a copy that can't be saved is still shown, with a note.
 
+## Home: improve tagging quality
+
+"How your issues are found" (`src/home/ImproveTagging.svelte`) has an "Improve tagging quality" button per
+issue. It puts a request on the clipboard for Claude Desktop or Claude Code (`src/home/improveTagging.ts`):
+the issue, the state, its current definition (built-in keywords from `govbot issues --list`, or the
+person's own words) and the govbot MCP tools to use in order: `sample_topic_bills`, then
+`measure_topic_definition` (held-out bills, precision and recall before and after), then
+`save_topic_definition` only after the person says yes. The request says an issue is about a topic,
+never a side. The app changes nothing itself; a saved change is undone from Claude (`action: "undo"`).
+
 ## Connect states
 
 Each Claude client is always in exactly one state (`ClientState` in
