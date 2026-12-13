@@ -260,7 +260,7 @@ fn summary(bioguide: &str, cand: &str, opensecrets: Option<&str>, (cycle, why): 
     let (pac_list, pacs_at_top) = top_pacs(pac_rows, own, com_id, cycle);
     let emp_rows = employers["results"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let fec = "https://www.fec.gov/data";
-    json!({
+    let mut v = json!({
         "schema": 1,
         "shape": SHAPE,
         "bioguide": bioguide,
@@ -294,14 +294,47 @@ fn summary(bioguide: &str, cand: &str, opensecrets: Option<&str>, (cycle, why): 
             "fec_individuals": format!("{fec}/receipts/individual-contributions/?committee_id={com_id}&two_year_transaction_period={cycle}"),
             "opensecrets": opensecrets.map(|c| format!("https://www.opensecrets.org/members-of-congress/summary?cid={c}")),
         },
-    })
+    });
+    keep_known_links(&mut v);
+    v
 }
 
 /// A saved file younger than a week, or any saved file when `stale_ok`.
 fn read_saved(file: &Path, stale_ok: bool) -> Option<Value> {
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
     let age = now_secs().saturating_sub(v["fetched_at"].as_u64()?);
+    keep_known_links(&mut v);
     (v["schema"] == 1 && (stale_ok || (age < KEEP.as_secs() && v["shape"].as_u64().unwrap_or(1) >= SHAPE))).then_some(v)
+}
+
+/// Whether a link goes to the FEC or OpenSecrets over https: the only sites a Money row opens.
+fn known_link(url: &str) -> bool {
+    let host = url.strip_prefix("https://").and_then(|r| r.split(['/', '?', '#']).next());
+    matches!(host, Some("www.fec.gov" | "docquery.fec.gov" | "www.opensecrets.org"))
+}
+
+/// Every link in a saved answer that isn't `known_link` taken out (null, or dropped from a
+/// list), on write and again on read, so an edited `donors/*.json` can't send a click elsewhere.
+/// The link fields: `links.*`, `committee.fec_url`, and each giver's `fec_url` and `filings`.
+fn keep_known_links(v: &mut Value) {
+    let check = |x: &mut Value| {
+        if x.as_str().is_some_and(|u| !known_link(u)) || !(x.is_string() || x.is_null()) {
+            *x = Value::Null;
+        }
+    };
+    if let Some(links) = v["links"].as_object_mut() {
+        links.values_mut().for_each(check);
+    }
+    if v["committee"].is_object() {
+        check(&mut v["committee"]["fec_url"]);
+    }
+    if let Some(givers) = v["top_pacs"].as_array_mut() {
+        for g in givers.iter_mut().filter(|g| g.is_object()) {
+            check(&mut g["fec_url"]);
+            let kept: Vec<Value> = g["filings"].as_array().map(|f| f.iter().filter(|u| u.as_str().is_some_and(known_link)).cloned().collect()).unwrap_or_default();
+            g["filings"] = json!(kept);
+        }
+    }
 }
 
 fn save(file: &Path, v: &Value) -> Result<(), String> {
@@ -343,6 +376,8 @@ fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent("govbot-desktop")
         .timeout(Duration::from_secs(30))
+        // The key rides in a header: a redirect must not carry it to another host.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())
 }
@@ -479,7 +514,12 @@ fn save_key(file: &Path, key: &str) -> Result<(), String> {
     o.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    std::io::Write::write_all(&mut o.open(file).map_err(|e| e.to_string())?, key.as_bytes()).map_err(|e| e.to_string())
+    let mut f = o.open(file).map_err(|e| e.to_string())?;
+    // `mode` applies only when the file is new: a key file that was there already (copied in,
+    // or made by hand) is closed to others too, before the key goes in.
+    #[cfg(unix)]
+    f.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600)).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut f, key.as_bytes()).map_err(|e| e.to_string())
 }
 
 /// Whether a key of one's own is saved (the key itself never goes back to the window).
@@ -726,6 +766,29 @@ mod tests {
     }
 
     #[test]
+    fn links_go_only_to_the_fec_and_opensecrets() {
+        assert!(known_link("https://www.fec.gov/data/committee/C00574889/"));
+        assert!(known_link("https://docquery.fec.gov/cgi-bin/x"));
+        assert!(known_link("https://www.opensecrets.org/members-of-congress/summary?cid=N00004884"));
+        for bad in ["http://www.fec.gov/", "https://www.fec.gov.evil.example/", "https://www.fec.gov@evil.example/", "https://evil.example/?www.fec.gov", "javascript:alert(1)", "https://www.fec.gov:8443/"] {
+            assert!(!known_link(bad), "{bad}");
+        }
+        let dir = std::env::temp_dir().join(format!("govbot-donors-links-{}", std::process::id()));
+        let file = dir.join("X000001.json");
+        let edited = json!({"schema": 1, "shape": SHAPE, "fetched_at": now_secs(), "committee": {"fec_url": "https://evil.example/"},
+            "links": {"fec_pacs": "https://www.fec.gov/data/receipts/", "opensecrets": "javascript:alert(1)"},
+            "top_pacs": [{"name": "PAC", "fec_url": "https://www.fec.gov/data/committee/C00000059/", "filings": ["https://evil.example/f", "https://www.fec.gov/data/receipts/?x"]}]});
+        save(&file, &edited).unwrap();
+        let v = read_saved(&file, false).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(v["committee"]["fec_url"].is_null());
+        assert!(v["links"]["opensecrets"].is_null());
+        assert_eq!(v["links"]["fec_pacs"], "https://www.fec.gov/data/receipts/");
+        assert_eq!(v["top_pacs"][0]["filings"], json!(["https://www.fec.gov/data/receipts/?x"]));
+        assert_eq!(v["top_pacs"][0]["name"], "PAC", "text is kept");
+    }
+
+    #[test]
     fn pac_gifts_are_read_past_the_first_page() {
         let rows = |n: usize| (0..n).map(|_| json!({})).collect::<Vec<_>>();
         let page = |n: usize, count: u64, index: &str, amount: &str| json!({"results": rows(n), "pagination": {"count": count, "last_indexes": {"last_index": index, "last_contribution_receipt_amount": amount}}});
@@ -839,6 +902,9 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+            save_key(&f, key).unwrap();
+            assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600, "an existing file is closed too");
         }
         for bad in ["short", "has space in it 1234567890abcdefghij", "../../../../../etc/passwd/aaaaaaaa", &"a".repeat(65)] {
             assert!(save_key(&f, bad).is_err(), "{bad}");
