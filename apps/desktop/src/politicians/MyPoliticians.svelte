@@ -809,7 +809,7 @@
         </div>
       </div>
       {#if lookupFound}<p class="small">Found from your address. The address was not saved.</p>{/if}
-      {#if lookupNote}<p class="note" role="alert">{lookupNote}</p>{/if}
+      {#if lookupNote}<p class="note" role="status">{lookupNote}</p>{/if}
       {@render wardBox()}
       {#if mine && !sameWhere(mine, draft)}
         <button class="link" onclick={keepPlace}>(Keep my saved place)</button>
@@ -895,7 +895,8 @@
   {/if}
   <JourneyPanel defs={journeyDefs} readyAfter="audit" ready={`Your ${nameOf(mine.state)} cards are ready below.`} />
   {#if auditError}
-    <p class="error" role="alert">Couldn't read what your politicians did: {auditError}</p>
+    <!-- Not an alert: the journey panel just above announces the failed step. -->
+    <p class="error">Couldn't read what your politicians did: {auditError}</p>
     <button class="ghost sm" onclick={() => mine && runAudit(mine)}>Try again</button>
   {:else if audit}
     {@const missing = gaps(audit, nameOf(audit.state), seatsGiven)}

@@ -645,6 +645,8 @@
           screen = "settings";
           await tick();
           document.getElementById("claude")?.scrollIntoView();
+          // Focus goes where the eye goes: the Connect Claude heading, not the page body.
+          document.getElementById("claude-h")?.focus({ preventScroll: true });
         }}
       />
     </div>
@@ -693,7 +695,7 @@
     <section id="claude">
       <div class="section-head">
         <div>
-          <h2><span class="step" aria-hidden="true">1</span>Connect Claude</h2>
+          <h2 id="claude-h" tabindex="-1"><span class="step" aria-hidden="true">1</span>Connect Claude</h2>
           <p>Connect once, then ask Claude about the data you download below.</p>
         </div>
       </div>

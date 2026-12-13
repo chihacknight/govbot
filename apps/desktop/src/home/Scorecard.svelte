@@ -205,7 +205,9 @@
   .row-src {
     background: none;
     border: 0;
-    padding: 2px;
+    padding: 4px; /* a 24 px target around the 16 px icon */
+    min-width: 24px;
+    min-height: 24px;
     cursor: pointer;
     border-radius: 6px;
     display: grid;

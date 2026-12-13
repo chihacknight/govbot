@@ -1,18 +1,24 @@
 <script lang="ts">
+  import { tick } from "svelte";
   // A slim bar on Home: Claude isn't connected yet. "Connect" goes to Settings, where the
   // client cards are. It hides once Claude is connected, and can be dismissed for good.
   const KEY = "govbot-connect-banner-dismissed";
   type Props = { connected: boolean; onconnect: () => void };
   let { connected, onconnect }: Props = $props();
   let dismissed = $state(localStorage.getItem(KEY) === "1");
-  function dismiss() {
+  let bar: HTMLElement | null = $state(null);
+  async function dismiss() {
+    // The bar (and the focused button) goes away: focus moves on to the page's own heading.
+    const page = bar?.parentElement;
     dismissed = true;
     localStorage.setItem(KEY, "1");
+    await tick();
+    page?.querySelector<HTMLElement>("h1[tabindex], h2[tabindex]")?.focus();
   }
 </script>
 
 {#if !connected && !dismissed}
-  <div class="banner" role="region" aria-label="Connect Claude">
+  <div class="banner" role="region" aria-label="Connect Claude" bind:this={bar}>
     <span>Claude isn't connected yet. Connect it to ask about this data in a chat.</span>
     <span class="acts">
       <button class="primary sm" onclick={onconnect}>Connect</button>
