@@ -108,6 +108,8 @@ pub fn load_roster(govbot_data: &Path, state: &str) -> Result<Roster> {
 pub enum Fetched {
     Updated,
     NotModified,
+    /// Nothing is published at that address yet (HTTP 404), for a file that may not exist.
+    NotPublished,
 }
 
 /// Apply one HTTP response to the cache: 200 validates, then writes the file and its
@@ -118,11 +120,21 @@ pub fn apply_response(
     etag: Option<&str>,
     body: &[u8],
 ) -> Result<Fetched> {
+    apply_checked(dest, status, etag, body, |t| Roster::parse(t).map(|_| ()))
+}
+
+fn apply_checked(
+    dest: &Path,
+    status: u16,
+    etag: Option<&str>,
+    body: &[u8],
+    validate: fn(&str) -> Result<()>,
+) -> Result<Fetched> {
     match status {
         304 => Ok(Fetched::NotModified),
         200 => {
             let text = std::str::from_utf8(body).context("roster is not UTF-8")?;
-            Roster::parse(text)?;
+            validate(text)?;
             if let Some(dir) = dest.parent() {
                 std::fs::create_dir_all(dir)?;
             }
@@ -156,21 +168,27 @@ pub fn apply_response(
 /// call it from a plain thread when inside an async context.
 pub fn fetch_roster(govbot_data: &Path, state: &str, url_base: &str) -> Result<Fetched> {
     check_code(state)?;
-    let base = if url_base.ends_with('/') {
+    let url = format!("{}{state}.json", with_slash(url_base));
+    fetch_into(&url, &roster_path(govbot_data, state), |t| Roster::parse(t).map(|_| ()), false)
+}
+
+fn with_slash(url_base: &str) -> String {
+    if url_base.ends_with('/') {
         url_base.to_string()
     } else {
         format!("{url_base}/")
-    };
-    let url = format!("{base}{state}.json");
-    let dest = roster_path(govbot_data, state);
+    }
+}
+
+fn fetch_into(url: &str, dest: &Path, validate: fn(&str) -> Result<()>, missing_ok: bool) -> Result<Fetched> {
     let client = reqwest::blocking::Client::builder()
         .user_agent("govbot")
         .timeout(std::time::Duration::from_secs(30))
         .build()?;
-    let mut req = client.get(&url);
+    let mut req = client.get(url);
     // Only trust an ETag if the file it describes is still there.
     if dest.exists() {
-        if let Ok(etag) = std::fs::read_to_string(etag_path(&dest)) {
+        if let Ok(etag) = std::fs::read_to_string(etag_path(dest)) {
             let etag = etag.trim();
             if !etag.is_empty() {
                 req = req.header(reqwest::header::IF_NONE_MATCH, etag);
@@ -186,8 +204,11 @@ pub fn fetch_roster(govbot_data: &Path, state: &str, url_base: &str) -> Result<F
         .get(reqwest::header::ETAG)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
+    if status == 404 && missing_ok {
+        return Ok(Fetched::NotPublished);
+    }
     let body = resp.bytes()?;
-    apply_response(&dest, status, etag.as_deref(), &body).with_context(|| url)
+    apply_checked(dest, status, etag.as_deref(), &body, validate).with_context(|| url.to_string())
 }
 
 /// Install a roster file built elsewhere (for example by
@@ -203,6 +224,111 @@ pub fn install_from_file(govbot_data: &Path, file: &Path) -> Result<Roster> {
     // A hand-installed file has no server ETag; drop any stale one.
     let _ = std::fs::remove_file(etag_path(&dest));
     Ok(roster)
+}
+
+/// Who holds each elected executive office (President, Governor, Mayor, ...), built by
+/// `scripts/build_executive_roster.py` from congress-legislators, Open States and the
+/// checked-in `scripts/executive_extra.yml`, and published at `<url-base>executive/<code>.json`.
+/// Every official carries the link it came from.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ExecutiveRoster {
+    pub schema: u32,
+    /// "us" (President and Vice President) or a state code; a state's file also holds its
+    /// cities' officials (`place` "chi").
+    pub state: String,
+    pub generated_at: String,
+    pub officials: Vec<Official>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Official {
+    /// president, vice_president, governor, lt_governor, attorney_general, secretary_of_state,
+    /// comptroller, treasurer, mayor, city_clerk, city_treasurer.
+    pub office: String,
+    pub label: String,
+    /// federal, state or city.
+    pub level: String,
+    /// us, the state code, or the city's code (chi).
+    pub place: String,
+    pub name: String,
+    #[serde(default)]
+    pub given: String,
+    #[serde(default)]
+    pub family: String,
+    #[serde(default)]
+    pub party: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ocd_person: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bioguide: Option<String>,
+    #[serde(default)]
+    pub start: String,
+    /// The last day of the term, as the source writes it.
+    #[serde(default)]
+    pub end: String,
+    pub source_url: String,
+    pub source_note: String,
+    /// For an entry checked by hand against the office's own page: the day it was checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked: Option<String>,
+}
+
+impl ExecutiveRoster {
+    pub fn parse(text: &str) -> Result<ExecutiveRoster> {
+        let r: ExecutiveRoster = serde_json::from_str(text).context("not a valid executive roster file")?;
+        if r.schema != SCHEMA {
+            bail!("unsupported executive roster schema {} (this govbot reads schema {}); update govbot", r.schema, SCHEMA);
+        }
+        check_code(&r.state)?;
+        for o in &r.officials {
+            if !(o.source_url.starts_with("https://") || o.source_url.starts_with("http://")) {
+                bail!("executive roster entry {} has no source link", o.name);
+            }
+        }
+        Ok(r)
+    }
+}
+
+impl Official {
+    /// In office on `today` (YYYY-MM-DD): started, and the term's last day not passed.
+    pub fn in_office(&self, today: &str) -> bool {
+        (self.start.is_empty() || self.start.as_str() <= today) && (self.end.is_empty() || self.end.as_str() >= today)
+    }
+}
+
+pub fn executive_path(govbot_data: &Path, code: &str) -> PathBuf {
+    roster_dir(govbot_data).join("executive").join(format!("{code}.json"))
+}
+
+/// Read a cached executive roster; an error names the command that fetches it.
+pub fn load_executive(govbot_data: &Path, code: &str) -> Result<ExecutiveRoster> {
+    check_code(code)?;
+    let path = executive_path(govbot_data, code);
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("no executive roster at {}; run `govbot roster --state {code}` first", path.display()))?;
+    ExecutiveRoster::parse(&text).with_context(|| format!("reading {}", path.display()))
+}
+
+/// Download `<url_base>executive/<code>.json`, with ETag caching like the legislator roster.
+/// A jurisdiction with none published yet is `NotPublished`, not an error.
+pub fn fetch_executive(govbot_data: &Path, code: &str, url_base: &str) -> Result<Fetched> {
+    check_code(code)?;
+    let url = format!("{}executive/{code}.json", with_slash(url_base));
+    fetch_into(&url, &executive_path(govbot_data, code), |t| ExecutiveRoster::parse(t).map(|_| ()), true)
+}
+
+/// Install an executive roster built offline (`scripts/build_executive_roster.py`).
+pub fn install_executive_from_text(govbot_data: &Path, text: &str) -> Result<ExecutiveRoster> {
+    let r = ExecutiveRoster::parse(text)?;
+    let dest = executive_path(govbot_data, &r.state);
+    std::fs::create_dir_all(dest.parent().unwrap_or(govbot_data))?;
+    std::fs::write(&dest, text)?;
+    let _ = std::fs::remove_file(etag_path(&dest));
+    Ok(r)
+}
+
+pub fn executive_summary(r: &ExecutiveRoster) -> String {
+    format!("{} executive: {} officials ({})", r.state, r.officials.len(), r.officials.iter().map(|o| o.label.as_str()).collect::<Vec<_>>().join(", "))
 }
 
 /// One stable summary line per roster, used for command output.
@@ -378,5 +504,47 @@ mod tests {
         );
         assert_eq!(server.join().unwrap(), vec![false, true]);
         assert_eq!(load_roster(tmp.path(), "wy").unwrap().people.len(), 1);
+    }
+
+    fn exec_doc(source: &str, end: &str) -> String {
+        serde_json::json!({"schema": 1, "state": "il", "generated_at": "x", "officials": [{"office": "governor", "label": "Governor",
+            "level": "state", "place": "il", "name": "Gus Governor", "start": "2019-01-14", "end": end, "source_url": source, "source_note": "test"}]})
+        .to_string()
+    }
+
+    #[test]
+    fn an_executive_roster_needs_a_source_link_for_every_official_and_knows_who_is_in_office() {
+        assert!(ExecutiveRoster::parse(&exec_doc("", "2027-01-04")).is_err(), "no source, no entry");
+        assert!(ExecutiveRoster::parse(&exec_doc("javascript:alert(1)", "2027-01-04")).is_err());
+        let r = ExecutiveRoster::parse(&exec_doc("https://example.org/x", "2027-01-04")).unwrap();
+        let gov = &r.officials[0];
+        assert!(gov.in_office("2027-01-04"), "the last day still counts");
+        assert!(!gov.in_office("2027-01-05"));
+        assert!(!gov.in_office("2019-01-13"));
+        let tmp = tempfile::tempdir().unwrap();
+        install_executive_from_text(tmp.path(), &exec_doc("https://example.org/x", "")).unwrap();
+        assert_eq!(load_executive(tmp.path(), "il").unwrap().officials[0].name, "Gus Governor");
+        assert!(load_executive(tmp.path(), "us").is_err());
+        assert!(load_executive(tmp.path(), "../x").is_err(), "a code is never a path");
+    }
+
+    #[test]
+    fn a_missing_executive_roster_is_not_published_not_an_error() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 2048];
+            let n = s.read(&mut buf).unwrap();
+            let asked = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or_default().to_string();
+            s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            asked
+        });
+        let tmp = tempfile::tempdir().unwrap();
+        let got = fetch_executive(tmp.path(), "il", &format!("http://127.0.0.1:{port}/roster")).unwrap();
+        assert_eq!(got, Fetched::NotPublished);
+        assert!(server.join().unwrap().contains("GET /roster/executive/il.json"));
+        assert!(!executive_path(tmp.path(), "il").exists());
     }
 }

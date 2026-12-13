@@ -144,6 +144,15 @@ Offline: build the files with `python3 scripts/build_people_roster.py --people-d
 --output /tmp/people.json --by-district /tmp/roster`, then `govbot roster --from-file /tmp/roster/wy.json`
 for each file you want. Rust code reads a roster with `govbot::roster::load_roster(govbot_data, "wy")`.
 
+The same command also saves who holds the elected executive offices, `govbot_data/roster/executive/<code>.json`
+(published at `https://getgovbot.org/roster/executive/<code>.json`): the President and Vice President in `us`
+(from unitedstates/congress-legislators `executive.json`), and a state's statewide officials plus its cities'
+(Chicago's Mayor, City Clerk and City Treasurer) in the state's file, from Open States and, for offices no open
+roster has, `scripts/executive_extra.yml`, where each entry links the office's own page and the day it was
+checked. Every official carries `source_url`. Build them offline with `python3 scripts/build_executive_roster.py
+--people-dir <openstates/people checkout> --congress-executive executive.json --outdir /tmp/executive`, then
+`govbot roster --from-file /tmp/executive/il.json`. A jurisdiction with none published yet prints "none published yet".
+
 ### Audit your politicians: `govbot reps` and `govbot audit`
 
 ```bash
@@ -162,7 +171,10 @@ roll calls missed, and a newest-first feed. Every item carries its citation and 
 confidence; names that cannot be matched safely are listed under `unmatched`, never guessed. An issue
 with no definition in `govbot.yml` is skipped and noted. Each entry also has `attendance`: every roll call
 of the current session (not only the issues'), with each missed one listed and cited. Chicago aldermen are
-read by the council's own voter ids, and items the council flags `routine` count for attendance only. Output shapes: `schemas/govbot.reps.schema.json`,
+read by the council's own voter ids, and items the council flags `routine` count for attendance only. `executives` lists the elected executives of the place (President and Vice President, the state's officials,
+and the city's for a `--ward`) with only what the records show for each office, cited: signatures and vetoes
+(the bill's `executive-*` actions) for a President or Governor, tied Senate votes that passed for the Vice
+President, and council matters a Mayor or City Clerk introduced. Other offices are `covered: false`. Output shapes: `schemas/govbot.reps.schema.json`,
 `schemas/govbot.audit.schema.json`.
 
 ### Built-in issue topics: `govbot issues`

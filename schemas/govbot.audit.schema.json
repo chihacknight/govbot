@@ -149,6 +149,30 @@
           }
         }
       }
+    },
+    "executives": {
+      "type": "object",
+      "required": [
+        "officials",
+        "notes"
+      ],
+      "additionalProperties": false,
+      "description": "The elected executives who govern the place asked about (President and Vice President, the state's statewide officials, and a Chicago ward's city officials), from the executive rosters `govbot roster` downloads. They don't vote on bills, so they get no involvement counts: `did` lists only what the records show for the office. Absent from a `--chamber` audit.",
+      "properties": {
+        "officials": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/executive"
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Why someone is not listed: a roster not downloaded yet, or a term in it that has ended."
+        }
+      }
     }
   },
   "definitions": {
@@ -704,6 +728,185 @@
         "us_senate",
         "alderperson"
       ]
+    },
+    "official": {
+      "type": "object",
+      "required": [
+        "office",
+        "label",
+        "level",
+        "place",
+        "name",
+        "source_url",
+        "source_note"
+      ],
+      "description": "One entry of the executive roster, with the link it came from (Open States, congress-legislators, or the office's own page with the day it was checked).",
+      "properties": {
+        "office": {
+          "type": "string",
+          "description": "president, vice_president, governor, lt_governor, attorney_general, secretary_of_state, comptroller, treasurer, mayor, city_clerk or city_treasurer."
+        },
+        "label": {
+          "type": "string"
+        },
+        "level": {
+          "enum": [
+            "federal",
+            "state",
+            "city"
+          ]
+        },
+        "place": {
+          "type": "string",
+          "description": "us, the state code, or the city's code (chi)."
+        },
+        "name": {
+          "type": "string"
+        },
+        "given": {
+          "type": "string"
+        },
+        "family": {
+          "type": "string"
+        },
+        "party": {
+          "type": "string"
+        },
+        "ocd_person": {
+          "type": "string"
+        },
+        "bioguide": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        },
+        "end": {
+          "type": "string",
+          "description": "Last day of the term, as the source writes it."
+        },
+        "source_url": {
+          "type": "string"
+        },
+        "source_note": {
+          "type": "string"
+        },
+        "checked": {
+          "type": "string",
+          "description": "For an entry checked by hand against the office's own page: the day it was checked."
+        }
+      }
+    },
+    "executive": {
+      "type": "object",
+      "required": [
+        "official",
+        "covered",
+        "did",
+        "by_tag",
+        "notes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "official": {
+          "$ref": "#/definitions/official"
+        },
+        "covered": {
+          "type": "boolean",
+          "description": "Whether the downloaded data records anything this office does (signatures and vetoes for a President or Governor, tied Senate votes for a Vice President, introduced council matters for a Mayor or City Clerk). False: nothing can be shown, which is not the same as nothing done."
+        },
+        "did": {
+          "type": "array",
+          "description": "Newest first.",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "date",
+              "text",
+              "bill",
+              "match",
+              "citation"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "signed",
+                  "vetoed",
+                  "line_item_veto",
+                  "tie_break",
+                  "introduced",
+                  "cosponsored"
+                ]
+              },
+              "date": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string",
+                "description": "The executive action as the record writes it."
+              },
+              "motion": {
+                "type": "string"
+              },
+              "counts": {
+                "type": "object",
+                "properties": {
+                  "yes": {
+                    "type": "integer"
+                  },
+                  "no": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "bill": {
+                "$ref": "#/definitions/bill_ref"
+              },
+              "match": {
+                "type": "object",
+                "required": [
+                  "method"
+                ],
+                "properties": {
+                  "method": {
+                    "enum": [
+                      "executive_action",
+                      "tied_senate_vote",
+                      "sponsor_name"
+                    ]
+                  },
+                  "as_written": {
+                    "type": "string"
+                  }
+                }
+              },
+              "citation": {
+                "$ref": "#/definitions/citation"
+              }
+            }
+          }
+        },
+        "by_tag": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "description": "Per issue, how many items of each kind."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
     }
   }
 }

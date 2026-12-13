@@ -545,4 +545,109 @@ fn the_coverage_counts_name_each_tag_file_they_came_from() {
     assert_eq!(read[0]["file"], d("country:us/state:il/sessions/104th/tags/housing.tag.json"));
     assert_eq!((read[0]["bills"].as_u64(), read[0]["scored"].as_u64(), read[0]["on_issue"].as_u64()), (Some(1), Some(1), Some(1)));
     assert_eq!(a["coverage"]["bills_tagged"], 1);
+/// An executive roster entry; `name` is "Given Family".
+fn official(office: &str, level: &str, place: &str, name: &str, start: &str, end: &str) -> Value {
+    let (given, family) = name.split_once(' ').unwrap();
+    serde_json::json!({"office": office, "label": office, "level": level, "place": place, "name": name, "given": given, "family": family,
+        "party": "", "start": start, "end": end, "source_url": "https://example.org/roster", "source_note": "test"})
+}
+
+fn tagged(ws: &Path, path: &str, ids: &[&str]) {
+    let bills: serde_json::Map<String, Value> = ids.iter().map(|i| (i.to_string(), serde_json::json!({"score": {"final_score": 0.9}}))).collect();
+    write(&ws.join(d(path)), &serde_json::json!({"tag_config": {"threshold": 0.5}, "bills": bills, "scored_bills": ids}).to_string());
+}
+
+#[test]
+fn executives_show_only_what_the_records_show_for_their_office() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("govbot_data");
+    let repos = data.join("repos");
+    let ws = dir.path().join("ws");
+    write(&ws.join("govbot.yml"), "tags:\n  housing:\n    description: rent\n");
+    write(&data.join("roster/il.json"), &serde_json::json!({"schema": 1, "state": "il", "generated_at": "x", "people": []}).to_string());
+    write(&data.join("roster/us.json"), &serde_json::json!({"schema": 1, "state": "us", "generated_at": "x", "people": []}).to_string());
+    write(&data.join("roster/executive/us.json"), &serde_json::json!({"schema": 1, "state": "us", "generated_at": "x", "officials": [
+        official("president", "federal", "us", "Pat President", "2025-01-20", "2029-01-20"),
+        official("vice_president", "federal", "us", "Vic Veep", "2025-01-20", "2029-01-20")]}).to_string());
+    write(&data.join("roster/executive/il.json"), &serde_json::json!({"schema": 1, "state": "il", "generated_at": "x", "officials": [
+        official("governor", "state", "il", "Gus Governor", "2019-01-14", "2027-01-04"),
+        official("comptroller", "state", "il", "Cara Comptroller", "", "2027-01-10"),
+        official("treasurer", "state", "il", "Old Treasurer", "", "2026-01-01"),
+        official("mayor", "city", "chi", "Max Mayor", "2023-05-15", "2027-05-16")]}).to_string());
+
+    // Illinois: HB1 signed, HB2 vetoed, HB3 only sent to the Governor (no executive action yet).
+    for (id, action, class) in [("HB1", "Governor Approved", "executive-signature"), ("HB2", "Governor Vetoed", "executive-veto"), ("HB3", "Sent to the Governor", "executive-receipt")] {
+        let m = serde_json::json!({"legislative_session": "104th", "identifier": id, "title": format!("{id} TITLE"), "classification": ["bill"], "sponsorships": [],
+            "actions": [{"description": "Filed", "date": "2025-02-01", "classification": ["filing"]}, {"description": action, "date": "2025-08-01", "classification": [class]}]});
+        write(&repos.join(d(&format!("il-104th/country:us/state:il/sessions/104th/bills/{id}/metadata.json"))), &m.to_string());
+    }
+    tagged(&ws, "country:us/state:il/sessions/104th/tags/housing.tag.json", &["HB1", "HB2", "HB3"]);
+
+    // Congress: HR1 signed, and passed the Senate on a 50 to 50 tie; S2 tied but failed (no one to credit).
+    let senate = |id: &str, result: &str| {
+        let rows: Vec<Value> = (0..100).map(|i| serde_json::json!({"option": if i < 50 {"yes"} else {"no"}, "voter_name": format!("S{i}"), "note": ""})).collect();
+        serde_json::json!({"id": "v", "chamber": "upper", "vote_event": {"motion_text": "On Passage of the Bill", "start_date": "2025-07-01T12:00:00+00:00", "result": result,
+            "organization": "~{\"classification\": \"upper\"}", "bill_identifier": id, "counts": [], "votes": rows}}).to_string() + "\n"
+    };
+    for (id, result, signed) in [("HR1", "pass", true), ("S2", "fail", false)] {
+        let mut actions = vec![serde_json::json!({"description": "Introduced", "date": "2025-05-01", "classification": []})];
+        if signed {
+            actions.push(serde_json::json!({"description": "Signed by President.", "date": "2025-07-04", "classification": ["executive-signature"]}));
+        }
+        let m = serde_json::json!({"legislative_session": "119", "identifier": id, "title": format!("{id} TITLE"), "classification": ["bill"], "sponsorships": [], "actions": actions});
+        let b = repos.join(d(&format!("usa-legislation/country:us/state:usa/sessions/119/bills/{id}")));
+        write(&b.join("metadata.json"), &m.to_string());
+        write(&b.join("vote_event_logs.jsonl"), &senate(id, result));
+    }
+    tagged(&ws, "country:us/state:usa/sessions/119/tags/housing.tag.json", &["HR1", "S2"]);
+
+    // Chicago: the Mayor introduced O1 (written "Mayor, Max"); O2 is someone else's.
+    for (id, who) in [("O1", "Mayor, Max"), ("O2", "Maxwell, Mayor")] {
+        let m = serde_json::json!({"legislative_session": "2023-2027", "identifier": id, "title": format!("{id} housing"), "classification": ["ordinance"],
+            "from_organization": "~{\"classification\": \"legislature\"}", "extras": {"routine": false},
+            "sponsorships": [{"name": who, "person_id": "ocd-person/elsewhere", "primary": true, "entity_type": "person", "classification": "primary"}],
+            "actions": [{"description": "Introduced", "date": "2025-02-01", "classification": ["introduction"]}]});
+        write(&repos.join(d(&format!("chi-legislation/country:us/state:il/place:chicago/sessions/2023-2027/bills/{id}/metadata.json"))), &m.to_string());
+    }
+    tagged(&ws, "country:us/state:il/place:chicago/sessions/2023-2027/tags/housing.tag.json", &["O1", "O2"]);
+
+    let a = run_audit(dir.path(), &["--state", "il", "--lower", "12", "--ward", "42", "--tags", "housing"]);
+    let ex = &a["executives"];
+    let by = |office: &str| ex["officials"].as_array().unwrap().iter().find(|o| o["official"]["office"] == office).cloned().unwrap_or(Value::Null);
+    let kinds = |v: &Value| v["did"].as_array().unwrap().iter().map(|i| format!("{} {}", i["kind"].as_str().unwrap(), i["bill"]["identifier"].as_str().unwrap())).collect::<Vec<_>>();
+
+    let gov = by("governor");
+    let mut g = kinds(&gov);
+    g.sort();
+    assert_eq!(g, ["signed HB1", "vetoed HB2"], "{gov}");
+    assert_eq!(gov["did"][0]["action"].as_str().unwrap().starts_with("Governor"), true);
+    assert!(gov["did"][0]["citation"]["path"].as_str().unwrap().contains("metadata.json"), "{gov}");
+    assert_eq!(gov["by_tag"]["housing"]["signed"], 1);
+
+    assert_eq!(kinds(&by("president")), ["signed HR1"], "{ex}");
+    let vp = by("vice_president");
+    assert_eq!(kinds(&vp), ["tie_break HR1"], "a tied vote that failed credits no one: {vp}");
+    assert_eq!(vp["did"][0]["counts"]["yes"], 50);
+
+    let mayor = by("mayor");
+    assert_eq!(kinds(&mayor), ["introduced O1"], "{mayor}");
+    assert_eq!(mayor["did"][0]["match"]["as_written"], "Mayor, Max");
+
+    let comp = by("comptroller");
+    assert_eq!(comp["covered"], false, "{comp}");
+    assert_eq!(comp["did"].as_array().unwrap().len(), 0);
+    assert!(by("treasurer").is_null(), "an ended term is not shown as in office: {ex}");
+    assert!(ex["notes"].to_string().contains("Old Treasurer"), "{ex}");
+}
+
+#[test]
+fn executives_say_when_their_roster_is_missing_and_stay_out_of_a_chamber_audit() {
+    let dir = tempfile::tempdir().unwrap();
+    il_workspace(dir.path(), vec![person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12")], "lower", "2026-05-29", &[("Croke", "yes")]);
+    let a = run_audit(dir.path(), &["--state", "il", "--lower", "12", "--tags", "housing"]);
+    assert_eq!(a["executives"]["officials"].as_array().unwrap().len(), 0);
+    let notes = a["executives"]["notes"].to_string();
+    assert!(notes.contains("President and Vice President") && notes.contains("IL executive offices"), "{notes}");
+    let c = run_audit(dir.path(), &["--state", "il", "--chamber", "lower", "--tags", "housing"]);
+    assert_eq!(c["executives"]["notes"].as_array().unwrap().len(), 0, "{c}");
 }
