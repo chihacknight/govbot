@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ISSUES, chipText, issueLabel, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, whatChanged, seats, tagProgress } from "../src/politicians/mine.ts";
+import { ISSUES, chipText, issueLabel, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, whatChanged, saveBlocker, seats, tagProgress } from "../src/politicians/mine.ts";
 
 const p = (name, chamber, district, extra = {}) => ({ ocd_person: name, name, given: "", family: name, party: "Democratic", chamber, district, ...extra });
 
@@ -113,4 +113,20 @@ test("saving the setup again only does what changed", () => {
   assert.equal(whatChanged(base, base, false), "everything", "the data is not here");
   assert.equal(whatChanged({ ...base, scored: undefined }, base, true), "everything", "never scored");
   assert.equal(whatChanged(null, base, true), "everything");
+});
+
+test("the save button says why it is off, first reason first", () => {
+  const ok = { stateName: "Illinois", state: "il", editing: false, changed: true, rosterBusy: false, rosterReady: true, rosterError: false, seats: { lower: 118, upper: 59, cd: 17 }, picked: { lower: true, upper: true, cd: true }, issues: 2 };
+  const why = (x) => saveBlocker({ ...ok, ...x });
+  assert.equal(why({}), "");
+  assert.equal(why({ state: "" }), "Choose where you live.");
+  assert.equal(why({ rosterBusy: true, rosterReady: false }), "Loading the list of Illinois's seats…");
+  assert.equal(why({ rosterReady: false }), "Loading the list of Illinois's seats…", "before the list starts loading");
+  assert.match(why({ rosterReady: false, rosterError: true }), /^Couldn't load Illinois's seats\. Try again/);
+  assert.equal(why({ picked: { lower: true, upper: false, cd: false } }), "Pick your State Senate district.");
+  assert.equal(why({ seats: { lower: 0, upper: 0, cd: 17 }, picked: { lower: false, upper: false, cd: true } }), "", "a chamber with no seats isn't asked for");
+  assert.equal(why({ issues: 0 }), "Choose at least one issue.");
+  assert.equal(why({ editing: true, changed: false }), "No changes yet.", "editing with nothing changed, even when the list failed");
+  assert.equal(why({ editing: true, changed: false, rosterError: true, rosterReady: false }), "No changes yet.");
+  assert.equal(why({ editing: true, changed: true }), "");
 });

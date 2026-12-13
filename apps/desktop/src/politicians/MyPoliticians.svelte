@@ -20,7 +20,7 @@
   import type { BillRef } from "../explorer/explorer.ts";
   import type { Person, Roster } from "../explorer/people.ts";
   import { day, FEED_LABEL, askClaude, billRef, byOffice, coverageLine, gaps, initials, matchNote, missedLine, readAudit, sourceLine, sponsoredFirst, type Audit } from "./audit.ts";
-  import { ISSUES, MINE_KEY, chipText, OURS_KEY, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress, whatChanged, type Mine } from "./mine.ts";
+  import { ISSUES, MINE_KEY, chipText, OURS_KEY, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress, sameWhere, saveBlocker, whatChanged, type Mine } from "./mine.ts";
   import { congress, getCongress, resetCongress } from "./congress.svelte.ts";
 
   type Props = {
@@ -46,6 +46,7 @@
   let draft = $state<Mine>(saved ? { ...saved } : { state: "", lower: "", upper: "", cd: "", issues: [] });
 
   const states = $derived(jurisdictions.filter((j) => /^[a-z]{2}$/.test(j.code)).sort((a, b) => a.name.localeCompare(b.name)));
+  const haveCode = (code: string) => !!jurisdictions.find((j) => j.code === code)?.have;
   const nameOf = (code: string) => jurisdictions.find((j) => j.code === code)?.name ?? code.toUpperCase();
 
   // Rosters: the state's and Congress's, read from this computer, downloaded once if missing.
@@ -103,10 +104,36 @@
     !!draft.state && rosterReady && (!!draft.lower || !lowerSeats.length) && (!!draft.upper || !upperSeats.length) && (!!draft.cd || !cdSeats.length),
   );
 
-  // The address lookup: shown only when asked for; the text is dropped once it's answered.
-  let manualOpen = $state(false);
+  // Where you live, as one box: open while it's being filled in, then a result line with (Change).
+  // Collapsed again as soon as every district is known.
+  let whereEditing = $state(!saved);
+  let issuesOpen = $state(!saved);
+  let lookupFound = $state(false);
+  let wasDone = false;
+  $effect(() => {
+    const d = whereDone;
+    if (d && !wasDone) whereEditing = false;
+    wasDone = d;
+  });
+  const whereShown = $derived(!whereEditing && (whereDone || (!!mine && sameWhere(mine, draft))));
+  const changed = $derived(whatChanged(mine, draft, haveCode(draft.state)) !== "nothing");
+  const blocker = $derived(
+    saveBlocker({
+      stateName: nameOf(draft.state),
+      state: draft.state,
+      editing: !!mine,
+      changed,
+      rosterBusy,
+      rosterReady,
+      rosterError: !!rosterError,
+      seats: { lower: lowerSeats.length, upper: upperSeats.length, cd: cdSeats.length },
+      picked: { lower: !!draft.lower, upper: !!draft.upper, cd: !!draft.cd },
+      issues: draft.issues.length,
+    }),
+  );
+
+  // The address lookup: the click is the consent; the text is dropped once it's answered.
   let address = $state("");
-  let asking = $state(false);
   let wardNearLine = $state(false);
   let wardNote = $state("");
   let looking = $state(false);
@@ -165,14 +192,15 @@
       ].filter(Boolean);
       if (missing.length) {
         lookupNote = `The lookup didn't find your ${missing.join(", ")} district${missing.length > 1 ? "s" : ""}: please pick ${missing.length > 1 ? "them" : "it"} below.`;
-        manualOpen = true;
+      } else {
+        whereEditing = false;
       }
+      lookupFound = true;
       // Answered: the address is dropped. After an error it stays, so it can be tried again.
       address = "";
     } catch (e) {
       lookupError = String(e).replace(/^Error: /, "");
     } finally {
-      asking = false;
       looking = false;
     }
   }
@@ -209,7 +237,6 @@
     });
     return () => void off.then((f) => f());
   });
-  const haveCode = (code: string) => !!jurisdictions.find((j) => j.code === code)?.have;
   /** The person asked for the data in this session, so Congress may download without asking again. */
   let startedHere = $state(false);
   async function getData() {
@@ -409,7 +436,33 @@
     tagDone = {};
     tagLine = {};
     confirmForget = false; // a question about the old setup
+    whereEditing = false;
+    issuesOpen = false;
+    lookupFound = false;
+    lookupNote = "";
+    lookupError = "";
+    address = "";
     void go("where");
+  }
+  /** Leave the form without writing anything. */
+  function cancelEdit() {
+    if (!mine) return;
+    draft = { ...mine };
+    lookupFound = false;
+    lookupNote = "";
+    lookupError = "";
+    address = "";
+    void go("done");
+  }
+  /** Back to the saved districts after starting to change them. */
+  function keepPlace() {
+    if (!mine) return;
+    draft = { ...draft, state: mine.state, lower: mine.lower, upper: mine.upper, cd: mine.cd, ward: mine.ward };
+    wardNearLine = false;
+    wardNote = "";
+    lookupFound = false;
+    lookupNote = "";
+    whereEditing = false;
   }
   // Topics govbot added for this tab, remembered even when the setup changed meanwhile (Change),
   // but not once Forget me was asked for (`forgets`): that run's topics were removed already.
@@ -443,7 +496,9 @@
     tagDone = {};
     tagLine = {};
     address = "";
-    manualOpen = false;
+    whereEditing = true;
+    issuesOpen = true;
+    lookupFound = false;
     lookupError = "";
     lookupNote = "";
     getError = "";
@@ -662,119 +717,135 @@
 
 <div class="intro">
   <h1 bind:this={heading} tabindex="-1">
-    {step === "done" ? "Your politicians" : step === "get" ? "Getting your politicians" : "Audit your politicians"}
+    {step === "done" ? "Your politicians" : step === "get" ? "Getting your politicians" : mine ? "Change your setup" : "Audit your politicians"}
   </h1>
 </div>
+
+{#snippet wardBox()}
+  {#if draft.ward}
+    <p class="note ward">Chicago ward {draft.ward}, from the City of Chicago's ward map (<a href="https://data.cityofchicago.org/d/p293-wvbd" target="_blank" rel="noopener">source</a>), matched on this computer.{#if wardNearLine} Your address is close to a ward line, so check the ward on <a href="https://www.chicago.gov/city/en/depts/dgs/provdrs/ward_boundaries.html" target="_blank" rel="noopener">chicago.gov</a>.{/if}</p>
+  {:else if wardNote}<p class="note ward">{wardNote}</p>{/if}
+{/snippet}
 
 {#if step === "where" || step === "issues"}
   {#if forgetError}<p class="error" role="alert">{forgetError}</p>{/if}
   <section class="pane">
+    {#if mine}<p class="editing">You are editing. Nothing changes until you press Save changes.</p>{/if}
     <h2 class="sec">Where do you live?</h2>
-    <div class="address">
-      <form class="address-form" onsubmit={(e) => { e.preventDefault(); if (asking) void lookUp(); else if (address.trim()) asking = true; }}>
-        <label class="field" for="address">Your address</label>
-        <div class="row">
-          <input id="address" type="text" bind:value={address} oninput={() => (asking = false)} placeholder="Street, city, state, ZIP" aria-describedby="address-notice" autocomplete="off" spellcheck="false" />
-          {#if !asking}<button class="primary sm" disabled={looking || !address.trim()}>Look up</button>{/if}
-        </div>
-        <!-- Asked on Enter, before anything is sent. -->
-        {#if asking}
-          <p class="notice" id="address-notice" role="alert">Look this up with the U.S. Census? Only the address is sent; it isn't saved.</p>
+    {#if whereShown}
+      <div class="result" role="group" aria-label="Where you live">
+        <p class="found">
+          <strong>{[nameOf(draft.state), draft.lower && `State House ${draft.lower}`, draft.upper && `State Senate ${draft.upper}`, draft.cd && `U.S. House ${draft.cd}`, draft.ward && `Chicago ward ${draft.ward}`].filter(Boolean).join(" · ")}</strong>
+          <button class="link" onclick={() => (whereEditing = true)}>(Change)</button>
+        </p>
+        {#if lookupFound}<p class="small">Found from your address. The address was not saved.</p>{/if}
+        {@render wardBox()}
+      </div>
+    {:else}
+      <div class="choices">
+        <form class="address-form" onsubmit={(e) => { e.preventDefault(); if (address.trim() && !looking) void lookUp(); }}>
+          <h3>Look up by address</h3>
+          <label class="field" for="address">Your address (street, city, state, ZIP)</label>
+          <input id="address" type="text" bind:value={address} placeholder="Street, city, state, ZIP" aria-describedby="address-notice" autocomplete="off" spellcheck="false" />
           <div class="row">
-            <button class="primary sm" disabled={looking}>{looking ? "Looking up…" : "Yes, look it up"}</button>
+            <button class="primary sm" disabled={looking || !address.trim()}>{looking ? "Looking up…" : "Send to the Census and find my districts"}</button>
             {#if looking}<span class="small" role="status">{lookupStatus}</span>{/if}
-            <button type="button" class="ghost sm" disabled={looking} onclick={() => { asking = false; address = ""; manualOpen = true; }}>No, pick my districts</button>
           </div>
-        {:else}
-          <p class="small" id="address-notice">Nothing is sent until you say yes.</p>
-        {/if}
-      </form>
-      {#if lookupError}<p class="error" role="alert">{lookupError}</p>{/if}
-      {#if lookupNote}<p class="note" role="alert">{lookupNote}</p>{/if}
-    </div>
-    {#if draft.ward}
-      <p class="note ward">
-        Chicago ward {draft.ward}, from the City of Chicago's ward map
-        (<a href="https://data.cityofchicago.org/d/p293-wvbd" target="_blank" rel="noopener">source</a>), matched on this computer.
-        {#if wardNearLine}Your address is close to a ward line, so check the ward on <a href="https://www.chicago.gov/city/en/depts/dgs/provdrs/ward_boundaries.html" target="_blank" rel="noopener">chicago.gov</a>.{/if}
-      </p>
-    {:else if wardNote}<p class="note ward">{wardNote}</p>{/if}
-    {#if whereDone && !manualOpen}
-      <p class="note found">
-        {[nameOf(draft.state), draft.lower && `State House ${draft.lower}`, draft.upper && `State Senate ${draft.upper}`, draft.cd && `U.S. House ${draft.cd}`].filter(Boolean).join(" · ")}
-      </p>
-    {/if}
-    <details class="manual" bind:open={manualOpen}>
-      <summary>Pick your state and districts by hand</summary>
-    <label class="field">
-      <span>State</span>
-      <select bind:value={draft.state} onchange={() => { draft.lower = draft.upper = draft.cd = ""; draft.ward = undefined; wardNearLine = false; wardNote = ""; }}>
-        <option value="" disabled>Choose a state</option>
-        {#each states as s (s.code)}<option value={s.code}>{s.name}</option>{/each}
-      </select>
-    </label>
-    {#if draft.state}
-      {#if rosterBusy}
-        <p class="note">Reading who holds each seat in {nameOf(draft.state)}…</p>
-      {:else if rosterError}
-        <p class="error" role="alert">{rosterError.replace(/^Error: /, "")}</p>
-        <button class="ghost sm" onclick={() => loadRosters(draft.state)}>Try again</button>
-      {:else}
-        <div class="grid">
-          {#if lowerSeats.length}
-            <label class="field">
-              <span>State House district</span>
-              <select bind:value={draft.lower}>
-                <option value="" disabled>Choose</option>
-                {#each lowerSeats as s (s.district)}<option value={s.district}>{s.district} · {s.holder}</option>{/each}
-              </select>
-            </label>
-          {/if}
-          {#if upperSeats.length}
-            <label class="field">
-              <span>State Senate district</span>
-              <select bind:value={draft.upper}>
-                <option value="" disabled>Choose</option>
-                {#each upperSeats as s (s.district)}<option value={s.district}>{s.district} · {s.holder}</option>{/each}
-              </select>
-            </label>
-          {/if}
-          {#if cdSeats.length}
-            <label class="field">
-              <span>U.S. House district</span>
-              <select bind:value={draft.cd}>
-                <option value="" disabled>Choose</option>
-                {#each cdSeats as s (s.district)}<option value={s.district}>{s.district} · {s.holder}</option>{/each}
-              </select>
-            </label>
+          <p class="notice" id="address-notice">Govbot asks the U.S. Census which districts this address is in. The address is sent once and not saved. Only your districts are kept.</p>
+          {#if lookupError}<p class="error" role="alert">{lookupError}</p>{/if}
+        </form>
+        <div class="by-hand">
+          <h3>Or choose by hand</h3>
+          <label class="field">
+            <span>State</span>
+            <select bind:value={draft.state} onchange={() => { draft.lower = draft.upper = draft.cd = ""; draft.ward = undefined; wardNearLine = false; wardNote = ""; lookupFound = false; lookupNote = ""; }}>
+              <option value="" disabled>Choose a state</option>
+              {#each states as s (s.code)}<option value={s.code}>{s.name}</option>{/each}
+            </select>
+          </label>
+          {#if mine && draft.state !== mine.state}<p class="small">Changing the state clears your districts until you pick the new ones.</p>{/if}
+          {#if draft.state}
+            {#if rosterBusy}
+              <p class="note">Reading who holds each seat in {nameOf(draft.state)}…</p>
+            {:else if rosterError}
+              <p class="error" role="alert">{rosterError.replace(/^Error: /, "")}</p>
+              <button class="ghost sm" onclick={() => loadRosters(draft.state)}>Try again</button>
+            {:else}
+              {#if lowerSeats.length}
+                <label class="field">
+                  <span>State House district</span>
+                  <select bind:value={draft.lower}>
+                    <option value="" disabled>Choose</option>
+                    {#each lowerSeats as s (s.district)}<option value={s.district}>{s.district} · {s.holder}</option>{/each}
+                  </select>
+                </label>
+              {/if}
+              {#if upperSeats.length}
+                <label class="field">
+                  <span>State Senate district</span>
+                  <select bind:value={draft.upper}>
+                    <option value="" disabled>Choose</option>
+                    {#each upperSeats as s (s.district)}<option value={s.district}>{s.district} · {s.holder}</option>{/each}
+                  </select>
+                </label>
+              {/if}
+              {#if cdSeats.length}
+                <label class="field">
+                  <span>U.S. House district</span>
+                  <select bind:value={draft.cd}>
+                    <option value="" disabled>Choose</option>
+                    {#each cdSeats as s (s.district)}<option value={s.district}>{s.district} · {s.holder}</option>{/each}
+                  </select>
+                </label>
+              {/if}
+              {#each [[lowerSeats, `${nameOf(draft.state)}'s list of legislators has no State House (or Assembly) seats, so that card is left out.`], [upperSeats, `${nameOf(draft.state)}'s list of legislators has no State Senate seats, so that card is left out.`], [cdSeats, rosters.us?.length ? `Congress's list has no U.S. House seat for ${nameOf(draft.state)}, so that card is left out.` : "Congress's list of members isn't on this computer, so the U.S. House card is left out."]] as [list, note] (note)}
+                {#if !(list as unknown[]).length}<p class="small">{note}</p>{/if}
+              {/each}
+            {/if}
           {/if}
         </div>
-        {#each [[lowerSeats, `${nameOf(draft.state)}'s list of legislators has no State House (or Assembly) seats, so that card is left out.`], [upperSeats, `${nameOf(draft.state)}'s list of legislators has no State Senate seats, so that card is left out.`], [cdSeats, rosters.us?.length ? `Congress's list has no U.S. House seat for ${nameOf(draft.state)}, so that card is left out.` : "Congress's list of members isn't on this computer, so the U.S. House card is left out."]] as [list, note] (note)}
-          {#if !(list as unknown[]).length}<p class="small">{note}</p>{/if}
-        {/each}
+      </div>
+      {#if lookupFound}<p class="small">Found from your address. The address was not saved.</p>{/if}
+      {#if lookupNote}<p class="note" role="alert">{lookupNote}</p>{/if}
+      {@render wardBox()}
+      {#if mine && !sameWhere(mine, draft)}
+        <button class="link" onclick={keepPlace}>(Keep my saved place)</button>
       {/if}
     {/if}
 
+    {#if whereShown}
+      <h2 class="sec">What do you care about?</h2>
+      {#if mine && !issuesOpen}
+        <p class="found">
+          <strong>{draft.issues.map(chipText).join(", ") || "None chosen"}</strong>
+          <button class="link" onclick={() => (issuesOpen = true)}>(Change)</button>
+        </p>
+      {:else}
+        <p class="lede">Choose a few. Govbot finds the bills about them on your computer.</p>
+        <div class="chips" role="group" aria-label="Issues">
+          {#each ISSUES as t (t)}
+            <button class="chip" aria-pressed={draft.issues.includes(t)} onclick={() => toggle(t)}>{#if draft.issues.includes(t)}<span aria-hidden="true">✓&nbsp;</span>{/if}{chipText(t)}</button>
+          {/each}
+          {#each draft.issues.filter((t) => !(ISSUES as readonly string[]).includes(t)) as t (t)}
+            <button class="chip" aria-pressed="true" onclick={() => toggle(t)}><span aria-hidden="true">✓&nbsp;</span>{chipText(t)}</button>
+          {/each}
+        </div>
+        <form class="row" onsubmit={(e) => { e.preventDefault(); addOther(); }}>
+          <input type="text" bind:value={other} placeholder="Something else, e.g. renter protections" aria-label="Another issue" />
+          <button class="ghost sm" disabled={!issueTag(other)}>Add</button>
+        </form>
+      {/if}
+    {/if}
 
-    </details>
-
-    <h2 class="sec">What do you care about?</h2>
-    <p class="lede">Choose a few. Govbot finds the bills about them on your computer.</p>
-    <div class="chips" role="group" aria-label="Issues">
-      {#each ISSUES as t (t)}
-        <button class="chip" aria-pressed={draft.issues.includes(t)} onclick={() => toggle(t)}>{#if draft.issues.includes(t)}<span aria-hidden="true">✓&nbsp;</span>{/if}{chipText(t)}</button>
-      {/each}
-      {#each draft.issues.filter((t) => !(ISSUES as readonly string[]).includes(t)) as t (t)}
-        <button class="chip" aria-pressed="true" onclick={() => toggle(t)}><span aria-hidden="true">✓&nbsp;</span>{chipText(t)}</button>
-      {/each}
-    </div>
-    <form class="row" onsubmit={(e) => { e.preventDefault(); addOther(); }}>
-      <input type="text" bind:value={other} placeholder="Something else, e.g. renter protections" aria-label="Another issue" />
-      <button class="ghost sm" disabled={!issueTag(other)}>Add</button>
-    </form>
     <div class="actions">
-      <button class="primary" disabled={!whereDone || !draft.issues.length} onclick={save}>Show my politicians</button>
+      {#if mine}<button class="ghost" onclick={cancelEdit}>Cancel</button>{/if}
+      <button class="primary" disabled={!!blocker} aria-describedby="save-why" onclick={save}>{mine ? "Save changes" : "Show my politicians"}</button>
     </div>
+    <p class="why" id="save-why" role="status">
+      {blocker}
+      {#if rosterError && draft.state && !rosterBusy}<button class="link" onclick={() => loadRosters(draft.state)}>Try again</button>{/if}
+    </p>
+    <p class="small">Your address is never stored. Govbot keeps your state and districts, your issues, and the bills it found, all on this computer. Forget me removes them.</p>
   </section>
 {:else if step === "get"}
   <section class="pane">
@@ -787,7 +858,7 @@
     {#if getError && !getting}<p class="error" role="alert">Didn't finish: {getError}</p>{/if}
     <div class="actions">
       <button class="ghost" onclick={() => go("where")} disabled={getting}>Back</button>
-      {#if !getting}<button class="primary" onclick={getData}>Get the data and show my politicians</button>{/if}
+      {#if !getting && (getError || !startedHere)}<button class="primary" onclick={getData}>{getError ? "Try again" : "Continue getting the data"}</button>{/if}
     </div>
   </section>
 {:else if mine}
@@ -995,9 +1066,6 @@
   .field select {
     max-width: 420px;
   }
-  .grid .field select {
-    max-width: 100%;
-  }
   .grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1006,13 +1074,37 @@
   .address {
     margin: 6px 0 4px;
   }
-  .manual {
-    margin: 10px 0 4px;
+  .choices {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 22px;
+    align-items: start;
   }
-  .manual summary {
-    cursor: pointer;
-    font-size: 14px;
-    color: var(--gb-link, var(--gb-primary));
+  @media (max-width: 760px) {
+    .choices {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .choices h3 {
+    font-size: 15px;
+    margin: 0 0 6px;
+  }
+  .by-hand .field select {
+    max-width: 100%;
+  }
+  .result {
+    margin: 0 0 4px;
+  }
+  .editing {
+    margin: 0 0 12px;
+    font-weight: 600;
+  }
+  .why {
+    min-height: 1.4em;
+    margin: 8px 0 0;
+    text-align: right;
+    font-size: 13px;
+    color: var(--gb-text-muted);
   }
   .sec {
     font-size: 20px;
@@ -1196,6 +1288,10 @@
   .address-form .field {
     display: block;
     margin: 8px 0 4px;
+  }
+  .address-form input[type="text"] {
+    width: 100%;
+    margin-bottom: 10px;
   }
   .what {
     display: flex;
