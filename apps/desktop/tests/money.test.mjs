@@ -86,8 +86,9 @@ test("the shares, and a cycle other than the current one", () => {
 test("a tie at the top says how many, not who", () => {
   assert.equal(tieNote(d), "");
   assert.equal(tieNote({ ...d, pacs_at_top: 1 }), "");
-  assert.equal(tieNote({ ...d, pacs_at_top: 14 }), "14 committees gave $5.0K each, the most; 3 are listed.");
-  assert.equal(tieNote({ ...d, pacs_at_top: 2 }), "2 committees gave $5.0K each, the most.");
+  assert.equal(tieNote({ ...d, pacs_at_top: 14, pacs_read: { rows: 121, of: 121 } }), "14 committees gave $5.0K each, the most; 3 are listed.");
+  assert.equal(tieNote({ ...d, pacs_at_top: 2, pacs_read: { rows: 121, of: 121 } }), "2 committees gave $5.0K each, the most.");
+  assert.equal(tieNote({ ...d, pacs_at_top: 15, pacs_read: { rows: 100, of: 733 } }), "At least 15 committees gave $5.0K each, the most; 3 are listed.");
   assert.equal(tieNote({ ...d, top_pacs: [], pacs_at_top: 3 }), "");
 });
 
