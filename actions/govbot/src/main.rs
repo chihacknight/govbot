@@ -105,10 +105,12 @@ enum Command {
     /// `govbot index bills` builds each cloned repo's keyword index under
     /// <govbot-dir>/index/<repo>/bills/, skipping a repo whose index is current. Prints
     /// `{repos:[{repo, kind, added, changed, removed, bm25}]}`; progress goes to stderr.
-    /// People have no index yet, so `people` only reports.
+    /// People have no index yet, so `people` only reports. One build runs at a time per
+    /// data folder; stopping one is safe, and running it again resumes.
+    /// `govbot index status` shows each repo's index and how the last build went.
     Index {
-        /// Which index: bills | people | all
-        #[arg(value_parser = ["bills", "people", "all"], default_value = "all")]
+        /// Which index: bills | people | all, or status
+        #[arg(value_parser = ["bills", "people", "all", "status"], default_value = "all")]
         kind: String,
 
         /// Directory containing repos/ (default: $CWD/govbot_data, or GOVBOT_DIR env var)
@@ -126,6 +128,10 @@ enum Command {
         /// List bill ids instead of counts
         #[arg(long)]
         ids: bool,
+
+        /// Repos to build at once (default: GOVBOT_JOBS, else one per core as memory allows, at most 4)
+        #[arg(long)]
+        jobs: Option<usize>,
     },
 
     /// Query cloned legislation and get back a bounded, cited JSON answer.
@@ -3229,9 +3235,19 @@ async fn real_main() -> anyhow::Result<()> {
             dry_run,
             commit_manifest,
             ids,
+            jobs,
         }) => {
             let repos_dir = get_govbot_dir(govbot_dir)?;
             let index_root = repos_dir.parent().unwrap_or(&repos_dir).join("index");
+            if kind == "status" {
+                if dry_run || commit_manifest || ids || jobs.is_some() {
+                    anyhow::bail!("`govbot index status` takes only --govbot-dir.");
+                }
+                let out = govbot::index::job::status(&repos_dir, &index_root);
+                println!("{}", serde_json::to_string_pretty(&out)?);
+                return Ok(());
+            }
+            let jobs = govbot::index::job::jobs(jobs)?;
             let kinds = govbot::index::kinds_for(&kind);
             let mode = if dry_run {
                 govbot::index::Mode::DryRun
@@ -3240,8 +3256,16 @@ async fn real_main() -> anyhow::Result<()> {
             } else {
                 govbot::index::Mode::Build
             };
-            let out = govbot::index::run(&repos_dir, &index_root, &kinds, mode, ids)?;
+            let out = govbot::index::run(&repos_dir, &index_root, &kinds, mode, ids, jobs)?;
             println!("{out}");
+            let failed = govbot::index::failed_repos(&out);
+            if !failed.is_empty() {
+                anyhow::bail!(
+                    "{} repo(s) could not be indexed: {}. The others were; run `govbot index bills` again to retry.",
+                    failed.len(),
+                    failed.join(", ")
+                );
+            }
             Ok(())
         }
         Some(cmd @ Command::Query { .. }) => {

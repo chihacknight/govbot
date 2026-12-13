@@ -32,7 +32,13 @@ fn ids(out: &Value) -> Vec<String> {
 #[test]
 fn ranks_passages_by_their_words() {
     let data = indexed();
-    let out = passages(data.path(), &["--jurisdiction", "wy,gu", "--text", "residential building permit timeline", "--limit", "2"]);
+    let mut out = passages(data.path(), &["--jurisdiction", "wy,gu", "--text", "residential building permit timeline", "--limit", "2"]);
+    for c in out["coverage"].as_array_mut().unwrap() {
+        for r in c["repos"].as_array_mut().unwrap() {
+            assert!(r["built_at"].is_string());
+            r["built_at"] = "[built_at]".into(); // a time, different every run
+        }
+    }
     insta::assert_json_snapshot!("permit_timeline", out);
 }
 

@@ -13,6 +13,7 @@ expression: out
         {
           "bills": 1,
           "bills_without_text": 9,
+          "built_at": "[built_at]",
           "commit": null,
           "index": "ready",
           "passages": 15,
@@ -26,6 +27,7 @@ expression: out
         {
           "bills": 0,
           "bills_without_text": 5,
+          "built_at": "[built_at]",
           "commit": null,
           "index": "ready",
           "passages": 0,

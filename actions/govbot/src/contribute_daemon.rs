@@ -123,23 +123,31 @@ pub fn is_due(s: Option<&JobState>, every: ChronoDuration, now: DateTime<Utc>) -
 
 /// Append one event line to `<home>/events.jsonl` and echo it to stderr.
 pub fn event(home: &Path, kind: &str, fields: serde_json::Value) {
-    let mut v = serde_json::json!({ "at": Utc::now(), "event": kind });
-    if let (Some(o), Some(f)) = (v.as_object_mut(), fields.as_object()) {
-        o.extend(f.clone());
-    }
-    let line = v.to_string();
+    let line = append_event(home, kind, fields);
     // On a terminal, show it; as a service, events.jsonl is the record (the journal or launchd
     // log then holds only real errors, and doesn't grow with every poll).
     if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
         eprintln!("{line}");
     }
-    let path = home.join("events.jsonl");
+}
+
+/// Append `{"at", "event": kind, ...fields}` to `<dir>/events.jsonl` and return the line. Past
+/// [`EVENTS_MAX_BYTES`] the file moves to `events.jsonl.1` first. Best effort: an event that
+/// can't be written (a full disk) is dropped, never an error. Also used by `govbot index`.
+pub fn append_event(dir: &Path, kind: &str, fields: serde_json::Value) -> String {
+    let mut v = serde_json::json!({ "at": Utc::now(), "event": kind });
+    if let (Some(o), Some(f)) = (v.as_object_mut(), fields.as_object()) {
+        o.extend(f.clone());
+    }
+    let line = v.to_string();
+    let path = dir.join("events.jsonl");
     if fs::metadata(&path).is_ok_and(|m| m.len() > EVENTS_MAX_BYTES) {
-        let _ = fs::rename(&path, home.join("events.jsonl.1"));
+        let _ = fs::rename(&path, dir.join("events.jsonl.1"));
     }
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(f, "{line}");
     }
+    line
 }
 
 /// events.jsonl moves to events.jsonl.1 (replacing the older one) past this size.

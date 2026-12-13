@@ -57,6 +57,66 @@ pub fn open_current(kind_dir: &Path) -> Result<Option<Bm25Index>> {
     current_dir(kind_dir).map(|dir| Bm25Index::open(&dir)).transpose()
 }
 
+/// What a search, or `govbot index status`, can do with one repo's index.
+pub enum IndexState {
+    /// Built from the commit the repo is on (or the repo isn't a git checkout).
+    Ready(Bm25Index),
+    /// Built from an older commit: still searchable, but the newest text may be missing.
+    Outdated(Bm25Index),
+    /// Never built.
+    Missing,
+    /// Made by another govbot version, or damaged; the message says which.
+    Unreadable(String),
+}
+
+impl IndexState {
+    /// The word `query passages` and `index status` report.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            IndexState::Ready(_) => "ready",
+            IndexState::Outdated(_) => "outdated",
+            IndexState::Missing => "missing",
+            IndexState::Unreadable(_) => "unreadable",
+        }
+    }
+}
+
+impl IndexState {
+    /// One repo's line in `query passages`' coverage and in `govbot index status`.
+    pub fn row(&self, repo: &str) -> serde_json::Value {
+        let mut row = serde_json::json!({ "repo": repo, "index": self.as_str() });
+        match self {
+            IndexState::Ready(index) | IndexState::Outdated(index) => {
+                let m = &index.meta;
+                row["commit"] = serde_json::json!(m.commit.as_deref().map(scan::short_sha));
+                row["bills"] = serde_json::json!(m.bills);
+                row["bills_without_text"] = serde_json::json!(m.bills_without_text);
+                row["passages"] = serde_json::json!(m.docs - m.bills);
+                row["built_at"] = serde_json::json!(m.built_at);
+            }
+            IndexState::Unreadable(e) => row["error"] = serde_json::json!(e),
+            IndexState::Missing => {}
+        }
+        row
+    }
+}
+
+/// The state of `repo_dir`'s bills index in `kind_dir`.
+pub fn index_state(repo_dir: &Path, kind_dir: &Path) -> IndexState {
+    match open_current(kind_dir) {
+        Err(e) => IndexState::Unreadable(format!("{e:#}")),
+        Ok(None) => IndexState::Missing,
+        Ok(Some(index)) => {
+            let head = scan::head_commit_id(repo_dir);
+            if index.meta.commit.is_some() && index.meta.commit != head {
+                IndexState::Outdated(index)
+            } else {
+                IndexState::Ready(index)
+            }
+        }
+    }
+}
+
 /// See the module docs. `None` for a repo without a commit.
 fn index_key(commit: Option<&str>, sessions: &[String], opts: Options) -> Option<String> {
     let commit = commit?;

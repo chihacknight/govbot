@@ -35,7 +35,7 @@ use serde_json::{json, Value};
 use super::ocd::Jurisdiction;
 use super::scan;
 use crate::index::bills::bm25::{Bm25Index, DocKind};
-use crate::index::bills::build::open_current;
+use crate::index::bills::build::{index_state, IndexState};
 use crate::index::bills::tokenize;
 use crate::index::store::{kind_dir, IndexKind};
 
@@ -87,37 +87,29 @@ pub fn run(
             caveats.push(format!("Nothing is downloaded for {}: run `govbot clone {}`.", j.locale, j.locale));
         }
         for (repo, _) in roots {
-            let head = scan::head_commit_id(&repos_dir.join(&repo));
-            match open_current(&kind_dir(index_root, &repo, IndexKind::Bills)) {
+            let state = index_state(&repos_dir.join(&repo), &kind_dir(index_root, &repo, IndexKind::Bills));
+            repos.push(state.row(&repo));
+            let index = match state {
                 // Made by another govbot version, or damaged: skip it, say so, answer from the rest.
-                Err(e) => {
+                IndexState::Unreadable(e) => {
                     caveats.push(format!("{repo}'s search index can't be read, so its bills were not searched ({e})."));
-                    repos.push(json!({ "repo": repo, "index": "unreadable" }));
+                    continue;
                 }
-                Ok(None) => {
+                IndexState::Missing => {
                     caveats.push(format!(
                         "{repo} has no search index yet, so its bills were not searched: run `govbot index bills`."
                     ));
-                    repos.push(json!({ "repo": repo, "index": "missing" }));
+                    continue;
                 }
-                Ok(Some(index)) => {
-                    let outdated = index.meta.commit.is_some() && index.meta.commit != head;
-                    if outdated {
-                        caveats.push(format!(
-                            "{repo}'s search index is older than its data, so the newest bill text may be missing: run `govbot index bills`."
-                        ));
-                    }
-                    repos.push(json!({
-                        "repo": repo,
-                        "index": if outdated { "outdated" } else { "ready" },
-                        "commit": index.meta.commit.as_deref().map(scan::short_sha),
-                        "bills": index.meta.bills,
-                        "bills_without_text": index.meta.bills_without_text,
-                        "passages": index.meta.docs - index.meta.bills,
-                    }));
-                    sources.push(Source { state: j.locale.clone(), repo, index });
+                IndexState::Outdated(index) => {
+                    caveats.push(format!(
+                        "{repo}'s search index is older than its data, so the newest bill text may be missing: run `govbot index bills`."
+                    ));
+                    index
                 }
-            }
+                IndexState::Ready(index) => index,
+            };
+            sources.push(Source { state: j.locale.clone(), repo, index });
         }
         coverage.push(json!({ "jurisdiction": j.locale, "repos": repos }));
     }

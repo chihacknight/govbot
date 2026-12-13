@@ -5,9 +5,14 @@
 
 pub mod bills;
 pub mod catalog;
+pub mod job;
 pub mod store;
 
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::Instant;
 
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -34,47 +39,125 @@ pub enum Mode {
     Build,
 }
 
-/// Report (and in [`Mode::Build`] build) every cloned repo under `repos_dir`.
+/// Report (and in [`Mode::Build`] build) every cloned repo under `repos_dir`, `jobs` repos at
+/// a time (see [`job`] for the lock, the event log and stopping).
 ///
 /// `index_root` is `<govbot_data>/index`. Returns `{repos:[{repo, kind, added, changed,
-/// removed}]}`; when bills are built each bills row also has `bm25` (see
-/// [`bills::build::BuildReport`]). Progress goes to stderr.
-pub fn run(repos_dir: &Path, index_root: &Path, kinds: &[IndexKind], mode: Mode, ids: bool) -> Result<Value> {
-    let mut rows = Vec::new();
-    for repo in store::repo_folders_present(repos_dir) {
-        let repo_dir = repos_dir.join(&repo);
-        let current = store::current_inputs(&repo_dir, repos_dir)?;
-        for &kind in kinds {
-            let kind_dir = store::kind_dir(index_root, &repo, kind);
-            let old = Manifest::load(&kind_dir)?;
-            let diff = Diff::between(old.as_ref(), &current);
-            let mut row = json!({
-                "repo": repo,
-                "kind": kind.dir_name(),
-                "added": if ids { json!(diff.added) } else { json!(diff.added.len()) },
-                "changed": if ids { json!(diff.changed) } else { json!(diff.changed.len()) },
-                "removed": if ids { json!(diff.removed) } else { json!(diff.removed.len()) },
-            });
-            let record = match (mode, kind) {
-                (Mode::DryRun, _) => false,
-                (Mode::CommitManifest, _) => true,
-                (Mode::Build, IndexKind::Bills) => {
-                    eprintln!("Indexing bill text in {repo}...");
-                    let report = bills::build::build_repo(repos_dir, &kind_dir, &repo, bills::bm25::DEFAULT_MEMORY_BUDGET)?;
-                    eprintln!(
-                        "  {repo}: {} ({} bills, {} passages, {:.1} s)",
-                        report.status, report.bills, report.passages, report.seconds
-                    );
-                    row["bm25"] = serde_json::to_value(&report)?;
-                    true // reached only when the build succeeded
-                }
-                (Mode::Build, IndexKind::People) => false, // no builder yet
+/// removed}]}`, in repo order; when bills are built each bills row also has `bm25` (see
+/// [`bills::build::BuildReport`]), or `bm25: {status: "failed", error}` for a repo that could
+/// not be built: the others still are, and [`failed_repos`] counts them. Progress goes to stderr.
+pub fn run(repos_dir: &Path, index_root: &Path, kinds: &[IndexKind], mode: Mode, ids: bool, jobs: usize) -> Result<Value> {
+    let repos = store::repo_folders_present(repos_dir);
+    let _lock = if mode == Mode::DryRun { None } else { Some(job::take_lock(index_root)?) };
+    let started = Instant::now();
+    if mode == Mode::Build {
+        job::event(index_root, "start", json!({ "pid": std::process::id(), "jobs": jobs, "repos": repos.len() }));
+    }
+
+    // Workers take the next repo until none are left; each result lands in its repo's slot.
+    let next = AtomicUsize::new(0);
+    let slots: Vec<Mutex<Option<Result<Vec<Value>>>>> = repos.iter().map(|_| Mutex::new(None)).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.clamp(1, repos.len().max(1)) {
+            let worker = || loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(repo) = repos.get(i) else { break };
+                let rows = index_repo(repos_dir, index_root, repo, kinds, mode, ids);
+                *slots[i].lock().expect("a worker panicked") = Some(rows);
             };
-            if record && (old.is_none() || !diff.is_empty()) {
-                Manifest::new(kind, current.clone()).save(&kind_dir)?;
+            // The builder's regexes and git reads want more than a spawned thread's default stack.
+            std::thread::Builder::new().stack_size(16 << 20).spawn_scoped(scope, worker).expect("starting a worker");
+        }
+    });
+
+    let mut rows = Vec::new();
+    let mut counts = BTreeMap::<String, u64>::new();
+    for slot in slots {
+        for row in slot.into_inner().expect("a worker panicked").expect("every repo was taken")? {
+            if let Some(status) = row["bm25"]["status"].as_str() {
+                *counts.entry(status.to_string()).or_default() += 1;
             }
             rows.push(row);
         }
     }
+    if mode == Mode::Build {
+        job::event(index_root, "finish", json!({ "seconds": started.elapsed().as_secs_f64(), "repos": counts }));
+    }
     Ok(json!({ "repos": rows }))
+}
+
+/// Repos whose bills index failed to build in a [`run`] result.
+pub fn failed_repos(result: &Value) -> Vec<String> {
+    result["repos"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["bm25"]["status"] == "failed")
+        .filter_map(|r| r["repo"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// One repo's rows. In [`Mode::Build`] a failure to build its bills index is a row, not an
+/// error, so one bad repo doesn't stop the rest; other modes return the error.
+fn index_repo(repos_dir: &Path, index_root: &Path, repo: &str, kinds: &[IndexKind], mode: Mode, ids: bool) -> Result<Vec<Value>> {
+    let current = match store::current_inputs(&repos_dir.join(repo), repos_dir) {
+        Ok(current) => current,
+        Err(e) if mode == Mode::Build && kinds.contains(&IndexKind::Bills) => {
+            return Ok(vec![failed_row(index_root, repo, &e)]);
+        }
+        Err(e) => return Err(e),
+    };
+    let mut rows = Vec::new();
+    for &kind in kinds {
+        let kind_dir = store::kind_dir(index_root, repo, kind);
+        let old = Manifest::load(&kind_dir)?;
+        let diff = Diff::between(old.as_ref(), &current);
+        let mut row = json!({
+            "repo": repo,
+            "kind": kind.dir_name(),
+            "added": if ids { json!(diff.added) } else { json!(diff.added.len()) },
+            "changed": if ids { json!(diff.changed) } else { json!(diff.changed.len()) },
+            "removed": if ids { json!(diff.removed) } else { json!(diff.removed.len()) },
+        });
+        let record = match (mode, kind) {
+            (Mode::DryRun, _) => false,
+            (Mode::CommitManifest, _) => true,
+            (Mode::Build, IndexKind::Bills) => {
+                eprintln!("Indexing bill text in {repo}...");
+                job::event(index_root, "repo-start", json!({ "repo": repo }));
+                match bills::build::build_repo(repos_dir, &kind_dir, repo, bills::bm25::DEFAULT_MEMORY_BUDGET) {
+                    Ok(report) => {
+                        eprintln!(
+                            "  {repo}: {} ({} bills, {} passages, {:.1} s)",
+                            report.status, report.bills, report.passages, report.seconds
+                        );
+                        let report = serde_json::to_value(&report)?;
+                        let mut fields = report.clone();
+                        fields["repo"] = json!(repo);
+                        job::event(index_root, "repo-done", fields);
+                        row["bm25"] = report;
+                        true
+                    }
+                    Err(e) => {
+                        row["bm25"] = failed_row(index_root, repo, &e)["bm25"].take();
+                        false // not built, so not recorded: the next run tries again
+                    }
+                }
+            }
+            (Mode::Build, IndexKind::People) => false, // no builder yet
+        };
+        if record && (old.is_none() || !diff.is_empty()) {
+            Manifest::new(kind, current.clone()).save(&kind_dir)?;
+        }
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+/// Logs a repo whose bills index could not be built, and returns its row.
+fn failed_row(index_root: &Path, repo: &str, e: &anyhow::Error) -> Value {
+    let error = format!("{e:#}");
+    eprintln!("  {repo}: failed ({error})");
+    job::event(index_root, "repo-failed", json!({ "repo": repo, "error": error }));
+    json!({ "repo": repo, "kind": "bills", "bm25": { "status": "failed", "error": error } })
 }

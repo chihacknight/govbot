@@ -495,7 +495,7 @@ snippet — just not by line span.
 | 7 | Go MCP server over the same packages (`cmd/govbot-rag-mcp`) | Prototype; superseded by 8–12 |
 | 8 | Measure for the port: CPU embedding speed, Ollama vs ONNX vectors, index load time | Done |
 | 9 | Rust: read, clean, chunk (`govbot`), goldens equal to Go's | Done |
-| 10 | Rust: `govbot index bills` (BM25, then vectors) and `govbot query passages`; eval parity with Phase 6 | 10a, 10b (BM25 build, search, parity) done; 10c job controls, 10d vectors next |
+| 10 | Rust: `govbot index bills` (BM25, then vectors) and `govbot query passages`; eval parity with Phase 6 | 10a–10c (BM25 build, search, parity, job controls) done; 10d vectors next |
 | 11 | MCP: `search_bill_text` tool in `govbot-mcp`, server instructions, a scenario | Planned |
 | 12 | Desktop: build the index after each download | Planned |
 | 13 | Read `substance.jsonl` once the data repos use the lean layout (§3.2) | Planned |
@@ -813,6 +813,24 @@ step one PR that also updates this document:
   after ("show me AB1"; "personal income tax credits", where a run of passages share one score,
   24.997687). A whole data folder can't be used for this check: govbot reads a session from its
   newer session repo, the Go index read the old one.
+- *Phase 10c done (Dec 12, 2026): the job controls.* `index/job.rs`, after
+  `contribute_daemon.rs`: a lock per data folder (`index/index.lock`), an event log
+  (`index/events.jsonl`), `govbot index status` (each repo's index state, shared with `query
+  passages`' coverage, and the last build read back from the log: running, finished, or stopped
+  with the repos it was in the middle of), and `--jobs N` / `GOVBOT_JOBS`. A failed repo no longer
+  ends the run: it is reported, left unrecorded, and the command exits non-zero. Stop is "kill the
+  process", already safe; resume is "run it again". Measured on the four `*-legislation` repos,
+  with the bill files in the disk cache: 1 job 22 s / 104 MB, 2 jobs 15 s / 154 MB, 4 jobs 10 s /
+  221 MB (as long as the biggest repo, Congress); about 55 MB per extra job, so the default
+  assumes 128 MB a job, uses at most half of Linux's `MemAvailable`, one job per core, at most 4.
+  **Cold, the build is bound by the disk**: the same one-job build took 260 s the first time
+  (reading a million small files), and the full data folder's 3 min 46 s in 10a was mostly that.
+  Not measured yet: whether more jobs help a cold build (on an SSD probably, on an SD card
+  probably not), which needs a way to empty the disk cache. A real kill during a two-job build
+  left `status` at `stopped` with the two repos in progress named; the next run skipped the
+  finished repo and built the other three in 10 s. Low priority is left to whoever starts the
+  process (`nice`; Desktop in Phase 12 through its spawn flags), so govbot needs no
+  platform-specific code for it.
 - **Phase 10, index and search.** The index job above: `govbot index bills` writes BM25,
   then vectors, under `<data folder>/index/<repo>/bills/`, atomically, and commits #346's
   manifest only on success (#346's diff report stays available as a dry run); `govbot index
