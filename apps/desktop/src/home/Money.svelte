@@ -16,7 +16,7 @@
 
   let answer = $state<Donors | Unavailable | null>(null);
   let busy = $state(false);
-  let drawer: { showAt: (i: number) => void } | null = $state(null);
+  let drawer: { showAt: (id: string) => void } | null = $state(null);
   const donors = $derived(answer && !isUnavailable(answer) ? answer : null);
   const args = (refresh: boolean, savedOnly: boolean) => ({ bioguide: politician.bioguide, chamber: politician.office, state: politician.state, refresh, savedOnly });
 
@@ -64,8 +64,8 @@
   const go = (url: string) => void openUrl(url);
 </script>
 
-{#snippet src(i: number, what: string)}
-  <button class="row-src" type="button" onclick={() => drawer?.showAt(i)} aria-label={`Sources for ${politician.name}'s ${what}`} title="Sources">
+{#snippet src(id: string, what: string)}
+  <button class="row-src" type="button" onclick={() => drawer?.showAt(id)} aria-label={`Sources for ${politician.name}'s ${what}`} title="Sources">
     <img src={head} alt="" width="16" height="16" />
   </button>
 {/snippet}

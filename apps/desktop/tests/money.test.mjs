@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SECTION, cycleNote, dollars, employersRead, hasFec, individualShare, isUnavailable, moneySections, openSecretsUrl, pacShare, tieNote } from "../src/home/money.ts";
+const sec = (s, id) => s.find((x) => x.id === id);
 
 // Shaped like donors/<bioguide>.json (src-tauri/src/donors.rs), with real FEC names.
 const d = {
@@ -46,16 +47,17 @@ test("dollars", () => {
 test("the drawer shows totals, both shares, givers, employers, the FEC's donor list and the fetch date", () => {
   const s = moneySections(d);
   assert.deepEqual(s.map((x) => x.heading), ["Raised in 2025-2026", "Share from PACs and from individuals", "Top PACs", "Top employers of individual donors", "Individual donors"]);
-  assert.equal(s[SECTION.raised].value, "$3.9M");
+  assert.equal(new Set(s.map((x) => x.id)).size, 5, "each section has its own id for showAt");
+  assert.equal(sec(s, SECTION.raised).value, "$3.9M");
   assert.match(s[0].notes[0], /fetched 2025-12-13/);
   assert.match(s[0].formula, /2025-01-01 to 2026-09-30/);
-  assert.equal(s[SECTION.share].value, "9% PACs, 81% individuals");
+  assert.equal(sec(s, SECTION.share).value, "9% PACs, 81% individuals");
   assert.match(s[1].formula, /\$366\.6K from PACs ÷ \$3\.9M/);
-  assert.equal(s[SECTION.pacs].evidence[0].url, "https://docquery.fec.gov/a", "a committee links to its filings");
+  assert.equal(sec(s, SECTION.pacs).evidence[0].url, "https://docquery.fec.gov/a", "a committee links to its filings");
   assert.match(s[2].formula, /line 11C.*Read the 20 largest of 121 gifts/);
-  assert.match(s[SECTION.employers].formula, /over \$200.*Read the 40 largest of 102 employer names/);
+  assert.match(sec(s, SECTION.employers).formula, /over \$200.*Read the 40 largest of 102 employer names/);
   assert.equal(employersRead({ rows: 34, of: 34 }), "all 34 employer names");
-  assert.equal(s[SECTION.individuals].evidence[0].url, d.links.fec_individuals);
+  assert.equal(sec(s, SECTION.individuals).evidence[0].url, d.links.fec_individuals);
   assert.match(s[4].formula, /doesn't show donors' names/);
   const old = moneySections({ ...d, shape: 2 });
   assert.match(old[2].formula, /older saved copy/);

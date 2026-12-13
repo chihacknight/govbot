@@ -94,8 +94,8 @@ export function dollars(n: number | null | undefined): string {
 const span = (d: Donors) =>
   d.totals.coverage_start && d.totals.coverage_end ? `${d.totals.coverage_start} to ${d.totals.coverage_end}` : `the ${d.cycle - 1}-${d.cycle} cycle`;
 
-/** Where each part of the row opens the drawer (`Sources.showAt`). */
-export const SECTION = { raised: 0, share: 1, pacs: 2, employers: 3, individuals: 4 } as const;
+/** The drawer's section ids, which each part of the row opens (`Sources.showAt`). */
+export const SECTION = { raised: "money:raised", share: "money:share", pacs: "money:pacs", employers: "money:employers", individuals: "money:individuals" } as const;
 
 const gifts = (n: number) => `${n} gift${n === 1 ? "" : "s"}`;
 
@@ -111,6 +111,7 @@ export function moneySections(d: Donors): SourceSection[] {
   const individuals = d.links.fec_individuals ?? d.links.fec_employers;
   return [
     {
+      id: SECTION.raised,
       heading: `Raised in ${cycle}`,
       value: dollars(t.receipts),
       formula: `Total receipts of the candidate's campaign committees (the FEC's financial summary; the principal one is ${d.committee.name ?? "unnamed"}, ${d.committee.id}), ${span(d)}: ${dollars(t.individuals)} from individuals, ${dollars(t.pacs)} from PACs, ${dollars(t.parties)} from party committees, ${dollars(t.candidate)} from the candidate.`,
@@ -121,12 +122,14 @@ export function moneySections(d: Donors): SourceSection[] {
       ],
     },
     {
+      id: SECTION.share,
       heading: "Share from PACs and from individuals",
       value: pacShare(d) === null ? null : `${pacShare(d)}% PACs, ${individualShare(d) ?? "?"}% individuals`,
       formula: `${dollars(t.pacs)} from PACs ÷ ${dollars(t.receipts)}, and ${dollars(t.individuals)} from individuals ÷ ${dollars(t.receipts)}, all from the FEC's financial summary above (complete, not a sample).`,
       evidence: [{ text: `FEC candidate ${d.fec_candidate_id}: financial summary`, url: d.links.fec_candidate }],
     },
     {
+      id: SECTION.pacs,
       heading: "Top PACs",
       value: dollars(t.pacs),
       formula: d.shape === 2
@@ -137,12 +140,14 @@ export function moneySections(d: Donors): SourceSection[] {
       empty: `No committee gave in ${cycle}.`,
     },
     {
+      id: SECTION.employers,
       heading: "Top employers of individual donors",
       formula: `The FEC's sums, by the employer donors wrote down, of itemized gifts from individuals (over $200 in a cycle) to the principal committee in ${cycle}. Smaller gifts aren't itemized and have no employer.${empRead} Names that say nothing (blank, NULL, information requested) are left out; retired, self-employed and not employed are one line; one firm's spellings are added up.`,
       evidence: d.top_employers.slice(0, 5).map((g): Evidence => ({ text: `${g.name}: ${dollars(g.total)} from ${gifts(g.count)}`, url: d.links.fec_employers })),
       empty: `No employers reported in ${cycle}.`,
     },
     {
+      id: SECTION.individuals,
       heading: "Individual donors",
       formula: "Govbot doesn't show donors' names: federal law limits using them. The FEC lists each itemized gift on its own site.",
       evidence: [{ text: `The FEC's list of individual gifts to ${d.committee.id}, ${cycle}`, url: individuals }],
