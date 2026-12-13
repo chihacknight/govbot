@@ -9,7 +9,7 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { tick } from "svelte";
   import head from "../../assets/govbot-head-32.png";
-  import { commitGone, fileUrl, officialUrl, type SourceSection } from "./sources.ts";
+  import { commitGone, fileUrl, linkLabel, officialLink, type SourceSection } from "./sources.ts";
 
   let {
     title,
@@ -117,15 +117,15 @@
         {#if s.evidence.length}
           <ul>
             {#each all.has(i) ? s.evidence : s.evidence.slice(0, FEW) as e, j (j)}
-              {@const official = officialUrl(e)}
+              {@const official = officialLink(e)}
               {@const moved = !!e.citation && gone.has(`${e.citation.repo}@${e.citation.commit}`)}
               {@const file = fileUrl(e.citation, moved)}
               <li>
                 <span>{e.text}</span>
                 {#if official || file}
                   <span class="links">
-                    {#if official}<button class="link" type="button" onclick={() => go(official)}>Official record ↗</button>{/if}
-                    {#if file}<button class="link" type="button" onclick={() => go(file)} title={moved ? `The data has changed since this was read (at ${e.citation?.commit}); this opens the file as it is now.` : undefined}>{moved ? "Govbot data file (data has since changed) ↗" : "Govbot data file ↗"}</button>{/if}
+                    {#if official}<button class="link" type="button" onclick={() => go(official.url)} title={official.url}>{linkLabel(official)} ↗</button>{/if}
+                    {#if file}<button class="link" type="button" onclick={() => go(file)} title={moved ? `The data has changed since this was read (at ${e.citation?.commit}); this opens the file as it is now.` : undefined}>{moved ? "Govbot data file (github.com; data has since changed) ↗" : "Govbot data file (github.com) ↗"}</button>{/if}
                   </span>
                 {/if}
               </li>

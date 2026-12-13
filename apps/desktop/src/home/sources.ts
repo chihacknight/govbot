@@ -34,10 +34,30 @@ export function fileUrl(c: Citation | undefined, atHead = false): string | null 
   return `https://github.com/${org}/${encodeURIComponent(c.repo)}/blob/${encodeURIComponent(at)}/${path.split("/").map(encodeURIComponent).join("/")}${line ? `#${line}` : ""}`;
 }
 
-/** The official page for an item: the evidence's own URL, else the record's source. */
-export function officialUrl(e: Evidence): string | null {
+/** Government sites, and the few official city offices whose sites aren't on .gov. */
+const OFFICIAL = /(^|\.)(gov|mil)$|\.gov\.[a-z]{2}$|(^|\.)state\.[a-z]{2}\.us$|(^|\.)[a-z]{2}\.us$/;
+const OFFICIAL_HOSTS = new Set(["chicityclerk.com", "www.chicityclerk.com", "chicagocitytreasurer.com", "www.chicagocitytreasurer.com", "www.cityofchicago.org", "cityofchicago.org"]);
+
+/** The page an item points to (the evidence's own URL, else the record's source), with its host,
+ *  which the button shows. Only http(s) links. `official` is true for a government host; any other
+ *  host is named a source page, never an official record. */
+export function officialLink(e: Evidence): { url: string; host: string; official: boolean } | null {
   const u = e.url ?? e.citation?.source_url ?? null;
-  return u && /^https?:\/\//.test(u) ? u : null;
+  if (!u || !/^https?:\/\//i.test(u)) return null;
+  let host: string;
+  try {
+    const parsed = new URL(u);
+    if (parsed.username || parsed.password) return null;
+    host = parsed.hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  return { url: u, host: host.replace(/^www\./, ""), official: OFFICIAL.test(host) || OFFICIAL_HOSTS.has(host) };
+}
+
+/** The button's words: "Official record (ilga.gov)" or "Source page (councilmatic.org)". */
+export function linkLabel(l: { host: string; official: boolean }): string {
+  return `${l.official ? "Official record" : "Source page"} (${l.host})`;
 }
 
 const orgOf = (repo: string) => (repo.endsWith("-legislation-data") ? "govbot-history" : "govbot-data");
