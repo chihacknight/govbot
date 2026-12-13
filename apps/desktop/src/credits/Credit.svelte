@@ -9,7 +9,7 @@
 
 <p class="credit">
   {c.lead}
-  {#each c.links as l, i (l.url)}{#if i === 1}{" ("}{/if}<button class="credit-link" type="button" onclick={() => openUrl(l.url)}>{l.text}</button>{#if i === 1}{")"}{/if}{/each}{#if c.tail}{" "}{c.tail}{/if}
+  {#each c.links as l, i (l.url)}{#if i === 1}{" ("}{/if}<button class="credit-link" type="button" onclick={() => openUrl(l.url)}>{l.text}</button>{#if i === 1}{")"}{/if}{/each}{#if c.tail}{": "}{c.tail}{/if}
 </p>
 
 <style>

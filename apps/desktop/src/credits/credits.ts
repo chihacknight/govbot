@@ -42,5 +42,5 @@ export const CREDITS: Record<CreditKind, Credit> = {
 export function creditText(k: CreditKind): string {
   const c = CREDITS[k];
   const names = c.links.map((l) => l.text).join(" (") + ")".repeat(c.links.length - 1);
-  return `${c.lead} ${names}${c.tail ? " " + c.tail : ""}`;
+  return `${c.lead} ${names}${c.tail ? ": " + c.tail : ""}`;
 }
