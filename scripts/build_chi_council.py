@@ -2,13 +2,13 @@
 """Chicago City Council, current term, in govbot's bill layout.
 
 Reads DataMade's nightly SQLite of the Chicago City Council (Open Civic Data tables, scraped from
-Chicago Legistar) and writes one folder per bill, like the state data repos:
+the City Clerk's eLMS) and writes one folder per bill, like the state data repos:
 
     <out>/country:us/state:il/place:chicago/sessions/2023/bills/<ID>/
         metadata.json  action_logs.jsonl  vote_event_logs.jsonl
 
 Credit: the data is gathered by DataMade's chicago-council-scrapers (the data behind Councilmatic,
-https://chicago.councilmatic.org/) from the City Clerk's Legistar. This script only reshapes it.
+https://chicago.councilmatic.org/) from the City Clerk's eLMS records. This script only reshapes it.
 
     python3 scripts/build_chi_council.py --db chicago_council.db --out ./chicago-legislation [--limit 50]
 
@@ -34,11 +34,11 @@ import sqlite3
 import sys
 from pathlib import Path
 
-CREDIT = "Data: DataMade chicago-council-scrapers (Councilmatic) from Chicago Legistar"
+CREDIT = "Data: DataMade chicago-council-scrapers (Councilmatic) from the Chicago City Clerk's eLMS records"
 JURISDICTION = {"id": "ocd-jurisdiction/country:us/state:il/place:chicago/government", "name": "Chicago",
                 "classification": "city", "division_id": "ocd-division/country:us/state:il/place:chicago"}
 LAYOUT = Path("country:us") / "state:il" / "place:chicago" / "sessions"
-LEGISTAR_NOTE = "Chicago City Clerk (Legistar)"
+CLERK_NOTE = "Chicago City Clerk"
 MATTER_PAGE = "https://chicityclerkelms.chicago.gov/Matter/?matterId="  # same page build_chicago_matters.py links
 SESSION = "2023-2027"  # the site's name for the term; DataMade's legislative session identifier is "2023"
 DB_SESSION = "2023"
@@ -77,12 +77,12 @@ def when(date: str) -> str:
 
 
 def bill_sources(db, bill, bid):
-    """The Clerk's matter page first (when DataMade knows the matter id), then DataMade's own source links (Legistar)."""
+    """The Clerk's matter page first (when DataMade knows the matter id), then DataMade's own source links to the Clerk's pages."""
     out = []
     matter = jl(bill["extras"], {}).get("matter_id")
     if matter:
         out.append({"url": MATTER_PAGE + matter, "note": "Chicago City Clerk (eLMS)"})
-    out += [{"url": s["url"], "note": s["note"] or LEGISTAR_NOTE} for s in db.execute("select * from billsource where bill_id=? order by url", (bid,))]
+    out += [{"url": s["url"], "note": s["note"] or CLERK_NOTE} for s in db.execute("select * from billsource where bill_id=? order by url", (bid,))]
     return out
 
 
@@ -133,7 +133,7 @@ def build_bill(db: sqlite3.Connection, bill: sqlite3.Row, session: str, resolve)
         if not counts:  # no tally from DataMade: count the roll call itself
             tally = collections.Counter(x["option"] for x in votes)
             counts = [{"option": o, "value": n} for o, n in sorted(tally.items())]
-        vsrc = ([srcs[0]] if extras.get("matter_id") else []) + [{"url": s["url"], "note": s["note"] or LEGISTAR_NOTE}
+        vsrc = ([srcs[0]] if extras.get("matter_id") else []) + [{"url": s["url"], "note": s["note"] or CLERK_NOTE}
                                                                    for s in db.execute("select * from votesource where vote_event_id=? order by url", (v["id"],))]
         vsrc = vsrc or srcs
         vlog.append({"id": f'{stamp(v["start_date"])}_{slug(v["motion_text"])}_{v["id"][-8:]}', "first_seen": None, "chamber": "legislature",

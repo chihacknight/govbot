@@ -11,9 +11,9 @@ workflow in govbot.
   DataMade's [chicago-council-scrapers](https://github.com/datamade/chicago-council-scrapers)
   collect the council's bills, sponsors, actions and roll-call votes and publish a
   nightly database. This is that data, reshaped. All the collecting work is theirs.
-- **The Office of the City Clerk.** The underlying records are the Clerk's, from
-  Chicago Legistar. Each bill links to its page in the Clerk's
-  [eLMS](https://chicityclerkelms.chicago.gov/) when it has one, and to Legistar otherwise.
+- **The Office of the City Clerk.** The underlying records are the Clerk's,
+  in the Clerk's [eLMS](https://chicityclerkelms.chicago.gov/). Each bill links to its eLMS page when
+  it has one, and to the Clerk's other record pages otherwise.
 - **City of Chicago Data Portal.** Ward boundaries come from the
   [Wards (2023 map)](https://data.cityofchicago.org/d/p293-wvbd) dataset.
 
