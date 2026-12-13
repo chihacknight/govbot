@@ -356,11 +356,26 @@ impl TagMatcher {
         tags_path: P,
         cache: Option<crate::tagcache::VectorCache>,
     ) -> anyhow::Result<Self> {
+        Self::from_definitions_cached(model_path, tokenizer_path, load_tags_config(tags_path)?, cache)
+    }
+
+    /// The same, for definitions already in hand (`govbot issues --score` scores a proposed one).
+    pub fn from_definitions<P: AsRef<Path>>(
+        model_path: P,
+        tokenizer_path: P,
+        tag_defs: Vec<TagDefinition>,
+    ) -> anyhow::Result<Self> {
+        Self::from_definitions_cached(model_path, tokenizer_path, tag_defs, None)
+    }
+
+    fn from_definitions_cached<P: AsRef<Path>>(
+        model_path: P,
+        tokenizer_path: P,
+        tag_defs: Vec<TagDefinition>,
+        cache: Option<crate::tagcache::VectorCache>,
+    ) -> anyhow::Result<Self> {
         let mut embeddings = EmbeddingService::new(&model_path, &tokenizer_path)?;
         embeddings.cache = cache;
-
-        // Load tags YAML
-        let tag_defs = load_tags_config(tags_path)?;
 
         // Precompute tag embeddings
         let mut tag_embeddings = HashMap::new();
@@ -575,6 +590,11 @@ impl TagMatcher {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         Ok(results)
+    }
+
+    /// Score a log entry against every tag, matched or not (for near-misses).
+    pub fn score_json_value(&self, value: &serde_json::Value) -> anyhow::Result<Vec<(String, ScoreBreakdown)>> {
+        self.score_json_value_for(value, None)
     }
 
     /// Swaps the vector cache (see `EmbeddingService::set_cache`).
