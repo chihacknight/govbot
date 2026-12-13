@@ -2572,7 +2572,7 @@ fn tag_target(json: &serde_json::Value, base_output_dir: &std::path::Path) -> Op
         .unwrap_or_else(|| format!("entry_{}", &hash_text(&text)[..8]));
     let tags_dir = base_output_dir
         .join(layout::folder("country", &country))
-        .join(layout::folder("state", &state))
+        .join(layout::state_folders(&state))
         .join("sessions")
         .join(&session_id)
         .join("tags");
@@ -3275,5 +3275,27 @@ mod natural_order_tests {
             names,
             ["38th", "99th", "100th", "104th", "2025", "HB01", "HB1", "HB2", "HB10", "hb3"]
         );
+    }
+}
+
+#[cfg(test)]
+mod tag_target_tests {
+    use super::tag_target;
+    use crate::layout;
+
+    #[test]
+    fn a_chicago_entry_is_tagged_under_illinois_place_chicago() {
+        let log = layout::on_disk("repos/chicago-council/country:us/state:il/place:chicago/sessions/2023/logs/x.json");
+        let json = serde_json::json!({"id": "O2024-1", "sources": {"log": log}, "title": "An ordinance"});
+        let base = std::path::Path::new("out");
+        let (dir, id, _) = tag_target(&json, base).unwrap();
+        let want = base
+            .join(layout::on_disk("country:us"))
+            .join(layout::on_disk("state:il"))
+            .join(layout::on_disk("place:chicago"))
+            .join("sessions/2023/tags");
+        assert_eq!(dir, want);
+        assert_eq!(id, "O2024-1");
+        assert!(!dir.to_string_lossy().contains("state:chi") && !dir.to_string_lossy().contains("state_chi"));
     }
 }
