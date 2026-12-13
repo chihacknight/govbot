@@ -31,6 +31,7 @@
   const running = (key: string) => Object.values(jobs.byId).some((j) => j.key === key && live(j));
   const refreshing = $derived(running("exec_orders"));
   const removing = $derived(running("remove:chi:current"));
+  const downloading = $derived(running("download:chi:current"));
 
   // Read again whenever a job ends (a refresh or a removal, or a download that changes the
   // money copy), not on a timer.
@@ -50,6 +51,17 @@
     try {
       // No issues: only the saved copy is renewed; Home sorts it for the person's issues.
       await invoke("exec_orders", { issues: [], refresh: true });
+    } catch (e) {
+      error = String(e);
+    }
+    await read();
+  }
+
+  // One zip from the repo's release: downloaded, unpacked, checked, then swapped in (a job).
+  async function getChicago() {
+    error = "";
+    try {
+      await invoke("download", { code: "chi", part: "current", journeyId: null });
     } catch (e) {
       error = String(e);
     }
@@ -87,6 +99,8 @@
           <div class="src-meta">
             {#if removing}
               Removing…
+            {:else if downloading}
+              Downloading… (see the jobs list)
             {:else if have.chicago.here}
               This term's bills and votes · {size(have.chicago.size_bytes ?? 0)}{#if have.chicago.updated}{" · updated "}{when(have.chicago.updated)}{/if}
             {:else}
@@ -98,13 +112,16 @@
           </div>
         </div>
         <div class="src-actions">
-          {#if removing}
+          {#if removing || downloading}
             <span class="spin" aria-label="Working"></span>
           {:else if confirming}
             <button class="ghost sm danger" onclick={remove}>Remove</button>
             <button class="ghost sm" onclick={() => (confirming = false)}>Keep</button>
           {:else if have.chicago.here}
+            <button class="ghost sm" onclick={getChicago}>Update</button>
             <button class="ghost sm danger" onclick={() => (confirming = true)}>Remove</button>
+          {:else}
+            <button class="ghost sm" onclick={getChicago}>Download</button>
           {/if}
         </div>
       </li>

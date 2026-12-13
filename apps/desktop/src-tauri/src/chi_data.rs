@@ -1,0 +1,320 @@
+//! Chicago's City Council data as one file. The repo publishes `chi-data.zip` nightly (release
+//! `chi-data`): the council's bills (`repos/chi-legislation/...`), the ward map
+//! (`wards/chicago.geojson`) and the roster (`roster/chi.json`), laid out as the data folder is.
+//! `download:chi:current` fetches it, unpacks it next to the data folder, checks that it came out
+//! whole and only then swaps it in, so a failed or cancelled download leaves the old copy alone.
+//! On Windows `:` in names becomes `_`, as the CLI's `layout.rs` does.
+
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::Value;
+
+use super::data_dir;
+use crate::jobs::{self, Ctx, Spec};
+
+const URL: &str = "https://github.com/chihacknight/govbot/releases/download/chi-data/chi-data.zip";
+/// The sessions folder the zip's bills must sit in, whatever the country/state/place folders are called.
+const COUNCIL: &str = "chi-legislation";
+
+fn url() -> String {
+    std::env::var("GOVBOT_CHI_DATA_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| URL.to_string())
+}
+
+/// A zip path's names on this computer's disk: `:` is not allowed in Windows names.
+pub fn disk_name(name: &str, windows: bool) -> String {
+    if windows { name.replace(':', "_") } else { name.to_string() }
+}
+
+/// What an unpack wrote, to check against what the zip listed.
+#[derive(Debug, PartialEq)]
+pub struct Unpacked {
+    pub files: u64,
+    pub bytes: u64,
+}
+
+fn mib(n: u64) -> String {
+    format!("{:.1} MiB", n as f64 / 1_048_576.0)
+}
+
+/// Fetch the zip to `dest`, with progress lines. Fails if fewer bytes arrive than announced.
+async fn fetch(url: &str, dest: &Path, ctx: &Ctx) -> Result<(), String> {
+    // reqwest is built without a TLS provider of its own; an error just means one is installed.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .read_timeout(std::time::Duration::from_secs(60))
+        .user_agent(concat!("govbot-desktop/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut r = client.get(url).send().await.map_err(|e| format!("Couldn't reach the Chicago data: {e}"))?;
+    if !r.status().is_success() {
+        return Err(format!("The Chicago data answered {} ({url})", r.status()));
+    }
+    let total = r.content_length();
+    let mut out = std::fs::File::create(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    let (mut got, mut shown) = (0u64, std::time::Instant::now());
+    while let Some(chunk) = r.chunk().await.map_err(|e| format!("The download stopped: {e}"))? {
+        if ctx.cancelled() {
+            return Err("Cancelled".into());
+        }
+        out.write_all(&chunk).map_err(|e| format!("{}: {e}", dest.display()))?;
+        got += chunk.len() as u64;
+        if shown.elapsed().as_millis() >= 300 {
+            shown = std::time::Instant::now();
+            ctx.line(&match total {
+                Some(t) => format!("Downloading {} of {}", mib(got), mib(t)),
+                None => format!("Downloading {}", mib(got)),
+            });
+        }
+    }
+    out.flush().map_err(|e| e.to_string())?;
+    match total {
+        Some(t) if t != got => Err(format!("The download came up short: {} of {}. Try again.", mib(got), mib(t))),
+        _ => Ok(()),
+    }
+}
+
+/// Unpack every entry under `dest`. A name that leaves `dest` (`..`, absolute) fails the whole
+/// unpack. Each file's size and checksum are checked as it is read.
+pub fn unpack(zip_path: &Path, dest: &Path, windows: bool, mut progress: impl FnMut(u64, u64) -> bool) -> Result<Unpacked, String> {
+    let file = std::fs::File::open(zip_path).map_err(|e| format!("{}: {e}", zip_path.display()))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("This isn't a readable zip file: {e}"))?;
+    let listed = zip.len() as u64;
+    let (mut files, mut bytes) = (0u64, 0u64);
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).map_err(|e| format!("Entry {i}: {e}"))?;
+        let rel = entry.enclosed_name().ok_or_else(|| format!("Unsafe name in the zip: {:?}", entry.name().ok()))?;
+        let label = rel.display().to_string();
+        let mut path = dest.to_path_buf();
+        for c in rel.components() {
+            match c {
+                Component::Normal(n) => path.push(disk_name(&n.to_string_lossy(), windows)),
+                _ => return Err(format!("Unsafe name in the zip: {label}")),
+            }
+        }
+        if entry.is_dir() {
+            std::fs::create_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            continue;
+        }
+        if let Some(p) = path.parent() {
+            std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        }
+        let want = entry.size();
+        let mut out = std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        // `copy` reads to the end, where the zip reader checks the crc.
+        let wrote = std::io::copy(&mut entry, &mut out).map_err(|e| format!("{label}: {e}"))?;
+        if wrote != want {
+            return Err(format!("{label} came out {wrote} bytes, not {want}"));
+        }
+        files += 1;
+        bytes += wrote;
+        if files % 250 == 0 && !progress(files, listed) {
+            return Err("Cancelled".into());
+        }
+    }
+    Ok(Unpacked { files, bytes })
+}
+
+fn count(dir: &Path) -> (u64, u64) {
+    let (mut files, mut bytes) = (0u64, 0u64);
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_dir() {
+                todo.push(e.path());
+            } else if m.is_file() {
+                files += 1;
+                bytes += m.len();
+            }
+        }
+    }
+    (files, bytes)
+}
+
+fn json_file(path: &Path) -> Result<Value, String> {
+    let t = std::fs::read_to_string(path).map_err(|_| format!("The zip has no {}", path.file_name().unwrap_or_default().to_string_lossy()))?;
+    serde_json::from_str(&t).map_err(|e| format!("{} isn't valid: {e}", path.file_name().unwrap_or_default().to_string_lossy()))
+}
+
+/// Is what was unpacked the whole thing? Every file the unpack wrote is on disk with the bytes
+/// written, the council's bills, the ward map and the roster are there and read.
+pub fn check(dir: &Path, u: &Unpacked) -> Result<(), String> {
+    let (files, bytes) = count(dir);
+    if (files, bytes) != (u.files, u.bytes) {
+        return Err(format!("Unpacked {files} files ({bytes} bytes), expected {} ({} bytes)", u.files, u.bytes));
+    }
+    let council = dir.join("repos").join(COUNCIL);
+    if count(&council).0 == 0 {
+        return Err("The zip has no council bills".into());
+    }
+    let wards = json_file(&dir.join("wards").join("chicago.geojson"))?;
+    if wards["features"].as_array().is_none_or(|f| f.is_empty()) {
+        return Err("The ward map has no wards".into());
+    }
+    let roster = json_file(&dir.join("roster").join("chi.json"))?;
+    if !roster.is_object() {
+        return Err("The roster isn't readable".into());
+    }
+    Ok(())
+}
+
+/// Swap the unpacked copy into `data`: the council folder as a whole (the old one is put back if
+/// the swap fails), the two files over their old ones.
+pub fn install(staging: &Path, data: &Path) -> Result<(), String> {
+    let new = staging.join("repos").join(COUNCIL);
+    let live = data.join("repos").join(COUNCIL);
+    let old = data.join("repos").join(format!(".{COUNCIL}-old"));
+    std::fs::create_dir_all(live.parent().unwrap()).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_dir_all(&old);
+    let had = std::fs::symlink_metadata(&live).is_ok();
+    if had {
+        std::fs::rename(&live, &old).map_err(|e| format!("{}: {e}", live.display()))?;
+    }
+    if let Err(e) = std::fs::rename(&new, &live) {
+        if had {
+            let _ = std::fs::rename(&old, &live);
+        }
+        return Err(format!("{}: {e}", live.display()));
+    }
+    let _ = std::fs::remove_dir_all(&old);
+    for rel in [Path::new("wards").join("chicago.geojson"), Path::new("roster").join("chi.json")] {
+        let to = data.join(&rel);
+        std::fs::create_dir_all(to.parent().unwrap()).map_err(|e| e.to_string())?;
+        std::fs::rename(staging.join(&rel), &to).map_err(|e| format!("{}: {e}", to.display()))?;
+    }
+    Ok(())
+}
+
+fn work(ctx: &Arc<Ctx>) -> Result<String, String> {
+    let data = data_dir();
+    std::fs::create_dir_all(&data).map_err(|e| format!("{}: {e}", data.display()))?;
+    let zip: PathBuf = data.join(".chi-data.zip.part");
+    let staging = data.join(".chi-data-new");
+    let _ = std::fs::remove_dir_all(&staging);
+    let clean = || {
+        let _ = std::fs::remove_file(&zip);
+        let _ = std::fs::remove_dir_all(&staging);
+    };
+    let result = (|| {
+        ctx.step(0);
+        ctx.line("Downloading the Chicago City Council data");
+        tauri::async_runtime::block_on(fetch(&url(), &zip, ctx))?;
+        ctx.step(1);
+        ctx.line("Unpacking");
+        let u = unpack(&zip, &staging, cfg!(windows), |done, total| {
+            ctx.line(&format!("Unpacking {done}/{total} files"));
+            !ctx.cancelled()
+        })?;
+        ctx.step(2);
+        ctx.line("Checking the files");
+        check(&staging, &u)?;
+        install(&staging, &data)?;
+        Ok(format!("Chicago City Council data: {} files, {}", u.files, mib(u.bytes)))
+    })();
+    clean();
+    result
+}
+
+pub(crate) fn download_job(app: &tauri::AppHandle, journey: Option<String>) -> Result<String, String> {
+    let spec = Spec {
+        kind: "download",
+        key: "download:chi:current".into(),
+        title: "Downloading Chicago City Council".into(),
+        tab: "settings",
+        journey_id: journey,
+        steps: vec!["Downloading", "Unpacking", "Checking"],
+        retry: Some(jobs::Retry::Download { code: "chi".into(), part: "current".into() }),
+    };
+    jobs::run(app, spec, work)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zip::write::SimpleFileOptions;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("govbot-chi-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn make(path: &Path, entries: &[(&str, &str)]) {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        for (n, body) in entries {
+            z.start_file(*n, SimpleFileOptions::default()).unwrap();
+            z.write_all(body.as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+    }
+
+    const BILL: &str = "repos/chi-legislation/country:us/state:il/place:chicago/sessions/2023-2027/bills/O2024-1/metadata.json";
+    const WARDS: &str = r#"{"features":[{"properties":{"ward":1}}]}"#;
+
+    fn whole(path: &Path) {
+        make(path, &[(BILL, "{}"), ("wards/chicago.geojson", WARDS), ("roster/chi.json", r#"{"schema":1}"#), ("README.md", "x")]);
+    }
+
+    #[test]
+    fn a_whole_zip_unpacks_checks_and_installs() {
+        let d = tmp("whole");
+        whole(&d.join("a.zip"));
+        let u = unpack(&d.join("a.zip"), &d.join("new"), false, |_, _| true).unwrap();
+        assert_eq!(u.files, 4);
+        check(&d.join("new"), &u).unwrap();
+        let data = d.join("data");
+        std::fs::create_dir_all(data.join("repos/chi-legislation")).unwrap();
+        std::fs::write(data.join("repos/chi-legislation/stale"), "old").unwrap();
+        install(&d.join("new"), &data).unwrap();
+        assert!(data.join(BILL).is_file());
+        assert!(!data.join("repos/chi-legislation/stale").exists(), "the old copy is replaced, not merged");
+        assert!(data.join("wards/chicago.geojson").is_file() && data.join("roster/chi.json").is_file());
+        assert!(!data.join("repos/.chi-legislation-old").exists());
+    }
+
+    #[test]
+    fn windows_names_swap_the_colon() {
+        let d = tmp("win");
+        whole(&d.join("a.zip"));
+        unpack(&d.join("a.zip"), &d.join("new"), true, |_, _| true).unwrap();
+        assert!(d.join("new/repos/chi-legislation/country_us/state_il/place_chicago/sessions/2023-2027/bills/O2024-1/metadata.json").is_file());
+        assert_eq!(disk_name("country:us", false), "country:us");
+    }
+
+    #[test]
+    fn a_zip_missing_a_part_fails_the_check() {
+        let d = tmp("missing");
+        make(&d.join("a.zip"), &[(BILL, "{}"), ("roster/chi.json", "{}")]);
+        let u = unpack(&d.join("a.zip"), &d.join("new"), false, |_, _| true).unwrap();
+        assert!(check(&d.join("new"), &u).unwrap_err().contains("chicago.geojson"));
+        make(&d.join("b.zip"), &[("wards/chicago.geojson", WARDS), ("roster/chi.json", "{}")]);
+        let u = unpack(&d.join("b.zip"), &d.join("new2"), false, |_, _| true).unwrap();
+        assert!(check(&d.join("new2"), &u).unwrap_err().contains("bills"));
+    }
+
+    #[test]
+    fn a_file_gone_after_unpacking_fails_the_check() {
+        let d = tmp("gone");
+        whole(&d.join("a.zip"));
+        let u = unpack(&d.join("a.zip"), &d.join("new"), false, |_, _| true).unwrap();
+        std::fs::remove_file(d.join("new").join(BILL)).unwrap();
+        assert!(check(&d.join("new"), &u).unwrap_err().contains("expected"));
+    }
+
+    #[test]
+    fn a_name_that_leaves_the_folder_is_refused_and_a_cut_zip_fails() {
+        let d = tmp("bad");
+        make(&d.join("a.zip"), &[("../evil", "x")]);
+        assert!(unpack(&d.join("a.zip"), &d.join("new"), false, |_, _| true).is_err());
+        assert!(!d.join("evil").exists());
+        whole(&d.join("b.zip"));
+        let bytes = std::fs::read(d.join("b.zip")).unwrap();
+        std::fs::write(d.join("cut.zip"), &bytes[..bytes.len() / 2]).unwrap();
+        assert!(unpack(&d.join("cut.zip"), &d.join("new2"), false, |_, _| true).is_err());
+    }
+}

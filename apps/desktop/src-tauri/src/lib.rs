@@ -26,6 +26,7 @@ use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 
 #[cfg(test)]
+mod chi_data;
 mod cli_contract;
 mod connect;
 mod csv_export;
@@ -1075,6 +1076,10 @@ async fn download(app: AppHandle, code: String, part: String, journey_id: Option
 }
 
 pub(crate) fn download_job(app: &AppHandle, code: &str, part: &str, journey: Option<String>) -> Result<String, String> {
+    // Chicago's council is one release file, not a git repo (chi_data.rs).
+    if code == "chi" && part == "current" {
+        return chi_data::download_job(app, journey);
+    }
     let spec = spec(code, part)?;
     let name = catalog_name(code);
     let job = jobs::Spec {

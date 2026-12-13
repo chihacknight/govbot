@@ -29,6 +29,8 @@ dunce = "1"
 # All three are already in the tree (reqwest through the updater, with its rustls).
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
 regex = "1"
+# Chicago's data arrives as one zip (chi_data.rs); the same version is already in the lock file.
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # reqwest's rustls needs a crypto provider installed (ring, as the updater uses).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
