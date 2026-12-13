@@ -2,10 +2,9 @@
   // Home, "Executive orders": the newest federal executive orders that touch the person's issues,
   // from the Federal Register (exec_orders.rs), each with its official page and PDF, and a
   // "(sources)" drawer that shows the query, the matching rule and every order counted.
-  import { invoke } from "@tauri-apps/api/core";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import Sources from "./Sources.svelte";
-  import { SHOWN, day, emptyLine, notCheckedLine, orderName, sections, type ExecOrders } from "./execOrders.ts";
+  import { SHOWN, day, emptyLine, loadOrders, notCheckedLine, orderName, sections, type ExecOrders } from "./execOrders.ts";
 
   /** The person's issues (issue slugs, as for the scorecards). */
   let { issues }: { issues: string[] } = $props();
@@ -26,7 +25,7 @@
     loading = true;
     error = "";
     try {
-      const got = await invoke<ExecOrders>("exec_orders", { issues: [...issues], refresh });
+      const got = await loadOrders(issues, refresh);
       if (mine === latest) answer = got;
     } catch (e) {
       if (mine === latest) error = String(e);
