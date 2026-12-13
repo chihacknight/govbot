@@ -232,6 +232,26 @@ def current_alders(db_path: Path, today: str) -> list[dict]:
     return [out[w] for w in sorted(out)]
 
 
+def split_name(name: str) -> tuple[str, str]:
+    """"Moreno, Proco Joe" -> ("Proco Joe", "Moreno"); "Burnett, Jr., Walter" -> ("Walter", "Burnett Jr.")."""
+    parts = [x.strip() for x in (name or "").split(",")]
+    if len(parts) == 2:
+        return parts[1], parts[0]
+    if len(parts) == 3:
+        return parts[2], f"{parts[0]} {parts[1]}"
+    return "", name or ""
+
+
+def roster_json(alders: list[dict], generated_at: str) -> dict:
+    """The seated alderpersons in govbot's roster schema (roster/chi.json): chamber "legislature", district = ward number."""
+    people = []
+    for a in alders:
+        given, family = split_name(a["sort_name"])
+        people.append({"ocd_person": a["ocd_id"], "name": a["name"], "given": given, "family": family, "other_names": [a["sort_name"]],
+                       "party": "", "chamber": "legislature", "district": str(a["ward"]), "start": a["term_start"] or ""})
+    return {"schema": 1, "state": "chi", "generated_at": generated_at, "people": people}
+
+
 def round_coords(c):
     return [round(c[0], 5), round(c[1], 5)] if isinstance(c[0], (int, float)) else [round_coords(x) for x in c]
 
@@ -258,7 +278,9 @@ def main(argv=None) -> int:
     ap.add_argument("--db-session", default=DB_SESSION, help="DataMade's legislative session identifier (default 2023, the current term)")
     ap.add_argument("--force", action="store_true", help="write into a bills folder that already has bills")
     ap.add_argument("--limit", type=int, default=0, help="only the first N bills (testing)")
-    ap.add_argument("--wards", help="ward boundaries GeoJSON from the Chicago Data Portal (dataset p293-wvbd, GeoJSON export): also write lookup/chicago-wards.geojson and lookup/chicago-alders.json")
+    ap.add_argument("--wards", help="ward boundaries GeoJSON from the Chicago Data Portal (dataset p293-wvbd, GeoJSON export): also write the ward map with each alderperson on it (see --wards-out, --roster)")
+    ap.add_argument("--wards-out", help="where to write the ward map with each alderperson on it (default <out>/lookup/chicago-wards.geojson; the app reads <data>/wards/chicago.geojson)")
+    ap.add_argument("--roster", help="where to write the alderperson roster in govbot's roster schema (the app reads <data>/roster/chi.json)")
     ap.add_argument("--today", default="", help="date for 'currently seated' (default: today)")
     args = ap.parse_args(argv)
     if not Path(args.db).exists():
@@ -270,11 +292,13 @@ def main(argv=None) -> int:
         import datetime
         today = args.today or datetime.date.today().isoformat()
         alders = current_alders(Path(args.db), today)
-        look = Path(args.out) / "lookup"
-        look.mkdir(parents=True, exist_ok=True)
-        (look / "chicago-alders.json").write_text(json.dumps(alders, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        (look / "chicago-wards.geojson").write_text(json.dumps(ward_geojson(Path(args.wards), alders), separators=(",", ":")), encoding="utf-8")
-        print(f"lookup: {len(alders)} alderpersons, wards geojson")
+        wards_out = Path(args.wards_out) if args.wards_out else Path(args.out) / "lookup" / "chicago-wards.geojson"
+        wards_out.parent.mkdir(parents=True, exist_ok=True)
+        wards_out.write_text(json.dumps(ward_geojson(Path(args.wards), alders), separators=(",", ":")), encoding="utf-8")
+        if args.roster:
+            Path(args.roster).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.roster).write_text(json.dumps(roster_json(alders, datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"{len(alders)} alderpersons, wards geojson" + (", roster" if args.roster else ""))
     return 0
 
 
