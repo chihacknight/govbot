@@ -558,7 +558,7 @@
         skip: congressAsk ? "waiting for you to ask" : undefined,
       },
     ];
-    if (m.ward) defs.push({ id: "chicago", label: "Chicago City Council", match: (k) => k.startsWith("download:chi:"), already: "read with your politicians" });
+    if (m.ward) defs.push({ id: "chicago", label: "Chicago City Council", match: (k) => k.startsWith("download:chi:") || k.startsWith("tag:chi|"), journey, doing: (k) => (k.startsWith("tag:chi|") ? `Finding Chicago council matters on ${issueWords(m.issues)}` : undefined), already: "read with your politicians" });
     return defs;
   });
   /** "Housing, Transit and Policing" */
