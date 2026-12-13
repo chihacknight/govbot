@@ -1221,6 +1221,7 @@ pub fn run() {
             politicians::my_chamber_cancel,
             politicians::my_tag,
             politicians::my_issues,
+            politicians::my_definitions,
             politicians::my_cancel,
             politicians::my_forget,
             exec_orders::exec_orders,
