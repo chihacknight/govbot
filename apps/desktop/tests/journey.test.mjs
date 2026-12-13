@@ -74,6 +74,11 @@ test("several parts: '2 of 4 chambers', done only when all are", async () => {
   const all = ["lower", "upper", "us_house", "us_senate"].map((c, i) => job({ id: c, key: `chamber:${c}`, state: "done", ended: i }));
   assert.equal(stepFromJobs(def, all).state, "done");
   assert.equal(stepFromJobs(def, [job({ key: "chamber:lower", state: "cancelled", ended: 5 })]).state, "failed");
+  // Two chambers ranked now, two kept from last time (no job): done once the page has all four.
+  const fresh = [job({ id: "a", key: "chamber:lower", state: "done", ended: 1 }), job({ id: "b", key: "chamber:upper", state: "done", ended: 2 })];
+  assert.equal(stepFromJobs(def, fresh).doing, "Waiting for the next part", "without knowing, it waits");
+  assert.equal(stepFromJobs({ ...def, complete: true }, fresh).state, "done");
+  assert.equal(stepFromJobs({ ...def, complete: true }, [...fresh, job({ id: "c", key: "chamber:us_house", started: 3 })]).state, "current", "still running");
 });
 
 test("what can be done meanwhile, and the header's words", async () => {

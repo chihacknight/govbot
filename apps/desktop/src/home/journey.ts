@@ -51,6 +51,9 @@ export type StepDef = {
   journey?: string;
   parts?: number;
   partUnit?: string;
+  /** The feature knows every part is there, some kept from last time with no job this run
+   *  (chambers whose ranks were reused): done once nothing runs or failed. */
+  complete?: boolean;
   already?: string;
   skip?: string;
 };
@@ -83,7 +86,7 @@ export function stepFromJobs(def: StepDef, all: Job[], left: Record<string, numb
     };
   }
   const doneBase = { ...base, label: def.doneLabel ?? def.label };
-  if (mine.length && ended >= parts) return { ...doneBase, state: "done", part: undefined, finishedAt: Math.max(...mine.map((j) => j.ended ?? 0)) };
+  if (mine.length && (ended >= parts || def.complete)) return { ...doneBase, state: "done", part: undefined, finishedAt: Math.max(...mine.map((j) => j.ended ?? 0)) };
   if (mine.some((j) => j.state === "cancelled")) return { ...base, state: "failed", error: "Stopped.", job: mine.find((j) => j.state === "cancelled"), part };
   if (!mine.length && def.already) return { ...doneBase, state: "done", note: def.already };
   return { ...base, part, state: mine.length ? "current" : "next", doing: mine.length ? "Waiting for the next part" : undefined };
