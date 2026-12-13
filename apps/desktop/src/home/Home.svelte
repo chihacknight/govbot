@@ -1,9 +1,9 @@
 <script lang="ts">
   // Home: "Audit your politicians". The shell other pieces mount into, top to bottom:
   // the Connect banner, where you live, your issues, your politicians' scorecards, recommended
-  // bill updates and executive orders. Until the address input (Where) exists, the existing
-  // My Politicians flow stands in for the first sections and hands its audit and issues to the
-  // dashboard below.
+  // bill updates, executive orders and how your issues are found. Until the address input
+  // (Where) exists, the existing My Politicians flow stands in for the first sections and hands
+  // its audit and issues to the dashboard below.
   import ConnectBanner from "./ConnectBanner.svelte";
   import MyPoliticians from "../politicians/MyPoliticians.svelte";
   import { byOffice, type Audit } from "../politicians/audit.ts";
@@ -11,6 +11,7 @@
   import Scorecard from "./Scorecard.svelte";
   import Recommended from "./Recommended.svelte";
   import ExecOrders from "./ExecOrders.svelte";
+  import ImproveTagging from "./ImproveTagging.svelte";
   import { grade } from "./scorecard.ts";
   import { rankAgainstChambers, ranking } from "./chambers.svelte.ts";
 
@@ -65,6 +66,7 @@
     {/if}
     <Recommended {audit} {issues} {open} />
     <ExecOrders {issues} />
+    <ImproveTagging {issues} code={audit.state} stateName={jurisdictions.find((j) => j.code === audit.state)?.name ?? audit.state.toUpperCase()} {claude} />
   {/snippet}
 </MyPoliticians>
 

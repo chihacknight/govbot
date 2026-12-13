@@ -30,6 +30,7 @@ mod cli_contract;
 mod connect;
 mod csv_export;
 mod exec_orders;
+mod improve_tagging;
 mod donors;
 mod folder;
 mod jobs;
@@ -1223,6 +1224,7 @@ pub fn run() {
             politicians::my_cancel,
             politicians::my_forget,
             exec_orders::exec_orders,
+            improve_tagging::issue_presets,
             donors::donors,
             donors::fec_key_status,
             donors::fec_key_set,
