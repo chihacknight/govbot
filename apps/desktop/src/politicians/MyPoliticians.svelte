@@ -21,7 +21,7 @@
   import BillPanel from "../explorer/BillPanel.svelte";
   import type { BillRef } from "../explorer/explorer.ts";
   import type { Person, Roster } from "../explorer/people.ts";
-  import { day, FEED_LABEL, askClaude, billRef, byOffice, coverageLine, gaps, initials, matchNote, missedLine, readAudit, sourceLine, sponsoredFirst, type Audit } from "./audit.ts";
+  import { day, FEED_LABEL, billRef, byOffice, coverageLine, gaps, matchNote, readAudit, sourceLine, type Audit } from "./audit.ts";
   import { ISSUES, MINE_KEY, chipText, OURS_KEY, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress, sameWhere, saveBlocker, whatChanged, type Mine } from "./mine.ts";
   import { congress, getCongress, resetCongress } from "./congress.svelte.ts";
 
@@ -507,7 +507,6 @@
     getError = "";
     other = "";
     feedShown = 20;
-    all = new Set();
     void go("where");
   }
 
@@ -641,7 +640,6 @@
     else if (mine) void recheck(mine);
   });
   const nameById = $derived(new Map(cards.map((c) => [c.politician.id, c.politician.name])));
-  const VOTE_CLASS: Record<string, string> = { yes: "yes", no: "no", not_voting: "nv", other: "nv" };
 
   // The bill panel, and the button that opened it (focus goes back there).
   let open = $state<BillRef | null>(null);
@@ -656,36 +654,7 @@
     opener?.focus();
   }
 
-  // "Ask Claude": the question goes on the clipboard, to paste in Claude.
-  let copied = $state("");
-  let copyFailed = $state("");
-  async function ask(p: Audit["politicians"][number]["politician"]) {
-    try {
-      await navigator.clipboard.writeText(askClaude(p, mine?.issues ?? []));
-      copied = p.id;
-      copyFailed = "";
-      setTimeout(() => copied === p.id && (copied = ""), 2500);
-    } catch {
-      copyFailed = p.id;
-    }
-  }
-  const tagWords = (t: string) => t.replace(/-/g, " ");
-  // Each card shows its newest few of each list; "Show all" opens the rest.
-  const FEW = 4;
   let feedShown = $state(20);
-  let all = $state(new Set<string>());
-  /** Open or fold a card's list; opening moves focus to the first newly shown row. */
-  async function more(k: string) {
-    const next = new Set(all);
-    const opening = !next.has(k);
-    if (opening) next.add(k);
-    else next.delete(k);
-    all = next;
-    if (opening) {
-      await tick();
-      document.getElementById(`${k}-${FEW}`)?.focus();
-    }
-  }
   async function moreFeed() {
     const first = feedShown;
     feedShown += 20;
@@ -707,7 +676,6 @@
     if (step !== "done") return "";
     if (refreshing) return REFRESHING;
     if (auditing) return audit ? "Checking the data on this computer for anything new." : "Checking what your politicians did on your issues.";
-    if (copied) return "Copied the question. Paste it in Claude.";
     if (congressPending && congress.phase === "downloading") return "Getting Congress data: downloading its bills.";
     if (congressPending && congress.phase === "tagging") return "Getting Congress data: finding its bills on your issues.";
     if (congress.phase === "done") return "Congress data is ready; the Congress cards are filled in.";
@@ -918,80 +886,18 @@
       {/each}
       {#each Object.entries(sortError) as [code, e] (code)}<p class="error" role="alert">Couldn't sort {code === "chi" ? "Chicago council matters" : nameOf(code)}: {e}</p>{/each}
     </div>
+    {#if congressPending}
+      <div class="congress">
+        <p class="small pending">{congressLine}</p>
+        {#if congressAsk}
+          <button class="ghost sm" onclick={() => (startedHere = true)}>Get Congress data (about 1.5 GB)</button>
+        {:else if congress.phase === "error"}
+          <button class="ghost sm" onclick={() => mine && startCongress(mine)}>Try again</button>
+        {/if}
+      </div>
+    {/if}
     {#if dashboard && mine}
       {@render dashboard(audit, mine.issues, (b) => (open = b))}
-    {:else}
-    <div class="cards">
-      {#each cards as c (c.politician.id)}
-        {@const p = c.politician}
-        <article class="card" aria-labelledby={`p-${p.id}`}>
-          <header>
-            <span class="badge" aria-hidden="true">{initials(p.name)}</span>
-            <div>
-              <h2 id={`p-${p.id}`}>{p.name}</h2>
-              <p class="small">{p.party} · {p.office_label}{p.district ? `, district ${p.district}` : ""}</p>
-            </div>
-          </header>
-          {#if congressPending && p.office.startsWith("us_")}
-            <p class="small pending">{congressLine}</p>
-            {#if congressAsk}
-              <button class="ghost sm" onclick={() => (startedHere = true)}>Get Congress data (about 1.5 GB)</button>
-            {:else if congress.phase === "error"}
-              <button class="ghost sm" onclick={() => mine && startCongress(mine)}>Try again</button>
-            {/if}
-          {:else}
-          <ul class="tags">
-            {#each Object.entries(c.by_tag) as [t, n] (t)}
-              <li>
-                <b>{tagWords(t)}</b>
-                <span>{n.sponsored} sponsored{n.cosponsored ? `, ${n.cosponsored} co-sponsored` : ""} · {n.yes} yes · {n.no} no{n.not_voting ? ` · ${n.not_voting} didn't vote` : ""}</span>
-              </li>
-            {/each}
-          </ul>
-          {#if c.sponsored.length}
-            <h3>Sponsored</h3>
-            <ul class="items">
-              {#each all.has(`s${p.id}`) ? sponsoredFirst(c.sponsored) : sponsoredFirst(c.sponsored).slice(0, FEW) as sp, i (sp.bill.deep_link)}
-                <li>
-                  <button class="bill-id" id={`s${p.id}-${i}`} onclick={(e) => openBill(sp.bill, e.currentTarget)} aria-label={`Open ${sp.bill.identifier}, ${sp.bill.title}`}>{sp.bill.identifier}</button>
-                  <span class="what"><span class="title">{sp.bill.title}</span><span class="sub">{sp.role === "primary" ? "Sponsored" : "Co-sponsored"}{sp.date ? `, ${day(sp.date)}` : ""}{matchNote(sp.match, p.name) ? ` · ${matchNote(sp.match, p.name)}` : ""}</span></span>
-                </li>
-              {/each}
-            </ul>
-            {#if c.sponsored.length > FEW}
-              <button class="link" onclick={() => more(`s${p.id}`)} aria-expanded={all.has(`s${p.id}`)}
-                aria-label={all.has(`s${p.id}`) ? `Show fewer sponsored bills for ${p.name}` : `Show all ${c.sponsored.length} sponsored bills for ${p.name}`}
-                >{all.has(`s${p.id}`) ? "Show fewer" : `Show all ${c.sponsored.length}`}</button>
-            {/if}
-          {/if}
-          {#if c.votes.length}
-            <h3>Votes</h3>
-            <ul class="items">
-              {#each all.has(`v${p.id}`) ? c.votes : c.votes.slice(0, FEW) as v, i (v.citation.path + v.date + v.motion)}
-                <li>
-                  <button class="bill-id" id={`v${p.id}-${i}`} onclick={(e) => openBill(v.bill, e.currentTarget)} aria-label={`Open ${v.bill.identifier}, ${v.bill.title}`}>{v.bill.identifier}</button>
-                  <span class="what"><span class="title"><span class={`vote ${VOTE_CLASS[v.vote]}`}>{v.label}</span> {v.bill.title}</span><span class="sub">{v.motion}, {day(v.date)} · {v.outcome === "pass" ? "Passed" : v.outcome === "fail" ? "Failed" : v.outcome}{v.counts ? ` ${v.counts.yes}-${v.counts.no}` : ""}{matchNote(v.match, p.name) ? ` · ${matchNote(v.match, p.name)}` : ""}</span></span>
-                </li>
-              {/each}
-            </ul>
-            {#if c.votes.length > FEW}
-              <button class="link" onclick={() => more(`v${p.id}`)} aria-expanded={all.has(`v${p.id}`)}
-                aria-label={all.has(`v${p.id}`) ? `Show fewer votes for ${p.name}` : `Show all ${c.votes.length} votes for ${p.name}`}
-                >{all.has(`v${p.id}`) ? "Show fewer" : `Show all ${c.votes.length}`}</button>
-            {/if}
-          {/if}
-          {#if !c.sponsored.length && !c.votes.length}<p class="small">Nothing on your issues in the downloaded data yet.</p>{/if}
-          {#if c.missed.roll_calls}<p class="small missed">{missedLine(c.missed)}</p>{/if}
-          {#each c.notes as n (n)}<p class="small">{n}</p>{/each}
-          {#each c.unmatched ?? [] as u (u.as_written)}<p class="small">Not counted, written "{u.as_written}": {u.reason}</p>{/each}
-          {#if claude}
-            <button class="ghost sm" onclick={() => ask(p)}>{copied === p.id ? "Copied: paste it in Claude" : "Ask Claude about this"}</button>
-            {#if copyFailed === p.id}<p class="error" role="alert">Couldn't copy the question to the clipboard.</p>{/if}
-          {/if}
-          {/if}
-        </article>
-      {/each}
-    </div>
     {/if}
 
     <section class="feed" aria-labelledby="feed-h">
@@ -1172,22 +1078,6 @@
     margin: 0;
     text-transform: none;
   }
-  .cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    gap: 14px;
-  }
-  .card {
-    background: var(--app-pane);
-    border: 1px solid var(--app-pane-border);
-    border-radius: var(--gb-radius-lg, 16px);
-    box-shadow: var(--app-lift);
-    padding: 16px 18px;
-  }
-  .card h2 {
-    margin: 0 0 4px;
-    font-size: 20px;
-  }
   .coverage {
     font-size: 13px;
     color: var(--gb-text-muted);
@@ -1207,56 +1097,11 @@
   .coverage p {
     margin: 0 0 2px;
   }
-  .card header {
-    display: flex;
-    gap: 12px;
-    align-items: center;
-    margin-bottom: 10px;
-  }
-  .card header .small {
-    margin: 0;
-  }
-  .badge {
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
-    background: var(--app-inset);
-    border: 1px solid var(--gb-border);
-    font-weight: 700;
-    flex: none;
-  }
-  .card h3 {
-    font-size: 13px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--gb-text-muted);
-    margin: 14px 0 6px;
-  }
-  .tags,
-  .items,
   .feed ol {
     list-style: none;
     margin: 0;
     padding: 0;
   }
-  .tags li {
-    display: flex;
-    justify-content: space-between;
-    gap: 10px;
-    font-size: 14px;
-    padding: 4px 0;
-    border-bottom: 1px solid var(--gb-border);
-  }
-  .tags b {
-    text-transform: capitalize;
-  }
-  .tags span {
-    color: var(--gb-text-muted);
-    font-variant-numeric: tabular-nums;
-  }
-  .items li,
   .feed li {
     display: flex;
     gap: 10px;
@@ -1280,6 +1125,9 @@
     -webkit-line-clamp: 3;
     line-clamp: 3;
     overflow: hidden;
+  }
+  .congress {
+    margin: 0 0 14px;
   }
   .pending {
     margin: 4px 0 0;
@@ -1309,19 +1157,6 @@
     color: var(--gb-text-muted);
     overflow-wrap: anywhere;
   }
-  .vote {
-    font-weight: 700;
-  }
-  .vote.yes {
-    /* Toward the text colour: darker in light, lighter in dark, readable in both (4.5:1+). */
-    color: color-mix(in srgb, var(--gb-green) 80%, var(--gb-text));
-  }
-  .vote.no {
-    color: var(--gb-red);
-  }
-  .vote.nv {
-    color: var(--gb-text-muted);
-  }
   .link {
     font: inherit;
     font-size: 13px;
@@ -1331,9 +1166,6 @@
     color: var(--gb-link, var(--gb-primary));
     text-decoration: underline;
     cursor: pointer;
-  }
-  .missed {
-    margin: 12px 0 8px;
   }
   .feed {
     background: var(--app-pane);

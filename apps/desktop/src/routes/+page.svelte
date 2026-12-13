@@ -99,6 +99,9 @@
   // (the page is one scroll, so Settings used to open halfway down the Home list).
   const scrollOf: Record<string, number> = {};
   let leftTab = "home";
+  // A switch can carry a place to land on (an element id) instead of the saved scroll: Connect
+  // lands on #claude, the map's Download on #data, "top" is the top. Set it just before changing `screen`.
+  let scrollTarget: string | null = null;
   // $effect.pre: runs before the DOM switches, while the old tab still has its height (afterwards
   // Home is hidden and the browser has already clamped the scroll).
   $effect.pre(() => {
@@ -106,22 +109,37 @@
     if (now === leftTab) return;
     scrollOf[leftTab] = window.scrollY;
     leftTab = now;
-    void tick().then(() => window.scrollTo(0, scrollOf[now] ?? 0));
+    const target = scrollTarget;
+    scrollTarget = null;
+    void tick().then(() => {
+      const el = target && target !== "top" ? document.getElementById(target) : null;
+      if (target === "top") window.scrollTo(0, 0);
+      else if (el) el.scrollIntoView();
+      else window.scrollTo(0, scrollOf[now] ?? 0);
+    });
   });
+  /** Open Settings at an element; on Settings already, just scroll there. */
+  async function settingsAt(id: string) {
+    if (screen === "settings") {
+      document.getElementById(id)?.scrollIntoView();
+      return;
+    }
+    scrollTarget = id;
+    screen = "settings";
+    await tick();
+  }
   let exploreRequest = $state<{ code: string; n: number } | null>(null);
   let justDownloaded = $state<{ code: string; name: string } | null>(null);
   function explore(code: string) {
     exploreRequest = { code, n: (exploreRequest?.n ?? 0) + 1 };
+    scrollTarget = "top"; // the restore would override a plain scrollTo
     screen = "explorer";
-    window.scrollTo(0, 0);
   }
   /** Settings' Data list. From the Explorer's map, filtered to the jurisdiction that was
    *  clicked, so its Download button is the first thing there. */
   async function goToData(j?: { code: string; name: string }) {
     if (j) filter = j.name;
-    screen = "settings";
-    await tick();
-    document.getElementById("data")?.scrollIntoView();
+    await settingsAt("data");
     // The map's button is gone: focus goes to the filter that now names the jurisdiction.
     if (j) filterBox?.focus();
   }
@@ -642,9 +660,7 @@
         }}
         claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
         onconnect={async () => {
-          screen = "settings";
-          await tick();
-          document.getElementById("claude")?.scrollIntoView();
+          await settingsAt("claude");
           // Focus goes where the eye goes: the Connect Claude heading, not the page body.
           document.getElementById("claude-h")?.focus({ preventScroll: true });
         }}
