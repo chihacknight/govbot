@@ -36,6 +36,7 @@ mod folder;
 mod jobs;
 mod overview;
 mod politicians;
+mod sources;
 mod people;
 mod query_bill;
 
@@ -1225,6 +1226,8 @@ pub fn run() {
             politicians::my_cancel,
             politicians::my_forget,
             exec_orders::exec_orders,
+            sources::data_sources,
+            sources::remove_chicago,
             improve_tagging::issue_presets,
             donors::donors,
             donors::fec_key_status,

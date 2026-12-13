@@ -14,6 +14,8 @@
   import Explorer from "../explorer/Explorer.svelte";
   import Home from "../home/Home.svelte";
   import JobsMenu from "../JobsMenu.svelte";
+  import OtherSources from "../OtherSources.svelte";
+  import { size, when } from "../format.ts";
   import { aboutLines, type Versions } from "../aboutVersions";
   import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
   import { flagFor } from "../explorer/flags.ts";
@@ -464,20 +466,6 @@
     if (k in confirming) confirming[k] = kb * 1024;
   }
 
-  function size(bytes: number) {
-    if (bytes < 1e6) return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
-    if (bytes < 1e9) return `${Math.round(bytes / 1e6)} MB`;
-    return `${(bytes / 1e9).toFixed(1)} GB`;
-  }
-
-  function when(secs: number | null) {
-    if (!secs) return "";
-    const days = Math.floor((Date.now() / 1000 - secs) / 86400);
-    if (days <= 0) return "today";
-    if (days === 1) return "yesterday";
-    return `${days} days ago`;
-  }
-
   // What was already in the folder when the list loaded comes first (the rest is in the
   // catalog's order). Fixed at load, so a row doesn't jump while you use it.
   const shown = $derived(
@@ -838,6 +826,7 @@
         {/if}
       {/if}
 
+      <OtherSources />
     </section>
 
     <section id="contribute">
