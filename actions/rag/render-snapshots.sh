@@ -16,10 +16,11 @@
 # (eval/gold-handwritten* is not part of the baseline until its labels are verified.)
 #
 # GOVBOT (optional) is a govbot binary with `query passages`; set it to also score the Rust port
-# (eval-govbot-*.json, Phase 10b), which must equal eval-bm25-*.json but for the order of tied
-# results. It searches GOVBOT_PARITY_DIR: a folder whose repos/ holds only the four
-# *-legislation repos at the commits below, already indexed by `$GOVBOT index bills --govbot-dir
-# <it>`. A whole data folder won't do: govbot reads a session from its newer session repo, the Go
+# twice: by keywords alone (eval-govbot-bm25-*.json, Phase 10b), which must equal eval-bm25-*.json
+# but for the order of tied results, and hybrid (eval-govbot-hybrid-*.json, Phase 10d), to compare
+# with eval-hybrid-*.json (close, not equal: govbot's vectors come from ONNX, Go's from Ollama).
+# It searches GOVBOT_PARITY_DIR: a folder whose repos/ holds only the four *-legislation repos at
+# the commits below, already indexed with vectors by `$GOVBOT index bills --govbot-dir <it>`. A whole data folder won't do: govbot reads a session from its newer session repo, the Go
 # index from the old repo. Hard-linked copies cost no space: cp -al <data>/repos/il-legislation ...
 #
 # The output depends on the cloned data, so __snapshots__/eval-bm25-corpus.txt records each
@@ -82,11 +83,14 @@ if [ -n "${VECTORS:-}" ]; then
 fi
 if [ -n "${GOVBOT:-}" ]; then
   : "${GOVBOT_PARITY_DIR:?set GOVBOT_PARITY_DIR (see the header) to score GOVBOT}"
+  # GOVBOT_EMBEDDER=none: govbot answers by keywords alone.
   for set in identifier title ca-subjects; do
+    GOVBOT_EMBEDDER=none "$tmp/govbot-rag" eval --mode govbot --govbot "$GOVBOT" --govbot-dir "$GOVBOT_PARITY_DIR" \
+      --gold "eval/gold-$set.jsonl" --k 10 --json > "__snapshots__/eval-govbot-bm25-$set.json"
     "$tmp/govbot-rag" eval --mode govbot --govbot "$GOVBOT" --govbot-dir "$GOVBOT_PARITY_DIR" \
-      --gold "eval/gold-$set.jsonl" --k 10 --json > "__snapshots__/eval-govbot-$set.json"
+      --gold "eval/gold-$set.jsonl" --k 10 --json > "__snapshots__/eval-govbot-hybrid-$set.json"
   done
-  "$tmp/govbot-rag" eval --mode govbot --govbot "$GOVBOT" --govbot-dir "$GOVBOT_PARITY_DIR" \
-    --gold eval/gold-ca-subjects.jsonl --k 10 --json --ignore-scope > __snapshots__/eval-govbot-ca-subjects-unscoped.json
+  GOVBOT_EMBEDDER=none "$tmp/govbot-rag" eval --mode govbot --govbot "$GOVBOT" --govbot-dir "$GOVBOT_PARITY_DIR" \
+    --gold eval/gold-ca-subjects.jsonl --k 10 --json --ignore-scope > __snapshots__/eval-govbot-bm25-ca-subjects-unscoped.json
 fi
 echo "wrote __snapshots__/"

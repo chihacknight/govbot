@@ -130,6 +130,65 @@ pub fn load_tags_config<P: AsRef<Path>>(path: P) -> anyhow::Result<Vec<TagDefini
     Ok(tags)
 }
 
+/// Download a file from a URL to a local path
+fn download_file(url: &str, path: &Path) -> anyhow::Result<()> {
+    eprintln!("Downloading {}...", url);
+
+    // `reqwest::blocking` builds its own tokio runtime and panics when that runtime
+    // is dropped inside an async context — which is where every caller here sits,
+    // since the commands are `async fn`s run with `block_on` on the big-stack thread in `main`. Doing the download
+    // on a plain thread keeps the blocking runtime out of the async one.
+    //
+    // Without this, `govbot tag` panics the first time it runs on any machine that
+    // does not already have the embedding model cached:
+    //
+    //     Cannot drop a runtime in a context where blocking is not allowed.
+    let url = url.to_string();
+    let path = path.to_path_buf();
+    std::thread::spawn(move || -> anyhow::Result<()> {
+        let response = reqwest::blocking::get(&url)?;
+        if !response.status().is_success() {
+            return Err(anyhow::anyhow!(
+                "Failed to download {}: HTTP {}",
+                url,
+                response.status()
+            ));
+        }
+        let mut file = std::fs::File::create(&path)?;
+        std::io::copy(&mut response.bytes()?.as_ref(), &mut file)?;
+        Ok(())
+    })
+    .join()
+    .map_err(|_| anyhow::anyhow!("Download thread panicked"))?
+}
+
+/// The embedding model's files in `model_dir` (`model.onnx`, `tokenizer.json`), downloaded from
+/// Hugging Face (Xenova's ONNX export of all-MiniLM-L6-v2) the first time. Used by `govbot tag`
+/// and by `govbot index bills` for bill text vectors; the folder is the data folder.
+pub fn ensure_model_files(model_dir: &Path) -> anyhow::Result<(std::path::PathBuf, std::path::PathBuf)> {
+    let model_path = model_dir.join("model.onnx");
+    let tokenizer_path = model_dir.join("tokenizer.json");
+    if model_path.exists() && tokenizer_path.exists() {
+        return Ok((model_path, tokenizer_path));
+    }
+    std::fs::create_dir_all(model_dir)?;
+    eprintln!("Embedding files not found. Downloading all-MiniLM-L6-v2 (ONNX) to {}...", model_dir.display());
+    let onnx_url = "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/onnx/model.onnx";
+    let tokenizer_url = "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/tokenizer.json";
+    for (url, path) in [(tokenizer_url, &tokenizer_path), (onnx_url, &model_path)] {
+        if !path.exists() {
+            // Into a temporary name first, so a stopped download never looks like a model.
+            let mut tmp = path.as_os_str().to_owned();
+            tmp.push(".part");
+            let tmp = std::path::PathBuf::from(tmp);
+            download_file(url, &tmp).map_err(|e| anyhow::anyhow!("Failed to download {}: {e}", url))?;
+            std::fs::rename(&tmp, path)?;
+        }
+    }
+    eprintln!("✅ Successfully downloaded embedding files!");
+    Ok((model_path, tokenizer_path))
+}
+
 /// Token limit all-MiniLM-L6-v2 was trained with; longer inputs are truncated.
 pub const MAX_TOKENS: usize = 256;
 /// Default number of texts run through the model per call.
@@ -183,18 +242,30 @@ impl EmbeddingService {
     /// Embed many texts, [`DEFAULT_BATCH_SIZE`] per model call, padding within a batch.
     /// Returns one L2-normalised vector per input, in input order.
     pub fn embed_batch(&mut self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
-        let mut out = Vec::with_capacity(texts.len());
-        for chunk in texts.chunks(DEFAULT_BATCH_SIZE) {
-            self.embed_chunk(chunk, &mut out)?;
-        }
-        Ok(out)
+        Ok(self.embed_batch_counting(texts)?.0)
     }
 
-    fn embed_chunk(&mut self, texts: &[&str], out: &mut Vec<Vec<f32>>) -> anyhow::Result<()> {
+    /// [`EmbeddingService::embed_batch`], also returning the positions of the texts that were
+    /// longer than [`MAX_TOKENS`] and so were cut: their vectors describe only their start.
+    pub fn embed_batch_counting(&mut self, texts: &[&str]) -> anyhow::Result<(Vec<Vec<f32>>, Vec<usize>)> {
+        let mut out = Vec::with_capacity(texts.len());
+        let mut cut = Vec::new();
+        for (n, chunk) in texts.chunks(DEFAULT_BATCH_SIZE).enumerate() {
+            let base = n * DEFAULT_BATCH_SIZE;
+            for i in self.embed_chunk(chunk, &mut out)? {
+                cut.push(base + i);
+            }
+        }
+        Ok((out, cut))
+    }
+
+    /// Embeds `texts` onto `out`; returns the positions (in `texts`) that were cut to fit.
+    fn embed_chunk(&mut self, texts: &[&str], out: &mut Vec<Vec<f32>>) -> anyhow::Result<Vec<usize>> {
         let encodings = self
             .tokenizer
             .encode_batch(texts.to_vec(), true)
             .map_err(|e| anyhow::anyhow!("Tokenizer encode failed: {}", e))?;
+        let cut: Vec<usize> = encodings.iter().enumerate().filter(|(_, e)| !e.get_overflowing().is_empty()).map(|(i, _)| i).collect();
         let batch = encodings.len();
         let max_len = encodings
             .iter()
@@ -202,7 +273,7 @@ impl EmbeddingService {
             .max()
             .unwrap_or(0);
         if batch == 0 || max_len == 0 {
-            return Ok(());
+            return Ok(cut);
         }
 
         // Right-pad with zeros (id 0 = [PAD], mask 0, type 0).
@@ -258,7 +329,7 @@ impl EmbeddingService {
             }
             out.push(pooled);
         }
-        Ok(())
+        Ok(cut)
     }
 
     pub fn cosine_similarity(&self, a: &Array1<f32>, b: &Array1<f32>) -> f32 {

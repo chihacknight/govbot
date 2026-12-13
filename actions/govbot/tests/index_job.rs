@@ -9,7 +9,7 @@ use std::process::{Command, Output};
 use serde_json::Value;
 
 fn govbot(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_govbot"))
+    Command::new(env!("CARGO_BIN_EXE_govbot")).env("GOVBOT_EMBEDDER", "fake")
         .args(args)
         .arg("--govbot-dir")
         .arg(dir)
@@ -107,7 +107,7 @@ fn a_stopped_build_is_cleaned_up_and_resumed() {
 
     let run = &status(data.path())["last_run"];
     assert_eq!(run["state"], "stopped");
-    assert_eq!(run["interrupted"], serde_json::json!(["wy-legislation"]));
+    assert_eq!(run["interrupted"], serde_json::json!([{ "repo": "wy-legislation", "stage": "keywords" }]));
 
     assert!(govbot(data.path(), &["index", "bills"]).status.success());
     assert!(!leftover.exists(), "the next build removes it");
@@ -119,6 +119,9 @@ fn jobs_change_nothing_but_the_time() {
     let without_seconds = |mut v: Value| {
         for r in v["repos"].as_array_mut().unwrap() {
             r["bm25"]["seconds"] = Value::Null;
+            if r["vectors"].is_object() {
+                r["vectors"]["seconds"] = Value::Null;
+            }
         }
         v
     };
@@ -128,7 +131,7 @@ fn jobs_change_nothing_but_the_time() {
     let b = govbot(four.path(), &["index", "bills", "--jobs", "4"]);
     assert_eq!(without_seconds(json(&a)), without_seconds(json(&b)));
 
-    let out = Command::new(env!("CARGO_BIN_EXE_govbot"))
+    let out = Command::new(env!("CARGO_BIN_EXE_govbot")).env("GOVBOT_EMBEDDER", "fake")
         .args(["index", "bills", "--govbot-dir"])
         .arg(one.path())
         .env("GOVBOT_JOBS", "many")

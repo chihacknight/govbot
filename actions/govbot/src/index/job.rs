@@ -127,25 +127,29 @@ fn last_run(index_root: &Path) -> Value {
     let Some(start) = events.iter().rposition(|e| e["event"] == "start") else { return Value::Null };
     let run = &events[start..];
 
-    let mut in_progress: Vec<&str> = Vec::new();
+    // Repos part way through a stage: (repo, "keywords" or "vectors").
+    let mut in_progress: Vec<(&str, &str)> = Vec::new();
     let (mut done, mut failed) = (0u64, Vec::new());
     let mut finish = None;
     for e in run {
         let repo = e["repo"].as_str().unwrap_or("");
+        let stage = if e["event"].as_str().is_some_and(|k| k.starts_with("vectors")) { "vectors" } else { "keywords" };
         match e["event"].as_str() {
-            Some("repo-start") => in_progress.push(repo),
+            Some("repo-start" | "vectors-start") => in_progress.push((repo, stage)),
             Some("repo-done") => {
                 done += 1;
-                in_progress.retain(|r| *r != repo);
+                in_progress.retain(|p| *p != (repo, stage));
             }
-            Some("repo-failed") => {
-                failed.push(json!({ "repo": repo, "error": e["error"] }));
-                in_progress.retain(|r| *r != repo);
+            Some("vectors-done") => in_progress.retain(|p| *p != (repo, stage)),
+            Some("repo-failed" | "vectors-failed") => {
+                failed.push(json!({ "repo": repo, "stage": stage, "error": e["error"] }));
+                in_progress.retain(|p| *p != (repo, stage));
             }
             Some("finish") => finish = Some(e),
             _ => {}
         }
     }
+    let in_progress: Vec<Value> = in_progress.iter().map(|(repo, stage)| json!({ "repo": repo, "stage": stage })).collect();
     let state = match finish {
         Some(_) => "finished",
         None if running(index_root) => "running",
@@ -201,14 +205,20 @@ mod tests {
         let run = last_run(d.path());
         assert_eq!(run["state"], "stopped");
         assert_eq!((run["pid"].as_u64(), run["repos_total"].as_u64(), run["repos_done"].as_u64()), (Some(7), Some(3), Some(1)));
-        assert_eq!(run["interrupted"], json!(["il-104th"]));
-        assert_eq!(run["failed"], json!([{ "repo": "usa-legislation", "error": "disk full" }]));
+        assert_eq!(run["interrupted"], json!([{ "repo": "il-104th", "stage": "keywords" }]));
+        assert_eq!(run["failed"], json!([{ "repo": "usa-legislation", "stage": "keywords", "error": "disk full" }]));
 
         // While a build holds the lock, the same events read as running.
         let _held = take_lock(d.path()).unwrap();
         let run = last_run(d.path());
         assert_eq!(run["state"], "running");
-        assert_eq!(run["in_progress"], json!(["il-104th"]));
+        assert_eq!(run["in_progress"], json!([{ "repo": "il-104th", "stage": "keywords" }]));
+
+        // A repo then in its vector stage.
+        drop(_held);
+        event(d.path(), "repo-done", json!({ "repo": "il-104th" }));
+        event(d.path(), "vectors-start", json!({ "repo": "il-104th" }));
+        assert_eq!(last_run(d.path())["interrupted"], json!([{ "repo": "il-104th", "stage": "vectors" }]));
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::process::{Command, Output};
 use serde_json::Value;
 
 fn govbot(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_govbot")).args(args).arg("--govbot-dir").arg(dir).output().expect("failed to run govbot")
+    Command::new(env!("CARGO_BIN_EXE_govbot")).env("GOVBOT_EMBEDDER", "fake").args(args).arg("--govbot-dir").arg(dir).output().expect("failed to run govbot")
 }
 
 fn passages(dir: &Path, args: &[&str]) -> Value {
@@ -18,10 +18,21 @@ fn passages(dir: &Path, args: &[&str]) -> Value {
     serde_json::from_slice(&out.stdout).expect("stdout is JSON")
 }
 
-/// The data folder with its bills index built.
+/// The data folder with its keyword index built (no vectors: these answers are BM25 alone).
 fn indexed() -> tempfile::TempDir {
     let data = common::data_folder();
-    assert!(govbot(data.path(), &["index", "bills"]).status.success());
+    assert!(govbot(data.path(), &["index", "bills", "--stage", "bm25"]).status.success());
+    data
+}
+
+/// The data folder with its keyword index and (fake, see `GOVBOT_EMBEDDER`) vectors built.
+fn indexed_with_vectors() -> tempfile::TempDir {
+    let data = common::data_folder();
+    let out = govbot(data.path(), &["index", "bills"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let rows: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let wy = rows["repos"].as_array().unwrap().iter().find(|r| r["repo"] == "wy-legislation").unwrap();
+    assert_eq!(wy["vectors"]["status"], "done", "{wy}");
     data
 }
 
@@ -76,14 +87,14 @@ fn says_when_there_is_no_index() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("govbot index bills"));
 
     // One repo indexed, one not: an answer, with the gap named.
-    assert!(govbot(data.path(), &["index", "bills"]).status.success());
+    assert!(govbot(data.path(), &["index", "bills", "--stage", "bm25"]).status.success());
     std::fs::remove_dir_all(data.path().join("index/gu-legislation")).unwrap();
     let out = passages(data.path(), &["--jurisdiction", "wy,gu", "--text", "permits"]);
     assert_eq!(out["coverage"][1]["repos"][0]["index"], "missing");
     assert!(out["caveats"][0].as_str().unwrap().contains("gu-legislation has no search index yet"), "{}", out["caveats"]);
 
     // An index this govbot can't read (another version's, or damaged) is skipped the same way.
-    assert!(govbot(data.path(), &["index", "bills"]).status.success());
+    assert!(govbot(data.path(), &["index", "bills", "--stage", "bm25"]).status.success());
     let live = govbot::index::bills::build::current_dir(&data.path().join("index/wy-legislation/bills")).unwrap();
     std::fs::write(live.join("terms.bin"), b"\xff").unwrap();
     let out = passages(data.path(), &["--jurisdiction", "wy,gu", "--text", "permits"]);
@@ -100,4 +111,62 @@ fn refuses_flags_it_does_not_use() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("--limit must be between 1 and 5000"));
     let out = govbot(data.path(), &["query", "passages", "--jurisdiction", "wy"]);
     assert!(String::from_utf8_lossy(&out.stderr).contains("needs --text"));
+}
+
+#[test]
+fn fuses_words_and_meaning_one_passage_per_bill() {
+    let data = indexed_with_vectors();
+    let out = passages(data.path(), &["--jurisdiction", "wy,gu", "--text", "residential building permit timeline", "--limit", "50"]);
+    assert_eq!(out["query"]["mode"], "hybrid");
+    let results = out["results"].as_array().unwrap();
+    assert!(!results.is_empty());
+    let bills: std::collections::HashSet<_> = results.iter().map(|r| (r["state"].as_str(), r["bill"].as_str())).collect();
+    assert_eq!(bills.len(), results.len(), "each bill once");
+    assert_eq!(results[0]["id"], "HB0002", "{}", results[0]);
+    let rrf: Vec<f64> = results.iter().map(|r| r["scores"]["rrf"].as_f64().unwrap()).collect();
+    assert!(rrf.windows(2).all(|w| w[0] >= w[1]), "best first: {rrf:?}");
+    // The top bill is near the top of both lists, so it has both scores.
+    assert!(results[0]["scores"]["bm25"].is_f64() && results[0]["scores"]["dense"].is_f64(), "{}", results[0]);
+    assert!(out["caveats"].to_string().contains("Reciprocal Rank Fusion"), "{}", out["caveats"]);
+    let wy = &out["coverage"][0]["repos"][0];
+    assert_eq!(wy["vectors"]["done"], wy["vectors"]["docs"], "{wy}");
+
+    // A bill number still answers by number.
+    assert_eq!(passages(data.path(), &["--jurisdiction", "wy", "--text", "HB0002"])["query"]["mode"], "identifier");
+    // A session limits the meaning ranking too.
+    let out = passages(data.path(), &["--jurisdiction", "wy", "--text", "permits", "--session", "2025"]);
+    assert!(out["results"].as_array().unwrap().iter().all(|r| r["session"] == "2025"), "{}", out["results"]);
+}
+
+#[test]
+fn says_when_vectors_are_partial_or_missing() {
+    let data = indexed_with_vectors();
+    let wy = govbot::index::bills::build::current_dir(&data.path().join("index/wy-legislation/bills")).unwrap();
+
+    // Half done, as after a stop: the rest is found by keywords only, and the caveat says how many.
+    let mut done = std::fs::read(wy.join("vectors.done")).unwrap();
+    done[8..].iter_mut().for_each(|b| *b = 0);
+    std::fs::write(wy.join("vectors.done"), &done).unwrap();
+    let mut meta: Value = serde_json::from_slice(&std::fs::read(wy.join("vectors.json")).unwrap()).unwrap();
+    meta["done"] = 8.into();
+    std::fs::write(wy.join("vectors.json"), meta.to_string()).unwrap();
+    let out = passages(data.path(), &["--jurisdiction", "wy", "--text", "permits", "--limit", "50"]);
+    assert_eq!(out["query"]["mode"], "hybrid");
+    assert!(out["caveats"].to_string().contains("Only 8 of wy-legislation's 16 passages have vectors"), "{}", out["caveats"]);
+    let ranked_by_meaning = |r: &Value| r["scores"]["dense"].is_f64();
+    assert!(out["results"].as_array().unwrap().iter().any(ranked_by_meaning));
+
+    // None: keywords alone, saying so.
+    std::fs::remove_file(wy.join("vectors.json")).unwrap();
+    let out = passages(data.path(), &["--jurisdiction", "wy,gu", "--text", "permits"]);
+    assert_eq!(out["query"]["mode"], "bm25");
+    assert!(out["caveats"].to_string().contains("no passage vectors yet for wy-legislation,"), "{}", out["caveats"]);
+
+    // The next `index bills` fills them in. (The mocks have no commit, so their keyword index
+    // is rebuilt every time; with nothing to carry over, every passage is embedded.)
+    let out = govbot(data.path(), &["index", "bills"]);
+    let rows: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let wy_row = rows["repos"].as_array().unwrap().iter().find(|r| r["repo"] == "wy-legislation").unwrap();
+    assert_eq!((wy_row["vectors"]["already"].as_u64(), wy_row["vectors"]["embedded"].as_u64()), (Some(0), Some(16)), "{wy_row}");
+    assert_eq!(passages(data.path(), &["--jurisdiction", "wy,gu", "--text", "permits"])["query"]["mode"], "hybrid");
 }

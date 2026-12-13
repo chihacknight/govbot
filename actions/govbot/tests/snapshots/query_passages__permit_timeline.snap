@@ -4,6 +4,7 @@ expression: out
 ---
 {
   "caveats": [
+    "Searched by keywords only: no passage vectors yet for wy-legislation, so passages that say the same thing in other words are missed. `govbot index bills` makes them.",
     "Passages are excerpts of each bill's most final version (enrolled, else engrossed, else introduced); amendments are not searched."
   ],
   "coverage": [
@@ -17,7 +18,8 @@ expression: out
           "commit": null,
           "index": "ready",
           "passages": 15,
-          "repo": "wy-legislation"
+          "repo": "wy-legislation",
+          "vectors": null
         }
       ]
     },
@@ -31,7 +33,8 @@ expression: out
           "commit": null,
           "index": "ready",
           "passages": 0,
-          "repo": "gu-legislation"
+          "repo": "gu-legislation",
+          "vectors": null
         }
       ]
     }
@@ -57,7 +60,9 @@ expression: out
       "id": "HB0002",
       "kind": "passage",
       "scores": {
-        "bm25": 6.221967272199199
+        "bm25": 6.221967272199199,
+        "dense": null,
+        "rrf": null
       },
       "section": "§16-13-102",
       "session": "2026",
@@ -75,7 +80,9 @@ expression: out
       "id": "HB0002",
       "kind": "passage",
       "scores": {
-        "bm25": 3.4048673322675995
+        "bm25": 3.4048673322675995,
+        "dense": null,
+        "rrf": null
       },
       "section": "Section 1",
       "session": "2026",

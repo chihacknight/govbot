@@ -40,13 +40,24 @@ pub enum Mode {
 }
 
 /// Report (and in [`Mode::Build`] build) every cloned repo under `repos_dir`, `jobs` repos at
-/// a time (see [`job`] for the lock, the event log and stopping).
+/// a time (see [`job`] for the lock, the event log and stopping). Then, if `vectors` is
+/// `Some(threads)`, fill in each built repo's vectors (stage 2), one repo after another, the
+/// model on `threads` threads (`None`: every core); each bills row gains `vectors` (see
+/// [`bills::vectors::VectorReport`]) or `vectors: {status: "failed", error}`.
 ///
 /// `index_root` is `<govbot_data>/index`. Returns `{repos:[{repo, kind, added, changed,
 /// removed}]}`, in repo order; when bills are built each bills row also has `bm25` (see
 /// [`bills::build::BuildReport`]), or `bm25: {status: "failed", error}` for a repo that could
 /// not be built: the others still are, and [`failed_repos`] counts them. Progress goes to stderr.
-pub fn run(repos_dir: &Path, index_root: &Path, kinds: &[IndexKind], mode: Mode, ids: bool, jobs: usize) -> Result<Value> {
+pub fn run(
+    repos_dir: &Path,
+    index_root: &Path,
+    kinds: &[IndexKind],
+    mode: Mode,
+    ids: bool,
+    jobs: usize,
+    vectors: Option<Option<usize>>,
+) -> Result<Value> {
     let repos = store::repo_folders_present(repos_dir);
     let _lock = if mode == Mode::DryRun { None } else { Some(job::take_lock(index_root)?) };
     let started = Instant::now();
@@ -80,19 +91,85 @@ pub fn run(repos_dir: &Path, index_root: &Path, kinds: &[IndexKind], mode: Mode,
             rows.push(row);
         }
     }
+    if let (Mode::Build, Some(threads)) = (mode, vectors) {
+        fill_vectors(repos_dir, index_root, &mut rows, threads);
+        for row in &rows {
+            if let Some(status) = row["vectors"]["status"].as_str() {
+                *counts.entry(format!("vectors {status}")).or_default() += 1;
+            }
+        }
+    }
     if mode == Mode::Build {
         job::event(index_root, "finish", json!({ "seconds": started.elapsed().as_secs_f64(), "repos": counts }));
     }
     Ok(json!({ "repos": rows }))
 }
 
-/// Repos whose bills index failed to build in a [`run`] result.
+/// Stage 2 for each bills row whose keyword index is in place (see [`run`]).
+fn fill_vectors(repos_dir: &Path, index_root: &Path, rows: &mut [Value], threads: Option<usize>) {
+    let data_dir = repos_dir.parent().unwrap_or(repos_dir);
+    let mut embedder: Option<Box<dyn bills::vectors::Embedder>> = None;
+    for row in rows.iter_mut() {
+        let repo = row["repo"].as_str().unwrap_or("").to_string();
+        let ready = matches!(row["bm25"]["status"].as_str(), Some("built" | "current"));
+        if row["kind"] != "bills" || !ready || row["bm25"]["bills"] == 0 {
+            continue;
+        }
+        let Some(dir) = bills::build::current_dir(&store::kind_dir(index_root, &repo, IndexKind::Bills)) else { continue };
+        if embedder.is_none() {
+            match bills::vectors::embedder_for_build(data_dir, threads) {
+                Ok(e) => embedder = Some(e),
+                Err(e) => {
+                    let error = format!("the embedding model could not be loaded: {e:#}");
+                    eprintln!("Vectors: {error}. The keyword indexes are built and searchable.");
+                    for r in rows.iter_mut().filter(|r| r["kind"] == "bills" && r["bm25"]["bills"].as_u64().unwrap_or(0) > 0) {
+                        r["vectors"] = json!({ "status": "failed", "error": error });
+                    }
+                    job::event(index_root, "vectors-failed", json!({ "error": error }));
+                    return;
+                }
+            }
+        }
+        let embedder = embedder.as_mut().expect("loaded above");
+        job::event(index_root, "vectors-start", json!({ "repo": repo }));
+        let started = Instant::now();
+        let mut last_note = Instant::now();
+        let mut first: Option<u32> = None;
+        let mut progress = |done: u32, docs: u32| {
+            let from = *first.get_or_insert(done);
+            if last_note.elapsed().as_secs() >= 30 || done == docs {
+                let rate = (done - from) as f64 / started.elapsed().as_secs_f64().max(0.001);
+                let left = if rate > 0.0 { (docs - done) as f64 / rate / 60.0 } else { 0.0 };
+                eprintln!("  {repo} vectors: {done} of {docs} ({:.0}%), {rate:.0}/s, about {left:.0} min left", 100.0 * done as f64 / docs.max(1) as f64);
+                last_note = Instant::now();
+            }
+        };
+        match bills::vectors::fill(&dir, embedder.as_mut(), None, &mut progress) {
+            Ok(report) => {
+                eprintln!("  {repo}: vectors {} ({} new, {:.0} s)", report.status, report.embedded, report.seconds);
+                let report = serde_json::to_value(&report).unwrap_or_default();
+                let mut fields = report.clone();
+                fields["repo"] = json!(repo);
+                job::event(index_root, "vectors-done", fields);
+                row["vectors"] = report;
+            }
+            Err(e) => {
+                let error = format!("{e:#}");
+                eprintln!("  {repo}: vectors failed ({error})");
+                job::event(index_root, "vectors-failed", json!({ "repo": repo, "error": error }));
+                row["vectors"] = json!({ "status": "failed", "error": error });
+            }
+        }
+    }
+}
+
+/// Repos whose bills index, or its vectors, failed to build in a [`run`] result.
 pub fn failed_repos(result: &Value) -> Vec<String> {
     result["repos"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|r| r["bm25"]["status"] == "failed")
+        .filter(|r| r["bm25"]["status"] == "failed" || r["vectors"]["status"] == "failed")
         .filter_map(|r| r["repo"].as_str().map(str::to_string))
         .collect()
 }

@@ -506,6 +506,11 @@ impl Bm25Index {
         self.terms.binary_search_by(|e| e.term.as_str().cmp(term)).ok().map(|i| &self.terms[i])
     }
 
+    /// The folder this index was opened from.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// How many documents hold `term` (0 if none).
     pub fn df(&self, term: &str) -> u32 {
         self.lookup(term).map_or(0, |e| e.df)

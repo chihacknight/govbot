@@ -12,6 +12,7 @@ pub mod clean;
 pub mod corpus;
 pub mod extracted_text;
 pub mod tokenize;
+pub mod vectors;
 
 use std::path::Path;
 

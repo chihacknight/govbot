@@ -7,8 +7,22 @@
 //!    that some indexed bill has ("what does HB0002 do"), the answer is that bill's passages in
 //!    order. Bill numbers are compared without case or spaces but never without zeros: Wyoming's
 //!    HB0002 and Illinois' HB2 are different bills.
-//! 2. **By words.** Otherwise the question is split into terms with the same rule the index
-//!    used, and every passage holding a term is scored with BM25, best first.
+//! 2. **By words and by meaning (hybrid).** Otherwise two rankings are made and fused:
+//!    - **BM25** (below): the question is split into terms with the same rule the index used, and
+//!      every passage holding a term is scored.
+//!    - **Meaning**: the question is turned into a vector with the model that made the passages'
+//!      vectors (see `crate::index::bills::vectors`), and passages are ranked by cosine
+//!      similarity, so "landlord raise rent" also finds "lessor may increase the rental amount".
+//!
+//!    The top [`DEPTH`] of each are fused by **Reciprocal Rank Fusion** (RRF): a passage at rank r
+//!    in a list earns weight/(60 + r) from it, the meaning list's weight being 2. The fusion is
+//!    done per bill (a bill's rank in a list is the rank of its best passage), so each bill comes
+//!    back once, as its passage fused highest. These are the settings the Go prototype measured
+//!    best overall (`actions/rag/docs/design.md`, Phase 6).
+//!
+//!    Repos with no vectors yet are searched by BM25 alone inside the fusion (their passages
+//!    can only earn the BM25 share), and a caveat says so. With no vectors anywhere, or no
+//!    model downloaded, the answer is BM25 alone (`mode: bm25`).
 //!
 //! **BM25**, for each query term in a passage:
 //!
@@ -37,6 +51,7 @@ use super::scan;
 use crate::index::bills::bm25::{Bm25Index, DocKind};
 use crate::index::bills::build::{index_state, IndexState};
 use crate::index::bills::tokenize;
+use crate::index::bills::vectors::{Embedder, Vectors};
 use crate::index::store::{kind_dir, IndexKind};
 
 const K1: f64 = 1.2;
@@ -47,19 +62,34 @@ pub const DEFAULT_LIMIT: usize = 10;
 /// find ten bills; a person or an AI wants ten.
 pub const MAX_LIMIT: usize = 5000;
 
-/// One repo's index, opened, and which state it belongs to.
+/// How many passages each ranking contributes to the fusion (or `--limit`, if larger).
+pub const DEPTH: usize = 1000;
+/// RRF's k: how quickly a lower rank stops counting.
+const RRF_K: f64 = 60.0;
+/// The meaning ranking's vote, against BM25's 1.
+const DENSE_WEIGHT: f64 = 2.0;
+
+/// One repo's index, opened, its vectors if any, and which state it belongs to.
 struct Source {
     state: String,
     repo: String,
     index: Bm25Index,
+    vectors: Option<Vectors>,
 }
 
-/// A passage found: which source, which document, its score (None for a bill-number match).
+/// A passage found: which source, which document, and its scores (none for a bill-number match).
+#[derive(Default)]
 struct Hit {
     source: usize,
     doc: u32,
-    score: Option<f64>,
+    bm25: Option<f64>,
+    dense: Option<f32>,
+    rrf: Option<f64>,
 }
+
+/// Loads the model that turns the question into a vector, when some repo has vectors.
+/// `Ok(None)`: no model downloaded.
+pub type EmbedderLoader<'a> = &'a dyn Fn() -> Result<Option<Box<dyn Embedder>>>;
 
 /// Answers `text` over the indexes of `jurisdictions`. `index_root` is `<govbot_data>/index`.
 pub fn run(
@@ -69,6 +99,7 @@ pub fn run(
     session: Option<&str>,
     text: &str,
     limit: usize,
+    load_embedder: EmbedderLoader,
 ) -> Result<Value> {
     if text.trim().is_empty() {
         bail!("`query passages` needs --text, e.g. `govbot query passages --text \"landlord raise rent\"`.");
@@ -109,7 +140,14 @@ pub fn run(
                 }
                 IndexState::Ready(index) => index,
             };
-            sources.push(Source { state: j.locale.clone(), repo, index });
+            let vectors = match Vectors::open(index.dir()) {
+                Ok(v) => v.filter(|v| v.meta.done > 0),
+                Err(e) => {
+                    caveats.push(format!("{repo}'s passage vectors can't be read ({e:#}); it is searched by keywords only."));
+                    None
+                }
+            };
+            sources.push(Source { state: j.locale.clone(), repo, index, vectors });
         }
         coverage.push(json!({ "jurisdiction": j.locale, "repos": repos }));
     }
@@ -125,7 +163,14 @@ pub fn run(
 
     let (mode, matched, mut hits) = match identifier_match(&sources, text, &in_session) {
         Some((id, hits)) => ("identifier", Some(id), hits),
-        None => ("bm25", None, rank_bm25(&sources, &tokenize(text), &in_session)?),
+        None => {
+            let bm25 = rank_bm25(&sources, &tokenize(text), &in_session)?;
+            let depth = DEPTH.max(limit);
+            match rank_dense(&mut sources, text, depth, &in_session, load_embedder, &mut caveats)? {
+                Some(dense) => ("hybrid", None, fuse(&sources, bm25, dense, depth)),
+                None => ("bm25", None, bm25),
+            }
+        }
     };
 
     let total = hits.len();
@@ -144,7 +189,7 @@ pub fn run(
             "kind": match doc.kind { DocKind::Identity => "identity", DocKind::Passage => "passage" },
             "section": doc.section,
             "text": doc.body,
-            "scores": { "bm25": hit.score },
+            "scores": { "bm25": hit.bm25, "dense": hit.dense, "rrf": hit.rrf },
             "citation": {
                 "repo": s.repo,
                 "commit": s.index.meta.commit.as_deref().map(scan::short_sha),
@@ -156,6 +201,10 @@ pub fn run(
     match matched {
         Some(id) => caveats.push(format!("Matched {id:?} as a bill number, so these are that bill's passages in order, not ranked by relevance.")),
         None if total == 0 => caveats.push("No indexed bill text contains any word of the question.".to_string()),
+        None if mode == "hybrid" => caveats.push(format!(
+            "Ranked by keywords (BM25) and by meaning, fused by Reciprocal Rank Fusion (k=60, meaning counts double, top {} of each); one passage per bill.",
+            DEPTH.max(limit)
+        )),
         None => {}
     }
     caveats.push(
@@ -216,23 +265,164 @@ fn rank_bm25(sources: &[Source], terms: &[String], in_session: &dyn Fn(&Source, 
         for (doc, score) in per_doc.into_iter().enumerate() {
             let doc = doc as u32;
             if score > 0.0 && session_filter_passes(s, doc, in_session) {
-                hits.push(Hit { source: i, doc, score: Some(score) });
+                hits.push(Hit { source: i, doc, bm25: Some(score), ..Default::default() });
             }
         }
     }
     hits.sort_unstable_by(|a, b| {
-        b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal).then((a.source, a.doc).cmp(&(b.source, b.doc)))
+        b.bm25.partial_cmp(&a.bm25).unwrap_or(std::cmp::Ordering::Equal).then((a.source, a.doc).cmp(&(b.source, b.doc)))
     });
     Ok(hits)
+}
+
+/// The `depth` passages closest in meaning to `text`, across every source with vectors, best
+/// first (ties to the earlier source, then document). `None` when no source has vectors or the
+/// model isn't there, after adding a caveat saying why.
+fn rank_dense(
+    sources: &mut [Source],
+    text: &str,
+    depth: usize,
+    in_session: &dyn Fn(&Source, u32) -> bool,
+    load_embedder: EmbedderLoader,
+    caveats: &mut Vec<String>,
+) -> Result<Option<Vec<Hit>>> {
+    // Repos with bill text but no vectors (a repo with no text needs none).
+    let without: Vec<String> = sources.iter().filter(|s| s.vectors.is_none() && s.index.meta.docs > 0).map(|s| s.repo.clone()).collect();
+    if sources.iter().all(|s| s.vectors.is_none()) {
+        if !without.is_empty() {
+            caveats.push(format!(
+                "Searched by keywords only: no passage vectors yet for {}, so passages that say the same thing in other words are missed. `govbot index bills` makes them.",
+                without.join(", ")
+            ));
+        }
+        return Ok(None);
+    }
+    let Some(mut embedder) = load_embedder()? else {
+        caveats.push("Searched by keywords only: the embedding model isn't downloaded (`govbot index bills` downloads it).".to_string());
+        return Ok(None);
+    };
+    let (q, cut) = embedder.embed(&[text])?;
+    let query = q.into_iter().next().unwrap_or_default();
+    if !cut.is_empty() {
+        caveats.push("The question was longer than the model reads (256 tokens); its meaning was taken from the start.".to_string());
+    }
+    if !without.is_empty() {
+        caveats.push(format!(
+            "{} {} no passage vectors yet, so {} searched by keywords only.",
+            without.join(", "),
+            if without.len() == 1 { "has" } else { "have" },
+            if without.len() == 1 { "it was" } else { "they were" }
+        ));
+    }
+
+    let mut hits = Vec::new();
+    for i in 0..sources.len() {
+        let Some(mut v) = sources[i].vectors.take() else { continue };
+        let (repo, meta) = (sources[i].repo.clone(), v.meta.clone());
+        if meta.model != embedder.model() || meta.dims != embedder.dims() {
+            caveats.push(format!("{repo}'s vectors were made by {}, not {}; it was searched by keywords only.", meta.model, embedder.model()));
+            continue;
+        }
+        if meta.done < meta.docs {
+            caveats.push(format!(
+                "Only {} of {repo}'s {} passages have vectors so far; the rest can only be found by keywords. `govbot index bills` carries on.",
+                meta.done, meta.docs
+            ));
+        }
+        if meta.truncated > 0 {
+            caveats.push(format!(
+                "{} of {repo}'s passages were longer than the model reads; their meaning comes from their start.",
+                meta.truncated
+            ));
+        }
+        let s = &sources[i];
+        let found = v.top_k(&query, depth, &|doc| session_filter_passes(s, doc, in_session))?;
+        hits.extend(found.into_iter().map(|(doc, score)| Hit { source: i, doc, dense: Some(score), ..Default::default() }));
+        sources[i].vectors = Some(v);
+    }
+    hits.sort_by(|a, b| b.dense.partial_cmp(&a.dense).unwrap_or(std::cmp::Ordering::Equal).then((a.source, a.doc).cmp(&(b.source, b.doc))));
+    hits.truncate(depth);
+    Ok(Some(hits))
+}
+
+/// The bill a document belongs to (bills' documents are contiguous).
+fn bill_of(s: &Source, doc: u32) -> u32 {
+    let bills = s.index.bills();
+    bills.partition_point(|b| b.first_doc <= doc).saturating_sub(1) as u32
+}
+
+/// Reciprocal Rank Fusion of ranked lists of keys, as the Go prototype's `FuseRRFWeighted`:
+/// a key at rank r (1-based, its first place in the list) earns weight/(k + r). Best first; a
+/// tie goes to the key ranked better in the first list, then the second (a missing rank is
+/// worst).
+fn rrf<K: Copy + Eq + std::hash::Hash + Ord>(lists: &[Vec<K>], weights: &[f64]) -> Vec<(K, f64)> {
+    let mut fused: std::collections::HashMap<K, (f64, Vec<usize>)> = std::collections::HashMap::new();
+    for (li, list) in lists.iter().enumerate() {
+        let mut rank = 0;
+        for &key in list {
+            let entry = fused.entry(key).or_insert_with(|| (0.0, vec![0; lists.len()]));
+            if entry.1[li] != 0 {
+                continue;
+            }
+            rank += 1;
+            entry.1[li] = rank;
+            entry.0 += weights[li] / (RRF_K + rank as f64);
+        }
+    }
+    let mut out: Vec<(K, f64, Vec<usize>)> = fused.into_iter().map(|(k, (s, r))| (k, s, r)).collect();
+    out.sort_by(|a, b| {
+        b.1.total_cmp(&a.1)
+            .then_with(|| {
+                for (ra, rb) in a.2.iter().zip(&b.2) {
+                    match (ra, rb) {
+                        (x, y) if x == y => continue,
+                        (0, _) => return std::cmp::Ordering::Greater,
+                        (_, 0) => return std::cmp::Ordering::Less,
+                        (x, y) => return x.cmp(y),
+                    }
+                }
+                std::cmp::Ordering::Equal
+            })
+            .then(a.0.cmp(&b.0))
+    });
+    out.into_iter().map(|(k, s, _)| (k, s)).collect()
+}
+
+/// Fuses the BM25 and meaning rankings per bill (see the module docs): each bill once, as its
+/// passage that fused highest, with that passage's own scores and the bill's fused score.
+fn fuse(sources: &[Source], mut bm25: Vec<Hit>, dense: Vec<Hit>, depth: usize) -> Vec<Hit> {
+    bm25.truncate(depth);
+    let docs = |hits: &[Hit]| hits.iter().map(|h| (h.source, h.doc)).collect::<Vec<_>>();
+    let bills = |hits: &[Hit]| hits.iter().map(|h| (h.source, bill_of(&sources[h.source], h.doc))).collect::<Vec<_>>();
+    let weights = [1.0, DENSE_WEIGHT];
+    let by_doc = rrf(&[docs(&bm25), docs(&dense)], &weights);
+    let by_bill = rrf(&[bills(&bm25), bills(&dense)], &weights);
+
+    let mut best = std::collections::HashMap::new();
+    for ((source, doc), _) in &by_doc {
+        best.entry((*source, bill_of(&sources[*source], *doc))).or_insert((*source, *doc));
+    }
+    let bm25_score: std::collections::HashMap<_, _> = bm25.iter().map(|h| ((h.source, h.doc), h.bm25)).collect();
+    let dense_score: std::collections::HashMap<_, _> = dense.iter().map(|h| ((h.source, h.doc), h.dense)).collect();
+    by_bill
+        .into_iter()
+        .map(|(bill, score)| {
+            let (source, doc) = best[&bill];
+            Hit {
+                source,
+                doc,
+                bm25: bm25_score.get(&(source, doc)).copied().flatten(),
+                dense: dense_score.get(&(source, doc)).copied().flatten(),
+                rrf: Some(score),
+            }
+        })
+        .collect()
 }
 
 /// Whether document `doc`'s bill is in the asked-for session. Reads the document's bill
 /// number from disk only when a session was asked for.
 fn session_filter_passes(s: &Source, doc: u32, in_session: &dyn Fn(&Source, u32) -> bool) -> bool {
-    // Bills' documents are contiguous: the bill is the last one starting at or before `doc`.
-    let bills = s.index.bills();
-    let i = bills.partition_point(|b| b.first_doc <= doc).saturating_sub(1);
-    in_session(s, i as u32)
+    in_session(s, bill_of(s, doc))
 }
 
 /// Bill-shaped words in a question: 1 to 8 letters, an optional space, 1 to 6 digits
@@ -258,7 +448,7 @@ fn identifier_match(sources: &[Source], text: &str, in_session: &dyn Fn(&Source,
         for (i, s) in sources.iter().enumerate() {
             for (b, bill) in s.index.bills().iter().enumerate() {
                 if normalize_identifier(&bill.identifier) == wanted && in_session(s, b as u32) {
-                    bills.push(s.index.passages_of(b as u32).map(|doc| Hit { source: i, doc, score: None }).collect());
+                    bills.push(s.index.passages_of(b as u32).map(|doc| Hit { source: i, doc, ..Default::default() }).collect());
                 }
             }
         }
@@ -332,7 +522,7 @@ mod tests {
             built_at: String::new(),
         };
         w.finish(meta).unwrap();
-        Source { state: "wy".into(), repo: "r".into(), index: Bm25Index::open(dir).unwrap() }
+        Source { state: "wy".into(), repo: "r".into(), index: Bm25Index::open(dir).unwrap(), vectors: None }
     }
 
     fn all(_: &Source, _: u32) -> bool {
@@ -341,7 +531,7 @@ mod tests {
 
     fn scores(sources: &[Source], query: &str) -> Vec<(usize, u32, f64)> {
         let terms: Vec<String> = query.split_whitespace().map(str::to_string).collect();
-        rank_bm25(sources, &terms, &all).unwrap().into_iter().map(|h| (h.source, h.doc, h.score.unwrap())).collect()
+        rank_bm25(sources, &terms, &all).unwrap().into_iter().map(|h| (h.source, h.doc, h.bm25.unwrap())).collect()
     }
 
     /// Go's hand-worked example: documents "rent", "rent rent", "other"; N = 3, average
@@ -378,6 +568,35 @@ mod tests {
             assert_eq!(a.1, b.1);
             assert!((a.2 - b.2).abs() < 1e-12, "{one:?} vs {two:?}");
         }
+    }
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-12
+    }
+
+    /// The cases of the Go prototype's rrf_test.go, at k = 60.
+    #[test]
+    fn rrf_matches_the_go_prototype() {
+        let one = [1.0, 1.0];
+        // Being in both lists beats topping one.
+        let got = rrf(&[vec!["x", "shared"], vec!["y", "shared"]], &one);
+        assert_eq!(got[0].0, "shared");
+        assert!(near(got[0].1, 2.0 / 62.0) && near(got[1].1, 1.0 / 61.0));
+        // An equal score goes to the key ranked in the first list; swapping the lists swaps it.
+        assert_eq!(rrf(&[vec!["a"], vec!["b"]], &one).iter().map(|x| x.0).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(rrf(&[vec!["b"], vec!["a"]], &one).iter().map(|x| x.0).collect::<Vec<_>>(), ["b", "a"]);
+        // A repeat counts once and takes no rank.
+        let got = rrf(&[vec!["a", "a", "b"]], &[1.0]);
+        assert!(near(got[1].1, 1.0 / 62.0), "{got:?}");
+        // Weights: the second list's vote counts double.
+        let got = rrf(&[vec!["a", "b"], vec!["b"]], &[1.0, 2.0]);
+        assert_eq!(got[0].0, "b");
+        assert!(near(got[0].1, 1.0 / 62.0 + 2.0 / 61.0) && near(got[1].1, 1.0 / 61.0));
+        // BM25's first equals meaning's 62nd (1/61 = 2/122): the tie goes to BM25's.
+        let dense: Vec<u32> = (100..162).collect();
+        let got = rrf(&[vec![7u32], dense], &[1.0, 2.0]);
+        let (pos7, pos161) = (got.iter().position(|x| x.0 == 7).unwrap(), got.iter().position(|x| x.0 == 161).unwrap());
+        assert!(got[pos7].1 == got[pos161].1 && pos7 < pos161);
     }
 
     #[test]

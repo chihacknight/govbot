@@ -53,13 +53,14 @@ govbot logs                # stream legislative activity as JSON Lines
 govbot logs | govbot tag   # process and tag data
 govbot build               # generate RSS feeds
 govbot load                # load bill metadata into DuckDB
-govbot index bills         # build the search index of downloaded bill text (skips repos already current)
+govbot index bills         # build the search index of downloaded bill text: keywords, then vectors for meaning (slow, resumable)
+govbot index bills --stage bm25   # keywords only (seconds to minutes; vectors can be added later)
 govbot index bills --dry-run   # only show which bills changed since the index was built
-govbot index bills --jobs 2    # build two repos at once (default: by cores and free memory; or GOVBOT_JOBS)
+govbot index bills --jobs 2    # build two repos at once, model on two threads (default: by cores and free memory; or GOVBOT_JOBS)
 govbot index status            # each repo's index, and whether the last build finished or was stopped
 govbot query catalog --jurisdiction il   # every bill as one compact JSON row (cached; for the Desktop Explorer)
 govbot query bill --jurisdiction il --identifier "HB 304"   # one bill in full, with its roll calls
-govbot query passages --jurisdiction il --text "landlord raise rent mid-lease"   # passages of bill text, best first (after `govbot index bills`)
+govbot query passages --jurisdiction il --text "landlord raise rent mid-lease"   # passages of bill text, by words and meaning, one per bill (after `govbot index bills`)
 govbot roster --state wy   # download who holds each seat (wy + federal) into govbot_data/roster/
 govbot sign verify --keyring keyring.json msg.json   # check a P2P signed message
 govbot locate              # address (on stdin) to your district numbers

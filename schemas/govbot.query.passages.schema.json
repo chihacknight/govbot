@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "govbot query passages",
-  "description": "Output of `govbot query passages`: the passages of bill text that best answer a question, from the keyword index `govbot index bills` builds under <govbot_data>/index/<repo>/bills/. Built by actions/govbot/src/query/passages.rs. A question that names a bill number gets that bill's passages in order (mode identifier); any other is ranked by BM25 over every searched repo together (mode bm25).",
+  "description": "Output of `govbot query passages`: the passages of bill text that best answer a question, from the keyword index `govbot index bills` builds under <govbot_data>/index/<repo>/bills/. Built by actions/govbot/src/query/passages.rs. A question that names a bill number gets that bill's passages in order (mode identifier). Any other is ranked by BM25 over every searched repo together and, where the repos have passage vectors, by meaning too, the two fused by Reciprocal Rank Fusion per bill, one passage per bill (mode hybrid); with no vectors or no model it is BM25 alone (mode bm25).",
   "type": "object",
   "required": ["query", "results", "truncation", "coverage", "caveats"],
   "properties": {
@@ -13,7 +13,7 @@
         "text": { "type": "string", "description": "The question, as given" },
         "jurisdictions": { "type": "array", "items": { "type": "string" }, "description": "Locale codes searched, in order" },
         "session": { "type": ["string", "null"], "description": "Only bills of this session (its name in metadata.json, or its folder)" },
-        "mode": { "enum": ["identifier", "bm25"], "description": "identifier: the text named a bill; bm25: ranked by words" }
+        "mode": { "enum": ["identifier", "hybrid", "bm25"], "description": "identifier: the text named a bill; hybrid: ranked by words and meaning, one passage per bill; bm25: ranked by words alone" }
       }
     },
     "results": { "type": "array", "items": { "$ref": "#/definitions/passage" } },
@@ -22,7 +22,7 @@
       "required": ["returned", "total_matching", "limit"],
       "properties": {
         "returned": { "type": "integer", "minimum": 0 },
-        "total_matching": { "type": "integer", "minimum": 0, "description": "Passages that matched before --limit" },
+        "total_matching": { "type": "integer", "minimum": 0, "description": "Passages (bills, in mode hybrid) that matched before --limit" },
         "limit": { "type": "integer", "minimum": 1, "maximum": 5000 }
       }
     },
@@ -48,7 +48,20 @@
                 "commit": { "type": ["string", "null"], "description": "Short commit the index was built from; null when the folder is not a git checkout" },
                 "bills": { "type": "integer", "minimum": 0, "description": "Bills with text in the index" },
                 "bills_without_text": { "type": "integer", "minimum": 0 },
-                "passages": { "type": "integer", "minimum": 0 }
+                "passages": { "type": "integer", "minimum": 0 },
+                "built_at": { "type": "string", "description": "When the index was built (RFC 3339)" },
+                "error": { "type": "string", "description": "Why an unreadable index can't be read" },
+                "vectors": {
+                  "type": ["object", "null"],
+                  "description": "The passage vectors (meaning search) beside the index; null when none have been made yet",
+                  "required": ["model", "done", "docs", "truncated"],
+                  "properties": {
+                    "model": { "type": "string", "description": "Embedding model, e.g. all-MiniLM-L6-v2" },
+                    "done": { "type": "integer", "minimum": 0, "description": "Documents with a vector so far" },
+                    "docs": { "type": "integer", "minimum": 0, "description": "Documents in the index (passages plus one identity line per bill)" },
+                    "truncated": { "type": "integer", "minimum": 0, "description": "Documents longer than the model reads (256 tokens); their vectors describe their start" }
+                  }
+                }
               }
             }
           }
@@ -74,7 +87,9 @@
           "type": "object",
           "required": ["bm25"],
           "properties": {
-            "bm25": { "type": ["number", "null"], "description": "Higher is better; comparable only within one answer. null for a bill-number match" }
+            "bm25": { "type": ["number", "null"], "description": "Higher is better; comparable only within one answer. null for a bill-number match, or when this passage was not in BM25's top 1000" },
+            "dense": { "type": ["number", "null"], "description": "Cosine similarity of meaning, -1 to 1 (mode hybrid); null otherwise, or when not in the meaning ranking's top 1000" },
+            "rrf": { "type": ["number", "null"], "description": "The bill's fused score (mode hybrid), which orders the results; null otherwise" }
           }
         },
         "citation": {

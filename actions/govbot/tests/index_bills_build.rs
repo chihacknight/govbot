@@ -14,7 +14,7 @@ use govbot::index::bills::build::{current_dir, open_current};
 use serde_json::Value;
 
 fn index(dir: &Path, extra: &[&str]) -> Value {
-    let out = Command::new(env!("CARGO_BIN_EXE_govbot"))
+    let out = Command::new(env!("CARGO_BIN_EXE_govbot")).env("GOVBOT_EMBEDDER", "fake")
         .args(["index", "bills", "--govbot-dir"])
         .arg(dir)
         .args(extra)

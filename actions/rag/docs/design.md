@@ -495,7 +495,7 @@ snippet — just not by line span.
 | 7 | Go MCP server over the same packages (`cmd/govbot-rag-mcp`) | Prototype; superseded by 8–12 |
 | 8 | Measure for the port: CPU embedding speed, Ollama vs ONNX vectors, index load time | Done |
 | 9 | Rust: read, clean, chunk (`govbot`), goldens equal to Go's | Done |
-| 10 | Rust: `govbot index bills` (BM25, then vectors) and `govbot query passages`; eval parity with Phase 6 | 10a–10c (BM25 build, search, parity, job controls) done; 10d vectors next |
+| 10 | Rust: `govbot index bills` (BM25, then vectors) and `govbot query passages`; eval parity with Phase 6 | 10a–10c (BM25 build, search, parity, job controls) done; 10d (vectors, hybrid) done |
 | 11 | MCP: `search_bill_text` tool in `govbot-mcp`, server instructions, a scenario | Planned |
 | 12 | Desktop: build the index after each download | Planned |
 | 13 | Read `substance.jsonl` once the data repos use the lean layout (§3.2) | Planned |
@@ -804,7 +804,7 @@ step one PR that also updates this document:
   format went to 2: each bill records its first document, so a bill's passages are a range. One
   question costs about 0.07 s and 95 MB on the four-state corpus. **Parity:** the eval gained
   `--mode govbot`, which runs `govbot query passages` per gold query
-  (`__snapshots__/eval-govbot-*.json`; `render-snapshots.sh` runs it when `GOVBOT` and
+  (`__snapshots__/eval-govbot-bm25-*.json`, named `eval-govbot-*.json` until 10d; `render-snapshots.sh` runs it when `GOVBOT` and
   `GOVBOT_PARITY_DIR` are set). Over the same four `*-legislation` repos (built by govbot: the
   same 37,851 bills, 729 without text and 1,071,625 passages as the Go index) the identifier,
   title, Gold A and unscoped Gold A reports equal the Go BM25 ones in every overall and per-category
@@ -831,6 +831,41 @@ step one PR that also updates this document:
   finished repo and built the other three in 10 s. Low priority is left to whoever starts the
   process (`nice`; Desktop in Phase 12 through its spawn flags), so govbot needs no
   platform-specific code for it.
+- *Phase 10d done (Dec 13, 2026): vectors and hybrid search.* `index/bills/vectors.rs`: stage 2 of
+  `govbot index bills` (`--stage bm25` stops after stage 1) gives every document the
+  all-MiniLM-L6-v2 vector (ONNX, 384 numbers, L2-normalised; the model `govbot tag` already
+  downloads) of Go's `Doc.EmbedText` (identity line with section, a blank line, the passage; an
+  identity document alone). Three files beside the keyword files: `vectors.bin` (f32 rows, made
+  full size at the start), `vectors.done` (a byte per document: 0 not yet, 1 done, 2 done but cut
+  at 256 tokens) and `vectors.json` (model, dims, docs, done, truncated). Blocks of 512 are
+  written and synced before they are marked done, so a kill loses at most one block and the next
+  run resumes. A rebuilt index first copies the vectors of documents whose text is unchanged
+  (`carry_over`, by sha256), so a nightly update embeds only what changed. One repo at a time,
+  the model on every core unless `--jobs` / `GOVBOT_JOBS` is given. **Search**: `query passages`
+  ranks the top 1000 by BM25 and by cosine (scanned in blocks of 4,096 rows, about 6 MB), fuses
+  them by RRF per document, keeps each bill's best passage, and orders bills by a second RRF
+  (k 60, meaning weight 2: Go's `hybrid.Recommended`); `mode: hybrid`, scores `{bm25, dense,
+  rrf}`. No vectors anywhere, or no model, gives `mode: bm25` with a caveat; partial vectors and
+  cut passages get caveats too; coverage gives each repo's `vectors` (done of docs).
+  `GOVBOT_EMBEDDER=none` turns meaning off (for the keyword parity), `fake` is a word-hash
+  vector for tests. **Measured** (20 cores, nice 19): Wyoming 7,559 documents in 96 s, peak
+  640 MB (89 s inside the full run); California 286,102 in 55 min, Illinois 314,275 in 64 min,
+  Congress 501,540 in 101 min: 1,109,476 documents in 3 h 40 min, 80 to 83 a second throughout,
+  under 700 MB. Cut at 256 tokens: California 3.2%, Illinois 1.3%, Congress 0.9%, Wyoming
+  0.85%. Disk: 1.5 KB a document (420 MB California, 461 MB Illinois, 735 MB Congress), about as
+  much again as the keyword files; f16 or int8 rows would halve or quarter it, left for later.
+  A hybrid question over the four states costs about 0.8 s and 310 MB (warm disk cache; the
+  scan reads every row, 1.6 GB), over Wyoming alone 0.15 s and 200 MB; a bill number still
+  0.06 s. **Keyword parity holds**: with `GOVBOT_EMBEDDER=none` the four keyword reports are
+  byte for byte the 10b ones. **Hybrid parity** (`eval-govbot-hybrid-*.json` against Go's
+  `eval-hybrid-*.json`, whose vectors came from Ollama): identifier 1.000 and title MRR 0.968,
+  the same as Go in every overall number and every query's reciprocal rank; Gold A MRR 0.506
+  (Go 0.503), topic 0.728 (0.725), paraphrase 0.151 (0.148), recall and nDCG equal or a hair
+  higher: two queries ("California State University policies", "county jails and detention")
+  find their first right bill one place higher, none lower. Of 639 result lists 590 are
+  identical and the rest share 99.6% of their bills, the differences being ties and the last
+  decimals of ONNX versus Ollama vectors. Unscoped Gold A, which Go never ran with hybrid: MRR
+  0.450 (BM25 0.325).
 - **Phase 10, index and search.** The index job above: `govbot index bills` writes BM25,
   then vectors, under `<data folder>/index/<repo>/bills/`, atomically, and commits #346's
   manifest only on success (#346's diff report stays available as a dry run); `govbot index
@@ -839,7 +874,7 @@ step one PR that also updates this document:
   chunk-text hash, building is resumable, chunks cut at 256 tokens are counted, and progress
   goes to stderr. Done when the Go eval, given a searcher that runs `govbot query passages`,
   scores identifier 1.000 and the other sets within noise of Phase 6's hybrid row, committed
-  as `__snapshots__/eval-govbot-*.json`.
+  as `__snapshots__/eval-govbot-bm25-*.json` (keywords alone) and `eval-govbot-hybrid-*.json`.
 - **Phase 11, MCP.** `search_bill_text` in `actions/mcp/src/tools.ts` and `index.ts`, read
   only, built like the existing `query` tool. The server instructions (`instructions.ts`) say
   when to use it (what bills *say*) versus `query` (votes, sponsors, lists), that passages are

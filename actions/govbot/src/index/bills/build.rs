@@ -93,12 +93,21 @@ impl IndexState {
                 row["bills_without_text"] = serde_json::json!(m.bills_without_text);
                 row["passages"] = serde_json::json!(m.docs - m.bills);
                 row["built_at"] = serde_json::json!(m.built_at);
+                row["vectors"] = match current_vectors(index) {
+                    Some(v) => serde_json::json!({ "model": v.model, "done": v.done, "docs": v.docs, "truncated": v.truncated }),
+                    None => serde_json::Value::Null,
+                };
             }
             IndexState::Unreadable(e) => row["error"] = serde_json::json!(e),
             IndexState::Missing => {}
         }
         row
     }
+}
+
+/// What `vectors.json` beside an open index says, if there is one.
+fn current_vectors(index: &Bm25Index) -> Option<super::vectors::VectorMeta> {
+    serde_json::from_slice(&std::fs::read(index.dir().join("vectors.json")).ok()?).ok()
 }
 
 /// The state of `repo_dir`'s bills index in `kind_dir`.
@@ -228,6 +237,14 @@ pub fn build_repo(repos_dir: &Path, kind_dir: &Path, repo: &str, memory_budget: 
         chunk_overlap_words: opts.overlap_words,
         built_at: chrono::Utc::now().to_rfc3339(),
     })?;
+
+    // Unchanged passages keep their vectors (see `vectors::carry_over`). Best effort: without
+    // them the next vector stage embeds everything again, slower but correct.
+    if let Some(old) = current_dir(kind_dir) {
+        if let Err(e) = super::vectors::carry_over(&old, &dir) {
+            eprintln!("  {repo}: could not reuse the previous vectors ({e:#}); they will be made again");
+        }
+    }
 
     // Make the new index the live one, then drop the old.
     let tmp = kind_dir.join(format!("{CURRENT}.tmp"));
