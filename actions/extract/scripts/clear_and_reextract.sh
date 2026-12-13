@@ -26,12 +26,28 @@ for state in "$@"; do
   echo "=== $state ==="
   repo_dir="$WORKDIR/${state}-legislation"
 
+  # Only a state's one repo still at its own name. Since 2026-12 that name redirects to govbot-history
+  # (read-only) once the state has session repos; git would follow the redirect, so check first.
+  full=$(gh api "repos/govbot-data/${state}-legislation" --jq .full_name 2>/dev/null)
+  if [ "$full" != "govbot-data/${state}-legislation" ]; then
+    echo "  REFUSED: govbot-data/${state}-legislation is ${full:-not found}; this script is for a state's one repo"
+    continue
+  fi
+
   if ! git clone --depth 1 "https://github.com/govbot-data/${state}-legislation.git" "$repo_dir" 2>&1 | tail -3; then
     echo "FAILED to clone $state, skipping"
     continue
   fi
 
   cd "$repo_dir" || continue
+
+  # A fresh repo keeps its originals in refs/govbot/files (or, before the switch, a `files` branch),
+  # add-only: nothing here may delete them, and main has none to clear. Refuse it, by its marker or the refs.
+  if [ -f .windycivi/layout ] || [ -n "$(git ls-remote origin refs/govbot/files refs/heads/files)" ]; then
+    echo "  REFUSED: ${state}-legislation is a fresh repo (originals off main); this script is for the old layout"
+    cd - >/dev/null
+    continue
+  fi
 
   file_dirs=$(find . -type d -name "files" -path "*/sessions/*/bills/*" 2>/dev/null)
   count=$(echo "$file_dirs" | grep -c . || true)

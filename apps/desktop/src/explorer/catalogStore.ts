@@ -68,3 +68,9 @@ export function notIncluded(failed: Loaded["failed"]): string {
   const which = failed.map((f) => `${f.name} (${f.message})`).join("; ");
   return `Not included, could not read their data: ${which}. The other states are shown.`;
 }
+
+/** Forget every kept catalog: their topics changed (the Topics tab sorted bills by topic),
+ *  though the data's stamp didn't. */
+export function resetCatalogs() {
+  rowsOf.clear();
+}

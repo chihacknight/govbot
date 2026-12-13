@@ -19,6 +19,7 @@ import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import type { SendProgress } from "./progress.js";
 import * as audit from "./audit.js";
 import * as tools from "./tools.js";
+import * as tune from "./tune.js";
 import { withTrace } from "./trace.js";
 import { startUpdateCheck } from "./updates.js";
 import { SERVER_VERSION as VERSION } from "./version.js";
@@ -223,6 +224,71 @@ server.registerTool(
   withTrace("save_my_values", async (args) => {
     try {
       return respond(await tools.saveValues(args));
+    } catch (error) {
+      return failure(error);
+    }
+  }),
+);
+
+// "Improve tagging quality": tune one topic's definition against judged bills.
+server.registerTool(
+  "sample_topic_bills",
+  {
+    title: "Show what a topic catches",
+    description:
+      "For one saved topic, score every cloned bill of a state on this computer (a few minutes) and show what the " +
+      "topic matches now: its strongest and weakest matches, the closest misses, and bills an " +
+      "exclude word took off. Only half the bills are shown; the other half is kept to measure a " +
+      "new definition fairly. Use this first when asked to improve how a topic is tagged.",
+    inputSchema: tune.sampleSchema,
+    // Reads the workspace and scores in memory; writes nothing (see tune.ts).
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  withTrace("sample_topic_bills", async (args) => {
+    try {
+      return respond(await tune.sampleTopicBills(args));
+    } catch (error) {
+      return failure(error);
+    }
+  }),
+);
+
+server.registerTool(
+  "measure_topic_definition",
+  {
+    title: "Compare a new topic definition with the current one",
+    description:
+      "Score a proposed definition and the current one on held-out bills. The first call lists " +
+      "bills to judge (no scores shown); call again with your judgements to get precision and " +
+      "recall for both, and every bill that changes. Writes nothing.",
+    inputSchema: tune.measureSchema,
+    // Writes the proposal to a temporary file outside the workspace, removed afterwards.
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  withTrace("measure_topic_definition", async (args) => {
+    try {
+      return respond(await tune.measureTopicDefinition(args));
+    } catch (error) {
+      return failure(error);
+    }
+  }),
+);
+
+server.registerTool(
+  "save_topic_definition",
+  {
+    title: "Save a topic's new definition",
+    description:
+      "Only after the person has seen the before-and-after numbers and said yes: replace a " +
+      "topic's definition in govbot.yml, undo the last change, or go back to the built-in one. " +
+      "Every change is recorded in the workspace with its evidence, so it can be undone.",
+    inputSchema: tune.saveSchema,
+    // Rewrites one topic in govbot.yml (other topics and comments kept); undoable.
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  withTrace("save_topic_definition", async (args) => {
+    try {
+      return respond(await tune.saveTopicDefinition(args));
     } catch (error) {
       return failure(error);
     }

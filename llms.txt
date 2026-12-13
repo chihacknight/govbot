@@ -35,9 +35,8 @@ Everything is plain JSON that you can fetch over HTTPS. There is nothing to down
 - **A session with its own repository** (from 2027 on): `govbot-data/{code}-{session}`, the
   session id lower-cased. Example: Texas 90R → `govbot-data/tx-90r`.
 - **Every other session**: the jurisdiction's older repository, which holds all its earlier
-  sessions: `govbot-history/{code}-legislation-data` for most (example: Illinois →
-  `govbot-history/il-legislation-data`), `govbot-data/{code}-legislation` for the few still
-  updated there (dc, gu, mi, mp, nj, oh, pa, usa, vi).
+  sessions. It's in `govbot-history`, for most as `{code}-legislation-data` (example: Illinois →
+  `govbot-history/il-legislation-data`).
 - `catalog.json` lists every jurisdiction's repositories (`repos[]`, with the sessions each
   holds). When unsure, read it. The old address `govbot-data/{code}-legislation` still
   redirects to the moved repository.
@@ -83,6 +82,16 @@ https://raw.githubusercontent.com/govbot-archive/wy-2026/HEAD/country:us/state:w
 `ex:pathPattern` states that repo's exact layout. The federal (`usa`) repo can differ
 from the states. If a path doesn't resolve, fetch the repo's `data.json` and follow the
 pattern it gives.
+
+**Where the original documents are.** The PDFs and web pages as the states sent them, and the text read
+from them, are in each bill's `files/` folder. In an older repo that folder is on `main`, next to
+`metadata.json`. In a fresh repo (`.windycivi/layout` says `two_branch`) `main` holds the data and each
+bill's `substance.jsonl` only, and the `files/` folders are in `refs/govbot/files` at the same paths (not a
+branch, so a clone doesn't download them): `https://raw.githubusercontent.com/{repo}/refs/govbot/files/{path}`
+for one file (for a permanent link, put the commit `git ls-remote https://github.com/{repo} refs/govbot/files`
+prints in place of `refs/govbot/files`), or `git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`
+then `git show refs/govbot/files:{path}`; `{path}` is the `original.path` of a line in `substance.jsonl`.
+An original missing from `main` in a fresh repo is not missing data.
 
 ## What's inside a bill (metadata.json)
 

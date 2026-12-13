@@ -1,4 +1,4 @@
-//! The twelve issue chips ("housing", "schools", ...) as built-in topic definitions.
+//! The built-in issue chips ("housing", "schools", ...) as built-in topic definitions.
 //!
 //! One place for Govbot Desktop's chips and the MCP's `save_my_values`: a definition
 //! needs `include_keywords` and a 0.72 threshold, or it matches no bills (bill titles are too
@@ -104,7 +104,7 @@ fn topic_names(text: &str) -> Option<Vec<String>> {
 
 /// Edit `text` so `remove` topics are gone and `entries` are in, keeping comments when the
 /// edit can be made in place and the result checks out; otherwise through the YAML value.
-fn edit_tags(text: &str, entries: &[(String, Mapping)], remove: &[String]) -> Result<String> {
+pub(crate) fn edit_tags(text: &str, entries: &[(String, Mapping)], remove: &[String]) -> Result<String> {
     let mut edited = text.to_string();
     for r in remove {
         edited = remove_topic(&edited, r);
@@ -134,7 +134,7 @@ fn edit_tags(text: &str, entries: &[(String, Mapping)], remove: &[String]) -> Re
     rewrite_tags(text, entries, remove)
 }
 
-fn write_atomic(yml: &Path, text: &str) -> Result<()> {
+pub(crate) fn write_atomic(yml: &Path, text: &str) -> Result<()> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let tmp = yml.with_extension(format!("yml.{}.{}.tmp", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::write(&tmp, text)?;
@@ -146,7 +146,7 @@ fn write_atomic(yml: &Path, text: &str) -> Result<()> {
 
 /// The file's text and its topic names. A missing file is empty; any other read error stops the
 /// command, so a file that cannot be read is never replaced by a fresh one.
-fn existing_topics(yml: &Path) -> Result<(String, Vec<String>)> {
+pub(crate) fn existing_topics(yml: &Path) -> Result<(String, Vec<String>)> {
     let text = match std::fs::read_to_string(yml) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -252,10 +252,11 @@ const OLDER_BUILTINS: &[(&str, &str)] = &[
     ("immigration", "8ad42784a2044576"), // 2d01814
     ("labor", "18f67ec602f8ae2b"), // 2d01814
     ("voting", "9b587e88dd9e5cd4"), // 2d01814
+    ("technology", "10c030521852344a"), // label "Technology and AI"
 ];
 
 /// Fingerprint of a whole topic definition: its fields in sorted order as compact JSON.
-fn fingerprint(def: &Value) -> String {
+pub(crate) fn fingerprint(def: &Value) -> String {
     use sha2::{Digest, Sha256};
     fn sorted(v: &Value) -> serde_json::Value {
         match v {
@@ -294,6 +295,9 @@ pub const PRESETS: &[Preset] = &[
     Preset { slug: "immigration", label: "Immigration", description: "Immigration: immigrants and refugees, visas, asylum, citizenship, the border, deportation, sanctuary policies, E-Verify.", example: "A bill about immigrants, visas, asylum or the border", keywords: &["immigra*", "refugee", "visa", "citizenship", "deportation", "asylum", "illegal alien", "alien registration", "border security", "southern border", "border wall", "sanctuary city", "sanctuary cities", "sanctuary state", "e-verify", "naturalization"], exclude: &[] },
     Preset { slug: "labor", label: "Labor", description: "Labor and work: wages and minimum wage, unions and collective bargaining, overtime, paid leave, unemployment, workplace safety.", example: "A bill about wages, unions or workplace rules", keywords: &["minimum wage", "wage", "labor union", "trade union", "union organizing", "union membership", "collective bargaining", "overtime", "paid leave", "unemployment insurance", "workplace safety", "workers compensation", "workers' compensation", "workers rights", "workers' rights", "worker protect", "warehouse worker", "gig worker"], exclude: &["credit union", "social worker"] },
     Preset { slug: "voting", label: "Voting", description: "Elections and voting: voter registration and ID, ballots and vote by mail, polling places, redistricting, campaign finance.", example: "A bill about elections, voters or ballots", keywords: &["election", "voter", "ballot", "voting", "redistrict*", "campaign finance", "polling place", "vote by mail"], exclude: &["non-voting member", "nonvoting member", "non-voting delegate"] },
+    Preset { slug: "lgbtq", label: "LGBTQ", description: "LGBTQ rights: transgender and nonbinary people, gender identity and sexual orientation, gender-affirming care, same-sex couples and marriage.", example: "A bill about transgender people, gender identity or same-sex couples", keywords: &["lgbt*", "transgender", "gender identity", "sexual orientation", "gender-affirming", "same-sex", "nonbinary", "gender expression", "conversion therapy"], exclude: &[] },
+    Preset { slug: "government", label: "Government operations", description: "Government operations: permitting and licensing, state agencies and their rules, public records and open meetings, procurement and contracting, ethics and lobbying.", example: "A bill about permits, public records or how an agency works", keywords: &["permit", "permitting", "license", "licensing", "state agency", "agency rules", "administrative rules", "public records", "open meetings", "freedom of information", "procurement", "ethics", "lobbyist", "inspector general"], exclude: &["driver's license", "drivers license", "driver license", "license plate", "concealed carry", "fishing license", "hunting license", "liquor license", "building permit"] },
+    Preset { slug: "technology", label: "Technology & AI", description: "Technology & AI: artificial intelligence, deepfakes, data centers, cryptocurrency and blockchain, data privacy, cybersecurity, broadband.", example: "A bill about artificial intelligence, data privacy or broadband", keywords: &["artificial intelligence", "machine learning", "automated decision", "deepfake", "data center", "cryptocurrency", "crypto", "blockchain", "digital asset", "bitcoin", "data privacy", "cybersecurity", "broadband"], exclude: &[] },
 ];
 
 #[derive(Serialize)]
@@ -316,7 +320,7 @@ pub fn list_json() -> Value {
     serde_yaml::to_value(rows).unwrap_or(Value::Null)
 }
 
-fn definition(p: &Preset) -> Value {
+pub(crate) fn definition(p: &Preset) -> Value {
     let mut m = Mapping::new();
     m.insert("description".into(), p.description.into());
     m.insert("examples".into(), Value::Sequence(vec![p.example.into()]));
@@ -336,7 +340,7 @@ pub struct Added {
     pub presets: String,
     /// Already defined in govbot.yml, left as the person wrote them.
     pub existing: Vec<String>,
-    /// Not one of the twelve; define these yourself.
+    /// Not a built-in topic; define these yourself.
     pub unknown: Vec<String>,
 }
 
@@ -407,6 +411,36 @@ pub fn remove(yml: &Path, slugs: &[String]) -> Result<Removed> {
         write_atomic(yml, &edit_tags(&text, &[], &out.removed)?)?;
     }
     Ok(out)
+}
+
+/// Put `def` in place of topic `slug`'s block, where it was, keeping every other line. None when the
+/// block can't be found or the result doesn't check out (the caller then edits through `edit_tags`).
+pub(crate) fn replace_in_place(text: &str, slug: &str, def: &Mapping) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let i = lines.iter().position(|l| {
+        let t = l.trim_start();
+        indent(l) > 0 && (t.trim_end() == format!("{slug}:") || t.starts_with(&format!("{slug}: #")))
+    })?;
+    let at = indent(lines[i]);
+    let mut end = i + 1;
+    while end < lines.len() && (lines[end].trim().is_empty() || indent(lines[end]) > at) {
+        end += 1;
+    }
+    while end > i + 1 && lines[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+    let mut out: String = lines[..i].iter().map(|l| format!("{l}\n")).collect();
+    out.push_str(&block(&[(slug.to_string(), def.clone())], at));
+    out.extend(lines[end..].iter().map(|l| format!("{l}\n")));
+    // Trust it only if the topic now reads as `def` and everything else is as it was.
+    let before: Value = serde_yaml::from_str(text).ok()?;
+    let after: Value = serde_yaml::from_str(&out).ok()?;
+    let (Value::Mapping(b), Value::Mapping(a)) = (&before, &after) else { return None };
+    let same_rest = b.len() == a.len() && b.iter().all(|(k, v)| k.as_str() == Some("tags") || a.get(k) == Some(v));
+    let (Some(Value::Mapping(bt)), Some(Value::Mapping(at_))) = (b.get("tags"), a.get("tags")) else { return None };
+    let same_topics = bt.len() == at_.len() && bt.iter().all(|(k, v)| if k.as_str() == Some(slug) { at_.get(k) == Some(&Value::Mapping(def.clone())) } else { at_.get(k) == Some(v) });
+    (same_rest && same_topics).then_some(out)
 }
 
 /// Delete one topic's block (its `name:` line and everything indented deeper) from `text`,
@@ -541,13 +575,13 @@ mod tests {
         let got: Vec<String> = PRESETS.iter().map(|p| format!("{}:{}", p.slug, fingerprint(&definition(p)))).collect();
         assert_eq!(got.join(" "), PINNED, "pin the new fingerprints, and list the old ones in OLDER_BUILTINS");
     }
-    const PINNED: &str = "housing:464c4a3dd6a4da1f schools:4d4f7cd524b9beea policing:62a784c14794c539 climate:1a0ac343d91f3ec4 taxes:49c79db6e1478dea health:196906ea9fd187ad transit:e3b40008d354f26c guns:9e9d768f3247247f abortion:23310e61936e2ba4 immigration:a688cbe5059bedcf labor:02c0db777a185a04 voting:155944b778ecbe4f";
+    const PINNED: &str = "housing:464c4a3dd6a4da1f schools:4d4f7cd524b9beea policing:62a784c14794c539 climate:1a0ac343d91f3ec4 taxes:49c79db6e1478dea health:196906ea9fd187ad transit:e3b40008d354f26c guns:9e9d768f3247247f abortion:23310e61936e2ba4 immigration:a688cbe5059bedcf labor:02c0db777a185a04 voting:155944b778ecbe4f lgbtq:bf3acf5ea396daa7 government:7546a3efc383d91a technology:a4ac9c13d46e9878";
 
     use super::*;
 
     #[test]
     fn every_preset_has_keywords_and_the_working_threshold() {
-        assert_eq!(PRESETS.len(), 12);
+        assert_eq!(PRESETS.len(), 15);
         for p in PRESETS {
             assert!(p.keywords.len() >= 5, "{}", p.slug);
         }
@@ -575,16 +609,40 @@ mod tests {
             ("immigration", "Immigration reform"), ("immigration", "Immigrants and refugees"), ("immigration", "Alien registration"),
             ("labor", "Unions and workers rights"), ("labor", "Minimum wage increase"),
             ("voting", "Voters and ballots"), ("voting", "Redistricting commission"), ("voting", "ELECTION CODE"),
+            ("lgbtq", "Protecting transgender students"), ("lgbtq", "Gender-affirming care for minors"), ("lgbtq", "Same-sex marriage"), ("lgbtq", "LGBTQ youth services"), ("lgbtq", "Banning conversion therapy"),
+            ("government", "Public records requests"), ("government", "STATE AGENCY PROCUREMENT"), ("government", "Ethics and lobbyists"), ("government", "Permitting reform"), ("government", "PROF REG-LICENSING"),
+            ("technology", "Artificial intelligence in hiring"), ("technology", "DATA CENTER TAX INCENTIVES"), ("technology", "Cryptocurrency kiosks"), ("technology", "Consumer data privacy"), ("technology", "Rural broadband expansion"), ("technology", "Deepfakes in elections"),
         ] {
             assert!(tagged(slug, title), "{slug} should tag {title:?}");
         }
         for (slug, title) in [
             ("schools", "OSFM-CONTINUING EDUCATION"), ("transit", "Bicycles for Rural African Transport Act"), ("housing", "Foreign assistance for housing abroad"), ("schools", "Protecting Students from Worthless Degrees Act"), ("schools", "Professional Student Degree Act"), ("housing", "INS-RENTAL VEHICLE COVERAGE"), ("housing", "CIV PRO-TENANTS IN COMMON"), ("housing", "LOC GOVT-UTILITY ZONING"), ("transit", "US MARINE CORPS HIGHWAY HJR19"), ("transit", "HIGHWAY SIGNAGE NAMING"), ("transit", "Designating the Northwest Highway post office"), ("transit", "A bill designating the Joe Smith Memorial Highway"), ("schools", "STUDENT LOAN SERVICING RIGHTS"), ("schools", "COLL STUDENT IMMUNIZATION"), ("schools", "VEH CD-CDL DRIVER SCHOOL"), ("climate", "SCHOOL-TO-PRISON PIPELINE"), ("labor", "CITY UNION STATION PARKING"), ("immigration", "ALIEN SPECIES SANCTUARY"), ("schools", "Recognizing the significance of equal pay"),
             ("labor", "Credit union act"), ("voting", "Non-voting member of the board"),
+            ("government", "DRIVER'S LICENSE RENEWAL"), ("government", "VEH CD-LICENSE PLATE DESIGN"), ("government", "Concealed carry license fees"), ("government", "Fishing license fees"), ("government", "A ceremonial resolution honoring a teacher"),
+            ("technology", "Education funding formula"), ("technology", "Highway signage"), ("lgbtq", "Sexual assault evidence kits"), ("lgbtq", "Marriage license fees"),
             ("transit", "School bus safety"), ("transit", "SCH BUS-SEAT SAFETY BELTS"), ("transit", "SM BUS FINANCING TRANSPARENCY"), ("health", "Abortion Provider Appreciation Day"), ("transit", "J. CLAUSSEN MEMORIAL HIGHWAY"), ("policing", "PEN CD-POLICE AND FIRE"),
             ("schools", "HIGHER ED-MAP-STUDENT VOTER"), ("schools", "Providing for consideration of the bill (H.R. 4312) to amend the Education Act"), ("labor", "VOLUNTEER EMERGENCY WORKER"), ("immigration", "TRIBAL LAW ENFORCEMENT BORDERS"),
         ] {
             assert!(!tagged(slug, title), "{slug} should not tag {title:?}");
+        }
+    }
+
+    #[test]
+    fn the_new_presets_are_the_sites_tuned_tags_in_the_same_style() {
+        // scripts/dashboard_tags.json (the site's tuned tags) names lgbtq, government operations and
+        // technology & AI; each preset keeps every phrase of its include list that isn't a bare general word.
+        for (slug, label, must) in [
+            ("lgbtq", "LGBTQ", &["transgender", "gender identity", "sexual orientation", "gender-affirming", "same-sex", "nonbinary"][..]),
+            ("government", "Government operations", &["permit", "license", "public records", "procurement", "ethics"][..]),
+            ("technology", "Technology & AI", &["artificial intelligence", "machine learning", "deepfake", "data center", "blockchain", "data privacy", "cybersecurity", "broadband"][..]),
+        ] {
+            let p = PRESETS.iter().find(|p| p.slug == slug).unwrap();
+            assert_eq!(p.label, label);
+            assert!(!p.description.is_empty() && !p.example.is_empty());
+            for k in must {
+                assert!(p.keywords.contains(k), "{slug} lacks {k}");
+            }
+            check_slug(slug).unwrap();
         }
     }
 

@@ -79,7 +79,7 @@ class GitHub:
     def artifact_file(self, repo, artifact_id, name):
         """One file out of an artifact's zip. The API answers with a redirect to blob storage, which
         must be fetched without our Authorization header."""
-        status, headers, body = self._open(f"{API}/repos/{repo}/actions/artifacts/{artifact_id}/zip", follow=False)
+        status, headers, body = self._open_moved(f"{API}/repos/{repo}/actions/artifacts/{artifact_id}/zip")
         if status in (301, 302, 303, 307, 308):
             body = self._download(headers, "artifact download")
         try:
@@ -87,6 +87,19 @@ class GitHub:
         except (zipfile.BadZipFile, zipfile.LargeZipFile, EOFError, KeyError, OSError) as e:
             # a cut download or an artifact without the file: a failed read, never a crash (review #464, second 7)
             raise ApiError(0, f"artifact zip unreadable: {e or type(e).__name__}") from None
+
+    def _open_moved(self, url):
+        """Like _open without following redirects, except a redirect within GitHub's API, which is followed
+        with our token: a renamed repo's old name answers 301 to api.github.com/repositories/<id>/... first
+        (12-12: vi-legislation → vi-36-scraper; followed without the token, the download was a 401). Only
+        the redirect to blob storage is left to _download."""
+        status, headers, body = self._open(url, follow=False)
+        for _ in range(3):
+            location = headers.get("Location") or headers.get("location") or ""
+            if status not in (301, 302, 303, 307, 308) or not location.startswith(API + "/"):
+                break
+            status, headers, body = self._open(location, follow=False)
+        return status, headers, body
 
     def _download(self, headers, what):
         """Follow one redirect to blob storage, without our Authorization header. Every failure, a cut
@@ -106,7 +119,7 @@ class GitHub:
     def job_log(self, repo, job_id):
         """A job's plain-text log. Like artifacts, the API answers with a redirect to blob storage,
         fetched without our Authorization header."""
-        status, headers, body = self._open(f"{API}/repos/{repo}/actions/jobs/{job_id}/logs", follow=False)
+        status, headers, body = self._open_moved(f"{API}/repos/{repo}/actions/jobs/{job_id}/logs")
         if status in (301, 302, 303, 307, 308):
             body = self._download(headers, "job log download")
         return body.decode("utf-8", "replace")

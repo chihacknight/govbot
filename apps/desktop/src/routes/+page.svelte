@@ -6,6 +6,9 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount, tick } from "svelte";
   import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+  import { isMac, os, restartClaude, revealLabel } from "../platform";
+  import { downloadProgress } from "../progress";
+  import { STARTER_KEY, starterPicks } from "../starter";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
@@ -152,7 +155,6 @@
   let changingFolder = $state(false);
   let changeButton = $state<HTMLButtonElement | null>(null);
   const downloading = $derived(Object.keys(working).length > 0);
-  const revealLabel = navigator.userAgent.includes("Mac") ? "Show in Finder" : "Show in folder";
 
   /** Point the whole app at another folder (null: the default). The old folder's data stays
    *  where it is. What Claude reads and what's downloaded are re-read from the new one. */
@@ -294,12 +296,7 @@
 
   const key = (j: Jurisdiction, p: Part) => `${j.code}:${p.part}`;
 
-  const ua = navigator.userAgent;
-  const desktopBlurb = ua.includes("Windows")
-    ? "The Claude app for Windows."
-    : ua.includes("Mac")
-      ? "The Claude app for Mac."
-      : "The Claude app for Linux (beta).";
+  const desktopBlurb = { windows: "The Claude app for Windows.", mac: "The Claude app for Mac.", linux: "The Claude app for Linux (beta)." }[os];
 
   const CLIENTS: { key: ClientKey; title: string; blurb: string; get: string }[] = [
     { key: "claude_code", title: "Claude Code", blurb: "The coding assistant in your terminal and editor.", get: "https://claude.com/claude-code" },
@@ -316,7 +313,7 @@
       done:
         c.key === "claude_code"
           ? "Connected. Start a new Claude Code session and ask about a bill."
-          : "Connected. Quit and reopen Claude Desktop to load Govbot.",
+          : `Connected. ${restartClaude} to load Govbot.`,
     });
     const disconnect: Action = {
       label: "Disconnect",
@@ -339,7 +336,7 @@
           actions: [],
         };
       case "needs_restart":
-        return { pill: "Restart Claude", tone: "warn", note: "Quit and reopen Claude Desktop to load Govbot.", actions: [disconnect] };
+        return { pill: "Restart Claude", tone: "warn", note: `${restartClaude} to load Govbot.`, actions: [disconnect] };
       case "other_folder":
         return {
           pill: "Other folder",
@@ -351,7 +348,7 @@
               done:
                 c.key === "claude_code"
                   ? "Claude Code now reads this folder. Start a new Claude Code session."
-                  : "Claude Desktop now reads this folder. Quit and reopen Claude Desktop to load it.",
+                  : `Claude Desktop now reads this folder. ${restartClaude} to load it.`,
             },
             disconnect,
           ],
@@ -408,6 +405,66 @@
     if (!j || !p) return `Govbot can't download ${code.toUpperCase()}`;
     return data(j, p, "download");
   }
+
+  // The first launch on Windows downloads five places (src/starter.ts), so the Explorer has
+  // bills to show straight away, one at a time, with each one's size from GitHub and a Stop
+  // that ends the run after the place downloading now. It is marked done once any place has
+  // downloaded or the person stopped it, so an offline first launch tries again next time;
+  // once something is downloaded, starterPicks offers nothing anyway.
+  type Starter = { codes: string[]; names: string[]; mb: (number | null)[]; at: number; ok: number; failed: string[]; stop: boolean; done: boolean };
+  let starter = $state<Starter | null>(null);
+  async function repoMb(repos: string[]): Promise<number | null> {
+    let kb = 0;
+    for (const repo of repos) {
+      try {
+        const r = await fetch(`https://api.github.com/repos/${repo}`);
+        if (!r.ok) return null;
+        kb += (await r.json()).size ?? 0;
+      } catch {
+        return null;
+      }
+    }
+    return Math.max(1, Math.round(kb / 1024));
+  }
+  async function startStarter() {
+    if (os !== "windows" || !items) return;
+    try {
+      if (localStorage.getItem(STARTER_KEY)) return;
+    } catch {
+      return;
+    }
+    const codes = starterPicks(items);
+    if (!codes.length) {
+      try { localStorage.setItem(STARTER_KEY, "already had data"); } catch { /* nothing to remember */ }
+      return;
+    }
+    const current = (c: string) => items?.find((j) => j.code === c);
+    const names = codes.map((c) => current(c)?.name ?? c.toUpperCase());
+    starter = { codes, names, mb: codes.map(() => null), at: 0, ok: 0, failed: [], stop: false, done: false };
+    // Sizes are shown as they arrive; a failed lookup just shows none.
+    codes.forEach((c, i) => {
+      const repos = current(c)?.parts.find((p) => p.part === "current")?.repos ?? [];
+      void repoMb(repos).then((mb) => { if (starter) starter.mb[i] = mb; });
+    });
+    for (const [i, code] of codes.entries()) {
+      if (starter.stop) break;
+      starter.at = i;
+      if (await downloadCurrent(code)) starter.failed.push(names[i]);
+      else starter.ok++;
+    }
+    if (starter.ok || starter.stop) {
+      try { localStorage.setItem(STARTER_KEY, new Date().toISOString()); } catch { /* tries again next launch */ }
+    }
+    starter.done = true;
+  }
+  const starterLine = $derived.by(() => {
+    if (!starter || starter.done) return "";
+    const line = working[`${starter.codes[starter.at]}:current`];
+    return line ? (downloadProgress(line)?.label ?? line).replace(/[.…]+$/, "") : "";
+  });
+  const starterSizes = $derived(
+    starter ? starter.names.map((n, i) => (starter!.mb[i] ? `${n} (up to ${starter!.mb[i]} MB)` : n)).join(", ") : "",
+  );
 
   // GitHub reports a repository's packed size in KB; the files on disk come to about that much
   // or more. One request per archive the person asks about, so the unauthenticated limit is fine.
@@ -485,8 +542,9 @@
   // it while its label changes from checking to "Restart to update".
   const versionBusy = $derived(["installing", "checking", "downloading"].includes(updates.s.state));
   const isReady = $derived(updates.s.state === "ready" || updates.s.state === "installing");
-  const isMac = navigator.userAgent.includes("Mac");
   let fullscreen = $state(false);
+  // Only the Mac window has no title bar, so only there does the header move the window.
+  const drag = isMac ? "" : undefined;
   function applyTheme(t: Theme) {
     theme = t;
     localStorage.setItem(THEME_KEY, t);
@@ -532,10 +590,11 @@
         setupError = String(e);
       }
       await refreshStatus();
-      refreshLibrary(true);
+      await refreshLibrary(true);
       // Make whatever is downloaded searchable, unless the person paused it (index_job.rs).
-      await invoke("index_start").catch(() => {});
-      refreshIndex();
+      // Each download (the starter's too) also starts it, so this need not wait for them.
+      void invoke("index_start").catch(() => {}).then(refreshIndex);
+      void startStarter();
     })();
     return () => {
       window.removeEventListener("scroll", onScroll);
@@ -549,10 +608,10 @@
 </script>
 
 <div class="app" inert={linkOpen}>
-  <header class="top" class:scrolled class:mac={isMac && !fullscreen} data-tauri-drag-region>
-    <div class="brand" data-tauri-drag-region>
-      <img src={mascot} alt="" width="36" height="36" draggable="false" data-tauri-drag-region />
-      <span data-tauri-drag-region>Govbot</span>
+  <header class="top" class:scrolled class:mac={isMac && !fullscreen} data-tauri-drag-region={drag}>
+    <div class="brand" data-tauri-drag-region={drag}>
+      <img src={mascot} alt="" width="36" height="36" draggable="false" data-tauri-drag-region={drag} />
+      <span data-tauri-drag-region={drag}>Govbot</span>
     </div>
     <nav class="views" aria-label="Views">
       <button aria-current={screen === "home" ? "page" : undefined} onclick={() => (screen = "home")}>Home</button>
@@ -595,6 +654,23 @@
     {#if setupError}
       <p class="note error" role="alert">Setup didn't finish: {setupError}</p>
     {/if}
+    <!-- One line each: .note keeps the text's own line breaks (pre-wrap). -->
+    {#if starter && !starter.done}
+      <div class="note ok explore-next">
+        <span><b>Getting you started:</b> Govbot downloads a few places once, so you have bills to explore: {starterSizes}. Sizes are what GitHub holds; the download is usually smaller. Now {starter.names[starter.at]}, {starter.at + 1} of {starter.names.length}{starterLine ? `: ${starterLine}` : ""}.{starter.stop ? " Stopping after this one." : ""}</span>
+        <!-- Announced once per place, not on every progress line. -->
+        <span class="sr" role="status">Downloading {starter.names[starter.at]}, {starter.at + 1} of {starter.names.length}.</span>
+        {#if !starter.stop}<span class="starter-acts"><button class="ghost sm" onclick={() => starter && (starter.stop = true)}>Stop after this one</button></span>{/if}
+      </div>
+    {:else if starter}
+      <div class="note ok explore-next" role="status">
+        <span>{starter.failed.length ? `Downloaded ${starter.ok} of ${starter.names.length} places. ${starter.failed.join(", ")} didn't download; try again from Data on Home.` : starter.ok ? `Downloaded ${starter.ok} ${starter.ok === 1 ? "place" : "places"} to explore.` : "Stopped. Download any place from Data on Home."}</span>
+        <span class="starter-acts">
+          {#if starter.ok}<button class="primary sm" onclick={() => { starter = null; exploreRequest = null; screen = "explorer"; }}>Open the Explorer</button>{/if}
+          <button class="ghost sm" onclick={() => (starter = null)}>Dismiss</button>
+        </span>
+      </div>
+    {/if}
 
     {#if politiciansOpened}
       <!-- Kept mounted once opened, so a setup or its downloads survive a look at another tab. -->
@@ -602,7 +678,10 @@
         <MyPoliticians
           jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name, have: j.parts.some((p) => p.part === "current" && p.cloned) }))}
           download={downloadCurrent}
-          progress={(code) => working[`${code}:current`]}
+          progress={(code) => {
+            const line = working[`${code}:current`];
+            return line && (downloadProgress(line)?.label ?? line);
+          }}
           claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
         />
       </div>
@@ -833,7 +912,13 @@
   {@const k = key(j, p)}
   {@const what = p.part === "archive" ? "Earlier sessions" : p.label === "All sessions, kept up to date" ? "All sessions" : `${p.label} session`}
   {#if working[k]}
-    <span class="progress">{working[k]}</span>
+    {@const bar = downloadProgress(working[k])}
+    {#if bar}
+      <span class="progress">{bar.label}</span>
+      <progress class="dl-bar" max="100" value={bar.percent} aria-label={`Downloading ${j.name}`}></progress>
+    {:else}
+      <span class="progress">{working[k]}</span>
+    {/if}
   {:else if k in confirming}
     {what}: {confirming[k] === null
       ? "checking the size…"
@@ -1103,7 +1188,7 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  /* The Explorer's pill toggles (Map / Bills / People, and the map's Map / List). */
+  /* The Explorer's pill toggles (Map / List / Bills / Topics / People). */
   :global(.tabs) {
     display: flex;
     gap: 2px;
@@ -1298,6 +1383,11 @@
     white-space: pre-wrap;
     word-break: break-word;
   }
+  .starter-acts {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
   :global(.note.ok) {
     border-color: var(--gb-primary);
     background: var(--gb-glow-primary);
@@ -1437,6 +1527,36 @@
     display: flex;
     gap: 6px;
     flex: none;
+  }
+  /* A download's bar under its status line, in the brand colour on both themes. */
+  .dl-bar {
+    display: block;
+    width: 100%;
+    max-width: 260px;
+    height: 6px;
+    margin-top: 6px;
+    border: 0;
+    border-radius: 999px;
+    overflow: hidden;
+    appearance: none;
+    background: color-mix(in srgb, var(--gb-primary) 18%, transparent);
+    accent-color: var(--gb-primary);
+  }
+  .dl-bar::-webkit-progress-bar {
+    background: color-mix(in srgb, var(--gb-primary) 18%, transparent);
+  }
+  .dl-bar::-webkit-progress-value {
+    background: var(--gb-primary);
+    border-radius: 999px;
+    transition: width 0.3s ease;
+  }
+  .dl-bar::-moz-progress-bar {
+    background: var(--gb-primary);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dl-bar::-webkit-progress-value {
+      transition: none;
+    }
   }
   :global(.spin) {
     width: 18px;

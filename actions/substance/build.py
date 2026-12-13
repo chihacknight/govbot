@@ -26,7 +26,7 @@ usage: python3 -I build.py <st> --repo <data repo> --out <dir> [--session S] [--
   --rehash-sample: re-hash N of the originals the lines point to, at random, instead of all of them.
 For govbot extract's run in CI (fresh repos, two-branch mode):
   --files-root:   read each bill's files/ under this folder instead of the repo (the originals of the bills
-                  being built, taken from the files branch), at the same relative paths.
+                  being built, taken from refs/govbot/files), at the same relative paths.
   --bills:        a file with one bill folder name per line: build only those (with --limit, a sample of them).
   --carry-over:   keep the lines this run can't make again from the bill's current substance.jsonl in the
                   repo, unchanged: the fetched documents' lines when --documents isn't given, and the earlier
@@ -108,6 +108,7 @@ CAVEATS = {
     "link_refused": "The state's server refused govbot's request (see 'state_note'); the document may still be there for a browser.",
     "http_error": "The state's server answered with an error (see 'state_note').",
     "too_big": "The document is over 20 MB, so govbot didn't keep it.",
+    "large_pdf": "The PDF is over govbot's limit for a full read (300 pages or 20 MB; 'count' is its pages, when known): its text was read page by page with one tool, and it was not checked for struck-through (deleted) words.",
 }
 
 # What this program did not check, per kind of line (decision 2: a line only looks clean if we checked it).
@@ -181,6 +182,9 @@ def read_extracted(path):
     if not sep:
         return {}, raw
     h = {"visual_markup": "Visual Markup Detected: true" in head}
+    m = re.search(r"^Large Document: (\d+|unknown) pages, (\d+) bytes", head, re.M)  # extract's light read
+    if m:
+        h["large_document"] = {"pages": int(m.group(1)) if m.group(1).isdigit() else None, "bytes": int(m.group(2))}
     for key, label in (("tool_used", "Extracted With"), ("version", "Extractor Version")):
         m = re.search(rf"^{label}: *(\S.*?) *$", head, re.M)
         if m:
@@ -194,6 +198,10 @@ def quality(text, read_from, header, original_bytes):
         c.append("from_pdf")
         if header.get("visual_markup"):
             c.append("deleted_words_unmarked")
+        large = header.get("large_document")
+        if large:
+            c.append({"code": "large_pdf", "says": CAVEATS["large_pdf"],
+                      **({"count": large["pages"]} if large["pages"] is not None else {})})
     elif original_bytes is not None:
         low = original_bytes[:5_000_000].lower()
         if any(m in low for m in (b"<strike", b"<s>", b"<del", b'changed="deleted"', b"line-through")):
@@ -406,8 +414,8 @@ def carried_lines(bill_dir):
 
 def missing_originals(bill_key, bill_dir, files):
     """--files-root: stop when the bill's folder isn't there, or an original its current substance.jsonl names
-    on the files branch isn't, or the extracted text beside it when the line holds that text (a fetch that failed
-    or got nothing): its lines would turn into 'link only' or 'tried_failed' while the files branch holds them."""
+    in refs/govbot/files isn't, or the extracted text beside it when the line holds that text (a fetch that failed
+    or got nothing): its lines would turn into 'link only' or 'tried_failed' while refs/govbot/files holds them."""
     if not os.path.isdir(files):
         sys.exit(f"{bill_key}: no {files} under --files-root: this bill's originals weren't put there")
     if not os.path.exists(f"{bill_dir}/substance.jsonl"):
@@ -765,7 +773,8 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             if dup:  # same block printed again in a later version: one line, naming every version
                 dup["state_note"] += f"; the same text is printed in the '{note}' version"
                 continue
-            keep = [c for c in cav if c in ("from_pdf", "words_run_together", "garbled_characters")]
+            keep = [c for c in cav if (c["code"] if isinstance(c, dict) else c)
+                    in ("from_pdf", "words_run_together", "garbled_characters", "large_pdf")]
             add(line(bill_key, s, rows[s], id=f"{s}:cut:{sha}", status="have", label=rule["label"], version=note, by_settings=True,
                      read_from=kind, how="cut_from_text", extractor=ext, text=body, caveats=keep + ["cut_by_rule"],
                      not_checked=nc + ["cut_not_compared"],

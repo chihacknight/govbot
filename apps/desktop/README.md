@@ -103,11 +103,18 @@ and a finished download offers one too.
   or its wording when it has none, with the same rules as the bill panel's timeline
   (`billPanel.ts`). Catalogs are read once and kept by `catalogStore.ts`, shared with the
   all-states search; a state that can't be read is named and the rest still show.
+- **First launch on Windows** (`src/starter.ts`): with nothing downloaded, the app downloads
+  the current session of five places by itself, one at a time, so the Explorer has bills to
+  show: Illinois, Wisconsin, Michigan, Minnesota and DC, with Ohio, Indiana, then Iowa standing
+  in for one that has no current session (Minnesota, between sessions). A banner on every
+  screen says what it's downloading. It runs once ever (`govbot-starter-downloaded` in the
+  window's storage, set before the first download), so deleting them never brings them back.
 - **Map** (the first tab, until you pick another) shades every state by how many bills you
   downloaded for it (the website's old heat map: steps from quantiles of the counts, a hatch
   for what isn't here; `src/explorer/map.ts`; the legend gives the fewest bills for each
-  shade), with Congress, the territories and DC (too small to click) as chips and a List
-  view of the same. A state opens its bills; one that isn't here opens Data, filtered
+  shade), with Congress, the territories and DC (too small to click, or not on the map) as
+  buttons under it, each saying what it does ("Explore →" or "Download ↓"). **List**, the
+  next tab, is the same as a table. A state opens its bills; one that isn't here opens Data, filtered
   to it. Counts come from `explorer_overview` (`overview.rs`), which reads the same cached
   catalog in Rust and sends the window only the counts; a state that can't be read is
   named and the others still show. Outlines: `src/explorer/us-states.json`, rebuilt by `scripts/make-us-states.mjs` from
@@ -121,7 +128,13 @@ and a finished download offers one too.
   summary", with what it was based on, the model and the day, and a reminder that it can be
   wrong. It is never shown as the bill's own text or abstract. Nothing writes summaries yet
   from the window; this only displays them.
-- **People** (the Map | Bills | People switch) lists who holds each seat, with party, district
+- **Topics** (`TopicsView.svelte`, counts in `topics.ts`) shows the downloaded bills by topic,
+  each topic with its places; a place opens its bills with that topic filter on. Places whose
+  bills were never sorted by topic are named, with a button that sorts them on this computer:
+  `my_tag` with My Politicians' twelve built-in issues (`ISSUES` in `politicians/mine.ts`; the
+  first time also downloads the ~90 MB matching model). The kept catalogs are then read again
+  (`resetCatalogs`).
+- **People** (the Map | List | Bills | Topics | People switch) lists who holds each seat, with party, district
   and the bills they sponsor in your download; a bill opens in the same panel, and the panel
   marks sponsors' party. It reads the roster `govbot roster --state <code>` saves in
   `<data folder>/roster/<code>.json` (Congress uses `us.json`). A data download fetches that roster afterwards (the
@@ -168,7 +181,7 @@ situation the app doesn't handle yet is still on record.
 
 | State | How it's detected | Card shows | Actions |
 |---|---|---|---|
-| `not_installed` | Code: no `claude` on the login PATH. Desktop: no `Claude.app` (Mac), no `%LOCALAPPDATA%\AnthropicClaude` or settings folder (Windows), no settings folder (Linux) | Not installed | Get Claude ↗ |
+| `not_installed` | Code: no `claude` on the login PATH. Desktop: no `Claude.app` (Mac), no `%LOCALAPPDATA%\AnthropicClaude`, no Microsoft Store package (`%LOCALAPPDATA%\Packages\Claude_*`) and no settings folder (Windows), no settings folder (Linux) | Not installed | Get Claude ↗ |
 | `not_connected` | No `govbot` server in Claude Code's user config (`~/.claude.json`) / Claude Desktop's `mcpServers` | Not connected | Connect |
 | `connected` | Our entry (command = `~/.govbot/bin/govbot-mcp`), program present; Code: `claude mcp get` says `✔ Connected` | Connected | Disconnect |
 | `connected_via_extension` | Desktop only: the govbot `.mcpb` extension is installed and turned on | Connected (manage it in Claude's settings; it has its own folder setting the app can't change) | none |
@@ -208,9 +221,14 @@ To try it without touching your real Claude settings, start it with another home
 `HOME=/tmp/govbot-try src-tauri/target/release/bundle/macos/Govbot.app/Contents/MacOS/govbot-desktop`.
 
 The mascot is a plain crop of the middle robot in `assets/govbot-mascot.jpeg`:
-`assets/govbot.png` (on its paper, the app icon: `npx tauri icon assets/govbot.png` makes
-`src-tauri/icons/`) and `assets/govbot-clear.png` (paper made transparent by
+`assets/govbot.png` (on its paper) and `assets/govbot-clear.png` (paper made transparent by
 `scripts/mascot-transparent.py`, used in the window so it sits on the page colour).
+
+The app icon is the same robot alone on transparency (no paper, shadow or signature), filling
+the square, so it sits on the taskbar or Dock like other apps: `assets/govbot-icon.png`, cut from
+Erin Grumieaux's scan by `python3 scripts/build_govbot_art.py` (repo root). Then
+`npx tauri icon assets/govbot-icon.png` makes `src-tauri/icons/` (delete the `android/` and `ios/`
+folders it also writes).
 
 The UI reuses the site's design system (`docs/src/dashboard/assets/govbot.css`) and flags;
 it opens in the light theme, and the header's Theme menu switches to the dark theme or Match
@@ -240,12 +258,13 @@ The app keeps itself up to date with Tauri's updater (`src/updates.svelte.ts`,
    offline check stays silent.
 
 What each install type updates: Mac `.app` and Linux AppImage update
-in place. A Linux `.deb` installed system-wide may not be writable by the app; then the
+in place; on Windows the updater runs the new NSIS installer quietly (`installMode: passive`,
+per-user, so no admin prompt). A Linux `.deb` installed system-wide may not be writable by the app; then the
 banner links to the download page.
 
 **Releasing a version:** nothing to do. Every merge to main that changes the app (anything
 under `apps/desktop/` except Markdown and `screenshots/`) builds every platform, signs the
-update files (`*.app.tar.gz`, `.AppImage`, `.deb`, each with a `.sig`), writes `latest.json`
+update files (`*.app.tar.gz`, `-setup.exe`, `.AppImage`, `.deb`, each with a `.sig`), writes `latest.json`
 (`scripts/latest-json.py`), tags the merge commit `desktop-v<version>` and publishes it all as
 the repo's latest release, with the merged PRs as release notes. The version is MAJOR.MINOR from
 `src-tauri/tauri.conf.json` plus the next patch number after the newest release (0.1.1, 0.1.2 …),
@@ -271,15 +290,15 @@ the website's download page (`docs/src/download/index.md`) links through
 `releases/latest/download/<name>`. Mac builds are signed and notarized when the Apple secrets
 listed in the workflow are set.
 
-Next: a Windows build (add it back to the workflow matrix, NSIS, with signing), and the volunteer "Helper" screen (see the plan in the
+Next: signing the Windows installer (so SmartScreen stops warning), and the volunteer "Helper" screen (see the plan in the
 PR description).
 
 ## The folder
 
 The whole app points at one folder (the workspace). Data is downloaded to `<folder>/govbot_data`,
 and Connect passes the same folder to Claude as `GOVBOT_WORKSPACE`. **Change…** opens the system
-folder picker (`tauri-plugin-dialog`, permission `dialog:allow-open` only); **Show in Finder** uses the
-opener plugin. The choice is saved in `~/.govbot/desktop-settings.json` as `{ "workspace": "/abs/path" }`
+folder picker (`tauri-plugin-dialog`, permission `dialog:allow-open` only); **Show in Finder** (File Explorer on Windows) uses the
+opener plugin. Windows shows the folder's full path, not `~`. The choice is saved in `~/.govbot/desktop-settings.json` as `{ "workspace": "/abs/path" }`
 (`src-tauri/src/folder.rs`). The app only writes to the chosen folder and `~/.govbot`.
 
 - A picked folder must be an absolute path, a folder (made if missing), writable, not a drive root

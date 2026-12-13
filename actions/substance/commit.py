@@ -2,6 +2,10 @@
 """Step 7: put one session's substance.jsonl files, and the documents they point to, into its data repo,
 made with git plumbing (temporary indexes, never a checkout), on new local branches. Nothing is pushed.
 
+For a session's first substance commit only (the lean pilot's, a repo's first build): every path must be new.
+A rebuild rewrites each bill's substance.jsonl whole and is committed like any other change to the repo
+(govbot extract's two-branch mode does that in CI); commit.py refuses it.
+
 usage: commit.py <state> --repo <data repo> --out <build.py's --out> --branch <new local branch>
                  [--onto <lean main> --files-onto <files commit> --files-branch <new local branch>]
                  [--message <file>] [--author "Name <email>"]
@@ -107,6 +111,8 @@ def main():
     # 2. What to add: every substance.jsonl of the run, and the documents it points to; and where the lines
     # say their originals are.
     files = sorted(glob.glob(f"{out}/{st}/{sess}/*/substance.jsonl"))
+    if not files:
+        fail(f"no substance.jsonl under {out}/{st}/{sess}: nothing to commit")
     if len(files) != stats["bills"] or len(files) != checks["files"]:
         fail(f"{len(files)} substance.jsonl files, but the run's stats say {stats['bills']} and its checks {checks['files']}")
     substance = {f"{rel_base}/{f.split('/')[-2]}/substance.jsonl": (f, None) for f in files}
@@ -127,6 +133,8 @@ def main():
                 originals[o["path"]].add((o["sha256"], o.get("bytes")))
     if len(branches) > 1:
         fail(f"the lines name originals on more than one branch: {sorted(branches)}")
+    if branches - {"main", "files"}:
+        fail(f"the lines name originals on {sorted(branches)}: only main or files is known")
     on_files = branches == {"files"}
 
     # 3. Where each part goes. Originals on main: everything onto HEAD. Originals on files (the lean layout,
@@ -210,7 +218,8 @@ def add_commit(git, parent, add, msg, env):
     have = [p for p in git("ls-tree", "-r", "--name-only", "-z", parent).split("\0") if p]
     clash = set(add) & set(have)
     if clash:
-        fail(f"{len(clash)} paths already in {parent[:12]}, e.g. {sorted(clash)[:3]}")
+        fail(f"{len(clash)} paths already in {parent[:12]}, e.g. {sorted(clash)[:3]}: commit.py makes first "
+             f"commits only; a rebuild is committed like any other change")
 
     def folders(p):
         parts = p.split("/")[:-1]

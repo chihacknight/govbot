@@ -108,6 +108,25 @@ class Commit(unittest.TestCase):
                                             (f"{BILLS}/HB1/files/documents/a.htm", b"2")])
         self.refused(self.run_commit(), "differ from another only in case")
 
+    def test_a_rebuild_is_refused_as_not_a_first_commit(self):
+        # one file per bill, replaced on rebuild: commit.py makes a session's first commit only
+        self.make_out(("HB1", "HB2"), branch="main")
+        r = self.run_commit()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        git(self.repo, "merge", "-q", "--ff-only", "substance-pilot")  # the first commit is on main now
+        self.head = git(self.repo, "rev-parse", "HEAD")
+        self.make_out(("HB1", "HB2"), branch="main")  # rebuilt
+        self.refused(self.run_commit("rebuild"), "commit.py makes first commits only")
+
+    def test_originals_on_an_unknown_branch(self):
+        self.make_out(("HB1", "HB2"), branch="elsewhere")
+        self.refused(self.run_commit(), "only main or files is known")
+
+    def test_nothing_to_commit(self):
+        shutil.rmtree(f"{self.out}/tx")
+        self.make_out(())
+        self.refused(self.run_commit(), "nothing to commit")
+
     def test_path_already_there(self):
         self.make_out(("HB1", "HB2"), docs=[(f"{BILLS}/HB1/metadata.json", b"{}\n")])
         self.refused(self.run_commit(), "already in")
@@ -186,15 +205,16 @@ class Commit(unittest.TestCase):
         json.dump(c, open(f"{self.out}/tx.checks.json", "w"))
         self.refused(self.run_commit(), "more than one branch")
 
-    # The files branch's README (lean.py --readme-onto).
+    # The originals' README (lean.py --readme-onto).
     def test_readme_is_tx_892s(self):
-        """lean.py writes, for tx-892, exactly the README of the reviewed pilot commit ac1c266f (blob 923388e5)."""
+        """lean.py writes, for tx-892, exactly the README of the reviewed pilot commit ac1c266f (blob 923388e5) with
+        its paragraph and fetch lines changed for refs/govbot/files (blob 9454fbc4); nothing else."""
         sys.path.insert(0, HERE)
         import lean
         body = lean.files_readme("Texas legislature: 89th Legislature, 2nd Called Session (2025) (892)",
                                  "govbot-archive/tx-892", "country:us/state:tx/sessions/892/bills", True,
                                  moved_from_main=True)
-        self.assertEqual(hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest(), "923388e53dd44c61f9e4fe73fda2b6393d90bc6c")
+        self.assertEqual(hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest(), "9454fbc4cea9087b093d0d1c769f68ece2170e86")
 
     def test_readme_on_the_files_side(self):
         self.assertEqual(self.run_lean().returncode, 0)
@@ -205,7 +225,10 @@ class Commit(unittest.TestCase):
         text = git(self.repo, "show", "r1:README.md")
         self.assertTrue(text.startswith("# Made-up legislature: a session (892): originals\n"), text[:80])
         self.assertIn(f"`{BILLS}/{{bill id}}/files/`", text)
-        self.assertIn("https://raw.githubusercontent.com/example-org/tx-892/files/{path}", text)
+        self.assertIn("https://raw.githubusercontent.com/example-org/tx-892/refs/govbot/files/{path}", text)
+        self.assertIn("https://raw.githubusercontent.com/example-org/tx-892/{commit}/{path}", text)
+        self.assertIn("git ls-remote https://github.com/example-org/tx-892 refs/govbot/files", text)
+        self.assertIn("git fetch --depth 1 origin refs/govbot/files:refs/govbot/files", text)
         self.assertNotIn("files/documents/", text)  # no documents on this files side: no line about them
         self.assertIn("before they moved here", text)  # the lean clone's originals were on main
         sys.path.insert(0, HERE)

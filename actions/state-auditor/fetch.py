@@ -176,6 +176,11 @@ def _data_bills_before(api, data, state, session, before, summary_before=None):
             return 0
         raise
     if not commits:
+        # A recreated repo (the fresh-repos plan: one commit, dated the move day) has no commit before a run made
+        # before the move: "0 before" would read as the whole repo new. Only a fresh pair starts from 0.
+        if summary_before:
+            raise ValueError(f"no commit before the run, though the scraper counted {summary_before:,} bills before "
+                             f"(the data repo was created or replaced after it?)")
         return 0
     sha = commits[0]["sha"]
     base = f"country:us/state:{state}/sessions"
@@ -271,9 +276,30 @@ def fetch_repo(api, repo, now, since, known_ids):
     return r
 
 
-def fetch_facts(api, now, since, known_ids_by_repo, jurisdictions_text=None, only=None):
-    """All facts for one audit. `known_ids_by_repo`: run ids already judged (from state.json)."""
-    facts = {"now": _iso(now), "jurisdictions_error": None, "repos": []}
+def find_renames(api, previous, listed):
+    """Scraper repos the auditor checked before that GitHub renamed to one it checks now (12-12: the 9
+    `<st>-legislation` scrapers become `<st>-<session>-scraper`). The old name answers with the repo under its new
+    name, so the rename is read from GitHub itself, never from a list kept by hand.
+    Returns ({old: new}, {old: error}); a 404 is a repo that's gone, not a rename."""
+    by_lower = {k.lower(): k for k in listed}
+    renamed, errors = {}, {}
+    for old in sorted(set(previous) - set(listed)):
+        try:
+            got = api.get(f"repos/{old}")
+        except ApiError as e:
+            if e.status != 404:
+                errors[old] = str(e)
+            continue
+        new = by_lower.get((got.get("full_name") or "").lower())
+        if new and new != old:
+            renamed[old] = new
+    return renamed, errors
+
+
+def fetch_facts(api, now, since, known_ids_by_repo, jurisdictions_text=None, only=None, previous=()):
+    """All facts for one audit. `known_ids_by_repo`: run ids already judged (from state.json). `previous`: the
+    scraper repos the last audits checked (judge.previous_repos), to find the ones renamed since."""
+    facts = {"now": _iso(now), "jurisdictions_error": None, "repos": [], "renamed": {}, "rename_errors": {}}
     try:
         if jurisdictions_text is None:
             jurisdictions_text = api.raw("chihacknight/govbot", "actions/pipeline-manager/jurisdictions.yml", ref="main")
@@ -281,8 +307,12 @@ def fetch_facts(api, now, since, known_ids_by_repo, jurisdictions_text=None, onl
     except (ApiError, yaml.YAMLError, SystemExit, KeyError) as e:
         facts["jurisdictions_error"] = str(e)
         return facts
+    facts["renamed"], facts["rename_errors"] = find_renames(api, previous, [r["scraper"] for r in repos])
+    known = dict(known_ids_by_repo)
+    for old, new in facts["renamed"].items():  # its runs were judged under the old name: not read again
+        known[new] = list(known.get(new, [])) + list(known.get(old, []))
     for repo in repos:
         if only and repo["scraper"] not in only:
             continue
-        facts["repos"].append(fetch_repo(api, repo, now, since, set(known_ids_by_repo.get(repo["scraper"], []))))
+        facts["repos"].append(fetch_repo(api, repo, now, since, set(known.get(repo["scraper"], []))))
     return facts

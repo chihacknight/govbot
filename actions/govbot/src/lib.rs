@@ -14,6 +14,7 @@ pub mod filter;
 pub mod git;
 pub mod index;
 pub mod issues;
+pub mod issues_tune;
 pub mod layout;
 pub mod locale_generated;
 pub mod locate;
@@ -31,6 +32,7 @@ pub mod self_update;
 pub mod update_check;
 pub mod summarize;
 pub mod summary;
+pub mod tagcache;
 pub mod types;
 pub mod wizard;
 
