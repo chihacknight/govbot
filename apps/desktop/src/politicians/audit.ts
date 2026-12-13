@@ -136,15 +136,6 @@ export function byOffice(a: Audited, b: Audited): number {
   return i(a) - i(b) || a.politician.name.localeCompare(b.politician.name);
 }
 
-/** "Didn't vote in 1 of 2 recorded votes (50%)", or what to say when there were none. */
-export function missedLine(m: Audited["missed"]): string {
-  if (!m.roll_calls) return "No recorded votes on your issues yet";
-  const calls = `${m.roll_calls} recorded ${m.roll_calls === 1 ? "vote" : "votes"}`;
-  if (!m.not_voting) return m.roll_calls === 1 ? "Voted in the one recorded vote on your issues" : `Voted in all ${calls} on your issues`;
-  const pct = Math.round((m.not_voting / m.roll_calls) * 100);
-  return `Didn't vote in ${m.not_voting} of ${calls} (${pct}%)`;
-}
-
 /** Where a feed item comes from, in words ("Illinois vote record"); the file is in the bill panel. */
 export function sourceLine(f: Pick<FeedItem, "citation" | "bill">, placeName: string): string {
   return `Source: ${placeName} ${/vote_event/.test(f.citation.path) ? "vote record" : "bill record"}`;
@@ -183,12 +174,6 @@ function coverageShare(f: number): string {
 export function coverageLine(c: Audit["coverage"]): string {
   const frac = c.tagged_fraction === null ? "" : `, ${coverageShare(c.tagged_fraction)} of them scored for your issues so far`;
   return `${c.bills_tagged.toLocaleString("en-US")} bills on your issues, out of ${c.bills_scanned.toLocaleString("en-US")} checked${frac}.`;
-}
-
-/** A question for Claude about one politician on the person's issues. */
-export function askClaude(p: Politician, tags: string[]): string {
-  const issues = tags.map((t) => t.replace(/-/g, " ")).join(", ");
-  return `Use Govbot: audit ${p.name} (${p.office_label}${p.district ? `, district ${p.district}` : ""}, ${p.state.toUpperCase()}) on ${issues}. Cite every bill and roll call.`;
 }
 
 /** The seats a person should see: state house, state senate, U.S. House, two senators. */
@@ -241,11 +226,6 @@ export function gaps(a: Audit, stateName: string, given: Given = {}): string[] {
     out.push(`The downloaded data has no recorded votes on your issues, so the cards show only what was sponsored.`);
   }
   return out;
-}
-
-/** A card's sponsored bills: the ones they led first, then the newest. */
-export function sponsoredFirst(list: Sponsorship[]): Sponsorship[] {
-  return [...list].sort((a, b) => Number(b.role === "primary") - Number(a.role === "primary") || (b.date ?? "").localeCompare(a.date ?? ""));
 }
 
 /** A date the audit gives (a day, or a full timestamp for Congress roll calls) as the day only. */

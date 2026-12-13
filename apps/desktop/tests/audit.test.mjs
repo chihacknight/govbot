@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { askClaude, billRef, day, sourceLine, byOffice, coverageLine, initials, matchNote, missedLine, readAudit } from "../src/politicians/audit.ts";
+import { billRef, day, sourceLine, byOffice, coverageLine, initials, matchNote, readAudit } from "../src/politicians/audit.ts";
 
 const text = readFileSync(new URL("./fixtures/audit/audit.il.json", import.meta.url), "utf8");
 
@@ -21,10 +21,7 @@ test("a feed item opens its bill in the panel", () => {
   });
 });
 
-test("plain lines: missed votes, matches, coverage, initials, the question for Claude", () => {
-  assert.equal(missedLine({ roll_calls: 2, not_voting: 1, share: 0.5 }), "Didn't vote in 1 of 2 recorded votes (50%)");
-  assert.equal(missedLine({ roll_calls: 0, not_voting: 0, share: null }), "No recorded votes on your issues yet");
-  assert.equal(missedLine({ roll_calls: 1, not_voting: 0, share: 0 }), "Voted in the one recorded vote on your issues");
+test("plain lines: matches, coverage, initials", () => {
   assert.equal(matchNote({ confidence: "exact", method: "bioguide" }), "");
   assert.equal(matchNote({ confidence: "high", method: "exact_name", as_written: "Margaret Croke" }, "Margaret Croke"), "");
   assert.equal(matchNote({ confidence: "high", method: "reversed_name", as_written: "Croke, Margaret" }, "Margaret Croke"), 'Name matched (written "Croke, Margaret")');
@@ -34,8 +31,6 @@ test("plain lines: missed votes, matches, coverage, initials, the question for C
   assert.match(coverageLine({ sessions: [], bills_scanned: 33106, bills_tagged: 60, tagged_fraction: 0.0047, notes: [] }), /under 1% of them scored/);
   assert.equal(initials("Margaret Croke"), "MC");
   assert.equal(initials("Dick Durbin Jr."), "DJ");
-  const p = readAudit(text).politicians[0].politician;
-  assert.match(askClaude(p, ["housing", "renter-protections"]), /^Use Govbot: audit Margaret Croke \(State House, district 12, IL\) on housing, renter protections\./);
 });
 
 test("what's missing is said plainly: seats, votes, bills on your issues", async () => {
@@ -54,12 +49,6 @@ test("what's missing is said plainly: seats, votes, bills on your issues", async
   assert.equal(gaps(none, "Illinois")[0], "None of the 33,106 downloaded bills matched your issues.");
   const partly = { ...a, coverage: { ...a.coverage, bills_tagged: 0, tagged_fraction: 0.4 } };
   assert.equal(gaps(partly, "Illinois")[0], "None of the bills checked so far matched your issues (40% of the downloaded bills have been checked).");
-});
-
-test("a card lists the bills they led first, then the newest", async () => {
-  const { sponsoredFirst } = await import("../src/politicians/audit.ts");
-  const s = (role, date, id) => ({ role, date, bill: { identifier: id } });
-  assert.deepEqual(sponsoredFirst([s("cosponsor", "2026-03-01", "A"), s("primary", "2025-01-01", "B"), s("cosponsor", "2026-05-01", "C"), s("primary", "2026-01-01", "D")]).map((x) => x.bill.identifier), ["D", "B", "C", "A"]);
 });
 
 test("a vote or feed item repeated word for word is shown once", () => {
