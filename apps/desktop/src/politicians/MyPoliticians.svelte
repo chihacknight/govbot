@@ -9,6 +9,8 @@
   // Anything that runs for a while (audit, re-scoring, the Congress job) checks `gen` after it
   // awaits: Change and Forget me bump it, so work for an older setup never writes or shows.
   import { plainNotes } from "../home/notes.ts";
+  import { coverageSections } from "../home/coverage.ts";
+  import Sources from "../home/Sources.svelte";
   import { forgetRanks, ranking } from "../home/chambers.svelte.ts";
   import JourneyPanel from "../home/JourneyPanel.svelte";
   import type { StepDef } from "../home/journey.ts";
@@ -903,7 +905,7 @@
       </div>
     {/if}
     <div class="coverage">
-      <p>{coverageLine(audit.coverage)}</p>
+      <p>{coverageLine(audit.coverage)} <Sources title="Bills on your issues" sections={coverageSections(audit.coverage, nameOf)} version="coverage.v1" /></p>
       {#each plainNotes(audit.coverage.notes.filter((n) => !(congressPending && /Congress/.test(n))), nameOf).filter((n) => !n.sort || !sortingNow(n.sort)) as n (n.text)}
         <p>
           {n.text}

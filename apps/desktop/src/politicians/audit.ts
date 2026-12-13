@@ -79,7 +79,16 @@ export type Audit = {
   since: string | null;
   politicians: Audited[];
   feed: FeedItem[];
-  coverage: { sessions: string[]; bills_scanned: number; bills_tagged: number; tagged_fraction: number | null; notes: string[] };
+  coverage: {
+    sessions: string[];
+    bills_scanned: number;
+    bills_tagged: number;
+    tagged_fraction: number | null;
+    notes: string[];
+    unscored?: { tag: string; session: string }[];
+    /** Each tag file the counts came from (newer govbot), for the coverage line's (sources). */
+    read?: { session: string; tag: string; file: string; scored: number; bills: number; on_issue: number }[];
+  };
 };
 
 /** The answer, checked enough that the screen can trust its shape. */
