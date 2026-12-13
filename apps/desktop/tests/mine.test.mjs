@@ -129,4 +129,7 @@ test("the save button says why it is off, first reason first", () => {
   assert.equal(why({ editing: true, changed: false }), "No changes yet.", "editing with nothing changed, even when the list failed");
   assert.equal(why({ editing: true, changed: false, rosterError: true, rosterReady: false }), "No changes yet.");
   assert.equal(why({ editing: true, changed: true }), "");
+  assert.equal(why({ editing: true, changed: true, placeSaved: true, rosterReady: false, rosterError: true }), "", "an issue-only change needs no seat list");
+  assert.equal(why({ editing: true, changed: true, placeSaved: true, rosterReady: false, rosterError: true, issues: 0 }), "Choose at least one issue.");
+  assert.match(why({ editing: true, changed: true, placeSaved: false, rosterReady: false, rosterError: true }), /Couldn't load/, "a new place still needs it");
 });

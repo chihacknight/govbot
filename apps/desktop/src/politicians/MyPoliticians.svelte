@@ -122,6 +122,7 @@
       stateName: nameOf(draft.state),
       state: draft.state,
       editing: !!mine,
+      placeSaved: !!mine && sameWhere(mine, draft),
       changed,
       rosterBusy,
       rosterReady,
@@ -743,12 +744,12 @@
       </div>
     {:else}
       <div class="choices">
-        <form class="address-form" onsubmit={(e) => { e.preventDefault(); if (address.trim() && !looking) void lookUp(); }}>
+        <form class="address-form" onsubmit={(e) => e.preventDefault()}>
           <h3>Look up by address</h3>
           <label class="field" for="address">Your address (street, city, state, ZIP)</label>
           <input id="address" type="text" bind:value={address} placeholder="Street, city, state, ZIP" aria-describedby="address-notice" autocomplete="off" spellcheck="false" />
           <div class="row">
-            <button class="primary sm" disabled={looking || !address.trim()}>{looking ? "Looking up…" : "Send to the Census and find my districts"}</button>
+            <button type="button" class="primary sm" disabled={looking || !address.trim()} onclick={() => void lookUp()}>{looking ? "Looking up…" : "Send to the Census and find my districts"}</button>
             {#if looking}<span class="small" role="status">{lookupStatus}</span>{/if}
           </div>
           <p class="notice" id="address-notice">Govbot asks the U.S. Census which districts this address is in. The address is sent once and not saved. Only your districts are kept.</p>
@@ -841,7 +842,7 @@
       {#if mine}<button class="ghost" onclick={cancelEdit}>Cancel</button>{/if}
       <button class="primary" disabled={!!blocker} aria-describedby="save-why" onclick={save}>{mine ? "Save changes" : "Show my politicians"}</button>
     </div>
-    <p class="why" id="save-why" role="status">
+    <p class="why" id="save-why">
       {blocker}
       {#if rosterError && draft.state && !rosterBusy}<button class="link" onclick={() => loadRosters(draft.state)}>Try again</button>{/if}
     </p>
