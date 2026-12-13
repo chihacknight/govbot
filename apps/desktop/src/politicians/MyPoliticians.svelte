@@ -390,6 +390,7 @@
       // A ward newly found: the council's matters get scored too.
       if (draft.ward && draft.ward !== mine?.ward) {
         stopWork();
+        tagDone = { ...tagDone, [draft.state]: true }; // the state's bills are scored already (same issues)
         void go("get");
         void chicagoThenFinish();
       } else {
@@ -407,6 +408,7 @@
     getError = "";
     tagDone = {};
     tagLine = {};
+    confirmForget = false; // a question about the old setup
     void go("where");
   }
   // Topics govbot added for this tab, remembered even when the setup changed meanwhile (Change),
