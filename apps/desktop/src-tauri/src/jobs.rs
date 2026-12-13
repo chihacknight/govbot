@@ -69,12 +69,15 @@ pub struct Job {
     pub eta_seconds: Option<u64>,
     pub error: Option<String>,
     pub retryable: bool,
+    /// False for work that must not be cut off halfway (removing a download); job_cancel ignores it.
+    pub cancellable: bool,
 }
 
 /// What a retry runs again: the arguments of the command that made the job.
 #[derive(Clone, Debug)]
 pub enum Retry {
     Download { code: String, part: String },
+    Remove { code: String, part: String },
     Tag { code: String, tags: Vec<String>, own: HashMap<String, String> },
 }
 
@@ -355,6 +358,7 @@ where
             eta_seconds: None,
             error: None,
             retryable: false,
+            cancellable: spec.kind != "remove",
         };
         announce(&job.id);
         r.jobs.push(Rec { job: job.clone(), ctx: ctx.clone(), result: None, retry: spec.retry.clone() });
@@ -404,7 +408,7 @@ pub fn jobs_list() -> Vec<Job> {
 
 #[tauri::command]
 pub fn job_cancel(id: String) {
-    let ctx = reg().jobs.iter().find(|r| r.job.id == id && r.job.state == "running").map(|r| r.ctx.clone());
+    let ctx = reg().jobs.iter().find(|r| r.job.id == id && r.job.state == "running" && r.job.cancellable).map(|r| r.ctx.clone());
     if let Some(ctx) = ctx {
         ctx.cancel();
     }
@@ -412,7 +416,7 @@ pub fn job_cancel(id: String) {
 
 /// Stops every running job of these kinds (Change and Forget me stop the scoring and audits).
 pub fn cancel_kinds(kinds: &[&str]) {
-    let ctxs: Vec<Arc<Ctx>> = reg().jobs.iter().filter(|r| r.job.state == "running" && kinds.contains(&r.job.kind.as_str())).map(|r| r.ctx.clone()).collect();
+    let ctxs: Vec<Arc<Ctx>> = reg().jobs.iter().filter(|r| r.job.state == "running" && r.job.cancellable && kinds.contains(&r.job.kind.as_str())).map(|r| r.ctx.clone()).collect();
     for c in ctxs {
         c.cancel();
     }
@@ -435,6 +439,7 @@ pub fn job_retry(app: AppHandle, id: String) -> Result<String, String> {
         ANNOUNCE.with(|a| *a.borrow_mut() = Some(tx));
         let _ = match retry {
             Retry::Download { code, part } => crate::download_job(&app, &code, &part, journey),
+            Retry::Remove { code, part } => crate::remove_job(&app, &code, &part, journey),
             Retry::Tag { code, tags, own } => crate::politicians::tag_job(&app, &code, &tags, &own, journey),
         };
     });
@@ -474,6 +479,24 @@ mod tests {
         assert_eq!(RAN.load(Ordering::SeqCst), 1);
         let j = state_of("test:attach");
         assert_eq!((j.state.as_str(), j.step, j.journey_id.as_deref()), ("done", 2, Some("first-run")));
+    }
+
+    #[test]
+    fn a_remove_job_cannot_be_cancelled() {
+        let t = std::thread::spawn(|| {
+            let mut sp = spec("test:remove");
+            sp.kind = "remove";
+            run_with(None, sp, |ctx| {
+                std::thread::sleep(Duration::from_millis(300));
+                Ok(if ctx.cancelled() { "cut off" } else { "finished" }.into())
+            })
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let j = state_of("test:remove");
+        assert!(!j.cancellable);
+        job_cancel(j.id);
+        cancel_kinds(&["remove"]);
+        assert_eq!(t.join().unwrap(), Ok("finished".to_string()));
     }
 
     #[test]

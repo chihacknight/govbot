@@ -1135,9 +1135,22 @@ fn warm_catalog(app: &AppHandle, code: &str, spec: &str) {
 }
 
 #[tauri::command]
-async fn remove(app: AppHandle, code: String, part: String) -> Result<String, String> {
-    let spec = spec(&code, &part)?;
-    blocking(move || run_with_progress(&app, &["delete"], &spec, &spec, None)).await
+async fn remove(app: AppHandle, code: String, part: String, journey_id: Option<String>) -> Result<String, String> {
+    blocking(move || remove_job(&app, &code, &part, journey_id)).await
+}
+
+pub(crate) fn remove_job(app: &AppHandle, code: &str, part: &str, journey: Option<String>) -> Result<String, String> {
+    let spec = spec(code, part)?;
+    let job = jobs::Spec {
+        kind: "remove",
+        key: format!("remove:{spec}"),
+        title: format!("Removing {}", catalog_name(code)),
+        tab: "settings",
+        journey_id: journey,
+        steps: vec!["Deleting"],
+        retry: Some(jobs::Retry::Remove { code: code.into(), part: part.into() }),
+    };
+    jobs::run(app, job, |ctx| run_with_progress(app, &["delete"], &spec, &spec, Some(ctx)))
 }
 
 /// Makes govbot:// links open this copy of the app. The installers (.deb, .rpm, the Windows
