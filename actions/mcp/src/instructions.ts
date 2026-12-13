@@ -173,7 +173,8 @@ quality" button sends that request), run this loop and keep it about topic, not 
    (see above for why). Never add stance words.
 3. \`measure_topic_definition\` with that definition. Judge the bills it lists, then call it
    again with your labels. It gives precision and recall for both definitions on held-out
-   bills you did not see in step 1, and every bill that changes.
+   bills you did not see in step 1, and every bill that changes. If you then change the
+   definition again, those bills are no longer unseen: say the new numbers are optimistic.
 4. Show the person the before/after numbers and the changed bills with links, and say the
    judgements are yours. Save with \`save_topic_definition\` only if they say yes, passing the
    measurement as \`evidence\`. If the proposal makes things worse, say so and don't offer it.
