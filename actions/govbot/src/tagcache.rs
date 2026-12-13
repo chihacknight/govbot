@@ -17,6 +17,24 @@ use sha2::{Digest, Sha256};
 
 const MAGIC: &[u8; 4] = b"GBV1";
 
+/// Bump when the way a text becomes a vector changes (pooling, truncation, normalising): every
+/// cached vector is then made again. A different model or tokenizer file changes `model_id` anyway.
+pub const EMBED_VERSION: u32 = 1;
+
+/// Bump when scoring changes (`calculate_composite_score`, the keyword rules, thresholds' use,
+/// what a bill's text is): every stored score is then made again, because `scored_under` is only
+/// trusted for the same key (see [`scoring_key`]). Edits to a topic's definition need no bump.
+pub const SCORER_VERSION: u32 = 1;
+
+/// What stored scores are keyed on: the model and tokenizer (by content, see [`model_id`]) and
+/// the scorer version. `model_id` is `None` in keyword mode.
+pub fn scoring_key(model_id: Option<&str>, scorer_version: u32) -> String {
+    match model_id {
+        Some(id) => format!("{id}/scorer{scorer_version}"),
+        None => format!("keyword-fallback/scorer{scorer_version}"),
+    }
+}
+
 /// Which model made the vectors: a hash of the model file's size and first megabyte, the
 /// tokenizer file, and the token limit. Cheap (no 87 MB hash) and changes with any of them.
 pub fn model_id(model_path: &Path, tokenizer_path: &Path) -> String {
@@ -34,6 +52,7 @@ pub fn model_id(model_path: &Path, tokenizer_path: &Path) -> String {
         h.update(&bytes);
     }
     h.update((crate::embeddings::MAX_TOKENS as u64).to_le_bytes());
+    h.update(EMBED_VERSION.to_le_bytes());
     format!("{:x}", h.finalize())[..12].to_string()
 }
 
@@ -223,6 +242,7 @@ impl SessionTags {
         tags_dir: &std::path::Path,
         topics: &[&crate::TagDefinition],
         model_name: &str,
+        scoring_key: &str,
         overwrite: bool,
     ) -> anyhow::Result<SessionTags> {
         let mut out = std::collections::BTreeMap::new();
@@ -244,7 +264,7 @@ impl SessionTags {
             let reusable = !overwrite
                 && existing
                     .as_ref()
-                    .is_some_and(|f| f.scored_under.as_ref().is_some_and(|s| s.is_for(&config_hash, model_name)));
+                    .is_some_and(|f| f.scored_under.as_ref().is_some_and(|s| s.is_for(&config_hash, scoring_key)));
             let (mut file, why, dirty) = match existing {
                 Some(file) if reusable => (file, None, false),
                 existing => {
@@ -270,7 +290,7 @@ impl SessionTags {
                     file.bills.clear();
                     file.text_cache.clear();
                     file.scored_bills = Some(Default::default());
-                    file.scored_under = Some(ScoredUnder::new(&config_hash, model_name));
+                    file.scored_under = Some(ScoredUnder::new(&config_hash, scoring_key));
                     (file, Some(why), true)
                 }
             };
@@ -512,6 +532,10 @@ mod tests {
     /// everything else remembered only in the files under `work`. Returns (texts embedded,
     /// bills scored per topic).
     fn pass(models: &Path, work: &Path, yaml: &str, bills: &[(&str, &str)]) -> (usize, BTreeMap<String, usize>) {
+        pass_with(models, work, yaml, bills, SCORER_VERSION)
+    }
+
+    fn pass_with(models: &Path, work: &Path, yaml: &str, bills: &[(&str, &str)], scorer_version: u32) -> (usize, BTreeMap<String, usize>) {
         let tags_yaml = work.join("govbot.yml");
         std::fs::write(&tags_yaml, yaml).unwrap();
         let (model, tokenizer) = (models.join("model.onnx"), models.join("tokenizer.json"));
@@ -523,7 +547,7 @@ mod tests {
         let defs = crate::embeddings::load_tags_config(&tags_yaml).unwrap();
         let refs: Vec<&TagDefinition> = defs.iter().collect();
         let tags_dir = work.join("tags");
-        let mut session = SessionTags::load(&tags_dir, &refs, &model.to_string_lossy(), false).unwrap();
+        let mut session = SessionTags::load(&tags_dir, &refs, &model.to_string_lossy(), &scoring_key(Some(&id), scorer_version), false).unwrap();
         for (bill_id, title) in bills {
             let json = bill(bill_id, title);
             let text = crate::selectors::ocd_files_select_default(&json);
@@ -554,6 +578,38 @@ mod tests {
         let (again, scored) = pass(&models, work.path(), TWO, &BILLS);
         assert_eq!(again, 0, "nothing to embed");
         assert_eq!(scored.values().sum::<usize>(), 0, "nothing to score: non-matches are remembered too");
+    }
+
+    #[test]
+    fn a_new_scorer_version_scores_everything_again_from_cached_vectors() {
+        let Some(models) = model_dir() else { return };
+        let work = tempfile::tempdir().unwrap();
+        pass_with(&models, work.path(), TWO, &BILLS, 1);
+        let (embedded, scored) = pass_with(&models, work.path(), TWO, &BILLS, 2);
+        assert_eq!(embedded, 0, "vectors are still good");
+        assert_eq!((scored["housing"], scored["schools"]), (3, 3), "every score is made again");
+        let (_, again) = pass_with(&models, work.path(), TWO, &BILLS, 2);
+        assert_eq!(again.values().sum::<usize>(), 0);
+    }
+
+    #[test]
+    fn another_model_or_version_is_another_key_and_another_vector_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (m, t) = (dir.path().join("m.onnx"), dir.path().join("t.json"));
+        std::fs::write(&m, b"model one").unwrap();
+        std::fs::write(&t, b"tokens").unwrap();
+        let one = model_id(&m, &t);
+        std::fs::write(&m, b"model two").unwrap();
+        let two = model_id(&m, &t);
+        assert_ne!(one, two, "a changed model file is a different model, whatever its path");
+        std::fs::write(&t, b"other tokens").unwrap();
+        assert_ne!(two, model_id(&m, &t), "so is a changed tokenizer");
+        assert_ne!(scoring_key(Some(&one), 1), scoring_key(Some(&two), 1));
+        assert_ne!(scoring_key(Some(&one), 1), scoring_key(Some(&one), 2));
+        assert_ne!(scoring_key(None, 1), scoring_key(Some(&one), 1));
+        let under = ScoredUnder::new("cfg", &scoring_key(Some(&one), 1));
+        assert!(!under.is_for("cfg", &scoring_key(Some(&one), 2)));
+        assert!(!under.is_for("cfg", &scoring_key(Some(&two), 1)));
     }
 
     #[test]

@@ -2232,6 +2232,10 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
     } else {
         "keyword-fallback".to_string()
     };
+    let scoring_key = govbot::tagcache::scoring_key(
+        embedding_matcher.as_ref().map(|_| cache_model_id.as_str()),
+        govbot::tagcache::SCORER_VERSION,
+    );
     let mut cache_repo: Option<String> = None;
 
     // The input is kept in a file first, so the run knows up front how many bills it will score
@@ -2284,7 +2288,7 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
                 continue;
             }
             if !sessions.contains_key(&tags_dir) {
-                let session = govbot::tagcache::SessionTags::load(&tags_dir, &evaluated_topics, &model_name, overwrite)?;
+                let session = govbot::tagcache::SessionTags::load(&tags_dir, &evaluated_topics, &model_name, &scoring_key, overwrite)?;
                 for line in session.describe(&tags_dir) {
                     eprintln!("{line}");
                 }
@@ -2372,7 +2376,7 @@ async fn run_tag_command(cmd: Command) -> anyhow::Result<()> {
                         matched_tags = previous.clone();
                     } else {
                         if !sessions.contains_key(&tags_dir) {
-                            let session = govbot::tagcache::SessionTags::load(&tags_dir, &evaluated_topics, &model_name, overwrite)?;
+                            let session = govbot::tagcache::SessionTags::load(&tags_dir, &evaluated_topics, &model_name, &scoring_key, overwrite)?;
                             sessions.insert(tags_dir.clone(), session);
                         }
                         let session = sessions.get_mut(&tags_dir).expect("loaded above");
