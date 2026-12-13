@@ -15,7 +15,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -155,7 +155,7 @@ async function oneJurisdiction(j: string): Promise<string | { problem: string }>
  *  (list bills, then labels) score once. A whole state takes minutes. */
 const CACHE_MS = 60 * 60 * 1000;
 
-function cacheFile(topic: string, code: string, proposal?: Definition): string {
+function cacheFile(topic: string, code: string, proposal?: Definition): string | null {
   let config = "";
   try {
     config = readFileSync(workspace.configPath(), "utf8");
@@ -163,14 +163,32 @@ function cacheFile(topic: string, code: string, proposal?: Definition): string {
     // no govbot.yml: the CLI will say so
   }
   const key = createHash("sha256").update(JSON.stringify([topic, code, proposal ?? null, config])).digest("hex").slice(0, 24);
-  return join(tmpdir(), "govbot-tune", `${key}.jsonl`);
+  const dir = cacheDir();
+  return dir ? join(dir, `${key}.jsonl`) : null;
+}
+
+/** This user's score cache folder, or null when it can't be trusted. On Linux the temp folder
+ *  is shared, so the folder name carries the user id and a folder someone else made (or one
+ *  others can write to) is not used. macOS and Windows already give each user their own. */
+export function cacheDir(): string | null {
+  const uid = process.getuid?.();
+  const dir = join(tmpdir(), uid === undefined ? "govbot-tune" : `govbot-tune-${uid}`);
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const st = lstatSync(dir);
+    if (!st.isDirectory()) return null;
+    if (uid !== undefined && (st.uid !== uid || (st.mode & 0o077) !== 0)) return null;
+    return dir;
+  } catch {
+    return null;
+  }
 }
 
 /** Score every bill of the jurisdiction (from `govbot query catalog`, which is cached) for the
  *  topic, and for `proposal` too if given. */
 async function score(topic: string, code: string, proposal?: Definition): Promise<ScoredBill[] | { problem: string }> {
   const cached = cacheFile(topic, code, proposal);
-  if (existsSync(cached) && Date.now() - statSync(cached).mtimeMs < CACHE_MS) {
+  if (cached && existsSync(cached) && Date.now() - statSync(cached).mtimeMs < CACHE_MS) {
     return parseScores(readFileSync(cached, "utf8"));
   }
   const cwd = workspace.workspacePath();
@@ -195,18 +213,23 @@ async function score(topic: string, code: string, proposal?: Definition): Promis
     const scored = await govbot.run(args, { cwd, stdin, timeoutMs: 1_800_000 });
     if (scored.code !== 0) return { problem: scored.stderr.trim() || "Scoring failed." };
     const rows = parseScores(scored.stdout);
-    try {
-      mkdirSync(join(tmpdir(), "govbot-tune"), { recursive: true, mode: 0o700 });
-      writeFileSync(`${cached}.${process.pid}.tmp`, scored.stdout, { mode: 0o600 });
-      renameSync(`${cached}.${process.pid}.tmp`, cached);
-    } catch {
-      // A cache that can't be written only costs time.
+    if (cached) {
+      try {
+        writeFileSync(`${cached}.${process.pid}.tmp`, scored.stdout, { mode: 0o600 });
+        renameSync(`${cached}.${process.pid}.tmp`, cached);
+      } catch {
+        // A cache that can't be written only costs time.
+      }
     }
     return rows;
   } finally {
     if (dir) rmSync(dir, { recursive: true, force: true });
   }
 }
+
+const SEEN =
+  "If you change the definition after seeing these held-out bills, the new numbers are " +
+  "optimistic (you tuned on the test): tell the person so.";
 
 const RULES =
   "Judge only whether each bill is about the topic, never whether it is good or bad for it: a bill " +
@@ -271,6 +294,7 @@ export async function measureTopicDefinition(args: { topic: string; jurisdiction
       text: [
         `Judge these ${bills.length} held-out ${code} bills for ${args.topic}: about_topic true or false, and a short reason. Then call measure_topic_definition again with the same definition and your labels.`,
         RULES,
+        SEEN,
         "",
         JSON.stringify(bills, null, 1),
       ].join("\n"),
@@ -288,6 +312,7 @@ export async function measureTopicDefinition(args: { topic: string; jurisdiction
       result.not_judged.length ? `  Not judged: ${result.not_judged.length} bills.` : "",
       "",
       "Show the person this table and every changed bill with its link and reason. Save only if they say yes, with save_topic_definition, passing this result as evidence.",
+      SEEN,
       "",
       JSON.stringify(result, null, 1),
     ].filter((l) => l !== "").join("\n"),

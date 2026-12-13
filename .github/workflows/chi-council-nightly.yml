@@ -1,0 +1,129 @@
+# Nightly Chicago City Council data.
+#
+# DataMade publishes a SQLite snapshot of Chicago's council (from the City Clerk's
+# Legistar) to the nightly release of datamade/chicago-council-scrapers. This job
+# checks whether that file changed, and if so runs scripts/build_chi_council.py and
+# commits the result to the Chicago data repo (bills in govbot's layout, plus the
+# ward lookup files).
+#
+# Nothing here creates the data repo. Point it at one with:
+#   repository variable  CHI_DATA_REPO   e.g. "<owner>/chicago-legislation"
+#   repository secret    CHI_DATA_TOKEN  a token with contents:write on that repo
+# Until CHI_DATA_REPO is set the job exits at once.
+name: Chicago Council Nightly
+
+on:
+  schedule:
+    - cron: "30 7 * * *" # DataMade's asset lands around 05:00 UTC
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild even if DataMade's file has not changed"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chi-council-nightly
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: "Chicago council: check, build, commit"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CHI_DATA_REPO: ${{ vars.CHI_DATA_REPO }}
+      SOURCE_REPO: datamade/chicago-council-scrapers
+      SOURCE_ASSET: chicago_council.db.zip
+      WARDS_URL: https://data.cityofchicago.org/api/geospatial/p293-wvbd?method=export&format=GeoJSON
+    steps:
+      - name: Stop if no data repo is set
+        id: target
+        run: |
+          if [ -z "$CHI_DATA_REPO" ]; then
+            echo "CHI_DATA_REPO is not set; nothing to do."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout govbot (scripts)
+        if: steps.target.outputs.go == 'true'
+        uses: actions/checkout@v4
+
+      - name: Checkout data repo
+        if: steps.target.outputs.go == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.CHI_DATA_REPO }}
+          token: ${{ secrets.CHI_DATA_TOKEN }}
+          path: data
+
+      # Change check. The release asset has a stable id and an updated_at that moves
+      # only when DataMade uploads a new file; its download URL redirects to
+      # storage whose ETag we cannot read without downloading ~1 GB. So compare
+      # "<id> <updated_at> <size>" with what the data repo last built from.
+      - name: Has DataMade's file changed?
+        if: steps.target.outputs.go == 'true'
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          stamp="$(gh api "repos/$SOURCE_REPO/releases/tags/nightly" \
+            --jq ".assets[] | select(.name==\"$SOURCE_ASSET\") | \"\(.id) \(.updated_at) \(.size)\"")"
+          [ -n "$stamp" ] || { echo "::error::asset $SOURCE_ASSET not found on $SOURCE_REPO nightly"; exit 1; }
+          last="$(cat data/.source-stamp 2>/dev/null || true)"
+          echo "now:  $stamp"; echo "last: $last"
+          echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
+          if [ "$stamp" = "$last" ] && [ "$FORCE" != "true" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download DataMade's database
+        if: steps.check.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/db"
+          gh release download nightly -R "$SOURCE_REPO" -p "$SOURCE_ASSET" -D "$RUNNER_TEMP/db"
+          unzip -q "$RUNNER_TEMP/db/$SOURCE_ASSET" -d "$RUNNER_TEMP/db"
+          rm "$RUNNER_TEMP/db/$SOURCE_ASSET"
+          ls -l "$RUNNER_TEMP/db"
+          df -h "$RUNNER_TEMP" | tail -1
+
+      - name: Download ward boundaries (City of Chicago Data Portal)
+        if: steps.check.outputs.changed == 'true'
+        run: curl -fsSL --retry 3 -o "$RUNNER_TEMP/wards.geojson" "$WARDS_URL"
+
+      # The script refuses to write into a folder that already has bills, so clear
+      # the old bills first (bills the source dropped should not linger).
+      - name: Build
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          rm -rf data/country:us
+          python3 scripts/build_chi_council.py \
+            --db "$RUNNER_TEMP/db/chicago_council.db" \
+            --out data \
+            --wards "$RUNNER_TEMP/wards.geojson"
+          cp actions/chi-council/README.md data/README.md
+          echo "${{ steps.check.outputs.stamp }}" > data/.source-stamp
+
+      - name: Commit
+        if: steps.check.outputs.changed == 'true'
+        working-directory: data
+        run: |
+          git config user.name "govbot"
+          git config user.email "noreply@github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No data changes."
+          else
+            git commit -m "Chicago council: update from DataMade nightly ($(date -u +%F))"
+            git push
+          fi
