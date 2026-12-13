@@ -72,12 +72,12 @@
         {#if !(a.key === "attendance" && a.billsOnly)}
         <li>
           <span class="label">{a.label}</span>
-          <span class="raw" class:wide={a.value === null}>{a.value === null ? "Not enough data" : pct(a.value)}{#if a.billsOnly && a.value !== null}<span class="only"> · bills only</span>{/if}</span>
+          <span class="raw" class:wide={a.value === null}>{a.value === null ? (a.instead ?? "Not enough data") : pct(a.value)}{#if a.billsOnly && a.value !== null && !a.rank?.billsOnly}<span class="only">&nbsp;· bills only</span>{/if}</span>
           {#if a.value !== null}
             {#if a.rank}
               <button class="rank" type="button" onclick={() => drawer?.showAt(placeSectionIndex(g, a.key))}>
-                <span aria-hidden="true">{ordinal(a.rank.pos)} of {a.rank.of}</span>
-                <span class="sr">{ordinal(a.rank.pos)} of the {a.rank.of} {g.basis.chamber} members with a {a.label} number; show the list</span>
+                <span aria-hidden="true">{ordinal(a.rank.pos)} of {a.rank.of}{a.rank.billsOnly ? " on bills only" : ""}</span>
+                <span class="sr">{ordinal(a.rank.pos)} of the {a.rank.of} {g.basis.chamber} members {a.rank.billsOnly ? "graded on bills only" : "with a number"} for {a.label}; show the list</span>
               </button>
             {:else}<span class="rank"></span>{/if}
           {/if}

@@ -13,8 +13,10 @@ import type { Evidence, SourceSection } from "./sources.ts";
 export type { Evidence } from "./sources.ts";
 export type Letter = "A" | "B" | "C" | "D" | "F";
 export type Area = { key: "attendance" | string; label: string; letter: Letter | null; value: number | null; formula: string; evidence: Evidence[]; notes?: string[]; empty?: string; why?: string; billsOnly?: boolean;
+  /** What the row says in place of a number, when it isn't "Not enough data". */
+  instead?: string;
   /** Its place in the chamber, when letters go by rank: "280th of 330". */
-  rank?: { pos: number; of: number; list?: { name: string; value: number; self: boolean }[] } };
+  rank?: { pos: number; of: number; billsOnly?: boolean; list?: { name: string; value: number; self: boolean }[] } };
 export type Grades = {
   [politicianId: string]: {
     impact: Letter | null;
@@ -159,7 +161,26 @@ export function noRollCalls(p: Audited, place: string): string {
   return `No roll calls for them in the data on this computer${latest ? ` (the latest is from ${latest})` : ""}.`;
 }
 
+/** The U.S. House's non-voting members: the delegates (DC, American Samoa, Guam, the
+ *  Northern Mariana Islands, the Virgin Islands) and Puerto Rico's Resident Commissioner. */
+const DELEGATE_SEATS = new Set(["dc", "as", "gu", "mp", "vi", "pr"]);
+export function isDelegate(p: Audited): boolean {
+  return p.politician.office === "us_house" && DELEGATE_SEATS.has(p.politician.state);
+}
+
 export function attendance(p: Audited, place = ""): Area {
+  if (isDelegate(p)) {
+    const who = p.politician.state === "pr" ? "Puerto Rico's Resident Commissioner" : "Delegates";
+    return {
+      key: "attendance",
+      label: "Attendance",
+      letter: null,
+      value: null,
+      instead: "Can't vote on the floor",
+      formula: `No attendance grade: ${who} can't vote on the House floor, so there are no floor roll calls to count. They can sponsor bills and vote in committee.`,
+      evidence: [],
+    };
+  }
   if (billsOnly(p)) {
     return {
       key: "attendance",
@@ -220,7 +241,7 @@ export function issueArea(p: Audited, issue: string, sponsorshipOnly = false): A
   const points = led * r.sponsored + joined * r.cosponsored;
   const authoring = Math.min(1, points / r.fullMarks);
   const evidence = [...bills.map(sponsorEvidence), ...votes.map((v) => voteEvidence(v, v.vote === "not_voting"))];
-  const wrote = `${plural(led, "bill")} sponsored and ${co(joined)} on ${words}: ${points} of ${r.fullMarks} points`;
+  const wrote = `${plural(led, "bill")} sponsored and ${co(joined)} on ${words}: ${points > r.fullMarks ? `${points} points (full marks at ${r.fullMarks})` : `${points} of ${r.fullMarks} points`}`;
   const base = { key: issue, label: issueLabel(issue), evidence };
   if (sponsorshipOnly) {
     // No roll calls in the chamber's data: the bills they wrote are all there is to go on.
@@ -228,6 +249,17 @@ export function issueArea(p: Audited, issue: string, sponsorshipOnly = false): A
       return { ...base, billsOnly: true, letter: null, value: null, formula: `Not enough data: sponsorship only (no roll-call votes in the data), and ${wrote}, from fewer than ${RULES.min} bills.` };
     }
     return { ...base, billsOnly: true, letter: letterFor(authoring), value: authoring, formula: `Sponsorship only (no roll-call votes in the data): ${wrote} (${pct(authoring)}).` };
+  }
+  if (votes.length === 0 && bills.length >= RULES.min) {
+    // No votes to grade, but plenty of bills written: graded on the bills alone, and
+    // marked so ("bills only"), as for a chamber with no roll calls.
+    return {
+      ...base,
+      billsOnly: true,
+      letter: letterFor(authoring),
+      value: authoring,
+      formula: `Bills only: no recorded votes on ${words} in the downloaded data, so it's graded on the ${plural(bills.length, "bill")} they sponsored or co-sponsored: ${wrote} (${pct(authoring)}).`,
+    };
   }
   if (votes.length === 0) {
     return { ...base, letter: null, value: null, formula: `Not enough data: no recorded votes on ${words} in the downloaded data. For the record, ${wrote}.` };
@@ -257,7 +289,12 @@ type Card = Grades[string];
 function card(p: Audited, issues: string[], chamber: string, place = ""): Card {
   const att = attendance(p, place);
   const areas = [att, ...issues.map((i) => issueArea(p, i, !!att.billsOnly))];
-  const scored = areas.slice(1).filter((a) => a.value !== null) as (Area & { value: number })[];
+  // Issues graded on bills alone stay out of Politician Impact: it ranks against members
+  // whose issues come from votes and bills, and a bills-only number isn't comparable.
+  const graded = areas.slice(1).filter((a) => a.value !== null) as (Area & { value: number })[];
+  const scored = graded.filter((a) => !a.billsOnly);
+  const billsOnly = graded.length - scored.length;
+  const leftOut = billsOnly ? ` ${billsOnly === 1 ? "One issue graded on bills alone is" : `${billsOnly} issues graded on bills alone are`} left out of it, since a bills-only number isn't comparable with one from votes and bills.` : "";
   const w = RULES.impact;
   let value: number | null = null;
   let formula: string;
@@ -268,11 +305,13 @@ function card(p: Audited, issues: string[], chamber: string, place = ""): Card {
   } else if (att.value === null) {
     formula = "Not enough data: Politician Impact needs an attendance grade, and there isn't one.";
   } else if (!scored.length) {
-    formula = "Not enough data: Politician Impact needs at least one of your issues graded, and none has enough votes and bills.";
+    formula = billsOnly
+      ? `Not enough data: Politician Impact needs at least one of your issues graded on votes, and none is.${leftOut}`
+      : "Not enough data: Politician Impact needs at least one of your issues graded, and none has enough votes and bills.";
   } else {
     const avg = scored.reduce((s, a) => s + a.value, 0) / scored.length;
     value = w.attendance * att.value + w.issues * avg;
-    formula = `40% attendance (${pct(att.value)}) and 60% the average of ${plural(scored.length, "graded issue")} (${pct(avg)}). Score ${pct(value)}.`;
+    formula = `40% attendance (${pct(att.value)}) and 60% the average of ${plural(scored.length, "graded issue")} (${pct(avg)}). Score ${pct(value)}.${leftOut}`;
   }
   if (att.why) {
     // No roll calls at all: nothing on the card gets a number or a letter.
@@ -284,22 +323,26 @@ function card(p: Audited, issues: string[], chamber: string, place = ""): Card {
 
 /** A chamber's numbers for ranking: per member, Politician Impact and each area's score
  *  (columns named by `keys`, "impact" first). Small enough to keep between launches. */
-export type PeerTable = { members: number; keys: string[]; rows: (number | null)[][]; left_out?: string[]; names?: string[]; ids?: string[] };
+export type PeerTable = { members: number; keys: string[]; rows: (number | null)[][]; left_out?: string[]; names?: string[]; ids?: string[];
+  /** Per member, per key: graded on bills alone (no votes on it). Such rows rank only among
+   *  each other. Missing in tables kept from before. */
+  bills?: boolean[][] };
 
 /** The ranking numbers of every politician in `audit` (a chamber-wide look), worked out the
  *  same way as the person's own cards. */
 export function peerTable(audit: Audit, issues: string[]): PeerTable {
   const keys = ["impact", "attendance", ...issues];
-  const rows = audit.politicians.map((q) => {
-    const c = card(q, issues, q.politician.office_label);
-    return [c.value, ...c.areas.map((a) => a.value)];
-  });
+  const cards = audit.politicians.map((q) => card(q, issues, q.politician.office_label));
+  const rows = cards.map((c) => [c.value, ...c.areas.map((a) => a.value)]);
+  const bills = cards.map((c) => [false, ...c.areas.map((a) => !!a.billsOnly)]);
   // Who has no Politician Impact (too few records), by name, for the drawer.
   const left_out = audit.politicians
     .filter((_, i) => rows[i].every((v) => v === null))
     .map((q) => {
       const r = (q.attendance?.roll_calls ?? 0) === 0 ? q.attendance?.reason : null;
-      const why = !r
+      const why = isDelegate(q)
+        ? "a delegate, who can't vote on the House floor"
+        : !r
         ? "too few records"
         : r.code === "speaker_not_listed"
           ? "the one seat the floor votes don't list (usually the Speaker's)"
@@ -308,7 +351,7 @@ export function peerTable(audit: Audit, issues: string[]): PeerTable {
             : "no roll calls found in the data";
       return `${q.politician.name}: ${why}`;
     });
-  return { members: rows.length, keys, rows, left_out, names: audit.politicians.map((q) => q.politician.name), ids: audit.politicians.map((q) => q.politician.id) };
+  return { members: rows.length, keys, rows, bills, left_out, names: audit.politicians.map((q) => q.politician.name), ids: audit.politicians.map((q) => q.politician.id) };
 }
 
 /** Every politician's scorecard: attendance, each issue, and Politician Impact.
@@ -330,23 +373,37 @@ export function grade(audit: Audit, issues: string[], chambers: Record<string, P
     }
     g.basis.peers = table.members;
     if (table.members < RULES.peers.min) continue;
-    const column = (key: string) => {
-      const i = table!.keys.indexOf(key);
-      return i < 0 ? [] : table!.rows.map((r) => r[i]).filter((v): v is number => v !== null);
+    // A key's numbers: bills-only rows rank only among each other, the rest among the rest.
+    const inGroup = (i: number, k: number, billsOnly: boolean) => !table!.bills || table!.bills[i]?.[k] === billsOnly;
+    const column = (key: string, billsOnly = false) => {
+      const k = table!.keys.indexOf(key);
+      return k < 0 ? [] : table!.rows.flatMap((r, i) => (r[k] !== null && inGroup(i, k, billsOnly) ? [r[k]] : []));
     };
     g.basis = { kind: "peers", peers: table.members, graded: table.rows.filter((r) => r.some((v) => v !== null)).length, chamber, leftOut: table.left_out ?? [] };
     g.impact = peerLetter(g.value, column("impact"));
     for (const a of g.areas) {
-      const col = column(a.key);
+      const only = !!a.billsOnly && a.value !== null && a.key !== "attendance";
+      const col = column(a.key, only);
+      if (only && (!table.bills || col.length < RULES.peers.min)) {
+        // Too few graded on bills alone to rank: the fixed cutoffs, said so.
+        a.notes = [
+          ...(a.notes ?? []),
+          table.bills
+            ? `Only ${col.length} ${chamber} ${col.length === 1 ? "member is" : "members are"} graded on ${a.label} by bills alone, fewer than ${RULES.peers.min}, so this letter uses the fixed cutoffs, not a ranking. ${CUTOFFS_LINE}`
+            : `Bills-only rows are ranked among each other from the next chamber ranking; until then this letter uses the fixed cutoffs. ${CUTOFFS_LINE}`,
+        ];
+        continue;
+      }
       a.letter = peerLetter(a.value, col);
       if (a.value !== null && col.length) {
         a.rank = place(a.value, col);
+        if (only) a.rank.billsOnly = true;
         // Everyone ranked on this number, best first, for the drawer (tables kept from before
         // names were kept have none: the list appears after the next ranking).
         const k = table.keys.indexOf(a.key);
         if (table.names && k >= 0) {
           a.rank.list = table.rows
-            .map((r, i) => ({ name: table!.names![i], value: r[k], self: table!.ids?.[i] === p.politician.id }))
+            .map((r, i) => ({ name: table!.names![i], value: inGroup(i, k, only) ? r[k] : null, self: table!.ids?.[i] === p.politician.id }))
             .filter((m): m is { name: string; value: number; self: boolean } => m.value !== null)
             .sort((x, y) => y.value - x.value || x.name.localeCompare(y.name));
         }
@@ -413,13 +470,16 @@ function placeSection(g: Grades[string], a: Area): SourceSection {
     prev = m.value;
     return { text: `${ordinal(pos)}. ${m.name}: ${n(m.value)}${m.self ? " (this card)" : ""}` };
   });
+  const among = r.billsOnly
+    ? `among the ${r.of} ${g.basis.chamber} members also graded on ${a.label} by bills alone (no recorded votes on it), since a bills-only number isn't comparable with one from votes and bills`
+    : `among the ${r.of} ${g.basis.chamber} members with this number${a.key === "attendance" ? "" : " from votes and bills (members graded on bills alone rank separately)"}`;
   return {
-    heading: `${a.label}: place in the ${g.basis.chamber}`,
-    value: `${ordinal(r.pos)} of ${r.of}`,
-    formula: `Ranked by ${what}, highest first, among the ${r.of} ${g.basis.chamber} members with this number (ties share the better place). The same chamber ranking the letter uses: govbot audit --chamber on the data on this computer, each member's number worked out the same way as this card.`,
+    heading: r.billsOnly ? `${a.label}: place among bills-only members` : `${a.label}: place in the ${g.basis.chamber}`,
+    value: `${ordinal(r.pos)} of ${r.of}${r.billsOnly ? " on bills only" : ""}`,
+    formula: `Ranked by ${what}, highest first, ${among} (ties share the better place). The same chamber ranking the letter uses: govbot audit --chamber on the data on this computer, each member's number worked out the same way as this card.`,
     evidence,
     notes: [
-      ...(a.value !== null ? [`This card: ${pct(a.value)}, ${ordinal(r.pos)} of ${r.of}.`] : []),
+      ...(a.value !== null ? [`This card: ${pct(a.value)}, ${ordinal(r.pos)} of ${r.of}${r.billsOnly ? " on bills only" : ""}.`] : []),
       r.list ? "Members without this number are left out; see Ranked against." : "The list of members appears after the next ranking (this ranking was kept from before Govbot kept their names).",
     ],
   };
