@@ -8,7 +8,7 @@
   import { initials } from "../politicians/audit.ts";
   import Sources from "./Sources.svelte";
   import head from "../../assets/govbot-head-32.png";
-  import { CUTOFFS_LINE, DOTS, NO_LEVEL, NO_RATING, OVERALL, RULES, legendLine, levelFor, sections, type Grades } from "./scorecard.ts";
+  import { CUTOFFS_LINE, DOTS, NO_LEVEL, NO_RATING, OVERALL, RULES, legendLine, levelFor, rowText, sections, type Grades } from "./scorecard.ts";
 
   let {
     politician,
@@ -78,7 +78,7 @@
         {@const level = levelFor(a.letter, a)}
         <li>
           <span class="label">{a.label}</span>
-          <span class="raw">{a.value === null ? (a.instead ?? NO_LEVEL) : a.counts}</span>
+          <span class="raw">{rowText(a)}</span>
           {@render dots(level, a.label)}
           <button class="row-src" type="button" onclick={() => drawer?.showAt(`area:${a.key}`)} aria-label={`Sources for ${politician.name}'s ${a.label} involvement`} title="Sources">
             <img src={head} alt="" width="16" height="16" />

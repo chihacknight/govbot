@@ -18,6 +18,9 @@ export type Area = { key: "attendance" | string; label: string; letter: Letter |
   /** The row's counts in words, shown on the card in place of the blended percent:
    *  "7 votes, 2 bills", "Voted on 97% of roll calls". */
   counts?: string;
+  /** Money linked to this issue by name, once donor data feeds the row: "$12k linked". Sits
+   *  beside the counts and never changes the level (see rowText). Not set yet. */
+  money?: string;
   /** Its place in the chamber, when letters go by rank: "280th of 330". */
   rank?: { pos: number; of: number; billsOnly?: boolean; list?: { name: string; value: number; self: boolean }[] } };
 export type Grades = {
@@ -101,6 +104,13 @@ export function levelFor(letter: Letter | null, area?: Pick<Area, "key" | "value
     return { ...floor, note: `Shown as ${floor.word}: they voted on ${pct(area.value)} of roll calls, and ${ATTENDANCE_RULE.note}.` };
   }
   return l;
+}
+
+/** A row's text on the card: its counts, and the money linked to the issue beside them
+ *  ("18 votes, 0 bills · $12k linked"). Without a number: why not. */
+export function rowText(a: Pick<Area, "value" | "instead" | "counts" | "money">): string {
+  if (a.value === null) return a.instead ?? NO_LEVEL;
+  return [a.counts, a.money].filter(Boolean).join(" · ");
 }
 
 /** The one line under a card: what involvement is and isn't. */

@@ -504,3 +504,11 @@ test("a row shows its counts, not a blended percent", () => {
   const att = attendance(person([1, 2, 3, 4, 5].map((n) => vote(n, "yes")), []));
   assert.equal(att.counts, "Voted on 100% of roll calls");
 });
+
+test("a row's text: counts, then money linked by name beside them when there is some", async () => {
+  const { rowText } = await import("../src/home/scorecard.ts");
+  assert.equal(rowText({ value: 0.6, counts: "18 votes, 0 bills" }), "18 votes, 0 bills");
+  assert.equal(rowText({ value: 0.6, counts: "18 votes, 0 bills", money: "$12k linked" }), "18 votes, 0 bills · $12k linked");
+  assert.equal(rowText({ value: null, counts: "2 votes, 1 bill", money: "$12k linked" }), "Too little to rate");
+  assert.equal(rowText({ value: null, instead: "Can't vote on the floor" }), "Can't vote on the floor");
+});
