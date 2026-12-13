@@ -36,3 +36,21 @@ test("the handoff line says what to do next", () => {
   assert.match(handoffLine(true, false), /Connect Claude first/);
   assert.match(handoffLine(false, true), /Couldn't copy/);
 });
+
+test("an issue row's request names the bills its card counts", async () => {
+  const { billsPlace } = await import("../src/home/improveTagging.ts");
+  assert.deepEqual(billsPlace("state_house", "il", "Illinois"), { state: "il", stateName: "Illinois" });
+  assert.deepEqual(billsPlace("us_senate", "il", "Illinois"), { state: "usa", stateName: "Congress" });
+  assert.deepEqual(billsPlace("alderperson", "il", "Illinois"), { state: "chi", stateName: "Chicago" });
+});
+
+test("issue rows' sources offer Improve tagging quality; attendance doesn't", async () => {
+  const { sections } = await import("../src/home/scorecard.ts");
+  const g = { impact: null, value: null, formula: "", basis: { kind: "fixed", peers: 0, chamber: "State House" },
+    areas: [{ key: "attendance", label: "Attendance", letter: null, value: null, formula: "", evidence: [] }, { key: "housing", label: "Housing", letter: "A", value: 1, formula: "", evidence: [] }] };
+  const s = sections(g, (a) => (a.key === "attendance" ? undefined : { label: "Improve tagging quality", aria: `Improve tagging quality for ${a.label}`, run: async () => "Copied." }));
+  assert.equal(s.find((x) => x.heading === "Attendance").action, undefined);
+  assert.equal(s.find((x) => x.heading === "Housing").action.aria, "Improve tagging quality for Housing");
+  assert.equal(await s.find((x) => x.heading === "Housing").action.run(), "Copied.");
+  assert.equal(sections(g).find((x) => x.heading === "Housing").action, undefined, "nothing offered without a hand-off");
+});

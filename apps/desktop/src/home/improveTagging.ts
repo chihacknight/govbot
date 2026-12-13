@@ -52,3 +52,11 @@ export function handoffLine(copied: boolean, connected: boolean): string {
   if (connected) return "Copied. Paste it into a new chat in Claude Desktop or Claude Code.";
   return "Copied. Connect Claude first (Settings), then paste it into a new chat.";
 }
+
+/** Whose bills a card's issue rows come from, for the request: a council member's are
+ *  Chicago's, a member of Congress's are Congress's, else the state's. */
+export function billsPlace(office: string, state: string, stateName: string): { state: string; stateName: string } {
+  if (office === "alderperson") return { state: "chi", stateName: "Chicago" };
+  if (office.startsWith("us_")) return { state: "usa", stateName: "Congress" };
+  return { state, stateName };
+}

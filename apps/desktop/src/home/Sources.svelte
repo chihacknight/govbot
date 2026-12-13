@@ -29,6 +29,8 @@
   let dialog: HTMLDialogElement | null = $state(null);
   let open = $state(false);
   let all = $state(new Set<number>());
+  // What a section's action said after it ran, by section.
+  let said = $state<Record<number, string>>({});
 
   const uid = `src${++instances}`;
   /** Open the drawer at one section (its heading focused), e.g. from a card's row. */
@@ -44,6 +46,7 @@
   // Whatever opened the drawer (this button or a card row's): focus goes back there on close.
   let opener: HTMLElement | null = null;
   function show() {
+    said = {};
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     all = new Set();
     dialog?.showModal();
@@ -101,6 +104,14 @@
         </h3>
         {#if s.formula}<p class="formula">{s.formula}</p>{/if}
         {#each s.notes ?? [] as n (n)}<p class="note">{n}</p>{/each}
+        {#if s.action}
+          {@const a = s.action}
+          <div class="action">
+            {#if a.hint}<p class="hint">{a.hint}</p>{/if}
+            <button class="act" type="button" aria-label={a.aria} onclick={async () => (said = { ...said, [i]: await a.run() })}>{a.label}</button>
+            <span class="said" role="status">{said[i] ?? ""}</span>
+          </div>
+        {/if}
         {#if s.evidence.length}
           <ul>
             {#each all.has(i) ? s.evidence : s.evidence.slice(0, FEW) as e, j (j)}
@@ -253,6 +264,36 @@
   .links {
     display: flex;
     gap: 12px;
+  }
+  .action {
+    margin: 6px 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+  }
+  .hint {
+    flex-basis: 100%;
+    margin: 0;
+    font-size: 13px;
+    color: var(--gb-text-2);
+  }
+  .said {
+    font-size: 13px;
+  }
+  .act {
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 4px 12px;
+    border-radius: var(--gb-radius-pill);
+    border: 1.5px solid var(--gb-text);
+    background: none;
+    color: var(--gb-text);
+    cursor: pointer;
+  }
+  .act:hover {
+    background: var(--gb-hover);
   }
   .link {
     background: none;

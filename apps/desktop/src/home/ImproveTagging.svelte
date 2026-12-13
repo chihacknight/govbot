@@ -3,9 +3,8 @@
   // request on the clipboard for Claude, which checks a sample of the bills, proposes better
   // keywords, measures them on bills it hadn't seen and changes nothing without a yes
   // (improveTagging.ts; the tools are in the govbot MCP server).
-  import { invoke } from "@tauri-apps/api/core";
-  import { chipText, MINE_KEY, readMine } from "../politicians/mine.ts";
-  import { handoffLine, improvePrompt, type Preset } from "./improveTagging.ts";
+  import { chipText } from "../politicians/mine.ts";
+  import { improveIssue } from "./improve.ts";
 
   type Props = {
     /** The person's issues (issue slugs, as for the scorecards). */
@@ -18,26 +17,10 @@
   };
   let { issues, code, stateName, claude }: Props = $props();
 
-  let presets = $state<Preset[] | null>(null);
   let done = $state<{ slug: string; line: string } | null>(null);
 
   async function improve(slug: string) {
-    if (presets === null) {
-      try {
-        presets = await invoke<Preset[]>("issue_presets");
-      } catch {
-        presets = []; // the request still works without the keywords: the tools show them
-      }
-    }
-    const own = readMine(localStorage.getItem(MINE_KEY))?.own?.[slug];
-    const text = improvePrompt({ slug, label: chipText(slug), state: code, stateName, preset: presets.find((p) => p.slug === slug), own });
-    let copied = true;
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      copied = false;
-    }
-    done = { slug, line: handoffLine(copied, claude) };
+    done = { slug, line: await improveIssue({ slug, state: code, stateName, claude }) };
   }
 </script>
 

@@ -17,6 +17,9 @@ export type SourceSection = {
   notes?: string[];
   /** Said when nothing is listed (e.g. "They missed none."); else the list is left out. */
   empty?: string;
+  /** Something to do about this number (e.g. "Improve tagging quality"): a button whose
+   *  `run` gives the line to show after it. */
+  action?: { label: string; aria: string; hint?: string; run: () => Promise<string> };
 };
 
 /** The govbot data file an item was read from, at the commit it was read at. Session repos

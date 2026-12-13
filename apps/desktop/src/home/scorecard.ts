@@ -485,7 +485,8 @@ function placeSection(g: Grades[string], a: Area): SourceSection {
   };
 }
 
-export function sections(g: Grades[string]): SourceSection[] {
+/** `act`: what an area's section offers to do about it (issue rows: improve their tagging). */
+export function sections(g: Grades[string], act?: (a: Area) => SourceSection["action"]): SourceSection[] {
   return [
     { heading: "Politician Impact", letter: g.impact ?? (g.why ? "No grade" : "Not enough data"), value: g.value === null ? null : pct(g.value), formula: g.formula, evidence: [], notes: [basisLine(g)] },
     ...rankedSection(g),
@@ -497,6 +498,7 @@ export function sections(g: Grades[string]): SourceSection[] {
       evidence: a.evidence,
       notes: a.notes,
       empty: a.empty,
+      action: act?.(a),
     })),
     ...g.areas.filter((a) => a.rank).map((a) => placeSection(g, a)),
   ];
