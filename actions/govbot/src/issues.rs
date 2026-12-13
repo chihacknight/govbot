@@ -252,6 +252,7 @@ const OLDER_BUILTINS: &[(&str, &str)] = &[
     ("immigration", "8ad42784a2044576"), // 2d01814
     ("labor", "18f67ec602f8ae2b"), // 2d01814
     ("voting", "9b587e88dd9e5cd4"), // 2d01814
+    ("technology", "10c030521852344a"), // label "Technology and AI"
 ];
 
 /// Fingerprint of a whole topic definition: its fields in sorted order as compact JSON.
@@ -296,7 +297,7 @@ pub const PRESETS: &[Preset] = &[
     Preset { slug: "voting", label: "Voting", description: "Elections and voting: voter registration and ID, ballots and vote by mail, polling places, redistricting, campaign finance.", example: "A bill about elections, voters or ballots", keywords: &["election", "voter", "ballot", "voting", "redistrict*", "campaign finance", "polling place", "vote by mail"], exclude: &["non-voting member", "nonvoting member", "non-voting delegate"] },
     Preset { slug: "lgbtq", label: "LGBTQ", description: "LGBTQ rights: transgender and nonbinary people, gender identity and sexual orientation, gender-affirming care, same-sex couples and marriage.", example: "A bill about transgender people, gender identity or same-sex couples", keywords: &["lgbt*", "transgender", "gender identity", "sexual orientation", "gender-affirming", "same-sex", "nonbinary", "gender expression", "conversion therapy"], exclude: &[] },
     Preset { slug: "government", label: "Government operations", description: "Government operations: permitting and licensing, state agencies and their rules, public records and open meetings, procurement and contracting, ethics and lobbying.", example: "A bill about permits, public records or how an agency works", keywords: &["permit", "permitting", "license", "licensing", "state agency", "agency rules", "administrative rules", "public records", "open meetings", "freedom of information", "procurement", "ethics", "lobbyist", "inspector general"], exclude: &["driver's license", "drivers license", "driver license", "license plate", "concealed carry", "fishing license", "hunting license", "liquor license", "building permit"] },
-    Preset { slug: "technology", label: "Technology and AI", description: "Technology and AI: artificial intelligence, deepfakes, data centers, cryptocurrency and blockchain, data privacy, cybersecurity, broadband.", example: "A bill about artificial intelligence, data privacy or broadband", keywords: &["artificial intelligence", "machine learning", "automated decision", "deepfake", "data center", "cryptocurrency", "crypto", "blockchain", "digital asset", "bitcoin", "data privacy", "cybersecurity", "broadband"], exclude: &[] },
+    Preset { slug: "technology", label: "Technology & AI", description: "Technology & AI: artificial intelligence, deepfakes, data centers, cryptocurrency and blockchain, data privacy, cybersecurity, broadband.", example: "A bill about artificial intelligence, data privacy or broadband", keywords: &["artificial intelligence", "machine learning", "automated decision", "deepfake", "data center", "cryptocurrency", "crypto", "blockchain", "digital asset", "bitcoin", "data privacy", "cybersecurity", "broadband"], exclude: &[] },
 ];
 
 #[derive(Serialize)]
@@ -544,7 +545,7 @@ mod tests {
         let got: Vec<String> = PRESETS.iter().map(|p| format!("{}:{}", p.slug, fingerprint(&definition(p)))).collect();
         assert_eq!(got.join(" "), PINNED, "pin the new fingerprints, and list the old ones in OLDER_BUILTINS");
     }
-    const PINNED: &str = "housing:464c4a3dd6a4da1f schools:4d4f7cd524b9beea policing:62a784c14794c539 climate:1a0ac343d91f3ec4 taxes:49c79db6e1478dea health:196906ea9fd187ad transit:e3b40008d354f26c guns:9e9d768f3247247f abortion:23310e61936e2ba4 immigration:a688cbe5059bedcf labor:02c0db777a185a04 voting:155944b778ecbe4f lgbtq:bf3acf5ea396daa7 government:7546a3efc383d91a technology:10c030521852344a";
+    const PINNED: &str = "housing:464c4a3dd6a4da1f schools:4d4f7cd524b9beea policing:62a784c14794c539 climate:1a0ac343d91f3ec4 taxes:49c79db6e1478dea health:196906ea9fd187ad transit:e3b40008d354f26c guns:9e9d768f3247247f abortion:23310e61936e2ba4 immigration:a688cbe5059bedcf labor:02c0db777a185a04 voting:155944b778ecbe4f lgbtq:bf3acf5ea396daa7 government:7546a3efc383d91a technology:a4ac9c13d46e9878";
 
     use super::*;
 
@@ -603,7 +604,7 @@ mod tests {
         for (slug, label, must) in [
             ("lgbtq", "LGBTQ", &["transgender", "gender identity", "sexual orientation", "gender-affirming", "same-sex", "nonbinary"][..]),
             ("government", "Government operations", &["permit", "license", "public records", "procurement", "ethics"][..]),
-            ("technology", "Technology and AI", &["artificial intelligence", "machine learning", "deepfake", "data center", "blockchain", "data privacy", "cybersecurity", "broadband"][..]),
+            ("technology", "Technology & AI", &["artificial intelligence", "machine learning", "deepfake", "data center", "blockchain", "data privacy", "cybersecurity", "broadband"][..]),
         ] {
             let p = PRESETS.iter().find(|p| p.slug == slug).unwrap();
             assert_eq!(p.label, label);

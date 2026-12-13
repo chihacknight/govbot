@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Offline test for scrape-ca.sh: a failed or empty CA scrape must copy nothing, make no
+# tarball, and set SCRAPE_FAILURE_TYPE. A fake `docker` on PATH stands in for MariaDB, the
+# download step and os-update, so nothing touches the network.
+# Needs bash, jq, rsync, tar. Run: bash actions/scrape/test_scrape_ca.sh
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TMP="$(mktemp -d)"
+trap '[ -n "${KEEP_TMP:-}" ] || rm -rf "$TMP"' EXIT; echo "tmp: $TMP"
+fails=0
+
+mkdir -p "$TMP/bin"
+# scrape-ca.sh waits 15 s for MariaDB; nothing to wait for here.
+printf '#!/usr/bin/env bash\nexit 0\n' > "$TMP/bin/sleep"
+cat > "$TMP/bin/docker" <<'FAKE'
+#!/usr/bin/env bash
+# fake docker. FAKE_CA_MODE says what os-update does:
+#   ok        saves 3 bills plus the jurisdiction file, exit 0
+#   noobjects saves the jurisdiction and 3 organization files, "no objects returned", exit 1
+#   crash     saves nothing, some other error, exit 1
+#   empty     saves the jurisdiction file only, exit 0
+case "$1" in
+  pull|stop|rm) exit 0 ;;
+esac
+shift  # run
+host_data=""; detached=no; cmd=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -d) detached=yes; shift ;;
+    -v) [ -z "$host_data" ] && host_data="${2%%:*}"; shift 2 ;;
+    -c) cmd="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+[ "$detached" = yes ] && { echo "fake-mysql-id"; exit 0; }
+case "$cmd" in
+  *os-update*) ;;
+  *scrapers.ca.download*) echo "loaded pubinfo_daily_Fri.zip"; exit 0 ;;
+  *) echo "fake docker: unexpected command: $cmd" >&2; exit 99 ;;
+esac
+echo "${cmd##*&& }" >> "$FAKE_DOCKER_LOG"
+mkdir -p "$host_data/ca"
+case "$FAKE_CA_MODE" in
+  ok)
+    echo '{}' > "$host_data/ca/jurisdiction_ca.json"
+    for i in 1 2 3; do echo "{\"identifier\": \"AB $i\"}" > "$host_data/ca/bill_$i.json"; done
+    printf 'ca (scrape)\nbills scrape:\n  objects:\n    bill: 3\n'
+    exit 0 ;;
+  noobjects)
+    echo '{}' > "$host_data/ca/jurisdiction_ca.json"
+    for i in 1 2 3; do echo '{}' > "$host_data/ca/organization_$i.json"; done
+    echo "openstates.exceptions.ScrapeError: no objects returned from CABillScraper scrape"
+    exit 1 ;;
+  crash)
+    echo "sqlalchemy.exc.OperationalError: (2003, \"Can't connect to MySQL server\")"
+    exit 1 ;;
+  empty)
+    echo '{}' > "$host_data/ca/jurisdiction_ca.json"
+    exit 0 ;;
+esac
+FAKE
+chmod +x "$TMP/bin/sleep" "$TMP/bin/docker"
+# macOS's bsdtar has no --mode (GNU tar on the runners does): drop it so the test runs locally too.
+if ! tar --mode=755 -cf /dev/null -C "$TMP" bin >/dev/null 2>&1; then
+  REAL_TAR="$(command -v tar)"
+  printf '#!/usr/bin/env bash\na=()\nfor x in "$@"; do [[ "$x" == --mode=* ]] || a+=("$x"); done\nexec %q "${a[@]}"\n' \
+    "$REAL_TAR" > "$TMP/bin/tar"
+  chmod +x "$TMP/bin/tar"
+fi
+
+run_case() {  # <name> <mode> <session> -> sets RC, ARGS, OUT
+  local d="$TMP/$1"; mkdir -p "$d/work" "$d/out/_data/ca"
+  OUT="$d/out"
+  # What the scraper repo already holds: must survive a failed run.
+  echo '{"identifier": "AB 999"}' > "$OUT/_data/ca/bill_old.json"
+  export FAKE_DOCKER_LOG="$d/docker.log"; : > "$FAKE_DOCKER_LOG"
+  : > "$d/github_env"
+  PATH="$TMP/bin:$PATH" FAKE_CA_MODE="$2" GITHUB_ENV="$d/github_env" \
+    bash "$HERE/scrape-ca.sh" "$d/work" "$OUT" latest "$3" > "$d/stdout.log" 2>&1
+  RC=$?
+  ARGS="$(cat "$FAKE_DOCKER_LOG")"
+  ENV_TYPE="$(sed -n 's/^SCRAPE_FAILURE_TYPE=//p' "$d/github_env")"
+  ENV_EXIT="$(sed -n 's/^SCRAPE_EXIT_CODE=//p' "$d/github_env")"
+  JSON_TYPE="$(jq -r '.failure_type' "$OUT/scrape-summary.json" 2>/dev/null || echo "no summary")"
+}
+
+expect() {  # <description> <actual> <expected>
+  if [ "$2" = "$3" ]; then echo "  ✓ $1"; else echo "  ✗ $1: got [$2], want [$3]"; fails=$((fails + 1)); fi
+}
+tarball() { [ -f "$OUT/scrape-snapshot-nightly.tgz" ] && echo present || echo absent; }
+old_bill() { [ -f "$OUT/_data/ca/bill_old.json" ] && echo kept || echo removed; }
+bills_out() { find "$OUT/_data/ca" -name 'bill_*.json' | wc -l | tr -d ' '; }
+
+echo "1. a good scrape of a named session (CA 20272028)"
+run_case ok ok 20272028
+expect "exit code" "$RC" 0
+expect "os-update gets the session" "$ARGS" "/opt/venv/bin/os-update ca bills session=20272028 --scrape --fastmode"
+expect "tarball" "$(tarball)" present
+expect "_data/ca synced (--delete drops the old bill)" "$(old_bill) $(bills_out)" "removed 3"
+expect "SCRAPE_FAILURE_TYPE" "$ENV_TYPE" NONE
+expect "SCRAPE_EXIT_CODE" "$ENV_EXIT" 0
+expect "summary failure_type" "$JSON_TYPE" NONE
+
+echo "2. no objects returned for a named session (CA 20252026 since 12-08)"
+run_case named noobjects 20252026
+expect "exit code" "$RC" 1
+expect "tarball" "$(tarball)" absent
+expect "_data/ca untouched" "$(old_bill) $(bills_out)" "kept 1"
+expect "SCRAPE_FAILURE_TYPE (warned, not benign)" "$ENV_TYPE" S3_SESSION_CONFIG
+expect "SCRAPE_EXIT_CODE" "$ENV_EXIT" 1
+expect "summary failure_type" "$JSON_TYPE" S3_SESSION_CONFIG
+
+echo "3. no objects returned with no session named (OpenStates' active sessions)"
+run_case unnamed noobjects ""
+expect "exit code" "$RC" 1
+expect "os-update gets no session" "$ARGS" "/opt/venv/bin/os-update ca bills --scrape --fastmode"
+expect "tarball" "$(tarball)" absent
+expect "_data/ca untouched" "$(old_bill) $(bills_out)" "kept 1"
+expect "SCRAPE_FAILURE_TYPE" "$ENV_TYPE" S1_OUT_OF_SESSION
+
+echo "4. some other failure, nothing saved"
+run_case crash crash 20272028
+expect "exit code" "$RC" 1
+expect "tarball" "$(tarball)" absent
+expect "_data/ca untouched" "$(old_bill) $(bills_out)" "kept 1"
+expect "SCRAPE_FAILURE_TYPE" "$ENV_TYPE" UNKNOWN
+
+echo "5. exit 0 but no bills saved"
+run_case empty empty 20272028
+expect "exit code" "$RC" 0
+expect "tarball" "$(tarball)" absent
+expect "_data/ca untouched" "$(old_bill) $(bills_out)" "kept 1"
+expect "SCRAPE_FAILURE_TYPE" "$ENV_TYPE" UNKNOWN
+
+if [ "$fails" -eq 0 ]; then echo "OK"; else echo "FAILED: $fails"; exit 1; fi

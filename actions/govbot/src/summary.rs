@@ -137,7 +137,12 @@ impl Lock {
         loop {
             match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(_) => return Ok(Lock(path)),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                // Windows answers "access denied" (not "exists") while the other writer's lock is
+                // still being deleted, so that is "someone holds it" too.
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::AlreadyExists
+                        || (cfg!(windows) && error.kind() == std::io::ErrorKind::PermissionDenied) =>
+                {
                     let stale = std::fs::metadata(&path)
                         .and_then(|m| m.modified())
                         .ok()
@@ -185,11 +190,26 @@ pub fn merge_save(
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let tmp = dir.join(format!("summaries.json.{}.{nonce}.tmp", std::process::id()));
     std::fs::write(&tmp, serde_json::to_vec_pretty(&file)?).with_context(|| format!("Could not write {}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).with_context(|| {
+    replace_file(&tmp, &path).with_context(|| {
         let _ = std::fs::remove_file(&tmp);
         format!("Could not replace {}", path.display())
     })?;
     Ok(())
+}
+
+/// Renames `from` over `to`. On Windows the rename fails with "access denied" for a moment if a
+/// reader (or a virus scanner) has `to` open, so it is tried again a few times.
+fn replace_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(from, to) {
+            Err(error) if cfg!(windows) && error.kind() == std::io::ErrorKind::PermissionDenied && tries < 100 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            other => return other,
+        }
+    }
 }
 
 /// The view of one bill's summary (see [`SummaryEntry::view`]), or `None`.
