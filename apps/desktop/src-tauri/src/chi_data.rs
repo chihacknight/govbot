@@ -85,12 +85,23 @@ pub fn unpack(zip_path: &Path, dest: &Path, windows: bool, mut progress: impl Fn
     let (mut files, mut bytes) = (0u64, 0u64);
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| format!("Entry {i}: {e}"))?;
-        let rel = entry.enclosed_name().ok_or_else(|| format!("Unsafe name in the zip: {:?}", entry.name().ok()))?;
-        let label = rel.display().to_string();
+        // Our own check, not `enclosed_name`: on Windows that rejects every name with a ':'
+        // (it reads "country:us" as a drive prefix), and the data folders all have one.
+        let name = entry.name().map_err(|e| format!("Entry {i}: {e}"))?.to_string();
+        let label = name.clone();
+        let parts: Vec<&str> = name.trim_end_matches('/').split('/').collect();
+        if name.starts_with('/') || name.contains('\\') || name.contains('\0')
+            || parts.iter().any(|p| p.is_empty() || *p == "." || *p == "..")
+        {
+            return Err(format!("Unsafe name in the zip: {label}"));
+        }
         let mut path = dest.to_path_buf();
-        for c in rel.components() {
-            match c {
-                Component::Normal(n) => path.push(disk_name(&n.to_string_lossy(), windows)),
+        for p in &parts {
+            let n = disk_name(p, windows);
+            // After the swap a part must still be one plain name (no drive, no root).
+            let mut cs = Path::new(&n).components();
+            match (cs.next(), cs.next()) {
+                (Some(Component::Normal(_)), None) => path.push(n),
                 _ => return Err(format!("Unsafe name in the zip: {label}")),
             }
         }
@@ -254,6 +265,10 @@ mod tests {
     }
 
     const BILL: &str = "repos/chi-legislation/country:us/state:il/place:chicago/sessions/2023-2027/bills/O2024-1/metadata.json";
+    /// BILL as this OS stores it (':' becomes '_' on Windows).
+    fn bill_on_disk() -> String {
+        BILL.split('/').map(|p| disk_name(p, cfg!(windows))).collect::<Vec<_>>().join("/")
+    }
     const WARDS: &str = r#"{"features":[{"properties":{"ward":1}}]}"#;
 
     fn whole(path: &Path) {
@@ -264,14 +279,14 @@ mod tests {
     fn a_whole_zip_unpacks_checks_and_installs() {
         let d = tmp("whole");
         whole(&d.join("a.zip"));
-        let u = unpack(&d.join("a.zip"), &d.join("new"), false, |_, _| true).unwrap();
+        let u = unpack(&d.join("a.zip"), &d.join("new"), cfg!(windows), |_, _| true).unwrap();
         assert_eq!(u.files, 4);
         check(&d.join("new"), &u).unwrap();
         let data = d.join("data");
         std::fs::create_dir_all(data.join("repos/chi-legislation")).unwrap();
         std::fs::write(data.join("repos/chi-legislation/stale"), "old").unwrap();
         install(&d.join("new"), &data).unwrap();
-        assert!(data.join(BILL).is_file());
+        assert!(data.join(bill_on_disk()).is_file());
         assert!(!data.join("repos/chi-legislation/stale").exists(), "the old copy is replaced, not merged");
         assert!(data.join("wards/chicago.geojson").is_file() && data.join("roster/chi.json").is_file());
         assert!(!data.join("repos/.chi-legislation-old").exists());
@@ -290,10 +305,10 @@ mod tests {
     fn a_zip_missing_a_part_fails_the_check() {
         let d = tmp("missing");
         make(&d.join("a.zip"), &[(BILL, "{}"), ("roster/chi.json", "{}")]);
-        let u = unpack(&d.join("a.zip"), &d.join("new"), false, |_, _| true).unwrap();
+        let u = unpack(&d.join("a.zip"), &d.join("new"), cfg!(windows), |_, _| true).unwrap();
         assert!(check(&d.join("new"), &u).unwrap_err().contains("chicago.geojson"));
         make(&d.join("b.zip"), &[("wards/chicago.geojson", WARDS), ("roster/chi.json", "{}")]);
-        let u = unpack(&d.join("b.zip"), &d.join("new2"), false, |_, _| true).unwrap();
+        let u = unpack(&d.join("b.zip"), &d.join("new2"), cfg!(windows), |_, _| true).unwrap();
         assert!(check(&d.join("new2"), &u).unwrap_err().contains("bills"));
     }
 
@@ -301,8 +316,8 @@ mod tests {
     fn a_file_gone_after_unpacking_fails_the_check() {
         let d = tmp("gone");
         whole(&d.join("a.zip"));
-        let u = unpack(&d.join("a.zip"), &d.join("new"), false, |_, _| true).unwrap();
-        std::fs::remove_file(d.join("new").join(BILL)).unwrap();
+        let u = unpack(&d.join("a.zip"), &d.join("new"), cfg!(windows), |_, _| true).unwrap();
+        std::fs::remove_file(d.join("new").join(bill_on_disk())).unwrap();
         assert!(check(&d.join("new"), &u).unwrap_err().contains("expected"));
     }
 
@@ -310,11 +325,11 @@ mod tests {
     fn a_name_that_leaves_the_folder_is_refused_and_a_cut_zip_fails() {
         let d = tmp("bad");
         make(&d.join("a.zip"), &[("../evil", "x")]);
-        assert!(unpack(&d.join("a.zip"), &d.join("new"), false, |_, _| true).is_err());
+        assert!(unpack(&d.join("a.zip"), &d.join("new"), cfg!(windows), |_, _| true).is_err());
         assert!(!d.join("evil").exists());
         whole(&d.join("b.zip"));
         let bytes = std::fs::read(d.join("b.zip")).unwrap();
         std::fs::write(d.join("cut.zip"), &bytes[..bytes.len() / 2]).unwrap();
-        assert!(unpack(&d.join("cut.zip"), &d.join("new2"), false, |_, _| true).is_err());
+        assert!(unpack(&d.join("cut.zip"), &d.join("new2"), cfg!(windows), |_, _| true).is_err());
     }
 }
