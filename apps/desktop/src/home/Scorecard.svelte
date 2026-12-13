@@ -44,8 +44,9 @@
   );
 </script>
 
-{#snippet dots(level: { dots: number; word: string } | null, label: string)}
-  <span class="dots" role="img" aria-label={level ? `${label}: ${level.word}, ${level.dots} of ${DOTS}` : `${label}: ${NO_LEVEL.toLowerCase()}`} title={level?.word ?? NO_LEVEL}>
+{#snippet dots(level: { dots: number; word: string } | null, label: string, none: string = NO_LEVEL)}
+  <!-- The spoken name says what the visible word says, including why there are no dots. -->
+  <span class="dots" role="img" aria-label={level ? `${label}: ${level.word}, ${level.dots} of ${DOTS}` : `${label}: ${none.toLowerCase()}`} title={level?.word ?? none}>
     {#each { length: DOTS } as _, i (i)}<span class="dot" class:on={!!level && i < level.dots}></span>{/each}
   </span>
 {/snippet}
@@ -59,7 +60,7 @@
     </div>
     <div class="impact">
       <span class="cap">{OVERALL}</span>
-      {@render dots(overall, OVERALL)}
+      {@render dots(overall, OVERALL, g?.why ? NO_RATING : NO_LEVEL)}
       <span class="word" class:none={!overall} aria-hidden="true">{overall?.word ?? (g?.why ? NO_RATING : NO_LEVEL)}</span>
     </div>
   </header>
