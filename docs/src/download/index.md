@@ -88,7 +88,7 @@
 <dt>Official link</dt><dd>The bill on the legislature's own site</dd>
 <dt>Govbot link</dt><dd>The bill on Explore Legislation</dd>
 </dl></details>
-<p class="gl-data-license">Source: public government records gathered by the Open States scrapers, tagged by Govbot and refreshed twice a day. License: <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0 ↗</a>. Share and adapt it for any purpose, including commercially; please credit <b>“Govbot (Chi Hack Night)”</b>. In the spreadsheet files a cell that starts with = + - or @ gets a ' in front, so a spreadsheet shows it instead of running it as a formula; the JSON files are unchanged.</p>
+<p class="gl-data-license">Source: public government records gathered by the <a href="https://openstates.org" target="_blank" rel="noopener">Open States</a> scrapers, tagged by Govbot and refreshed twice a day. License: <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0 ↗</a>. Share and adapt it for any purpose, including commercially; please credit <b>“Govbot (Chi Hack Night)”</b>. In the spreadsheet files a cell that starts with = + - or @ gets a ' in front, so a spreadsheet shows it instead of running it as a formula; the JSON files are unchanged.</p>
 </div>
 </section>
 

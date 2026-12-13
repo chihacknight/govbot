@@ -3,6 +3,7 @@
   // `govbot query bill` (the query_bill command): status, sponsors, actions, roll-call
   // votes, bill text, sources, and where the bill is on this computer. Escape closes it and
   // Tab stays inside it; the Explorer puts focus back on the row that opened it.
+  import Credit from "../credits/Credit.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
   import { revealLabel } from "../platform";
@@ -303,6 +304,7 @@
       <section aria-labelledby="h-cite">
         <h3 id="h-cite">Where this came from</h3>
         <p class="cite">{cite}</p>
+        <Credit kind={bill.state === "chi" ? "chicago" : "states"} />
         {#if detail.folder_on_disk}
           <button class="ghost sm" onclick={reveal}>{revealLabel}</button>
         {:else}

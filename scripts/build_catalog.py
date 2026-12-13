@@ -27,6 +27,48 @@ CATALOG = ROOT / "catalog.json"
 RAW = "https://raw.githubusercontent.com"
 
 
+# Data Govbot reads that is not one of the legislature repos above. `download_url` is the ONE field
+# that says where a copy can be downloaded: None until the location is settled (then fill it in here,
+# nowhere else). `powered_by` names who did the hard scraping or publishing; credit them wherever
+# this data is shown.
+DATASETS = [
+    {
+        "id": "chicago-city-council",
+        "name": "Chicago City Council",
+        "kind": "city legislation (matters, actions, roll-call votes, people)",
+        "covers": "the 2023-2027 council term",
+        "official_source": {"name": "Chicago City Clerk (Legistar / eLMS)",
+                            "url": "https://chicityclerkelms.chicago.gov"},
+        "powered_by": {"name": "DataMade (Councilmatic)",
+                       "url": "https://datamade.us",
+                       "project": "https://github.com/datamade/chicago-council-scrapers"},
+        "layout": "country:us/state:il/place:chicago/sessions/{session_id}/bills/{bill_id}/metadata.json",
+        "download_url": None,
+    },
+    {
+        "id": "federal-executive-orders",
+        "name": "Federal executive orders",
+        "kind": "presidential executive orders (title, number, date, links to the official page and PDF)",
+        "covers": "the newest orders; read live by the app",
+        "official_source": {"name": "Federal Register",
+                            "url": "https://www.federalregister.gov"},
+        "powered_by": None,
+        "api": "https://www.federalregister.gov/api/v1/documents.json?conditions[type][]=PRESDOCU",
+        "download_url": None,
+    },
+    {
+        "id": "campaign-money-fec",
+        "name": "Campaign money (members of Congress)",
+        "kind": "campaign receipts, PAC share and top donors, per candidate",
+        "covers": "the current cycle; the Govbot Desktop app reads it live with your own FEC key, nothing is republished",
+        "official_source": {"name": "Federal Election Commission (fec.gov)", "url": "https://www.fec.gov"},
+        "powered_by": None,
+        "api": "https://api.open.fec.gov/v1",
+        "download_url": None,
+    },
+]
+
+
 def repo_entry(full, status, sessions):
     return {
         "repo": full,
@@ -98,6 +140,11 @@ def build(catalog, config, archived):
             "note": "{repo} is owner/name from a jurisdiction's repos[] (e.g. govbot-history/il-legislation-data).",
         },
         "jurisdictions": jurisdictions,
+        "datasets": DATASETS,
+        "credits": "State and federal legislation is gathered by the Open States scrapers "
+                   "(https://openstates.org, Plural); Chicago City Council by DataMade's "
+                   "chicago-council-scrapers, the engine behind Councilmatic (https://datamade.us). "
+                   "Please credit them when you reuse the data.",
     })
     return out
 

@@ -110,6 +110,16 @@
 <li>2026-12-06 · <strong>CA</strong>: 2025–2026 session: not scraped since 2026-09-29, 515 bills behind OpenStates. → <a href="#ca">California</a></li>
 <li>2026-12-06 · <strong>AL</strong>: 2026 First Special Session (redistricting, May 2026) found missing: OpenStates doesn't list it, so nobody collects it. → <a href="#al">Alabama</a></li>
 </ul></details></div></section>
+<section class="gl-sec cat-sec"><div class="gl-wrap gl-narrow">
+<h2 id="more-data" class="gl-h2">More than legislatures</h2>
+<p class="gl-p">Beyond state and federal bills, Govbot reads three more kinds of public records. Each credits whoever did the hard work of collecting it.</p>
+<ul class="cat-more">
+<li id="chicago"><strong>Chicago City Council</strong> (2023-2027 term): matters, actions, roll-call votes and aldermen. Powered by <a href="https://datamade.us" target="_blank" rel="noopener">DataMade</a> (<a href="https://chicago.councilmatic.org" target="_blank" rel="noopener">Councilmatic</a>), from the City Clerk's records. Download location: to be announced.</li>
+<li id="executive-orders"><strong>Federal executive orders</strong>: title, number, date and a link to each order's official page. From the <a href="https://www.federalregister.gov" target="_blank" rel="noopener">Federal Register</a>. Download location: to be announced.</li>
+<li id="campaign-money"><strong>Campaign money</strong> for members of Congress: straight from the <a href="https://www.fec.gov" target="_blank" rel="noopener">FEC (fec.gov)</a>. The Desktop app reads it live with your own FEC key; Govbot does not republish it.</li>
+</ul>
+<p class="gl-p cat-note">State and federal legislation is powered by <a href="https://openstates.org" target="_blank" rel="noopener">Open States</a>. The same list is in <code>catalog.json</code> under <code>datasets</code>.</p>
+</div></section>
 <section class="gl-sec cat-sec gl-band"><div class="gl-wrap gl-narrow">
 <div class="cat-states-head"><h2 id="states" class="gl-h2">States</h2><div class="cat-toggles"><button type="button" class="gl-btn gl-btn-ghost" data-cat-all="open">Open all</button><button type="button" class="gl-btn gl-btn-ghost" data-cat-all="close">Close all</button></div></div>
 <details class="cat-state">

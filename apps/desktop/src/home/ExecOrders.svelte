@@ -47,7 +47,7 @@
   <header>
     <h2 id="eo-h">Executive orders</h2>
     {#if answer}
-      <Sources title="Executive orders on your issues" sections={sections(answer)} version="exec_orders.v1" />
+      <Sources title="Executive orders on your issues" sections={sections(answer)} version="exec_orders.v1" credit="execOrders" />
     {/if}
   </header>
   <p class="sub">The President's newest orders that touch your issues, from the Federal Register.</p>
@@ -84,19 +84,19 @@
       {#if answer.orders.length > SHOWN}
         <p class="eo-note">
           {answer.orders.length - SHOWN} more
-          <Sources title="Executive orders on your issues" sections={sections(answer)} version="exec_orders.v1" label="(see all in sources)" />
+          <Sources title="Executive orders on your issues" sections={sections(answer)} version="exec_orders.v1" credit="execOrders" label="(see all in sources)" />
         </p>
       {/if}
     {:else if emptyLine(answer)}
       <p class="eo-note">
         {emptyLine(answer)}
-        <Sources title="Executive orders on your issues" sections={sections(answer)} version="exec_orders.v1" />
+        <Sources title="Executive orders on your issues" sections={sections(answer)} version="exec_orders.v1" credit="execOrders" />
       </p>
     {/if}
     {#if notCheckedLine(answer)}<p class="eo-note">{notCheckedLine(answer)}</p>{/if}
     <p class="fetched">
       Checked {day(answer.source.fetched_at)}
-      <Sources title="Executive orders on your issues" sections={sections(answer)} version="exec_orders.v1" />
+      <Sources title="Executive orders on your issues" sections={sections(answer)} version="exec_orders.v1" credit="execOrders" />
       <button class="link" type="button" disabled={loading} onclick={() => load(true)}>{loading ? "Checking…" : "Check again"}</button>
     </p>
   {/if}

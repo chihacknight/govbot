@@ -1848,5 +1848,51 @@
     "history": "read-only record of earlier sessions; full git history",
     "session": "one session's own repo; it can be listed shortly before its first scrape creates it, so a 404 means 'not created yet'",
     "archive": "a finished session's own read-only repo in govbot-archive; nothing scrapes it any more"
-  }
+  },
+  "datasets": [
+    {
+      "id": "chicago-city-council",
+      "name": "Chicago City Council",
+      "kind": "city legislation (matters, actions, roll-call votes, people)",
+      "covers": "the 2023-2027 council term",
+      "official_source": {
+        "name": "Chicago City Clerk (Legistar / eLMS)",
+        "url": "https://chicityclerkelms.chicago.gov"
+      },
+      "powered_by": {
+        "name": "DataMade (Councilmatic)",
+        "url": "https://datamade.us",
+        "project": "https://github.com/datamade/chicago-council-scrapers"
+      },
+      "layout": "country:us/state:il/place:chicago/sessions/{session_id}/bills/{bill_id}/metadata.json",
+      "download_url": null
+    },
+    {
+      "id": "federal-executive-orders",
+      "name": "Federal executive orders",
+      "kind": "presidential executive orders (title, number, date, links to the official page and PDF)",
+      "covers": "the newest orders; read live by the app",
+      "official_source": {
+        "name": "Federal Register",
+        "url": "https://www.federalregister.gov"
+      },
+      "powered_by": null,
+      "api": "https://www.federalregister.gov/api/v1/documents.json?conditions[type][]=PRESDOCU",
+      "download_url": null
+    },
+    {
+      "id": "campaign-money-fec",
+      "name": "Campaign money (members of Congress)",
+      "kind": "campaign receipts, PAC share and top donors, per candidate",
+      "covers": "the current cycle; the Govbot Desktop app reads it live with your own FEC key, nothing is republished",
+      "official_source": {
+        "name": "Federal Election Commission (fec.gov)",
+        "url": "https://www.fec.gov"
+      },
+      "powered_by": null,
+      "api": "https://api.open.fec.gov/v1",
+      "download_url": null
+    }
+  ],
+  "credits": "State and federal legislation is gathered by the Open States scrapers (https://openstates.org, Plural); Chicago City Council by DataMade's chicago-council-scrapers, the engine behind Councilmatic (https://datamade.us). Please credit them when you reuse the data."
 }

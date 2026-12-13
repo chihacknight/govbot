@@ -365,6 +365,8 @@ input::placeholder, textarea::placeholder { color: var(--gb-placeholder) !import
 .gb-footer-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .gb-footer-brand img { display: block; flex: none; width: 37px; height: 44px; }
 .gb-footer-blurb { margin: 0; font-size: 14px; line-height: 1.6; color: var(--gb-text); max-width: 320px; }
+.gb-footer .gb-footer-credits { max-width: var(--gb-page-max); margin: 0 auto; padding: 8px var(--gb-gutter) 18px; font-size: 12.5px; line-height: 1.6; color: var(--gb-text); }
+.gb-footer .gb-footer-credits a { display: inline; font-size: inherit; padding: 0; text-decoration: underline; text-underline-offset: 2px; }
 .gb-footer-tag { font-size: 12.5px; color: var(--gb-text); margin-top: 10px; }
 .gb-footer-bottom { max-width: var(--gb-page-max); margin: 0 auto; padding: 18px var(--gb-gutter) 40px; font-size: 12.5px; color: var(--gb-text); border-top: 1px solid var(--gb-border); }
 @media (max-width: 860px) { .gb-footer .gb-footer-grid { grid-template-columns: 1fr 1fr; gap: 24px; } }
