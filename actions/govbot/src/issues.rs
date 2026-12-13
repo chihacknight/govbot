@@ -413,6 +413,36 @@ pub fn remove(yml: &Path, slugs: &[String]) -> Result<Removed> {
     Ok(out)
 }
 
+/// Put `def` in place of topic `slug`'s block, where it was, keeping every other line. None when the
+/// block can't be found or the result doesn't check out (the caller then edits through `edit_tags`).
+pub(crate) fn replace_in_place(text: &str, slug: &str, def: &Mapping) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    let i = lines.iter().position(|l| {
+        let t = l.trim_start();
+        indent(l) > 0 && (t.trim_end() == format!("{slug}:") || t.starts_with(&format!("{slug}: #")))
+    })?;
+    let at = indent(lines[i]);
+    let mut end = i + 1;
+    while end < lines.len() && (lines[end].trim().is_empty() || indent(lines[end]) > at) {
+        end += 1;
+    }
+    while end > i + 1 && lines[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+    let mut out: String = lines[..i].iter().map(|l| format!("{l}\n")).collect();
+    out.push_str(&block(&[(slug.to_string(), def.clone())], at));
+    out.extend(lines[end..].iter().map(|l| format!("{l}\n")));
+    // Trust it only if the topic now reads as `def` and everything else is as it was.
+    let before: Value = serde_yaml::from_str(text).ok()?;
+    let after: Value = serde_yaml::from_str(&out).ok()?;
+    let (Value::Mapping(b), Value::Mapping(a)) = (&before, &after) else { return None };
+    let same_rest = b.len() == a.len() && b.iter().all(|(k, v)| k.as_str() == Some("tags") || a.get(k) == Some(v));
+    let (Some(Value::Mapping(bt)), Some(Value::Mapping(at_))) = (b.get("tags"), a.get("tags")) else { return None };
+    let same_topics = bt.len() == at_.len() && bt.iter().all(|(k, v)| if k.as_str() == Some(slug) { at_.get(k) == Some(&Value::Mapping(def.clone())) } else { at_.get(k) == Some(v) });
+    (same_rest && same_topics).then_some(out)
+}
+
 /// Delete one topic's block (its `name:` line and everything indented deeper) from `text`,
 /// whatever the file indents topics by. Left as it was when no such line is there.
 fn remove_topic(text: &str, slug: &str) -> String {

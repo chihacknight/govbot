@@ -130,6 +130,23 @@ pub fn read_definition(slug: &str, with: &str) -> Result<Mapping> {
     }
 }
 
+/// The fields in the order `govbot issues` writes them (the changelog's JSON sorts them), then any
+/// others as they come.
+fn in_field_order(m: &Mapping) -> Mapping {
+    let mut out = Mapping::new();
+    for f in FIELDS {
+        if let Some(v) = m.get(*f) {
+            out.insert((*f).into(), v.clone());
+        }
+    }
+    for (k, v) in m {
+        if !out.contains_key(k) {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    out
+}
+
 fn to_tag(name: &str, m: &Mapping) -> TagDefinition {
     let list = |k: &str| -> Vec<String> {
         m.get(k).and_then(Value::as_sequence).map(|s| s.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default()
@@ -208,7 +225,11 @@ fn now() -> String {
 
 fn write_definition(yml: &Path, slug: &str, def: &Mapping) -> Result<()> {
     let (text, _) = existing_topics(yml)?;
-    write_atomic(yml, &edit_tags(&text, &[(slug.to_string(), def.clone())], &[slug.to_string()])?)
+    let edited = match crate::issues::replace_in_place(&text, slug, def) {
+        Some(t) => t,
+        None => edit_tags(&text, &[(slug.to_string(), def.clone())], &[slug.to_string()])?,
+    };
+    write_atomic(yml, &edited)
 }
 
 /// Replace a topic's definition and record the change. The topic must exist: a new one is made
@@ -245,6 +266,7 @@ pub fn undo(yml: &Path, slug: &str) -> Result<Replaced> {
         bail!("'{slug}' was edited after the last recorded change, so undo would lose that edit; edit govbot.yml by hand instead");
     }
     let Value::Mapping(old) = serde_yaml::to_value(&last["old"])? else { bail!("the changelog entry for '{slug}' has no old definition") };
+    let old = in_field_order(&old);
     let old_fp = fp(&old);
     let n = log.iter().filter_map(|e| e["n"].as_u64()).max().unwrap_or(0) + 1;
     append_log(yml, &json!({"n": n, "at": now(), "slug": slug, "action": "undo", "undoes": last["n"], "old": yaml_to_json(&now_def), "new": last["old"], "old_fingerprint": now_fp, "new_fingerprint": old_fp}))?;
@@ -394,6 +416,8 @@ mod tests {
         replace(&yml, "housing", &def("description: Housing\ninclude_keywords: [housing, rent, eviction]"), None).unwrap();
         assert_eq!(undo(&yml, "housing").unwrap().new_fingerprint, a.new_fingerprint);
         assert_eq!(undo(&yml, "housing").unwrap().new_fingerprint, first);
+        let text = std::fs::read_to_string(&yml).unwrap();
+        assert!(text.starts_with("# mine\nrepos: [il]\ntags:\n  housing:\n") && text.contains("  # keep me\n  schools:"), "in place, comments kept: {text}");
         assert!(undo(&yml, "housing").is_err(), "nothing left to undo");
         replace(&yml, "housing", &def("description: Housing\ninclude_keywords: [housing, rent]"), None).unwrap();
         let text = std::fs::read_to_string(&yml).unwrap().replace("- rent", "- renters");
@@ -413,6 +437,11 @@ mod tests {
         assert_eq!(crate::issues::add(&yml, &["housing".into()]).unwrap().existing, vec!["housing".to_string()]);
         replace(&yml, "housing", &read_definition("housing", "builtin").unwrap(), None).unwrap();
         assert_eq!(show(&yml, "housing").unwrap()["tuned"], json!(false));
+        // Undo after a change to a built-in topic gives back the very same file.
+        let before = std::fs::read_to_string(&yml).unwrap();
+        replace(&yml, "housing", &def("description: Housing\ninclude_keywords: [housing]"), None).unwrap();
+        undo(&yml, "housing").unwrap();
+        assert_eq!(std::fs::read_to_string(&yml).unwrap(), before);
     }
 
     #[test]

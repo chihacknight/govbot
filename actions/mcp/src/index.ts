@@ -236,7 +236,7 @@ server.registerTool(
   {
     title: "Show what a topic catches",
     description:
-      "For one saved topic, score a state's recent bills on this computer and show what the " +
+      "For one saved topic, score every cloned bill of a state on this computer (a few minutes) and show what the " +
       "topic matches now: its strongest and weakest matches, the closest misses, and bills an " +
       "exclude word took off. Only half the bills are shown; the other half is kept to measure a " +
       "new definition fairly. Use this first when asked to improve how a topic is tagged.",
