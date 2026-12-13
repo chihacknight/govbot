@@ -20,7 +20,7 @@ const CONTRACT: &[(&[&str], &[&str])] = &[
     (&["audit"], &["--state", "--lower", "--upper", "--cd", "--ward", "--chamber", "--tags", "--govbot-dir"]),
     (&["issues"], &["--define", "--description", "--keywords", "--add", "--remove", "--list"]),
     (&["logs"], &["--join", "--filter", "--limit", "--repos", "--govbot-dir"]),
-    (&["tag"], &["--overwrite"]),
+    (&["tag"], &[]),
     (&["locate"], &["--dry-run"]),
     (&["reps"], &["--state", "--lower", "--upper", "--cd", "--point-stdin", "--govbot-dir"]),
 ];
