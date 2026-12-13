@@ -34,6 +34,12 @@ const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
 /// PAC gifts and employer names read per member, largest first (one page each; 100 is the
 /// FEC's page limit). The rest are counted in `pacs_read` and `employers_read`.
 const PAC_ROWS: usize = 100;
+/// Pages of PAC gifts read with a key of one's own: all of them, up to 1,000 gifts. A committee
+/// that gave the maximum in small gifts (4 x $2,500) is only counted right when all are read:
+/// Durbin's 2020 list has 38 committees at $10,000, but 15 in the first 100 gifts and 23 in
+/// 300. The shared DEMO_KEY reads one page, to stay at 3 calls a member, and the card says
+/// "at least" (`pacs_read` says how many were read).
+const PAC_PAGES: usize = 10;
 const EMPLOYER_ROWS: usize = 40;
 const TOP: usize = 5;
 /// What the row says when the FEC's hourly limit is used up.
@@ -231,6 +237,18 @@ fn top_pacs(rows: &[Value], own: &[String], com: &str, cycle: u32) -> (Vec<Value
     (list, at_top)
 }
 
+/// The query for the page after `page` of a schedule A list sorted by amount (the FEC pages by
+/// the last row's index and amount, not by page number), or None when every row is read. Both
+/// values come back from the FEC as text and are checked before going in a URL.
+fn next_page(page: &Value) -> Option<String> {
+    let read = page["results"].as_array()?.len() as u64;
+    let more = page["pagination"]["count"].as_u64().is_some_and(|n| read < n);
+    let last = &page["pagination"]["last_indexes"];
+    let index = last["last_index"].as_str().filter(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()))?;
+    let amount: f64 = last["last_contribution_receipt_amount"].as_str()?.parse().ok().filter(|a: &f64| a.is_finite())?;
+    more.then(|| format!("&last_index={index}&last_contribution_receipt_amount={amount}"))
+}
+
 /// The saved answer, built from the API answers. Pure, so the tests cover it. `t` is the
 /// chosen cycle's totals row; `why` says why that cycle (see `pick_cycle`).
 #[allow(clippy::too_many_arguments)]
@@ -242,7 +260,7 @@ fn summary(bioguide: &str, cand: &str, opensecrets: Option<&str>, (cycle, why): 
     let (pac_list, pacs_at_top) = top_pacs(pac_rows, own, com_id, cycle);
     let emp_rows = employers["results"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let fec = "https://www.fec.gov/data";
-    json!({
+    let mut v = json!({
         "schema": 1,
         "shape": SHAPE,
         "bioguide": bioguide,
@@ -276,14 +294,47 @@ fn summary(bioguide: &str, cand: &str, opensecrets: Option<&str>, (cycle, why): 
             "fec_individuals": format!("{fec}/receipts/individual-contributions/?committee_id={com_id}&two_year_transaction_period={cycle}"),
             "opensecrets": opensecrets.map(|c| format!("https://www.opensecrets.org/members-of-congress/summary?cid={c}")),
         },
-    })
+    });
+    keep_known_links(&mut v);
+    v
 }
 
 /// A saved file younger than a week, or any saved file when `stale_ok`.
 fn read_saved(file: &Path, stale_ok: bool) -> Option<Value> {
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
     let age = now_secs().saturating_sub(v["fetched_at"].as_u64()?);
+    keep_known_links(&mut v);
     (v["schema"] == 1 && (stale_ok || (age < KEEP.as_secs() && v["shape"].as_u64().unwrap_or(1) >= SHAPE))).then_some(v)
+}
+
+/// Whether a link goes to the FEC or OpenSecrets over https: the only sites a Money row opens.
+fn known_link(url: &str) -> bool {
+    let host = url.strip_prefix("https://").and_then(|r| r.split(['/', '?', '#']).next());
+    matches!(host, Some("www.fec.gov" | "docquery.fec.gov" | "www.opensecrets.org"))
+}
+
+/// Every link in a saved answer that isn't `known_link` taken out (null, or dropped from a
+/// list), on write and again on read, so an edited `donors/*.json` can't send a click elsewhere.
+/// The link fields: `links.*`, `committee.fec_url`, and each giver's `fec_url` and `filings`.
+fn keep_known_links(v: &mut Value) {
+    let check = |x: &mut Value| {
+        if x.as_str().is_some_and(|u| !known_link(u)) || !(x.is_string() || x.is_null()) {
+            *x = Value::Null;
+        }
+    };
+    if let Some(links) = v["links"].as_object_mut() {
+        links.values_mut().for_each(check);
+    }
+    if v["committee"].is_object() {
+        check(&mut v["committee"]["fec_url"]);
+    }
+    if let Some(givers) = v["top_pacs"].as_array_mut() {
+        for g in givers.iter_mut().filter(|g| g.is_object()) {
+            check(&mut g["fec_url"]);
+            let kept: Vec<Value> = g["filings"].as_array().map(|f| f.iter().filter(|u| u.as_str().is_some_and(known_link)).cloned().collect()).unwrap_or_default();
+            g["filings"] = json!(kept);
+        }
+    }
 }
 
 fn save(file: &Path, v: &Value) -> Result<(), String> {
@@ -325,6 +376,8 @@ fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent("govbot-desktop")
         .timeout(Duration::from_secs(30))
+        // The key rides in a header: a redirect must not carry it to another host.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())
 }
@@ -390,7 +443,19 @@ async fn fetch(bioguide: &str, chamber: &str, state: &str, key: &str) -> Result<
         return Err(format!("the FEC lists no campaign committee for {cand}"));
     }
     let employers = get(&client, &format!("{API}/schedules/schedule_a/by_employer/?committee_id={com}&cycle={cycle}&sort=-total&per_page={EMPLOYER_ROWS}"), key).await?;
-    let pacs = get(&client, &format!("{API}/schedules/schedule_a/?committee_id={com}&two_year_transaction_period={cycle}&line_number=F3-11C&sort=-contribution_receipt_amount&per_page={PAC_ROWS}"), key).await?;
+    let pacs_url = format!("{API}/schedules/schedule_a/?committee_id={com}&two_year_transaction_period={cycle}&line_number=F3-11C&sort=-contribution_receipt_amount&per_page={PAC_ROWS}");
+    let mut pacs = get(&client, &pacs_url, key).await?;
+    let pages = if key == "DEMO_KEY" { 1 } else { PAC_PAGES };
+    for _ in 1..pages {
+        let Some(more) = next_page(&pacs) else { break };
+        // A later page that fails (the limit, mostly) leaves the gifts read so far: pacs_read says how many.
+        let Ok(page) = get(&client, &format!("{pacs_url}{more}"), key).await else { break };
+        let rows = page["results"].as_array().cloned().unwrap_or_default();
+        if let Some(r) = pacs["results"].as_array_mut() {
+            r.extend(rows);
+        }
+        pacs["pagination"]["last_indexes"] = page["pagination"]["last_indexes"].clone();
+    }
     let mut v = summary(bioguide, cand, entry["opensecrets"].as_str(), (cycle, why), fetched, t, (&com, name.as_deref()), &own, &employers, &pacs);
     v["current_cycle"] = json!(current);
     v["current_receipts"] = json!(rows.iter().find(|r| r["cycle"].as_u64() == Some(current.into())).and_then(|r| r["receipts"].as_f64()));
@@ -449,7 +514,12 @@ fn save_key(file: &Path, key: &str) -> Result<(), String> {
     o.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    std::io::Write::write_all(&mut o.open(file).map_err(|e| e.to_string())?, key.as_bytes()).map_err(|e| e.to_string())
+    let mut f = o.open(file).map_err(|e| e.to_string())?;
+    // `mode` applies only when the file is new: a key file that was there already (copied in,
+    // or made by hand) is closed to others too, before the key goes in.
+    #[cfg(unix)]
+    f.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600)).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut f, key.as_bytes()).map_err(|e| e.to_string())
 }
 
 /// Whether a key of one's own is saved (the key itself never goes back to the window).
@@ -696,6 +766,41 @@ mod tests {
     }
 
     #[test]
+    fn links_go_only_to_the_fec_and_opensecrets() {
+        assert!(known_link("https://www.fec.gov/data/committee/C00574889/"));
+        assert!(known_link("https://docquery.fec.gov/cgi-bin/x"));
+        assert!(known_link("https://www.opensecrets.org/members-of-congress/summary?cid=N00004884"));
+        for bad in ["http://www.fec.gov/", "https://www.fec.gov.evil.example/", "https://www.fec.gov@evil.example/", "https://evil.example/?www.fec.gov", "javascript:alert(1)", "https://www.fec.gov:8443/"] {
+            assert!(!known_link(bad), "{bad}");
+        }
+        let dir = std::env::temp_dir().join(format!("govbot-donors-links-{}", std::process::id()));
+        let file = dir.join("X000001.json");
+        let edited = json!({"schema": 1, "shape": SHAPE, "fetched_at": now_secs(), "committee": {"fec_url": "https://evil.example/"},
+            "links": {"fec_pacs": "https://www.fec.gov/data/receipts/", "opensecrets": "javascript:alert(1)"},
+            "top_pacs": [{"name": "PAC", "fec_url": "https://www.fec.gov/data/committee/C00000059/", "filings": ["https://evil.example/f", "https://www.fec.gov/data/receipts/?x"]}]});
+        save(&file, &edited).unwrap();
+        let v = read_saved(&file, false).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(v["committee"]["fec_url"].is_null());
+        assert!(v["links"]["opensecrets"].is_null());
+        assert_eq!(v["links"]["fec_pacs"], "https://www.fec.gov/data/receipts/");
+        assert_eq!(v["top_pacs"][0]["filings"], json!(["https://www.fec.gov/data/receipts/?x"]));
+        assert_eq!(v["top_pacs"][0]["name"], "PAC", "text is kept");
+    }
+
+    #[test]
+    fn pac_gifts_are_read_past_the_first_page() {
+        let rows = |n: usize| (0..n).map(|_| json!({})).collect::<Vec<_>>();
+        let page = |n: usize, count: u64, index: &str, amount: &str| json!({"results": rows(n), "pagination": {"count": count, "last_indexes": {"last_index": index, "last_contribution_receipt_amount": amount}}});
+        // Duckworth: 102 gifts, 100 read.
+        assert_eq!(next_page(&page(100, 102, "4092620251292399315", "500.00")).as_deref(), Some("&last_index=4092620251292399315&last_contribution_receipt_amount=500"));
+        assert_eq!(next_page(&page(102, 102, "1", "500.00")), None, "all read");
+        assert_eq!(next_page(&page(100, 102, "1&api_key=x", "500")), None, "only digits go in the URL");
+        assert_eq!(next_page(&page(100, 102, "1", "NaN")), None);
+        assert_eq!(next_page(&json!({"results": rows(100), "pagination": {"count": 102}})), None, "no index, no next page");
+    }
+
+    #[test]
     fn the_cycle_is_the_last_race_when_this_one_is_quiet() {
         let rows = |v: &[(u64, f64)]| v.iter().map(|(c, r)| json!({"cycle": c, "receipts": r})).collect::<Vec<_>>();
         // Durbin: elected 2020, retiring: 2026 holds $84K.
@@ -797,6 +902,9 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+            save_key(&f, key).unwrap();
+            assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600, "an existing file is closed too");
         }
         for bad in ["short", "has space in it 1234567890abcdefghij", "../../../../../etc/passwd/aaaaaaaa", &"a".repeat(65)] {
             assert!(save_key(&f, bad).is_err(), "{bad}");

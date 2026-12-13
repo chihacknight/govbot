@@ -62,7 +62,9 @@ export function tieNote(d: Donors): string {
   const top = d.top_pacs[0];
   const tied = d.pacs_at_top ?? 0;
   if (!top || tied <= 1) return "";
-  return `${tied} committees gave ${dollars(top.total)} each, the most${tied > d.top_pacs.length ? `; ${d.top_pacs.length} are listed` : ""}.`;
+  // Some gifts unread (the demo key reads one page): a committee's other gifts may be among them.
+  const some = d.pacs_read.of !== null && d.pacs_read.rows < d.pacs_read.of ? "At least " : "";
+  return `${some}${tied} committees gave ${dollars(top.total)} each, the most${tied > d.top_pacs.length ? `; ${d.top_pacs.length} are listed` : ""}.`;
 }
 
 const share = (part: number | null, whole: number | null) => (whole && part !== null ? Math.round((part / whole) * 100) : null);

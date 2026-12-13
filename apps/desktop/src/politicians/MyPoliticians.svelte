@@ -604,6 +604,7 @@
         journey,
         parts: ranking.offices.length || undefined,
         partUnit: "chambers",
+        complete: rankedAll,
         already: rankedAll ? "kept from last time" : undefined,
       },
       {

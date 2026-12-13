@@ -84,10 +84,9 @@ export function onRetry(prefix: string, fn: (job: Job) => void) {
   retriers.set(prefix, fn);
 }
 export const canRetry = (j: Job) => j.retryable || [...retriers.keys()].some((p) => j.key.startsWith(p));
+// A registered retrier goes first: it runs the feature's whole flow (a tag job's retrier also
+// re-audits and finishes the page), where the app's own retry re-runs only the job.
 export function retryJob(j: Job) {
-  if (j.retryable) {
-    void invoke("job_retry", { id: j.id }).catch(() => {});
-    return;
-  }
   for (const [p, fn] of retriers) if (j.key.startsWith(p)) return fn(j);
+  if (j.retryable) void invoke("job_retry", { id: j.id }).catch(() => {});
 }
