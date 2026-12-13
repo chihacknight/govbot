@@ -4,8 +4,8 @@ The easy way to audit your politicians and connect govbot to Claude. The header 
 (**Home | Explore | Settings**) and a "N running" jobs menu; everything is built around one folder
 you choose (the bar under the header: **Change…**, **Show in Finder**).
 
-1. **Home**: "Audit your Politicians". A scorecard per politician (attendance and one grade per
-   issue, with the raw numbers beside it) and a "(sources)" drawer that lists every item counted,
+1. **Home**: "Audit your Politicians". A scorecard per politician ("Overall involvement" as 1-5 dots and a
+   level word, then attendance and each issue with its counts and dots) and a "(sources)" drawer that lists every item counted,
    linked to the official record and to the govbot data file. It also shows campaign money (FEC),
    federal executive orders and Chicago City Council. A journey panel shows the setup steps
    (data, rosters, tagging, audit) with counts and time left.
@@ -162,8 +162,9 @@ they care about, read from data on this computer.
 
 ## Home: scorecards, sources, jobs, money, Chicago
 
-- **Scorecards** (`src/home/Scorecard.svelte`, `scorecard.ts`): Politician Impact, attendance and a
-  letter per issue, from `govbot audit`. "(sources)" (`Sources.svelte`) opens every item counted.
+- **Scorecards** (`src/home/Scorecard.svelte`, `scorecard.ts`): "Overall involvement" as dots and a level word,
+  then attendance and each issue with its counts and 1-5 dots (levels in `scorecard.ts`), from `govbot audit`.
+  Ranks ("1st of 80") are in the sources drawer. Involvement only, never merit or a stance. "(sources)" (`Sources.svelte`) opens every item counted.
 - **Jobs and journey** (`src/jobs.ts`, `jobs.svelte.ts`, `JobsMenu.svelte`, `JourneyPanel.svelte`):
   every long command runs as a job from `src-tauri/src/jobs.rs`; the header menu lists them with
   Cancel and Retry, and the journey panel shows the current step.
