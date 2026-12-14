@@ -5,7 +5,7 @@ import { size } from "../format.ts";
 import type { Job } from "../jobs.ts";
 import { live } from "../jobs.ts";
 
-export type Have = { id: string; title: string; required: boolean; installed: boolean };
+export type Have = { id: string; title: string; required: boolean; installed: boolean; live: boolean };
 export type Item = {
   id: string;
   name: string;
@@ -13,8 +13,14 @@ export type Item = {
   author: string;
   description: string;
   size_bytes: number;
-  /** The version on this computer, or null when it is not installed. */
+  /** The version in the folder on this computer, or null when there is none. */
   installed: string | null;
+  /** Who made that folder: nothing there, Govbot (untouched), Govbot (then edited), or not Govbot. */
+  source: "none" | "registry" | "changed" | "yours";
+  /** An untouched older copy: Update replaces it. */
+  update: boolean;
+  /** What it reads of the person: "location" (state and districts), "issues". */
+  listens: string[];
   catalogs: Have[];
 };
 
@@ -32,21 +38,27 @@ export function readItems(raw: unknown): Item[] {
       description: text(r.description),
       size_bytes: typeof r.size_bytes === "number" ? r.size_bytes : 0,
       installed: typeof r.installed === "string" ? r.installed : null,
+      source: ["registry", "changed", "yours"].includes(r.source) ? r.source : "none",
+      update: r.update === true,
+      listens: (Array.isArray(r.listens) ? r.listens : []).filter((l: unknown) => l === "location" || l === "issues"),
       catalogs: (Array.isArray(r.catalogs) ? r.catalogs : [])
         .filter((c: Have) => c && typeof c.id === "string")
-        .map((c: Have) => ({ id: c.id, title: text(c.title) || c.id, required: !!c.required, installed: !!c.installed })),
+        .map((c: Have) => ({ id: c.id, title: text(c.title) || c.id, required: !!c.required, installed: !!c.installed, live: !!c.live })),
     }));
 }
 
-export type State = "new" | "update" | "added";
+export type State = "new" | "update" | "added" | "yours" | "changed";
 
-/** Not here yet, here but an older version is, or here and current. */
+/** What the card offers: Add, Update (an untouched older copy), Open (current), or nothing when the
+ *  folder is the person's (not added by Govbot) or was edited after Govbot added it. */
 export function stateOf(i: Item): State {
-  if (i.installed === null) return "new";
-  return i.version && i.installed !== i.version ? "update" : "added";
+  if (i.source === "yours") return "yours";
+  if (i.source === "changed") return "changed";
+  if (i.source === "none" || i.installed === null) return "new";
+  return i.update ? "update" : "added";
 }
 
-/** The catalogs Add would download: required ones that are not on this computer. */
+/** The catalogs Add would bring: required ones that are not on this computer. */
 export const missing = (i: Item): Have[] => i.catalogs.filter((c) => c.required && !c.installed);
 
 function names(list: string[]): string {
@@ -54,7 +66,8 @@ function names(list: string[]): string {
   return `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
 }
 
-/** What Add will bring, said before it is done: "Downloads 23 KB, then Illinois legislation, which is not on this computer yet." */
+/** What Add will bring, said before it is done: "Adds the dashboard (23 KB), then downloads Illinois
+ *  legislation, which is not on this computer yet." A live catalog is turned on, not downloaded. */
 export function addLine(i: Item): string {
   const dash = i.size_bytes ? `the dashboard (${size(i.size_bytes)})` : "the dashboard";
   const m = missing(i);
@@ -62,7 +75,23 @@ export function addLine(i: Item): string {
     const needs = i.catalogs.filter((c) => c.required);
     return needs.length ? `Adds ${dash}. ${names(needs.map((c) => c.title))} ${needs.length === 1 ? "is" : "are"} already on this computer.` : `Adds ${dash}. It needs no other data.`;
   }
-  return `Adds ${dash}, then downloads ${names(m.map((c) => c.title))}, which ${m.length === 1 ? "is" : "are"} not on this computer yet.`;
+  const get = m.filter((c) => !c.live);
+  const on = m.filter((c) => c.live);
+  const parts = [get.length ? `downloads ${names(get.map((c) => c.title))}` : "", on.length ? `turns on ${names(on.map((c) => c.title))}` : ""].filter(Boolean);
+  return `Adds ${dash}, then ${parts.join(" and ")}, which ${m.length === 1 ? "is" : "are"} not on this computer yet.`;
+}
+
+/** What the dashboard can see of the person, said on the card. */
+export function seesLine(i: Item): string {
+  const what = [i.listens.includes("location") ? "the state and districts you chose in For You" : "", i.listens.includes("issues") ? "the issues you picked" : ""].filter(Boolean);
+  return what.length ? `It can see ${names(what)}. It never gets your address or a way to send anything out.` : "It sees nothing about you.";
+}
+
+/** Why a card has no button. */
+export function whyNot(s: State): string {
+  if (s === "yours") return "A dashboard with this name is already in your dashboards folder, and Govbot did not add it, so Govbot will not replace it. Rename or move that folder to add this one.";
+  if (s === "changed") return "You changed this dashboard after Govbot added it, so Govbot will not replace it. Move your copy out of the dashboards folder to add the original again.";
+  return "";
 }
 
 /** The running job that adds this dashboard, if any. */

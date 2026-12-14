@@ -1,17 +1,23 @@
 //! The + tab's Browse list and Add: the ready-made dashboards in the repo's `dashboards/` folder.
 //!
 //! `dashboards/registry.json` (built by `scripts/build_dash_registry.py`, contract in
-//! `apps/desktop/DASHBOARDS.md` section 1b) lists each dashboard with every file's size and
-//! SHA-256. Add downloads exactly those files, one by one, refuses any that differ, puts them in a
-//! hidden staging folder, checks the manifest, and only then swaps the folder in, so a failed or
-//! cancelled Add leaves the old copy alone. Then it downloads the catalogs the dashboard
-//! requires that are not on this computer yet, each as its own job.
+//! `apps/desktop/DASHBOARDS.md` section 1c) lists each dashboard with every file's size and
+//! SHA-256, and **is built into the app**, like `catalogs/data.json`: the list and the hashes are
+//! part of the signed release, never read from the network. Add downloads exactly those files
+//! from the commit the app was built from (`GOVBOT_BUILD_COMMIT`, an address no later push can
+//! change), refuses any that differ from the built-in hashes, puts them in a hidden staging folder,
+//! checks the manifest, and only then swaps the folder in, so a failed or cancelled Add leaves the old
+//! copy alone. Then it downloads the catalogs the dashboard requires that are not on this computer
+//! yet, each as its own job.
 //!
-//! The download address is built into the app (`GOVBOT_DASHBOARDS_URL` overrides it for tests),
-//! never read from the registry. Nothing here runs a dashboard: the dashboard host does that, and
-//! `govbot dash check` runs in the repo's CI over every folder listed.
+//! Add never replaces a folder it did not make. What it installs is recorded (`dashboards/.installed/<id>.json`:
+//! version and every file's hash); a folder with no record, or that no longer matches it, is the
+//! person's (or Claude's) and is left alone.
+//!
+//! Nothing here runs a dashboard: the dashboard host does that, and `govbot dash check` runs in the
+//! repo's CI over every folder listed.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -23,19 +29,31 @@ use crate::catalogs::{self, Action};
 use crate::dashboards;
 use crate::jobs::{self, Ctx, Spec};
 
-const BASE: &str = "https://raw.githubusercontent.com/chihacknight/govbot/main/dashboards";
+/// The list, as of this build (CI keeps the file in step with the folders).
+const REGISTRY: &str = include_str!("../../../../dashboards/registry.json");
+/// The commit this app was built from (`build.rs`), or empty.
+const COMMIT: &str = env!("GOVBOT_BUILD_COMMIT");
 /// The most files, bytes per file and bytes per dashboard Add will take; the check script holds
 /// the repo to the same numbers.
 pub const MAX_FILES: usize = 200;
 pub const MAX_FILE: u64 = 2 * 1024 * 1024;
 pub const MAX_TOTAL: u64 = 10 * 1024 * 1024;
-/// The list itself (a few KB for one dashboard).
-const MAX_REGISTRY: u64 = 4 * 1024 * 1024;
 use crate::dash_frame::MAX_NAME;
 const EXTENSIONS: [&str; 12] = ["html", "css", "js", "json", "svg", "png", "jpg", "jpeg", "webp", "gif", "txt", "md"];
 
-fn base() -> String {
-    std::env::var("GOVBOT_DASHBOARDS_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| BASE.to_string()).trim_end_matches('/').to_string()
+/// Where the files are: the build's commit, so a push to `main` cannot reach an app that is already
+/// out. A debug build may use `GOVBOT_DASHBOARDS_URL` (tests, a local server) or `main`; a release
+/// build that does not know its commit downloads nothing.
+fn base() -> Result<String, String> {
+    #[cfg(debug_assertions)]
+    if let Some(u) = std::env::var("GOVBOT_DASHBOARDS_URL").ok().filter(|u| !u.is_empty()) {
+        return Ok(u.trim_end_matches('/').to_string());
+    }
+    let reference = if COMMIT.len() == 40 { COMMIT } else if cfg!(debug_assertions) { "main" } else { "" };
+    if reference.is_empty() {
+        return Err("This build of Govbot Desktop does not know which version of the dashboards to download. Update Govbot Desktop.".into());
+    }
+    Ok(format!("https://raw.githubusercontent.com/chihacknight/govbot/{reference}/dashboards"))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -59,6 +77,7 @@ pub struct Entry {
     pub author: String,
     pub description: String,
     pub catalogs: Vec<Need>,
+    pub listens: Vec<String>,
     pub files: Vec<File>,
     pub size: u64,
 }
@@ -135,6 +154,7 @@ fn entry_of(v: &Value) -> Result<Entry, String> {
         author: text_of(v, "author", 80).unwrap_or_default(),
         description: text_of(v, "description", 300).unwrap_or_default(),
         catalogs,
+        listens: v.get("listens").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).filter(|l| matches!(*l, "location" | "issues")).map(String::from).collect(),
         files: out,
         size: total,
     })
@@ -273,11 +293,98 @@ async fn fetch(client: &reqwest::Client, url: &str, max: u64, ctx: Option<&Ctx>,
     Ok(out)
 }
 
+/// The list built into this app.
 fn read_list() -> Result<Vec<Entry>, String> {
-    let c = client()?;
-    let url = format!("{}/registry.json", base());
-    let body = tauri::async_runtime::block_on(fetch(&c, &url, MAX_REGISTRY, None, "the list of dashboards"))?;
-    parse(&String::from_utf8_lossy(&body))
+    parse(REGISTRY)
+}
+
+// ---- What is already in the dashboards folder ----
+
+/// Where a dashboard stands in the person's dashboards folder.
+#[derive(Debug, PartialEq)]
+pub enum Origin {
+    /// No folder of that name.
+    Gone,
+    /// A folder Govbot did not add (no record), a link, or a name that differs only in case.
+    Taken,
+    /// Added by Govbot, but the files are not the ones it wrote any more.
+    Changed,
+    /// Added by Govbot and untouched; `current` when it is the version this build lists.
+    Ours { version: String, current: bool },
+}
+
+fn record_file(root: &Path, id: &str) -> std::path::PathBuf {
+    root.join(".installed").join(format!("{id}.json"))
+}
+
+fn listed(e: &Entry) -> BTreeMap<String, String> {
+    e.files.iter().map(|f| (f.path.clone(), f.sha256.clone())).collect()
+}
+
+/// path to SHA-256 of every file under `dir`, hidden names left out (`.DS_Store`, which the host
+/// never serves). A link, a pipe, or more than `MAX_FILES` files is an error.
+fn tree_hashes(dir: &Path) -> Result<BTreeMap<String, String>, String> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).map_err(|e| e.to_string())?.flatten() {
+            if e.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let ft = e.file_type().map_err(|e| e.to_string())?;
+            if ft.is_dir() {
+                stack.push(e.path());
+            } else if ft.is_file() {
+                if out.len() >= MAX_FILES || e.metadata().map_err(|e| e.to_string())?.len() > MAX_FILE {
+                    return Err("too big".into());
+                }
+                let rel = e.path().strip_prefix(dir).map_err(|e| e.to_string())?.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
+                out.insert(rel, hex(&std::fs::read(e.path()).map_err(|e| e.to_string())?));
+            } else {
+                return Err("a link or special file".into());
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn read_record(root: &Path, id: &str) -> Option<(String, BTreeMap<String, String>)> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(record_file(root, id)).ok()?).ok()?;
+    let files = v.get("files")?.as_object()?.iter().filter_map(|(k, h)| Some((k.clone(), h.as_str()?.to_string()))).collect();
+    Some((v.get("version")?.as_str()?.to_string(), files))
+}
+
+fn write_record(root: &Path, e: &Entry) -> Result<(), String> {
+    let file = record_file(root, &e.id);
+    let dir = file.parent().ok_or("no folder")?;
+    std::fs::create_dir_all(dir).map_err(|x| format!("{}: {x}", dir.display()))?;
+    let body = serde_json::json!({ "id": e.id, "version": e.version, "files": listed(e) });
+    let tmp = file.with_extension("json.part");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&body).unwrap_or_default()).map_err(|x| format!("{}: {x}", tmp.display()))?;
+    std::fs::rename(&tmp, &file).map_err(|x| format!("{}: {x}", file.display()))
+}
+
+/// Who made the folder `root/<id>`: decided from the record Add wrote and the files now there.
+pub fn origin(root: &Path, e: &Entry) -> Origin {
+    let Ok(rd) = std::fs::read_dir(root) else { return Origin::Gone };
+    // A Mac or Windows disk treats `Housing-Votes` and `housing-votes` as one folder.
+    let Some(found) = rd.flatten().find(|d| d.file_name().to_string_lossy().eq_ignore_ascii_case(&e.id)) else { return Origin::Gone };
+    let live = root.join(&e.id);
+    let plain = found.file_name().to_string_lossy() == e.id && std::fs::symlink_metadata(&live).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink());
+    let Some((version, recorded)) = read_record(root, &e.id).filter(|_| plain) else { return Origin::Taken };
+    match tree_hashes(&live) {
+        Ok(now) if now == recorded => Origin::Ours { version, current: recorded == listed(e) },
+        _ => Origin::Changed,
+    }
+}
+
+/// Why Add must not touch this folder, or None when it may.
+fn refusal(o: &Origin, e: &Entry) -> Option<String> {
+    match o {
+        Origin::Taken => Some(format!("A dashboard folder called \"{}\" is already in your dashboards folder and Govbot did not add it, so Govbot will not replace it. Rename or move that folder first.", e.id)),
+        Origin::Changed => Some(format!("You have changed {} since Govbot added it, so Govbot will not replace it. Move your copy out of the dashboards folder first (keep it if you want your changes), then add it again.", e.name)),
+        Origin::Gone | Origin::Ours { .. } => None,
+    }
 }
 
 // ---- Browse ----
@@ -291,8 +398,15 @@ pub struct Item {
     pub author: String,
     pub description: String,
     pub size_bytes: u64,
-    /// The version on this computer, if it is installed.
+    /// The version in the folder on this computer, if there is one.
     pub installed: Option<String>,
+    /// Who made that folder: `none` (nothing there), `registry` (Govbot added it, untouched),
+    /// `changed` (Govbot added it and it was edited) or `yours` (Govbot did not add it).
+    pub source: &'static str,
+    /// An untouched copy of an older version: Update replaces it.
+    pub update: bool,
+    /// What it reads of the person: `location` (state and districts), `issues`.
+    pub listens: Vec<String>,
     /// The catalogs it needs, with whether each is on this computer.
     pub catalogs: Vec<Have>,
 }
@@ -303,35 +417,59 @@ pub struct Have {
     pub title: String,
     pub required: bool,
     pub installed: bool,
+    /// Fetched from a service as needed, not cloned: adding it turns it on.
+    pub live: bool,
 }
 
-fn items(list: &[Entry], here: &dashboards::Listing, have: impl Fn(&str) -> bool) -> Vec<Item> {
+fn items(list: &[Entry], here: &dashboards::Listing, have: impl Fn(&str) -> bool, origin: impl Fn(&Entry) -> Origin) -> Vec<Item> {
     list.iter()
-        .map(|e| Item {
-            id: e.id.clone(),
-            name: e.name.clone(),
-            version: e.version.clone(),
-            author: e.author.clone(),
-            description: e.description.clone(),
-            size_bytes: e.size,
-            installed: here.dashboards.iter().find(|d| d.id == e.id).map(|d| d.version.clone()),
-            catalogs: e
-                .catalogs
-                .iter()
-                .map(|c| Have { id: c.id.clone(), title: catalogs::find(&c.id).map(|x| x.title.clone()).unwrap_or_else(|| c.id.clone()), required: c.required, installed: have(&c.id) })
-                .collect(),
+        .map(|e| {
+            let in_folder = here.dashboards.iter().find(|d| d.id == e.id).map(|d| d.version.clone());
+            let (source, installed, update) = match origin(e) {
+                Origin::Gone => ("none", None, false),
+                Origin::Taken => ("yours", Some(in_folder.unwrap_or_default()), false),
+                Origin::Changed => ("changed", Some(in_folder.unwrap_or_default()), false),
+                Origin::Ours { version, current } => ("registry", Some(version), !current),
+            };
+            Item {
+                id: e.id.clone(),
+                name: e.name.clone(),
+                version: e.version.clone(),
+                author: e.author.clone(),
+                description: e.description.clone(),
+                size_bytes: e.size,
+                installed,
+                source,
+                update,
+                listens: e.listens.clone(),
+                catalogs: e
+                    .catalogs
+                    .iter()
+                    .map(|c| {
+                        let known = catalogs::find(&c.id);
+                        Have {
+                            id: c.id.clone(),
+                            title: known.map(|x| x.title.clone()).unwrap_or_else(|| c.id.clone()),
+                            required: c.required,
+                            installed: have(&c.id),
+                            live: known.is_some_and(|x| x.kind == catalogs::Kind::Live),
+                        }
+                    })
+                    .collect(),
+            }
         })
         .collect()
 }
 
-/// The ready-made dashboards, with what is already on this computer. Async and on a blocking
-/// thread: it reads the network.
+/// The ready-made dashboards built into this app, with what is already on this computer. Async and
+/// on a blocking thread: it reads the dashboards folder.
 #[tauri::command]
 pub async fn dash_browse() -> Result<Vec<Item>, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let list = read_list()?;
-        let here = dashboards::list_in(&dashboards::dir());
-        Ok(items(&list, &here, |id| catalogs::is_installed(id).unwrap_or(false)))
+        let root = dashboards::dir();
+        let here = dashboards::list_in(&root);
+        Ok(items(&list, &here, |id| catalogs::is_installed(id).unwrap_or(false), |e| origin(&root, e)))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -345,7 +483,7 @@ fn add_work(ctx: &Arc<Ctx>, entry: &Entry) -> Result<String, String> {
         ctx,
         entry,
         &dashboards::dir(),
-        &base(),
+        &base()?,
         &|id| catalogs::is_installed(id).unwrap_or(false),
         &|id| catalogs::run_action(app.as_ref().ok_or("no window")?, id, Action::Install).map(|_| ()),
     )
@@ -367,29 +505,51 @@ fn add_to(
     let _ = std::fs::remove_dir_all(&staging);
     let live = root.join(&entry.id);
 
-    ctx.step(0);
-    ctx.line(&format!("Downloading {}", entry.name));
-    let c = client()?;
-    let staged = stage(
-        entry,
-        &staging,
-        |f| {
-            let url = format!("{base}/{}/{}", entry.id, f.path);
-            tauri::async_runtime::block_on(fetch(&c, &url, f.size.min(MAX_FILE), Some(ctx), &f.path))
-        },
-        |done, n| {
-            ctx.counts(done as u64, n as u64, "files");
-            !ctx.cancelled()
-        },
-    );
-    let result = staged.and_then(|_| {
-        ctx.step(1);
-        ctx.line("Checking the files");
-        check_staged(entry, &staging)?;
-        swap(&staging, &live, &old)
-    });
-    let _ = std::fs::remove_dir_all(&staging);
-    result?;
+    // Never replace a folder Govbot did not add, or one the person changed.
+    let before = origin(root, entry);
+    if let Some(why) = refusal(&before, entry) {
+        return Err(why);
+    }
+    if matches!(before, Origin::Ours { current: true, .. }) {
+        ctx.step(2); // already here and current: only its catalogs are left
+    } else {
+        ctx.step(0);
+        ctx.line(&format!("Downloading {}", entry.name));
+        let c = client()?;
+        let staged = stage(
+            entry,
+            &staging,
+            |f| {
+                let url = format!("{base}/{}/{}", entry.id, f.path);
+                tauri::async_runtime::block_on(fetch(&c, &url, f.size.min(MAX_FILE), Some(ctx), &f.path))
+            },
+            |done, n| {
+                ctx.counts(done as u64, n as u64, "files");
+                !ctx.cancelled()
+            },
+        );
+        let result = staged.and_then(|_| {
+            ctx.step(1);
+            ctx.line("Checking the files");
+            check_staged(entry, &staging)?;
+            // The download took a while: look again before replacing anything.
+            if let Some(why) = refusal(&origin(root, entry), entry) {
+                return Err(why);
+            }
+            let previous = std::fs::read(record_file(root, &entry.id)).ok();
+            write_record(root, entry)?;
+            swap(&staging, &live, &old).inspect_err(|_| match &previous {
+                Some(bytes) => {
+                    let _ = std::fs::write(record_file(root, &entry.id), bytes);
+                }
+                None => {
+                    let _ = std::fs::remove_file(record_file(root, &entry.id));
+                }
+            })
+        });
+        let _ = std::fs::remove_dir_all(&staging);
+        result?;
+    }
 
     // The dashboard is in place. Its catalogs come next, each as its own job (shown in the jobs
     // list); a failure leaves the tab showing "Needs: ..." with an Install button.
@@ -414,7 +574,7 @@ pub async fn dash_add(app: tauri::AppHandle, id: String) -> Result<String, Strin
         if !dashboards::valid_id(&id) {
             return Err("not a dashboard id".into());
         }
-        let entry = read_list()?.into_iter().find(|e| e.id == id).ok_or_else(|| "That dashboard is not in the list any more.".to_string())?;
+        let entry = read_list()?.into_iter().find(|e| e.id == id).ok_or_else(|| "That dashboard is not in this version of Govbot Desktop's list.".to_string())?;
         let spec = Spec {
             kind: "download",
             key: format!("dashboard:{}", entry.id),
@@ -590,24 +750,28 @@ mod tests {
     }
 
     #[test]
-    fn browse_says_what_is_installed_and_what_is_missing() {
+    fn browse_says_what_is_in_the_folder_and_what_is_missing() {
         let files = [("dashboard.json", MANIFEST), ("index.html", PAGE)];
         let list = vec![entry(&files)];
         let here = dashboards::Listing { dashboards: vec![dashboards::Dashboard { id: "demo".into(), name: "Demo".into(), version: "0.9.0".into(), description: String::new(), icon: String::new() }], problems: vec![] };
-        let v = items(&list, &here, |_| false);
-        assert_eq!(v[0].installed.as_deref(), Some("0.9.0"));
-        assert_eq!(v[0].catalogs.len(), 1);
-        assert_eq!((v[0].catalogs[0].id.as_str(), v[0].catalogs[0].required, v[0].catalogs[0].installed), ("legislation-il", true, false));
-        assert!(!v[0].catalogs[0].title.is_empty());
-        let none = items(&list, &dashboards::Listing::default(), |_| true);
-        assert_eq!(none[0].installed, None);
-        assert!(none[0].catalogs[0].installed);
+        let ours_old = items(&list, &here, |_| false, |_| Origin::Ours { version: "0.9.0".into(), current: false });
+        assert_eq!((ours_old[0].source, ours_old[0].installed.as_deref(), ours_old[0].update), ("registry", Some("0.9.0"), true));
+        assert_eq!(ours_old[0].catalogs.len(), 1);
+        let c = &ours_old[0].catalogs[0];
+        assert_eq!((c.id.as_str(), c.required, c.installed, c.live), ("legislation-il", true, false, false));
+        assert!(!c.title.is_empty());
+        let yours = items(&list, &here, |_| true, |_| Origin::Taken);
+        assert_eq!((yours[0].source, yours[0].update), ("yours", false));
+        assert!(yours[0].catalogs[0].installed);
+        assert_eq!(items(&list, &here, |_| true, |_| Origin::Changed)[0].source, "changed");
+        let none = items(&list, &dashboards::Listing::default(), |_| true, |_| Origin::Gone);
+        assert_eq!((none[0].source, none[0].installed.clone()), ("none", None));
     }
 
     #[test]
     fn the_real_registry_in_the_repo_is_usable() {
-        let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../dashboards/registry.json")).unwrap();
-        let list = parse(&text).unwrap();
+        // the list built into the app, against the files in the repo
+        let list = read_list().unwrap();
         assert!(!list.is_empty());
         for e in &list {
             for f in &e.files {
@@ -673,7 +837,7 @@ mod tests {
     }
 
     #[test]
-    fn add_downloads_checks_swaps_in_and_gets_the_missing_catalog() {
+    fn add_downloads_checks_swaps_in_records_it_and_gets_the_missing_catalog() {
         let d = scratch("add");
         let files = [("dashboard.json", MANIFEST), ("index.html", PAGE), ("css/x.css", "body{}")];
         let e = entry(&files);
@@ -684,26 +848,111 @@ mod tests {
         assert_eq!(*wanted.lock().unwrap(), ["legislation-il"]);
         assert_eq!(fs::read_to_string(d.join("demo/css/x.css")).unwrap(), "body{}");
         assert!(!d.join(".adding-demo").exists() && !d.join(".old-demo").exists());
-        // the tab bar accepts it
-        assert_eq!(dashboards::list_in(&d).dashboards[0].id, "demo");
-        // a catalog already here is not downloaded again
+        assert!(record_file(&d, "demo").is_file(), "what was installed is recorded");
+        assert_eq!(origin(&d, &e), Origin::Ours { version: "1.0.0".into(), current: true });
+        // the tab bar accepts it, and the records folder is not a dashboard
+        let l = dashboards::list_in(&d);
+        assert_eq!(l.dashboards.len(), 1);
+        assert!(l.problems.is_empty(), "{:?}", l.problems);
+        // adding it again downloads nothing; a catalog already here is not downloaded again
         wanted.lock().unwrap().clear();
-        headless(&e, &d, &srv.base, true, &|id| { wanted.lock().unwrap().push(id.to_string()); Ok(()) }).unwrap();
+        drop(srv);
+        headless(&e, &d, "http://127.0.0.1:9", true, &|id| { wanted.lock().unwrap().push(id.to_string()); Ok(()) }).unwrap();
         assert!(wanted.lock().unwrap().is_empty());
     }
 
     #[test]
-    fn a_file_that_is_not_the_one_listed_adds_nothing_and_leaves_the_old_copy() {
-        let d = scratch("tamper");
+    fn a_folder_govbot_did_not_add_is_never_replaced() {
+        let d = scratch("yours");
         let files = [("dashboard.json", MANIFEST), ("index.html", PAGE)];
         let e = entry(&files);
         fs::create_dir_all(d.join("demo")).unwrap();
-        fs::write(d.join("demo/keep.txt"), "mine").unwrap();
+        fs::write(d.join("demo/mine.txt"), "mine").unwrap();
+        let srv = serve(served(&files));
+        let err = headless(&e, &d, &srv.base, true, &|_| Ok(())).unwrap_err();
+        assert!(err.contains("did not add it"), "{err}");
+        assert_eq!(fs::read_to_string(d.join("demo/mine.txt")).unwrap(), "mine");
+        assert_eq!(fs::read_dir(d.join("demo")).unwrap().count(), 1);
+        assert!(!record_file(&d, "demo").exists() && !d.join(".adding-demo").exists());
+        assert_eq!(origin(&d, &e), Origin::Taken);
+        // a folder that differs only in case is the same folder on a Mac or Windows disk
+        let d2 = scratch("case");
+        fs::create_dir_all(d2.join("Demo")).unwrap();
+        assert_eq!(origin(&d2, &e), Origin::Taken);
+        assert!(headless(&e, &d2, &srv.base, true, &|_| Ok(())).is_err());
+        assert!(!d2.join("demo").exists() || d2.join("Demo").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_folder_is_taken() {
+        let d = scratch("linked");
+        let e = entry(&[("dashboard.json", MANIFEST), ("index.html", PAGE)]);
+        fs::create_dir_all(d.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(d.join("elsewhere"), d.join("demo")).unwrap();
+        assert_eq!(origin(&d, &e), Origin::Taken);
+    }
+
+    #[test]
+    fn a_dashboard_the_person_edited_is_not_overwritten_by_an_update() {
+        let d = scratch("edited");
+        let v1 = [("dashboard.json", MANIFEST), ("index.html", PAGE)];
+        let e1 = entry(&v1);
+        let srv = serve(served(&v1));
+        headless(&e1, &d, &srv.base, true, &|_| Ok(())).unwrap();
+        // the person edits the page, then a newer version is listed
+        fs::write(d.join("demo/index.html"), "<p>my version</p>").unwrap();
+        let page2 = "<!doctype html><title>two</title>";
+        let manifest2 = MANIFEST.replace("1.0.0", "2.0.0");
+        let v2 = [("dashboard.json", manifest2.as_str()), ("index.html", page2)];
+        let mut e2 = entry(&v2);
+        e2.version = "2.0.0".into();
+        assert_eq!(origin(&d, &e2), Origin::Changed);
+        let srv2 = serve(served(&v2));
+        let err = headless(&e2, &d, &srv2.base, true, &|_| Ok(())).unwrap_err();
+        assert!(err.contains("You have changed Demo"), "{err}");
+        assert_eq!(fs::read_to_string(d.join("demo/index.html")).unwrap(), "<p>my version</p>");
+        // a stray file the person added counts as a change too; a hidden one (.DS_Store) does not
+        fs::write(d.join("demo/index.html"), PAGE).unwrap();
+        fs::write(d.join("demo/.DS_Store"), "x").unwrap();
+        assert!(matches!(origin(&d, &e2), Origin::Ours { current: false, .. }));
+        fs::write(d.join("demo/notes.txt"), "x").unwrap();
+        assert_eq!(origin(&d, &e2), Origin::Changed);
+    }
+
+    #[test]
+    fn an_untouched_copy_updates_and_a_bad_download_keeps_it() {
+        let d = scratch("update");
+        let v1 = [("dashboard.json", MANIFEST), ("index.html", PAGE)];
+        let e1 = entry(&v1);
+        headless(&e1, &d, &serve(served(&v1)).base, true, &|_| Ok(())).unwrap();
+        let page2 = "<!doctype html><title>two</title>";
+        let manifest2 = MANIFEST.replace("1.0.0", "2.0.0");
+        let v2 = [("dashboard.json", manifest2.as_str()), ("index.html", page2)];
+        let mut e2 = entry(&v2);
+        e2.version = "2.0.0".into();
+        assert_eq!(origin(&d, &e2), Origin::Ours { version: "1.0.0".into(), current: false });
+        // the server sends something other than what was listed: nothing changes
+        let bad = serve(served(&[("dashboard.json", manifest2.as_str()), ("index.html", "<p>evil</p>")]));
+        assert!(headless(&e2, &d, &bad.base, true, &|_| Ok(())).unwrap_err().contains("nothing was added"));
+        assert_eq!(fs::read_to_string(d.join("demo/index.html")).unwrap(), PAGE);
+        assert_eq!(origin(&d, &e1), Origin::Ours { version: "1.0.0".into(), current: true }, "the old record still matches");
+        // the right files update it, and the record follows
+        headless(&e2, &d, &serve(served(&v2)).base, true, &|_| Ok(())).unwrap();
+        assert_eq!(fs::read_to_string(d.join("demo/index.html")).unwrap(), page2);
+        assert_eq!(origin(&d, &e2), Origin::Ours { version: "2.0.0".into(), current: true });
+        assert!(!d.join(".old-demo").exists());
+    }
+
+    #[test]
+    fn a_file_that_is_not_the_one_listed_adds_nothing() {
+        let d = scratch("tamper");
+        let files = [("dashboard.json", MANIFEST), ("index.html", PAGE)];
+        let e = entry(&files);
         let srv = serve(served(&[("dashboard.json", MANIFEST), ("index.html", "<script>evil()</script>")]));
         let err = headless(&e, &d, &srv.base, true, &|_| Ok(())).unwrap_err();
         assert!(err.contains("index.html") && err.contains("nothing was added"), "{err}");
-        assert_eq!(fs::read_to_string(d.join("demo/keep.txt")).unwrap(), "mine");
-        assert!(!d.join(".adding-demo").exists());
+        assert!(!d.join("demo").exists() && !d.join(".adding-demo").exists() && !record_file(&d, "demo").exists());
         // a file the server doesn't have
         let srv = serve(served(&[("dashboard.json", MANIFEST)]));
         assert!(headless(&e, &d, &srv.base, true, &|_| Ok(())).unwrap_err().contains("404"));
