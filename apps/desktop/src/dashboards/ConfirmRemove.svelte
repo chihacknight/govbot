@@ -22,7 +22,8 @@
 
 <style>
   dialog {
-    max-width: 420px;
+    width: min(420px, calc(100vw - 32px));
+    box-sizing: border-box;
     padding: 20px 22px;
     color: var(--gb-text);
     background: var(--app-pane, var(--gb-surface));
@@ -32,6 +33,10 @@
   }
   dialog::backdrop {
     background: rgb(0 0 0 / 0.35);
+  }
+  h2,
+  p {
+    overflow-wrap: anywhere;
   }
   h2 {
     margin: 0 0 8px;

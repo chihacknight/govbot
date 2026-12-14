@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import { keepInView } from "../keepInView";
   // "Draft" beside a dashboard's tab name until `govbot dash check` passes (no errors; warnings
   // don't count). Checks on mount and again each time the folder watch says the dashboard's
   // files changed (dashboard-changed). The badge is a button: pressing it shows why, so the
@@ -57,7 +58,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions (Escape from the badge button bubbles here) -->
   <span class="draft-badge" bind:this={root} onkeydown={(e) => { if (e.key === "Escape" && open) { setOpen(false); e.stopPropagation(); } }} onfocusout={(e) => { if (open && root && !root.contains(e.relatedTarget as Node | null)) setOpen(false); }}>
     <button type="button" class="draft" aria-expanded={open} aria-controls={reasonId} aria-label={name ? `${name}: draft. Why?` : undefined} onclick={() => setOpen(!open)}>Draft</button>
-    <span id={reasonId} class="why" hidden={!open}>{why}</span>
+    <span id={reasonId} class="why" hidden={!open} use:keepInView={open}>{why}</span>
     <!-- Always in the page, so the reason is read out when it opens. -->
     <span class="sr" role="status">{open ? why : ""}</span>
   </span>
