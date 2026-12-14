@@ -485,6 +485,33 @@ pub fn proxy_set() -> bool {
 
 static PROXY_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether `engine_switches` has finished on every webview. The settings are applied on the main
+/// thread after the windows already exist (and may already be loading), so until then the
+/// dashboard scheme holds its answers ([`respond_when_switched`]): no dashboard reaches the
+/// engine before its switches and proxy are in place, on every platform.
+static SWITCHED: (std::sync::Mutex<bool>, std::sync::Condvar) = (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+fn mark_switched() {
+    *SWITCHED.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+    SWITCHED.1.notify_all();
+}
+
+fn wait_switched(limit: std::time::Duration) -> bool {
+    let guard = SWITCHED.0.lock().unwrap_or_else(|e| e.into_inner());
+    let (done, _) = SWITCHED.1.wait_timeout_while(guard, limit, |done| !*done).unwrap_or_else(|e| e.into_inner());
+    *done
+}
+
+/// [`respond`] once the engine switches are in place; refused (503) if they never are, so a
+/// webview whose settings failed to apply shows no dashboard rather than one past the proxy.
+pub fn respond_when_switched(workspace: &Path, req: &Request<Vec<u8>>, windows: bool) -> Response<Vec<u8>> {
+    if !wait_switched(std::time::Duration::from_secs(10)) {
+        eprintln!("dashboard not served: the engine switches never finished");
+        return reply(StatusCode::SERVICE_UNAVAILABLE, "default-src 'none'", "text/plain; charset=utf-8", Vec::new());
+    }
+    respond(workspace, req, windows)
+}
+
 /// The plugin that puts the Mac's webviews behind `proxy` before any page exists: Tauri sets up
 /// plugins before it creates the config's windows, and wry gives every window the default
 /// `WKWebsiteDataStore` (no incognito, no data store id in our config). Nothing on other systems:
@@ -564,9 +591,23 @@ pub fn engine_switches(app: &tauri::App) {
 /// `engine_switches` with another proxy: `tests/dash_ipc.rs` passes a listener, to see what the
 /// engine sends there.
 pub fn engine_switches_through(app: &tauri::App, proxy: &str) {
+    // Each webview's settings run later, on the main thread; the last one to finish opens the
+    // dashboard scheme. A webview whose closure never runs keeps it closed.
+    let windows = tauri::Manager::webview_windows(app);
+    let left = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(windows.len()));
+    let finished = move |left: &std::sync::atomic::AtomicUsize| {
+        if left.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1 {
+            mark_switched();
+        }
+    };
+    if cfg!(not(any(target_os = "linux", target_os = "macos"))) || windows.is_empty() {
+        // Windows: the switches are the window's launch arguments, in place before it loaded.
+        mark_switched();
+    }
     #[cfg(target_os = "linux")]
-    for w in tauri::Manager::webview_windows(app).values() {
+    for w in windows.values() {
         let proxy = proxy.to_string();
+        let left = left.clone();
         let _ = w.with_webview(move |wv| {
             use webkit2gtk::{NetworkProxyMode, NetworkProxySettings, SettingsExt, WebViewExt, WebsiteDataManagerExt};
             let wv = wv.inner();
@@ -587,13 +628,15 @@ pub fn engine_switches_through(app: &tauri::App, proxy: &str) {
             } else {
                 eprintln!("dashboard proxy not set: the webview has no data manager");
             }
+            finished(&left);
         });
     }
     // The Mac's proxy is set before the windows exist (`engine_guard`); here only a check that each
     // webview really uses that store.
     #[cfg(target_os = "macos")]
-    for w in tauri::Manager::webview_windows(app).values() {
-        let _ = w.with_webview(|wv| {
+    for w in windows.values() {
+        let left = left.clone();
+        let _ = w.with_webview(move |wv| {
             if !mac::uses_default_store(wv.inner()) {
                 PROXY_SET.store(false, std::sync::atomic::Ordering::SeqCst);
                 eprintln!("dashboard proxy not in place: a webview has its own data store");
@@ -607,12 +650,13 @@ pub fn engine_switches_through(app: &tauri::App, proxy: &str) {
                 PROXY_SET.store(false, std::sync::atomic::Ordering::SeqCst);
                 eprintln!("dashboard DNS prefetch not turned off: this WebKit has no switch for it");
             }
+            finished(&left);
         });
     }
     #[cfg(not(target_os = "linux"))]
     let _ = proxy;
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    let _ = app;
+    let _ = (left, finished);
 }
 
 /// "http://host:port" as (host, port).

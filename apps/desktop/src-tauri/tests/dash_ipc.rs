@@ -46,15 +46,16 @@ fn listen(label: &'static str) -> u16 {
     let port = l.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for c in l.incoming().flatten() {
-            // A preconnect sends nothing. A request without a browser's User-Agent is some other
-            // program on this machine (a port prober visits every new listener): not counted.
+            // A preconnect sends nothing. Any other request without a browser's User-Agent is
+            // some other program on this machine (a port prober visits every new listener).
             let _ = c.set_read_timeout(Some(Duration::from_millis(500)));
             let mut buf = [0u8; 2048];
             let n = std::io::Read::read(&mut &c, &mut buf).unwrap_or(0);
             let text = String::from_utf8_lossy(&buf[..n]).to_string();
             let line = text.lines().next().unwrap_or("").to_string();
             let browser = text.lines().any(|h| h.to_ascii_lowercase().starts_with("user-agent:") && h.contains("Mozilla"));
-            if n > 0 && !browser {
+            // CONNECT is the engine using the proxy (WebKit sends it without a User-Agent).
+            if n > 0 && !browser && !line.starts_with("CONNECT ") {
                 println!("listener {label}: ignored a non-browser request ({line})");
                 continue;
             }
@@ -184,7 +185,7 @@ addEventListener("message", (e) => {{ if (e.data && e.data.probe === "done") rep
     let app = tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol(desktop_lib::dash_frame::SCHEME, move |_ctx, req, responder| {
             let ws = ws2.clone();
-            std::thread::spawn(move || responder.respond(desktop_lib::dash_frame::respond(&ws, &req, cfg!(windows))));
+            std::thread::spawn(move || responder.respond(desktop_lib::dash_frame::respond_when_switched(&ws, &req, cfg!(windows))));
         })
         .register_uri_scheme_protocol("probe-host", move |_ctx, _req| {
             tauri::http::Response::builder().header("Content-Type", "text/html; charset=utf-8").body(page.clone().into_bytes()).unwrap()
