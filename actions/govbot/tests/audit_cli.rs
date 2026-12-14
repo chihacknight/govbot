@@ -581,6 +581,8 @@ fn executives_show_only_what_the_records_show_for_their_office() {
     write(&data.join("roster/executive/il.json"), &serde_json::json!({"schema": 1, "state": "il", "generated_at": "x", "officials": [
         official("governor", "state", "il", "Gus Governor", "2019-01-14", "2099-01-04"),
         official("comptroller", "state", "il", "Cara Comptroller", "", "2099-01-10"),
+        // The next term, published ahead of the handover.
+        official("comptroller", "state", "il", "Nell Next", "2099-01-11", "2103-01-12"),
         official("treasurer", "state", "il", "Old Treasurer", "", "2026-01-01"),
         official("mayor", "city", "chi", "Max Mayor", "2023-05-15", "2099-05-16")]}).to_string());
 
@@ -647,6 +649,8 @@ fn executives_show_only_what_the_records_show_for_their_office() {
     let comp = by("comptroller");
     assert_eq!(comp["covered"], false, "{comp}");
     assert_eq!(comp["did"].as_array().unwrap().len(), 0);
+    assert_eq!(comp["official"]["name"], "Cara Comptroller", "a term that hasn't started isn't shown: {ex}");
+    assert!(!ex["notes"].to_string().contains("Nell Next"), "nor noted as stale: {ex}");
     assert!(by("treasurer").is_null(), "an ended term is not shown as in office: {ex}");
     assert!(ex["notes"].to_string().contains("Old Treasurer"), "{ex}");
 }

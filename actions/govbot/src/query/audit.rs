@@ -817,6 +817,11 @@ fn executives_at(req: &AuditRequest, ward_only: bool, today: chrono::NaiveDate) 
                 continue;
             }
             if !o.in_office(&today) {
+                // A term that hasn't started (the roster carries the next one ahead of a
+                // handover) is simply not shown yet; one that ended means the roster is stale.
+                if o.start.as_str() > today.as_str() {
+                    continue;
+                }
                 notes.push(format!("{} ({}) is in the downloaded roster with a term that ended {}, so they are left out until the roster is refreshed.", o.name, o.label, o.end));
                 continue;
             }

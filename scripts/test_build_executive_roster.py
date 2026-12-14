@@ -195,6 +195,31 @@ class Due(unittest.TestCase):
             self.assertEqual(r.main(["--people-dir", str(root / "people"), "--extra", str(extra), "--outdir", str(out)]), 3)
             self.assertTrue((out / "il.json").exists(), "the current entries are still written")
 
+    def test_the_next_term_checked_in_is_published_ahead_and_ends_the_warning(self):
+        nxt = """- office: comptroller
+  label: Comptroller
+  place: il
+  level: state
+  name: Nell Next
+  start: "2027-01-11"
+  end: "2031-01-12"
+  source_url: https://elections.example.gov/
+  source_note: certified results
+  checked: "2026-12-14"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _yml(root / "people", "data/il/executive/Jay-Governor.yml", GOV)
+            extra = root / "extra.yml"
+            extra.write_text(EXTRA + nxt, encoding="utf-8")
+            soon = r.check_due(extra, "2026-12-20")
+            self.assertFalse(any("Cara Comptroller" in x for x in soon), soon)
+            self.assertFalse(any("Nell Next" in x for x in soon), soon)
+            comp = lambda day: [e["name"] for e in r.build(root / "people", None, extra, day)["il"] if e["office"] == "comptroller"]
+            self.assertEqual(comp("2026-12-20"), ["Cara Comptroller", "Nell Next"], "both terms, in term order")
+            self.assertEqual(comp("2027-01-11"), ["Nell Next"], "the ended term drops out")
+            self.assertFalse(any("Cara" in x for x in r.check_due(extra, "2027-02-01")), "an ended term with its successor in needs no warning")
+
 
 if __name__ == "__main__":
     unittest.main()
