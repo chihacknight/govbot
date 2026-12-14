@@ -29,7 +29,7 @@
 
     <p class="gb-note" id="gaps" hidden>
       This only covers roll calls in the Illinois sessions you have downloaded. A voice vote leaves no record of who voted, so it is not counted.
-      Votes are matched to a legislator by name, and a bill is sorted into an issue by Govbot's tagging of its text, which can miss a bill or include one that is only close.
+      Votes are matched to a legislator by the names the list of officials gives for them, and a bill is sorted into an issue by Govbot's tagging of its text, which can miss a bill or include one that is only close.
       Open a Source button to read the roll call itself.
     </p>
   </main>
@@ -72,12 +72,14 @@
       function readOne(person, issue) {
         return govbot.query("legislation-il", {
           type: "votes",
-          filter: { person: person.name, tag: issue.slug },
+          // The roster's id when there is one: govbot then tries every name the roster gives them.
+          filter: { person: idOf(person), tag: issue.slug },
           limit: LIMIT
         });
       }
 
       function personName(p) { return p.name == null ? "" : String(p.name); }
+      function idOf(p) { return typeof p.ocd_person === "string" && p.ocd_person.indexOf("ocd-person/") === 0 ? p.ocd_person : personName(p); }
       function seat(p) { return (p.chamber === "upper" ? "State senator" : "State representative") + ", district " + p.district; }
 
       function showWho(people) {
@@ -145,6 +147,15 @@
           th.appendChild(document.createTextNode(personName(p)));
           th.appendChild(el("small", seat(p)));
           tr.appendChild(th);
+          // Not found in the records is not the same as no roll calls: say so instead of 0.
+          if (res.person && res.person.matched === false) {
+            var miss = el("td", "Not matched in the roll calls");
+            miss.colSpan = 4;
+            tr.appendChild(miss);
+            body.appendChild(tr);
+            notes.push("Govbot could not find " + personName(p) + " in the downloaded roll calls under any name it has for them, so their votes are not counted here. This is a gap in matching names, not a sign they did not vote.");
+            return;
+          }
           [["yes", "Voted yes"], ["no", "Voted no"], ["other", "Other"]].forEach(function (k) {
             var td = el("td");
             var n = el("span", "", "num");
@@ -250,9 +261,11 @@
               holder.appendChild(issueCard(is, people, all.slice(i * people.length, (i + 1) * people.length)));
             });
             var last = all.length ? all[all.length - 1].catalog : cat;
+            // A votes answer's `modified` is its newest roll call.
+            var through = all.length && last && last.modified;
             var when = last && (last.fetched_at || last.modified);
             var holds = last && last.coverage && last.coverage.holds;
-            say("Data from " + (when ? when : "an unknown date") + "." + (holds ? " " + holds : ""));
+            say((through ? "Roll calls through " + through : "Data from " + (when ? when : "an unknown date")) + "." + (holds ? " " + holds : ""));
             done();
           });
         });

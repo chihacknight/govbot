@@ -955,7 +955,7 @@ fn by_bioguide(pol: &Politician, row: &names::RawVoteRow) -> bool {
 }
 
 /// A name without accents or case: "Barragán" and "barragan" are one.
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     let mut out = String::new();
     for c in s.trim().to_lowercase().chars() {
         match c {
@@ -1039,9 +1039,26 @@ fn resolve(pol: &Politician, index: Option<&NameIndex>, aliases: &[String], fami
     let mut names: Vec<String> = aliases.iter().filter(|a| a.contains('(')).cloned().collect();
     names.push(pol.name.clone());
     names.extend(aliases.iter().filter(|a| !a.contains('(')).cloned());
+    let (found, ambiguous) = resolve_spellings(index, &names, family);
+    if let Some(m) = found {
+        return (Some(m), None);
+    }
+    let why = if ambiguous {
+        format!("{} could be more than one person in the records, so nothing was attributed.", pol.name)
+    } else {
+        format!("{} does not appear by name in the downloaded bills or roll calls.", pol.name)
+    };
+    (None, Some(why))
+}
+
+/// One person known by several spellings (a roster's name and `other_names`): the first spelling
+/// that matches at medium confidence or better, with each later one that matches and carries the
+/// person's surname (`family`, or its part before a hyphen) added as an extra spelling, keeping its
+/// own method and confidence. `ambiguous`: some spelling matched more than one person.
+pub(crate) fn resolve_spellings(index: &NameIndex, names: &[String], family: &str) -> (Option<NameMatch>, bool) {
     let mut ambiguous = false;
     let mut found: Option<NameMatch> = None;
-    for n in &names {
+    for n in names {
         let m = index.resolve(n);
         if m.is_attributable(Confidence::Medium) {
             match &mut found {
@@ -1067,15 +1084,7 @@ fn resolve(pol: &Politician, index: Option<&NameIndex>, aliases: &[String], fami
             ambiguous = true;
         }
     }
-    if let Some(m) = found {
-        return (Some(m), None);
-    }
-    let why = if ambiguous {
-        format!("{} could be more than one person in the records, so nothing was attributed.", pol.name)
-    } else {
-        format!("{} does not appear by name in the downloaded bills or roll calls.", pol.name)
-    };
-    (None, Some(why))
+    (found, ambiguous)
 }
 
 #[cfg(test)]

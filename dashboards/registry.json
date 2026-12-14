@@ -4,7 +4,7 @@
     {
       "id": "my-legislators-votes",
       "name": "My legislators' votes",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "author": "Govbot",
       "description": "How my Illinois state representative and senator voted on my issues, with the roll call behind every number.",
       "catalogs": [
@@ -17,12 +17,12 @@
         "location",
         "issues"
       ],
-      "size_bytes": 26813,
+      "size_bytes": 27858,
       "files": [
         {
           "path": "dashboard.json",
           "size": 408,
-          "sha256": "2190b43b0db1f2bb6610ba20893373bce70d5ef17fed1589b00e1af6f530a0a7"
+          "sha256": "de621309fc19da23bb72b3a1797453b2a9e765de13c0c62d6bbdcc79c7fc70fe"
         },
         {
           "path": "govbot.css",
@@ -36,8 +36,8 @@
         },
         {
           "path": "index.html",
-          "size": 12261,
-          "sha256": "8ad619f1bc2a9995dd7630b6daf2ee67a4fdb19f8121542471fe4d96835bc064"
+          "size": 13306,
+          "sha256": "e2169cd1feac6519f3cf0c65f4050af71cb5b51be22a1c014cd0b1b422a03b4a"
         }
       ],
       "icon": "vote"

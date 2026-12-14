@@ -720,3 +720,28 @@ fn votes_from_the_index_match_a_direct_read() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!repo.exists() && !index.exists());
 }
+
+#[test]
+fn votes_say_whether_the_person_matched_and_how_new_the_roll_calls_are() {
+    let ws = workspace();
+    let data = wy_with_votes();
+    let summary = |args: &[&str]| -> Value {
+        let (out, err, code) = govbot_with_data(data.path(), ws.path(), args);
+        assert_eq!(code, 0, "{args:?}: {err}");
+        serde_json::from_str::<Value>(&out).unwrap()["summary"].clone()
+    };
+    let all = summary(&["query", "votes", "--jurisdiction", "wy"]);
+    assert_eq!(all["data_through"], "2026-02-15", "{all}");
+    assert!(all.get("person_match").is_none(), "{all}");
+
+    let jones = summary(&["query", "votes", "--jurisdiction", "wy", "--person", "Jones", "--session", "2025"]);
+    assert_eq!(jones["person_match"]["matched"], true, "{jones}");
+    // The newest roll call read, not Jones's own (2025-02-15).
+    assert_eq!(jones["data_through"], "2025-03-01", "{jones}");
+
+    // Not found is said, so a page doesn't show it as no votes; the date is still given.
+    let nobody = summary(&["query", "votes", "--jurisdiction", "wy", "--person", "Nobody Atall"]);
+    assert_eq!(nobody["person_match"]["matched"], false, "{nobody}");
+    assert_eq!(nobody["person_match"]["query"], "Nobody Atall", "{nobody}");
+    assert_eq!(nobody["data_through"], "2026-02-15", "{nobody}");
+}

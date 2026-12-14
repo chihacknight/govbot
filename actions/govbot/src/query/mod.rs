@@ -28,6 +28,7 @@ use std::path::PathBuf;
 pub use names::{Confidence, MatchMethod, NameIndex, NameMatch};
 pub use ocd::{District, Jurisdiction};
 use scan::{BillRecord, ControlFlow, VoteEventRecord};
+use crate::roster;
 
 /// The things a caller can ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -506,8 +507,8 @@ fn query_bills(request: &QueryRequest) -> Result<(Vec<Value>, usize, Vec<String>
     let person_match = match request.person.as_deref() {
         Some(person) => {
             let index = build_sponsor_index(request)?;
-            let resolved = index.resolve(person);
-            caveats.extend(describe_match(person, &resolved, request.min_confidence));
+            let (resolved, said) = resolve_person(request, &index, person);
+            caveats.extend(said);
             Some(resolved)
         }
         None => None,
@@ -864,18 +865,34 @@ fn query_votes(request: &QueryRequest) -> Result<(Vec<Value>, usize, Vec<String>
     let person_match = match request.person.as_deref() {
         Some(person) => {
             let index = build_voter_index(request)?;
-            let resolved = index.resolve(person);
-            caveats.extend(describe_match(person, &resolved, request.min_confidence));
+            let (resolved, said) = resolve_person(request, &index, person);
+            caveats.extend(said);
             Some(resolved)
         }
         None => None,
     };
+    // Said in the summary, so a page can tell "not matched" from "no roll calls".
+    let person_json = |m: &NameMatch| {
+        json!({
+            "query": request.person,
+            "matched": m.is_attributable(request.min_confidence),
+            "method": m.method,
+            "confidence": m.confidence,
+        })
+    };
 
     if let Some(resolved) = &person_match {
         if !resolved.is_attributable(request.min_confidence) {
-            return Ok((Vec::new(), 0, caveats, summary.to_json()));
+            let mut out = summary.to_json();
+            out["person_match"] = person_json(resolved);
+            if let Some(date) = newest_vote_date(request)? {
+                out["data_through"] = json!(date);
+            }
+            return Ok((Vec::new(), 0, caveats, out));
         }
     }
+    // The newest roll call read, whatever the filters: the data's own date.
+    let mut data_through: Option<String> = None;
 
     // (topic score, start date, row); the score is 0.0 without a tag. Pruned to
     // the first `limit` in output order as it grows; see `keep_newest`.
@@ -917,6 +934,9 @@ fn query_votes(request: &QueryRequest) -> Result<(Vec<Value>, usize, Vec<String>
                     }
                     let mut events_in_scope = 0usize;
                     for event in events {
+                        if data_through.as_deref().is_none_or(|d| event.start_date.as_str() > d) {
+                            data_through = Some(event.start_date.clone());
+                        }
                         let person_vote = match person_match.as_ref() {
                             Some(resolved) => {
                                 let scope = vote_scope(jurisdiction, &event.chamber, &session_id);
@@ -1015,7 +1035,144 @@ fn query_votes(request: &QueryRequest) -> Result<(Vec<Value>, usize, Vec<String>
     sort_newest_first(&mut results);
     results.truncate(request.limit);
     let results = results.into_iter().map(|(_, _, row)| row).collect();
-    Ok((results, total, caveats, summary.to_json()))
+    let mut out = summary.to_json();
+    if let Some(m) = &person_match {
+        out["person_match"] = person_json(m);
+    }
+    if let Some(date) = data_through {
+        out["data_through"] = json!(date);
+    }
+    Ok((results, total, caveats, out))
+}
+
+/// The newest roll call in scope (its `start_date`), with no filter applied.
+fn newest_vote_date(request: &QueryRequest) -> Result<Option<String>> {
+    let mut newest: Option<String> = None;
+    for jurisdiction in &request.jurisdictions {
+        for session_id in sessions_in_scope(request, jurisdiction) {
+            for_each_bill_votes(request, jurisdiction, &session_id, |_, events| {
+                for e in events {
+                    if newest.as_deref().is_none_or(|d| e.start_date.as_str() > d) {
+                        newest = Some(e.start_date);
+                    }
+                }
+                Ok(ControlFlow::Continue)
+            })?;
+        }
+    }
+    Ok(newest)
+}
+
+/// Every person the rosters on this computer list for the places asked about
+/// (`<govbot_data>/roster/<code>.json`, saved by `govbot roster`; Congress is `us`).
+fn rostered_people(request: &QueryRequest) -> Vec<roster::Person> {
+    let data = request.repos_dir.parent().unwrap_or(&request.repos_dir);
+    request
+        .jurisdictions
+        .iter()
+        .filter_map(|j| roster::load_roster(data, if j.locale == "usa" { "us" } else { &j.locale }).ok())
+        .flat_map(|r| r.people)
+        .collect()
+}
+
+/// The one rostered person `person` names: by `ocd-person/...` id, or by a name that is theirs
+/// (their `name` or one of their `other_names`, in either order, ignoring case and accents).
+/// `None` when none does, or the name is more than one person's.
+fn roster_person<'a>(people: &'a [roster::Person], person: &str) -> Option<&'a roster::Person> {
+    if person.starts_with("ocd-person/") {
+        return people.iter().find(|p| p.ocd_person == person);
+    }
+    let key = names::normalize(person).key();
+    if key.is_empty() {
+        return None;
+    }
+    let mut theirs = people
+        .iter()
+        .filter(|p| std::iter::once(&p.name).chain(&p.other_names).any(|n| names::normalize(n).key() == key));
+    let first = theirs.next()?;
+    theirs.all(|p| p.ocd_person == first.ocd_person).then_some(first)
+}
+
+/// `--person` against the names in the records: an `ocd-person/...` id or a name. When a roster
+/// lists the person, every spelling it gives is tried (Congress's member id first), so "Mike
+/// Simmons-Gessesse" also finds roll calls that say "Simmons, Mike". If none matches and the
+/// surname is hyphenated, each part of it is tried once more (not one another rostered person
+/// has as a surname), at medium confidence at most. Returns the match and what to say about it.
+fn resolve_person(request: &QueryRequest, index: &NameIndex, person: &str) -> (NameMatch, Vec<String>) {
+    let min = request.min_confidence;
+    let people = rostered_people(request);
+    let listed = roster_person(&people, person);
+    if person.starts_with("ocd-person/") && listed.is_none() {
+        return (
+            NameMatch::unmatched(),
+            vec![format!(
+                "No list of officials on this computer has {person}, so nothing could be matched to \
+                 them. Update the place's data (`govbot roster`), or give their name."
+            )],
+        );
+    }
+    let shown = listed.map_or(person, |p| p.name.as_str());
+    let (spellings, family, given) = match listed {
+        Some(p) => {
+            let mut all: Vec<String> = p.bioguide.iter().cloned().collect();
+            all.push(p.name.clone());
+            all.extend(p.other_names.iter().cloned());
+            (all, p.family.clone(), p.given.clone())
+        }
+        None => {
+            let n = names::normalize(person);
+            let family = n.surname().unwrap_or_default().to_string();
+            let given = n.tokens[..n.tokens.len().saturating_sub(1)].join(" ");
+            (vec![person.to_string()], family, given)
+        }
+    };
+
+    if let (Some(found), _) = audit::resolve_spellings(index, &spellings, &family) {
+        let mut said = describe_match(shown, &found, min);
+        if listed.is_some() && !index.resolve(shown).is_attributable(Confidence::Medium) {
+            said.push(format!(
+                "\"{shown}\" isn't in the records under that name; matched through the other \
+                 names the list of officials gives for them ({}).",
+                found.candidates.iter().chain(found.extra_spellings.keys()).cloned().collect::<Vec<_>>().join(", ")
+            ));
+        }
+        return (found, said);
+    }
+
+    // A hyphenated surname the records shorten ("Simmons" for Simmons-Gessesse).
+    let others: HashSet<String> = people
+        .iter()
+        .filter(|p| listed.is_none_or(|l| l.ocd_person != p.ocd_person))
+        .map(|p| audit::fold(&p.family))
+        .collect();
+    if family.contains('-') && !given.trim().is_empty() {
+        for part in family.split('-').filter(|p| !p.is_empty() && !others.contains(&audit::fold(p))) {
+            let tried = format!("{} {part}", given.trim());
+            // Only someone with the same first initial ("Mike Simmons" is not "Ann Simmons").
+            let initial = names::normalize(&given).tokens.first().and_then(|t| t.chars().next());
+            let agrees = |c: &String| names::normalize(c).given_initial().is_none_or(|i| Some(i) == initial);
+            if let (Some(mut found), _) = audit::resolve_spellings(index, std::slice::from_ref(&tried), part) {
+                if !found.candidates.iter().chain(found.extra_spellings.keys()).all(agrees) {
+                    continue;
+                }
+                found.confidence = found.confidence.min(Confidence::Medium);
+                for (_, c) in found.extra_spellings.values_mut() {
+                    *c = (*c).min(Confidence::Medium);
+                }
+                let mut said = describe_match(shown, &found, min);
+                said.push(format!(
+                    "\"{shown}\" isn't in the records under that name; matched as \"{}\", one part \
+                     of the hyphenated surname, so at medium confidence. Say so when reporting it.",
+                    found.candidates.join("\", \"")
+                ));
+                return (found, said);
+            }
+        }
+    }
+
+    let direct = index.resolve(shown);
+    let said = describe_match(shown, &direct, min);
+    (direct, said)
 }
 
 /// The row in `event` cast by the resolved person, if any. A surname-only
@@ -2410,5 +2567,100 @@ mod tests {
         let caveats = describe_match("Brown, L", &resolved, Confidence::Medium);
         assert_eq!(caveats.len(), 1);
         assert!(caveats[0].contains("(\"Brown\") and were left out"));
+    }
+}
+
+#[cfg(test)]
+mod person_tests {
+    use super::*;
+
+    const SCOPE: &str = "il|upper|104th";
+
+    /// A request for Illinois over a Govbot folder with `people` as its roster (none if empty).
+    fn request_with(dir: &std::path::Path, people: Value) -> QueryRequest {
+        if people.as_array().is_some_and(|p| !p.is_empty()) {
+            std::fs::create_dir_all(dir.join("roster")).unwrap();
+            let roster = json!({ "schema": 1, "state": "il", "generated_at": "2026-12-01T00:00:00Z", "people": people });
+            std::fs::write(dir.join("roster/il.json"), roster.to_string()).unwrap();
+        }
+        QueryRequest {
+            kind: QueryKind::Votes,
+            repos_dir: dir.join("repos"),
+            tags_dir: PathBuf::new(),
+            jurisdictions: vec![Jurisdiction::new("il")],
+            session: None,
+            identifier: None,
+            person: None,
+            tag: None,
+            min_score: None,
+            min_confidence: Confidence::Medium,
+            text: None,
+            subject: None,
+            limit: 20,
+            motion: None,
+            chamber: None,
+        }
+    }
+
+    fn senator(id: &str, given: &str, family: &str, other_names: &[&str]) -> Value {
+        json!({ "ocd_person": id, "name": format!("{given} {family}"), "given": given, "family": family,
+                "other_names": other_names, "chamber": "upper", "district": "7" })
+    }
+
+    /// Illinois writes its senators "Simmons, Mike" in committee and "Simmons" on the floor.
+    fn records(extra: &[&str]) -> NameIndex {
+        let mut index = NameIndex::new();
+        for name in ["Simmons, Mike", "Simmons", "Joyce, Patrick"].iter().chain(extra) {
+            index.insert_vote(name, Some(SCOPE), "");
+        }
+        index
+    }
+
+    #[test]
+    fn a_rostered_person_is_found_under_the_other_names_the_roster_gives() {
+        let dir = tempfile::tempdir().unwrap();
+        let mike = senator("ocd-person/mike", "Mike", "Simmons-Gessesse", &["Simmons, Mike", "Mike Simmons"]);
+        let req = request_with(dir.path(), json!([mike, senator("ocd-person/pat", "Patrick", "Joyce", &[])]));
+        let index = records(&[]);
+        for asked in ["Mike Simmons-Gessesse", "Simmons-Gessesse, Mike", "ocd-person/mike"] {
+            let (m, said) = resolve_person(&req, &index, asked);
+            assert!(m.is_attributable(Confidence::Medium), "{asked}: {m:?}");
+            assert!(m.knows("Simmons, Mike"), "{asked}: {m:?}");
+            assert!(said.iter().any(|s| s.contains("other names")), "{asked}: {said:?}");
+        }
+        // An id no roster lists matches nobody, and says why.
+        let (m, said) = resolve_person(&req, &index, "ocd-person/nobody");
+        assert!(!m.is_attributable(Confidence::Medium));
+        assert!(said[0].contains("No list of officials"), "{said:?}");
+        // A name matched directly says nothing extra.
+        let (m, said) = resolve_person(&req, &index, "Patrick Joyce");
+        assert!(m.knows("Joyce, Patrick"));
+        assert!(!said.iter().any(|s| s.contains("other names")), "{said:?}");
+    }
+
+    #[test]
+    fn without_a_roster_a_hyphenated_surname_is_tried_by_part_at_medium_confidence() {
+        let dir = tempfile::tempdir().unwrap();
+        let req = request_with(dir.path(), json!([]));
+        let (m, said) = resolve_person(&req, &records(&[]), "Mike Simmons-Gessesse");
+        assert!(m.knows("Simmons, Mike"), "{m:?}");
+        assert_eq!(m.confidence, Confidence::Medium);
+        assert!(said.iter().any(|s| s.contains("hyphenated")), "{said:?}");
+
+        // Not someone else with that surname part.
+        let mut ann = NameIndex::new();
+        ann.insert_vote("Simmons, Ann", Some(SCOPE), "");
+        let (m, _) = resolve_person(&req, &ann, "Mike Simmons-Gessesse");
+        assert!(!m.is_attributable(Confidence::Medium), "{m:?}");
+    }
+
+    #[test]
+    fn a_part_that_is_another_rostered_persons_surname_is_not_tried() {
+        let dir = tempfile::tempdir().unwrap();
+        // The roster has Mike under his full surname only, and a different senator Simmons.
+        let mike = senator("ocd-person/mike", "Mike", "Simmons-Gessesse", &[]);
+        let req = request_with(dir.path(), json!([mike, senator("ocd-person/mo", "Morgan", "Simmons", &[])]));
+        let (m, _) = resolve_person(&req, &records(&["Simmons, Morgan"]), "Mike Simmons-Gessesse");
+        assert!(!m.is_attributable(Confidence::Medium), "{m:?}");
     }
 }

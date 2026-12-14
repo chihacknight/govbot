@@ -42,7 +42,13 @@ export type CatalogInfo = { id: string; installed: boolean; types: string[]; upd
 export type CatalogStamp = { id: string; modified: string | null; fetched_at: string | null; coverage: Coverage };
 export type QueryRequest = { type: string; filter?: Record<string, unknown>; sort?: unknown; limit: number; offset: number };
 /** What the catalog layer answers; the bridge adds the coverage to the stamp it passes on. */
-export type QueryResult = { rows: Record<string, unknown>[]; total: number; catalog?: { id?: string; modified?: string | null; fetched_at?: string | null } };
+export type QueryResult = {
+  rows: Record<string, unknown>[];
+  total: number;
+  catalog?: { id?: string; modified?: string | null; fetched_at?: string | null };
+  /** Votes filtered by `person`: whether govbot found them in the records. */
+  person?: { query?: unknown; matched?: unknown };
+};
 export type Settings = {
   location?: { state: string; districts: { ocd: string; kind: string; name: string }[] };
   issues?: { slug: string; label: string }[];
@@ -326,7 +332,9 @@ export function createBridge(deps: HostDeps, ledger = new Ledger()) {
       ledger.rows.set(_id, { catalog: stamp, row: held });
       return held;
     });
-    return { rows, total: res.total, catalog: stamp };
+    // Only these two fields, as the catalog layer gives them for a `person` filter.
+    const person = isPlain(res.person) && typeof res.person.matched === "boolean" ? { query: typeof res.person.query === "string" ? res.person.query : null, matched: res.person.matched } : undefined;
+    return person ? { rows, total: res.total, catalog: stamp, person } : { rows, total: res.total, catalog: stamp };
   }
 
   function show(msg: Record<string, unknown>) {
