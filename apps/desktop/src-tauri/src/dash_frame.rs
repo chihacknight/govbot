@@ -602,6 +602,9 @@ pub fn engine_switches_through(app: &tauri::App, proxy: &str) {
             // proxy and despite `X-DNS-Prefetch-Control: off` (macOS CI, 2026-12-14). Its only
             // switch is WebKit's private DNS-prefetching preference.
             if !mac::dns_prefetch_off(wv.inner()) {
+                // Without it a dashboard's dns-prefetch name is looked up past the proxy, so the
+                // Mac isn't behind it after all.
+                PROXY_SET.store(false, std::sync::atomic::Ordering::SeqCst);
                 eprintln!("dashboard DNS prefetch not turned off: this WebKit has no switch for it");
             }
         });
@@ -640,11 +643,13 @@ mod mac {
     type EndpointCreateHost = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut c_void;
     type ProxyCreateHttpConnect = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
     type ProxyAddExcluded = unsafe extern "C" fn(*mut c_void, *const c_char);
+    type ProxySetFailover = unsafe extern "C" fn(*mut c_void, bool);
 
     struct Network {
         endpoint: EndpointCreateHost,
         proxy: ProxyCreateHttpConnect,
         exclude: ProxyAddExcluded,
+        failover: ProxySetFailover,
     }
 
     fn network() -> Option<Network> {
@@ -659,6 +664,7 @@ mod mac {
                 endpoint: std::mem::transmute::<*mut c_void, EndpointCreateHost>(sym(c"nw_endpoint_create_host")?),
                 proxy: std::mem::transmute::<*mut c_void, ProxyCreateHttpConnect>(sym(c"nw_proxy_config_create_http_connect")?),
                 exclude: std::mem::transmute::<*mut c_void, ProxyAddExcluded>(sym(c"nw_proxy_config_add_excluded_domain")?),
+                failover: std::mem::transmute::<*mut c_void, ProxySetFailover>(sym(c"nw_proxy_config_set_failover_allowed")?),
             })
         }
     }
@@ -722,6 +728,9 @@ mod mac {
             for d in &direct {
                 (nw.exclude)(config, d.as_ptr());
             }
+            // Network.framework's default is to go direct when the proxy can't be reached, and
+            // this proxy is never reachable: without this every connection would go straight out.
+            (nw.failover)(config, false);
             let list: *mut AnyObject = msg_send![class!(NSArray), arrayWithObject: config as *mut AnyObject];
             let _: () = msg_send![store, setProxyConfigurations: list];
         }

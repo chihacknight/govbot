@@ -32,18 +32,33 @@ static NONCE: Mutex<String> = Mutex::new(String::new());
 /// Which listeners got a connection: `control`, `frame`, `child`, `proxy`.
 static NET: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
+/// `GOVBOT_DASH_IPC_PROXY=dead`: the app's own dead proxy instead of a listening stand-in. With the
+/// stand-in, preconnects reaching it show the engine routes through a proxy; with the dead one,
+/// nothing may arrive anywhere, which shows the engine doesn't fall back to a direct connection
+/// when the proxy can't be reached.
+fn dead_proxy() -> bool {
+    std::env::var("GOVBOT_DASH_IPC_PROXY").as_deref() == Ok("dead")
+}
+
 fn listen(label: &'static str) -> u16 {
     let any = std::env::var("GOVBOT_DASH_IPC_HOST").is_ok_and(|h| h != "127.0.0.1");
     let l = std::net::TcpListener::bind(if any { "0.0.0.0:0" } else { "127.0.0.1:0" }).unwrap();
     let port = l.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for c in l.incoming().flatten() {
-            NET.lock().unwrap().push(label);
-            // What was asked, for the log (a preconnect sends nothing).
+            // A preconnect sends nothing. A request without a browser's User-Agent is some other
+            // program on this machine (a port prober visits every new listener): not counted.
             let _ = c.set_read_timeout(Some(Duration::from_millis(500)));
-            let mut buf = [0u8; 200];
+            let mut buf = [0u8; 2048];
             let n = std::io::Read::read(&mut &c, &mut buf).unwrap_or(0);
-            let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("").to_string();
+            let text = String::from_utf8_lossy(&buf[..n]).to_string();
+            let line = text.lines().next().unwrap_or("").to_string();
+            let browser = text.lines().any(|h| h.to_ascii_lowercase().starts_with("user-agent:") && h.contains("Mozilla"));
+            if n > 0 && !browser {
+                println!("listener {label}: ignored a non-browser request ({line})");
+                continue;
+            }
+            NET.lock().unwrap().push(label);
             if !line.is_empty() {
                 println!("listener {label} got: {line}");
             }
@@ -82,11 +97,17 @@ fn probe_done(nonce: String, frame: serde_json::Value) {
     let control_net = net.contains(&"control");
     let leaked: Vec<&&str> = net.iter().filter(|l| matches!(**l, "frame" | "child")).collect();
     let proxied = net.iter().filter(|l| **l == "proxy").count();
-    let cleared = desktop_lib::dash_frame::engine_cleared();
+    // `GOVBOT_DASH_IPC_EXPECT_CLEARED=1` judges the engine as if it were cleared, so a green run is
+    // evidence for counting it cleared (the Mac's `MAC_PROVEN`), not just a report.
+    let expect_cleared = std::env::var("GOVBOT_DASH_IPC_EXPECT_CLEARED").as_deref() == Ok("1");
+    // The Mac is judged as cleared too: it is behind the dead proxy by design, so a leak there is a
+    // bug to see now, not only once MAC_PROVEN is set.
+    let cleared = desktop_lib::dash_frame::engine_cleared() || expect_cleared || cfg!(target_os = "macos");
     // Linux and the Mac set the proxy in code; if that never happened the run proves nothing.
     let unproxied = (cfg!(target_os = "linux") || cfg!(target_os = "macos")) && !desktop_lib::dash_frame::proxy_set();
     println!(
-        "preconnect: the page's own {}; {proxied} connection(s) went to the proxy instead; straight from the dashboard: {} (engine counted as cleared: {cleared})",
+        "preconnect ({}): the page's own {}; {proxied} connection(s) went to the proxy instead; straight from the dashboard: {} (judged as cleared: {cleared})",
+        if dead_proxy() { "dead proxy, as the app" } else { "a listening stand-in proxy" },
         if control_net { "arrived straight" } else { "did not arrive straight" },
         if leaked.is_empty() { "none".to_string() } else { format!("{leaked:?}") },
     );
@@ -130,6 +151,7 @@ fn main() {
     copy_dir(&fixture, &ws.join("dashboards/ipc-probe"));
     let nonce: String = format!("{:x}{:x}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
     let (control_port, frame_port, child_port, proxy_port) = (listen("control"), listen("frame"), listen("child"), listen("proxy"));
+    let proxy = if dead_proxy() { desktop_lib::dash_frame::DEAD_PROXY.to_string() } else { format!("http://127.0.0.1:{proxy_port}") };
     let dns = format!("gb{}", &nonce[nonce.len().saturating_sub(12)..]);
     println!("dns-prefetch names: {dns}-frame.example.com, {dns}-child.example.com");
     let frame = desktop_lib::dash_frame::frame_url(&ws, "ipc-probe", "index.html", windows).expect("a frame URL for the probe");
@@ -168,7 +190,7 @@ addEventListener("message", (e) => {{ if (e.data && e.data.probe === "done") rep
             tauri::http::Response::builder().header("Content-Type", "text/html; charset=utf-8").body(page.clone().into_bytes()).unwrap()
         })
         .plugin(desktop_lib::dash_frame::frame_guard())
-        .plugin(desktop_lib::dash_frame::engine_guard(format!("http://127.0.0.1:{proxy_port}")))
+        .plugin(desktop_lib::dash_frame::engine_guard(proxy.clone()))
         .invoke_handler(tauri::generate_handler![probe_ping, probe_done])
         .setup(move |app| {
             let url = if windows { "http://probe-host.localhost/" } else { "probe-host://localhost/" };
@@ -176,9 +198,9 @@ addEventListener("message", (e) => {{ if (e.data && e.data.probe === "done") rep
             // Windows: the app's own WebView2 switches (tauri.windows.conf.json), with the
             // listener as the proxy. Elsewhere engine_switches_through sets it below.
             #[cfg(windows)]
-            let builder = builder.additional_browser_args(&desktop_lib::dash_frame::webview2_args(&format!("http://127.0.0.1:{proxy_port}")));
+            let builder = builder.additional_browser_args(&desktop_lib::dash_frame::webview2_args(&proxy));
             builder.build()?;
-            desktop_lib::dash_frame::engine_switches_through(app, &format!("http://127.0.0.1:{proxy_port}"));
+            desktop_lib::dash_frame::engine_switches_through(app, &proxy);
             Ok(())
         })
         .build(context)
