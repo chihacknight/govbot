@@ -5,6 +5,9 @@
   // as jobs, so they show in the jobs list; Remove says first which dashboards would lose it.
   import { invoke } from "@tauri-apps/api/core";
   import { tick } from "svelte";
+  import { getVersion } from "@tauri-apps/api/app";
+  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { requestCatalogUrl } from "../dashboards/needs.ts";
   import Credit from "../credits/Credit.svelte";
   import { jobs } from "../jobs.svelte";
   import { live } from "../jobs.ts";
@@ -17,6 +20,15 @@
 
   // Only the newest read lands: an older, slower answer never replaces a newer one.
   let reads = 0;
+
+  // "Request a catalog": a GitHub issue, opened in the person's browser.
+  let version = $state<string | null>(null);
+  getVersion().then((v) => (version = v)).catch(() => {});
+  const requestUrl = $derived(requestCatalogUrl({ tab: "Settings", version }));
+  function request(e: MouseEvent) {
+    e.preventDefault();
+    void openUrl(requestUrl);
+  }
   // The row whose action just ended: focus returns to it once the list that shows the result
   // is drawn (it may have moved between "Saved" and "More catalogs").
   let refocus: string | null = null;
@@ -166,6 +178,7 @@
   {:else if !failed}
     <p class="small">Reading what's on this computer…</p>
   {/if}
+  <p class="small">Looking for data Govbot doesn't have? <a href={requestUrl} onclick={request}>Request a catalog<span aria-hidden="true"> ↗</span><span class="sr"> (opens GitHub in your browser)</span></a></p>
 </section>
 
 <style>

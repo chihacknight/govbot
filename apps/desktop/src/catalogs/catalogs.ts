@@ -5,7 +5,8 @@ import type { CreditKind } from "../credits/credits.ts";
 import type { Job } from "../jobs.ts";
 import { size, when } from "../format.ts";
 
-export type UsedBy = { id: string; name: string };
+/** A dashboard that reads it; `required` when it shows "Needs: ..." without it. */
+export type UsedBy = { id: string; name: string; required?: boolean };
 export type Status = {
   installed: boolean;
   supported: boolean;
@@ -91,16 +92,17 @@ export function usedByLine(c: Catalog): string {
   return u.length ? `Used by ${names(u)}` : "No dashboard uses it yet";
 }
 
-/** Live catalogs Home also shows (catalogs.rs EXEC_ORDERS, DONORS): removed, Home stops fetching them. */
-const ON_HOME = new Set(["federal-executive-orders", "fec-donors"]);
-
-/** What removing it would do, said before it is done. */
+/** What removing it would do, said before it is done. A dashboard that requires it shows
+ *  "Needs: ..." until it is back; one that only reads it goes on without it. */
 export function removeWarning(c: Catalog): string {
   const u = c.status.used_by;
-  const home = ON_HOME.has(c.id) ? " Home stops fetching it too." : "";
-  if (!u.length) return `Remove ${c.title} from this computer? No dashboard uses it.${home}`;
-  const they = u.length === 1 ? `${u[0].name} uses it and will show` : `${names(u)} use it and will show`;
-  return `Remove ${c.title} from this computer? ${they} “Needs: ${c.title}” until you add it again.${home}`;
+  if (!u.length) return `Remove ${c.title} from this computer? No dashboard uses it.`;
+  const need = u.filter((d) => d.required);
+  const read = u.filter((d) => !d.required);
+  const says = [];
+  if (need.length) says.push(`${names(need)} ${need.length === 1 ? "needs it and will show" : "need it and will show"} “Needs: ${c.title}” until you add it again.`);
+  if (read.length) says.push(`${names(read)} ${read.length === 1 ? "shows it" : "show it"} only while it is on this computer.`);
+  return `Remove ${c.title} from this computer? ${says.join(" ")}`;
 }
 
 /** The note for a catalog that reads a service with a key of the person's own. */

@@ -9,6 +9,7 @@
 //! - `fetch_quietly` is what a data download calls after it succeeds: a failure there is
 //!   logged and ignored, so a flaky connection never fails the download itself.
 
+use crate::catalogs::{reads_code, EXPLORE, FOR_YOU};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -45,7 +46,11 @@ fn read_roster(file: &Path) -> Result<Option<String>, String> {
 
 #[tauri::command]
 pub async fn people_roster(code: String) -> Result<Option<String>, String> {
-    blocking(move || read_roster(&roster_file(&data_dir(), &code)?)).await
+    blocking(move || {
+        reads_code(&[FOR_YOU, EXPLORE], &code)?;
+        read_roster(&roster_file(&data_dir(), &code)?)
+    })
+    .await
 }
 
 fn fetch_inner(code: &str) -> Result<(), String> {
@@ -69,7 +74,7 @@ fn roster_for(code: &str) -> Option<&str> {
 /// Download the roster for one jurisdiction (and the federal one, which the CLI always adds).
 #[tauri::command]
 pub async fn fetch_roster(code: String) -> Result<(), String> {
-    blocking(move || fetch_inner(&code)).await
+    blocking(move || reads_code(&[FOR_YOU, EXPLORE], &code).and_then(|()| fetch_inner(&code))).await
 }
 
 /// After a successful data download: get that jurisdiction's roster, and never fail.

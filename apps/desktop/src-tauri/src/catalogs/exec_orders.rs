@@ -360,8 +360,10 @@ pub(crate) fn update_job(app: &tauri::AppHandle) -> Result<String, String> {
 /// `refresh` refetches even when the copy on this computer is recent.
 #[tauri::command]
 pub async fn exec_orders(app: tauri::AppHandle, issues: Vec<String>, refresh: bool) -> Result<Value, String> {
-    if blocking(|| super::is_off(super::EXEC_ORDERS)).await {
-        return Err("Executive orders are off: they were removed in Settings > Data. Add them there to see them here.".into());
+    match blocking(|| super::reads(&[super::FOR_YOU], super::EXEC_ORDERS)).await {
+        Err(super::Refused::Off) => return Err("Executive orders are off: they were removed in Settings > Data. Add them there to see them here.".into()),
+        Err(e) => return Err(e.to_string()),
+        Ok(()) => {}
     }
     let presets = blocking(presets).await?;
     let path = cache_path();

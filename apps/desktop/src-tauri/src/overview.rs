@@ -11,7 +11,13 @@ use super::{blocking, read_catalog};
 
 #[tauri::command]
 pub async fn explorer_overview(codes: Vec<String>) -> Result<Value, String> {
-    blocking(move || Ok(overview_each(&codes, read_catalog))).await
+    blocking(move || {
+        for c in &codes {
+            crate::catalogs::reads_code(&[crate::catalogs::EXPLORE], c)?;
+        }
+        Ok(overview_each(&codes, read_catalog))
+    })
+    .await
 }
 
 /// `{ states: [{ code, bills }], failed: [{ code, error }] }` from `read` (read_catalog, or a

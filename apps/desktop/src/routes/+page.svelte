@@ -25,6 +25,7 @@
   import AddDashboard from "../AddDashboard.svelte";
   import DraftBadge from "../dashboards/DraftBadge.svelte";
   import { onDashboardChanged } from "../dashboards/watch.ts";
+  import Needs from "../dashboards/Needs.svelte";
   import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
   import { flagFor } from "../explorer/flags.ts";
 
@@ -737,6 +738,7 @@
 
     <!-- Always mounted, so a setup or its downloads survive a look at another tab. -->
     <div hidden={screen !== "home"}>
+      <Needs dashboard="for-you" tab="For You" shown={screen === "home"} blocks={false} afterPlace {goToData}>
       <Home
         jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name, have: j.parts.some((p) => p.part === "current" && p.cloned) }))}
         download={downloadCurrent}
@@ -751,12 +753,15 @@
           document.getElementById("claude-h")?.focus({ preventScroll: true });
         }}
       />
+      </Needs>
     </div>
     {#if screen === "explorer"}
+      <Needs dashboard="explore" tab="Explore" shown blocks {goToData}>
       <Explorer {places} reading={items === null && !libraryError} folder={folder?.path ?? ""} request={exploreRequest}
         {goToData}
         jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
       />
+      </Needs>
     {:else if screen === "add"}
       <AddDashboard problems={dashList.problems} taken={[...dashList.dashboards.map((d) => d.id), ...dashList.problems.map((p) => p.folder)]} />
     {:else if shownDash}
