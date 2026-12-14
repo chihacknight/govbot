@@ -103,8 +103,12 @@ fn decode(seg: &str) -> Option<String> {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' {
-            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
+            let hex = b.get(i + 1..i + 3)?;
+            // Two hex digits; `from_str_radix` alone would also take `+5`.
+            if !hex.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
+            out.push(u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()?);
             i += 3;
         } else {
             out.push(b[i]);
@@ -345,7 +349,15 @@ fn unescape(s: &str) -> String {
     let c: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len());
     let mut i = 0;
-    let hex = |from: usize, to: usize| -> Option<char> { u32::from_str_radix(&c.get(from..to)?.iter().collect::<String>(), 16).ok().and_then(char::from_u32) };
+    // Hex digits only: `from_str_radix` alone would also take a leading `+` (`\u+052`), which no
+    // browser decodes and `govbot dash check` doesn't either.
+    let hex = |from: usize, to: usize| -> Option<char> {
+        let digits = c.get(from..to)?;
+        if !digits.iter().all(char::is_ascii_hexdigit) {
+            return None;
+        }
+        u32::from_str_radix(&digits.iter().collect::<String>(), 16).ok().and_then(char::from_u32)
+    };
     // How many characters from `from` (at most `max`) pass `ok`.
     let run = |from: usize, max: usize, ok: fn(&char) -> bool| c.get(from..).map_or(0, |t| t.iter().take(max).take_while(|x| ok(x)).count());
     while i < c.len() {
@@ -1552,6 +1564,10 @@ mod tests {
         assert_eq!(unescape("\\u{52}\\u{}\\u{123456789}&#82;&#x52&#;"), "R\\u{}\\u{123456789}RR&#;");
         // leading zeros, octal and runs far longer than any real number
         assert_eq!(unescape("\\u{00000052}&#0000000082;&#x00000052;\\122\\x52"), "RRRRR");
+        // A `+` is not a hex digit, whatever `from_str_radix` accepts.
+        assert_eq!(unescape("\\u+052\\x+5"), "\\u+052\\x+5");
+        assert_eq!(decode("a%+5b"), None);
+        assert_eq!(decode("a%52b").as_deref(), Some("aRb"));
         assert_eq!(unescape("\\u{0}\\u{000000}\\u{0000000}"), "\0\0\0");
         assert_eq!(unescape("\\u{1234567}\\u{110000}"), "\\u{1234567}\\u{110000}");
         let long = format!("&#{};", "9".repeat(100_000));
