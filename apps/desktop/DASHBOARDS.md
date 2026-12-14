@@ -150,25 +150,31 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
 
   Because an update could change any of that, `src-tauri/tests/dash_ipc.rs` checks it on every
   Desktop build on each platform: the app's real config, a real webview, and a dashboard frame
-  (and a `srcdoc` child it makes) calling a command by every IPC route, the real key replayed
-  included; no call may reach Rust (`GOVBOT_DASH_IPC_TEST=1 cargo test --test dash_ipc`; it opens
+  calling a command by every IPC route, the real key replayed included (a `srcdoc` child it
+  makes, which would try them too, must be stopped first); no call may reach Rust (`GOVBOT_DASH_IPC_TEST=1 cargo test --test dash_ipc`; it opens
   a window). A unit test pins tauri, tauri-runtime-wry and wry in `Cargo.lock` so a bump stops
   until that probe has run again. Also never give a capability `remote` URLs matching
   `govbot-dash` or any `localhost` host (a test checks): harmless today, a door later.
-- **No WebRTC, as far as the engine allows.** `connect-src` doesn't cover WebRTC or WebTransport,
-  and no shipping engine enforces `webrtc 'block'`:
+- **No WebRTC, and no way out past the CSP that we know of on Linux.** `connect-src` doesn't
+  cover WebRTC, WebTransport, `<link rel=preconnect>` or `<link rel=dns-prefetch>`, and no
+  shipping engine enforces `webrtc 'block'`:
   - a dashboard that names `RTCPeerConnection`, `RTCDataChannel` or `WebTransport` in any file
     (escaped forms and UTF-16 included) does not run at all: Rust refuses its page, the host says
-    why;
-  - a Tauri init script runs first in every frame (the dashboard's page and any `srcdoc` child it
-    makes) and sets those constructors and `webkitRTCPeerConnection` to `undefined`,
-    non-configurable, so a name built at run time finds nothing;
-  - Linux turns WebKitGTK's own WebRTC setting off. Mac and Windows have no such switch, and a
-    `<link rel=preconnect>` can still open a connection there. So on Mac and Windows a dashboard
-    could still reach the network by a way none of this sees. The only private things a dashboard
-    gets are districts and preset issues; the host can withhold those from dashboards that aren't
-    Govbot's own (`settings_withheld`, the `WITHHOLD_SETTINGS_FROM_UNTRUSTED` switch in
-    `dash_frame.rs`, off until decided).
+    why. So does one past 2000 files or 20 MB, which is more than Govbot will read to check;
+  - a Tauri init script runs first in every frame (`dash_frame::FRAME_SCRIPT`): it sets those
+    constructors and `webkitRTCPeerConnection` to `undefined`, non-configurable, and stops any
+    `srcdoc` frame before it parses (a dashboard has no use for one, and it is the one child CSP
+    can't refuse). Every served page carries `X-DNS-Prefetch-Control: off`;
+  - on Linux WebKitGTK's own WebRTC setting is off, and the webview's network goes through a dead
+    proxy (`dash_frame::DEAD_PROXY`) for every host but `api.github.com` and `localhost`, so a
+    preconnect goes nowhere and the engine looks no name up for it.
+
+  Mac and Windows have no WebRTC switch, and their webviews have no proxy set yet, so a dashboard's
+  preconnect there opens a connection, and its host name is looked up. The only private things a
+  dashboard gets are districts and preset issues; the host can withhold those from dashboards that
+  aren't Govbot's own on an engine not yet cleared (`settings_withheld`, the
+  `WITHHOLD_SETTINGS_FROM_UNTRUSTED` switch in `dash_frame.rs`, off until decided).
+  `src-tauri/tests/dash_ipc.rs` checks all of this in a real window.
 
 A dashboard has no same-origin access and no Tauri IPC. It talks to the host only with
 `postMessage`, through `govbot.js` (ship it in every dashboard; never hand-roll the messages).
@@ -232,18 +238,20 @@ Requests:
   (`<catalog>/<type>/<key>`, stable across sessions) and `_source` (a `Citation`:
   `{ repo, commit, path, source_url }`, as in `politicians/audit.ts`). A row that isn't from a git
   repo has the catalog id as `repo` and its saved file, relative to the Govbot folder, as `path`.
-  Rust: `catalogs::query` (`src-tauri/src/catalogs.rs`), command `catalog_query`, which requires
-  the dashboard id and reads that dashboard's `dashboard.json` itself: there is no query without a
-  dashboard.
+  Rust: `catalogs::query` (`src-tauri/src/catalogs.rs`), command `catalog_query`. The host's bridge
+  (`src/dashboards/bridge.ts`) checks the shape first (at most 20 filter fields) and always passes
+  its dashboard's id, so the catalog layer checks the manifest too.
 - Dates and coverage. `hello`'s `updated` is when the copy on this computer last changed (ISO).
-  A query's `modified` is the data's own date (`null` when the data has none, as for executive
-  orders) and `fetched_at` is when a live copy was fetched. `coverage` is `{ part, holds, stale }`:
-  `part` is legislation's `current` (this term) or `archive` (else `null`), `holds` says in words
-  what the copy holds, `stale` is a live copy past its refresh time. A dashboard that shows when
-  its data is from shows `coverage.holds` with it ("This term's bills only"), as the Sources
-  drawer does.
-- `settings`: only the keys the manifest `listens` to. Location is districts only. **The address
-  is never sent, stored or logged.**
+  A query's `modified` is the data's own date (for bills, their newest action), `null` when the
+  data has none (executive orders);
+  `fetched_at` is when a live copy was fetched. `coverage` is `{ part, holds, stale }` from the
+  catalog layer: `part` is legislation's `current` (this term) or `archive`, `holds` says what the
+  copy holds in words, `stale` is a live copy past its refresh time. Show `holds` next to the
+  date, as the Sources drawer does; don't infer "this term only" from `part` (a live repo can hold
+  every session, and bill queries read every repo of the place).
+- `settings`: only the keys the manifest `listens` to. Location is districts only. Issues are
+  Govbot's own issue chips only: an issue the person defined is named by their own words, so it
+  is never sent. **The address is never sent, stored or logged.**
 - `show`: marks a data point on screen. `ref` is a dashboard-chosen string, `rows` are the `_id`s
   the point was computed from, `label` says what it is ("Votes on housing: 41"). The host builds
   the Sources section from its own copy of those rows, so a dashboard cannot invent a source or
@@ -253,6 +261,20 @@ Requests:
   once: try again), `too-many-rows` (the page has read too many distinct records: reload it),
   `unknown-ref` and `unknown-row` (a `ref` or row the host never saw), `failed`. The host's own
   section on the bridge lists every limit.
+
+- `show` limits: `ref` 1 to 200 characters, `label` 1 to 300, `rows` a list of at most 5000
+  `_id` strings, at most 5000 refs per page load (`too-many-shows`). It refuses an `_id` the host never handed this
+  page (`unknown-row`).
+- `open-sources` refuses a `ref` that was never shown (`unknown-ref`), and opens the drawer only
+  right after a click in the dashboard, never over an open drawer, and less often each time the
+  person closes one the dashboard opened and it comes back within 10 s (`not-now`). `govbot.js`'s Source button is a click.
+- `resize`: at most 10000 pixels, applied once per animation frame.
+- Other error codes: `bad-request` (wrong shape), `bad-bridge`, `busy` (more than 8 queries at
+  once: try again), `too-many-rows` (the page has read 200000 distinct records: reload it),
+  `too-many-shows` (5000 points shown: reload it),
+  `failed` (the catalog layer failed; its own message never reaches the dashboard). A message that
+  isn't `{ govbot: 1, id, ... }` from the dashboard's own frame gets no answer at all. An answer
+  to a page that has since been reloaded or replaced is dropped.
 
 Events: `settings` (when location or issues change, same shape as the `settings` result, only to
 dashboards that listen), `theme` (`"light"`/`"dark"`), `check` (`{ on: boolean }`, when the tab's
@@ -267,9 +289,14 @@ host's error code, or `timeout` (no answer in 10 s), `no-host` (not inside Govbo
 
 ### The source checker
 
-The host keeps a ledger per dashboard: every row it handed over and every `show`. The tab's
-"Check sources" toggle outlines each shown point and lists rows that were received but never
-shown with a source. `govbot dash check <folder> [--catalogs FILE] [--json]` checks a dashboard before it is listed.
+The host keeps a ledger per page load: every row it handed over and every `show` (a Reload starts
+a new one, so the drawer describes what is on screen). The tab's "Check sources" toggle outlines
+each shown point and lists rows that were received but never shown with a source, and shown rows
+whose `_source` can't be read. `govbot dash check` is advisory, never a fence: it reads text, so a
+name built at run time (`globalThis["RTC" + "PeerConnection"]`) gets past it. The sandbox, the
+CSPs, the token and the navigation hook are what hold.
+
+`govbot dash check <folder> [--catalogs FILE] [--json]` checks a dashboard before it is listed.
 
 - **Manifest:** `schemas/govbot.dashboard.schema.json` is the one statement of the rules; the
   command evaluates that file (and prints its `x-message` sentences). Three rules a schema cannot

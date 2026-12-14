@@ -1,0 +1,1 @@
+{ "id": "security-test", "name": "Sandbox check", "version": "0.1.0", "author": "Govbot tests", "description": "Tries every way out of the dashboard sandbox; each must fail.", "icon": "lock", "entry": "index.html", "bridge": 1, "catalogs": [{ "id": "legislation-il", "required": false }], "listens": ["issues"] }

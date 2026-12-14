@@ -14,6 +14,11 @@ edition = "2024"
 name = "desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+# Opens a real window: runs only with GOVBOT_DASH_IPC_TEST=1 (see the file).
+[[test]]
+name = "dash_ipc"
+harness = false
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -25,10 +30,14 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 # Real paths without Windows' `\\?\` prefix (already in the tree through Tauri).
 dunce = "1"
+# One-time page tokens for dashboard frames (dash_frame.rs); already in the tree.
+getrandom = "0.3"
 # Executive orders (exec_orders.rs): the Federal Register API and govbot tag's keyword rules.
 # All three are already in the tree (reqwest through the updater, with its rustls).
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
 regex = "1"
+# Built-in dashboards are recognised by the SHA-256 of their files (dash_frame::BUILT_IN).
+sha2 = "0.11"
 # Chicago's data arrives as one zip (chi_data.rs); the same version is already in the lock file.
 zip = { version = "9", default-features = false, features = ["deflate"] }
 # reqwest's rustls needs a crypto provider installed (ring, as the updater uses).
@@ -43,6 +52,10 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+# WebKitGTK's own settings (dash_frame::engine_switches: WebRTC off). The version wry uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "3", features = ["v2_38"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-deep-link = "2"

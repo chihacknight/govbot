@@ -1380,11 +1380,13 @@ version = "0.2.0"
 dependencies = [
  "chrono",
  "dunce",
+ "getrandom 0.3.4",
  "regex",
  "reqwest",
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-deep-link",
@@ -1393,6 +1395,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "webkit2gtk",
  "zip",
 ]
 

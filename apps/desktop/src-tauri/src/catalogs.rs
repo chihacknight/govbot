@@ -824,7 +824,9 @@ pub(crate) mod legislation {
             .filter_map(|r| Some((text(&r["repo"])?, text(&r["commit"]))))
             .collect();
         let data = dirs.data();
-        let newest = repos.iter().filter_map(|(r, _)| crate::last_synced(&data.join("repos").join(r))).max();
+        // The data's own date: its newest action (ISO dates sort as text). Not when this computer
+        // last synced: a fresh clone of months-old bills would show today.
+        let newest = v["bills"].as_array().into_iter().flatten().filter_map(|b| text(&b["latest_action"])).max();
         let rows = v["bills"]
             .as_array()
             .into_iter()
@@ -847,7 +849,7 @@ pub(crate) mod legislation {
                 Some(Row { key, fields: b.clone(), source })
             })
             .collect::<Vec<_>>();
-        Ok((rows, newest.and_then(rfc3339)))
+        Ok((rows, newest))
     }
 
     /// The filters `govbot query votes` applies itself, and the flag for each.

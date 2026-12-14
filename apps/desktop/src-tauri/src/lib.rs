@@ -31,6 +31,8 @@ mod cli_contract;
 mod connect;
 mod csv_export;
 mod dashboards;
+/// Public for `tests/dash_ipc.rs`, the frame IPC regression test.
+pub mod dash_frame;
 mod improve_tagging;
 mod folder;
 mod jobs;
@@ -1218,7 +1220,16 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // Installed dashboards' files, for their sandboxed frames (dash_frame.rs). Off the main
+        // thread: a read must never stall the window.
+        .plugin(dash_frame::navigation_guard())
+        .plugin(dash_frame::frame_guard())
+        .register_asynchronous_uri_scheme_protocol(dash_frame::SCHEME, |_ctx, req, responder| {
+            std::thread::spawn(move || responder.respond(dash_frame::respond(&workspace(), &req, cfg!(windows))));
+        })
         .invoke_handler(tauri::generate_handler![
+            dash_frame::dashboard_frame_url,
+            dash_frame::dashboard_manifest,
             setup,
             versions,
             jobs::jobs_list,
@@ -1268,6 +1279,7 @@ pub fn run() {
             catalogs::donors::fec_key_set,
         ])
         .setup(|app| {
+            dash_frame::engine_switches(app);
             register_link_scheme(app);
             fit_to_screen(app);
             Ok(())

@@ -182,6 +182,18 @@ jobs:
         working-directory: apps/desktop/src-tauri
         run: cargo test
 
+      # A dashboard frame must never reach the app's commands, keep WebRTC, run a srcdoc child or
+      # (on an engine counted as cleared) preconnect anywhere: src-tauri/tests/dash_ipc.rs, in a
+      # real window. Linux on every pull request, macOS on main and manual runs; windows.yml runs
+      # it on Windows.
+      - name: Dashboard frame check
+        if: runner.os != 'Windows'
+        working-directory: apps/desktop/src-tauri
+        env:
+          GOVBOT_DASH_IPC_TEST: "1"
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a cargo test --test dash_ipc; else cargo test --test dash_ipc; fi
+
       - name: Build the app
         working-directory: apps/desktop
         env:
