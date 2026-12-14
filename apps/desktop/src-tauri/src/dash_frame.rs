@@ -619,12 +619,13 @@ mod mac {
 }
 
 /// The biggest `dashboard.json` the host reads. The folder is untrusted, whatever listed it.
-const MAX_MANIFEST: u64 = 64 * 1024;
-/// The rules the tab bar's listing (`dashboards.rs` on dash/tab-shell) holds a manifest to, so a
-/// dashboard the tab bar refuses can't be opened here either.
-const MAX_NAME: usize = 40;
-const RESERVED: [&str; 2] = ["for-you", "explore"];
-const BUILT_IN_NAMES: [&str; 5] = ["for you", "explore", "settings", "add", "+"];
+pub(crate) const MAX_MANIFEST: u64 = 64 * 1024;
+/// The name and id rules every reader holds a manifest to (this one, the tab bar's listing in
+/// `dashboards.rs`, and `schemas/govbot.dashboard.schema.json` for `dash check`), so a dashboard
+/// the tab bar refuses can't be opened here either.
+pub(crate) const MAX_NAME: usize = 40;
+pub(crate) const RESERVED: [&str; 2] = ["for-you", "explore"];
+pub(crate) const BUILT_IN_NAMES: [&str; 5] = ["for you", "explore", "settings", "add", "+"];
 
 /// What the host needs from `dashboard.json`, checked: the id is the folder's, the entry is a page
 /// inside it, catalog ids follow the registry's rule, `listens` keeps only the two settings, and
@@ -650,7 +651,7 @@ pub struct ManifestCatalog {
 }
 
 /// A text field, trimmed, without control or bidi-formatting characters.
-fn clean(v: &serde_json::Value, key: &str) -> String {
+pub(crate) fn clean(v: &serde_json::Value, key: &str) -> String {
     let t = v.get(key).and_then(|x| x.as_str()).unwrap_or_default();
     // Control and format (Cf) characters: bidi marks, zero-width ones, invisible operators.
     let t: String = t

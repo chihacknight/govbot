@@ -46,10 +46,12 @@ The header reads: **For You | Explore | one tab per installed dashboard | +**, a
   and returns `{ dashboards: [{ id, name, version, description, icon }], problems: [{ folder, message }] }`.
   A folder is a tab only if `id` equals the folder name exactly (no trimming) and matches the id
   rule, is not reserved, and `name` is present, at most 40 characters and not a built-in tab name
-  (For You, Explore, Settings). Anything else goes to `problems`, which the **+** tab shows as
+  (For You, Explore, Settings, Add, +; the schema says the same, so `dash check` agrees). Anything
+  else goes to `problems`, which the **+** tab shows as
   "Dashboards that can't be used". Folders are untrusted: linked folders and a `dashboard.json`
-  that is not a plain file of at most 64 KiB are refused, control and bidi characters are removed
-  from text, and the read runs off the main thread. The listing only reads those text fields; `entry`,
+  that is not a plain file of at most 64 KiB are refused, control and invisible formatting
+  characters are removed from text (one cleaner, `dash_frame::clean`, for the listing and the
+  host), and the read runs off the main thread. The listing only reads those text fields; `entry`,
   `bridge` and `catalogs` are checked by `govbot dash check` (the Draft label, section 5) and by
   the host (section 3). `icon` is passed along but not drawn yet.
 - **Tab menu.** Each installed tab has a small menu: Reload (re-reads the list), Open folder
@@ -163,13 +165,16 @@ already publish (`schemas/*.data.json`). Every dataset uses the standard fields 
   Legislation is `legislation-<jurisdiction code>` (`legislation-il`, `legislation-usa`).
   First others: `chi-council`, `federal-executive-orders`, `fec-donors`, `il-elections`.
 - `kind: git`: the app clones `repos` like legislation today, and the catalog is installed only
-  when every one of them is cloned. `coverage` says what they hold: `current-session` (the current
-  session's repos; earlier sessions are other repos, listed under `distribution`, and not part of
-  the catalog) or `earlier-sessions` (a place with no current-session repo yet lists its
-  earlier-session repos). `kind: zip`: one archive at
+  when every one of them is cloned. `coverage` says which repos it names: `current-session` (the
+  current session's; earlier sessions are other repos, listed under `distribution`) or
+  `earlier-sessions` (a place with no current-session repo yet lists its earlier-session repos).
+  Bills and votes are read from every cloned repo of the place, so once earlier sessions are
+  downloaded too, a query returns them as well, and the copy's `holds` says so ("104th and
+  earlier sessions"; section 3). `kind: zip`: one archive at
   `distribution[].downloadURL` that the host downloads, unpacks (refusing any name that leaves the
   folder), checks and only then swaps in (`chi-council`: the City Council's nightly `chi-data.zip`).
-  The host caps the download and the unpacked size and file count, and checks the totals before
+  The host caps the download, the unpacked size and the count of files and folders, refuses a
+  name more than 16 parts deep or with a part over 255 bytes, and checks the totals before
   writing anything (`chi_data.rs` `LIMITS`); the council's address is built into the app, not
   read from the registry.
   `kind: live`: only the Rust host fetches it, from `distribution[].accessURL` (or `downloadURL`),

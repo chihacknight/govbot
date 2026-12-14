@@ -31,7 +31,7 @@ pub const MAX_FILE: u64 = 2 * 1024 * 1024;
 pub const MAX_TOTAL: u64 = 10 * 1024 * 1024;
 /// The list itself (a few KB for one dashboard).
 const MAX_REGISTRY: u64 = 4 * 1024 * 1024;
-const MAX_NAME: usize = 40;
+use crate::dash_frame::MAX_NAME;
 const EXTENSIONS: [&str; 12] = ["html", "css", "js", "json", "svg", "png", "jpg", "jpeg", "webp", "gif", "txt", "md"];
 
 fn base() -> String {

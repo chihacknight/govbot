@@ -570,7 +570,14 @@ fn legislation_status(e: &Entry, code: &str, library: &[crate::Jurisdiction]) ->
     if p.cloned {
         s.size_bytes = (p.size_bytes > 0).then_some(p.size_bytes);
         s.updated = p.updated;
-        s.holds = Some(p.label.clone());
+        // Bills and votes are read from every cloned repo of the place, so say so when the other
+        // part is here too.
+        let others = j.parts.iter().any(|q| q.part != p.part && q.cloned);
+        s.holds = Some(match (others, p.part.as_str()) {
+            (false, _) => p.label.clone(),
+            (true, "current") => format!("{} and earlier sessions", p.label),
+            (true, _) => format!("{} and the current session", p.label),
+        });
     }
     s
 }
@@ -600,21 +607,26 @@ pub fn list(dirs: &Dirs, sizes: bool) -> Result<Vec<Value>, String> {
         .collect())
 }
 
-/// Whether a catalog is on this computer: the CLI's list for legislation, the files for the rest
+/// What of a catalog is on this computer: the CLI's list for legislation, the files for the rest
 /// (for the council only that its folder is there: measuring it walks 26,000 files).
-fn installed(dirs: &Dirs, e: &Entry, b: &Backend) -> Result<bool, String> {
-    match b {
-        Backend::Legislation(code) => Ok(legislation_status(e, code, &crate::library_inner(false)?).installed),
-        Backend::Chicago => Ok(chi_data::council_dir(&dirs.data()).is_dir()),
-        _ => Ok(local_status(dirs, e, b).installed),
-    }
+fn here(dirs: &Dirs, e: &Entry, b: &Backend) -> Result<Status, String> {
+    Ok(match b {
+        Backend::Legislation(code) => legislation_status(e, code, &crate::library_inner(false)?),
+        Backend::Chicago => Status { installed: chi_data::council_dir(&dirs.data()).is_dir(), supported: true, ..Default::default() },
+        _ => local_status(dirs, e, b),
+    })
+}
+
+/// A query's `coverage`, as the bridge's `hello` gives it: `{ part, holds, stale }`.
+fn coverage(s: &Status) -> Value {
+    json!({ "part": s.part, "holds": s.holds, "stale": s.stale })
 }
 
 /// Whether one catalog is on this computer (Add downloads the ones a dashboard needs that are not).
 pub(crate) fn is_installed(id: &str) -> Result<bool, String> {
     let e = find(id).ok_or_else(|| format!("{id:?} isn't a catalog Govbot knows"))?;
     let b = backend(e).ok_or_else(|| format!("This version of Govbot Desktop can't read {}. Update Govbot Desktop.", e.title))?;
-    installed(&Dirs::current(), e, &b)
+    here(&Dirs::current(), e, &b).map(|s| s.installed)
 }
 
 // ---- Install, update, remove ----
@@ -963,7 +975,8 @@ pub fn query(dirs: &Dirs, board: &Board, catalog: &str, req: &Request) -> Result
     sort_of(req.sort.as_deref())?;
     let (offset, limit) = page_of(req)?;
     let b = backend(e).ok_or_else(|| err("not-installed", format!("This version of Govbot Desktop can't read {}. Update Govbot Desktop.", e.title)))?;
-    if !installed(dirs, e, &b).map_err(|m| err("failed", m))? {
+    let status = here(dirs, e, &b).map_err(|m| err("failed", m))?;
+    if !status.installed {
         return Err(err("not-installed", format!("{} isn't on this computer yet", e.title)));
     }
     let copy = load(dirs, board, e, &b, req)?;
@@ -974,7 +987,7 @@ pub fn query(dirs: &Dirs, board: &Board, catalog: &str, req: &Request) -> Result
     Ok(json!({
         "rows": rows,
         "total": total,
-        "catalog": { "id": e.id, "modified": copy.modified, "fetched_at": copy.fetched_at, "coverage": e.coverage },
+        "catalog": { "id": e.id, "modified": copy.modified, "fetched_at": copy.fetched_at, "coverage": coverage(&status) },
     }))
 }
 
@@ -1344,6 +1357,12 @@ mod tests {
         let lib = tx(part("current", &["o/tx-90r"], &["o/tx-90r"]), part("archive", &["o/h", "o/tx-891"], &["o/tx-891"]));
         let s = legislation_status(&entry(&["o/tx-90r"]), "tx", &lib);
         assert!(s.installed && s.part.as_deref() == Some("current"));
+        // Bills and votes read every cloned repo of the place: holds says so.
+        assert_eq!(s.holds.as_deref(), Some("current and earlier sessions"));
+        assert_eq!(coverage(&s), json!({"part": "current", "holds": "current and earlier sessions", "stale": false}));
+        let alone = tx(part("current", &["o/tx-90r"], &["o/tx-90r"]), part("archive", &["o/tx-891"], &[]));
+        assert_eq!(legislation_status(&entry(&["o/tx-90r"]), "tx", &alone).holds.as_deref(), Some("current"));
+        assert_eq!(legislation_status(&entry(&["o/h", "o/tx-891"]), "tx", &lib).holds.as_deref(), Some("archive and the current session"));
         let s = legislation_status(&entry(&["o/h", "o/tx-891"]), "tx", &lib);
         assert_eq!(s.part.as_deref(), Some("archive"));
         assert!(!s.installed, "one of the two earlier-session repos isn't here");
