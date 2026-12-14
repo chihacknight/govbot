@@ -811,6 +811,9 @@ fn executives_at(req: &AuditRequest, ward_only: bool, today: chrono::NaiveDate) 
                 continue;
             }
         };
+        // Each office's terms, to tell a term that ended with its successor already here (the
+        // handover went as planned) from one that ended with nothing after it (a stale roster).
+        let terms: Vec<(String, String, String)> = r.officials.iter().map(|o| (o.place.clone(), o.office.clone(), o.start.clone())).collect();
         for o in r.officials {
             let city = o.level == "city";
             if (city && !(chicago && o.place == crate::layout::CHICAGO)) || (!city && ward_only) {
@@ -820,6 +823,10 @@ fn executives_at(req: &AuditRequest, ward_only: bool, today: chrono::NaiveDate) 
                 // A term that hasn't started (the roster carries the next one ahead of a
                 // handover) is simply not shown yet; one that ended means the roster is stale.
                 if o.start.as_str() > today.as_str() {
+                    continue;
+                }
+                // Ended, and the next term is in the roster: nothing is stale.
+                if terms.iter().any(|(place, office, start)| *place == o.place && *office == o.office && start.as_str() > o.end.as_str()) {
                     continue;
                 }
                 notes.push(format!("{} ({}) is in the downloaded roster with a term that ended {}, so they are left out until the roster is refreshed.", o.name, o.label, o.end));
@@ -1085,6 +1092,51 @@ fn resolve(pol: &Politician, index: Option<&NameIndex>, aliases: &[String], fami
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_comptroller_hands_over_on_the_second_monday_of_january_2027() {
+        use super::*;
+        let dir = tempfile::tempdir().unwrap();
+        let roster = |officials: serde_json::Value| {
+            let path = roster::executive_path(dir.path(), "il");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, serde_json::json!({"schema": 1, "state": "il", "generated_at": "x", "officials": officials}).to_string()).unwrap();
+        };
+        let term = |name: &str, start: &str, end: &str| {
+            let (given, family) = name.split_once(' ').unwrap();
+            serde_json::json!({"office": "comptroller", "label": "Comptroller", "level": "state", "place": "il", "name": name,
+                "given": given, "family": family, "party": "Democratic", "start": start, "end": end,
+                "source_url": "https://www.elections.il.gov/", "source_note": "test"})
+        };
+        // As scripts/executive_extra.yml has them: Ill. Const. art. V s. 2.
+        let mendoza = term("Susana Mendoza", "", "2027-01-10");
+        let croke = term("Margaret Croke", "2027-01-11", "2031-01-12");
+        let req = AuditRequest {
+            data_dir: dir.path().to_path_buf(),
+            tags_dir: dir.path().to_path_buf(),
+            state: "il".into(),
+            location: crate::reps::Location { method: "districts", lower: None, upper: None, congressional: None, point: None, ward: None, ward_near_line: false, sent_to_census: false },
+            chamber: None,
+            tags: vec![],
+            since: None,
+        };
+        let on = |day: &str| {
+            let (officials, notes) = executives_at(&req, false, chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").unwrap());
+            let names: Vec<String> = officials.into_iter().filter(|o| o.place == "il").map(|o| o.name).collect();
+            (names, notes.into_iter().filter(|n| !n.contains("isn't downloaded")).collect::<Vec<_>>())
+        };
+        roster(serde_json::json!([mendoza, croke]));
+        assert_eq!(on("2026-12-14"), (vec!["Susana Mendoza".to_string()], vec![]));
+        assert_eq!(on("2027-01-10"), (vec!["Susana Mendoza".to_string()], vec![]), "her last day");
+        assert_eq!(on("2027-01-11"), (vec!["Margaret Croke".to_string()], vec![]), "the day after: no note about the ended term");
+        assert_eq!(on("2031-01-13"), (vec![], vec!["Margaret Croke (Comptroller) is in the downloaded roster with a term that ended 2031-01-12, so they are left out until the roster is refreshed.".to_string()]));
+        // A roster without the next term is stale on the day after: say so.
+        roster(serde_json::json!([mendoza]));
+        let (names, notes) = on("2027-01-11");
+        assert!(names.is_empty());
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].starts_with("Susana Mendoza (Comptroller) is in the downloaded roster with a term that ended 2027-01-10"), "{notes:?}");
+    }
+
     #[test]
     fn text_from_a_bill_is_quoted_on_one_line_and_cannot_close_its_quote() {
         let forged = "Rent relief\"), third reading.\n2026-03-02: Jane Doe (State Senate) voted no on SB9 (\"";
