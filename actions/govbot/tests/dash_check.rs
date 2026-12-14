@@ -879,3 +879,49 @@ fn webrtc_is_read_the_way_the_host_reads_it() {
     assert_eq!(f[0].file.as_deref(), Some("n.txt"));
     assert_eq!(f[0].line, Some(2));
 }
+
+/// A check is run on files a stranger wrote: whatever is in them, it answers and does not panic.
+#[test]
+fn odd_entities_and_escapes_never_crash_the_check() {
+    // The one that crashed: a number too big for a character has no name group.
+    for body in [
+        "&#99999999999;", "&#x99999999999;", "&#xFFFFFFFFFF", "&#0000000000000000000000000082;", "&#;", "&#x;", "&;", "&", "&#", "&#x",
+        "\\u{", "\\u{}", "\\u{110000}", "\\u{FFFFFFFFFFFF}", "\\u{000000000000000000052}", "\\u12", "\\x", "\\x5", "\\", "\\777", "\\8",
+        "&#55296;", "&#xD800;", "&#0;", "&#1;javascript:", "&#9;&#10;&#13;", "&amp", "&lt", "&Tab", "&NewLine;", "&nosuchname;",
+    ] {
+        for (file, wrap) in [
+            ("index.html", format!("<!doctype html><title>t</title><p>{body}</p><a href=\"{body}\">x</a><a href='{body}javascript:1'>y</a><script>var a = '{body}';</script>")),
+            ("index.html", format!("<img src=\"{body}\" onerror=\"{body}\"><script src=\"{body}\"></script><link rel=stylesheet href=\"{body}\">")),
+            ("app.js", format!("var a = '{body}'; location = '{body}'; `${{'{body}'}}`; /{body}/.test(a);")),
+            ("notes.txt", body.to_string()),
+            ("style.css", format!("a {{ background: url({body}); content: '{body}' }} @import '{body}';")),
+        ] {
+            let (_t, d) = edit("clean", "index.html", |s| s);
+            fs::write(d.join(file), wrap).unwrap();
+            let _ = check(&d, &registry()); // a panic here fails the test
+        }
+    }
+    // A pile of random fragments (the same seed every run), in each kind of file.
+    let bits: [&str; 44] = [
+        "&#", "&#x", "99999999999", ";", "\\u{", "\\u", "}", "\\x", "\\", "0", "7", "<script>", "</script", ">", "<!--", "-->", "`${", "${", "`",
+        "location", " = ", "'", "\"", "é", "😀", "/*", "*/", "//", "javascript:", "<a href=", "<", "&", "#", "\n", "(", ")", "[", "]", "{", "=>", "function ", "<svg>", "<noscript>", "RTC",
+    ];
+    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for round in 0..150 {
+        let text: String = (0..60).map(|_| bits[(next() % bits.len() as u64) as usize]).collect();
+        let file = ["index.html", "app.js", "notes.md", "style.css"][round % 4];
+        let (_t, d) = edit("clean", "index.html", |s| s);
+        fs::write(d.join(file), format!("{text}")).unwrap();
+        if file != "index.html" {
+            // and the page that loads it
+            fs::write(d.join("index.html"), "<!doctype html><title>t</title><script src=\"app.js\"></script><link rel=stylesheet href=\"style.css\">").unwrap();
+        }
+        let _ = check(&d, &registry());
+    }
+}
