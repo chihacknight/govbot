@@ -677,6 +677,8 @@
 </script>
 
 <div class="app" inert={linkOpen}>
+  <!-- The header has a dozen stops: this jumps past them to the open tab's content. -->
+  <a class="skip" href="#main-content" onclick={(e) => { e.preventDefault(); document.getElementById("main-content")?.focus(); }}>Skip to the page</a>
   <header class="top" class:scrolled class:mac={isMac && !fullscreen} data-tauri-drag-region={drag}>
     <div class="brand" data-tauri-drag-region={drag}>
       <img src={mascot} alt="" width="36" height="36" draggable="false" data-tauri-drag-region={drag} />
@@ -726,7 +728,7 @@
     <span class="sr" role="status">{updates.s.state === "ready" ? `Govbot ${updates.s.version} is ready. Restart to update. Your data and Claude connections stay as they are.` : ""}</span>
   </header>
 
-  <main>
+  <main id="main-content" tabindex="-1">
     <p class={dashNote ? "note" : "sr"} role="status">{dashNote}</p>
     {#if updates.s.state === "failed"}
       <div class="update warn" role="alert">
@@ -1196,6 +1198,7 @@
     justify-content: center;
     min-width: 0;
     max-width: 100%;
+    margin-inline: auto; /* centered, also when the row has a line to itself */
     gap: 2px;
     padding: 3px;
     border-radius: 22px; /* a pill when one row, still tidy when the tabs wrap */
@@ -1218,6 +1221,24 @@
     background: var(--app-pane);
     box-shadow: var(--app-lift);
   }
+  .skip {
+    position: absolute;
+    left: 12px;
+    top: -60px;
+    z-index: 50;
+    padding: 8px 14px;
+    background: var(--app-pane);
+    color: var(--gb-text);
+    border: 2px solid var(--gb-primary);
+    border-radius: 10px;
+    font-weight: 600;
+  }
+  .skip:focus {
+    top: 8px;
+  }
+  main:focus {
+    outline: none;
+  }
   .dtab { display: inline-flex; align-items: center; min-width: 0; }
   .dtab > button { min-width: 0; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .views button:focus-visible, .gear:focus-visible { outline: 2px solid var(--gb-primary); outline-offset: 1px; }
@@ -1237,6 +1258,7 @@
   }
   .glass {
     display: flex;
+    margin-left: auto; /* right edge, also when it wraps to its own line */
     align-items: center;
     gap: 2px;
     padding: 4px;
