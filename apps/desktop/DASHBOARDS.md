@@ -304,8 +304,9 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
     machine; that tells nothing to the outside. macOS 13 and older have no WKWebView proxy, and
     a WebKit without those DNS switches is not trusted either: both stay uncleared.
 
-  Until the Mac is cleared (`dash_frame::engine_cleared`), a dashboard's preconnect there may
-  open a connection and have its host name looked up. What a dashboard could send that way:
+  On an engine not cleared (`dash_frame::engine_cleared`: macOS 13 and older, a WebKit without
+  the DNS switches, a Windows whose WebView2 switches are overridden), a dashboard's preconnect
+  may open a connection and have its host name looked up. What a dashboard could send that way:
   - the person's districts and preset issues, from `settings`;
   - their members of Congress, from `fec-donors` rows (each FEC id spells out state and district);
   - which issues they have, by `tag` filters on votes and the topics on bill rows (only issues
