@@ -24,7 +24,7 @@ The exact message format is in `DASHBOARDS.md`; use `govbot.js`, never raw messa
    is a bug.
 5. Never write a source link, an "official record" label or a citation by hand. The host makes
    them from the rows.
-6. Show when the data is from: use `catalog.modified` or `fetched_at` from the query result.
+6. Show when the data is from and what the copy holds: `catalog.fetched_at` or `modified`, and `catalog.coverage.holds` ("This term's bills only"), from the query result.
 
 ## Fairness and words
 

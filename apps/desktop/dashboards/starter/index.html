@@ -64,7 +64,8 @@
           var value = capped ? "at least " + rows.length : rows.length;
           govbot.show(count, value, rows, "Illinois bills with housing in the title: " + value);
           var when = result.catalog.fetched_at || result.catalog.modified;
-          say("Data from " + (when ? when : "an unknown date") + "." +
+          var holds = result.catalog.coverage && result.catalog.coverage.holds;
+          say("Data from " + (when ? when : "an unknown date") + "." + (holds ? " " + holds : "") +
             (capped ? " More than " + rows.length + " bills match, so this shows the first " + rows.length + ". Narrow the filter for an exact count." : ""));
           rows.slice(0, 5).forEach(function (b) { tbody.appendChild(row(b)); });
           govbot.resize().catch(function () {}); // a missing host must not undo a loaded number

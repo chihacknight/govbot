@@ -105,8 +105,8 @@ Requests:
 
 | type | fields | result |
 |---|---|---|
-| `hello` | `bridge: 1` | `{ dashboard: id, catalogs: [{ id, installed, modified, fetched_at }], theme: "light"\|"dark", listens }` |
-| `query` | `catalog`, `request: { type, filter?, sort?, limit?, offset? }` | `{ rows, total, catalog: { id, modified, fetched_at } }` |
+| `hello` | `bridge: 1` | `{ dashboard: id, catalogs: [{ id, installed, updated, fetched_at, coverage }], theme: "light"\|"dark", listens }` |
+| `query` | `catalog`, `request: { type, filter?, sort?, limit?, offset? }` | `{ rows, total, catalog: { id, modified, fetched_at, coverage } }` |
 | `settings` | none | `{ location?: { state, districts: [{ ocd, kind, name }] }, issues?: [{ slug, label }] }` |
 | `show` | `ref`, `rows: [_id]`, `label` | `{}` |
 | `open-sources` | `ref` | `{}` (the host opens its Sources drawer) |
@@ -117,12 +117,24 @@ Requests:
   `filter` is an object of field to value (equality) or `{ "contains": text }`; `limit` defaults to
   100 and is capped at 1000. Every row carries `_id` (host-assigned, stable for the session) and
   `_source` (a `Citation`: `{ repo, commit, path, source_url }`, as in `politicians/audit.ts`).
+- Dates and coverage. `hello`'s `updated` is when the copy on this computer last changed (ISO).
+  A query's `modified` is the data's own date (`null` when the data has none, as for executive
+  orders) and `fetched_at` is when a live copy was fetched. `coverage` is `{ part, holds, stale }`:
+  `part` is legislation's `current` (this term) or `archive` (else `null`), `holds` says in words
+  what the copy holds, `stale` is a live copy past its refresh time. A dashboard that shows when
+  its data is from shows `coverage.holds` with it ("This term's bills only"), as the Sources
+  drawer does.
 - `settings`: only the keys the manifest `listens` to. Location is districts only. **The address
   is never sent, stored or logged.**
 - `show`: marks a data point on screen. `ref` is a dashboard-chosen string, `rows` are the `_id`s
   the point was computed from, `label` says what it is ("Votes on housing: 41"). The host builds
   the Sources section from its own copy of those rows, so a dashboard cannot invent a source or
   an "Official record" label.
+- Other codes a call can fail with: `not-now` (`open-sources` answers it unless it follows a click
+  in the dashboard, which is what `govbot.js`'s Source button is), `busy` (too many queries at
+  once: try again), `too-many-rows` (the page has read too many distinct records: reload it),
+  `unknown-ref` and `unknown-row` (a `ref` or row the host never saw), `failed`. The host's own
+  section on the bridge lists every limit.
 
 Events: `settings` (when location or issues change, same shape as the `settings` result, only to
 dashboards that listen), `theme` (`"light"`/`"dark"`), `check` (`{ on: boolean }`, when the tab's
