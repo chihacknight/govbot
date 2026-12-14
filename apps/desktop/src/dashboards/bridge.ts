@@ -53,7 +53,9 @@ export type Theme = "light" | "dark";
 export type HostDeps = {
   manifest: Manifest;
   catalogs: () => Promise<CatalogInfo[]>;
-  query: (catalog: string, request: QueryRequest) => Promise<QueryResult>;
+  /** `issues`: the slugs `settings` gives this dashboard. Bill rows carry no other topics: the
+   *  catalog layer takes the rest out (custom topic names included) before it filters. */
+  query: (catalog: string, request: QueryRequest, issues: string[]) => Promise<QueryResult>;
   settings: () => Settings;
   theme: () => Theme;
   /** Opens the drawer at `ref`; false when the host won't now (no click in the frame just before,
@@ -298,7 +300,7 @@ export function createBridge(deps: HostDeps, ledger = new Ledger()) {
     inFlight++;
     let res: QueryResult;
     try {
-      res = await deps.query(catalog, request);
+      res = await deps.query(catalog, request, (settingsFor().issues ?? []).map((i) => i.slug));
     } catch (e) {
       // The catalog layer's code is passed on, its words are not: they can hold a path, or the
       // person's issues (the CLI's error for a votes `tag` filter names them).

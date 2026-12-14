@@ -287,13 +287,14 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
   open a connection and have its host name looked up. What a dashboard could send that way:
   - the person's districts and preset issues, from `settings`;
   - their members of Congress, from `fec-donors` rows (each FEC id spells out state and district);
-  - which issues they have, by `tag` filters on votes (only issues `settings` gave are accepted);
+  - which issues they have, by `tag` filters on votes and the topics on bill rows (only issues
+    `settings` gave are accepted or shown; custom topics never);
   - which places they follow, from the catalogs `hello` says are installed (state level);
   - their IP address and when they use the app, from the connection itself.
 
   So on an engine not cleared the host withholds the first three from dashboards that aren't
   Govbot's own (`settings_withheld`: no `settings`, `fec-donors` answers `not-installed`, no `tag`
-  filter), and says so above the dashboard. This is on (`WITHHOLD_SETTINGS_FROM_UNTRUSTED`) until
+  filter, no topics on bill rows), and says so above the dashboard. This is on (`WITHHOLD_SETTINGS_FROM_UNTRUSTED`) until
   Q55 is decided; on Linux and Windows it changes nothing. The last two stay.
   `src-tauri/tests/dash_ipc.rs` checks the engine side in a real window.
 
@@ -357,7 +358,10 @@ Requests:
   filters them itself: only `session`, `bill`, `person`, `chamber`, `motion` and `tag` can be
   filtered, and they come in govbot's order (no `sort`). `tag` is an issue slug, and only one of
   the issues `settings` gives this dashboard (so only when its manifest `listens` to `issues`):
-  any other is `bad-request`, otherwise guessing tags would reveal the person's own topics. Numbers sort before text; `fec-donors` rows carry their own `fetched_at`,
+  any other is `bad-request`, otherwise guessing tags would reveal the person's own topics. Bill
+  rows' `tags` and `tags_below_threshold` hold only those issues too (none when the dashboard
+  doesn't listen to `issues` or its settings are withheld): the person's other topics, custom ones
+  included, are taken out before any filter runs. Numbers sort before text; `fec-donors` rows carry their own `fetched_at`,
   and the catalog's is its oldest member's. Every row carries `_id`
   (`<catalog>/<type>/<key>`, stable across sessions) and `_source` (a `Citation`:
   `{ repo, commit, path, source_url }`, as in `politicians/audit.ts`). A row that isn't from a git

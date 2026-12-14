@@ -37,7 +37,7 @@
     manifest?: Full;
     catalogs?: HostDeps["catalogs"];
     /** Always called with this dashboard's id, so the catalog layer checks its manifest too. */
-    query?: (dashboard: string, catalog: string, request: Parameters<HostDeps["query"]>[1]) => ReturnType<HostDeps["query"]>;
+    query?: (dashboard: string, catalog: string, request: Parameters<HostDeps["query"]>[1], issues: string[]) => ReturnType<HostDeps["query"]>;
     /** The frame's URL: the entry page with a one-time token from Rust. */
     url?: (id: string, entry: string) => Promise<string>;
   } = $props();
@@ -92,7 +92,7 @@
       {
         manifest: manifest ? effectiveManifest(manifest) : NONE,
         catalogs,
-        query: (catalog, request) => query(id, catalog, request),
+        query: (catalog, request, issues) => query(id, catalog, request, issues),
         settings: () => settings,
         theme: () => theme,
         openSources,
