@@ -164,7 +164,12 @@ addEventListener("message", (e) => {{ if (e.data && e.data.probe === "done") rep
         .invoke_handler(tauri::generate_handler![probe_ping, probe_done])
         .setup(move |app| {
             let url = if windows { "http://probe-host.localhost/" } else { "probe-host://localhost/" };
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::CustomProtocol(url.parse().unwrap())).title("dash_ipc").build()?;
+            let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::CustomProtocol(url.parse().unwrap())).title("dash_ipc");
+            // Windows: the app's own WebView2 switches (tauri.windows.conf.json), with the
+            // listener as the proxy. Elsewhere engine_switches_through sets it below.
+            #[cfg(windows)]
+            let builder = builder.additional_browser_args(&desktop_lib::dash_frame::webview2_args(&format!("http://127.0.0.1:{proxy_port}")));
+            builder.build()?;
             desktop_lib::dash_frame::engine_switches_through(app, &format!("http://127.0.0.1:{proxy_port}"));
             Ok(())
         })

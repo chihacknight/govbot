@@ -155,7 +155,7 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
   a window). A unit test pins tauri, tauri-runtime-wry and wry in `Cargo.lock` so a bump stops
   until that probe has run again. Also never give a capability `remote` URLs matching
   `govbot-dash` or any `localhost` host (a test checks): harmless today, a door later.
-- **No WebRTC, and no way out past the CSP that we know of on Linux.** `connect-src` doesn't
+- **No WebRTC, and no way out past the CSP that we know of on Linux and Windows.** `connect-src` doesn't
   cover WebRTC, WebTransport, `<link rel=preconnect>` or `<link rel=dns-prefetch>`, and no
   shipping engine enforces `webrtc 'block'`:
   - a dashboard that names `RTCPeerConnection`, `RTCDataChannel` or `WebTransport` in any file
@@ -167,9 +167,15 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
     can't refuse). Every served page carries `X-DNS-Prefetch-Control: off`;
   - on Linux WebKitGTK's own WebRTC setting is off, and the webview's network goes through a dead
     proxy (`dash_frame::DEAD_PROXY`) for every host but `api.github.com` and `localhost`, so a
-    preconnect goes nowhere and the engine looks no name up for it.
+    preconnect goes nowhere and the engine looks no name up for it;
+  - on Windows the main window's WebView2 switches (`tauri.windows.conf.json`, tested to be
+    `dash_frame::webview2_args(DEAD_PROXY)`) send its network through the same dead proxy, for
+    every host but `api.github.com`, `localhost` and `*.localhost` (the app's own pages, answered
+    inside the webview), with `<-loopback>` so a preconnect to 127.0.0.1 goes there too. Windows
+    CI wraps `dash_ipc` in a DNS packet capture that fails if a dashboard's `dns-prefetch` name
+    is looked up.
 
-  Mac and Windows have no WebRTC switch, and their webviews have no proxy set yet, so a dashboard's
+  The Mac has no WebRTC switch, and its webview has no proxy set yet, so a dashboard's
   preconnect there opens a connection, and its host name is looked up. The only private things a
   dashboard gets are districts and preset issues; the host can withhold those from dashboards that
   aren't Govbot's own on an engine not yet cleared (`settings_withheld`, the
@@ -194,8 +200,8 @@ the host's duties above are the fence and the check is the early, plain-worded w
   `WebTransport` is `uses-webrtc`, and the host does not run it; a name built at run time is made
   harmless by the host's first script, not by the check. The sandbox has no `allow-popups`, so
   `window.open` finds nothing; the check still flags the literal.
-- **Prefetch and preconnect.** `X-DNS-Prefetch-Control: off` stops `dns-prefetch` only, and on Mac
-  and Windows nothing stops `<link rel=preconnect>` (see the WebRTC bullet). The check refuses the
+- **Prefetch and preconnect.** `X-DNS-Prefetch-Control: off` stops `dns-prefetch` only, and on the
+  Mac nothing stops `<link rel=preconnect>` (see the WebRTC bullet). The check refuses the
   literal words `prefetch`, `preconnect` and `prerender` and addresses built in pieces
   (`"https://" + host`); a link built from other pieces is not caught.
 - **No navigation.** The host refuses every navigation of the frame away from its page (the end of
