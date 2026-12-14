@@ -64,6 +64,12 @@ export function stateOf(i: Item): State {
 /** The catalogs Add would bring: required ones that are not on this computer. */
 export const missing = (i: Item): Have[] => i.catalogs.filter((c) => c.required && !c.installed);
 
+/** Who gathered a catalog's data, by what the catalog is (the same names Settings credits). */
+export function creditName(c: Have): string | null {
+  if (c.id.startsWith("legislation-")) return "Open States";
+  return ({ "chi-council": "DataMade", "federal-executive-orders": "the Federal Register", "fec-donors": "FEC.gov" } as Record<string, string>)[c.id] ?? null;
+}
+
 function names(list: string[]): string {
   if (list.length <= 1) return list.join("");
   return `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
@@ -89,10 +95,12 @@ export function addLine(i: Item, mb: Record<string, number | null> = {}): string
 /** The question asked before a download Add would start: which catalog, how big, and that the
  *  dashboard can read only what it lists. Empty when Add would download nothing (a live catalog is only
  *  turned on). */
+const titled = (c: Have) => (creditName(c) ? `${c.title}, from ${creditName(c)}` : c.title);
+
 export function confirmLine(i: Item, mb: Record<string, number | null> = {}): string {
   const get = missing(i).filter((c) => !c.live);
   if (!get.length) return "";
-  const what = names(get.map((c) => (mb[c.id] ? `${c.title} (about ${mb[c.id]} MB)` : `${c.title} (size not known, can be large)`)));
+  const what = names(get.map((c) => (mb[c.id] ? `${titled(c)} (about ${mb[c.id]} MB)` : `${titled(c)} (size not known, can be large)`)));
   // Everything it can read, from its full list: an optional catalog is read too, if the person has it.
   const reads = names(i.catalogs.map((c) => (c.required || c.installed ? c.title : `${c.title} if you have it`)));
   return `${i.name} needs ${what}, which ${get.length === 1 ? "is" : "are"} not on this computer yet. Adding it downloads that data now and keeps it on this computer. The dashboard can read only ${reads}.`;
