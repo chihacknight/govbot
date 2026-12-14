@@ -7,7 +7,9 @@
 # Desktop downloads it and unpacks it into its data folder:
 #   repos/chi-legislation/country:us/state:il/place:chicago/sessions/2023-2027/bills/...
 #   wards/chicago.geojson     ward map, each ward with its alderperson (locate_ward)
-#   roster/chi.json           the alderpersons, in govbot's roster schema
+#   roster/chi.json           the alderpersons, in govbot's roster schema (each with start and end)
+# Each night it also compares that roster with the city's Ward Offices list
+# (scripts/check_chi_alders.py) and reports any ward that differs.
 #   README.md                 sources and credits
 # No other repo or secret is needed: the job's own token uploads the release asset.
 name: Chicago Council Nightly
@@ -105,3 +107,17 @@ jobs:
             gh release create "$RELEASE_TAG" --title "Chicago council data" --notes "$notes" --latest=false
           fi
           gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/chi-data.zip" --clobber
+
+      # Every night, built or not: the city's list can change when DataMade's file doesn't (an
+      # appointment; the new council seated in May 2027). Reports differences only (a warning and
+      # the job summary); it never edits the roster or fails the job over a difference.
+      - name: Compare the alderpersons with the city's list (Data Portal htai-wnw4)
+        if: ${{ !cancelled() }}
+        run: |
+          roster="$RUNNER_TEMP/pack/roster/chi.json"
+          if [ ! -f "$roster" ]; then
+            gh release download "$RELEASE_TAG" -p chi-data.zip -D "$RUNNER_TEMP/published" --clobber
+            unzip -o -q "$RUNNER_TEMP/published/chi-data.zip" roster/chi.json -d "$RUNNER_TEMP/published"
+            roster="$RUNNER_TEMP/published/roster/chi.json"
+          fi
+          python3 scripts/check_chi_alders.py --roster "$roster"

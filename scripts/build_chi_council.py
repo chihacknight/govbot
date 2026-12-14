@@ -274,7 +274,9 @@ def roster_json(alders: list[dict], generated_at: str) -> dict:
     for a in alders:
         given, family = split_name(a["sort_name"])
         people.append({"ocd_person": a["ocd_id"], "name": a["name"], "given": given, "family": family, "other_names": [a["sort_name"]],
-                       "party": "", "chamber": "legislature", "district": str(a["ward"]), "start": a["term_start"] or ""})
+                       "party": "", "chamber": "legislature", "district": str(a["ward"]), "start": a["term_start"] or "",
+                       # The last day of the term DataMade records (2027-05-16 for the 2023-2027 council).
+                       "end": a.get("term_end") or ""})
     return {"schema": 1, "state": "chi", "generated_at": generated_at, "people": people}
 
 

@@ -109,10 +109,10 @@ insert into personvote values ('1','yes','Quinn, Marty','','ocd-vote/v1','ocd-pe
         assert m.roster_json([alders[42]], "t")["people"][0]["start"] == ""
     assert m.folder_name("SO2026 -0001/x") == "SO2026-0001x"
     assert m.split_name("Moreno, Proco Joe") == ("Proco Joe", "Moreno") and m.split_name("Burnett, Jr., Walter") == ("Walter", "Burnett Jr.")
-    r = m.roster_json([{"ward": 42, "name": "Ann Alder", "sort_name": "Alder, Ann", "ocd_id": "ocd-person/a42", "term_start": "2019-05-20"}], "t")
+    r = m.roster_json([{"ward": 42, "name": "Ann Alder", "sort_name": "Alder, Ann", "ocd_id": "ocd-person/a42", "term_start": "2019-05-20", "term_end": "2027-05-16"}], "t")
     assert r["schema"] == 1 and r["state"] == "chi"
     assert r["people"][0] == {"ocd_person": "ocd-person/a42", "name": "Ann Alder", "given": "Ann", "family": "Alder", "other_names": ["Alder, Ann"],
-                              "party": "", "chamber": "legislature", "district": "42", "start": "2019-05-20"}
+                              "party": "", "chamber": "legislature", "district": "42", "start": "2019-05-20", "end": "2027-05-16"}
     assert m.display_name("Moreno, Proco Joe") == "Proco Joe Moreno" and m.display_name("Burnett, Jr., Walter") == "Walter Burnett Jr."
     assert m.round_coords([[1.123456789, 2.1], [3.0, 4.987654321]]) == [[1.12346, 2.1], [3.0, 4.98765]]
 
