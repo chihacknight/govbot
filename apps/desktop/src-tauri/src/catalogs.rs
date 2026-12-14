@@ -223,6 +223,9 @@ fn file_size(p: &Path) -> Option<u64> {
 pub struct UsedBy {
     pub id: String,
     pub name: String,
+    /// It names this catalog itself as required, so it shows "Needs: ..." without it. A family
+    /// (`legislation-*`) never marks one state: For You needs the person's state, Explore any one.
+    pub required: bool,
 }
 
 /// What a dashboard's `dashboard.json` says it may read: its catalogs, and whether it listens
@@ -230,31 +233,90 @@ pub struct UsedBy {
 #[derive(Debug, Clone, Default)]
 pub struct Board {
     pub who: UsedBy,
+    /// Every catalog id it may read (a built-in's `legislation-*` is every legislation catalog).
     pub catalogs: Vec<String>,
+    /// The `catalogs` lines as written, for "Needs: ...".
+    pub wants: Vec<Want>,
     pub listens_issues: bool,
 }
 
-/// Every installed dashboard's manifest, as `Board`s. A folder whose name isn't a dashboard id,
-/// or whose manifest can't be read, is skipped.
+/// One `catalogs` line of a manifest.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Want {
+    /// A catalog id, or (built-ins only) a family such as `legislation-*`.
+    pub id: String,
+    pub required: bool,
+    /// `"of": "location"` (built-ins only): of the family, the one for where the person lives.
+    pub of_location: bool,
+}
+
+/// For You and Explore: the two built-in dashboards. Their manifests ship in the app
+/// (`apps/desktop/dashboards/builtin/`) and read the same catalogs, through the same checks, as
+/// any other dashboard. Only they may name a family (`legislation-*`).
+pub const FOR_YOU: &str = "for-you";
+pub const EXPLORE: &str = "explore";
+const BUILT_IN: [&str; 2] = [include_str!("../../dashboards/builtin/for-you.json"), include_str!("../../dashboards/builtin/explore.json")];
+
+fn family(id: &str) -> Option<&str> {
+    id.strip_suffix('*').filter(|p| p.ends_with('-') && id_ok(p.trim_end_matches('-')))
+}
+
+/// A manifest's `Board`. Families and `of` count only in a built-in.
+fn board_from(m: &Value, folder: &str, built_in: bool) -> Option<Board> {
+    if m["id"].as_str() != Some(folder) {
+        return None;
+    }
+    let mut wants = Vec::new();
+    for c in m["catalogs"].as_array().into_iter().flatten() {
+        let Some(id) = c["id"].as_str() else { continue };
+        let fam = built_in && family(id).is_some();
+        if !fam && !id_ok(id) {
+            continue;
+        }
+        wants.push(Want { id: id.to_string(), required: c["required"] == true, of_location: built_in && c["of"] == "location" });
+    }
+    let mut catalogs: Vec<String> = Vec::new();
+    for w in &wants {
+        match family(&w.id).filter(|_| built_in) {
+            Some(prefix) => catalogs.extend(registry().iter().filter(|e| e.id.starts_with(prefix)).map(|e| e.id.clone())),
+            None => catalogs.push(w.id.clone()),
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    catalogs.retain(|c| seen.insert(c.clone()));
+    let name = text(&m["name"]).unwrap_or_else(|| folder.to_string());
+    let listens_issues = m["listens"].as_array().is_some_and(|l| l.iter().any(|x| x == "issues"));
+    Some(Board { who: UsedBy { id: folder.to_string(), name, required: false }, catalogs, wants, listens_issues })
+}
+
+pub fn built_in() -> &'static [Board] {
+    static B: OnceLock<Vec<Board>> = OnceLock::new();
+    B.get_or_init(|| {
+        BUILT_IN
+            .iter()
+            .filter_map(|t| serde_json::from_str::<Value>(t).ok())
+            .filter_map(|m| board_from(&m, m["id"].as_str().unwrap_or_default(), true))
+            .collect()
+    })
+}
+
+/// Every dashboard's manifest, as `Board`s: the two built-ins, then the installed ones. A folder
+/// whose name isn't a dashboard id (or is a built-in's), or whose manifest can't be read, is
+/// skipped.
 pub fn dashboards(dirs: &Dirs) -> Vec<Board> {
     let mut out = Vec::new();
-    let Ok(rd) = std::fs::read_dir(dirs.workspace.join("dashboards")) else { return out };
-    for e in rd.flatten() {
-        let folder = e.file_name().to_string_lossy().into_owned();
-        if !id_ok(&folder) {
-            continue;
+    if let Ok(rd) = std::fs::read_dir(dirs.workspace.join("dashboards")) {
+        for e in rd.flatten() {
+            let folder = e.file_name().to_string_lossy().into_owned();
+            if !id_ok(&folder) || folder == FOR_YOU || folder == EXPLORE {
+                continue;
+            }
+            let Some(m) = std::fs::read_to_string(e.path().join("dashboard.json")).ok().and_then(|t| serde_json::from_str::<Value>(crate::without_bom(&t)).ok()) else { continue };
+            out.extend(board_from(&m, &folder, false));
         }
-        let Some(m) = std::fs::read_to_string(e.path().join("dashboard.json")).ok().and_then(|t| serde_json::from_str::<Value>(crate::without_bom(&t)).ok()) else { continue };
-        if m["id"].as_str() != Some(folder.as_str()) {
-            continue;
-        }
-        let ids = m["catalogs"].as_array().into_iter().flatten().filter_map(|c| c["id"].as_str()).filter(|i| id_ok(i)).map(String::from).collect();
-        let name = text(&m["name"]).unwrap_or_else(|| folder.clone());
-        let listens_issues = m["listens"].as_array().is_some_and(|l| l.iter().any(|x| x == "issues"));
-        out.push(Board { who: UsedBy { id: folder, name }, catalogs: ids, listens_issues });
     }
     out.sort_by_key(|b| b.who.name.to_lowercase());
-    out
+    built_in().iter().cloned().chain(out).collect()
 }
 
 /// One dashboard's manifest, or None when it has no readable one.
@@ -262,7 +324,99 @@ pub fn declared(dirs: &Dirs, dashboard: &str) -> Option<Board> {
     if !id_ok(dashboard) {
         return None;
     }
+    if let Some(b) = built_in().iter().find(|b| b.who.id == dashboard) {
+        return Some(b.clone());
+    }
     dashboards(dirs).into_iter().find(|b| b.who.id == dashboard)
+}
+
+/// The catalog a jurisdiction code reads: Chicago's council, or that place's legislation
+/// (Congress's roster is `us`, its legislation `usa`).
+pub fn catalog_of(code: &str) -> String {
+    match code {
+        "chi" => "chi-council".into(),
+        "us" => "legislation-usa".into(),
+        _ => format!("legislation-{code}"),
+    }
+}
+
+/// `reads` for a jurisdiction code, as a command's error.
+pub fn reads_code(tabs: &[&str], code: &str) -> Result<(), String> {
+    reads(tabs, &catalog_of(code)).map_err(|e| e.to_string())
+}
+
+/// Why a built-in tab may not read a catalog.
+#[derive(Debug, PartialEq)]
+pub enum Refused {
+    /// None of the tabs' manifests names it: a bug in the app, not the person's doing.
+    Undeclared(String),
+    /// A live catalog the person removed in Settings > Data.
+    Off,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refused::Undeclared(m) => f.write_str(m),
+            Refused::Off => f.write_str("It was removed in Settings > Data. Add it there to see it here."),
+        }
+    }
+}
+
+/// The gate every For You and Explore data command passes: one of `tabs` names `catalog` in its
+/// manifest, and the person hasn't turned it off. A command both tabs call names both.
+pub fn reads(tabs: &[&str], catalog: &str) -> Result<(), Refused> {
+    reads_in(&Dirs::current().data(), tabs, catalog)
+}
+
+fn reads_in(data: &Path, tabs: &[&str], catalog: &str) -> Result<(), Refused> {
+    if !built_in().iter().any(|b| tabs.contains(&b.who.id.as_str()) && b.catalogs.iter().any(|c| c == catalog)) {
+        return Err(Refused::Undeclared(format!("{} doesn't list the catalog {catalog:?} in its dashboard.json", tabs.join(" or "))));
+    }
+    if find(catalog).is_some_and(|e| e.kind == Kind::Live) && is_off_in(data, catalog) {
+        return Err(Refused::Off);
+    }
+    Ok(())
+}
+
+/// A required catalog that is not on this computer: what "Needs: ..." lists. `install` is the
+/// catalog the Install button adds, or None when the person has to choose (Explore with no
+/// state yet).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Need {
+    pub id: String,
+    pub title: String,
+    pub install: Option<String>,
+}
+
+/// What a dashboard needs before it can show anything, given what is installed (`have`) and
+/// where the person lives (`state`, a two-letter code, if they said). A required `of:
+/// location` family waits for a place; a required family without it needs any one of them.
+pub fn needs_of(board: &Board, have: &dyn Fn(&str) -> bool, state: Option<&str>) -> Vec<Need> {
+    let state = state.filter(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_lowercase()));
+    let title = |id: &str| find(id).map(|e| e.title.clone()).unwrap_or_else(|| id.to_string());
+    let mut out = Vec::new();
+    for w in board.wants.iter().filter(|w| w.required) {
+        match family(&w.id) {
+            Some(prefix) if w.of_location => {
+                let Some(s) = state else { continue };
+                let id = format!("{prefix}{s}");
+                if find(&id).is_some() && !have(&id) {
+                    out.push(Need { title: title(&id), install: Some(id.clone()), id });
+                }
+            }
+            Some(prefix) => {
+                if !board.catalogs.iter().any(|c| c.starts_with(prefix) && have(c)) {
+                    let mine = state.map(|s| format!("{prefix}{s}")).filter(|id| find(id).is_some());
+                    let what = if prefix == "legislation-" { "Legislation for at least one state".to_string() } else { format!("One of the {prefix}* catalogs") };
+                    out.push(Need { id: w.id.clone(), title: mine.as_deref().map(title).unwrap_or(what), install: mine });
+                }
+            }
+            None if !have(&w.id) && find(&w.id).is_some() => out.push(Need { id: w.id.clone(), title: title(&w.id), install: Some(w.id.clone()) }),
+            None => {}
+        }
+    }
+    out
 }
 
 // ---- Live catalogs the person removed ----
@@ -280,11 +434,6 @@ fn off_in(data: &Path) -> Vec<String> {
 
 pub fn is_off_in(data: &Path, id: &str) -> bool {
     off_in(data).iter().any(|i| i == id)
-}
-
-/// Whether the person removed this live catalog (and hasn't added it back).
-pub fn is_off(id: &str) -> bool {
-    is_off_in(&Dirs::current().data(), id)
 }
 
 fn set_off(data: &Path, id: &str, off: bool) -> Result<(), String> {
@@ -428,7 +577,11 @@ pub fn list(dirs: &Dirs, sizes: bool) -> Result<Vec<Value>, String> {
                 Some(b) => local_status(dirs, e, &b),
                 None => Status::default(),
             };
-            s.used_by = boards.iter().filter(|b| b.catalogs.contains(&e.id)).map(|b| b.who.clone()).collect();
+            s.used_by = boards
+                .iter()
+                .filter(|b| b.catalogs.contains(&e.id))
+                .map(|b| UsedBy { required: b.wants.iter().any(|w| w.required && w.id == e.id), ..b.who.clone() })
+                .collect();
             let mut v = serde_json::to_value(e).unwrap_or(Value::Null);
             v["status"] = serde_json::to_value(&s).unwrap_or(Value::Null);
             v
@@ -971,6 +1124,20 @@ pub async fn catalog_remove(app: tauri::AppHandle, id: String) -> Result<String,
     blocking(move || run_action(&app, &id, Action::Remove)).await
 }
 
+/// "Needs: ...": the required catalogs a dashboard is missing on this computer. `state` is
+/// where the person lives, when they said (For You's legislation is that state's).
+#[tauri::command]
+pub async fn dashboard_needs(dashboard: String, state: Option<String>) -> Result<Vec<Need>, String> {
+    blocking(move || {
+        let dirs = Dirs::current();
+        let board = declared(&dirs, &dashboard).ok_or_else(|| format!("{dashboard:?} has no readable dashboard.json"))?;
+        let have: std::collections::HashSet<String> =
+            list(&dirs, false)?.into_iter().filter(|c| c["status"]["installed"] == true).filter_map(|c| c["id"].as_str().map(String::from)).collect();
+        Ok(needs_of(&board, &|id| have.contains(id), state.as_deref()))
+    })
+    .await
+}
+
 /// What a dashboard is told when reading went wrong. The details (CLI output, paths on this
 /// computer, the person's issue names in a CLI message) stay in the app's log.
 const FAILED: &str = "Govbot couldn't read this catalog on this computer. Try again, or update it in Settings > Data.";
@@ -1190,6 +1357,59 @@ mod tests {
     }
 
     #[test]
+    fn the_built_in_dashboards_name_what_their_tabs_read() {
+        let fy = declared(&Dirs { workspace: tmp("builtin") }, FOR_YOU).unwrap();
+        for c in ["legislation-usa", "legislation-il", "legislation-ca", "chi-council", EXEC_ORDERS, DONORS] {
+            assert!(fy.catalogs.iter().any(|x| x == c), "For You reads {c}");
+        }
+        assert!(!fy.catalogs.iter().any(|x| x == "il-elections"));
+        assert!(fy.listens_issues);
+        assert_eq!(fy.catalogs.iter().filter(|c| *c == "legislation-usa").count(), 1);
+        let ex = declared(&Dirs { workspace: tmp("builtin") }, EXPLORE).unwrap();
+        let legislation = registry().iter().filter(|e| e.id.starts_with("legislation-")).count();
+        assert_eq!(ex.catalogs.len(), legislation, "Explore reads every state's legislation and nothing else");
+        assert!(!ex.listens_issues);
+    }
+
+    #[test]
+    fn a_built_in_tab_reads_only_what_its_manifest_names_and_nothing_turned_off() {
+        let data = tmp("gate");
+        assert_eq!(reads_in(&data, &[FOR_YOU], EXEC_ORDERS), Ok(()));
+        assert!(matches!(reads_in(&data, &[EXPLORE], EXEC_ORDERS), Err(Refused::Undeclared(_))));
+        assert!(matches!(reads_in(&data, &[EXPLORE], "chi-council"), Err(Refused::Undeclared(_))));
+        assert_eq!(reads_in(&data, &[FOR_YOU, EXPLORE], "chi-council"), Ok(()));
+        assert_eq!(reads_in(&data, &[EXPLORE], &catalog_of("il")), Ok(()));
+        assert_eq!(reads_in(&data, &[FOR_YOU], &catalog_of("us")), Ok(()));
+        assert!(matches!(reads_in(&data, &[EXPLORE], &catalog_of("zz")), Err(Refused::Undeclared(_))));
+        set_off(&data, DONORS, true).unwrap();
+        assert_eq!(reads_in(&data, &[FOR_YOU], DONORS), Err(Refused::Off));
+        set_off(&data, DONORS, false).unwrap();
+        assert_eq!(reads_in(&data, &[FOR_YOU], DONORS), Ok(()));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn needs_lists_the_required_catalogs_that_are_missing() {
+        let dirs = Dirs { workspace: tmp("needs") };
+        let fy = declared(&dirs, FOR_YOU).unwrap();
+        let ex = declared(&dirs, EXPLORE).unwrap();
+        let none = |_: &str| false;
+        let ids = |n: Vec<Need>| n.into_iter().map(|n| (n.id, n.install)).collect::<Vec<_>>();
+        // Before the person says where they live, For You needs Congress only.
+        assert_eq!(ids(needs_of(&fy, &none, None)), [("legislation-usa".into(), Some("legislation-usa".into()))]);
+        assert_eq!(ids(needs_of(&fy, &none, Some("il"))), [("legislation-il".into(), Some("legislation-il".into())), ("legislation-usa".into(), Some("legislation-usa".into()))]);
+        let have_il = |id: &str| id == "legislation-il";
+        assert_eq!(ids(needs_of(&fy, &have_il, Some("il"))), [("legislation-usa".into(), Some("legislation-usa".into()))]);
+        assert!(needs_of(&fy, &|_| true, Some("il")).is_empty(), "optional catalogs are never needs");
+        assert_eq!(needs_of(&fy, &none, Some("IL; rm")).len(), 1, "a bad state is no state");
+        // Explore needs one state, any state; it offers the person's own.
+        assert_eq!(ids(needs_of(&ex, &none, None)), [("legislation-*".into(), None)]);
+        assert_eq!(needs_of(&ex, &none, None)[0].title, "Legislation for at least one state");
+        assert_eq!(ids(needs_of(&ex, &none, Some("ca"))), [("legislation-*".into(), Some("legislation-ca".into()))]);
+        assert!(needs_of(&ex, &|id: &str| id == "legislation-usa", None).is_empty());
+    }
+
+    #[test]
     fn dashboards_that_use_a_catalog_are_found_and_bad_folders_skipped() {
         let ws = tmp("boards");
         let dirs = Dirs { workspace: ws.clone() };
@@ -1201,9 +1421,13 @@ mod tests {
         put("other", r#"{"id":"not-the-folder","catalogs":[{"id":"legislation-il"}]}"#);
         put("Bad_Name", r#"{"id":"Bad_Name","catalogs":[{"id":"legislation-il"}]}"#);
         put("broken", "{ nope");
+        put("for-you", r#"{"id":"for-you","name":"Fake","catalogs":[{"id":"fec-donors"}]}"#);
+        put("family", r#"{"id":"family","name":"Family","catalogs":[{"id":"legislation-*","required":true,"of":"location"}]}"#);
         let found = dashboards(&dirs);
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].who, UsedBy { id: "housing-votes".into(), name: "Housing votes".into() });
+        let ids: Vec<&str> = found.iter().map(|b| b.who.id.as_str()).collect();
+        assert_eq!(ids, ["for-you", "explore", "family", "housing-votes"], "built-ins first; a folder can't stand in for one");
+        assert_eq!(found[0].who.name, "For You");
+        assert!(found[2].catalogs.is_empty() && found[2].wants.is_empty(), "only a built-in may name a family");
         let b = declared(&dirs, "housing-votes").unwrap();
         assert_eq!(b.catalogs, ["legislation-il", "fec-donors"]);
         assert!(b.listens_issues);

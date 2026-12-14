@@ -20,6 +20,7 @@
 //!   tab added (never ones that were there before). Answers carry `ours`, the topics a call
 //!   added, so the window can remember them across restarts.
 
+use crate::catalogs::{EXPLORE, FOR_YOU};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ExitStatus, Stdio};
@@ -111,11 +112,17 @@ pub(crate) fn chamber_audit_args(state: &str, chamber: &str, tags: &[String]) ->
     ])
 }
 
+/// For You's (and, for tagging, Explore's) reads go through the catalogs' gate: the tab's
+/// manifest names the place's catalog (`catalogs::catalog_of`).
+fn gate(tabs: &[&str], code: &str) -> Result<(), String> {
+    crate::catalogs::reads_code(tabs, code)
+}
+
 /// Every member of a chamber on the person's issues: `govbot audit --chamber`'s JSON, for
 /// ranking. Slow on a big chamber (a minute or so), so Home shows the cards first.
 #[tauri::command]
 pub async fn my_chamber_audit(app: AppHandle, state: String, chamber: String, tags: Vec<String>, journey_id: Option<String>) -> Result<String, String> {
-    blocking(move || chamber_job(&app, &state, &chamber, &tags, journey_id)).await
+    blocking(move || gate(&[FOR_YOU], &state).and_then(|()| chamber_job(&app, &state, &chamber, &tags, journey_id))).await
 }
 
 pub(crate) fn chamber_job(app: &AppHandle, state: &str, chamber: &str, tags: &[String], journey: Option<String>) -> Result<String, String> {
@@ -182,7 +189,18 @@ fn for_ranking(mut v: Value) -> Value {
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn my_audit(app: AppHandle, state: String, lower: String, upper: String, cd: String, ward: Option<String>, tags: Vec<String>, journey_id: Option<String>) -> Result<String, String> {
-    blocking(move || audit_job(&app, &state, &lower, &upper, &cd, ward.as_deref().unwrap_or(""), &tags, journey_id)).await
+    blocking(move || {
+        let ward = ward.unwrap_or_default();
+        gate(&[FOR_YOU], &state)?;
+        if !cd.is_empty() {
+            gate(&[FOR_YOU], "usa")?;
+        }
+        if !ward.is_empty() {
+            gate(&[FOR_YOU], "chi")?;
+        }
+        audit_job(&app, &state, &lower, &upper, &cd, &ward, &tags, journey_id)
+    })
+    .await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -507,7 +525,7 @@ pub async fn my_issues(tags: Vec<String>, own: HashMap<String, String>) -> Resul
 /// `govbot issues --add`'s answer: `{added, existing, unknown}`.
 #[tauri::command]
 pub async fn my_tag(app: AppHandle, code: String, tags: Vec<String>, own: HashMap<String, String>, journey_id: Option<String>) -> Result<String, String> {
-    blocking(move || tag_job(&app, &code, &tags, &own, journey_id)).await
+    blocking(move || gate(&[FOR_YOU, EXPLORE], &code).and_then(|()| tag_job(&app, &code, &tags, &own, journey_id))).await
 }
 
 pub(crate) fn tag_job(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String, String>, journey: Option<String>) -> Result<String, String> {
@@ -618,6 +636,7 @@ pub async fn locate_ward(state: String, lower: String, upper: String, cd: String
         if state != "il" {
             return Ok(r#"{"ward":"","near_line":false,"note":""}"#.to_string());
         }
+        gate(&[FOR_YOU], "chi")?;
         if !lat.is_finite() || !lon.is_finite() || lat.abs() > 90.0 || lon.abs() > 180.0 {
             return Err("That point is not on the map.".into());
         }

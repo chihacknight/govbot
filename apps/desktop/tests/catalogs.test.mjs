@@ -7,7 +7,7 @@ const status = (s = {}) => ({ installed: false, supported: true, size_bytes: nul
 const cat = (id, title, kind, s, more = {}) => ({ id, title, description: "", kind, types: ["x"], status: status(s), ...more });
 const now = Math.floor(Date.now() / 1000);
 
-const il = cat("legislation-il", "Illinois legislation", "git", { installed: true, size_bytes: 812e6, updated: now, holds: "104th", part: "current", used_by: [{ id: "housing-votes", name: "Housing votes" }] });
+const il = cat("legislation-il", "Illinois legislation", "git", { installed: true, size_bytes: 812e6, updated: now, holds: "104th", part: "current", used_by: [{ id: "housing-votes", name: "Housing votes", required: true }] });
 const al = cat("legislation-al", "Alabama legislation", "git", {});
 const eo = cat("federal-executive-orders", "Federal executive orders", "live", { installed: true, size_bytes: 90e3, updated: now - 3 * 86400, holds: "200 recent orders", stale: true });
 const fec = cat("fec-donors", "Campaign money for members of Congress", "live", { has_key: false }, { needs_key: "fec" });
@@ -28,15 +28,21 @@ test("the line says what it holds, how big and how fresh", () => {
   assert.match(metaLine(cat("x", "X", "live", { supported: false })), /Update Govbot Desktop/);
 });
 
-test("removing names the dashboards that use it", () => {
+test("removing names the dashboards that use it, and what each will do", () => {
   assert.equal(usedByLine(il), "Used by Housing votes");
   assert.equal(usedByLine(eo), "No dashboard uses it yet");
-  assert.match(removeWarning(il), /Housing votes uses it and will show “Needs: Illinois legislation”/);
-  const two = { ...il, status: { ...il.status, used_by: [{ id: "a", name: "A" }, { id: "b", name: "B" }, { id: "c", name: "C" }] } };
-  assert.match(removeWarning(two), /A, B and C use it/);
-  assert.match(removeWarning(eo), /No dashboard uses it/);
-  assert.match(removeWarning(eo), /Home stops fetching it too/, "a catalog Home fetches says it stays off");
-  assert.doesNotMatch(removeWarning(il), /Home stops/);
+  assert.equal(removeWarning(il), "Remove Illinois legislation from this computer? Housing votes needs it and will show “Needs: Illinois legislation” until you add it again.");
+  const by = (...u) => ({ ...il, status: { ...il.status, used_by: u } });
+  assert.match(removeWarning(by({ id: "a", name: "A", required: true }, { id: "b", name: "B", required: true }, { id: "c", name: "C", required: true })), /A, B and C need it and will show/);
+  assert.equal(
+    removeWarning(by({ id: "for-you", name: "For You" }, { id: "explore", name: "Explore" })),
+    "Remove Illinois legislation from this computer? For You and Explore show it only while it is on this computer.",
+  );
+  assert.equal(
+    removeWarning(by({ id: "h", name: "Housing votes", required: true }, { id: "for-you", name: "For You" })),
+    "Remove Illinois legislation from this computer? Housing votes needs it and will show “Needs: Illinois legislation” until you add it again. For You shows it only while it is on this computer.",
+  );
+  assert.equal(removeWarning(eo), "Remove Federal executive orders from this computer? No dashboard uses it.");
 });
 
 test("a running job marks the catalog it works on", () => {

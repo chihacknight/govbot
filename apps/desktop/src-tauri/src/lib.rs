@@ -1034,7 +1034,13 @@ fn spec(code: &str, part: &str) -> Result<String, String> {
 /// read of a state builds the CLI's index, which takes a few seconds; later reads are fast.
 #[tauri::command]
 async fn explorer_catalog(codes: Vec<String>) -> Result<String, String> {
-    blocking(move || read_catalog(&codes)).await
+    blocking(move || {
+        for c in &codes {
+            catalogs::reads_code(&[catalogs::EXPLORE], c)?;
+        }
+        read_catalog(&codes)
+    })
+    .await
 }
 
 /// `govbot query catalog` for these jurisdictions, as text. Shared by the bill list and the
@@ -1272,6 +1278,7 @@ pub fn run() {
             catalogs::catalog_update,
             catalogs::catalog_remove,
             catalogs::catalog_query,
+            catalogs::dashboard_needs,
             improve_tagging::issue_presets,
             catalogs::donors::donors,
             catalogs::donors::donors_all,

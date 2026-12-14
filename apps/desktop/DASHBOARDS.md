@@ -57,6 +57,36 @@ The header reads: **For You | Explore | one tab per installed dashboard | +**, a
   Home, End and Escape work. Remove is not built yet and deletes nothing.
 - **+ tab.** "Create your own" (a text box and Create) and "Browse" (the registry's dashboards).
 
+## 1b. The built-in dashboards: For You and Explore
+
+For You and Explore are Svelte tabs, not folders, but each has a manifest like any dashboard:
+`apps/desktop/dashboards/builtin/for-you.json` and `explore.json`, compiled into the app
+(`catalogs::built_in`). They read the same catalogs through the same layer:
+
+- **What they read.** For You: the person's state's legislation and Congress's (both required),
+  and Chicago's council, executive orders and campaign money (optional); it listens to location
+  and issues. Explore: every state's legislation, one of which is required; it listens to nothing.
+- **Families.** Only a built-in may name `legislation-*` (every `legislation-` catalog in the
+  registry). `"of": "location"` makes the family's required one the person's own state. `dash
+  check` refuses both in a folder, and the app ignores them there.
+- **The gate.** Every command those tabs call for data (`my_audit`, `my_chamber_audit`,
+  `my_tag`, `locate_ward`, `people_roster`, `fetch_roster`, `query_bill`, `explorer_catalog`,
+  `explorer_overview`, `exec_orders`, `donors`, `donors_all`) first passes `catalogs::reads`:
+  the tab's manifest names the catalog (`catalogs::catalog_of` maps a place code to it), and the
+  person hasn't removed it in Settings. A command both tabs call names both.
+- **Needs.** `dashboard_needs(dashboard, state?)` returns `[{ id, title, install }]`, the required
+  catalogs not on this computer (`install` is the id Install adds, or null when the person must
+  choose a state). `src/dashboards/Needs.svelte` shows "Needs: ..." with Install: in place of
+  Explore, and above For You once the person has said where they live (before that, For You's
+  own setup asks, and gets the data). A folder dashboard shows its own
+  "Needs" in the host.
+- **Request a catalog.** In "Needs" and in Settings' Saved data catalogs: a GitHub issue
+  (`.github/ISSUE_TEMPLATE/catalog-request.md`), opened in the person's browser, filled in with the
+  questions and the app's version and tab. Nothing about the person goes in it.
+- **Used by.** `catalogs_list` lists the built-ins in each catalog's `used_by`, with `required`
+  when the manifest names that catalog as required, so Remove can say what each tab will do.
+  A family never marks one state required.
+
 ## 2. The catalog registry: `catalogs/data.json`
 
 A Project Open Data v1.1 (DCAT-US) catalog, the format data.gov uses and the one our data repos
@@ -100,7 +130,7 @@ already publish (`schemas/*.data.json`). Every dataset uses the standard fields 
   `kind: live`: only the Rust host fetches it, from `distribution[].accessURL` (or `downloadURL`),
   and saves the result with its fetch time and the URL it came from. Dashboards only ever read the
   saved copy. Removing a live catalog in Settings turns it off until it is added again: Home
-  stops fetching executive orders or campaign money too (`catalogs::is_off`).
+  stops fetching executive orders or campaign money too (`catalogs::reads`).
 - `types`: the record types `query` accepts for this catalog (section 3). Today: legislation and
   `chi-council` have `bills`, `votes` and `people`; `federal-executive-orders` has `orders`;
   `fec-donors` has `totals` (one row per member of Congress saved), `pacs` (the committees that

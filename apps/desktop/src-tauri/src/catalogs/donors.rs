@@ -700,8 +700,10 @@ fn fec_job(key: String, title: &str) -> Spec {
 #[tauri::command]
 pub async fn donors(app: AppHandle, bioguide: String, chamber: String, state: String, refresh: bool, saved_only: Option<bool>) -> Result<Value, String> {
     bioguide_ok(&bioguide)?;
-    if blocking(|| super::is_off(super::DONORS)).await {
-        return Ok(if saved_only == Some(true) { Value::Null } else { unavailable(&bioguide, OFF, None) });
+    match blocking(|| super::reads(&[super::FOR_YOU], super::DONORS)).await {
+        Err(super::Refused::Off) => return Ok(if saved_only == Some(true) { Value::Null } else { unavailable(&bioguide, OFF, None) }),
+        Err(e) => return Err(e.to_string()),
+        Ok(()) => {}
     }
     let file = donors_dir().join(format!("{bioguide}.json"));
     let saved = file.clone();
@@ -758,8 +760,10 @@ pub async fn donors_all(app: AppHandle, members: Vec<Member>) -> Result<Value, S
     for m in &members {
         bioguide_ok(&m.bioguide)?;
     }
-    if blocking(|| super::is_off(super::DONORS)).await {
-        return Ok(json!({ "fetched": 0, "failed": [], "limited_until": null }));
+    match blocking(|| super::reads(&[super::FOR_YOU], super::DONORS)).await {
+        Err(super::Refused::Off) => return Ok(json!({ "fetched": 0, "failed": [], "limited_until": null })),
+        Err(e) => return Err(e.to_string()),
+        Ok(()) => {}
     }
     let todo: Vec<Member> = members.into_iter().filter(|m| read_saved(&donors_dir().join(format!("{}.json", m.bioguide)), false).is_none()).collect();
     if todo.is_empty() {
