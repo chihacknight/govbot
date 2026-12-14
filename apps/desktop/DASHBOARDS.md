@@ -46,11 +46,13 @@ The header reads: **For You | Explore | one tab per installed dashboard | +**, a
   and returns `{ dashboards: [{ id, name, version, description, icon }], problems: [{ folder, message }] }`.
   A folder is a tab only if `id` equals the folder name exactly (no trimming) and matches the id
   rule, is not reserved, and `name` is present, at most 40 characters and not a built-in tab name
-  (For You, Explore, Settings, Add, +). "Not a built-in tab name" means it does not look like one:
-  case, spaces (no-break and ideographic too), punctuation and accents are ignored, and full-width
-  letters and common Cyrillic and Greek twins (`Fоr You` with a Cyrillic `о`) count as the Latin
-  letter. The fold (`name_key`) is in the host, Build with Claude Code, the MCP server's
-  `create_dashboard` and the registry builder, all held to `dashboards/name-rule-cases.json`; it is not
+  (For You, Explore, Settings, Add, +). "Not a built-in tab name" means it does not look like one. A name is folded, then compared with For
+  You, Explore, Settings, Add and `+`: look-alike letters (Cyrillic and Greek twins, accented, full-width and
+  styled letters) count as the Latin letter, `i`, `I`, `l`, `1` and `|` are one letter (and `0` is `o`), and
+  spaces (no-break, ideographic, Hangul fillers), punctuation, combining marks and invisible characters are
+  dropped. The fold is one table, `dashboards/name-fold.json`, made by `scripts/gen_name_fold.py`; the host,
+  Build with Claude Code, the MCP server's `create_dashboard` and the registry builder all read it (never a
+  language's own idea of a letter), and all are held to `dashboards/name-rule-cases.json`. It is not
   exhaustive, and the tab bar marking dashboard tabs is the real answer. The schema (so `dash check`)
   holds only the plain-spelling version of it. Anything
   else goes to `problems`, which the **+** tab shows as

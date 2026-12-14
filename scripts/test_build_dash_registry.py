@@ -105,6 +105,12 @@ class Registry(unittest.TestCase):
         for n in cases["allowed"]:
             self.assertFalse(b.is_built_in_name(n), n)
 
+    def test_the_name_fold_files_are_what_the_generator_writes(self):
+        """The host, the + panel, the MCP server and this builder all read one table; none may be stale."""
+        import subprocess
+        r = subprocess.run([sys.executable, str(b.ROOT / "scripts" / "gen_name_fold.py"), "--check"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_a_name_is_counted_as_the_app_counts_it(self):
         """Invisible characters and trimming don't count toward the 40; look-alikes of a built-in tab are refused."""
         for name, ok in [("x" * 40, True), ("x" * 40 + "\u200b\u00ad ", True), ("x" * 41, False), ("\u200b ", False), ("For\u00a0You", False), ("\u00e9" * 40, True)]:

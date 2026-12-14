@@ -37,28 +37,28 @@ RESERVED = {"for-you", "explore"}
 # Control and format characters the app removes from a name before it counts it (dash_frame::clean_text).
 INVISIBLE = re.compile("[\x00-\x1f\x7f-\x9f\u00ad\u0600-\u0605\u061c\u06dd\u070f\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\U000110bd\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]")
 MAX_NAME = 40
-BUILT_IN_KEYS = {"foryou", "explore", "settings", "add"}
-# Look-alikes folded to the Latin letter they pass for: the same fold as dash_frame.rs `name_key`,
-# create.ts and actions/mcp/src/dashboards.ts, all held to apps/desktop/dashboards/name-rule-cases.json.
-TWINS = {p[0]: p[1] for p in "\u0430a \u0435e \u043eo \u0440p \u0443y \u0445x \u0456i \u0455s \u0501d \u057du \u0578n \u04cfl \u0261g \u03bfo \u03c1p \u03c5u \u03b1a \u03b5e \u03b9i \u03c4t \u03c7x \u217cl".split(" ")}
+# The one fold table every reader of the tab-name rule uses (made by scripts/gen_name_fold.py).
+_FOLD = json.loads((ROOT / "apps" / "desktop" / "dashboards" / "name-fold.json").read_text(encoding="utf-8"))
+TWINS = {p[0]: p[1] for p in _FOLD["twins"].split(" ")}
+IGNORE = [tuple(r) for r in _FOLD["ignore"]]
+BUILT_IN_NAMES = ["For You", "Explore", "Settings", "Add"]
 
 
 def name_key(name):
-    """What a name looks like at a glance: lower case, full-width and twin letters as Latin, only letters, digits and +."""
+    """What a name looks like at a glance: twins looked up (look-alike letters, i/I/l/1/| as one), an ASCII
+    capital lower-cased, the ignored ranges (spaces, punctuation, marks, invisible characters) dropped.
+    Only the table decides, never Python's idea of a letter, so it agrees with the app."""
     out = []
     for c in name:
-        if 0xFF01 <= ord(c) <= 0xFF5E:
-            c = chr(ord(c) - 0xFEE0)
-        for l in c.lower():
-            l = TWINS.get(l, l)
-            if l.isalnum() or l == "+":
-                out.append(l)
+        c = TWINS.get(c) or (c.lower() if "A" <= c <= "Z" else c)
+        if not any(lo <= ord(c) <= hi for lo, hi in IGNORE):
+            out.append(c)
     return "".join(out)
 
 
 def is_built_in_name(name):
     k = name_key(name)
-    return k in BUILT_IN_KEYS or (k != "" and set(k) == {"+"})
+    return any(name_key(b) == k for b in BUILT_IN_NAMES) or (k != "" and set(k) == {"+"})
 ALLOWED_EXT = {".html", ".css", ".js", ".json", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".txt", ".md"}
 MAX_FILES, MAX_FILE, MAX_TOTAL = 200, 2 * 1024 * 1024, 10 * 1024 * 1024
 SDK_FILES = ["govbot.js", "govbot.css"]
