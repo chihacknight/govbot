@@ -114,21 +114,44 @@ Schema: `schemas/govbot.dashboards.registry.schema.json`.
   10 MiB in all, plain files only, no dot-names, and only `html css js json svg png jpg jpeg webp gif txt md`
   files. `actions/govbot/tests/dash_check.rs` runs `govbot dash check` on each folder with the real
   catalog registry, so a ready-made dashboard passes the same check as one Claude makes.
-- **Where it is read from.** The app downloads `registry.json` and `<id>/<path>` from
-  `https://raw.githubusercontent.com/chihacknight/govbot/main/dashboards/`. That address is built into
-  the app (`dash_registry.rs`; `GOVBOT_DASHBOARDS_URL` overrides it for tests), never read from the
-  registry, so a registry cannot send Add somewhere else.
-- **Browse** (`dash_browse`) lists the entries with what is on this computer: whether the dashboard is
-  installed (and which version) and, for each catalog it names, whether that is installed. An entry
+- **Where it is read from.** `registry.json` is **built into the app** (like `catalogs/data.json`), so the
+  list and every hash are part of the release the person installed, not something read from the
+  network. Add downloads `<id>/<path>` from
+  `https://raw.githubusercontent.com/chihacknight/govbot/<commit>/dashboards/`, where `<commit>` is the
+  commit the app was built from (`build.rs` reads `GITHUB_SHA`, or `git rev-parse HEAD`; the release
+  job builds a commit of `main`). A push to `main` after that cannot change what an installed app
+  adds: the files must match the built-in hashes, and the list can only change in a new release. A
+  release build that does not know its commit adds nothing and says to update. `GOVBOT_DASHBOARDS_URL`
+  (a local server, for tests) is honoured only by a debug build. The address is never read from the
+  registry. **A dashboard in `dashboards/` therefore reaches people only with the next release.**
+  A local build from an unpushed commit cannot download (the commit is not on GitHub): set
+  `GOVBOT_DASHBOARDS_URL`.
+- **Pass 2 (proposed, not built): sign the list.** The hashes are as trustworthy as the release they ship
+  in. To let the list move without a release, sign `registry.json` with a key whose public half is
+  built into the app (a detached signature next to it, checked before anything is read; the updater's
+  key and TUF-style signed heads are the models, see the P2P distribution record), and refuse a list
+  that is older than the one the app last saw. Until then, no unsigned list is trusted.
+- **Browse** (`dash_browse`) lists the entries with what is in the dashboards folder: for the folder
+  of the same name, its version and **who made it**, and for each catalog the dashboard names whether
+  it is on this computer. The card also says what the dashboard can see of the person (`listens`) and what Add
+  will bring ("downloads X" or, for a live catalog such as campaign money, "turns on X"). An entry
   that breaks a rule (a bad file name, a file over the limits, a missing hash, a repeated id) is left
   out and logged; one mistake does not hide the rest. A registry with another `schema` number says to
   update Govbot Desktop.
-- **Add** (`dash_add`, a job `dashboard:<id>`; the same button says **Update** when the registry's
-  version differs and **Open** when it is current). It reads the list again (the window sends only an
-  id), downloads each file under the limits, holds it to its size and SHA-256, writes it to
-  `<workspace>/dashboards/.adding-<id>/`, checks that `dashboard.json` is a manifest the tab bar
-  accepts and matches the entry (name, version, catalogs, entry page), and swaps the folder in (the old
-  copy is put back if the swap fails; a linked folder is never replaced). Then it downloads each
+- **Add never replaces a folder it did not make.** Add writes `<workspace>/dashboards/.installed/<id>.json`
+  (version and every file's hash). A folder is Govbot's to replace only if that record exists and the
+  files in the folder still match it exactly (a dot-name such as `.DS_Store` does not count).
+  Otherwise the card has no button and says why: the folder is **yours** (no record: a dashboard Claude
+  made, or one you copied in, or a link, or a name that differs only in capitals, which a Mac or
+  Windows disk treats as the same folder) or **changed** (you edited a dashboard after Govbot added it). Move
+  or rename your folder, then add the original. The check runs again after the download, just before
+  the swap.
+- **Add** (`dash_add`, a job `dashboard:<id>`; the button says **Update** when Govbot's own untouched
+  copy is older and **Open** when it is current). The window sends only an id; the entry comes from the
+  built-in list. It downloads each file under the limits, holds it to its size and SHA-256, writes it
+  to `<workspace>/dashboards/.adding-<id>/`, checks that `dashboard.json` is a manifest the tab bar
+  accepts and matches the entry (name, version, catalogs, entry page), writes the record, and swaps the
+  folder in (the old copy and the old record are put back if the swap fails). Then it downloads each
   **required** catalog that is not installed, each as its own job in the jobs list. If one fails the
   dashboard stays, its tab shows "Needs: ..." and the error names the catalog. Only then does the
   window open the tab. Steps: Downloading, Checking, Getting its catalogs.

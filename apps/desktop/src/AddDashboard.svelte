@@ -6,7 +6,7 @@
   import { onMount, tick, untrack } from "svelte";
   import type { Problem } from "./dashboards";
   import CreateWithClaude from "./dashboards/CreateWithClaude.svelte";
-  import { addLine, adding, buttonLabel, percent, readItems, stateOf, type Item } from "./dashboards/browse.ts";
+  import { addLine, adding, buttonLabel, percent, readItems, seesLine, stateOf, whyNot, type Item } from "./dashboards/browse.ts";
   import { jobs } from "./jobs.svelte";
   import { jobLine, live } from "./jobs.ts";
 
@@ -94,12 +94,15 @@
             <h3 id={`b-${i.id}`}>{i.name}</h3>
             <p class="small">{i.description}</p>
             <p class="small meta">{i.author ? `By ${i.author} · ` : ""}{i.version ? `version ${i.version}` : ""}{st === "added" ? " · On this computer" : st === "update" ? ` · Installed: version ${i.installed}` : ""}</p>
-            {#if st !== "added"}<p class="small">{addLine(i)}</p>{/if}
+            <p class="small">{seesLine(i)}</p>
+            {#if st === "new" || st === "update"}<p class="small">{addLine(i)}</p>{/if}
             {#if job}
               {@const pct = percent(job)}
               <p class="small" role="status">{jobLine(job, jobs.left[job.id] ?? null)}</p>
               {#if pct !== null}<progress max="100" value={pct} aria-label={`Adding ${i.name}`}></progress>{/if}
               <p class="small">The catalogs it needs show in the jobs list at the top.</p>
+            {:else if st === "yours" || st === "changed"}
+              <p class="note">{whyNot(st)}</p>
             {:else}
               <button class={st === "added" ? "ghost sm" : "primary sm"} onclick={() => act(i)} aria-label={buttonLabel(i, st)}>
                 {st === "update" ? "Update" : st === "added" ? "Open" : "Add"}

@@ -1,5 +1,6 @@
 fn main() {
     embed_dashboard_files();
+    embed_build_commit();
     tauri_build::build()
 }
 
@@ -67,4 +68,27 @@ fn embed_dashboard_files() {
     code += &format!("pub const CONTRACT: &str = include_str!({:?});\n", contract.display().to_string());
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("dashboard_files.rs");
     std::fs::write(out, code).unwrap();
+}
+
+/// The commit this app is built from, as `GOVBOT_BUILD_COMMIT` (empty when unknown): the ready-made
+/// dashboards are downloaded from exactly that commit of the repo, never from a branch
+/// (`dash_registry.rs`). CI gives it as `GITHUB_SHA`; a local build asks git.
+fn embed_build_commit() {
+    println!("cargo:rerun-if-env-changed=GITHUB_SHA");
+    println!("cargo:rerun-if-env-changed=GOVBOT_BUILD_COMMIT");
+    let manifest = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    // A normal checkout has `.git/HEAD` to watch; a worktree has a `.git` file, and rebuilds when its sources change anyway.
+    let head = manifest.join("..").join("..").join("..").join(".git").join("HEAD");
+    if head.is_file() {
+        println!("cargo:rerun-if-changed={}", head.display());
+    }
+    let from_env = std::env::var("GOVBOT_BUILD_COMMIT").ok().or_else(|| std::env::var("GITHUB_SHA").ok());
+    let sha = from_env
+        .or_else(|| {
+            let out = std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&manifest).output().ok()?;
+            out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        })
+        .filter(|s| s.len() == 40 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)))
+        .unwrap_or_default();
+    println!("cargo:rustc-env=GOVBOT_BUILD_COMMIT={sha}");
 }

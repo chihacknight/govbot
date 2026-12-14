@@ -1,11 +1,11 @@
 // `npm test`: the + tab's Browse list (src/dashboards/browse.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addLine, adding, buttonLabel, missing, percent, readItems, stateOf } from "../src/dashboards/browse.ts";
+import { addLine, adding, buttonLabel, missing, percent, readItems, seesLine, stateOf, whyNot } from "../src/dashboards/browse.ts";
 
 const item = (over = {}) => ({
-  id: "demo", name: "Demo", version: "1.0.0", author: "A", description: "d", size_bytes: 23359, installed: null,
-  catalogs: [{ id: "legislation-il", title: "Illinois legislation", required: true, installed: false }], ...over,
+  id: "demo", name: "Demo", version: "1.0.0", author: "A", description: "d", size_bytes: 23359, installed: null, source: "none", update: false, listens: ["location", "issues"],
+  catalogs: [{ id: "legislation-il", title: "Illinois legislation", required: true, installed: false, live: false }], ...over,
 });
 const job = (over = {}) => ({ id: "j1", key: "dashboard:demo", kind: "download", title: "Adding Demo", tab: "add", journey_id: null, state: "running", steps: ["Downloading", "Checking", "Getting its catalogs"], step: 0, line: null, counts: null, started: 1, ended: null, eta_seconds: null, error: null, retryable: false, ...over });
 
@@ -14,15 +14,27 @@ test("the host's list keeps only well-formed items and fills the gaps", () => {
   const l = readItems([{ id: "a", name: "A" }, { name: "no id" }, null, { id: "b", name: "B", catalogs: [{ id: "x" }, {}, { id: "y", title: "Y", required: true, installed: true }], installed: "0.1.0", size_bytes: 5 }]);
   assert.deepEqual(l.map((i) => i.id), ["a", "b"]);
   assert.equal(l[0].installed, null);
-  assert.deepEqual(l[1].catalogs.map((c) => [c.id, c.title, c.required, c.installed]), [["x", "x", false, false], ["y", "Y", true, true]]);
+  assert.deepEqual(l[1].catalogs.map((c) => [c.id, c.title, c.required, c.installed, c.live]), [["x", "x", false, false, false], ["y", "Y", true, true, false]]);
   assert.equal(l[1].installed, "0.1.0");
+  assert.equal(l[0].source, "none");
+  assert.equal(readItems([{ id: "z", name: "Z", source: "yours", listens: ["issues", "x"] }])[0].listens.length, 1);
 });
 
-test("a dashboard is new, current or has an update", () => {
+test("a card is new, current, has an update, or is not Govbot's to replace", () => {
   assert.equal(stateOf(item()), "new");
-  assert.equal(stateOf(item({ installed: "1.0.0" })), "added");
-  assert.equal(stateOf(item({ installed: "0.9.0" })), "update");
-  assert.equal(stateOf(item({ installed: "0.9.0", version: "" })), "added");
+  assert.equal(stateOf(item({ installed: "1.0.0", source: "registry" })), "added");
+  assert.equal(stateOf(item({ installed: "0.9.0", source: "registry", update: true })), "update");
+  assert.equal(stateOf(item({ installed: "0.1.0", source: "yours" })), "yours");
+  assert.equal(stateOf(item({ installed: "0.1.0", source: "changed" })), "changed");
+  assert.match(whyNot("yours"), /did not add it/);
+  assert.match(whyNot("changed"), /You changed this dashboard/);
+  assert.equal(whyNot("new"), "");
+});
+
+test("the card says what the dashboard can see of the person", () => {
+  assert.match(seesLine(item()), /state and districts you chose in For You and the issues you picked\. It never gets your address/);
+  assert.match(seesLine(item({ listens: ["issues"] })), /^It can see the issues you picked\./);
+  assert.equal(seesLine(item({ listens: [] })), "It sees nothing about you.");
 });
 
 test("what Add will download is said before it starts", () => {
@@ -33,6 +45,8 @@ test("what Add will download is said before it starts", () => {
   const two = item({ catalogs: [{ id: "a", title: "A", required: true, installed: false }, { id: "b", title: "B", required: true, installed: false }, { id: "c", title: "C", required: false, installed: false }] });
   assert.deepEqual(missing(two).map((c) => c.id), ["a", "b"]);
   assert.match(addLine(two), /then downloads A and B, which are not/);
+  const live = item({ catalogs: [{ id: "a", title: "A", required: true, installed: false, live: false }, { id: "f", title: "Campaign money", required: true, installed: false, live: true }] });
+  assert.match(addLine(live), /then downloads A and turns on Campaign money, which are not/);
 });
 
 test("the running add job is found by its key, and only while it runs", () => {
