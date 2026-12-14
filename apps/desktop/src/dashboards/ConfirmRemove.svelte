@@ -12,7 +12,7 @@
 </script>
 
 <dialog bind:this={dialog} aria-labelledby="rm-h" aria-describedby="rm-d" oncancel={(e) => { e.preventDefault(); answer(false); }}>
-  <h2 id="rm-h">Remove {name}?</h2>
+  <h2 id="rm-h">Remove {name} (dashboard)?</h2>
   <p id="rm-d">Its folder is deleted from this computer. The data it showed is not touched.</p>
   <div class="acts">
     <button type="button" class="primary" bind:this={keep} onclick={() => answer(false)}>Keep it</button>
