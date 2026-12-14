@@ -189,7 +189,11 @@ jobs:
       - name: Dashboard frame check
         if: runner.os == 'Linux'
         working-directory: apps/desktop/src-tauri
-        run: bash tests/dash_ipc_dns.sh
+        # Twice: a listening stand-in proxy (preconnects must reach it), then the app's dead proxy
+        # (nothing may arrive anywhere: no fallback to a direct connection).
+        run: |
+          bash tests/dash_ipc_dns.sh
+          GOVBOT_DASH_IPC_PROXY=dead bash tests/dash_ipc_dns.sh
 
       - name: Build the app
         working-directory: apps/desktop
@@ -265,10 +269,16 @@ jobs:
           t=$(rustc -vV | sed -n 's/^host: //p')
           touch "binaries/govbot-$t" "binaries/govbot-mcp-$t"
           sw_vers
+      # Judged as if the Mac were cleared (GOVBOT_DASH_IPC_EXPECT_CLEARED), so green here is the
+      # evidence for MAC_PROVEN: with a listening stand-in proxy, then with the app's dead proxy
+      # (no fallback to direct connections).
       - name: Dashboard frame check (the runner's address)
         working-directory: apps/desktop/src-tauri
+        env:
+          GOVBOT_DASH_IPC_EXPECT_CLEARED: "1"
         run: |
-          GOVBOT_DASH_IPC_HOST="$(ipconfig getifaddr en0 || ipconfig getifaddr en1)" bash tests/dash_ipc_dns.sh && exit 0
+          export GOVBOT_DASH_IPC_HOST="$(ipconfig getifaddr en0 || ipconfig getifaddr en1)"
+          bash tests/dash_ipc_dns.sh && GOVBOT_DASH_IPC_PROXY=dead bash tests/dash_ipc_dns.sh && exit 0
           grep -qx 'pub const MAC_PROVEN: bool = true;' src/dash_frame.rs && exit 1
           echo "::warning::Mac dashboard frame check failed; not gating until MAC_PROVEN is true in dash_frame.rs"
       - name: Dashboard frame check (loopback, for information)

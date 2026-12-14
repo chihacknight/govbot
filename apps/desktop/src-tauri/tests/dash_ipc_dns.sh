@@ -2,6 +2,9 @@
 # Runs the dashboard frame check (tests/dash_ipc.rs) while tcpdump watches DNS, then fails if any
 # name the probe dashboard asked to dns-prefetch was looked up. Linux and macOS; needs sudo for
 # tcpdump. Usage, from apps/desktop/src-tauri: bash tests/dash_ipc_dns.sh
+# Passes on to dash_ipc: GOVBOT_DASH_IPC_HOST (listeners on this address), GOVBOT_DASH_IPC_PROXY=dead
+# (the app's dead proxy instead of a listening stand-in), GOVBOT_DASH_IPC_EXPECT_CLEARED=1 (judge
+# the engine as if cleared).
 # Exit 0: pass. 1: the frame check failed, or a probe name was looked up. 2: no answer (tcpdump
 # saw not even this script's own test lookup).
 set -uo pipefail
