@@ -5,7 +5,9 @@
 # checks whether that file changed and, if so, runs scripts/build_chi_council.py and
 # attaches ONE file, chi-data.zip, to the `chi-data` release of this repo. Govbot
 # Desktop downloads it and unpacks it into its data folder:
-#   repos/chi-legislation/country:us/state:il/place:chicago/sessions/2023-2027/bills/...
+#   repos/chi-legislation/country:us/state:il/place:chicago/sessions/<term>/bills/...
+#                             one folder per term from 2023-2027 on (2027-2031 appears on
+#                             its own once DataMade has the new council's bills)
 #   wards/chicago.geojson     ward map, each ward with its alderperson (locate_ward)
 #   roster/chi.json           the alderpersons, in govbot's roster schema
 #   README.md                 sources and credits

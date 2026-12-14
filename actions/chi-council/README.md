@@ -1,7 +1,8 @@
 # Chicago City Council data
 
-Chicago City Council bills, votes and actions for the 2023-2027 term, in the same
-layout govbot uses for the states. Rebuilt every night by the
+Chicago City Council bills, votes and actions for the 2023-2027 term and each later
+term (2027-2031 once DataMade has its bills), in the same layout govbot uses for the
+states: one session folder per term. Rebuilt every night by the
 [Chicago Council Nightly](https://github.com/chihacknight/govbot/blob/main/.github/workflows/chi-council-nightly.yml)
 workflow in govbot.
 
@@ -22,7 +23,7 @@ workflow in govbot.
 One zip, `chi-data.zip` on the `chi-data` release, unpacked into Govbot's data folder:
 
 ```
-repos/chi-legislation/country:us/state:il/place:chicago/sessions/2023-2027/bills/<ID>/
+repos/chi-legislation/country:us/state:il/place:chicago/sessions/<term>/bills/<ID>/
     metadata.json          bill, sponsors, sources, Clerk matter id
     action_logs.jsonl      one line per action
     vote_event_logs.jsonl  one line per vote, with each alderperson's vote
