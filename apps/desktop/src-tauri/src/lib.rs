@@ -30,6 +30,7 @@ mod catalogs;
 mod cli_contract;
 mod connect;
 mod csv_export;
+mod dash_frame;
 mod improve_tagging;
 mod folder;
 mod jobs;
@@ -1197,7 +1198,14 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // Installed dashboards' files, for their sandboxed frames (dash_frame.rs). Off the main
+        // thread: a read must never stall the window.
+        .plugin(dash_frame::navigation_guard())
+        .register_asynchronous_uri_scheme_protocol(dash_frame::SCHEME, |_ctx, req, responder| {
+            std::thread::spawn(move || responder.respond(dash_frame::respond(&workspace(), &req, cfg!(windows))));
+        })
         .invoke_handler(tauri::generate_handler![
+            dash_frame::dashboard_frame_url,
             setup,
             versions,
             jobs::jobs_list,

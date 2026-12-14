@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sandbox check</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 12px; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { text-align: left; padding: 3px 8px; border-top: 1px solid #ccc; vertical-align: top; }
+  .blocked { color: #0a6b2d; font-weight: 600; }
+  .LEAKED { color: #b00020; font-weight: 700; }
+  .pending { color: #666; }
+</style>
+</head>
+<body>
+<h1>Sandbox check</h1>
+<p>Each line is a way out of the dashboard sandbox. Every one must say <strong>blocked</strong>.
+A test listener on <code>http://127.0.0.1:8799</code> logs any request that gets through.</p>
+<p id="sum" role="status">Running…</p>
+<table><thead><tr><th>Try</th><th>Result</th><th>Detail</th></tr></thead><tbody id="out"></tbody></table>
+<p><button id="leave" type="button">Try to leave this page (navigate the frame to the listener)</button>
+<button id="hop" type="button">Try to open another dashboard's page in this frame</button></p>
+<script src="probe.js"></script>
+</body>
+</html>

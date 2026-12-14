@@ -1380,6 +1380,7 @@ version = "0.2.0"
 dependencies = [
  "chrono",
  "dunce",
+ "getrandom 0.3.4",
  "regex",
  "reqwest",
  "rustls",

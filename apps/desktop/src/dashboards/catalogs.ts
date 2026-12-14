@@ -1,0 +1,40 @@
+// The catalog layer as the dashboard host sees it: Tauri commands in src-tauri/src/catalogs.rs.
+// `catalogs_list` runs the CLI, so the host reuses its answer for a few seconds.
+
+import { invoke } from "@tauri-apps/api/core";
+import type { CatalogInfo, QueryRequest, QueryResult } from "./bridge.ts";
+
+type Listed = { id: string; types?: string[]; status?: { installed?: boolean; updated?: number | null; fetched_at?: string | null } };
+
+/** The registry's catalogs as the bridge needs them. `updated` (Unix seconds) becomes `modified`. */
+export function toInfo(list: Listed[]): CatalogInfo[] {
+  return list.map((c) => ({
+    id: c.id,
+    installed: c.status?.installed === true,
+    types: Array.isArray(c.types) ? c.types : [],
+    modified: typeof c.status?.updated === "number" ? new Date(c.status.updated * 1000).toISOString() : null,
+    fetched_at: c.status?.fetched_at ?? null,
+  }));
+}
+
+const FRESH_MS = 5000;
+let cached: { at: number; list: Promise<CatalogInfo[]> } | null = null;
+
+export function listCatalogs(): Promise<CatalogInfo[]> {
+  if (!cached || Date.now() - cached.at > FRESH_MS) {
+    const list = invoke<Listed[]>("catalogs_list", { sizes: false }).then(toInfo);
+    cached = { at: Date.now(), list };
+    list.catch(() => (cached = null));
+  }
+  return cached.list;
+}
+
+/** A query for one dashboard: the catalog layer checks that its dashboard.json names the catalog. */
+export function queryCatalog(dashboard: string, catalog: string, request: QueryRequest): Promise<QueryResult> {
+  return invoke<QueryResult>("catalog_query", { dashboard, catalog, request });
+}
+
+/** The frame's URL: the entry page with a one-time token (src-tauri/src/dash_frame.rs). */
+export function frameUrl(id: string, entry: string): Promise<string> {
+  return invoke<string>("dashboard_frame_url", { id, entry });
+}

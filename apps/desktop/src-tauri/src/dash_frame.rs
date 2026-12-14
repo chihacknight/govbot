@@ -1,0 +1,558 @@
+//! `govbot-dash://`: serves an installed dashboard's own files to its sandboxed frame
+//! (DASHBOARDS.md, section 3).
+//!
+//! A dashboard is `<workspace>/dashboards/<id>/`. Its frame loads `govbot-dash://<id>/<path>`
+//! on Mac and Linux, and `http://govbot-dash.localhost/<id>/<path>` on Windows, where WebView2
+//! serves a custom scheme as a `*.localhost` host (Tauri hands us that request as
+//! `govbot-dash://localhost/<id>/<path>`). Either way this module:
+//!
+//! - serves files only from that one folder: no `..`, no `.` names, no hidden files, no
+//!   backslashes, no `:` (a Windows drive or stream), no encoded `/`, and no symlink that
+//!   resolves outside the folder (the folder itself included);
+//! - puts the dashboard CSP on every response, errors too, naming only this dashboard as a
+//!   source, so dashboard A can't load B's files as a script or image;
+//! - refuses a subresource whose `Referer` is another dashboard, as a second fence;
+//! - serves an HTML page only with a one-time `?load=` token that `frame_url` handed the host for
+//!   that page, so a dashboard that navigates its frame (to another dashboard, or to its own page
+//!   with data in the URL) gets nothing;
+//! - answers only GET and HEAD, with the type from the file's extension and `nosniff`.
+//!
+//! `allow_navigation` is the window's navigation rule: only the app's own pages, `about:blank` and
+//! dashboard pages. WebKit (Mac, Linux) asks it for a frame's navigations too; WebView2 asks only
+//! for the window's, so there the window CSP's `frame-src` is the fence (DASHBOARDS.md section 3).
+//!
+//! Everything here is a pure function of the request and the workspace, so the tests need no
+//! webview.
+
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::http::{Method, Request, Response, StatusCode, Uri};
+
+pub const SCHEME: &str = "govbot-dash";
+
+/// How long a page token from `frame_url` stays good if the frame never asks for it.
+const TOKEN_TTL: Duration = Duration::from_secs(60);
+
+/// Page tokens handed out and not yet used: token -> (dashboard id, page path, when).
+type Tokens = HashMap<String, (String, String, Instant)>;
+static TOKENS: Mutex<Option<Tokens>> = Mutex::new(None);
+
+/// The biggest file a dashboard can hold. A dashboard is a page and its assets, not data.
+const MAX_FILE: u64 = 32 * 1024 * 1024;
+
+/// `^[a-z0-9][a-z0-9-]{0,62}$`: the manifest's `id`, equal to its folder name.
+pub fn valid_id(id: &str) -> bool {
+    let b = id.as_bytes();
+    !b.is_empty()
+        && b.len() <= 63
+        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+/// Where a dashboard's files come from, as a CSP source: only this dashboard.
+pub fn origin(id: &str, windows: bool) -> String {
+    if windows { format!("http://{SCHEME}.localhost/{id}/") } else { format!("{SCHEME}://{id}") }
+}
+
+/// The CSP of DASHBOARDS.md section 3, with `govbot-dash:` narrowed to this dashboard.
+/// `webrtc 'block'` is ignored by engines that don't know it yet (see the security notes).
+pub fn csp(id: &str, windows: bool) -> String {
+    let me = origin(id, windows);
+    format!(
+        "default-src {me}; script-src {me} 'unsafe-inline'; style-src {me} 'unsafe-inline'; \
+         img-src {me} data:; connect-src 'none'; frame-src 'none'; child-src 'none'; \
+         worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; \
+         webrtc 'block'"
+    )
+}
+
+/// Why a request was refused, and the status it gets.
+#[derive(Debug, PartialEq)]
+pub enum Refused {
+    BadUrl,
+    BadName,
+    Method,
+    NotFound,
+    Outside,
+    TooBig,
+    OtherDashboard,
+    NoToken,
+}
+
+impl Refused {
+    fn status(&self) -> StatusCode {
+        match self {
+            Refused::BadUrl | Refused::BadName => StatusCode::BAD_REQUEST,
+            Refused::Method => StatusCode::METHOD_NOT_ALLOWED,
+            Refused::NotFound => StatusCode::NOT_FOUND,
+            Refused::Outside | Refused::OtherDashboard | Refused::NoToken => StatusCode::FORBIDDEN,
+            Refused::TooBig => StatusCode::PAYLOAD_TOO_LARGE,
+        }
+    }
+}
+
+/// `%XX` back to bytes; anything malformed or not UTF-8 is refused rather than guessed at.
+fn decode(seg: &str) -> Option<String> {
+    let b = seg.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// One decoded path part that names a plain file or folder inside the dashboard.
+fn plain(part: &str) -> bool {
+    !part.is_empty()
+        && !part.starts_with('.')
+        && !part.contains(['/', '\\', ':', '\0'])
+        && !part.chars().any(char::is_control)
+        && matches!(
+            (Path::new(part).components().next(), Path::new(part).components().nth(1)),
+            (Some(Component::Normal(_)), None)
+        )
+}
+
+/// The dashboard id and the file's path parts that a request names.
+pub fn target(uri: &Uri, windows: bool) -> Result<(String, Vec<String>), Refused> {
+    if uri.scheme_str() != Some(SCHEME) {
+        return Err(Refused::BadUrl);
+    }
+    let host = uri.host().ok_or(Refused::BadUrl)?;
+    if uri.port().is_some() {
+        return Err(Refused::BadUrl);
+    }
+    let mut segs = uri.path().strip_prefix('/').ok_or(Refused::BadUrl)?.split('/');
+    let id = if windows {
+        if host != "localhost" {
+            return Err(Refused::BadUrl);
+        }
+        segs.next().unwrap_or_default().to_string()
+    } else {
+        host.to_string()
+    };
+    if !valid_id(&id) {
+        return Err(Refused::BadUrl);
+    }
+    let parts: Vec<String> = segs.map(|s| decode(s).ok_or(Refused::BadName)).collect::<Result<_, _>>()?;
+    if parts.is_empty() || !parts.iter().all(|p| plain(p)) {
+        return Err(Refused::BadName);
+    }
+    Ok((id, parts))
+}
+
+/// The dashboard a `Referer` names, if it is a dashboard URL at all.
+fn referer_id(value: &str, windows: bool) -> Option<String> {
+    let uri: Uri = if windows {
+        let rest = value.strip_prefix(&format!("http://{SCHEME}.localhost/"))?;
+        format!("{SCHEME}://localhost/{rest}").parse().ok()?
+    } else {
+        value.parse().ok()?
+    };
+    if uri.scheme_str() != Some(SCHEME) {
+        return None;
+    }
+    let host = uri.host()?;
+    let id = if windows { uri.path().trim_start_matches('/').split('/').next()?.to_string() } else { host.to_string() };
+    valid_id(&id).then_some(id)
+}
+
+/// The file a request may read: inside `<workspace>/dashboards/<id>/` once every symlink is
+/// resolved, and a regular file no bigger than `MAX_FILE`.
+pub fn resolve(workspace: &Path, id: &str, parts: &[String]) -> Result<PathBuf, Refused> {
+    let all = dunce::canonicalize(workspace.join("dashboards")).map_err(|_| Refused::NotFound)?;
+    let root = dunce::canonicalize(all.join(id)).map_err(|_| Refused::NotFound)?;
+    // The dashboard's own folder must be a real folder in `dashboards/`, not a link elsewhere.
+    if root.parent() != Some(all.as_path()) || !root.is_dir() {
+        return Err(Refused::Outside);
+    }
+    let mut path = root.clone();
+    for p in parts {
+        path.push(p);
+    }
+    let real = dunce::canonicalize(&path).map_err(|_| Refused::NotFound)?;
+    if !real.starts_with(&root) || real == root {
+        return Err(Refused::Outside);
+    }
+    let meta = std::fs::metadata(&real).map_err(|_| Refused::NotFound)?;
+    if !meta.is_file() {
+        return Err(Refused::NotFound);
+    }
+    if meta.len() > MAX_FILE {
+        return Err(Refused::TooBig);
+    }
+    Ok(real)
+}
+
+/// The Content-Type for a file name. Anything unknown is bytes (and `nosniff` keeps it so).
+pub fn mime(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" | "map" => "application/json",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        "csv" => "text/csv; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "ico" => "image/x-icon",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        _ => "application/octet-stream",
+    }
+}
+
+fn is_page(name: &str) -> bool {
+    mime(name).starts_with("text/html")
+}
+
+fn new_token() -> Result<String, String> {
+    let mut b = [0u8; 16];
+    getrandom::fill(&mut b).map_err(|e| format!("No random numbers: {e}"))?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+/// The URL the host gives a dashboard's frame: its entry page with a fresh one-time token. The
+/// entry must be a plain path inside the dashboard to an HTML file that exists.
+pub fn frame_url(workspace: &Path, id: &str, entry: &str, windows: bool) -> Result<String, String> {
+    if !valid_id(id) {
+        return Err(format!("{id:?} isn't a dashboard id"));
+    }
+    let parts: Vec<String> = entry.split('/').map(String::from).collect();
+    if !parts.iter().all(|p| plain(p)) || !is_page(entry) {
+        return Err(format!("{entry:?} isn't a page inside the dashboard"));
+    }
+    resolve(workspace, id, &parts).map_err(|e| format!("{id}/{entry}: {e:?}"))?;
+    let token = new_token()?;
+    let mut t = TOKENS.lock().unwrap_or_else(|e| e.into_inner());
+    let map = t.get_or_insert_with(HashMap::new);
+    map.retain(|_, (_, _, at)| at.elapsed() < TOKEN_TTL);
+    map.insert(token.clone(), (id.to_string(), parts.join("/"), Instant::now()));
+    let path = parts.iter().map(|p| encode(p)).collect::<Vec<_>>().join("/");
+    Ok(if windows { format!("http://{SCHEME}.localhost/{id}/{path}?load={token}") } else { format!("{SCHEME}://{id}/{path}?load={token}") })
+}
+
+/// Percent-encode one path part for a URL (everything but unreserved characters).
+fn encode(part: &str) -> String {
+    part.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
+}
+
+/// Use up a page token: good once, for that dashboard and page, within `TOKEN_TTL`.
+fn take_token(query: Option<&str>, id: &str, path: &str) -> bool {
+    let Some(token) = query.and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("load="))) else {
+        return false;
+    };
+    let mut t = TOKENS.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(map) = t.as_mut() else { return false };
+    match map.remove(token) {
+        Some((i, p, at)) => i == id && p == path && at.elapsed() < TOKEN_TTL,
+        None => false,
+    }
+}
+
+/// The window's navigation rule (a Tauri `on_navigation` hook): the app's own page, a blank
+/// frame and dashboard pages; nothing else, in the window or in any frame WebKit asks about.
+pub fn allow_navigation(url: &tauri::Url) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    match url.scheme() {
+        "tauri" => host == "localhost",
+        "about" => url.path() == "blank",
+        SCHEME => true,
+        "http" | "https" => {
+            host == "tauri.localhost"
+                || host == "govbot-dash.localhost"
+                || (cfg!(debug_assertions) && host == "localhost" && url.port() == Some(1420))
+        }
+        _ => false,
+    }
+}
+
+/// The host's frame URL for a dashboard's entry page (see `frame_url`).
+#[tauri::command]
+pub fn dashboard_frame_url(id: String, entry: String) -> Result<String, String> {
+    frame_url(&crate::workspace(), &id, &entry, cfg!(windows))
+}
+
+/// The Tauri plugin that holds every webview to `allow_navigation`. A refusal is logged by scheme
+/// and host only: a dashboard could have put the person's settings in the rest of the URL.
+pub fn navigation_guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("dash-navigation")
+        .on_navigation(|_webview, url| {
+            let ok = allow_navigation(url);
+            if !ok {
+                eprintln!("navigation refused: {}://{}", url.scheme(), url.host_str().unwrap_or(""));
+            }
+            ok
+        })
+        .build()
+}
+
+fn reply(status: StatusCode, csp: &str, kind: &str, body: Vec<u8>) -> Response<Vec<u8>> {
+    Response::builder()
+        .status(status)
+        .header("Content-Type", kind)
+        .header("Content-Security-Policy", csp)
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Cache-Control", "no-store")
+        .body(body)
+        .expect("static headers are valid")
+}
+
+/// Answer one `govbot-dash` request from `<workspace>/dashboards/`.
+pub fn respond(workspace: &Path, req: &Request<Vec<u8>>, windows: bool) -> Response<Vec<u8>> {
+    // A refusal still carries a CSP: this dashboard's if the URL named one, else one that
+    // allows nothing.
+    let (id, parts) = match target(req.uri(), windows) {
+        Ok(t) => t,
+        Err(e) => return reply(e.status(), "default-src 'none'", "text/plain; charset=utf-8", Vec::new()),
+    };
+    let csp = csp(&id, windows);
+    let refuse = |e: Refused| reply(e.status(), &csp, "text/plain; charset=utf-8", Vec::new());
+    let head = req.method() == Method::HEAD;
+    if req.method() != Method::GET && !head {
+        return refuse(Refused::Method);
+    }
+    if let Some(r) = req.headers().get("Referer").and_then(|v| v.to_str().ok())
+        && let Some(from) = referer_id(r, windows)
+        && from != id
+    {
+        return refuse(Refused::OtherDashboard);
+    }
+    let path = match resolve(workspace, &id, &parts) {
+        Ok(p) => p,
+        Err(e) => return refuse(e),
+    };
+    // A page loads only with the token the host asked for, once: no navigating the frame.
+    if is_page(parts.last().map(String::as_str).unwrap_or_default()) && !take_token(req.uri().query(), &id, &parts.join("/")) {
+        return refuse(Refused::NoToken);
+    }
+    match std::fs::read(&path) {
+        Ok(body) => {
+            let kind = mime(parts.last().map(String::as_str).unwrap_or_default());
+            reply(StatusCode::OK, &csp, kind, if head { Vec::new() } else { body })
+        }
+        Err(_) => refuse(Refused::NotFound),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("govbot-dash-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("dashboards")).unwrap();
+        d
+    }
+
+    fn put(ws: &Path, rel: &str, body: &str) {
+        let p = ws.join("dashboards").join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+    }
+
+    fn get(ws: &Path, url: &str, windows: bool) -> Response<Vec<u8>> {
+        respond(ws, &Request::builder().uri(url).body(Vec::new()).unwrap(), windows)
+    }
+
+    /// The frame's first load, as the host does it: a URL with a fresh token, as Tauri hands it on.
+    fn load(ws: &Path, id: &str, entry: &str, windows: bool) -> Response<Vec<u8>> {
+        let url = frame_url(ws, id, entry, windows).unwrap();
+        let url = if windows { url.replace("http://govbot-dash.localhost/", "govbot-dash://localhost/") } else { url };
+        get(ws, &url, windows)
+    }
+
+    fn header<'a>(r: &'a Response<Vec<u8>>, name: &str) -> &'a str {
+        r.headers().get(name).unwrap().to_str().unwrap()
+    }
+
+    #[test]
+    fn serves_a_dashboards_own_files_with_its_csp_and_type() {
+        let ws = tmp("serve");
+        put(&ws, "housing/index.html", "<h1>hi</h1>");
+        put(&ws, "housing/js/app.js", "1");
+        let r = load(&ws, "housing", "index.html", false);
+        assert_eq!(r.status(), 200);
+        assert_eq!(r.body(), b"<h1>hi</h1>");
+        assert_eq!(header(&r, "Content-Type"), "text/html; charset=utf-8");
+        assert_eq!(header(&r, "X-Content-Type-Options"), "nosniff");
+        let csp = header(&r, "Content-Security-Policy");
+        assert!(csp.starts_with("default-src govbot-dash://housing;"), "{csp}");
+        assert!(csp.contains("connect-src 'none'") && csp.contains("frame-src 'none'") && csp.contains("form-action 'none'"));
+        assert!(!csp.contains("govbot-dash:;") && !csp.contains("govbot-dash: "), "never the whole scheme: {csp}");
+        let r = get(&ws, "govbot-dash://housing/js/app.js", false);
+        assert_eq!((r.status().as_u16(), header(&r, "Content-Type")), (200, "text/javascript; charset=utf-8"));
+    }
+
+    #[test]
+    fn windows_form_puts_the_id_in_the_path() {
+        let ws = tmp("win");
+        put(&ws, "housing/index.html", "x");
+        // What Tauri hands the handler for http://govbot-dash.localhost/housing/index.html.
+        assert!(frame_url(&ws, "housing", "index.html", true).unwrap().starts_with("http://govbot-dash.localhost/housing/index.html?load="));
+        let r = load(&ws, "housing", "index.html", true);
+        assert_eq!(r.status(), 200);
+        assert!(header(&r, "Content-Security-Policy").starts_with("default-src http://govbot-dash.localhost/housing/;"));
+        // The Mac/Linux form is not served on Windows, nor the Windows form elsewhere.
+        put(&ws, "housing/a.js", "x");
+        assert_eq!(get(&ws, "govbot-dash://localhost/housing/a.js", true).status(), 200);
+        assert_eq!(get(&ws, "govbot-dash://housing/a.js", true).status(), 400);
+        assert_eq!(get(&ws, "govbot-dash://localhost/housing/a.js", false).status(), 404);
+    }
+
+    #[test]
+    fn refuses_names_that_leave_or_hide() {
+        let ws = tmp("names");
+        put(&ws, "housing/index.html", "x");
+        put(&ws, "housing/.secret", "x");
+        put(&ws, "other/index.html", "x");
+        std::fs::write(ws.join("outside.txt"), "x").unwrap();
+        for url in [
+            "govbot-dash://housing/../other/index.html",
+            "govbot-dash://housing/%2e%2e/other/index.html",
+            "govbot-dash://housing/..%2fother%2findex.html",
+            "govbot-dash://housing/..%5c..%5coutside.txt",
+            "govbot-dash://housing/sub%5cindex.html",
+            "govbot-dash://housing/C:%2fWindows%2fwin.ini",
+            "govbot-dash://housing/index.html:stream",
+            "govbot-dash://housing/.secret",
+            "govbot-dash://housing//index.html",
+            "govbot-dash://housing/./index.html",
+            "govbot-dash://housing/%00",
+            "govbot-dash://housing/%zz",
+            "govbot-dash://housing/%ff",
+            "govbot-dash://housing/",
+        ] {
+            assert_eq!(get(&ws, url, false).status(), 400, "{url}");
+        }
+        for url in ["govbot-dash://Housing/index.html", "govbot-dash://-x/index.html", "govbot-dash://housing:80/index.html", "https://housing/index.html"] {
+            assert_eq!(get(&ws, url, false).status(), 400, "{url}");
+        }
+        // A bad URL is answered with a CSP that allows nothing.
+        assert_eq!(header(&get(&ws, "govbot-dash://housing/../x", false), "Content-Security-Policy"), "default-src 'none'");
+        assert_eq!(get(&ws, "govbot-dash://housing/missing.html", false).status(), 404);
+        assert_eq!(get(&ws, "govbot-dash://nobody/index.html", false).status(), 404);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_symlinks_out_of_the_folder() {
+        use std::os::unix::fs::symlink;
+        let ws = tmp("links");
+        put(&ws, "housing/index.html", "x");
+        put(&ws, "housing/inner/ok.js", "1");
+        put(&ws, "other/secret.json", "{}");
+        std::fs::write(ws.join("outside.txt"), "x").unwrap();
+        let d = ws.join("dashboards");
+        symlink(ws.join("outside.txt"), d.join("housing/out.txt")).unwrap();
+        symlink(d.join("other"), d.join("housing/other")).unwrap();
+        symlink(d.join("housing/inner/ok.js"), d.join("housing/alias.js")).unwrap();
+        // The whole dashboard folder a link to somewhere else.
+        std::fs::create_dir_all(ws.join("elsewhere")).unwrap();
+        std::fs::write(ws.join("elsewhere/index.html"), "x").unwrap();
+        symlink(ws.join("elsewhere"), d.join("linked")).unwrap();
+        assert_eq!(get(&ws, "govbot-dash://housing/out.txt", false).status(), 403);
+        assert_eq!(get(&ws, "govbot-dash://housing/other/secret.json", false).status(), 403);
+        assert_eq!(get(&ws, "govbot-dash://linked/index.html", false).status(), 403);
+        // (A page in a linked-away dashboard isn't even offered a token.)
+        assert!(frame_url(&ws, "linked", "index.html", false).is_err());
+        // A link that stays inside its own folder is just another name for the file.
+        assert_eq!(get(&ws, "govbot-dash://housing/alias.js", false).status(), 200);
+        // A folder is not a file.
+        assert_eq!(get(&ws, "govbot-dash://housing/inner", false).status(), 404);
+    }
+
+    #[test]
+    fn refuses_another_dashboards_page_as_referer_and_other_methods() {
+        let ws = tmp("referer");
+        put(&ws, "housing/data.js", "1");
+        let req = |method: &str, referer: &str, url: &str, windows: bool| {
+            let r = Request::builder().method(method).uri(url).header("Referer", referer).body(Vec::new()).unwrap();
+            respond(&ws, &r, windows).status().as_u16()
+        };
+        assert_eq!(req("GET", "govbot-dash://other/index.html", "govbot-dash://housing/data.js", false), 403);
+        assert_eq!(req("GET", "govbot-dash://housing/index.html", "govbot-dash://housing/data.js", false), 200);
+        // The app's own page (which makes the frame) is not a dashboard.
+        assert_eq!(req("GET", "tauri://localhost/", "govbot-dash://housing/data.js", false), 200);
+        assert_eq!(req("GET", "http://govbot-dash.localhost/other/index.html", "govbot-dash://localhost/housing/data.js", true), 403);
+        assert_eq!(req("GET", "http://tauri.localhost/", "govbot-dash://localhost/housing/data.js", true), 200);
+        assert_eq!(req("POST", "", "govbot-dash://housing/data.js", false), 405);
+        let r = respond(&ws, &Request::builder().method("HEAD").uri("govbot-dash://housing/data.js").body(Vec::new()).unwrap(), false);
+        assert_eq!((r.status().as_u16(), r.body().len()), (200, 0));
+    }
+
+    #[test]
+    fn a_page_loads_only_once_with_its_own_token() {
+        let ws = tmp("tokens");
+        put(&ws, "housing/index.html", "x");
+        put(&ws, "housing/other.html", "x");
+        put(&ws, "other/index.html", "x");
+        let url = frame_url(&ws, "housing", "index.html", false).unwrap();
+        let token = url.split("load=").nth(1).unwrap().to_string();
+        // Without a token, with a made-up one, for another page or dashboard: refused.
+        assert_eq!(get(&ws, "govbot-dash://housing/index.html", false).status(), 403);
+        assert_eq!(get(&ws, "govbot-dash://housing/index.html?load=00ff", false).status(), 403);
+        assert_eq!(get(&ws, &format!("govbot-dash://housing/other.html?load={token}"), false).status(), 403, "the token is for index.html");
+        // That try used the token up: a token is good for one request, right or wrong.
+        assert_eq!(get(&ws, &url, false).status(), 403);
+        let url = frame_url(&ws, "housing", "index.html", false).unwrap();
+        let token = url.split("load=").nth(1).unwrap().to_string();
+        assert_eq!(get(&ws, &format!("govbot-dash://other/index.html?load={token}"), false).status(), 403, "not another dashboard's page");
+        let url = frame_url(&ws, "housing", "index.html", false).unwrap();
+        assert_eq!(get(&ws, &url, false).status(), 200);
+        assert_eq!(get(&ws, &url, false).status(), 403, "a navigation back to the same URL gets nothing");
+        // The host only gets tokens for real pages inside a dashboard.
+        for (id, entry) in [("housing", "../other/index.html"), ("housing", "missing.html"), ("housing", "app.js"), ("Housing", "index.html"), ("housing", "/etc/x.html"), ("housing", "a\\b.html")] {
+            assert!(frame_url(&ws, id, entry, false).is_err(), "{id} {entry}");
+        }
+        // Scripts, styles and images need no token.
+        put(&ws, "housing/app.js", "1");
+        assert_eq!(get(&ws, "govbot-dash://housing/app.js", false).status(), 200);
+    }
+
+    #[test]
+    fn the_window_navigates_only_to_the_app_and_dashboards() {
+        let ok = |u: &str| allow_navigation(&u.parse().unwrap());
+        for u in ["tauri://localhost/", "http://tauri.localhost/index.html", "about:blank", "govbot-dash://housing/index.html?load=1", "http://govbot-dash.localhost/housing/index.html"] {
+            assert!(ok(u), "{u}");
+        }
+        for u in ["https://example.com/?districts=il-12", "http://127.0.0.1:8799/leave", "about:srcdoc", "data:text/html,x", "file:///etc/passwd", "javascript:alert(1)", "http://govbot-dash.localhost.evil.com/", "tauri://evil/", "blob:govbot-dash://x/1"] {
+            assert!(!ok(u), "{u}");
+        }
+    }
+
+    #[test]
+    fn types_by_extension() {
+        assert_eq!(mime("a.SVG"), "image/svg+xml");
+        assert_eq!(mime("a.woff2"), "font/woff2");
+        assert_eq!(mime("a.json"), "application/json");
+        assert_eq!(mime("Makefile"), "application/octet-stream");
+        assert_eq!(mime("a.exe"), "application/octet-stream");
+    }
+
+    #[test]
+    fn ids_follow_the_manifest_rule() {
+        assert!(valid_id("housing-votes") && valid_id("a") && valid_id("0x"));
+        assert!(!valid_id("") && !valid_id("-a") && !valid_id("A") && !valid_id("a_b") && !valid_id(&"a".repeat(64)));
+    }
+}

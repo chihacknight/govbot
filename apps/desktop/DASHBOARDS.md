@@ -84,8 +84,14 @@ already publish (`schemas/*.data.json`). Every dataset uses the standard fields 
 
 ## 3. The bridge
 
-A dashboard runs in `<iframe sandbox="allow-scripts">` served from `govbot-dash://<id>/` with
-`default-src govbot-dash:; script-src govbot-dash: 'unsafe-inline'; style-src govbot-dash: 'unsafe-inline'; img-src govbot-dash: data:; connect-src 'none'; frame-src 'none'; form-action 'none'`.
+A dashboard runs in `<iframe sandbox="allow-scripts">` served from `govbot-dash://<id>/` (on
+Windows, where WebView2 serves custom schemes as `*.localhost`: `http://govbot-dash.localhost/<id>/`;
+`dashUrl` in `src/dashboards/bridge.ts` picks). Every response, errors too, carries a CSP that names
+only that dashboard (`<me>` below), so one dashboard can't load another's files:
+`default-src <me>; script-src <me> 'unsafe-inline'; style-src <me> 'unsafe-inline'; img-src <me> data:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'`.
+The app window's own CSP has `frame-src govbot-dash: http://govbot-dash.localhost`, which also stops
+a dashboard from navigating its frame to any other site. `src-tauri/src/dash_frame.rs` serves the
+files (only from the dashboard's folder: no `..`, hidden names, backslashes, `:` or symlinks out).
 It has no network, no same-origin access and no Tauri IPC. It talks to the host only with
 `postMessage`, through `govbot.js` (ship it in every dashboard; never hand-roll the messages).
 
@@ -122,7 +128,9 @@ Requests:
   (`<catalog>/<type>/<key>`, stable across sessions) and `_source` (a `Citation`:
   `{ repo, commit, path, source_url }`, as in `politicians/audit.ts`). A row that isn't from a git
   repo has the catalog id as `repo` and its saved file, relative to the Govbot folder, as `path`.
-  Rust: `catalogs::query` (`src-tauri/src/catalogs.rs`), command `catalog_query`.
+  Rust: `catalogs::query` (`src-tauri/src/catalogs.rs`), command `catalog_query`. The host's bridge
+  (`src/dashboards/bridge.ts`) checks the shape first (at most 20 filter fields) and always passes
+  its dashboard's id, so the catalog layer checks the manifest too.
 - `settings`: only the keys the manifest `listens` to. Location is districts only. **The address
   is never sent, stored or logged.**
 - `show`: marks a data point on screen. `ref` is a dashboard-chosen string, `rows` are the `_id`s
@@ -130,8 +138,15 @@ Requests:
   the Sources section from its own copy of those rows, so a dashboard cannot invent a source or
   an "Official record" label.
 
+- `show` refuses an `_id` the host never handed this dashboard (`unknown-row`); `open-sources`
+  refuses a `ref` that was never shown (`unknown-ref`). Other error codes: `bad-request` (wrong
+  shape), `bad-bridge`, `busy` (more than 8 queries at once, or the session's row cap), `failed`
+  (the catalog layer failed; its own message never reaches the dashboard). A message that isn't
+  `{ govbot: 1, id, ... }` from the dashboard's own frame gets no answer at all.
+
 Events: `settings` (when location or issues change, same shape as the `settings` result, only to
-dashboards that listen), `theme` (`"light"`/`"dark"`).
+dashboards that listen), `theme` (`"light"`/`"dark"`), `check` (`{ on: boolean }`, when the tab's
+"Check sources" toggle changes; `govbot.css` outlines every point that went through `govbot.show`).
 
 ### The source checker
 

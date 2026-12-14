@@ -1,0 +1,1 @@
+{ "id": "security-other", "name": "Another dashboard", "version": "0.1.0", "author": "Govbot tests", "description": "Holds files security-test must not read.", "icon": "lock", "entry": "index.html", "bridge": 1, "catalogs": [] }
