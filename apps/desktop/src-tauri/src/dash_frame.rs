@@ -530,6 +530,11 @@ static PROXY_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// thread after the windows already exist (and may already be loading), so until then the
 /// dashboard scheme holds its answers ([`respond_when_switched`]): no dashboard reaches the
 /// engine before its switches and proxy are in place, on every platform.
+///
+/// Set once, at startup, and never reset: it covers the windows that exist when `setup` runs
+/// (today only the main window). A webview made later would get no switches and no proxy while
+/// the scheme still answers it. Before adding one, run `engine_switches_through` on it and hold
+/// the scheme for it too.
 static SWITCHED: (std::sync::Mutex<bool>, std::sync::Condvar) = (std::sync::Mutex::new(false), std::sync::Condvar::new());
 
 fn mark_switched() {
