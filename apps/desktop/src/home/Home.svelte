@@ -74,6 +74,7 @@
       <p class="bills-only" role="note">{line}</p>
     {/each}
     <h2 class="group">Your legislators</h2>
+    <Credit kind="states" badge />
     <div class="scorecards">
       {#each sorted.filter((p) => p.politician.office !== "alderperson") as p (p.politician.id)}
         <Scorecard politician={p.politician} {grades} ranking={ranking.pending.includes(p.politician.office)} rankError={ranking.failed[p.politician.office] ?? ""} improve={improveFor(audit, p.politician.office)}>
@@ -83,7 +84,7 @@
     </div>
     {#if council.length}
       <h2 class="group">Chicago City Council</h2>
-      <Credit kind="chicago" />
+      <Credit kind="chicago" badge />
       <div class="scorecards">
         {#each council as p (p.politician.id)}
           <Scorecard politician={p.politician} {grades} ranking={false} rankError="" />
