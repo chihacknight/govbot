@@ -4,7 +4,8 @@
     python3 scripts/build_og_image.py            # rewrite docs/src/og.png
     python3 scripts/build_og_image.py --check    # exit 1 if og.png is missing or the wrong size
 
-It needs ImageMagick (`convert`) and an installed serif and sans font (Noto, DejaVu or Liberation).
+It needs ImageMagick (`convert`). It draws with the site's fonts in scripts/og-fonts (Newsreader,
+IBM Plex Sans), falling back to an installed Noto, DejaVu or Liberation font.
 The colours are the site's dark theme (--gb-bg, --gb-text, --gb-blue-hi in
 docs/src/dashboard/assets/govbot.css); the picture is Erin Grumieaux's hand-drawn Govbot (the
 Chicago-star cap robot, cut out by scripts/build_govbot_art.py). Rebuild it when the wording or the
@@ -29,11 +30,12 @@ FOOT = "getgovbot.org  ·  An open civic data project from ChiHackNight"
 BG, BG2, TEXT, MUTED, BLUE = "#080B12", "#0F1A33", "#F4F5F7", "#A9B2C3", "#4C7DFF"
 BLUE_HI = "#8FB0FF"
 
-SERIF = ["/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+FONTS = ROOT / "scripts/og-fonts"
+SERIF = [str(FONTS / "Newsreader-SemiBold.ttf"), "/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
          "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"]
-SANS_BOLD = ["/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+SANS_BOLD = [str(FONTS / "IBMPlexSans-SemiBold.ttf"), "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
              "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
-SANS = ["/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+SANS = [str(FONTS / "IBMPlexSans-Regular.ttf"), "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
 
 
@@ -55,11 +57,10 @@ def build(out: Path = OUT) -> None:
            "-size", f"{w}x{h}", f"radial-gradient:{BG2}-{BG}", "-alpha", "off", "-gravity", "NorthWest",
            # Left: Erin's Govbot with the name under it. Right: the slogan, the values, the address.
            "(", str(ART), "-resize", "x400", ")", "-geometry", "+125+40", "-composite",
-           "-font", serif, "-fill", TEXT, "-pointsize", "72", "-annotate", "+150+460", NAME,
-           "-fill", BLUE, "-draw", "rectangle 600,140 680,147",
-           "-font", serif, "-fill", TEXT, "-pointsize", "80", "-annotate", "+596+160", "\n".join(TITLE),
-           "-font", sans, "-fill", MUTED, "-pointsize", "21", "-annotate", "+600+390", VALUES,
-           "-font", sans_bold, "-fill", BLUE_HI, "-pointsize", "44", "-annotate", "+600+470", "getgovbot.org",
+           "-font", serif, "-fill", TEXT, "-pointsize", "80", "-annotate", "+150+452", NAME,
+           "-font", serif, "-fill", TEXT, "-pointsize", "88", "-interline-spacing", "-10", "-annotate", "+596+112", "\n".join(TITLE), "-interline-spacing", "0",
+           "-font", sans, "-fill", MUTED, "-pointsize", "22", "-annotate", "+600+318", VALUES,
+           "-font", sans_bold, "-fill", BLUE_HI, "-pointsize", "46", "-annotate", "+600+466", "getgovbot.org",
            "-strip", "-colors", "256", "-define", "png:compression-level=9", f"PNG8:{out}"]
     subprocess.run(cmd, check=True)
 
