@@ -521,6 +521,14 @@ fn folder_info() -> Folder {
     }
 }
 
+/// PROBE ONLY (wip/windows-dash-probe): leaves a file named for `from` when it runs, so the probe
+/// can tell whether a call from a dashboard frame reached Rust even though no answer comes back.
+#[tauri::command]
+fn probe_ping(from: String) {
+    let name: String = from.chars().filter(|c| c.is_ascii_alphanumeric()).take(30).collect();
+    let _ = std::fs::write(home().join(format!("probe-ping-{name}.txt")), "ran");
+}
+
 #[tauri::command]
 fn workspace_info() -> Folder {
     folder_info()
@@ -1206,6 +1214,7 @@ pub fn run() {
             std::thread::spawn(move || responder.respond(dash_frame::respond(&workspace(), &req, cfg!(windows))));
         })
         .invoke_handler(tauri::generate_handler![
+            probe_ping,
             dash_frame::dashboard_frame_url,
             dash_frame::dashboard_manifest,
             setup,

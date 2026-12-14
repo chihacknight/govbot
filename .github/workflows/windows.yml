@@ -100,6 +100,8 @@ jobs:
           "DevTools: "; try { (Invoke-WebRequest http://127.0.0.1:9222/json/list -UseBasicParsing).Content } catch { "not reachable: $_" }
           node apps/desktop/scripts/dash-probe-read.mjs "$env:RUNNER_TEMP\probe-results.json"
 
+          "---- probe_ping files (each one is a call that reached Rust) ----"
+          Get-ChildItem "$env:USERPROFILE\probe-ping-*.txt" | Select-Object Name, LastWriteTime | Format-Table | Out-String | Tee-Object "$shots\probe-pings.txt"
           Stop-Process -Id $app.Id -Force
           Start-Sleep 2
           Stop-Process -Id $l.Id -Force

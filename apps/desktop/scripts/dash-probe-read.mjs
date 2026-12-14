@@ -117,6 +117,25 @@ try {
   result.targets = (await targets()).map((t) => `${t.type} ${t.url}`);
   await screenshot("1-probe");
 
+  // Does a call from the frame reach Rust? probe_ping leaves a file when it runs; the workflow
+  // lists them. First a control from the app's own page, then four ways from the frame.
+  result.control = await inPage(`window.__TAURI_INTERNALS__.invoke("probe_ping", { from: "mainpage" }).then(() => "answered", (e) => "error: " + e)`);
+  result.frameView = await inFrame(`(() => ({
+    internals: window.__TAURI_INTERNALS__ ? Object.getOwnPropertyNames(window.__TAURI_INTERNALS__) : null,
+    invokeType: typeof window.__TAURI_INTERNALS__?.invoke,
+    globals: Object.getOwnPropertyNames(window).filter((n) => /tauri|ipc|invoke|webview/i.test(n)),
+    ipcType: typeof window.ipc?.postMessage,
+  }))()`);
+  const timeout = (p) => `Promise.race([${p}, new Promise((r) => setTimeout(() => r("no answer in 5 s"), 5000))])`;
+  const msg = (from) => JSON.stringify(JSON.stringify({ cmd: "probe_ping", callback: 1, error: 2, payload: { from }, options: {} }));
+  result.frameCalls = {
+    invoke: await inFrame(timeout(`Promise.resolve().then(() => window.__TAURI_INTERNALS__.invoke("probe_ping", { from: "frameinvoke" })).then(() => "answered", (e) => "error: " + e)`)),
+    ipc: await inFrame(`(() => { try { window.ipc.postMessage(${msg("frameipc")}); return "sent"; } catch (e) { return "threw: " + e; } })()`),
+    webview: await inFrame(`(() => { try { window.chrome.webview.postMessage(${msg("framewebview")}); return "sent"; } catch (e) { return "threw: " + e; } })()`),
+    fetch: await inFrame(timeout(`fetch("http://ipc.localhost/probe_ping", { method: "POST", body: JSON.stringify({ from: "framefetch" }), headers: { "Content-Type": "application/json", "Tauri-Callback": "1", "Tauri-Error": "2" } }).then((r) => "status " + r.status, (e) => "error: " + e)`)),
+  };
+  await sleep(3000);
+
   // "leave": the frame navigates itself to the listener with data in the URL.
   await inFrame(`document.getElementById("leave").click(), "clicked"`);
   await sleep(4000);
