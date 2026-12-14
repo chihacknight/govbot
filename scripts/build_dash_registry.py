@@ -40,6 +40,30 @@ MAX_FILES, MAX_FILE, MAX_TOTAL = 200, 2 * 1024 * 1024, 10 * 1024 * 1024
 SDK_FILES = ["govbot.js", "govbot.css"]
 
 
+# The name rule every file Govbot writes into a dashboard folder follows: `dashboards::path_problem` in
+# apps/desktop/src-tauri/src/dashboards.rs (a test keeps these lists equal to that file's).
+INSTRUCTION_NAMES = {"claude.md", "claude.local.md", "agents.md", "gemini.md", "request.md", "govbot_way.md", "dashboards.md"}
+TOOL_FILES = {"package.json", "node_modules", "deno.json", "composer.json", "nodemon.json", "requirements.txt"}
+TOOL_STARTS = ("gulpfile.", "gruntfile.", "jakefile.")
+WINDOWS_RESERVED = {"con", "prn", "aux", "nul"}
+
+
+def name_problem(rel):
+    """Why this file name (forward slashes) can't ship in a registry dashboard, or None."""
+    if not rel or len(rel) > 120:
+        return "is empty or too long"
+    for part in rel.split("/"):
+        lower = part.lower()
+        stem = lower.split(".")[0]
+        config = any(lower.endswith(f"{sep}{w}.{e}") for sep in (".", "-") for w in ("config", "conf") for e in ("js", "mjs", "json"))
+        if (not part or part.startswith(".") or part.endswith(".") or len(part) > 64
+                or not all(c.isascii() and (c.isalnum() or c in "._-") for c in part)
+                or stem in WINDOWS_RESERVED or (len(stem) == 4 and stem[:3] in ("com", "lpt") and stem[3].isdigit())
+                or lower in INSTRUCTION_NAMES or lower in TOOL_FILES or lower.startswith(TOOL_STARTS) or config):
+            return f"{part!r} is not a name a dashboard file can have (instruction files, build-tool files and Windows device names are refused)"
+    return None
+
+
 def files_of(folder):
     """Every plain file under folder as (relative posix path, Path), skipping dot-names."""
     out = []
@@ -79,6 +103,10 @@ def entry_for(folder, known_catalogs):
     for rel, path in files_of(folder):
         if path.is_symlink() or not path.is_file():
             problems.append(f"{where}/{rel}: only plain files (no links or folders of links)")
+            continue
+        bad_name = name_problem(rel)
+        if bad_name:
+            problems.append(f"{where}/{rel}: {bad_name}")
             continue
         if path.suffix.lower() not in ALLOWED_EXT:
             problems.append(f"{where}/{rel}: a {path.suffix or 'no'} extension is not allowed in a dashboard")

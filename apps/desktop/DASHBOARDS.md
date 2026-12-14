@@ -114,7 +114,10 @@ Schema: `schemas/govbot.dashboards.registry.schema.json`.
   dashboard only if: its name is the manifest `id`; every catalog it names is in `catalogs/data.json`;
   `govbot.js` and `govbot.css` are byte for byte the SDK's; it holds at most 200 files, 2 MiB a file and
   10 MiB in all, plain files only, no dot-names, and only `html css js json svg png jpg jpeg webp gif txt md`
-  files. `actions/govbot/tests/dash_check.rs` runs `govbot dash check` on each folder with the real
+  files. Every file name also passes the rule Govbot's own writes follow (`dashboards.rs` `path_problem`):
+  no instruction files a coding agent obeys (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, ...), no files a build tool
+  runs code from (`package.json`, `*.config.js`, ...), no Windows device names. The builder, the app's list
+  reader and Add each refuse such a name, so a registry dashboard can never put one in the person's folder. `actions/govbot/tests/dash_check.rs` runs `govbot dash check` on each folder with the real
   catalog registry, so a ready-made dashboard passes the same check as one Claude makes.
 - **Where it is read from.** `registry.json` is **built into the app** (like `catalogs/data.json`), so the
   list and every hash are part of the release the person installed, not something read from the

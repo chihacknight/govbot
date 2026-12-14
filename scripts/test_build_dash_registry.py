@@ -78,6 +78,22 @@ class Registry(unittest.TestCase):
         (d / "linked").symlink_to(d.parent)
         self.assertReports(b.entry_for(d, KNOWN)[1], "only plain files")
 
+    def test_instruction_and_tool_files_are_refused(self):
+        for name in ["AGENTS.md", "CLAUDE.md", "sub/claude.local.md", "GEMINI.md", "package.json", "vite.config.js", "gulpfile.js", "con.js", "a/com1.css"]:
+            self.assertReports(self.problems(extra=[(name, "x")]), "not a name a dashboard file can have")
+        self.assertEqual(self.problems(extra=[("notes.md", "x"), ("console.js", "x")]), [])
+
+    def test_the_name_rule_is_the_same_as_the_apps(self):
+        """The lists above must equal dashboards.rs's, or CI would pass what the app refuses."""
+        rs = (b.ROOT / "apps" / "desktop" / "src-tauri" / "src" / "dashboards.rs").read_text(encoding="utf-8")
+        import re
+        names = set(re.search(r"const INSTRUCTION_NAMES: \[&str; \d+\] =\s*\[(.*?)\];", rs, re.S).group(1).replace('"', "").replace(" ", "").replace("\n", "").split(","))
+        self.assertEqual(names - {""}, b.INSTRUCTION_NAMES)
+        tool = re.search(r'matches!\(lower, ((?:"[^"]+"(?: \| )?)+)\)', rs).group(1)
+        self.assertEqual(set(re.findall(r'"([^"]+)"', tool)), b.TOOL_FILES)
+        starts = re.search(r'\[((?:"[a-z]+\.",? ?)+)\]\.iter\(\)\.any\(\|start\|', rs).group(1)
+        self.assertEqual(tuple(re.findall(r'"([^"]+)"', starts)), b.TOOL_STARTS)
+
     def test_dot_names_are_not_listed(self):
         entry, problems = b.entry_for(self.folder(extra=[(".DS_Store", "x"), (".git/config", "x")]), KNOWN)
         self.assertEqual(problems, [])
