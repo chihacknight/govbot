@@ -9,6 +9,7 @@
   import { isMac, os, restartClaude, revealLabel } from "../platform";
   import { downloadProgress } from "../progress";
   import { STARTER_KEY, starterPicks } from "../starter";
+  import { repoMb } from "../repoSize.ts";
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
@@ -512,19 +513,6 @@
   // once something is downloaded, starterPicks offers nothing anyway.
   type Starter = { codes: string[]; names: string[]; mb: (number | null)[]; at: number; ok: number; failed: string[]; stop: boolean; done: boolean };
   let starter = $state<Starter | null>(null);
-  async function repoMb(repos: string[]): Promise<number | null> {
-    let kb = 0;
-    for (const repo of repos) {
-      try {
-        const r = await fetch(`https://api.github.com/repos/${repo}`);
-        if (!r.ok) return null;
-        kb += (await r.json()).size ?? 0;
-      } catch {
-        return null;
-      }
-    }
-    return Math.max(1, Math.round(kb / 1024));
-  }
   async function startStarter() {
     if (os !== "windows" || !items) return;
     try {

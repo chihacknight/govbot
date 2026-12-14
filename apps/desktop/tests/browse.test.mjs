@@ -5,7 +5,7 @@ import { addLine, adding, buttonLabel, missing, percent, readItems, seesLine, st
 
 const item = (over = {}) => ({
   id: "demo", name: "Demo", version: "1.0.0", author: "A", description: "d", size_bytes: 23359, installed: null, source: "none", update: false, listens: ["location", "issues"], withheld: false,
-  catalogs: [{ id: "legislation-il", title: "Illinois legislation", required: true, installed: false, live: false, large: true }], ...over,
+  catalogs: [{ id: "legislation-il", title: "Illinois legislation", required: true, installed: false, live: false, large: true, repos: ["govbot-data/il-104th"] }], ...over,
 });
 const job = (over = {}) => ({ id: "j1", key: "dashboard:demo", kind: "download", title: "Adding Demo", tab: "add", journey_id: null, state: "running", steps: ["Downloading", "Checking", "Getting its catalogs"], step: 0, line: null, counts: null, started: 1, ended: null, eta_seconds: null, error: null, retryable: false, ...over });
 
@@ -69,4 +69,30 @@ test("button words name the dashboard", () => {
   assert.equal(buttonLabel(item(), "new"), "Add Demo");
   assert.equal(buttonLabel(item(), "update"), "Update Demo");
   assert.equal(buttonLabel(item(), "added"), "Open Demo");
+});
+
+test("a size from GitHub goes on the card, and a missing one keeps the plain warning", () => {
+  const withSize = addLine(item(), { "legislation-il": 85 });
+  assert.match(withSize, /downloads Illinois legislation \(about 85 MB\), which is not on this computer yet\.$/);
+  assert.doesNotMatch(withSize, /large download/);
+  assert.match(addLine(item(), { "legislation-il": null }), /large download\.$/);
+  assert.match(addLine(item(), {}), /large download\.$/);
+});
+
+test("repo sizes are asked of GitHub once, summed, and a failure says nothing", async () => {
+  const { repoMb, forgetSizes } = await import("../src/repoSize.ts");
+  forgetSizes();
+  let calls = 0;
+  const ok = (kb) => async () => (calls++, { ok: true, json: async () => ({ size: kb }) });
+  assert.equal(await repoMb(["a/b", "c/d"], async (u) => (calls++, { ok: true, json: async () => ({ size: u.endsWith("a/b") ? 51200 : 1024 }) })), 51);
+  assert.equal(calls, 2);
+  assert.equal(await repoMb(["a/b"], ok(0)), 50, "a repository already asked about is not asked again");
+  assert.equal(calls, 2);
+  assert.equal(await repoMb(["tiny/one"], ok(10)), 1, "never 0 MB");
+  assert.equal(await repoMb(["x/y"], async () => ({ ok: false })), null);
+  assert.equal(await repoMb(["x/y"], async () => { throw new Error("offline"); }), null);
+  assert.equal(await repoMb([], ok(1)), null);
+  assert.equal(await repoMb(["not a repo"], ok(1)), null, "only owner/name is put in the address");
+  assert.equal(await repoMb(["../../x/y"], ok(1)), null);
+  forgetSizes();
 });

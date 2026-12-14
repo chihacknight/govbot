@@ -5,7 +5,7 @@ import { size } from "../format.ts";
 import type { Job } from "../jobs.ts";
 import { live } from "../jobs.ts";
 
-export type Have = { id: string; title: string; required: boolean; installed: boolean; live: boolean; large: boolean };
+export type Have = { id: string; title: string; required: boolean; installed: boolean; live: boolean; large: boolean; repos: string[] };
 export type Item = {
   id: string;
   name: string;
@@ -46,7 +46,7 @@ export function readItems(raw: unknown): Item[] {
       withheld: r.withheld === true,
       catalogs: (Array.isArray(r.catalogs) ? r.catalogs : [])
         .filter((c: Have) => c && typeof c.id === "string")
-        .map((c: Have) => ({ id: c.id, title: text(c.title) || c.id, required: !!c.required, installed: !!c.installed, live: !!c.live, large: !!c.large })),
+        .map((c: Have) => ({ id: c.id, title: text(c.title) || c.id, required: !!c.required, installed: !!c.installed, live: !!c.live, large: !!c.large, repos: (Array.isArray(c.repos) ? c.repos : []).filter((r: unknown) => typeof r === "string") })),
     }));
 }
 
@@ -70,8 +70,9 @@ function names(list: string[]): string {
 }
 
 /** What Add will bring, said before it is done: "Adds the dashboard (23 KB), then downloads Illinois
- *  legislation, which is not on this computer yet." A live catalog is turned on, not downloaded. */
-export function addLine(i: Item): string {
+ *  legislation (about 85 MB), which is not on this computer yet." A live catalog is turned on, not
+ *  downloaded. `mb` is what GitHub says each missing git catalog weighs, by catalog id (unknown: no number). */
+export function addLine(i: Item, mb: Record<string, number | null> = {}): string {
   const dash = i.size_bytes ? `the dashboard (${size(i.size_bytes)})` : "the dashboard";
   const m = missing(i);
   if (!m.length) {
@@ -79,9 +80,9 @@ export function addLine(i: Item): string {
     return needs.length ? `Adds ${dash}. ${names(needs.map((c) => c.title))} ${needs.length === 1 ? "is" : "are"} already on this computer.` : `Adds ${dash}. It needs no other data.`;
   }
   const get = m.filter((c) => !c.live);
-  const big = get.some((c) => c.large);
+  const big = get.some((c) => c.large && !mb[c.id]); // a size is better than "can be large"
   const on = m.filter((c) => c.live);
-  const parts = [get.length ? `downloads ${names(get.map((c) => c.title))}` : "", on.length ? `turns on ${names(on.map((c) => c.title))}` : ""].filter(Boolean);
+  const parts = [get.length ? `downloads ${names(get.map((c) => (mb[c.id] ? `${c.title} (about ${mb[c.id]} MB)` : c.title)))}` : "", on.length ? `turns on ${names(on.map((c) => c.title))}` : ""].filter(Boolean);
   return `Adds ${dash}, then ${parts.join(" and ")}, which ${m.length === 1 ? "is" : "are"} not on this computer yet.${big ? " Data like this can be a large download." : ""}`;
 }
 

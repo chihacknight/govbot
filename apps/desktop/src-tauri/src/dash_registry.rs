@@ -478,6 +478,9 @@ pub struct Have {
     pub live: bool,
     /// A git repository, which can be a large download (the registry has no sizes).
     pub large: bool,
+    /// The repositories a git catalog is cloned from (`owner/name`), so the window can ask GitHub
+    /// how big the download is. Empty for a catalog that is not cloned.
+    pub repos: Vec<String>,
 }
 
 fn items(list: &[Entry], here: &dashboards::Listing, withheld: bool, have: impl Fn(&str) -> bool, origin: impl Fn(&Entry) -> Origin) -> Vec<Item> {
@@ -514,6 +517,7 @@ fn items(list: &[Entry], here: &dashboards::Listing, withheld: bool, have: impl 
                             installed: have(&c.id),
                             live: known.is_some_and(|x| x.kind == catalogs::Kind::Live),
                             large: known.is_some_and(|x| x.kind == catalogs::Kind::Git),
+                            repos: known.filter(|x| x.kind == catalogs::Kind::Git).map(|x| x.repos.clone()).unwrap_or_default(),
                         }
                     })
                     .collect(),

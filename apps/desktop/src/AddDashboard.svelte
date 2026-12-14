@@ -6,7 +6,8 @@
   import { onMount, tick, untrack } from "svelte";
   import type { Problem } from "./dashboards";
   import CreateWithClaude from "./dashboards/CreateWithClaude.svelte";
-  import { addLine, adding, buttonLabel, percent, readItems, seesLine, stateOf, whyNot, type Item } from "./dashboards/browse.ts";
+  import { repoMb } from "./repoSize.ts";
+  import { addLine, adding, buttonLabel, missing, percent, readItems, seesLine, stateOf, whyNot, type Item } from "./dashboards/browse.ts";
   import { jobs } from "./jobs.svelte";
   import { jobLine, live } from "./jobs.ts";
 
@@ -38,6 +39,20 @@
     void ended;
     // Not tracked: load() writes `items`, and reading it here would run this again and again.
     if (untrack(() => items)) void load();
+  });
+
+  // What GitHub says each missing git catalog weighs, by catalog id (a card says "about 85 MB" once
+  // known). Asked once per catalog; offline or rate-limited, the card keeps "can be a large download".
+  let mb = $state<Record<string, number | null>>({});
+  const asked = new Set<string>();
+  $effect(() => {
+    for (const i of items ?? []) {
+      for (const c of missing(i)) {
+        if (c.live || !c.repos.length || asked.has(c.id)) continue;
+        asked.add(c.id);
+        void repoMb(c.repos).then((n) => (mb = { ...mb, [c.id]: n }));
+      }
+    }
   });
 
   // Dashboards whose Add this window has started and not yet seen end: a quick second press does
@@ -102,7 +117,7 @@
             <p class="small">{i.description}</p>
             <p class="small meta">{i.author ? `By ${i.author} · ` : ""}{i.version ? `version ${i.version}` : ""}{st === "added" ? " · On this computer" : st === "update" ? ` · Installed: version ${i.installed}` : ""}</p>
             <p class="small">{seesLine(i)}</p>
-            {#if st === "new" || st === "update"}<p class="small">{addLine(i)}</p>{/if}
+            {#if st === "new" || st === "update"}<p class="small">{addLine(i, mb)}</p>{/if}
             <!-- Always in the page, so a screen reader hears each step as it changes (a status added
                  with its text already in it is not announced). Only the step is in it: the counts
                  and time left below change every second and are not read out. -->
