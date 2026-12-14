@@ -9,7 +9,7 @@ const bill = (n) => ({ identifier: `HB${n}`, title: `Housing bill ${n}`, _source
 const cover = { part: "current", holds: "This term's bills, votes and members", stale: false };
 const none = { part: null, holds: null, stale: false };
 
-function host({ listens = ["location"], catalogs, rows = [bill(1), bill(2), bill(3)], settings, open = true } = {}) {
+function host({ listens = ["location"], catalogs, rows = [bill(1), bill(2), bill(3)], settings, open = true, extra = {} } = {}) {
   const calls = { query: [], open: [], resize: [] };
   const deps = {
     manifest: { id: "housing", name: "Housing", catalogs: [{ id: "legislation-il", required: true }, { id: "fec-donors" }], listens },
@@ -21,7 +21,7 @@ function host({ listens = ["location"], catalogs, rows = [bill(1), bill(2), bill
       ],
     query: async (catalog, request, issues) => {
       calls.query.push({ catalog, request, issues });
-      return { rows: rows.map((r) => ({ ...r })), total: rows.length, catalog: { id: catalog, modified: "2026-12-01", fetched_at: null } };
+      return { rows: rows.map((r) => ({ ...r })), total: rows.length, catalog: { id: catalog, modified: "2026-12-01", fetched_at: null }, ...extra };
     },
     settings: () =>
       settings ?? {
@@ -413,4 +413,14 @@ test("settings come from For You's saved districts and issues, never an address 
   assert.equal(settingsFromMine({ state: "tx", lower: "", upper: "", cd: "", ward: "3", issues: [] }).location.districts.length, 0, "a ward only in Chicago");
   assert.equal(resolvedTheme("system", true), "dark");
   assert.equal(resolvedTheme("light", true), "light");
+});
+
+test("a votes answer says whether the person was matched, and nothing else about them", async () => {
+  const plain = host();
+  assert.ok(!("person" in (await ask(plain.b, "query", { catalog: "legislation-il", request: { type: "votes" } })).result));
+  const { b } = host({ rows: [], extra: { person: { query: "Mike Simmons-Gessesse", matched: false, spellings: ["Simmons"], path: "/home/x" } } });
+  const r = await ask(b, "query", { catalog: "legislation-il", request: { type: "votes", filter: { person: "Mike Simmons-Gessesse" } } });
+  assert.deepEqual(r.result.person, { query: "Mike Simmons-Gessesse", matched: false });
+  const odd = host({ extra: { person: { matched: "yes" } } });
+  assert.ok(!("person" in (await ask(odd.b, "query", { catalog: "legislation-il", request: { type: "votes" } })).result), "only a yes or no");
 });

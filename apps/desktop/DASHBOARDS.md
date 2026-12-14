@@ -356,7 +356,7 @@ Requests:
 | type | fields | result |
 |---|---|---|
 | `hello` | `bridge: 1` | `{ dashboard: id, catalogs: [{ id, installed, updated, fetched_at, coverage }], theme: "light"\|"dark", listens }` |
-| `query` | `catalog`, `request: { type, filter?, sort?, limit?, offset? }` | `{ rows, total, catalog: { id, modified, fetched_at, coverage } }` |
+| `query` | `catalog`, `request: { type, filter?, sort?, limit?, offset? }` | `{ rows, total, catalog: { id, modified, fetched_at, coverage }, person? }` |
 | `settings` | none | `{ location?: { state, districts: [{ ocd, kind, name }] }, issues?: [{ slug, label }] }` |
 | `show` | `ref`, `rows: [_id]`, `label` | `{}` |
 | `open-sources` | `ref` | `{}` (the host opens its Sources drawer) |
@@ -372,7 +372,11 @@ Requests:
   empty values sort last. `limit` defaults to 100 and is capped at 1000; `total` is how many rows
   matched before `offset` and `limit`. Legislation `votes` come from `govbot query votes`, which
   filters them itself: only `session`, `bill`, `person`, `chamber`, `motion` and `tag` can be
-  filtered, and they come in govbot's order (no `sort`). `tag` is an issue slug, and only one of
+  filtered, and they come in govbot's order (no `sort`). `person` is a name or, better, a `people`
+  row's `ocd_person` id: govbot then tries every name the roster lists for them ("Simmons, Mike" for
+  Mike Simmons-Gessesse). With a `person` filter the answer has `person: { query, matched }`;
+  `matched: false` means govbot found no one by that name in the records, which a page must say
+  rather than show as no votes. `tag` is an issue slug, and only one of
   the issues `settings` gives this dashboard (so only when its manifest `listens` to `issues`):
   any other is `bad-request`, otherwise guessing tags would reveal the person's own topics. Bill
   rows' `tags` and `tags_below_threshold` hold only those issues too (none when the dashboard
@@ -386,7 +390,8 @@ Requests:
   (`src/dashboards/bridge.ts`) checks the shape first (at most 20 filter fields) and always passes
   its dashboard's id, so the catalog layer checks the manifest too.
 - Dates and coverage. `hello`'s `updated` is when the copy on this computer last changed (ISO).
-  A query's `modified` is the data's own date (for bills, their newest action), `null` when the
+  A query's `modified` is the data's own date (for bills, their newest action; for votes, the newest
+  roll call read, whatever the filters), `null` when the
   data has none (executive orders);
   `fetched_at` is when a live copy was fetched. `coverage` is `{ part, holds, stale }` from the
   catalog layer: `part` is legislation's `current` or `archive` (the group of repos the catalog layer

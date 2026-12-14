@@ -954,7 +954,8 @@ pub fn saved_source(catalog: &str, path: &str, source_url: Option<String>) -> Va
 /// already filtered (votes).
 enum Loaded {
     All(Arc<Vec<Value>>),
-    Page { rows: Vec<Value>, total: usize },
+    /// `person`: for a `person` filter, whether govbot matched them in the records.
+    Page { rows: Vec<Value>, total: usize, person: Option<Value> },
 }
 
 struct Got {
@@ -1010,8 +1011,8 @@ fn load(dirs: &Dirs, board: &Board, e: &Entry, b: &Backend, req: &Request) -> Re
             Ok(Got { loaded: Loaded::All(rows), modified, fetched_at: None })
         }
         (Some(code), _, "votes") => {
-            let (rows, total) = legislation::votes(dirs, code, req, &board.issues)?;
-            Ok(Got { loaded: Loaded::Page { rows: finish(&e.id, "votes", rows), total }, modified: None, fetched_at: None })
+            let v = legislation::votes(dirs, code, req, &board.issues)?;
+            Ok(Got { loaded: Loaded::Page { rows: finish(&e.id, "votes", v.rows), total: v.total, person: v.person }, modified: v.data_through, fetched_at: None })
         }
         (Some(code), _, "people") => {
             let (rows, modified) = legislation::people(dirs, &e.id, code)?;
@@ -1058,15 +1059,22 @@ pub fn query(dirs: &Dirs, board: &Board, catalog: &str, req: &Request) -> Result
         return Err(err("not-installed", format!("{} isn't on this computer yet", e.title)));
     }
     let copy = load(dirs, board, e, &b, req)?;
-    let (rows, total) = match copy.loaded {
-        Loaded::All(rows) => select(&only_given_tags(&rows, &board.issues), req)?,
-        Loaded::Page { rows, total } => (rows.into_iter().skip(offset).take(limit).collect(), total),
+    let (rows, total, person) = match copy.loaded {
+        Loaded::All(rows) => {
+            let (rows, total) = select(&only_given_tags(&rows, &board.issues), req)?;
+            (rows, total, None)
+        }
+        Loaded::Page { rows, total, person } => (rows.into_iter().skip(offset).take(limit).collect(), total, person),
     };
-    Ok(json!({
+    let mut answer = json!({
         "rows": rows,
         "total": total,
         "catalog": { "id": e.id, "modified": copy.modified, "fetched_at": copy.fetched_at, "coverage": coverage(&status) },
-    }))
+    });
+    if let Some(p) = person {
+        answer["person"] = p;
+    }
+    Ok(answer)
 }
 
 /// Legislation read through the bundled CLI (bills, votes) and the roster file (people).
@@ -1117,11 +1125,25 @@ pub(crate) mod legislation {
     /// The filters `govbot query votes` applies itself, and the flag for each.
     pub const VOTE_FILTERS: &[(&str, &str)] = &[("session", "--session"), ("bill", "--identifier"), ("person", "--person"), ("chamber", "--chamber"), ("motion", "--motion"), ("tag", "--tag")];
 
-    /// Roll calls through `govbot query votes`, which filters and caps them itself; `total` is
-    /// how many matched. Sorting is the CLI's.
+    /// What [`votes`] read.
+    #[derive(Debug)]
+    pub struct Votes {
+        pub rows: Vec<Row>,
+        /// How many matched, before the cap.
+        pub total: usize,
+        /// With a `person` filter: `{ query, matched }`, so "not found under that name" isn't
+        /// shown as "no roll calls".
+        pub person: Option<Value>,
+        /// The newest roll call read, whatever the filters: the data's own date.
+        pub data_through: Option<String>,
+    }
+
+    /// Roll calls through `govbot query votes`, which filters and caps them itself. Sorting is
+    /// the CLI's. A `person` filter is a name or the roster's `ocd-person/...` id; govbot tries
+    /// the other names the roster gives for them.
     /// `issues`: the issues the dashboard is given ([`given_issues`]); it may filter by one of
     /// them (`tag`) and no other, or a tag would let it learn the rest, one guess at a time.
-    pub fn votes(dirs: &Dirs, code: &str, req: &Request, issues: &[String]) -> Result<(Vec<Row>, usize), QueryError> {
+    pub fn votes(dirs: &Dirs, code: &str, req: &Request, issues: &[String]) -> Result<Votes, QueryError> {
         if req.sort.as_deref().is_some_and(|s| !s.trim().is_empty()) {
             return Err(err("bad-request", "votes come in govbot's order; sort isn't supported for them"));
         }
@@ -1151,6 +1173,12 @@ pub(crate) mod legislation {
         c.arg("--govbot-dir").arg(dirs.data()).arg("--tags-dir").arg(&dirs.workspace);
         let out = crate::run_output(c, "govbot query votes").map_err(|m| err("failed", m))?;
         let v: Value = serde_json::from_str(&out).map_err(|e| err("failed", format!("reading govbot's votes: {e}")))?;
+        Ok(votes_from(v))
+    }
+
+    /// `govbot query votes`'s answer as the bridge passes it on: each roll call with its citation
+    /// as `_source`, and from the summary whether a `person` was matched and the data's date.
+    pub(crate) fn votes_from(v: Value) -> Votes {
         let results = v["results"].as_array().cloned().unwrap_or_default();
         let total = v["truncation"]["total_matching"].as_u64().map(|n| n as usize).unwrap_or(results.len());
         let rows = results
@@ -1168,7 +1196,9 @@ pub(crate) mod legislation {
                 Some(Row { key, fields: r, source: s })
             })
             .collect();
-        Ok((rows, total))
+        let summary = &v["summary"];
+        let person = summary["person_match"]["matched"].as_bool().map(|matched| json!({ "query": summary["person_match"]["query"], "matched": matched }));
+        Votes { rows, total, person, data_through: text(&summary["data_through"]) }
     }
 
     /// Officials from the roster file a download saves (`govbot roster`): `usa` reads `us.json`.
@@ -1386,6 +1416,24 @@ mod tests {
         assert_eq!(query(&dirs, &all, "federal-executive-orders", &r).unwrap_err().code, "not-installed");
         assert_eq!(query(&dirs, &all, "il-elections", &req(json!({"type": "races"}))).unwrap_err().code, "not-installed");
         assert_eq!(query(&dirs, &all, "federal-executive-orders", &req(json!({"type": "orders", "limit": 5000}))).unwrap_err().code, "bad-request");
+    }
+
+    #[test]
+    fn votes_carry_the_roll_calls_date_and_whether_the_person_matched() {
+        let cite = json!({"repo": "il-104th", "commit": "abc1234", "path": "country:us/state:il/sessions/104th/bills/SB1/vote_event_logs.jsonl#L1", "source_url": "https://ilga.gov/x.pdf"});
+        let found = legislation::votes_from(json!({
+            "results": [{"bill_identifier": "SB1", "citation": cite}],
+            "truncation": {"total_matching": 17},
+            "summary": {"data_through": "2026-12-03", "person_match": {"query": "Mike Simmons-Gessesse", "matched": true, "method": "exact_name", "confidence": "high"}},
+        }));
+        assert_eq!((found.rows.len(), found.total), (1, 17));
+        assert_eq!(found.data_through.as_deref(), Some("2026-12-03"));
+        assert_eq!(found.person, Some(json!({"query": "Mike Simmons-Gessesse", "matched": true})), "only the query and yes or no");
+        assert_eq!(found.rows[0].source["source_url"], "https://ilga.gov/x.pdf");
+        let missed = legislation::votes_from(json!({"results": [], "truncation": {"total_matching": 0}, "summary": {"person_match": {"query": "Nobody", "matched": false}}}));
+        assert_eq!(missed.person, Some(json!({"query": "Nobody", "matched": false})));
+        assert_eq!(missed.data_through, None);
+        assert_eq!(legislation::votes_from(json!({"results": [], "summary": {}})).person, None, "no person filter, no person");
     }
 
     #[test]
