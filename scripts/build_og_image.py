@@ -22,7 +22,8 @@ ART = ROOT / "docs/src/dashboard/assets/govbot/govbot-chicago.webp"
 SIZE = (1200, 630)
 
 NAME = "Govbot"
-TAGLINE = ["Audit your Government"]
+TITLE = ["Audit your", "Government"]
+VALUES = "Data You Can Trust  |  P2P Citizen Power  |  Ethical AI"
 POWERED = ["Powered by Open States, DataMade,", "Federal Register, FEC.gov"]
 FOOT = "getgovbot.org  ·  An open civic data project from ChiHackNight"
 
@@ -51,12 +52,12 @@ def build(out: Path = OUT) -> None:
            # Dark background with a soft blue glow, flattened so nothing is transparent.
            "-size", f"{w}x{h}", f"radial-gradient:{BG2}-{BG}", "-alpha", "off", "-gravity", "NorthWest",
            "(", str(ART), "-resize", "x470", ")", "-geometry", "+90+75", "-composite",
-           # A thin blue rule, the name, the tagline, the footer.
-           "-fill", BLUE, "-draw", "rectangle 600,140 680,148",
-           "-font", serif, "-fill", TEXT, "-pointsize", "112", "-annotate", "+600+160", NAME,
-           "-font", sans, "-fill", TEXT, "-pointsize", "37", "-annotate", "+600+318", "\n".join(TAGLINE),
-           "-font", sans, "-fill", MUTED, "-pointsize", "26", "-annotate", "+600+490", "\n".join(POWERED),
-           "-gravity", "SouthWest", "-font", sans, "-fill", MUTED, "-pointsize", "24", "-annotate", "+90+36", FOOT.split("  ·  ")[0],
+           # A thin blue rule, the slogan as the title, the values, the credits, the footer.
+           "-fill", BLUE, "-draw", "rectangle 600,110 680,118",
+           "-font", serif, "-fill", TEXT, "-pointsize", "80", "-annotate", "+596+132", "\n".join(TITLE),
+           "-font", sans, "-fill", TEXT, "-pointsize", "21", "-annotate", "+600+372", VALUES,
+           "-font", sans, "-fill", MUTED, "-pointsize", "22", "-annotate", "+600+470", "\n".join(POWERED),
+           "-gravity", "SouthWest", "-font", sans, "-fill", MUTED, "-pointsize", "24", "-annotate", "+90+36", f"{NAME}  ·  getgovbot.org",
            "-strip", "-colors", "256", "-define", "png:compression-level=9", f"PNG8:{out}"]
     subprocess.run(cmd, check=True)
 

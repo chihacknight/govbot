@@ -36,7 +36,7 @@ TITLE = re.compile(r"<title>(.*?)</title>", re.S)
 DESCRIPTION = re.compile(r'<meta name="description" content="([^"]*)"', re.I)
 # The one social preview image every page shares (docs/src/og.png, 1200x630; see build_og_image.py).
 OG_IMAGE = SITE + "og.png"
-OG_ALT = "Govbot: Audit your Government"
+OG_ALT = "Govbot: Audit your Government. Data You Can Trust, P2P Citizen Power, Ethical AI"
 OG_TAGS = (f'<meta property="og:image" content="{OG_IMAGE}">\n'
            '<meta property="og:image:width" content="1200">\n'
            '<meta property="og:image:height" content="630">\n'
