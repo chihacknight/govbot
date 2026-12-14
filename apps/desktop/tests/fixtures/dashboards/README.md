@@ -11,6 +11,8 @@ Two test dashboards for the sandbox and bridge host (`src-tauri/src/dash_frame.r
   queries three bills, shows two, and has a Source button (the drawer opens on a click, never
   without one).
 - `security-other/`: the dashboard the first one tries to read.
+- `ipc-probe/`: used by `src-tauri/tests/dash_ipc.rs`, which runs it in a real webview and fails
+  if any of its calls to the app's commands reaches Rust. Run that test, not this folder by hand.
 
 ## Running it
 

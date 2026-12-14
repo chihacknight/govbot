@@ -30,7 +30,8 @@ mod catalogs;
 mod cli_contract;
 mod connect;
 mod csv_export;
-mod dash_frame;
+/// Public for `tests/dash_ipc.rs`, the frame IPC regression test.
+pub mod dash_frame;
 mod improve_tagging;
 mod folder;
 mod jobs;
@@ -1254,6 +1255,7 @@ pub fn run() {
             catalogs::donors::fec_key_set,
         ])
         .setup(|app| {
+            dash_frame::engine_switches(app);
             register_link_scheme(app);
             fit_to_screen(app);
             Ok(())

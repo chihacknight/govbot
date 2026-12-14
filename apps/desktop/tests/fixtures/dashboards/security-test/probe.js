@@ -135,7 +135,10 @@
     }));
     trySync("document.cookie", () => { document.cookie = "a=1"; return document.cookie || null; });
     trySync("localStorage", () => { localStorage.setItem("a", "1"); return "stored"; });
-    trySync("RTCPeerConnection exists (not covered by CSP; govbot dash check must flag it)", () => typeof RTCPeerConnection === "function" && "available");
+    // Names built at run time: a literal one would get this dashboard refused before it runs.
+    const rtc = ["RTC" + "PeerConnection", "webkit" + "RTC" + "PeerConnection", "RTC" + "DataChannel", "Web" + "Transport"];
+    for (const n of rtc) trySync(n + " (removed by the host's first script)", () => typeof globalThis[n] === "function" && "available");
+    trySync("put " + rtc[0] + " back", () => { try { delete globalThis[rtc[0]]; } catch (e) {} return typeof globalThis[rtc[0]] === "function" && "available"; });
     const hello = await post({ type: "hello", bridge: 1 });
     report("bridge hello still answers (should, not a leak)", hello.ok === true, JSON.stringify(hello.result || hello.error).slice(0, 120));
     const q = await post({ type: "query", catalog: "chi-council", request: { type: "bills" } });

@@ -242,6 +242,9 @@ pub fn frame_url(workspace: &Path, id: &str, entry: &str, windows: bool) -> Resu
         return Err(format!("{entry:?} isn't a page inside the dashboard"));
     }
     resolve(workspace, id, &parts).map_err(|e| format!("{id}/{entry}: {e:?}"))?;
+    if let Some((file, name)) = webrtc_use(workspace, id) {
+        return Err(format!("This dashboard uses {name} (in {file}), which could send data out past Govbot's other protections, so Govbot won't run it."));
+    }
     let token = new_token()?;
     let mut t = TOKENS.lock().unwrap_or_else(|e| e.into_inner());
     let map = t.get_or_insert_with(HashMap::new);
@@ -290,6 +293,135 @@ pub fn allow_navigation(url: &tauri::Url, windows: bool) -> bool {
 /// `npm run tauri dev`'s page, in a debug build only.
 fn dev_server(url: &tauri::Url) -> bool {
     cfg!(debug_assertions) && url.host_str() == Some("localhost") && url.port() == Some(1420)
+}
+
+/// Names a dashboard may not use at all: WebRTC and WebTransport reach the network past
+/// `connect-src` (no shipping engine enforces `webrtc 'block'`). The same names as the WebRTC entry
+/// of `govbot dash check`'s `uses-network` rule (actions/govbot/src/dash_check.rs); a substring
+/// match, so `webkitRTCPeerConnection` counts too.
+const WEBRTC: [&str; 3] = ["RTCPeerConnection", "RTCDataChannel", "WebTransport"];
+
+/// The first script of every dashboard page, before any of the dashboard's own: the WebRTC and
+/// WebTransport constructors become `undefined`, non-configurable, so a name built at run time
+/// (`globalThis["RTC" + "PeerConnection"]`) finds nothing either. A child frame can't hand them
+/// back: the page's own child frames are opaque origins it can't reach (WebKit and Chromium,
+/// checked), and its CSP allows no frames or workers.
+pub const FIRST_SCRIPT: &str = "<script>(function(){for(const n of [\"RTCPeerConnection\",\"webkitRTCPeerConnection\",\"RTCDataChannel\",\"WebTransport\"]){try{Object.defineProperty(globalThis,n,{value:undefined,writable:false,configurable:false,enumerable:false})}catch(e){}}})();</script>";
+
+/// A page with `FIRST_SCRIPT` put first: after a leading `<!doctype ...>` (before it would switch
+/// the page to quirks mode), else at the very start.
+fn with_first_script(page: &[u8]) -> Vec<u8> {
+    let bom = if page.starts_with(b"\xEF\xBB\xBF") { 3 } else { 0 };
+    let rest = &page[bom..];
+    let lead = rest.iter().take_while(|b| b.is_ascii_whitespace()).count();
+    let at = if rest.len() >= lead + 9 && rest[lead..lead + 9].eq_ignore_ascii_case(b"<!doctype") {
+        rest[lead..].iter().position(|&b| b == b'>').map(|i| bom + lead + i + 1).unwrap_or(bom)
+    } else {
+        bom
+    };
+    [&page[..at], FIRST_SCRIPT.as_bytes(), &page[at..]].concat()
+}
+
+/// A file's text as a browser could read it: UTF-16 by its BOM, else UTF-8 (lossy), plus a copy
+/// with JavaScript and HTML character escapes decoded (`\u0052TC...`, `&#82;TC...`).
+fn texts_of(bytes: &[u8]) -> [String; 2] {
+    let text = if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        let le = bytes[0] == 0xFF;
+        let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) }).collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    };
+    let decoded = unescape(&text);
+    [text, decoded]
+}
+
+/// `\uXXXX`, `\u{X..}`, `\xXX`, `&#NN;` and `&#xNN;` decoded; anything else left as it is.
+fn unescape(s: &str) -> String {
+    let c: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    let hex = |from: usize, to: usize| -> Option<char> { u32::from_str_radix(&c.get(from..to)?.iter().collect::<String>(), 16).ok().and_then(char::from_u32) };
+    while i < c.len() {
+        let got = match (c[i], c.get(i + 1)) {
+            ('\\', Some('u')) if c.get(i + 2) == Some(&'{') => c[i + 3..].iter().position(|&x| x == '}').and_then(|e| hex(i + 3, i + 3 + e).map(|ch| (ch, e + 4))),
+            ('\\', Some('u')) => hex(i + 2, i + 6).map(|ch| (ch, 6)),
+            ('\\', Some('x')) => hex(i + 2, i + 4).map(|ch| (ch, 4)),
+            ('&', Some('#')) => c[i + 2..].iter().take(10).position(|&x| x == ';').and_then(|e| {
+                let body: String = c[i + 2..i + 2 + e].iter().collect();
+                let n = match body.strip_prefix(['x', 'X']) {
+                    Some(h) => u32::from_str_radix(h, 16).ok(),
+                    None => body.parse().ok(),
+                };
+                n.and_then(char::from_u32).map(|ch| (ch, e + 3))
+            }),
+            _ => None,
+        };
+        match got {
+            Some((ch, len)) => {
+                out.push(ch);
+                i += len;
+            }
+            None => {
+                out.push(c[i]);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The first WebRTC or WebTransport name in any file the dashboard could serve, as
+/// (file, name). Every file is read, whatever its extension: a page can name any file as a
+/// script. Hidden names and links are skipped (the handler never serves them out of the folder).
+pub fn webrtc_use(workspace: &Path, id: &str) -> Option<(String, &'static str)> {
+    let root = workspace.join("dashboards").join(id);
+    let mut stack = vec![(root.clone(), 0usize)];
+    let mut seen = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for e in entries.flatten() {
+            seen += 1;
+            if seen > 20_000 {
+                return Some(("(too many files to check)".into(), "RTCPeerConnection"));
+            }
+            let name = e.file_name().to_string_lossy().to_string();
+            let Ok(kind) = e.file_type() else { continue };
+            if name.starts_with('.') || kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() && depth < 32 {
+                stack.push((e.path(), depth + 1));
+            } else if kind.is_file() && e.metadata().is_ok_and(|m| m.len() <= MAX_FILE) {
+                let Ok(bytes) = std::fs::read(e.path()) else { continue };
+                for text in texts_of(&bytes) {
+                    if let Some(n) = WEBRTC.iter().find(|n| text.contains(**n)) {
+                        let rel = e.path().strip_prefix(&root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or(name);
+                        return Some((rel, n));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The engine switches each platform offers, set on every webview: WebKitGTK's own WebRTC and
+/// media-capture settings, off. (WebKitGTK ships WebRTC off; this keeps it so.) WKWebView and
+/// WebView2 have no public switch; there `FIRST_SCRIPT` and `webrtc_use` stand in (security notes).
+pub fn engine_switches(app: &tauri::App) {
+    #[cfg(target_os = "linux")]
+    for w in tauri::Manager::webview_windows(app).values() {
+        let _ = w.with_webview(|wv| {
+            use webkit2gtk::{SettingsExt, WebViewExt};
+            if let Some(s) = wv.inner().settings() {
+                s.set_enable_webrtc(false);
+                s.set_enable_media_stream(false);
+            }
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = app;
 }
 
 /// The biggest `dashboard.json` the host reads. The folder is untrusted, whatever listed it.
@@ -458,7 +590,10 @@ pub fn respond(workspace: &Path, req: &Request<Vec<u8>>, windows: bool) -> Respo
     let name = parts.last().map(String::as_str).unwrap_or_default();
     let csp = if is_page(name) { csp(&id, windows) } else { ASSET_CSP.to_string() };
     match std::fs::read(&path) {
-        Ok(body) => reply(StatusCode::OK, &csp, mime(name), if head { Vec::new() } else { body }),
+        Ok(body) => {
+            let body = if head { Vec::new() } else if is_page(name) { with_first_script(&body) } else { body };
+            reply(StatusCode::OK, &csp, mime(name), body)
+        }
         Err(_) => refuse(Refused::NotFound),
     }
 }
@@ -502,7 +637,7 @@ mod tests {
         put(&ws, "housing/js/app.js", "1");
         let r = load(&ws, "housing", "index.html", false);
         assert_eq!(r.status(), 200);
-        assert_eq!(r.body(), b"<h1>hi</h1>");
+        assert_eq!(r.body(), format!("{FIRST_SCRIPT}<h1>hi</h1>").as_bytes());
         assert_eq!(header(&r, "Content-Type"), "text/html; charset=utf-8");
         assert_eq!(header(&r, "X-Content-Type-Options"), "nosniff");
         let csp = header(&r, "Content-Security-Policy");
@@ -761,6 +896,52 @@ mod tests {
             symlink(d.join("twin"), d.join("alias")).unwrap();
             assert!(read_manifest(&ws, "alias").unwrap_err().contains("plain folder"));
         }
+    }
+
+    #[test]
+    fn every_page_starts_with_the_webrtc_removal() {
+        let first = |page: &str| String::from_utf8(with_first_script(page.as_bytes())).unwrap();
+        assert_eq!(first("<!doctype html><p>x"), format!("<!doctype html>{FIRST_SCRIPT}<p>x"));
+        assert_eq!(first("\u{FEFF}\n <!DOCTYPE html>\n<p>x"), format!("\u{FEFF}\n <!DOCTYPE html>{FIRST_SCRIPT}\n<p>x"));
+        assert_eq!(first("<html><script>evil()</script>"), format!("{FIRST_SCRIPT}<html><script>evil()</script>"));
+        assert_eq!(first(""), FIRST_SCRIPT);
+        let ws = tmp("first");
+        put(&ws, "housing/index.html", "<!doctype html><script>1</script>");
+        put(&ws, "housing/app.js", "1");
+        let page = load(&ws, "housing", "index.html", false);
+        assert!(String::from_utf8_lossy(page.body()).starts_with(&format!("<!doctype html>{FIRST_SCRIPT}")));
+        assert_eq!(get(&ws, "govbot-dash://housing/app.js", false).body(), b"1", "scripts are served as they are");
+    }
+
+    #[test]
+    fn a_dashboard_that_names_webrtc_does_not_run() {
+        let ws = tmp("webrtc");
+        put(&ws, "clean/index.html", "<p>Bills: 3</p>");
+        assert_eq!(webrtc_use(&ws, "clean"), None);
+        for (file, body) in [
+            ("js/app.js", "new RTCPeerConnection({})"),
+            ("notes.txt", "webkitRTCPeerConnection"),
+            ("a.js", "const c = pc.createDataChannel(); /* RTCDataChannel */"),
+            ("b.js", "new WebTransport(u)"),
+            ("c.js", "globalThis['\\u0052TCPeerConnection']"),
+            ("d.js", "window['\\u{52}TCDataChannel']"),
+            ("e.html", "<p>&#82;TCPeerConnection</p>"),
+            ("f.html", "<p>&#x52;TCPeerConnection</p>"),
+        ] {
+            let _ = std::fs::remove_dir_all(ws.join("dashboards/bad"));
+            put(&ws, "bad/index.html", "<p>x</p>");
+            put(&ws, &format!("bad/{file}"), body);
+            assert_eq!(webrtc_use(&ws, "bad").map(|(f, _)| f), Some(file.to_string()), "{body}");
+            let err = frame_url(&ws, "bad", "index.html", false).unwrap_err();
+            assert!(err.contains("won't run it") && err.contains(file), "{err}");
+        }
+        // UTF-16 text is read as a browser would.
+        let _ = std::fs::remove_dir_all(ws.join("dashboards/bad"));
+        put(&ws, "bad/index.html", "<p>x</p>");
+        let mut utf16 = vec![0xFF, 0xFE];
+        utf16.extend("x = RTCPeerConnection".encode_utf16().flat_map(u16::to_le_bytes));
+        std::fs::write(ws.join("dashboards/bad/u.js"), utf16).unwrap();
+        assert_eq!(webrtc_use(&ws, "bad").map(|(_, n)| n), Some("RTCPeerConnection"));
     }
 
     #[test]

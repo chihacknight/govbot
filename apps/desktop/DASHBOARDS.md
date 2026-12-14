@@ -112,7 +112,15 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
   into every frame, and no call from a dashboard frame runs only because no capability names a
   remote URL. **Never add a capability with `remote` URLs that could match `govbot-dash` or any
   `localhost` host**: the test `no_capability_lets_a_dashboard_frame_call_the_app` fails if one is
-  added.
+  added. `src-tauri/tests/dash_ipc.rs` checks the real thing on each platform: a dashboard frame
+  calls a command by every IPC route, and no call may reach Rust
+  (`GOVBOT_DASH_IPC_TEST=1 cargo test --test dash_ipc`; it opens a window).
+- **No WebRTC.** `connect-src` doesn't cover WebRTC or WebTransport, and no shipping engine
+  enforces `webrtc 'block'`. So a dashboard that names `RTCPeerConnection`, `RTCDataChannel` or
+  `WebTransport` in any file (escaped forms and UTF-16 included) does not run at all: Rust refuses
+  its page and the host says why. Every page also gets a first script, before the dashboard's own,
+  that sets those constructors to `undefined`, non-configurable, so a name built at run time finds
+  nothing. On Linux the app turns WebKitGTK's own WebRTC setting off.
 
 It has no network, no same-origin access and no Tauri IPC. It talks to the host only with
 `postMessage`, through `govbot.js` (ship it in every dashboard; never hand-roll the messages).
