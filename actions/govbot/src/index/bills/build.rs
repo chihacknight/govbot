@@ -213,7 +213,11 @@ pub fn build_repo(repos_dir: &Path, kind_dir: &Path, repo: &str, memory_budget: 
             }
             return Ok(ControlFlow::Continue);
         };
-        let text = match load_cleaned_text(&version.text_path) {
+        let loaded = match &version.text {
+            Some(words) => Ok(super::clean::clean(words)),
+            None => load_cleaned_text(&version.text_path),
+        };
+        let text = match loaded {
             Ok((text, _)) => text,
             Err(e) => {
                 can_not_read(&version.text_path, &e, !named);

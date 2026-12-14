@@ -78,11 +78,13 @@ pub struct Options {
 pub const DEFAULT_TARGET_WORDS: usize = 110;
 /// 20% of the target, so a sentence cut at a passage boundary is whole in a neighbour.
 pub const DEFAULT_OVERLAP_WORDS: usize = 22;
-/// Bump whenever [`split`] cuts the same text differently with the same options: it is part of
-/// each index's key, so an index cut the old way shows as outdated and is rebuilt (its vectors
-/// for unchanged passages are kept). 2: the overlap never carries more than `overlap_words`.
-/// 3: "Section N" is a heading only in a heading's shape, not mid-sentence.
-pub const CHUNKER_VERSION: u32 = 3;
+/// Bump whenever the passages of the same repo change with the same options: [`split`] cuts
+/// differently, or a bill's text is found or picked differently (`corpus`). It is part of each
+/// index's key, so an index made the old way shows as outdated and is rebuilt (its vectors for
+/// unchanged passages are kept). 2: the overlap never carries more than `overlap_words`.
+/// 3: "Section N" is a heading only in a heading's shape, not mid-sentence. 4: text read from
+/// `substance.jsonl` (two_branch repos), and more states' version names ranked.
+pub const CHUNKER_VERSION: u32 = 4;
 
 /// The documented defaults, overlap included.
 impl Default for Options {

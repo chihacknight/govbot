@@ -100,7 +100,7 @@
           "properties": {
             "repo": { "type": "string" },
             "commit": { "type": ["string", "null"] },
-            "path": { "type": "string", "description": "The text file the passage came from, relative to the repo, with `:` folder names on every system" },
+            "path": { "type": "string", "description": "The document the passage came from, relative to the repo, with `:` folder names on every system: the `_extracted.txt` file in an older repo, or in a two_branch repo the original document, which is in refs/govbot/files, not on main (the words are in the bill's substance.jsonl)" },
             "source_url": { "type": ["string", "null"], "description": "The bill's official page (the legislature's), from its metadata.json as `query bills` gives it; null if it has none. Read from the repo as it is now, which can be newer than an outdated index (coverage says so)" }
           }
         }

@@ -182,3 +182,46 @@ fn says_when_vectors_are_partial_or_missing() {
     assert_eq!((wy_row["vectors"]["already"].as_u64(), wy_row["vectors"]["embedded"].as_u64()), (Some(0), Some(16)), "{wy_row}");
     assert_eq!(passages(data.path(), &["--jurisdiction", "wy,gu", "--text", "permits"])["query"]["mode"], "hybrid");
 }
+
+/// A bill in the two_branch layout (every new session repo): no `files/` on `main`, its text in
+/// `substance.jsonl`, the originals in `refs/govbot/files`. The most final version is indexed,
+/// passages cite the original document, and the redline caveat and official page still show.
+#[test]
+fn reads_bill_text_from_substance_jsonl() {
+    let data = common::data_folder();
+    let bill = data.path().join("repos/wy-legislation").join(govbot::layout::state_dir("wy")).join("sessions/2025/bills/HB0001");
+    let original = |name: &str| format!("country:us/state:wy/sessions/2025/bills/HB0001/files/{name}");
+    let line = |source: &str, version: &str, date: &str, text: Option<&str>, file: &str, redline: bool| {
+        serde_json::json!({
+            "bill": "wy~2025~HB0001", "id": format!("{source}:sha256:{file}"), "source": source,
+            "status": if text.is_some() { "have" } else { "tried_failed" },
+            "label": version, "version": version, "date": date, "text": text,
+            "original": { "branch": "files", "path": original(file), "sha256": "0" },
+            "caveats": if redline { serde_json::json!([{ "code": "deleted_words_unmarked", "says": "..." }]) } else { serde_json::json!([]) },
+        })
+        .to_string()
+    };
+    let lines = [
+        r#"{"bill":"wy~2025~HB0001","id":"state_title:title","source":"state_title","status":"have","label":"title","version":null,"date":null,"text":"General government appropriations","original":null,"caveats":[]}"#.to_string(),
+        line("state_text", "Introduced", "2025-01-10", Some("Section 1. The groundwater pumping fee is ten dollars."), "HB0001_Introduced.html", false),
+        line("state_text", "Enrolled", "2025-03-01", Some("Section 1. The groundwater pumping fee is twelve dollars and the canal levy is repealed."), "HB0001_Enrolled.html", true),
+        line("amendment_text", "House Amendment 001", "2025-02-01", Some("Strike the canal levy and the aquifer surcharge."), "HB0001_HA001.html", false),
+        line("pdf_text", "Engrossed", "2025-02-15", None, "HB0001_Engrossed.pdf", false),
+    ];
+    std::fs::write(bill.join("substance.jsonl"), lines.join("\n") + "\n").unwrap();
+    assert!(govbot(data.path(), &["index", "bills", "--stage", "bm25"]).status.success());
+
+    let out = passages(data.path(), &["--jurisdiction", "wy", "--session", "2025", "--text", "groundwater pumping fee canal levy"]);
+    let results = out["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1, "{out}");
+    let r = &results[0];
+    assert_eq!(r["id"], "HB0001");
+    assert!(r["text"].as_str().unwrap().contains("twelve dollars"), "the Enrolled version: {}", r["text"]);
+    assert_eq!(r["citation"]["path"], original("HB0001_Enrolled.html"), "cites the original in refs/govbot/files");
+    assert_eq!(r["citation"]["source_url"], "https://wyoleg.gov/Legislation/2025/HB0001");
+    assert_eq!(r["redline"], true, "from the line's deleted_words_unmarked caveat");
+
+    // The amendment's own words are not the bill's.
+    let out = passages(data.path(), &["--jurisdiction", "wy", "--session", "2025", "--text", "aquifer surcharge"]);
+    assert_eq!(out["truncation"]["total_matching"], 0, "{out}");
+}

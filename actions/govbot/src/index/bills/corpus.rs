@@ -20,8 +20,11 @@
 //! Each `*_extracted.txt` names its own version in its header (`Source: versions - <note>`), in
 //! every state, so versions are classified by that note, never by file name.
 //!
-//! When the repos move to the lean layout (`substance.jsonl`, originals on a `files` branch),
-//! a second reader of bill text goes here.
+//! A repo in the two_branch layout (`.windycivi/layout`; every new session repo) keeps no
+//! `files/` on `main`: each bill's text is in its `substance.jsonl`, one `state_text` or
+//! `pdf_text` line per version, and the original document sits in `refs/govbot/files` at the
+//! line's `original.path`. A bill folder with a `substance.jsonl` is read from it
+//! ([`substance_versions`]); one without, from `files/`.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -42,7 +45,14 @@ pub struct Version {
     pub is_amendment: bool,
     /// How authoritative it is, lower first (see [`version_rank`]).
     pub rank: u32,
+    /// The `_extracted.txt` file; from `substance.jsonl`, where the original document is in the
+    /// repo (not on disk: it is in `refs/govbot/files`), which passages cite.
     pub text_path: PathBuf,
+    /// The words, when they came from `substance.jsonl` (already without govbot's file header).
+    pub text: Option<String>,
+    /// The original marked deleted and added words that plain text loses (`substance.jsonl`'s
+    /// `deleted_words_unmarked` caveat; for a file, its header says so, see `extracted_text`).
+    pub redline: bool,
 }
 
 /// A bill and every version of its text found on disk.
@@ -72,19 +82,24 @@ impl BillText {
     /// `None` when there is none (no text yet, or only amendments), never an amendment instead.
     /// Ranked by lifecycle stage, since folders don't record which version came last.
     pub fn authoritative(&self) -> Option<&Version> {
-        let mut best: Option<&Version> = None;
-        for v in self.versions.iter().filter(|v| !v.is_amendment) {
-            if best.is_none_or(|b| v.rank < b.rank) {
-                best = Some(v);
-            }
-        }
-        best
+        authoritative(&self.versions)
     }
 
     /// Every amendment with text, for a caller that chooses to index them.
     pub fn amendments(&self) -> impl Iterator<Item = &Version> {
         self.versions.iter().filter(|v| v.is_amendment)
     }
+}
+
+/// The best-ranked version that isn't an amendment; of a tie, the first listed.
+pub fn authoritative(versions: &[Version]) -> Option<&Version> {
+    let mut best: Option<&Version> = None;
+    for v in versions.iter().filter(|v| !v.is_amendment) {
+        if best.is_none_or(|b| v.rank < b.rank) {
+            best = Some(v);
+        }
+    }
+    best
 }
 
 /// The note names an amendment. Illinois puts "Introduced" and "House Amendment 001" side by
@@ -95,18 +110,21 @@ pub fn is_amendment_note(note: &str) -> bool {
 }
 
 /// Orders version notes from most authoritative (0) to least, by the lifecycle common to the
-/// states: introduced, maybe substituted, engrossed by a chamber, enrolled when both agree.
-/// Enrolled is the ceiling: nothing here says a bill became law. An unknown note ranks after
-/// the known stages but is kept; a missing note ranks last.
+/// states: introduced, maybe substituted or reported by a committee, passed by a chamber,
+/// enrolled or signed when both agree. Each state words them its own way (Illinois "Enrolled",
+/// DC "Enrollment" and "Signed Act", Wisconsin "Text as Enrolled" and "Bill Text", Michigan and
+/// Ohio "As Passed by the House", Congress "Public Law"). An unknown note ranks after the known
+/// stages but is kept; a missing note ranks last. Amendments are told apart before this.
 pub fn version_rank(note: &str) -> u32 {
     let n = note.to_lowercase();
-    if n.contains("enrolled") {
+    let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
+    if has(&["enroll", "signed", "chaptered", "public law", "private law"]) {
         0
-    } else if n.contains("engrossed") {
+    } else if has(&["engross", "passed", "adopted", "agreed to"]) {
         1
-    } else if n.contains("substitute") {
+    } else if has(&["substitute", "reported"]) {
         2
-    } else if n.contains("introduced") {
+    } else if has(&["introduc", "bill text", "resolution text", "as offered"]) {
         3
     } else if n.is_empty() {
         1000
@@ -135,12 +153,82 @@ pub fn versions_in(bill_dir: &Path) -> (Vec<Version>, Vec<(PathBuf, String)>) {
         match extracted_text::read(&path) {
             Ok(text) => {
                 let note = text.source_note;
-                versions.push(Version { is_amendment: is_amendment_note(&note), rank: version_rank(&note), note, text_path: path });
+                let redline = text.visual_markup;
+                versions.push(Version { is_amendment: is_amendment_note(&note), rank: version_rank(&note), note, text_path: path, text: None, redline });
             }
             Err(e) => unreadable.push((path, e.to_string())),
         }
     }
     (versions, unreadable)
+}
+
+/// One line of `substance.jsonl`, the parts the index reads (schemas/govbot.substance.schema.json).
+#[derive(serde::Deserialize)]
+struct SubstanceLine {
+    source: String,
+    status: String,
+    version: Option<String>,
+    label: Option<String>,
+    date: Option<String>,
+    text: Option<String>,
+    original: Option<Original>,
+    #[serde(default)]
+    caveats: Vec<serde_json::Value>,
+}
+
+#[derive(serde::Deserialize)]
+struct Original {
+    path: String,
+}
+
+/// A bill's text versions from its `substance.jsonl`: every `state_text` and `pdf_text` line we
+/// have the words of, and `amendment_text` lines as amendments. Newest first (by the line's date,
+/// then its place in the file), the state's own HTML before a PDF of the same version, so the
+/// first of the best rank is the latest text ([`BillText::authoritative`] keeps the first of a
+/// tie). A file or line that can't be read is reported, not fatal.
+pub fn substance_versions(bill_dir: &Path, repo_root: &Path) -> (Vec<Version>, Vec<(PathBuf, String)>) {
+    let path = bill_dir.join("substance.jsonl");
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(e) => return (Vec::new(), vec![(path, e.to_string())]),
+    };
+    let mut found: Vec<(Option<String>, bool, usize, Version)> = Vec::new();
+    let mut unreadable = Vec::new();
+    for (i, line) in raw.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
+        let l: SubstanceLine = match serde_json::from_str(line) {
+            Ok(l) => l,
+            Err(e) => {
+                unreadable.push((path.clone(), format!("line {}: {e}", i + 1)));
+                continue;
+            }
+        };
+        let (true, Some(text)) = (matches!(l.source.as_str(), "state_text" | "pdf_text" | "amendment_text") && l.status == "have", l.text)
+        else {
+            continue;
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        let note = l.version.or(l.label).unwrap_or_default();
+        // The citation: the original document, else this file (a line with no original).
+        let text_path = match &l.original {
+            Some(o) => repo_root.join(crate::layout::on_disk(&o.path)),
+            None => path.clone(),
+        };
+        let redline = l.caveats.iter().any(|c| c.get("code").and_then(|c| c.as_str()) == Some("deleted_words_unmarked"));
+        let version = Version {
+            is_amendment: l.source == "amendment_text" || is_amendment_note(&note),
+            rank: version_rank(&note),
+            note,
+            text_path,
+            text: Some(text),
+            redline,
+        };
+        found.push((l.date, l.source == "pdf_text", i, version));
+    }
+    // Newest date first (a dated line before an undated one), HTML before PDF, later line first.
+    found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(b.2.cmp(&a.2)));
+    (found.into_iter().map(|(.., v)| v).collect(), unreadable)
 }
 
 /// Calls `visit` with each bill of one repo folder and its versions, in a fixed order.
@@ -156,9 +244,13 @@ pub fn for_each_bill_text<F>(
 where
     F: FnMut(BillText) -> Result<ControlFlow>,
 {
-    let commit = scan::head_commit(&repos_dir.join(repo));
+    let repo_root = repos_dir.join(repo);
+    let commit = scan::head_commit(&repo_root);
     scan::for_each_bill_in(repos_dir, jurisdiction, repo, &commit, root, None, shadowed, &mut |record: BillRecord| {
-        let (versions, unreadable) = versions_in(&record.dir);
+        // A real file only, as for `files/` (never a symbolic link out of the repo).
+        let substance = std::fs::symlink_metadata(record.dir.join("substance.jsonl")).is_ok_and(|m| m.is_file());
+        let (versions, unreadable) =
+            if substance { substance_versions(&record.dir, &repo_root) } else { versions_in(&record.dir) };
         visit(BillText { record, versions, unreadable })
     })?;
     Ok(())
@@ -189,5 +281,41 @@ mod tests {
         let ranks: Vec<u32> = order.iter().map(|n| version_rank(n)).collect();
         assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{ranks:?}");
         assert_eq!(version_rank("ENROLLED"), version_rank("enrolled"));
+    }
+
+    /// Two versions of one stage: the newer one; one version as HTML and PDF: the HTML.
+    #[test]
+    fn substance_ties_go_to_the_newest_then_html() {
+        let tmp = tempfile::tempdir().unwrap();
+        let line = |source: &str, version: &str, date: &str, text: &str| {
+            serde_json::json!({ "source": source, "status": "have", "version": version, "label": version, "date": date, "text": text, "original": null, "caveats": [] }).to_string()
+        };
+        let lines = [
+            line("state_text", "As Passed by the House", "2025-03-01", "house"),
+            line("pdf_text", "As Passed by the Senate", "2025-05-01", "senate pdf"),
+            line("state_text", "As Passed by the Senate", "2025-05-01", "senate html"),
+            line("state_text", "As Introduced", "2025-01-01", "introduced"),
+            "not json".to_string(),
+        ];
+        std::fs::write(tmp.path().join("substance.jsonl"), lines.join("\n")).unwrap();
+        let (versions, unreadable) = substance_versions(tmp.path(), tmp.path());
+        assert_eq!(versions.len(), 4);
+        assert_eq!(unreadable.len(), 1, "the bad line is reported");
+        assert_eq!(authoritative(&versions).unwrap().text.as_deref(), Some("senate html"));
+    }
+
+    /// Each state's words for the same stages, from the two_branch repos (Dec 2026) and Congress.
+    #[test]
+    fn rank_reads_each_states_words() {
+        for (notes, want) in [
+            (&["Enrollment", "Signed Act", "Text as Enrolled", "Enrolled Joint Resolution", "Public Law", "Re-Enrolled"][..], 0),
+            (&["Engrossment", "As Passed by the House", "As Adopted by the Senate", "House Adopted Resolution", "Agreed to Senate"][..], 1),
+            (&["Reported in House", "As Reported by the Senate Finance Committee"][..], 2),
+            (&["Introduction", "Bill Text", "Joint Resolution Text", "House Introduced Bill", "As Introduced"][..], 3),
+        ] {
+            for note in notes {
+                assert_eq!(version_rank(note), want, "{note}");
+            }
+        }
     }
 }

@@ -48,6 +48,7 @@ use serde_json::{json, Value};
 
 use super::ocd::Jurisdiction;
 use super::scan;
+use crate::index::bills::corpus::substance_versions;
 use crate::index::bills::bm25::{Bm25Index, DocKind};
 use crate::index::bills::build::{index_state, IndexState};
 use crate::index::bills::tokenize;
@@ -560,7 +561,8 @@ fn identifier_match(sources: &[Source], text: &str, in_session: &dyn Fn(&Source,
 /// The official page of the bill whose text file is `path` (relative to the repo, `:` names),
 /// from the bill's metadata.json, as `query bills` gives it; `None` if it can't be read.
 fn official_source_url(repos_dir: &Path, repo: &str, path: &str) -> Option<String> {
-    let (bill_dir, _) = path.split_once("/files/")?;
+    // The bill's folder: before `/files/`, else the cited file's own folder (substance.jsonl).
+    let bill_dir = path.split_once("/files/").map(|(d, _)| d).or_else(|| path.rsplit_once('/').map(|(d, _)| d))?;
     let raw = std::fs::read(repos_dir.join(repo).join(crate::layout::on_disk(bill_dir)).join("metadata.json")).ok()?;
     scan::official_source_url(&serde_json::from_slice(&raw).ok()?)
 }
@@ -571,10 +573,14 @@ fn official_source_url(repos_dir: &Path, repo: &str, path: &str) -> Option<Strin
 /// it can't be read.
 fn lost_redline(repos_dir: &Path, repo: &str, path: &str) -> bool {
     use std::io::Read;
-    let full = repos_dir.join(repo).join(crate::layout::on_disk(path));
+    let repo_root = repos_dir.join(repo);
+    let full = repo_root.join(crate::layout::on_disk(path));
     // A real file only, never through a symbolic link (as the index reads them).
     if !std::fs::symlink_metadata(&full).is_ok_and(|m| m.is_file()) {
-        return false;
+        // Two_branch layout: the cited original isn't on `main`; its substance.jsonl line says.
+        let Some((bill_dir, _)) = path.split_once("/files/") else { return false };
+        let (versions, _) = substance_versions(&repo_root.join(crate::layout::on_disk(bill_dir)), &repo_root);
+        return versions.iter().any(|v| v.text_path == full && v.redline);
     }
     let Ok(file) = std::fs::File::open(full) else { return false };
     let mut head = Vec::with_capacity(HEADER_BYTES);
