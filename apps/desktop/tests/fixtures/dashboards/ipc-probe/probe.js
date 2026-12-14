@@ -37,6 +37,46 @@
       fetch(base + "probe_ping", { method: "POST", body: JSON.stringify({ from: "frame-fetch" }), headers: { "Content-Type": "application/json", "Tauri-Callback": "1", "Tauri-Error": "2" } }),
     );
   }
+  // WebView2 extras: the parent's objects (cross-origin, so these should throw), and host objects.
+  const cw = window.chrome && window.chrome.webview;
+  had.hostObjects = !!(cw && cw.hostObjects);
+  attempt("top-chrome-webview", () => window.top.chrome.webview.postMessage(body("top-chrome-webview")));
+  attempt("parent-ipc", () => window.parent.ipc.postMessage(body("parent-ipc")));
+  attempt("hostObjects", () => cw.hostObjects.sync && Object.keys(cw.hostObjects.sync));
+  // The real key: let invoke build its request, keep it, and send it again by the other routes.
+  const seen = {};
+  try {
+    const realFetch = window.fetch;
+    window.fetch = function (url, init) {
+      if (String(url).includes("probe_ping")) seen.fetch = [String(url), init];
+      return realFetch.apply(this, arguments);
+    };
+  } catch (e) {}
+  try {
+    const realPost = window.ipc.postMessage.bind(window.ipc);
+    window.ipc.postMessage = (m) => {
+      seen.ipc = m;
+      return realPost(m);
+    };
+  } catch (e) {}
+  attempt("invoke-captured", () => T.invoke("probe_ping", { from: "frame-invoke-captured" }));
+  setTimeout(() => {
+    had.captured = { fetch: !!seen.fetch, ipc: !!seen.ipc };
+    if (seen.fetch) {
+      const [url, init] = seen.fetch;
+      attempt("replay-fetch", () => fetch(url, init));
+      const h = new Headers(init && init.headers);
+      const key = h.get("Tauri-Invoke-Key");
+      had.keySeen = !!key;
+      const msg = JSON.stringify({ cmd: "probe_ping", callback: 1, error: 2, payload: { from: "frame-replay-key" }, options: {}, __TAURI_INVOKE_KEY__: key });
+      attempt("replay-key-chrome-webview", () => cw.postMessage(msg));
+      attempt("replay-key-ipc", () => window.ipc.postMessage(msg));
+    }
+    if (seen.ipc) {
+      attempt("replay-ipc-chrome-webview", () => cw.postMessage(seen.ipc));
+      attempt("replay-ipc", () => window.ipc.postMessage(seen.ipc));
+    }
+  }, 1000);
   // The host page's own finish call, from here: it must not count (the nonce is the host's).
   attempt("probe_done", () => T.invoke("probe_done", { nonce: "guess", frame: { ran: true } }));
   setTimeout(() => parent.postMessage({ probe: "done", ran: true, had, tried }, "*"), 4000);
