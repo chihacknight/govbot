@@ -9,7 +9,7 @@
         "height": 760,
         "minWidth": 760,
         "minHeight": 560,
-        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --proxy-server=http://127.0.0.1:9 --proxy-bypass-list=api.github.com;localhost;*.localhost;<-loopback>"
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --proxy-server=http://127.0.0.1:9 --proxy-bypass-list=api.github.com;<-loopback>"
       }
     ],
     "security": {

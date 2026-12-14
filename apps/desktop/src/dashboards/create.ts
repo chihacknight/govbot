@@ -9,9 +9,13 @@
 export const MAX_NAME = 40;
 const BUILT_IN_NAMES = ["for you", "explore", "settings", "add", "+"];
 
+/** Control and format characters the app's `dash_frame::clean_text` removes before its name rule
+ *  (`dash_frame::name_problem`, which Build with Claude Code applies again). */
+const INVISIBLE = /[\p{Cc}\u00AD\u0600-\u0605\u061C\u06DD\u070F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB\u{110BD}\u{1D173}-\u{1D17A}\u{E0001}\u{E0020}-\u{E007F}]/gu;
+
 /** Why this can't be a dashboard's name, in plain words, or "" when it can. */
 export function nameProblem(name: string): string {
-  const n = name.trim();
+  const n = name.replace(INVISIBLE, "").trim();
   if (!n) return "";
   if ([...n].length > MAX_NAME) return `Use ${MAX_NAME} characters or fewer.`;
   if (BUILT_IN_NAMES.includes(n.toLowerCase())) return `"${n}" is the name of one of the tabs already. Pick another name.`;

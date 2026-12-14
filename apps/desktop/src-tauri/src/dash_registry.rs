@@ -26,6 +26,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::catalogs::{self, Action};
+use crate::dash_frame;
 use crate::dashboards;
 use crate::jobs::{self, Ctx, Spec};
 
@@ -38,7 +39,6 @@ const COMMIT: &str = env!("GOVBOT_BUILD_COMMIT");
 pub const MAX_FILES: usize = 200;
 pub const MAX_FILE: u64 = 2 * 1024 * 1024;
 pub const MAX_TOTAL: u64 = 10 * 1024 * 1024;
-use crate::dash_frame::MAX_NAME;
 const EXTENSIONS: [&str; 12] = ["html", "css", "js", "json", "svg", "png", "jpg", "jpeg", "webp", "gif", "txt", "md"];
 
 /// Where the files are: the build's commit, so a push to `main` cannot reach an app that is already
@@ -107,7 +107,11 @@ fn entry_of(v: &Value) -> Result<Entry, String> {
     if !dashboards::valid_id(&id) || ["for-you", "explore"].contains(&id.as_str()) {
         return Err("not a dashboard id".into());
     }
-    let name = text_of(v, "name", MAX_NAME).filter(|n| !n.is_empty()).ok_or("name is missing or too long")?;
+    // The tab bar's name rule, so a listed dashboard is never one the tab bar then refuses.
+    let name = dash_frame::clean_text(v.get("name").and_then(Value::as_str).unwrap_or(""));
+    if let Some(why) = dash_frame::name_problem(&name) {
+        return Err(why);
+    }
     let files = v.get("files").and_then(Value::as_array).ok_or("no files")?;
     if files.is_empty() || files.len() > MAX_FILES {
         return Err(format!("{} files is not between 1 and {MAX_FILES}", files.len()));

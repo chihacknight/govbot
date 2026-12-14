@@ -16,7 +16,7 @@
 
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, sep } from "node:path";
 
 import { z } from "zod";
@@ -29,6 +29,21 @@ import * as workspace from "./workspace.js";
 export const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 /** The two built-in tabs (DASHBOARDS.md section 1). */
 export const RESERVED_IDS = new Set(["for-you", "explore"]);
+/** The tab bar's name rule (Desktop dashboards.rs `name_problem`, the manifest schema): at most 40
+ * characters, and not a built-in tab's name in any case. */
+export const MAX_NAME = 40;
+const BUILT_IN_NAMES = new Set(["for you", "explore", "settings", "add", "+"]);
+// Control and format characters, as the Desktop's clean_text drops them.
+const INVISIBLE = /[\p{Cc}\u00AD\u0600-\u0605\u061C\u06DD\u070F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB\u{110BD}\u{1D173}-\u{1D17A}\u{E0001}\u{E0020}-\u{E007F}]/gu;
+
+/** Why `name` can't be a tab's name, or null. */
+export function nameProblem(name: string): string | null {
+  const shown = name.replace(INVISIBLE, "").trim();
+  if (!shown) return "Give the dashboard a name.";
+  if ([...shown].length > MAX_NAME) return `"${shown}" is longer than ${MAX_NAME} characters; pick a shorter name.`;
+  if (BUILT_IN_NAMES.has(shown.toLowerCase())) return `"${shown}" is the name of a built-in tab; pick another name.`;
+  return null;
+}
 
 /** Text files a dashboard is made of. Anything else (programs, shortcuts, archives) is refused. */
 export const ALLOWED_EXTENSIONS = new Set([".html", ".css", ".js", ".mjs", ".json", ".svg", ".txt", ".csv"]);
@@ -73,16 +88,6 @@ export function dashboardsDir(): string {
 
 export function dashboardDir(id: string): string {
   return join(dashboardsDir(), id);
-}
-
-const BUILT_IN_TAB_NAMES = ["for you", "explore", "settings", "add", "+"];
-
-/** Why `name` can't be a dashboard's tab name (the host's rule: 1 to 40 characters, not a built-in tab), or null. */
-export function nameProblem(name: string): string | null {
-  const n = name.trim();
-  if (!n || [...n].length > 40) return "A dashboard's name must be 1 to 40 characters.";
-  if (BUILT_IN_TAB_NAMES.includes(n.toLowerCase())) return `"${n}" is the name of a tab Govbot already has (For You, Explore, Settings, Add). Pick another name.`;
-  return null;
 }
 
 /** Why `id` can't name a dashboard, or null when it can. */
@@ -249,6 +254,9 @@ function checkManifest(id: string, content: string): void {
     throw new DashboardError("dashboard.json must be a JSON object.");
   }
   if (manifest.id !== id) throw new DashboardError(`dashboard.json's "id" must be "${id}", the folder's name.`);
+  // The tab bar would refuse it: say so now rather than leave a dashboard that never shows.
+  const nameIssue = nameProblem(typeof manifest.name === "string" ? manifest.name : "");
+  if (nameIssue) throw new DashboardError(`dashboard.json "name": ${nameIssue}`);
   if (typeof manifest.entry === "string") {
     const problem = pathProblem(manifest.entry);
     if (problem) throw new DashboardError(`dashboard.json "entry": ${problem}`);
@@ -291,27 +299,25 @@ export function registryDatasets(registry: unknown = REGISTRY): Dataset[] | null
 }
 
 /**
- * Is a catalog on this computer? `git`: every repo it lists is a checkout under
- * `<data>/repos/<name>`. `live`: the host's saved copy `<data>/live/<id>.json` exists.
+ * Is a catalog on this computer? Read where the app keeps it (`catalogs.rs` `local_status`):
+ * `git`: every repo it lists is a checkout under `<data>/repos/<name>`; Chicago's council is
+ * `<data>/repos/chi-legislation`; executive orders `<data>/exec_orders/federal.json`; Illinois
+ * elections `<data>/catalogs/il-elections.json`; donors `<workspace>/donors/` (turned on, or a
+ * saved member). A live catalog the person turned off (`<data>/catalogs/off.json`) is not installed.
  */
-export function catalogs(dataDir = workspace.dataPath(), registry: unknown = REGISTRY): CatalogEntry[] {
+export function catalogs(workspaceDir = workspace.workspacePath(), registry: unknown = REGISTRY): CatalogEntry[] {
+  const data = join(workspaceDir, "govbot_data");
+  const off = offIn(data);
   const datasets = registryDatasets(registry) ?? [];
   const out: CatalogEntry[] = [];
   for (const d of datasets) {
     if (typeof d.identifier !== "string" || !ID_PATTERN.test(d.identifier)) continue;
     const x = d["x-govbot"] ?? {};
     const kind = typeof x.kind === "string" ? x.kind : "unknown";
-    let lookedAt: string[];
-    if (kind === "git") {
-      lookedAt = strings(x.repos).map((repo) => join(dataDir, "repos", repo.slice(repo.lastIndexOf("/") + 1)));
-    } else if (kind === "live") {
-      lookedAt = [join(dataDir, "live", `${d.identifier}.json`)];
-    } else {
-      lookedAt = [];
-    }
-    const installed =
-      lookedAt.length > 0 &&
-      lookedAt.every((path) => (kind === "git" ? isCheckout(path) : existsSync(path)));
+    const { lookedAt, installed } =
+      kind === "live" && off.includes(d.identifier)
+        ? { lookedAt: [], installed: false }
+        : localCopy(d.identifier, kind, strings(x.repos), data, workspaceDir);
     out.push({
       id: d.identifier,
       title: typeof d.title === "string" ? d.title : d.identifier,
@@ -325,6 +331,52 @@ export function catalogs(dataDir = workspace.dataPath(), registry: unknown = REG
     });
   }
   return out.sort((a, b) => Number(b.installed) - Number(a.installed) || a.id.localeCompare(b.id));
+}
+
+function localCopy(id: string, kind: string, repos: string[], data: string, ws: string): { lookedAt: string[]; installed: boolean } {
+  if (kind === "git") {
+    const lookedAt = repos.map((repo) => join(data, "repos", repo.slice(repo.lastIndexOf("/") + 1)));
+    return { lookedAt, installed: lookedAt.length > 0 && lookedAt.every(isCheckout) };
+  }
+  const file = (path: string) => ({ lookedAt: [path], installed: isKind(path, "file") });
+  switch (id) {
+    case "chi-council": {
+      const dir = join(data, "repos", "chi-legislation");
+      return { lookedAt: [dir], installed: isKind(dir, "dir") };
+    }
+    case "federal-executive-orders":
+      return file(join(data, "exec_orders", "federal.json"));
+    case "il-elections":
+      return file(join(data, "catalogs", "il-elections.json"));
+    case "fec-donors": {
+      const dir = join(ws, "donors");
+      let members: string[] = [];
+      try {
+        members = readdirSync(dir).filter((n) => /^[A-Z][0-9]{6}\.json$/.test(n));
+      } catch {}
+      return { lookedAt: [dir], installed: isKind(join(dir, "catalog.json"), "file") || members.length > 0 };
+    }
+    default:
+      return { lookedAt: [], installed: false };
+  }
+}
+
+function isKind(path: string, kind: "file" | "dir"): boolean {
+  try {
+    const st = statSync(path);
+    return kind === "file" ? st.isFile() : st.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function offIn(data: string): string[] {
+  try {
+    const v: unknown = JSON.parse(readFileSync(join(data, "catalogs", "off.json"), "utf8"));
+    return strings(v);
+  } catch {
+    return [];
+  }
 }
 
 function isCheckout(path: string): boolean {
@@ -410,7 +462,7 @@ export const createDashboardSchema = {
   name: z
     .string()
     .min(1)
-    .max(40)
+    .max(MAX_NAME)
     .refine((n) => nameProblem(n) === null, { message: "That name is the name of a tab Govbot already has (For You, Explore, Settings, Add). Pick another name." })
     .describe("The tab's name, 1 to 40 characters, short and plain, like `Housing votes`. Not For You, Explore, Settings or Add."),
   description: z.string().max(200).describe("One line saying what it shows."),

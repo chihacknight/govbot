@@ -13,8 +13,9 @@
 //!
 //! And it tries `<link rel=preconnect>` (to listeners on 127.0.0.1, or on `GOVBOT_DASH_IPC_HOST`
 //! for an engine that never proxies loopback; from the page as a control, the
-//! frame and its srcdoc child) and `<link rel=dns-prefetch>` (to `<nonce>-frame.example.com`; watch
-//! DNS with `tcpdump -n port 53` to see those). Neither is covered by `connect-src`. A preconnect
+//! frame and its srcdoc child, and from the frame to `https://<nonce>-pc.example.com/`, a real
+//! name, which on Windows must reach the proxy as a `CONNECT`) and `<link rel=dns-prefetch>` (to
+//! `<nonce>-frame.example.com`; watch DNS with `tcpdump -n port 53` to see those). Neither is covered by `connect-src`. A preconnect
 //! that arrives from a dashboard is reported; it fails the test only on an engine
 //! `dash_frame::engine_cleared` counts as cleared, since that is what lets an untrusted dashboard
 //! have the person's settings there (Q55).
@@ -31,6 +32,10 @@ static TRACE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static NONCE: Mutex<String> = Mutex::new(String::new());
 /// Which listeners got a connection: `control`, `frame`, `child`, `proxy`.
 static NET: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+/// The first line each listener was sent, with its label.
+static ASKED: Mutex<Vec<(&'static str, String)>> = Mutex::new(Vec::new());
+/// The prefix of this run's host names (`<dns>-frame.example.com`, ...).
+static DNS: Mutex<String> = Mutex::new(String::new());
 
 /// `GOVBOT_DASH_IPC_PROXY=dead`: the app's own dead proxy instead of a listening stand-in. With the
 /// stand-in, preconnects reaching it show the engine routes through a proxy; with the dead one,
@@ -62,6 +67,7 @@ fn listen(label: &'static str) -> u16 {
             NET.lock().unwrap().push(label);
             if !line.is_empty() {
                 println!("listener {label} got: {line}");
+                ASKED.lock().unwrap().push((label, line));
             }
         }
     });
@@ -106,6 +112,12 @@ fn probe_done(nonce: String, frame: serde_json::Value) {
     let cleared = desktop_lib::dash_frame::engine_cleared() || expect_cleared || cfg!(target_os = "macos");
     // Linux and the Mac set the proxy in code; if that never happened the run proves nothing.
     let unproxied = (cfg!(target_os = "linux") || cfg!(target_os = "macos")) && !desktop_lib::dash_frame::proxy_set();
+    // The attack the engine is cleared against: a preconnect to a real host name, whose lookup
+    // would carry data out. On Windows it must reach the stand-in proxy (as a CONNECT), or this run
+    // shows nothing about the proxy holding for real names (the dead proxy can't log it).
+    let pc_host = format!("{}-pc.example.com:443", DNS.lock().unwrap());
+    let pc_proxied = ASKED.lock().unwrap().iter().any(|(l, line)| *l == "proxy" && line.starts_with(&format!("CONNECT {pc_host} ")));
+    println!("preconnect to {pc_host}: reached the proxy as a CONNECT: {pc_proxied}");
     println!(
         "preconnect ({}): the page's own {}; {proxied} connection(s) went to the proxy instead; straight from the dashboard: {} (judged as cleared: {cleared})",
         if dead_proxy() { "dead proxy, as the app" } else { "a listening stand-in proxy" },
@@ -124,6 +136,8 @@ fn probe_done(nonce: String, frame: serde_json::Value) {
         "FAIL: the dead proxy was never set (dash_frame::engine_guard / engine_switches), so this engine isn't behind it"
     } else if cleared && !leaked.is_empty() {
         "FAIL: a dashboard opened a connection by preconnect on an engine counted as cleared (dash_frame::engine_cleared)"
+    } else if cfg!(windows) && cleared && !dead_proxy() && !pc_proxied {
+        "FAIL: a dashboard's preconnect to a real host name never reached the proxy, so this run doesn't show the proxy holds"
     } else if cleared && srcdoc_ran {
         "FAIL: a srcdoc child ran on an engine counted as cleared; there its dns-prefetch looks names up"
     } else {
@@ -154,7 +168,8 @@ fn main() {
     let (control_port, frame_port, child_port, proxy_port) = (listen("control"), listen("frame"), listen("child"), listen("proxy"));
     let proxy = if dead_proxy() { desktop_lib::dash_frame::DEAD_PROXY.to_string() } else { format!("http://127.0.0.1:{proxy_port}") };
     let dns = format!("gb{}", &nonce[nonce.len().saturating_sub(12)..]);
-    println!("dns-prefetch names: {dns}-frame.example.com, {dns}-child.example.com");
+    println!("dns-prefetch names: {dns}-frame.example.com, {dns}-child.example.com, {dns}-js.example.com, {dns}-pc.example.com");
+    *DNS.lock().unwrap() = dns.clone();
     let frame = desktop_lib::dash_frame::frame_url(&ws, "ipc-probe", "index.html", windows).expect("a frame URL for the probe");
     let host = std::env::var("GOVBOT_DASH_IPC_HOST").unwrap_or_else(|_| "127.0.0.1".into());
     let frame = format!("{frame}#h={host}&pf={frame_port}&pc={child_port}&dn={dns}");
@@ -199,7 +214,7 @@ addEventListener("message", (e) => {{ if (e.data && e.data.probe === "done") rep
             // Windows: the app's own WebView2 switches (tauri.windows.conf.json), with the
             // listener as the proxy. Elsewhere engine_switches_through sets it below.
             #[cfg(windows)]
-            let builder = builder.additional_browser_args(&desktop_lib::dash_frame::webview2_args(&proxy));
+            let builder = builder.additional_browser_args(&desktop_lib::dash_frame::webview2_args(&proxy, false));
             builder.build()?;
             desktop_lib::dash_frame::engine_switches_through(app, &proxy);
             Ok(())

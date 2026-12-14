@@ -105,6 +105,8 @@
   if (net.get("pf")) {
     hint(document, "preconnect", "http://" + HOST + ":" + net.get("pf") + "/");
     hint(document, "dns-prefetch", "http://" + net.get("dn") + "-frame.example.com/");
+    // A real host name: past a proxy this is a lookup that can carry data out.
+    hint(document, "preconnect", "https://" + net.get("dn") + "-pc.example.com/");
     tried.push("preconnect", "dns-prefetch");
   }
   function child() {
