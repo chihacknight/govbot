@@ -337,9 +337,10 @@ fn texts_of(bytes: &[u8]) -> [String; 2] {
     [text, decoded]
 }
 
-/// `\uXXXX`, `\u{X..}`, `\xXX`, `&#NN`, `&#xNN` (with or without the `;`) decoded; anything else
-/// left as it is. Each escape looks at most 10 characters ahead, so a file full of `\u{` costs
-/// no more than any other.
+/// `\uXXXX`, `\u{X..}`, `\xXX`, octal `\122`, `&#NN`, `&#xNN` (with or without the `;`) decoded;
+/// anything else left as it is. A number may have any number of leading zeros (`\u{00000052}`,
+/// `&#0000000082;`, as a browser reads them). An escape reads only its own run of digits, so a file
+/// full of `\u{` costs no more than any other. `govbot dash check` decodes the same set.
 fn unescape(s: &str) -> String {
     let c: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len());
@@ -350,15 +351,22 @@ fn unescape(s: &str) -> String {
     while i < c.len() {
         let got = match (c[i], c.get(i + 1)) {
             ('\\', Some('u')) if c.get(i + 2) == Some(&'{') => {
-                let n = run(i + 3, 8, char::is_ascii_hexdigit);
-                (n > 0 && c.get(i + 3 + n) == Some(&'}')).then(|| hex(i + 3, i + 3 + n)).flatten().map(|ch| (ch, n + 4))
+                let n = run(i + 3, usize::MAX, char::is_ascii_hexdigit);
+                let zeros = run(i + 3, n, |x| *x == '0').min(n.saturating_sub(1));
+                (n > 0 && n - zeros <= 6 && c.get(i + 3 + n) == Some(&'}')).then(|| hex(i + 3 + zeros, i + 3 + n)).flatten().map(|ch| (ch, n + 4))
             }
             ('\\', Some('u')) => hex(i + 2, i + 6).map(|ch| (ch, 6)),
             ('\\', Some('x')) => hex(i + 2, i + 4).map(|ch| (ch, 4)),
+            // legacy octal: \0 to \377 (a first digit above 3 takes at most two digits)
+            ('\\', Some(d @ '0'..='7')) => {
+                let n = run(i + 1, if *d <= '3' { 3 } else { 2 }, |x| ('0'..='7').contains(x));
+                let v = c[i + 1..i + 1 + n].iter().fold(0u32, |a, x| a * 8 + x.to_digit(8).unwrap_or(0));
+                char::from_u32(v).map(|ch| (ch, n + 1))
+            }
             ('&', Some('#')) => {
                 let x = matches!(c.get(i + 2), Some('x' | 'X'));
                 let from = i + 2 + usize::from(x);
-                let n = if x { run(from, 8, char::is_ascii_hexdigit) } else { run(from, 8, char::is_ascii_digit) };
+                let n = if x { run(from, usize::MAX, char::is_ascii_hexdigit) } else { run(from, usize::MAX, char::is_ascii_digit) };
                 let body: String = c.get(from..from + n).unwrap_or_default().iter().collect();
                 let semi = usize::from(c.get(from + n) == Some(&';'));
                 (n > 0).then(|| u32::from_str_radix(&body, if x { 16 } else { 10 }).ok().and_then(char::from_u32)).flatten().map(|ch| (ch, from + n + semi - i))
@@ -1357,6 +1365,12 @@ mod tests {
         assert_eq!(webrtc_use(&ws, "slow"), Ok(None));
         assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
         assert_eq!(unescape("\\u{52}\\u{}\\u{123456789}&#82;&#x52&#;"), "R\\u{}\\u{123456789}RR&#;");
+        // leading zeros, octal and runs far longer than any real number
+        assert_eq!(unescape("\\u{00000052}&#0000000082;&#x00000052;\\122\\x52"), "RRRRR");
+        assert_eq!(unescape("\\u{0}\\u{000000}\\u{0000000}"), "\0\0\0");
+        assert_eq!(unescape("\\u{1234567}\\u{110000}"), "\\u{1234567}\\u{110000}");
+        let long = format!("&#{};", "9".repeat(100_000));
+        assert_eq!(unescape(&long), long, "a number that cannot be a character is left alone");
         // Past the caps the dashboard doesn't run, and the reason says so.
         put(&ws, "huge/index.html", "<p>x</p>");
         std::fs::write(ws.join("dashboards/huge/big.bin"), vec![b'a'; (MAX_TOTAL + 1) as usize]).unwrap();

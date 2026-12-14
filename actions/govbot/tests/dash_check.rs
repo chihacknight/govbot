@@ -832,10 +832,44 @@ fn webrtc_is_read_the_way_the_host_reads_it() {
         ("c.png", "RTCPeerConnection"),
         ("d.js", "self['RTC\\120eerConnection']"),
         ("e.js", "self['\\u0052TCDataChannel']"),
+        ("f.js", "self['\\u{00000052}TCDataChannel']"),
+        ("g.js", "self['\\u{000000000000052}TCDataChannel']"),
     ] {
         let r = with_file(name, body);
         assert!(has(&r, "uses-webrtc"), "{name}: {}", r.render());
     }
+    // sizes are counted as the host counts them: every file, hidden and media included, by size on disk
+    let many = {
+        let (_t, d) = edit("clean", "index.html", |s| s);
+        fs::create_dir_all(d.join("tiles")).unwrap();
+        for i in 0..2000 {
+            fs::write(d.join(format!("tiles/{i}.png")), b"x").unwrap();
+        }
+        check(&d, &registry())
+    };
+    assert!(has(&many, "too-big"), "{}", many.render());
+    let heavy = {
+        let (_t, d) = edit("clean", "index.html", |s| s);
+        fs::write(d.join("map.png"), vec![0u8; 21 * 1024 * 1024]).unwrap();
+        check(&d, &registry())
+    };
+    assert!(has(&heavy, "too-big"), "{}", heavy.render());
+    let hidden_heavy = {
+        let (_t, d) = edit("clean", "index.html", |s| s);
+        fs::write(d.join(".cache.bin"), vec![0u8; 21 * 1024 * 1024]).unwrap();
+        check(&d, &registry())
+    };
+    assert!(has(&hidden_heavy, "too-big"), "{}", hidden_heavy.render());
+    let deep = {
+        let (_t, d) = edit("clean", "index.html", |s| s);
+        let mut p = d.clone();
+        for i in 0..34 {
+            p = p.join(format!("d{i}"));
+        }
+        fs::create_dir_all(&p).unwrap();
+        check(&d, &registry())
+    };
+    assert!(has(&deep, "too-big"), "{}", deep.render());
     // other words are fine
     assert!(!has(&with_file("ok.txt", "an RTC clock and a peer connection"), "uses-webrtc"));
     // the finding names the file and gives one line per file

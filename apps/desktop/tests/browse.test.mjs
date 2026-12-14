@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { addLine, adding, buttonLabel, missing, percent, readItems, seesLine, stateOf, whyNot } from "../src/dashboards/browse.ts";
 
 const item = (over = {}) => ({
-  id: "demo", name: "Demo", version: "1.0.0", author: "A", description: "d", size_bytes: 23359, installed: null, source: "none", update: false, listens: ["location", "issues"],
-  catalogs: [{ id: "legislation-il", title: "Illinois legislation", required: true, installed: false, live: false }], ...over,
+  id: "demo", name: "Demo", version: "1.0.0", author: "A", description: "d", size_bytes: 23359, installed: null, source: "none", update: false, listens: ["location", "issues"], withheld: false,
+  catalogs: [{ id: "legislation-il", title: "Illinois legislation", required: true, installed: false, live: false, large: true }], ...over,
 });
 const job = (over = {}) => ({ id: "j1", key: "dashboard:demo", kind: "download", title: "Adding Demo", tab: "add", journey_id: null, state: "running", steps: ["Downloading", "Checking", "Getting its catalogs"], step: 0, line: null, counts: null, started: 1, ended: null, eta_seconds: null, error: null, retryable: false, ...over });
 
@@ -31,14 +31,17 @@ test("a card is new, current, has an update, or is not Govbot's to replace", () 
   assert.equal(whyNot("new"), "");
 });
 
-test("the card says what the dashboard can see of the person", () => {
-  assert.match(seesLine(item()), /state and districts you chose in For You and the issues you picked\. It never gets your address/);
+test("the card says what the dashboard can see of the person, and when Govbot holds it back", () => {
+  assert.match(seesLine(item()), /^It can see the state and districts you chose in For You and the issues you picked\. It can also tell which data catalogs are on this computer\. It never gets your address/);
   assert.match(seesLine(item({ listens: ["issues"] })), /^It can see the issues you picked\./);
-  assert.equal(seesLine(item({ listens: [] })), "It sees nothing about you.");
+  assert.match(seesLine(item({ listens: [] })), /^It is not shown your districts or issues\. It can also tell which data catalogs/);
+  const held = seesLine(item({ withheld: true }));
+  assert.match(held, /^It asks for the state and districts you chose in For You and the issues you picked, but on this computer Govbot does not show them/);
+  assert.doesNotMatch(held, /It can see the state/);
 });
 
 test("what Add will download is said before it starts", () => {
-  assert.match(addLine(item()), /Adds the dashboard \(23 KB\), then downloads Illinois legislation, which is not on this computer yet\./);
+  assert.match(addLine(item()), /Adds the dashboard \(23 KB\), then downloads Illinois legislation, which is not on this computer yet\. Data like this can be a large download\./);
   const here = item({ catalogs: [{ id: "a", title: "A", required: true, installed: true }, { id: "b", title: "B", required: true, installed: true }] });
   assert.match(addLine(here), /A and B are already on this computer/);
   assert.match(addLine(item({ catalogs: [] })), /needs no other data/);

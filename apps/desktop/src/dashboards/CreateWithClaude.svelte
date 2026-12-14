@@ -5,7 +5,7 @@
   // words in create.ts.
   import { tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { builtLine, claudeDesktopPrompt, copiedLine, idFor } from "./create.ts";
+  import { builtLine, claudeDesktopPrompt, copiedLine, idFor, MAX_NAME, nameProblem } from "./create.ts";
 
   let { taken = [] }: { taken?: string[] } = $props();
 
@@ -15,7 +15,8 @@
   let message = $state("");
   let fallback = $state("");
 
-  const ready = $derived(name.trim() !== "" && request.trim() !== "");
+  const problem = $derived(nameProblem(name));
+  const ready = $derived(name.trim() !== "" && request.trim() !== "" && !problem);
   const id = $derived(idFor(name, taken));
 
   async function buildWithClaudeCode() {
@@ -56,15 +57,16 @@
   <h2 id="create-own-h">Create your own</h2>
   <p>Say what you want to see. Claude builds it from the data on this computer, with a source for every number.</p>
   <label for="create-own-name">Name</label>
-  <input id="create-own-name" type="text" maxlength="80" placeholder="Housing votes" bind:value={name} disabled={busy} />
+  <input id="create-own-name" type="text" maxlength={MAX_NAME} placeholder="Housing votes" aria-describedby={problem ? "create-own-name-problem" : undefined} aria-invalid={problem ? "true" : undefined} bind:value={name} disabled={busy} />
+  {#if problem}<p id="create-own-name-problem" class="hint" role="alert">{problem}</p>{/if}
   <label for="create-own-request">What do you want to see?</label>
   <textarea id="create-own-request" rows="4" aria-describedby="create-own-private" placeholder="How my state representative voted on housing bills this session." bind:value={request} disabled={busy}></textarea>
   <p id="create-own-private" class="hint">Your words are saved on this computer, in a hidden folder beside the dashboard, for Claude to read. Leave out anything private, like your address.</p>
   <div class="actions">
-    <button type="button" disabled={busy || !ready} aria-describedby={!ready && !busy ? "create-own-why-off" : undefined} class="primary" onclick={() => void buildWithClaudeCode()}>Build with Claude Code</button>
-    <button type="button" disabled={busy || !ready} aria-describedby={!ready && !busy ? "create-own-why-off" : undefined} class="ghost" onclick={() => void copyPrompt()}>Copy prompt for Claude Desktop</button>
+    <button type="button" disabled={busy || !ready} aria-describedby={!ready && !busy && !problem ? "create-own-why-off" : undefined} class="primary" onclick={() => void buildWithClaudeCode()}>Build with Claude Code</button>
+    <button type="button" disabled={busy || !ready} aria-describedby={!ready && !busy && !problem ? "create-own-why-off" : undefined} class="ghost" onclick={() => void copyPrompt()}>Copy prompt for Claude Desktop</button>
   </div>
-  {#if !ready && !busy}<p id="create-own-why-off" class="hint">Give it a name and say what you want to see, then pick one.</p>{/if}
+  {#if !ready && !busy && !problem}<p id="create-own-why-off" class="hint">Give it a name and say what you want to see, then pick one.</p>{/if}
   <p class="message" role="status">{message}</p>
   {#if fallback}
     <label for="create-own-fallback" class="visually-hidden">Prompt for Claude Desktop</label>

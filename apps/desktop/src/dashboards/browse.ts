@@ -5,7 +5,7 @@ import { size } from "../format.ts";
 import type { Job } from "../jobs.ts";
 import { live } from "../jobs.ts";
 
-export type Have = { id: string; title: string; required: boolean; installed: boolean; live: boolean };
+export type Have = { id: string; title: string; required: boolean; installed: boolean; live: boolean; large: boolean };
 export type Item = {
   id: string;
   name: string;
@@ -21,6 +21,8 @@ export type Item = {
   update: boolean;
   /** What it reads of the person: "location" (state and districts), "issues". */
   listens: string[];
+  /** Govbot does not show this dashboard the person's districts and issues on this computer yet. */
+  withheld: boolean;
   catalogs: Have[];
 };
 
@@ -41,9 +43,10 @@ export function readItems(raw: unknown): Item[] {
       source: ["registry", "changed", "yours"].includes(r.source) ? r.source : "none",
       update: r.update === true,
       listens: (Array.isArray(r.listens) ? r.listens : []).filter((l: unknown) => l === "location" || l === "issues"),
+      withheld: r.withheld === true,
       catalogs: (Array.isArray(r.catalogs) ? r.catalogs : [])
         .filter((c: Have) => c && typeof c.id === "string")
-        .map((c: Have) => ({ id: c.id, title: text(c.title) || c.id, required: !!c.required, installed: !!c.installed, live: !!c.live })),
+        .map((c: Have) => ({ id: c.id, title: text(c.title) || c.id, required: !!c.required, installed: !!c.installed, live: !!c.live, large: !!c.large })),
     }));
 }
 
@@ -76,15 +79,20 @@ export function addLine(i: Item): string {
     return needs.length ? `Adds ${dash}. ${names(needs.map((c) => c.title))} ${needs.length === 1 ? "is" : "are"} already on this computer.` : `Adds ${dash}. It needs no other data.`;
   }
   const get = m.filter((c) => !c.live);
+  const big = get.some((c) => c.large);
   const on = m.filter((c) => c.live);
   const parts = [get.length ? `downloads ${names(get.map((c) => c.title))}` : "", on.length ? `turns on ${names(on.map((c) => c.title))}` : ""].filter(Boolean);
-  return `Adds ${dash}, then ${parts.join(" and ")}, which ${m.length === 1 ? "is" : "are"} not on this computer yet.`;
+  return `Adds ${dash}, then ${parts.join(" and ")}, which ${m.length === 1 ? "is" : "are"} not on this computer yet.${big ? " Data like this can be a large download." : ""}`;
 }
 
-/** What the dashboard can see of the person, said on the card. */
+/** What the dashboard can see of the person, said on the card. It can always tell which data
+ *  catalogs are on this computer; it never gets an address or a way to send anything out. */
 export function seesLine(i: Item): string {
+  const always = "It can also tell which data catalogs are on this computer.";
   const what = [i.listens.includes("location") ? "the state and districts you chose in For You" : "", i.listens.includes("issues") ? "the issues you picked" : ""].filter(Boolean);
-  return what.length ? `It can see ${names(what)}. It never gets your address or a way to send anything out.` : "It sees nothing about you.";
+  if (!what.length) return `It is not shown your districts or issues. ${always}`;
+  if (i.withheld) return `It asks for ${names(what)}, but on this computer Govbot does not show them to a dashboard it did not make yet. ${always}`;
+  return `It can see ${names(what)}. ${always} It never gets your address or a way to send anything out.`;
 }
 
 /** Why a card has no button. */

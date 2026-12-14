@@ -83,3 +83,14 @@ test("tab row keys: Left and Right wrap, Home and End jump, others are left alon
   assert.equal(tabMove("ArrowDown", 0, 4), null);
   assert.equal(tabMove("ArrowRight", 0, 0), null);
 });
+
+test("a dashboard's name is held to the host's rule before anything is made", async () => {
+  const { nameProblem, MAX_NAME } = await import("../src/dashboards/create.ts");
+  assert.equal(nameProblem(""), "");
+  assert.equal(nameProblem("Housing votes"), "");
+  assert.equal(nameProblem("x".repeat(MAX_NAME)), "");
+  assert.match(nameProblem("x".repeat(MAX_NAME + 1)), /40 characters or fewer/);
+  assert.match(nameProblem(" For You "), /already/);
+  assert.match(nameProblem("EXPLORE"), /already/);
+  assert.match(nameProblem("+"), /already/);
+});

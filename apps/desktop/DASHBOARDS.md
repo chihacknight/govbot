@@ -56,14 +56,15 @@ The header reads: **For You | Explore | one tab per installed dashboard | +**, a
   the host (section 3). `icon` is passed along but not drawn yet.
 - **Tab menu.** Each installed tab has a small menu: Reload (re-reads the list), Open folder
   (`dashboard_folder`, id-checked), Check sources (the section 3 toggle) and Remove. Arrow keys,
-  Home, End and Escape work. Remove is not built yet and deletes nothing.
+  Home, End and Escape work. Remove deletes the dashboard's folder (after asking), never follows a link,
+  and refuses a dashboards folder that is itself a link.
 - **+ tab.** "Create your own" (section 5) and "Browse" (the ready-made dashboards of section 1c).
 
 ## 1b. The built-in dashboards: For You and Explore
 
 For You and Explore are Svelte tabs, not folders, but each has a manifest like any dashboard:
 `apps/desktop/dashboards/builtin/for-you.json` and `explore.json`, compiled into the app
-(`catalogs::built_in`). They read the same catalogs through the same layer:
+(`catalogs::built_in`). `scripts/test_builtin_manifests.py` holds them to the folder manifest's rules (their id, name, `entry: "built-in"` and the `legislation-*` family are the differences). They read the same catalogs through the same layer:
 
 - **What they read.** For You: the person's state's legislation and Congress's (both required),
   and Chicago's council, executive orders and campaign money (optional); it listens to location

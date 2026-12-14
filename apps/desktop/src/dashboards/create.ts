@@ -4,6 +4,20 @@
 // Claude Desktop (Claude uses the govbot MCP dashboard tools, actions/mcp/src/dashboards.ts).
 // Kept free of Svelte for `npm test`.
 
+/** The longest tab name, and the names of the built-in tabs: what the host, `govbot dash check` and
+ *  the registry builder refuse, so a name that passes here is not refused later. */
+export const MAX_NAME = 40;
+const BUILT_IN_NAMES = ["for you", "explore", "settings", "add", "+"];
+
+/** Why this can't be a dashboard's name, in plain words, or "" when it can. */
+export function nameProblem(name: string): string {
+  const n = name.trim();
+  if (!n) return "";
+  if ([...n].length > MAX_NAME) return `Use ${MAX_NAME} characters or fewer.`;
+  if (BUILT_IN_NAMES.includes(n.toLowerCase())) return `"${n}" is the name of one of the tabs already. Pick another name.`;
+  return "";
+}
+
 /** The built-in tabs, which a dashboard can't be called. */
 const RESERVED = new Set(["for-you", "explore"]);
 

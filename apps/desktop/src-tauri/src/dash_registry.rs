@@ -348,20 +348,68 @@ fn tree_hashes(dir: &Path) -> Result<BTreeMap<String, String>, String> {
     Ok(out)
 }
 
+/// A record is a few KB. Anything bigger is not one.
+const MAX_RECORD: u64 = 256 * 1024;
+
+/// `<root>/.installed` as a real folder, or an error. It is made if it is missing; a link or a file
+/// of that name is refused, so a planted link cannot send a record to some other folder.
+fn records_dir(root: &Path, create: bool) -> Result<std::path::PathBuf, String> {
+    let dir = root.join(".installed");
+    match std::fs::symlink_metadata(&dir) {
+        Ok(m) if m.is_dir() => Ok(dir),
+        Ok(_) => Err(format!("{} is a link or not a folder, so Govbot will not write there.", dir.display())),
+        Err(_) if create => {
+            std::fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            Ok(dir)
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The record Add wrote, read only if it is a plain file of a sensible size (a link to `/dev/zero`
+/// or to a huge file is "no record", which makes the folder the person's: never replaced).
 fn read_record(root: &Path, id: &str) -> Option<(String, BTreeMap<String, String>)> {
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(record_file(root, id)).ok()?).ok()?;
+    use std::io::Read;
+    records_dir(root, false).ok()?;
+    let file = record_file(root, id);
+    let meta = std::fs::symlink_metadata(&file).ok()?;
+    if !meta.is_file() || meta.len() > MAX_RECORD {
+        return None;
+    }
+    let mut text = String::new();
+    std::fs::File::open(&file).ok()?.take(MAX_RECORD + 1).read_to_string(&mut text).ok()?;
+    if text.len() as u64 > MAX_RECORD {
+        return None;
+    }
+    let v: Value = serde_json::from_str(&text).ok()?;
     let files = v.get("files")?.as_object()?.iter().filter_map(|(k, h)| Some((k.clone(), h.as_str()?.to_string()))).collect();
     Some((v.get("version")?.as_str()?.to_string(), files))
 }
 
 fn write_record(root: &Path, e: &Entry) -> Result<(), String> {
+    use std::io::Write;
+    let dir = records_dir(root, true)?;
     let file = record_file(root, &e.id);
-    let dir = file.parent().ok_or("no folder")?;
-    std::fs::create_dir_all(dir).map_err(|x| format!("{}: {x}", dir.display()))?;
     let body = serde_json::json!({ "id": e.id, "version": e.version, "files": listed(e) });
-    let tmp = file.with_extension("json.part");
-    std::fs::write(&tmp, serde_json::to_string_pretty(&body).unwrap_or_default()).map_err(|x| format!("{}: {x}", tmp.display()))?;
+    let tmp = dir.join(format!("{}.json.part", e.id));
+    // Whatever is at the temporary name (a planted link, an old half-written file) goes first; the
+    // new file is made only if nothing is there, so it can't be opened through a link.
+    if std::fs::symlink_metadata(&tmp).is_ok() {
+        std::fs::remove_file(&tmp).map_err(|x| format!("{}: {x}", tmp.display()))?;
+    }
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|x| format!("{}: {x}", tmp.display()))?;
+    f.write_all(serde_json::to_string_pretty(&body).unwrap_or_default().as_bytes()).map_err(|x| format!("{}: {x}", tmp.display()))?;
+    drop(f);
+    // A rename replaces a link at the target, it does not follow it.
     std::fs::rename(&tmp, &file).map_err(|x| format!("{}: {x}", file.display()))
+}
+
+fn restore_record(root: &Path, id: &str, bytes: &[u8]) -> Result<(), String> {
+    let dir = records_dir(root, true)?;
+    let tmp = dir.join(format!("{id}.json.part"));
+    let _ = std::fs::remove_file(&tmp);
+    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, record_file(root, id)).map_err(|e| e.to_string())
 }
 
 /// Who made the folder `root/<id>`: decided from the record Add wrote and the files now there.
@@ -407,6 +455,9 @@ pub struct Item {
     pub update: bool,
     /// What it reads of the person: `location` (state and districts), `issues`.
     pub listens: Vec<String>,
+    /// The host does not show this dashboard the person's districts and issues on this computer
+    /// yet (the network check for this system is not finished): `dash_frame::settings_withheld`.
+    pub withheld: bool,
     /// The catalogs it needs, with whether each is on this computer.
     pub catalogs: Vec<Have>,
 }
@@ -419,9 +470,11 @@ pub struct Have {
     pub installed: bool,
     /// Fetched from a service as needed, not cloned: adding it turns it on.
     pub live: bool,
+    /// A git repository, which can be a large download (the registry has no sizes).
+    pub large: bool,
 }
 
-fn items(list: &[Entry], here: &dashboards::Listing, have: impl Fn(&str) -> bool, origin: impl Fn(&Entry) -> Origin) -> Vec<Item> {
+fn items(list: &[Entry], here: &dashboards::Listing, withheld: bool, have: impl Fn(&str) -> bool, origin: impl Fn(&Entry) -> Origin) -> Vec<Item> {
     list.iter()
         .map(|e| {
             let in_folder = here.dashboards.iter().find(|d| d.id == e.id).map(|d| d.version.clone());
@@ -442,6 +495,7 @@ fn items(list: &[Entry], here: &dashboards::Listing, have: impl Fn(&str) -> bool
                 source,
                 update,
                 listens: e.listens.clone(),
+                withheld,
                 catalogs: e
                     .catalogs
                     .iter()
@@ -453,6 +507,7 @@ fn items(list: &[Entry], here: &dashboards::Listing, have: impl Fn(&str) -> bool
                             required: c.required,
                             installed: have(&c.id),
                             live: known.is_some_and(|x| x.kind == catalogs::Kind::Live),
+                            large: known.is_some_and(|x| x.kind == catalogs::Kind::Git),
                         }
                     })
                     .collect(),
@@ -468,8 +523,13 @@ pub async fn dash_browse() -> Result<Vec<Item>, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let list = read_list()?;
         let root = dashboards::dir();
-        let here = dashboards::list_in(&root);
-        Ok(items(&list, &here, |id| catalogs::is_installed(id).unwrap_or(false), |e| origin(&root, e)))
+        // A dashboards folder that is a link is not read (it could be anything); no folder yet is fine.
+        let here = match dashboards::plain_root(&root, &crate::workspace()) {
+            Ok(()) => dashboards::list_in(&root),
+            Err(why) if std::fs::symlink_metadata(&root).is_ok() => return Err(why),
+            Err(_) => dashboards::Listing::default(),
+        };
+        Ok(items(&list, &here, crate::dash_frame::settings_withheld(&crate::workspace(), ""), |id| catalogs::is_installed(id).unwrap_or(false), |e| origin(&root, e)))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -483,6 +543,7 @@ fn add_work(ctx: &Arc<Ctx>, entry: &Entry) -> Result<String, String> {
         ctx,
         entry,
         &dashboards::dir(),
+        &crate::workspace(),
         &base()?,
         &|id| catalogs::is_installed(id).unwrap_or(false),
         &|id| catalogs::run_action(app.as_ref().ok_or("no window")?, id, Action::Install).map(|_| ()),
@@ -495,11 +556,17 @@ fn add_to(
     ctx: &Arc<Ctx>,
     entry: &Entry,
     root: &Path,
+    workspace: &Path,
     base: &str,
     is_installed: &dyn Fn(&str) -> bool,
     install: &dyn Fn(&str) -> Result<(), String>,
 ) -> Result<String, String> {
-    std::fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    // The dashboards folder, and every folder between it and the workspace, must be real folders:
+    // a workspace cloned from elsewhere can ship `dashboards -> /somewhere`.
+    if std::fs::symlink_metadata(root).is_err() {
+        std::fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    }
+    dashboards::plain_root(root, workspace)?;
     let staging = root.join(format!(".adding-{}", entry.id));
     let old = root.join(format!(".old-{}", entry.id));
     let _ = std::fs::remove_dir_all(&staging);
@@ -536,11 +603,11 @@ fn add_to(
             if let Some(why) = refusal(&origin(root, entry), entry) {
                 return Err(why);
             }
-            let previous = std::fs::read(record_file(root, &entry.id)).ok();
+            let previous = std::fs::symlink_metadata(record_file(root, &entry.id)).ok().filter(|m| m.is_file() && m.len() <= MAX_RECORD).and_then(|_| std::fs::read(record_file(root, &entry.id)).ok());
             write_record(root, entry)?;
             swap(&staging, &live, &old).inspect_err(|_| match &previous {
                 Some(bytes) => {
-                    let _ = std::fs::write(record_file(root, &entry.id), bytes);
+                    let _ = restore_record(root, &entry.id, bytes);
                 }
                 None => {
                     let _ = std::fs::remove_file(record_file(root, &entry.id));
@@ -754,17 +821,17 @@ mod tests {
         let files = [("dashboard.json", MANIFEST), ("index.html", PAGE)];
         let list = vec![entry(&files)];
         let here = dashboards::Listing { dashboards: vec![dashboards::Dashboard { id: "demo".into(), name: "Demo".into(), version: "0.9.0".into(), description: String::new(), icon: String::new() }], problems: vec![] };
-        let ours_old = items(&list, &here, |_| false, |_| Origin::Ours { version: "0.9.0".into(), current: false });
+        let ours_old = items(&list, &here, false, |_| false, |_| Origin::Ours { version: "0.9.0".into(), current: false });
         assert_eq!((ours_old[0].source, ours_old[0].installed.as_deref(), ours_old[0].update), ("registry", Some("0.9.0"), true));
         assert_eq!(ours_old[0].catalogs.len(), 1);
         let c = &ours_old[0].catalogs[0];
         assert_eq!((c.id.as_str(), c.required, c.installed, c.live), ("legislation-il", true, false, false));
         assert!(!c.title.is_empty());
-        let yours = items(&list, &here, |_| true, |_| Origin::Taken);
+        let yours = items(&list, &here, false, |_| true, |_| Origin::Taken);
         assert_eq!((yours[0].source, yours[0].update), ("yours", false));
         assert!(yours[0].catalogs[0].installed);
-        assert_eq!(items(&list, &here, |_| true, |_| Origin::Changed)[0].source, "changed");
-        let none = items(&list, &dashboards::Listing::default(), |_| true, |_| Origin::Gone);
+        assert_eq!(items(&list, &here, false, |_| true, |_| Origin::Changed)[0].source, "changed");
+        let none = items(&list, &dashboards::Listing::default(), false, |_| true, |_| Origin::Gone);
         assert_eq!((none[0].source, none[0].installed.clone()), ("none", None));
     }
 
@@ -829,7 +896,7 @@ mod tests {
 
     fn headless(entry: &Entry, root: &Path, base: &str, installed: bool, install: &dyn Fn(&str) -> Result<(), String>) -> Result<String, String> {
         let spec = Spec { kind: "download", key: format!("dashboard:{}-test-{}", entry.id, root.display()), title: "t".into(), tab: "add", journey_id: None, steps: vec!["Downloading", "Checking", "Getting its catalogs"], retry: None };
-        jobs::run_headless(spec, |ctx| add_to(ctx, entry, root, base, &|_| installed, install))
+        jobs::run_headless(spec, |ctx| add_to(ctx, entry, root, root.parent().unwrap(), base, &|_| installed, install))
     }
 
     fn served(files: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -942,6 +1009,62 @@ mod tests {
         assert_eq!(fs::read_to_string(d.join("demo/index.html")).unwrap(), page2);
         assert_eq!(origin(&d, &e2), Origin::Ours { version: "2.0.0".into(), current: true });
         assert!(!d.join(".old-demo").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_planted_link_in_the_records_folder_is_not_written_through_or_read() {
+        use std::os::unix::fs::symlink;
+        let d = scratch("planted");
+        let files = [("dashboard.json", MANIFEST), ("index.html", PAGE)];
+        let e = entry(&files);
+        let victim = d.join("victim.txt");
+        fs::write(&victim, "keep me").unwrap();
+        // a link where the temporary record would be written
+        fs::create_dir_all(d.join(".installed")).unwrap();
+        symlink(&victim, d.join(".installed/demo.json.part")).unwrap();
+        let srv = serve(served(&files));
+        headless(&e, &d, &srv.base, true, &|_| Ok(())).unwrap();
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep me", "the planted link was not written through");
+        assert_eq!(origin(&d, &e), Origin::Ours { version: "1.0.0".into(), current: true });
+        // the record itself is a link to a device that never ends: no record, so the folder is not Govbot's
+        fs::remove_file(record_file(&d, "demo")).unwrap();
+        symlink("/dev/zero", record_file(&d, "demo")).unwrap();
+        assert!(read_record(&d, "demo").is_none());
+        assert_eq!(origin(&d, &e), Origin::Taken);
+        // a record that is too big is not read either
+        fs::remove_file(record_file(&d, "demo")).unwrap();
+        fs::write(record_file(&d, "demo"), vec![b' '; (MAX_RECORD + 1) as usize]).unwrap();
+        assert!(read_record(&d, "demo").is_none());
+        // the whole records folder is a link elsewhere: refused, nothing written there
+        let d2 = scratch("planted2");
+        let elsewhere = d2.join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        let root = d2.join("dashboards");
+        fs::create_dir_all(&root).unwrap();
+        symlink(&elsewhere, root.join(".installed")).unwrap();
+        let err = headless(&e, &root, &serve(served(&files)).base, true, &|_| Ok(())).unwrap_err();
+        assert!(err.contains("will not write there"), "{err}");
+        assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+        assert!(!root.join("demo").exists(), "a failed record leaves no dashboard behind");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dashboards_folder_that_is_a_link_is_not_used() {
+        use std::os::unix::fs::symlink;
+        let ws = scratch("linkroot");
+        let real = ws.join("elsewhere");
+        fs::create_dir_all(&real).unwrap();
+        let root = ws.join("dashboards");
+        symlink(&real, &root).unwrap();
+        let files = [("dashboard.json", MANIFEST), ("index.html", PAGE)];
+        let e = entry(&files);
+        let srv = serve(served(&files));
+        let spec = Spec { kind: "download", key: "dashboard:demo-linkroot".into(), title: "t".into(), tab: "add", journey_id: None, steps: vec!["Downloading", "Checking", "Getting its catalogs"], retry: None };
+        let err = jobs::run_headless(spec, |ctx| add_to(ctx, &e, &root, &ws, &srv.base, &|_| true, &|_| Ok(()))).unwrap_err();
+        assert!(err.contains("link or not a folder"), "{err}");
+        assert_eq!(fs::read_dir(&real).unwrap().count(), 0, "nothing was written through the link");
     }
 
     #[test]
