@@ -27,6 +27,7 @@ VALUES = "Data You Can Trust  |  P2P Citizen Powered  |  Ethical AI"
 FOOT = "getgovbot.org  ·  An open civic data project from ChiHackNight"
 
 BG, BG2, TEXT, MUTED, BLUE = "#080B12", "#0F1A33", "#F4F5F7", "#A9B2C3", "#4C7DFF"
+BLUE_HI = "#8FB0FF"
 
 SERIF = ["/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
          "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"]
@@ -51,11 +52,12 @@ def build(out: Path = OUT) -> None:
            # Dark background with a soft blue glow, flattened so nothing is transparent.
            "-size", f"{w}x{h}", f"radial-gradient:{BG2}-{BG}", "-alpha", "off", "-gravity", "NorthWest",
            "(", str(ART), "-resize", "x470", ")", "-geometry", "+90+75", "-composite",
-           # A thin blue rule, the slogan as the title, the values, the credits, the footer.
+           # The name, a thin blue rule, the slogan as the title, the values, the address.
+           "-font", serif, "-fill", TEXT, "-pointsize", "60", "-annotate", "+598+62", NAME,
            "-fill", BLUE, "-draw", "rectangle 600,160 680,168",
-           "-font", serif, "-fill", TEXT, "-pointsize", "80", "-annotate", "+596+182", "\n".join(TITLE),
-           "-font", sans, "-fill", TEXT, "-pointsize", "21", "-annotate", "+600+422", VALUES,
-           "-gravity", "SouthWest", "-font", sans, "-fill", MUTED, "-pointsize", "24", "-annotate", "+90+36", f"{NAME}  ·  getgovbot.org",
+           "-font", serif, "-fill", TEXT, "-pointsize", "76", "-annotate", "+596+182", "\n".join(TITLE),
+           "-font", sans, "-fill", TEXT, "-pointsize", "21", "-annotate", "+600+405", VALUES,
+           "-font", sans, "-fill", BLUE_HI, "-pointsize", "40", "-annotate", "+600+500", "getgovbot.org",
            "-strip", "-colors", "256", "-define", "png:compression-level=9", f"PNG8:{out}"]
     subprocess.run(cmd, check=True)
 
