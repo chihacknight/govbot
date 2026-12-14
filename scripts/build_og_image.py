@@ -55,12 +55,16 @@ def build(out: Path = OUT) -> None:
     cmd = [convert,
            # Dark background with a soft blue glow, flattened so nothing is transparent.
            "-size", f"{w}x{h}", f"radial-gradient:{BG2}-{BG}", "-alpha", "off", "-gravity", "NorthWest",
-           # Left: Erin's Govbot, the name and the address under it. Right: the slogan and the values.
-           "(", str(ART), "-resize", "x370", ")", "-geometry", "+130+40", "-composite",
-           "-font", serif, "-fill", TEXT, "-pointsize", "80", "-annotate", "+142+418", NAME,
-           "-font", sans_bold, "-fill", BLUE_HI, "-pointsize", "38", "-annotate", "+160+512", "getgovbot.org",
-           "-font", serif, "-fill", TEXT, "-pointsize", "88", "-interline-spacing", "-10", "-annotate", "+596+118", "\n".join(TITLE), "-interline-spacing", "0",
-           "-font", sans, "-fill", "#C9D1E0", "-pointsize", "32", "-interline-spacing", "8", "-annotate", "+600+340", "\n".join(VALUES), "-interline-spacing", "0",
+           # Two columns on one grid. Left, centred on x=290: Erin's Govbot, the name, the address.
+           # Right, from x=620: the slogan, then the values. Both blocks share a top (75) and bottom (555).
+           "(", str(ART), "-resize", "x330", ")", "-geometry", "+150+75", "-composite",
+           "-gravity", "North",
+           "-font", serif, "-fill", TEXT, "-pointsize", "72", "-annotate", "-310+410", NAME,
+           "-font", sans_bold, "-fill", BLUE_HI, "-pointsize", "32", "-annotate", "-310+505", "getgovbot.org",
+           "-gravity", "NorthWest",
+           "-font", serif, "-fill", TEXT, "-pointsize", "80", "-interline-spacing", "-8", "-annotate", "+620+112", "\n".join(TITLE), "-interline-spacing", "0",
+           "-fill", "#2A3A5C", "-draw", "rectangle 622,335 1080,336",
+           "-font", sans, "-fill", "#C9D1E0", "-pointsize", "28", "-interline-spacing", "14", "-annotate", "+622+365", "\n".join(VALUES), "-interline-spacing", "0",
            "-strip", "-colors", "256", "-define", "png:compression-level=9", f"PNG8:{out}"]
     subprocess.run(cmd, check=True)
 
