@@ -21,6 +21,7 @@
   import { aboutLines, type Versions } from "../aboutVersions";
   import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
   import { flagFor } from "../explorer/flags.ts";
+  import { searchableFor, summarize as summarizeSearch, type IndexStatus } from "../searchIndex.ts";
 
   // Prompts to paste into Claude once it's connected. "Start here" and "Audit my
   // politicians" are two names for one experience: Claude asks where you live and what
@@ -150,6 +151,34 @@
   // A bill from a link (or its download offer) is on screen: the page behind it can't be reached.
   let linkOpen = $state(false);
   let working = $state<Record<string, string>>({}); // "il:current" -> last progress line
+  // Whether Claude can search each state's bill text, and what the background index job is
+  // doing (src-tauri/src/index_job.rs). Only the newest call may set it, as with `status`.
+  let indexStatus = $state<IndexStatus | null>(null);
+  let indexCall = 0;
+  let indexBusy = $state(false);
+  async function refreshIndex() {
+    const mine = ++indexCall;
+    try {
+      const s = await invoke<IndexStatus>("index_status");
+      if (mine === indexCall) indexStatus = s;
+    } catch {
+      // The line is information; the rest of the page works without it.
+    }
+  }
+  async function indexControl(command: "index_stop" | "index_resume") {
+    indexBusy = true;
+    try {
+      await invoke(command);
+    } catch (e) {
+      libraryError = String(e);
+    } finally {
+      indexBusy = false;
+      await refreshIndex();
+    }
+  }
+  const nameOfCode = (code: string) => items?.find((j) => j.code === code)?.name ?? code.toUpperCase();
+  const searchLine = $derived(summarizeSearch(indexStatus, nameOfCode));
+
   // An archive download waits for a second click; its approximate size is looked up
   // from GitHub meanwhile (null while loading, 0 when unknown).
   let confirming = $state<Record<string, number | null>>({});
@@ -177,7 +206,8 @@
       // Sizes belong to the old folder: clear them, and drop a walk of it that is still running.
       sizes = {};
       sizesEpoch++;
-      await Promise.all([refreshLibrary(true), refreshStatus()]);
+      indexStatus = null;
+      await Promise.all([refreshLibrary(true), refreshStatus(), refreshIndex()]);
     } catch (e) {
       folderMessage = { kind: "error", text: String(e) };
     } finally {
@@ -396,7 +426,7 @@
       libraryError = `${j.name} (${p.part === "current" ? "current session" : "archive"}): ${problem}`;
     } finally {
       delete working[k];
-      await refreshLibrary();
+      await Promise.all([refreshLibrary(), refreshIndex()]);
     }
     return problem;
   }
@@ -554,6 +584,13 @@
       const line = e.payload.line.trim();
       if (line && e.payload.code in working) working[e.payload.code] = line;
     });
+    // The index job's lines come every 30 s while it embeds; each also refreshes the
+    // per-state percentages. Its end refreshes everything.
+    const unIndexLine = listen<{ line: string }>("index-progress", (e) => {
+      if (indexStatus) indexStatus.line = e.payload.line;
+      if (/ vectors: /.test(e.payload.line) || /^Indexing bill text/.test(e.payload.line)) refreshIndex();
+    });
+    const unIndexEnd = listen("index-finished", () => refreshIndex());
     const stopUpdates = startUpdates();
     (async () => {
       try {
@@ -573,12 +610,17 @@
       }
       await refreshStatus();
       await refreshLibrary(true);
+      // Make whatever is downloaded searchable, unless the person paused it (index_job.rs).
+      // Each download (the starter's too) also starts it, so this need not wait for them.
+      void invoke("index_start").catch(() => {}).then(refreshIndex);
       void startStarter();
     })();
     return () => {
       window.removeEventListener("scroll", onScroll);
       stopUpdates();
       unlisten.then((f) => f());
+      unIndexLine.then((f) => f());
+      unIndexEnd.then((f) => f());
       unResize.then((f) => f());
     };
   });
@@ -799,6 +841,27 @@
         />
       </div>
 
+      {#if searchLine}
+        <div class="note search-line" class:warn={searchLine.tone === "warn"}>
+          <!-- Two live regions that stay mounted, so each change is announced: the state as a
+               status, a failure as an alert. The moving progress (detail) is never announced. -->
+          <span>
+            <span role="status">{searchLine.tone === "warn" ? "" : searchLine.text}</span><span role="alert">{searchLine.tone === "warn" ? searchLine.text : ""}</span>
+            {#if searchLine.detail}<span>{searchLine.detail}</span>{/if}
+          </span>
+          {#if searchLine.action}
+            <!-- One button whose label changes, so keyboard focus stays on it after Stop / Resume. -->
+            <button
+              class="sm"
+              class:ghost={searchLine.action === "stop"}
+              class:primary={searchLine.action === "resume"}
+              onclick={() => { if (!indexBusy) indexControl(searchLine?.action === "stop" ? "index_stop" : "index_resume"); }}
+              aria-disabled={indexBusy}
+              aria-label={searchLine.action === "stop" ? "Stop making bills searchable" : indexStatus?.paused ? "Resume making bills searchable" : "Make bills searchable"}
+            >{searchLine.action === "stop" ? "Stop" : indexStatus?.paused ? "Resume" : "Make searchable"}</button>
+          {/if}
+        </div>
+      {/if}
       {#if libraryError}
         <p class="note error" role="alert">{libraryError} <button class="ghost sm" onclick={() => refreshLibrary()}>Retry</button></p>
       {/if}
@@ -822,6 +885,10 @@
                 <div class="tile-body">
                   <div class="tile-name">{j.name}</div>
                   <div class="tile-meta">{@render partStatus(j, main, true)}</div>
+                  {#if j.parts.some((p) => p.cloned) && !working[key(j, main)]}
+                    {@const search = searchableFor(indexStatus, j.code)}
+                    {#if search}<div class="tile-search" class:ready={search.state === "ready"}>{search.text}</div>{/if}
+                  {/if}
                 </div>
                 <div class="tile-actions">{@render partActions(j, main, true)}</div>
               </div>
@@ -1089,6 +1156,25 @@
     color: var(--gb-text);
     background: var(--app-pane);
     box-shadow: var(--app-lift);
+  }
+  /* What Claude can search, under the Data heading, and its Stop / Resume button. */
+  .search-line {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  .search-line.warn {
+    border-color: var(--gb-amber);
+  }
+  .tile-search {
+    font-size: 13px;
+    margin-top: 2px;
+  }
+  .tile-search.ready::before {
+    content: "✓ " / ""; /* decoration: the words already say it */
+    color: var(--gb-primary);
   }
   .explore-next {
     display: flex;

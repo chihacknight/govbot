@@ -134,6 +134,125 @@ pub fn load_tags_config<P: AsRef<Path>>(path: P) -> anyhow::Result<Vec<TagDefini
     Ok(tags)
 }
 
+/// Download a file from a URL to a local path
+fn download_file(url: &str, path: &Path) -> anyhow::Result<()> {
+    eprintln!("Downloading {}...", url);
+
+    // `reqwest::blocking` builds its own tokio runtime and panics when that runtime
+    // is dropped inside an async context, which is where every caller here sits: the
+    // commands are `async fn`s run with `block_on` on the big-stack thread in `main`.
+    // Doing the download on a plain thread keeps the blocking runtime out of the async one.
+    //
+    // Without this, `govbot tag` panics the first time it runs on any machine that
+    // does not already have the embedding model cached:
+    //
+    //     Cannot drop a runtime in a context where blocking is not allowed.
+    let url = url.to_string();
+    let path = path.to_path_buf();
+    std::thread::spawn(move || -> anyhow::Result<()> {
+        let response = reqwest::blocking::get(&url)?;
+        if !response.status().is_success() {
+            return Err(anyhow::anyhow!(
+                "Failed to download {}: HTTP {}",
+                url,
+                response.status()
+            ));
+        }
+        let mut file = std::fs::File::create(&path)?;
+        std::io::copy(&mut response.bytes()?.as_ref(), &mut file)?;
+        Ok(())
+    })
+    .join()
+    .map_err(|_| anyhow::anyhow!("Download thread panicked"))?
+}
+
+/// The model's files as published at one fixed Hugging Face commit of Xenova's ONNX export of
+/// all-MiniLM-L6-v2 (July 2025), with their SHA-256. Pinned, not `main`: the files are run by ONNX
+/// Runtime, so a changed or tampered upload must never load, and a different model would make
+/// vectors that don't compare with the ones already built. Update the commit and both hashes
+/// together, and bump `vectors::FORMAT` if the model's numbers change.
+const MODEL_COMMIT: &str = "751bff37182d3f1213fa05d7196b954e230abad9";
+const MODEL_FILES: [(&str, &str, &str); 2] = [
+    ("tokenizer.json", "tokenizer.json", "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"),
+    ("onnx/model.onnx", "model.onnx", "759c3cd2b7fe7e93933ad23c4c9181b7396442a2ed746ec7c1d46192c469c46e"),
+];
+
+/// Remembers which model files on disk were checked (`<file> <size> <modified ns>` lines in
+/// `model.verified`), so a 90 MB file is hashed once, not on every run, and again only if it changes.
+const VERIFIED: &str = "model.verified";
+
+fn stamp(path: &Path) -> Option<String> {
+    let m = std::fs::metadata(path).ok()?;
+    let modified = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    Some(format!("{} {modified}", m.len()))
+}
+
+/// Whether the file at `path` is the pinned one: by its stamp in `model.verified`, else by
+/// hashing it (and noting the stamp when it matches).
+fn is_pinned(model_dir: &Path, local: &str, sha256: &str) -> anyhow::Result<bool> {
+    let path = model_dir.join(local);
+    let Some(stamp) = stamp(&path) else { return Ok(false) };
+    let line = format!("{local} {stamp}");
+    let verified = std::fs::read_to_string(model_dir.join(VERIFIED)).unwrap_or_default();
+    if verified.lines().any(|l| l == line) {
+        return Ok(true);
+    }
+    if crate::contribute::sha256_file(&path)? != sha256 {
+        return Ok(false);
+    }
+    let mut kept: Vec<&str> = verified.lines().filter(|l| !l.starts_with(&format!("{local} "))).collect();
+    kept.push(&line);
+    std::fs::write(model_dir.join(VERIFIED), kept.join("\n") + "\n")?;
+    Ok(true)
+}
+
+/// The embedding model's files in `model_dir` (`model.onnx`, `tokenizer.json`), downloaded
+/// from [`MODEL_COMMIT`] and checked against their SHA-256 before they are kept. Files already
+/// there (an older govbot downloaded them from `main` without a check) are checked once too. One
+/// that doesn't match, damaged or replaced, is an error saying to delete it, never overwritten
+/// or downloaded over unasked: callers then work without the model (`govbot tag` by keywords).
+/// Used by `govbot tag` and by `govbot index bills` for bill text vectors; the folder is the
+/// data folder.
+pub fn ensure_model_files(model_dir: &Path) -> anyhow::Result<(std::path::PathBuf, std::path::PathBuf)> {
+    let model_path = model_dir.join("model.onnx");
+    let tokenizer_path = model_dir.join("tokenizer.json");
+    let mut missing = Vec::new();
+    for (remote, local, sha256) in MODEL_FILES {
+        let path = model_dir.join(local);
+        if is_pinned(model_dir, local, sha256)? {
+            continue;
+        }
+        if path.exists() {
+            anyhow::bail!(
+                "{} is not the embedding model file govbot expects (its SHA-256 differs); delete it and govbot downloads the right one",
+                path.display()
+            );
+        }
+        missing.push((remote, local, sha256));
+    }
+    if missing.is_empty() {
+        return Ok((model_path, tokenizer_path));
+    }
+    std::fs::create_dir_all(model_dir)?;
+    eprintln!("Downloading all-MiniLM-L6-v2 (ONNX) to {}...", model_dir.display());
+    for (remote, local, sha256) in missing {
+        let path = model_dir.join(local);
+        let url = format!("https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/{MODEL_COMMIT}/{remote}");
+        // Into a temporary name first, so a stopped or wrong download never looks like a model.
+        let tmp = model_dir.join(format!("{local}.part"));
+        download_file(&url, &tmp).map_err(|e| anyhow::anyhow!("Failed to download {url}: {e}"))?;
+        let got = crate::contribute::sha256_file(&tmp)?;
+        if got != sha256 {
+            let _ = std::fs::remove_file(&tmp);
+            anyhow::bail!("{url} is not the expected file (SHA-256 {got}, expected {sha256}); nothing was kept");
+        }
+        std::fs::rename(&tmp, &path)?;
+        is_pinned(model_dir, local, sha256)?; // notes its stamp
+    }
+    eprintln!("✅ Successfully downloaded embedding files!");
+    Ok((model_path, tokenizer_path))
+}
+
 /// Token limit all-MiniLM-L6-v2 was trained with; longer inputs are truncated.
 pub const MAX_TOKENS: usize = 256;
 /// Default number of texts run through the model per call.
@@ -155,6 +274,13 @@ pub struct EmbeddingService {
 
 impl EmbeddingService {
     pub fn new<P: AsRef<Path>>(model_path: P, tokenizer_path: P) -> anyhow::Result<Self> {
+        Self::with_threads(model_path, tokenizer_path, None)
+    }
+
+    /// Like [`EmbeddingService::new`], with ONNX Runtime held to `threads` threads per model
+    /// call (`None`: its default, every core). A small machine indexing in the background
+    /// passes 1 or 2.
+    pub fn with_threads<P: AsRef<Path>>(model_path: P, tokenizer_path: P, threads: Option<usize>) -> anyhow::Result<Self> {
         let mut tokenizer = Tokenizer::from_file(tokenizer_path.as_ref())
             .map_err(|e| anyhow::anyhow!("Failed to load tokenizer: {}", e))?;
         // We pad by hand per batch, so turn off any padding baked into tokenizer.json.
@@ -166,7 +292,11 @@ impl EmbeddingService {
             }))
             .map_err(|e| anyhow::anyhow!("Failed to set truncation: {}", e))?;
 
-        let session = Session::builder()?.commit_from_file(model_path)?;
+        let mut builder = Session::builder()?;
+        if let Some(n) = threads {
+            builder = builder.with_intra_threads(n)?;
+        }
+        let session = builder.commit_from_file(model_path)?;
 
         Ok(Self { session, tokenizer, cache: None, model_texts: 0 })
     }
@@ -208,19 +338,31 @@ impl EmbeddingService {
     /// Embed many texts, [`DEFAULT_BATCH_SIZE`] per model call, padding within a batch.
     /// Returns one L2-normalised vector per input, in input order.
     pub fn embed_batch(&mut self, texts: &[&str]) -> anyhow::Result<Vec<Vec<f32>>> {
-        let mut out = Vec::with_capacity(texts.len());
-        self.model_texts += texts.len();
-        for chunk in texts.chunks(DEFAULT_BATCH_SIZE) {
-            self.embed_chunk(chunk, &mut out)?;
-        }
-        Ok(out)
+        Ok(self.embed_batch_counting(texts)?.0)
     }
 
-    fn embed_chunk(&mut self, texts: &[&str], out: &mut Vec<Vec<f32>>) -> anyhow::Result<()> {
+    /// [`EmbeddingService::embed_batch`], also returning the positions of the texts that were
+    /// longer than [`MAX_TOKENS`] and so were cut: their vectors describe only their start.
+    pub fn embed_batch_counting(&mut self, texts: &[&str]) -> anyhow::Result<(Vec<Vec<f32>>, Vec<usize>)> {
+        let mut out = Vec::with_capacity(texts.len());
+        self.model_texts += texts.len();
+        let mut cut = Vec::new();
+        for (n, chunk) in texts.chunks(DEFAULT_BATCH_SIZE).enumerate() {
+            let base = n * DEFAULT_BATCH_SIZE;
+            for i in self.embed_chunk(chunk, &mut out)? {
+                cut.push(base + i);
+            }
+        }
+        Ok((out, cut))
+    }
+
+    /// Embeds `texts` onto `out`; returns the positions (in `texts`) that were cut to fit.
+    fn embed_chunk(&mut self, texts: &[&str], out: &mut Vec<Vec<f32>>) -> anyhow::Result<Vec<usize>> {
         let encodings = self
             .tokenizer
             .encode_batch(texts.to_vec(), true)
             .map_err(|e| anyhow::anyhow!("Tokenizer encode failed: {}", e))?;
+        let cut: Vec<usize> = encodings.iter().enumerate().filter(|(_, e)| !e.get_overflowing().is_empty()).map(|(i, _)| i).collect();
         let batch = encodings.len();
         let max_len = encodings
             .iter()
@@ -228,7 +370,7 @@ impl EmbeddingService {
             .max()
             .unwrap_or(0);
         if batch == 0 || max_len == 0 {
-            return Ok(());
+            return Ok(cut);
         }
 
         // Right-pad with zeros (id 0 = [PAD], mask 0, type 0).
@@ -284,7 +426,7 @@ impl EmbeddingService {
             }
             out.push(pooled);
         }
-        Ok(())
+        Ok(cut)
     }
 
     pub fn cosine_similarity(&self, a: &Array1<f32>, b: &Array1<f32>) -> f32 {
@@ -678,6 +820,32 @@ pub fn match_tags_keywords(
 
 #[cfg(test)]
 mod tests {
+
+    /// A file already on disk is hashed once and remembered; a change to it is noticed.
+    #[test]
+    fn checks_files_on_disk_once_and_notices_a_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        std::fs::write(dir.join("t.json"), "abc").unwrap();
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(super::is_pinned(dir, "t.json", abc).unwrap());
+        assert!(std::fs::read_to_string(dir.join(super::VERIFIED)).unwrap().starts_with("t.json 3 "));
+        assert!(super::is_pinned(dir, "t.json", "not checked again: the stamp matches").unwrap());
+        std::fs::write(dir.join("t.json"), "abcd").unwrap();
+        assert!(!super::is_pinned(dir, "t.json", abc).unwrap(), "a changed file is hashed again");
+        assert!(!super::is_pinned(dir, "missing.json", abc).unwrap());
+    }
+
+    /// A model file that isn't the pinned one is refused, before anything is downloaded.
+    #[test]
+    fn refuses_a_model_file_that_is_not_the_pinned_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("tokenizer.json"), "placeholder").unwrap();
+        let e = super::ensure_model_files(tmp.path()).unwrap_err().to_string();
+        assert!(e.contains("tokenizer.json is not the embedding model file") && e.contains("delete it"), "{e}");
+        assert_eq!(std::fs::read_to_string(tmp.path().join("tokenizer.json")).unwrap(), "placeholder", "never overwritten");
+        assert!(!tmp.path().join("model.onnx").exists(), "nothing downloaded");
+    }
     use super::*;
     use std::path::PathBuf;
 

@@ -34,6 +34,7 @@ mod exec_orders;
 mod improve_tagging;
 mod donors;
 mod folder;
+mod index_job;
 mod jobs;
 mod overview;
 mod politicians;
@@ -530,7 +531,7 @@ fn workspace_info() -> Folder {
 /// Point the app at a folder (`None`: back to the default). Nothing in the old folder is
 /// moved or copied. Claude's connection is only reported on afterwards, not rewritten.
 #[tauri::command]
-async fn set_workspace(path: Option<String>) -> Result<Folder, String> {
+async fn set_workspace(app: AppHandle, path: Option<String>) -> Result<Folder, String> {
     blocking(move || {
         let chosen = match path {
             Some(raw) => Some(folder::prepare(&raw)?),
@@ -540,6 +541,8 @@ async fn set_workspace(path: Option<String>) -> Result<Folder, String> {
         let now = workspace();
         std::fs::create_dir_all(data_dir()).map_err(|e| e.to_string())?;
         connect::log("app", "workspace_changed", json!({ "path": now.display().to_string() }));
+        // The search index job belongs to a folder: the old one's stops, the new one's starts.
+        index_job::restart(&app);
         Ok(folder_info())
     })
     .await
@@ -1099,6 +1102,8 @@ pub(crate) fn download_job(app: &AppHandle, code: &str, part: &str, journey: Opt
             ctx.step(2);
             // The people list needs the roster; a failure here must not fail the download.
             people::fetch_quietly(code);
+            // Make its text searchable, in the background (see index_job.rs).
+            index_job::start(app);
         }
         done
     })
@@ -1157,7 +1162,13 @@ pub(crate) fn remove_job(app: &AppHandle, code: &str, part: &str, journey: Optio
         steps: vec!["Deleting"],
         retry: Some(jobs::Retry::Remove { code: code.into(), part: part.into() }),
     };
-    jobs::run(app, job, |ctx| run_with_progress(app, &["delete"], &spec, &spec, Some(ctx)))
+    // `govbot delete` removes the state's search index too. A running index job may be reading
+    // that state, and would write its index back: stop it for the delete (safe, see index_job.rs)
+    // and start it again after, when it carries on with the others.
+    index_job::kill();
+    let done = jobs::run(app, job, |ctx| run_with_progress(app, &["delete"], &spec, &spec, Some(ctx)));
+    index_job::start(app);
+    done
 }
 
 /// Makes govbot:// links open this copy of the app. The installers (.deb, .rpm, the Windows
@@ -1238,14 +1249,24 @@ pub fn run() {
             donors::donors_all,
             donors::fec_key_status,
             donors::fec_key_set,
+            index_job::index_status,
+            index_job::index_start,
+            index_job::index_stop,
+            index_job::index_resume,
         ])
         .setup(|app| {
             register_link_scheme(app);
             fit_to_screen(app);
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Govbot Desktop");
+        .build(tauri::generate_context!())
+        .expect("error while building Govbot Desktop")
+        .run(|_app, event| {
+            // Quitting stops the search index job; the next launch carries on (index_job.rs).
+            if let tauri::RunEvent::Exit = event {
+                index_job::kill();
+            }
+        });
 }
 
 /// The window's size and smallest size from tauri.conf.json, in logical pixels.

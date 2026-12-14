@@ -14,7 +14,7 @@
           "listChanged": true
         }
       },
-      "instructions": "<12554 characters>",
+      "instructions": "<14839 characters>",
       "protocolVersion": "2025-06-18",
       "serverInfo": {
         "name": "govbot",
@@ -647,6 +647,50 @@
           },
           "name": "query",
           "title": "Search cloned legislation"
+        },
+        {
+          "annotations": {
+            "openWorldHint": false,
+            "readOnlyHint": true
+          },
+          "description": "Use this for what bills in US state legislatures or Congress actually say or would do (\"can my landlord raise the rent mid-lease?\", \"bills that ban noncompete agreements\"). Searches the full text of the bills on this computer, by their words and by their meaning, and returns the best-matching passages, one per bill, each with the repository, commit, file and official page it came from. For votes, sponsors, status or lists of bills, use `query`.",
+          "execution": {
+            "taskSupport": "forbidden"
+          },
+          "inputSchema": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "additionalProperties": false,
+            "properties": {
+              "jurisdictions": {
+                "description": "Locale codes (`il`, `usa`) or Open Civic Data ids. Omit for everything cloned.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "limit": {
+                "description": "Passages to return (default 10): one per bill, best first; for a bill number, that bill's passages in order.",
+                "exclusiveMinimum": 0,
+                "maximum": 50,
+                "type": "integer"
+              },
+              "session": {
+                "description": "A single legislative session.",
+                "type": "string"
+              },
+              "text": {
+                "description": "What to look for, in plain words (`can a landlord raise the rent during a lease`), or a bill number (`HB 304`), which returns that bill's text in order.",
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "type": "object"
+          },
+          "name": "search_bill_text",
+          "title": "Search what bills say"
         }
       ]
     }

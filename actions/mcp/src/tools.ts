@@ -221,7 +221,7 @@ type FailureKind = "first-run" | "bad-jurisdiction" | "outdated" | "timeout" | "
  * rest are not missing data, even if the repos folder happens to be empty too:
  * cloning would not make them go away.
  *
- * - `outdated`: clap rejected the subcommand or a flag, so the CLI is older than
+ * - `outdated`: clap rejected the subcommand, a flag or a value, so the CLI is older than
  *   this server. Only this one gets "update the tool" as the advice.
  * - `timeout`: our own kill after the deadline (see govbot.run). Reinstalling
  *   would not help; the data is fine and the call can be retried or narrowed.
@@ -231,7 +231,9 @@ type FailureKind = "first-run" | "bad-jurisdiction" | "outdated" | "timeout" | "
 export function classifyCoverageFailure(detail: string): FailureKind {
   if (/No cloned data at|Nothing cloned at/.test(detail)) return "first-run";
   if (/Could not read .* as a jurisdiction/.test(detail)) return "bad-jurisdiction";
-  if (/unrecognized subcommand|unexpected argument/.test(detail)) return "outdated";
+  // `invalid value`: the server only sends values it knows, so an older CLI is rejecting
+  // a newer one (`query passages`).
+  if (/unrecognized subcommand|unexpected argument|invalid value '/.test(detail)) return "outdated";
   if (/did not finish within/.test(detail)) return "timeout";
   return "tool-problem";
 }
@@ -1054,6 +1056,186 @@ export async function query(args: Record<string, unknown>): Promise<ToolOutput> 
 function requestedJurisdictions(response: QueryResponse): unknown[] {
   const requested = response.query?.jurisdictions;
   return Array.isArray(requested) ? requested : [];
+}
+
+// ---------------------------------------------------------------------------
+// search_bill_text
+// ---------------------------------------------------------------------------
+
+/** Passages per call when the model doesn't say; each is about 110 words. */
+const PASSAGES_DEFAULT = 10;
+
+export const searchBillTextSchema = {
+  text: z
+    .string()
+    .min(1)
+    .describe(
+      "What to look for, in plain words (`can a landlord raise the rent during a lease`), or a bill number (`HB 304`), which returns that bill's text in order.",
+    ),
+  jurisdictions: z
+    .array(z.string())
+    .optional()
+    .describe("Locale codes (`il`, `usa`) or Open Civic Data ids. Omit for everything cloned."),
+  session: z.string().optional().describe("A single legislative session."),
+  limit: z
+    .number()
+    .int()
+    .positive()
+    .max(50)
+    .optional()
+    .describe(
+        `Passages to return (default ${PASSAGES_DEFAULT}): one per bill, best first; for a bill number, that bill's passages in order.`,
+      ),
+};
+
+/** `govbot query passages` (schemas/govbot.query.passages.schema.json). */
+export interface PassagesResponse {
+  query: {
+    text: string;
+    jurisdictions: string[];
+    session: string | null;
+    mode: "identifier" | "hybrid" | "bm25";
+  };
+  results: Record<string, unknown>[];
+  truncation: { returned: number; total_matching: number; limit: number };
+  coverage: { jurisdiction: string; repos: PassageIndex[] }[];
+  caveats: string[];
+}
+
+interface PassageIndex {
+  repo: string;
+  index: "ready" | "outdated" | "missing" | "unreadable";
+  bills?: number;
+  bills_without_text?: number;
+  vectors?: { done: number; docs: number } | null;
+}
+
+export async function searchBillText(args: {
+  text: string;
+  jurisdictions?: string[];
+  session?: string;
+  limit?: number;
+}): Promise<ToolOutput> {
+  // Read-only, like query: no workspace.ensure().
+  const cliArgs = ["query", "passages", "--govbot-dir", workspace.dataPath(), "--text", args.text];
+  for (const jurisdiction of args.jurisdictions ?? []) cliArgs.push("--jurisdiction", jurisdiction);
+  if (args.session) cliArgs.push("--session", args.session);
+  cliArgs.push("--limit", String(args.limit ?? PASSAGES_DEFAULT));
+
+  let response: PassagesResponse;
+  try {
+    response = await govbot.runJson<PassagesResponse>(cliArgs, { cwd: workspace.readCwd() });
+  } catch (error) {
+    if (error instanceof govbot.GovbotError) {
+      const detail = [error.message, error.detail ?? ""].filter(Boolean).join("\n\n");
+      if (/has a search index yet/.test(detail)) return { isError: true, text: notIndexedYet() };
+      // "Nothing is downloaded for il yet. …": here the clone is a tool call, not a terminal command.
+      if (/Nothing is downloaded for/.test(detail)) {
+        return { isError: true, text: `${detail}\n\nOffer to download it with \`clone_government_data\`; its text can be searched once it is indexed.` };
+      }
+      const kind = classifyCoverageFailure(detail);
+      if (kind === "first-run" || kind === "bad-jurisdiction") return { isError: true, text: detail };
+      return { isError: true, text: describeToolFailure(kind, detail, clonedLocales()) };
+    }
+    throw error;
+  }
+  return { text: summarizePassages(response, join(workspace.dataPath(), "repos")), data: response };
+}
+
+/**
+ * The answer when the bills are downloaded but their text isn't indexed. Indexing
+ * is its own job (`govbot index bills`), never part of a download, and it takes a
+ * while, so this tool doesn't start it: the person does, and `query` answers meanwhile.
+ */
+function notIndexedYet(): string {
+  const bin = govbot.resolveBinary();
+  const command = `"${bin}" index bills --govbot-dir "${workspace.dataPath()}"`;
+  return [
+    "The bills are downloaded, but their text has not been indexed for searching yet, so this tool can't search it.",
+    "",
+    "Indexing runs on this computer, apart from downloading. In a terminal:",
+    `  ${command}`,
+    "It builds a keyword index first (minutes), then the meaning index (about an hour for a large state); add `--stage bm25` for the keyword index alone. It can be stopped and run again to carry on.",
+    "",
+    "Until then, use `query` with `text`: it matches words in bill titles, abstracts and subjects, not the bills' full text. Say so when you answer from it.",
+  ].join("\n");
+}
+
+/**
+ * The search's answer for the model: what was searched and how well, the caveats,
+ * then one passage per line. Scores are left out: the order is the ranking, and a
+ * fused score means nothing to a reader.
+ */
+export function summarizePassages(response: PassagesResponse, reposDir?: string): string {
+  const lines: string[] = [];
+  const { mode } = response.query;
+  const { returned, total_matching } = response.truncation;
+
+  if (returned === 0) {
+    lines.push("No passage of the indexed bill text matches.");
+  } else if (mode === "identifier") {
+    lines.push(
+      `${returned} passage${returned === 1 ? "" : "s"} of the bill named in the question, in the bill's order` +
+        (total_matching <= returned
+          ? "."
+          : returned < 50
+            ? ` (it has ${total_matching}; ask again with a higher \`limit\`, up to 50, to read further).`
+            : ` (it has ${total_matching}; only the first 50 can be read here, so for the rest point to the bill's official page).`),
+    );
+  } else {
+    const how = mode === "hybrid" ? "by its words and by its meaning" : "by its words only";
+    lines.push(
+      `The ${returned} passage${returned === 1 ? "" : "s"} that best match the question, ranked ${how}; one per bill, best first` +
+        (total_matching > returned ? ` (${total_matching} bills matched).` : "."),
+    );
+  }
+
+  lines.push("Searched:");
+  for (const entry of response.coverage) {
+    for (const repo of entry.repos) lines.push(`  ${passageIndexLine(repo, mode)}`);
+  }
+
+  pushCaveats(lines, response.caveats);
+
+  if (returned) {
+    lines.push(
+      "",
+      "Each text is an excerpt (about 110 words) of the bill, not the whole bill: read it before relying on it, " +
+        "and quote or cite it rather than summarising past what it says. " +
+        "To read more of one bill, search its bill number with its jurisdiction and session: that returns its passages in order.",
+    );
+    if (reposDir) {
+      lines.push(
+        `Each citation.path is the text file under ${join(reposDir, "<citation.repo>")}` +
+          (process.platform === "win32" ? " (on this computer each ':' in it is '_')" : "") +
+          "; citation.source_url, where present, is the bill's official page to give the person.",
+      );
+    }
+    const rows = response.results.map(({ scores: _scores, ...row }) => JSON.stringify(row));
+    lines.push("", rows.join("\n"));
+  }
+  return lines.join("\n");
+}
+
+/** Meaning is used only once every searched repo's index is complete (the CLI's rule), so a
+ * repo whose own index is complete can still have been searched by words alone. */
+function passageIndexLine(repo: PassageIndex, mode: PassagesResponse["query"]["mode"]): string {
+  if (repo.index === "missing") return `${repo.repo}: NOT searched, its text isn't indexed yet.`;
+  if (repo.index === "unreadable") return `${repo.repo}: NOT searched, its index can't be read.`;
+  const bills =
+    repo.bills === undefined
+      ? ""
+      : ` ${fmt(repo.bills)} bills` + (repo.bills_without_text ? ` (${fmt(repo.bills_without_text)} with no text yet)` : "");
+  const v = repo.vectors;
+  const how = !v
+    ? "by words only (no meaning index yet)"
+    : v.done < v.docs
+      ? `by words only (its meaning index is ${percent(v.done, v.docs)} built)`
+      : mode === "bm25"
+        ? "by words only"
+        : "by words and meaning";
+  const outdated = repo.index === "outdated" ? "; index older than the data" : "";
+  return `${repo.repo}:${bills}, searched ${how}${outdated}.`;
 }
 
 // ---------------------------------------------------------------------------
