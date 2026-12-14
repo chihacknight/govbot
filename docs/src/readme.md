@@ -27,6 +27,8 @@
 <ul class="gl-powered-list">
 <li><a href="https://openstates.org" target="_blank" rel="noopener"><b>Open States</b></a><span>States and Congress</span></li>
 <li><a href="https://datamade.us" target="_blank" rel="noopener"><b>DataMade</b></a><span>Chicago City Council, with <a href="https://chicago.councilmatic.org" target="_blank" rel="noopener">Councilmatic</a></span></li>
+<li><a href="https://data.cityofchicago.org" target="_blank" rel="noopener"><b>City of Chicago Data Portal</b></a><span>Ward, police-district and neighborhood maps</span></li>
+<li><a href="https://www.census.gov" target="_blank" rel="noopener"><b>U.S. Census Bureau</b></a><span>County shapes, address to district</span></li>
 <li><a href="https://www.federalregister.gov" target="_blank" rel="noopener"><b>Federal Register</b></a><span>Executive orders</span></li>
 <li><a href="https://www.fec.gov" target="_blank" rel="noopener"><b>FEC.gov</b></a><span>Campaign money</span></li>
 </ul>
