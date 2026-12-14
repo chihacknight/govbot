@@ -22,7 +22,7 @@ ART = ROOT / "docs/src/dashboard/assets/govbot/govbot-chicago.webp"
 SIZE = (1200, 630)
 
 NAME = "Govbot"
-TAGLINE = ["One place to download the", "open government data others", "work hard to collect."]
+TAGLINE = ["Audit your Government"]
 POWERED = ["Powered by Open States, DataMade,", "Federal Register, FEC.gov"]
 FOOT = "getgovbot.org  ·  An open civic data project from ChiHackNight"
 
