@@ -199,6 +199,10 @@ fn hex(bytes: &[u8]) -> String {
 /// size and hash. Nothing outside `dest` is written. `after(done, total)` says how far it is
 /// and returns false to stop.
 pub fn stage(entry: &Entry, dest: &Path, mut get: impl FnMut(&File) -> Result<Vec<u8>, String>, mut after: impl FnMut(usize, usize) -> bool) -> Result<(), String> {
+    // `dest` is made here, new: a leftover folder, file or link at that name is never written into.
+    if std::fs::symlink_metadata(dest).is_ok() {
+        return Err(format!("{} is already there, so nothing was added.", dest.display()));
+    }
     std::fs::create_dir_all(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     for (i, f) in entry.files.iter().enumerate() {
         let bytes = get(f)?;
@@ -392,30 +396,44 @@ fn read_record(root: &Path, id: &str) -> Option<(String, BTreeMap<String, String
     Some((v.get("version")?.as_str()?.to_string(), files))
 }
 
+/// Remove whatever an earlier run left at `path` (a folder, a file or a link, which is removed, not
+/// followed), or say why it can't be, so the caller never writes into something it didn't make.
+fn clear_leftover(path: &Path) -> Result<(), String> {
+    if let Ok(m) = std::fs::symlink_metadata(path) {
+        let gone = if m.is_dir() && !m.file_type().is_symlink() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) };
+        if gone.is_err() && std::fs::symlink_metadata(path).is_ok() {
+            return Err(format!("{} was left from an earlier try and Govbot could not remove it. Remove it, then add the dashboard again.", path.display()));
+        }
+    }
+    Ok(())
+}
+
 fn write_record(root: &Path, e: &Entry) -> Result<(), String> {
+    let body = serde_json::json!({ "id": e.id, "version": e.version, "files": listed(e) });
+    write_record_bytes(root, &e.id, serde_json::to_string_pretty(&body).unwrap_or_default().as_bytes())
+}
+
+/// Write a record the careful way: through a temporary name that is cleared first and made new
+/// (never opened through a link), then renamed over the record.
+fn write_record_bytes(root: &Path, id: &str, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     let dir = records_dir(root, true)?;
-    let file = record_file(root, &e.id);
-    let body = serde_json::json!({ "id": e.id, "version": e.version, "files": listed(e) });
-    let tmp = dir.join(format!("{}.json.part", e.id));
+    let file = record_file(root, id);
+    let tmp = dir.join(format!("{id}.json.part"));
     // Whatever is at the temporary name (a planted link, an old half-written file) goes first; the
     // new file is made only if nothing is there, so it can't be opened through a link.
     if std::fs::symlink_metadata(&tmp).is_ok() {
         std::fs::remove_file(&tmp).map_err(|x| format!("{}: {x}", tmp.display()))?;
     }
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|x| format!("{}: {x}", tmp.display()))?;
-    f.write_all(serde_json::to_string_pretty(&body).unwrap_or_default().as_bytes()).map_err(|x| format!("{}: {x}", tmp.display()))?;
+    f.write_all(bytes).map_err(|x| format!("{}: {x}", tmp.display()))?;
     drop(f);
     // A rename replaces a link at the target, it does not follow it.
     std::fs::rename(&tmp, &file).map_err(|x| format!("{}: {x}", file.display()))
 }
 
 fn restore_record(root: &Path, id: &str, bytes: &[u8]) -> Result<(), String> {
-    let dir = records_dir(root, true)?;
-    let tmp = dir.join(format!("{id}.json.part"));
-    let _ = std::fs::remove_file(&tmp);
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, record_file(root, id)).map_err(|e| e.to_string())
+    write_record_bytes(root, id, bytes)
 }
 
 /// Who made the folder `root/<id>`: decided from the record Add wrote and the files now there.
@@ -579,7 +597,7 @@ fn add_to(
     dashboards::plain_root(root, workspace)?;
     let staging = root.join(format!(".adding-{}", entry.id));
     let old = root.join(format!(".old-{}", entry.id));
-    let _ = std::fs::remove_dir_all(&staging);
+    clear_leftover(&staging)?;
     let live = root.join(&entry.id);
 
     // Never replace a folder Govbot did not add, or one the person changed.
@@ -1075,6 +1093,45 @@ mod tests {
         assert!(err.contains("will not write there"), "{err}");
         assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
         assert!(!root.join("demo").exists(), "a failed record leaves no dashboard behind");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn leftovers_from_an_earlier_try_are_cleared_not_written_into() {
+        use std::os::unix::fs::symlink;
+        let files = [("dashboard.json", MANIFEST), ("index.html", PAGE)];
+        let e = entry(&files);
+        // a link where the staging folder goes: removed, and nothing is written through it
+        let d = scratch("leftover-link");
+        let elsewhere = d.join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::create_dir_all(d.join("dashboards")).unwrap();
+        let root = d.join("dashboards");
+        symlink(&elsewhere, root.join(".adding-demo")).unwrap();
+        headless(&e, &root, &serve(served(&files)).base, true, &|_| Ok(())).unwrap();
+        assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0, "nothing was written through the link");
+        assert!(root.join("demo/index.html").is_file());
+        // a plain file at that name is cleared too
+        let d = scratch("leftover-file");
+        let root = d.join("dashboards");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join(".adding-demo"), "x").unwrap();
+        headless(&e, &root, &serve(served(&files)).base, true, &|_| Ok(())).unwrap();
+        assert!(root.join("demo/index.html").is_file());
+        // stage itself never writes into something already there
+        let d = scratch("stage-existing");
+        fs::create_dir_all(d.join("s")).unwrap();
+        let err = stage(&e, &d.join("s"), |f| Ok(files.iter().find(|(p, _)| *p == f.path).unwrap().1.as_bytes().to_vec()), |_, _| true).unwrap_err();
+        assert!(err.contains("already there"), "{err}");
+        // putting a record back goes through the same careful write: a planted link is not followed
+        let d = scratch("restore-link");
+        let victim = d.join("victim.txt");
+        fs::write(&victim, "keep me").unwrap();
+        fs::create_dir_all(d.join(".installed")).unwrap();
+        symlink(&victim, d.join(".installed/demo.json.part")).unwrap();
+        restore_record(&d, "demo", b"{}").unwrap();
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep me");
+        assert_eq!(fs::read_to_string(record_file(&d, "demo")).unwrap(), "{}");
     }
 
     #[cfg(unix)]
