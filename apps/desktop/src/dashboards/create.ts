@@ -4,6 +4,8 @@
 // Claude Desktop (Claude uses the govbot MCP dashboard tools, actions/mcp/src/dashboards.ts).
 // Kept free of Svelte for `npm test`.
 
+import { NAME_FOLD } from "./nameFold.ts";
+
 /** The longest tab name, and the names of the built-in tabs: what the host, `govbot dash check` and
  *  the registry builder refuse, so a name that passes here is not refused later. */
 export const MAX_NAME = 40;
@@ -12,29 +14,25 @@ export const MAX_NAME = 40;
  *  (`dash_frame::name_problem`, which Build with Claude Code applies again). */
 const INVISIBLE = /[\p{Cc}\u00AD\u0600-\u0605\u061C\u06DD\u070F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB\u{110BD}\u{1D173}-\u{1D17A}\u{E0001}\u{E0020}-\u{E007F}]/gu;
 
-/** What a name looks like at a glance: lower case, full-width letters and twin letters (Cyrillic,
- *  Greek) as Latin, only letters, digits and "+" kept. The same fold as dash_frame.rs `name_key`, held
- *  to dashboards/name-rule-cases.json. */
-const TWINS: Record<string, string> = Object.fromEntries(
-  "\u0430a \u0435e \u043eo \u0440p \u0443y \u0445x \u0456i \u0455s \u0501d \u057du \u0578n \u04cfl \u0261g \u03bfo \u03c1p \u03c5u \u03b1a \u03b5e \u03b9i \u03c4t \u03c7x \u217cl".split(" ").map((p) => [...p]),
-);
+/** The one fold table (dashboards/name-fold.json, from scripts/gen_name_fold.py; the host, the other
+ *  panel and the registry builder read the same table): look-alike letters, an ASCII capital lower-cased,
+ *  then the ignored ranges (spaces, punctuation, marks, invisible characters) dropped. Only the table
+ *  decides, never this language's idea of a letter, so every reader agrees. */
+const TWINS = new Map<string, string>(NAME_FOLD.twins.split(" ").map((p) => { const a = [...p]; return [a[0], a[1]] as [string, string]; }));
 export function nameKey(name: string): string {
   let out = "";
-  for (let c of name) {
-    const cp = c.codePointAt(0)!;
-    if (cp >= 0xff01 && cp <= 0xff5e) c = String.fromCodePoint(cp - 0xfee0);
-    for (let l of c.toLowerCase()) {
-      l = TWINS[l] ?? l;
-      if (/[\p{L}\p{N}+]/u.test(l)) out += l;
-    }
+  for (const c of name) {
+    const l = TWINS.get(c) ?? (c >= "A" && c <= "Z" ? c.toLowerCase() : c);
+    const cp = l.codePointAt(0)!;
+    if (!NAME_FOLD.ignore.some(([lo, hi]) => cp >= lo && cp <= hi)) out += l;
   }
   return out;
 }
-const BUILT_IN_KEYS = new Set(["foryou", "explore", "settings", "add"]);
-/** True when the name looks like a built-in tab's. */
+const BUILT_IN_NAMES = ["For You", "Explore", "Settings", "Add"];
+/** True when the name looks like a built-in tab's (a name made only of "+" is the Add tab's). */
 export function isBuiltInName(name: string): boolean {
   const k = nameKey(name);
-  return BUILT_IN_KEYS.has(k) || /^\++$/.test(k);
+  return BUILT_IN_NAMES.some((b) => nameKey(b) === k) || /^\++$/.test(k);
 }
 
 /** Why this can't be a dashboard's name, in plain words, or "" when it can. */

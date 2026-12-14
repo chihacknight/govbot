@@ -905,40 +905,46 @@ pub(crate) const MAX_MANIFEST: u64 = 64 * 1024;
 /// the tab bar refuses can't be opened here either.
 pub(crate) const MAX_NAME: usize = 40;
 pub(crate) const RESERVED: [&str; 2] = ["for-you", "explore"];
-/// The built-in tabs' names as `name_key` writes them (a name made only of `+` is the Add tab's too).
-pub(crate) const BUILT_IN_KEYS: [&str; 4] = ["foryou", "explore", "settings", "add"];
+/// The built-in tabs' names; a dashboard's name may not look like one (`is_built_in_name`).
+pub(crate) const BUILT_IN_NAMES: [&str; 4] = ["For You", "Explore", "Settings", "Add"];
 
-/// Look-alikes folded to the Latin letter they pass for (the letters of the built-in names only).
-const TWINS: &str = "\u{430}a \u{435}e \u{43e}o \u{440}p \u{443}y \u{445}x \u{456}i \u{455}s \u{501}d \u{57d}u \u{578}n \u{4cf}l \u{261}g \u{3bf}o \u{3c1}p \u{3c5}u \u{3b1}a \u{3b5}e \u{3b9}i \u{3c4}t \u{3c7}x \u{217c}l";
-
-/// What a name looks like to a person at a glance: lower case, full-width letters and twin letters
-/// (Cyrillic, Greek) as Latin, and only letters, digits and `+` kept, so spaces, no-break and
-/// ideographic spaces, punctuation and marks don't change it. The built-in-tab rule compares this.
-/// The same fold is in create.ts, actions/mcp/src/dashboards.ts and scripts/build_dash_registry.py,
-/// all held to dashboards/name-rule-cases.json. It is not exhaustive (that list can't be); the
-/// tab bar marking dashboard tabs is the real answer to a name that passes for Govbot's.
-pub(crate) fn name_key(name: &str) -> String {
-    let twins: Vec<(char, char)> = TWINS.split(' ').map(|p| { let mut c = p.chars(); (c.next().unwrap(), c.next().unwrap()) }).collect();
-    let mut out = String::new();
-    for c in name.chars() {
-        let c = match c {
-            '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
-            _ => c,
-        };
-        for l in c.to_lowercase() {
-            let l = twins.iter().find(|(from, _)| *from == l).map_or(l, |(_, to)| *to);
-            if l.is_alphanumeric() || l == '+' {
-                out.push(l);
-            }
-        }
-    }
-    out
+/// The one fold table (apps/desktop/dashboards/name-fold.json, made by scripts/gen_name_fold.py; the
+/// + panel, the MCP server and the registry builder read the same table): look-alike letters and
+/// digits, and the ranges that are dropped (spaces, punctuation, marks, invisible characters).
+struct Fold {
+    twins: std::collections::HashMap<char, char>,
+    ignore: Vec<(u32, u32)>,
 }
 
-/// True when `name` looks like a built-in tab's name.
+fn fold() -> &'static Fold {
+    static FOLD: std::sync::OnceLock<Fold> = std::sync::OnceLock::new();
+    FOLD.get_or_init(|| {
+        let v: serde_json::Value = serde_json::from_str(include_str!("../../dashboards/name-fold.json")).unwrap_or_default();
+        let twins = v["twins"].as_str().unwrap_or("").split(' ').filter_map(|p| { let mut c = p.chars(); Some((c.next()?, c.next()?)) }).collect();
+        let ignore = v["ignore"].as_array().map(|a| a.iter().filter_map(|r| Some((r[0].as_u64()? as u32, r[1].as_u64()? as u32))).collect()).unwrap_or_default();
+        Fold { twins, ignore }
+    })
+}
+
+/// What a name looks like at a glance: each character looked up in the twins table (look-alike
+/// letters, accented and styled letters, i/I/l/1/| as one), an ASCII capital lower-cased, and the
+/// ignored ranges (spaces, punctuation, marks, invisible characters) dropped. Only the table and its
+/// ranges decide, never this language's idea of a letter or a mark, so the + panel, the MCP server and
+/// the registry builder, which read the same table, can't disagree. The built-in-tab rule compares
+/// this. Not exhaustive; the tab bar marking dashboard tabs is the real answer to a name that passes
+/// for Govbot's.
+pub(crate) fn name_key(name: &str) -> String {
+    let f = fold();
+    name.chars()
+        .map(|c| f.twins.get(&c).copied().unwrap_or_else(|| c.to_ascii_lowercase()))
+        .filter(|c| !f.ignore.iter().any(|(lo, hi)| (*lo..=*hi).contains(&(*c as u32))))
+        .collect()
+}
+
+/// True when `name` looks like a built-in tab's name (a name made only of `+` is the Add tab's).
 pub(crate) fn is_built_in_name(name: &str) -> bool {
     let k = name_key(name);
-    BUILT_IN_KEYS.contains(&k.as_str()) || (!k.is_empty() && k.chars().all(|c| c == '+'))
+    BUILT_IN_NAMES.iter().any(|b| name_key(b) == k) || (!k.is_empty() && k.chars().all(|c| c == '+'))
 }
 
 /// Why a cleaned name (see [`clean_text`]) can't be a tab's, or None. The one name rule: the tab
@@ -989,7 +995,7 @@ pub(crate) fn clean_text(t: &str) -> String {
     // Control and format (Cf) characters: bidi marks, zero-width ones, invisible operators.
     let t: String = t
         .chars()
-        .filter(|c| !c.is_control() && !matches!(*c as u32, 0xAD | 0x600..=0x605 | 0x61C | 0x6DD | 0x70F | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F))
+        .filter(|c| !c.is_control() && !matches!(*c as u32, 0xAD | 0x600..=0x605 | 0x61C | 0x6DD | 0x70F | 0x115F | 0x1160 | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0x3164 | 0xFEFF | 0xFFA0 | 0xFFF9..=0xFFFB | 0x110BD | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F))
         .collect();
     t.trim().to_string()
 }
