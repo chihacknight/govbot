@@ -30,7 +30,13 @@ if ! grep -q "$control" "$out/dns.log"; then
   echo "dash_ipc_dns: no answer: tcpdump saw no DNS at all (see $out/tcpdump.err)"
   exit 2
 fi
-if [ -n "$prefix" ] && grep -q "$prefix" "$out/dns.log"; then
+if [ -z "$prefix" ]; then
+  # The check never got as far as naming its probes: it can't say anything about DNS.
+  echo "dash_ipc_dns: no answer: dash_ipc printed no dns-prefetch names (exit $test_status)"
+  [ "$test_status" -ne 0 ] && exit "$test_status"
+  exit 2
+fi
+if grep -q "$prefix" "$out/dns.log"; then
   echo "dash_ipc_dns: FAIL: a dashboard's dns-prefetch name was looked up:"
   grep "$prefix" "$out/dns.log" | head -5
   exit 1

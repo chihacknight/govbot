@@ -195,6 +195,22 @@ jobs:
           bash tests/dash_ipc_dns.sh
           GOVBOT_DASH_IPC_PROXY=dead bash tests/dash_ipc_dns.sh
 
+      # The Mac build (main and manual runs) checks its own engine the same way, with the app's
+      # dead proxy, judged as cleared. A proxy that was never set fails the build at once; other
+      # failures warn until MAC_PROVEN is true in dash_frame.rs, then fail it.
+      - name: Dashboard frame check (macOS)
+        if: runner.os == 'macOS'
+        working-directory: apps/desktop/src-tauri
+        env:
+          GOVBOT_DASH_IPC_EXPECT_CLEARED: "1"
+          GOVBOT_DASH_IPC_PROXY: dead
+        run: |
+          export GOVBOT_DASH_IPC_HOST="$(ipconfig getifaddr en0 || ipconfig getifaddr en1)"
+          bash tests/dash_ipc_dns.sh 2>&1 | tee "$RUNNER_TEMP/frame-check.log" && exit 0
+          grep -q "the dead proxy was never set" "$RUNNER_TEMP/frame-check.log" && exit 1
+          grep -qx 'pub const MAC_PROVEN: bool = true;' src/dash_frame.rs && exit 1
+          echo "::warning::Mac dashboard frame check failed; not gating until MAC_PROVEN is true in dash_frame.rs"
+
       - name: Build the app
         working-directory: apps/desktop
         env:
@@ -278,7 +294,8 @@ jobs:
           GOVBOT_DASH_IPC_EXPECT_CLEARED: "1"
         run: |
           export GOVBOT_DASH_IPC_HOST="$(ipconfig getifaddr en0 || ipconfig getifaddr en1)"
-          bash tests/dash_ipc_dns.sh && GOVBOT_DASH_IPC_PROXY=dead bash tests/dash_ipc_dns.sh && exit 0
+          { bash tests/dash_ipc_dns.sh && GOVBOT_DASH_IPC_PROXY=dead bash tests/dash_ipc_dns.sh; } 2>&1 | tee "$RUNNER_TEMP/frame-check.log" && exit 0
+          grep -q "the dead proxy was never set" "$RUNNER_TEMP/frame-check.log" && exit 1
           grep -qx 'pub const MAC_PROVEN: bool = true;' src/dash_frame.rs && exit 1
           echo "::warning::Mac dashboard frame check failed; not gating until MAC_PROVEN is true in dash_frame.rs"
       - name: Dashboard frame check (loopback, for information)

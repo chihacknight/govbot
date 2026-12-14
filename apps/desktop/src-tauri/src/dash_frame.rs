@@ -602,6 +602,9 @@ pub fn engine_switches_through(app: &tauri::App, proxy: &str) {
             // proxy and despite `X-DNS-Prefetch-Control: off` (macOS CI, 2026-12-14). Its only
             // switch is WebKit's private DNS-prefetching preference.
             if !mac::dns_prefetch_off(wv.inner()) {
+                // Without it a dashboard's dns-prefetch name is looked up past the proxy, so the
+                // Mac isn't behind it after all.
+                PROXY_SET.store(false, std::sync::atomic::Ordering::SeqCst);
                 eprintln!("dashboard DNS prefetch not turned off: this WebKit has no switch for it");
             }
         });

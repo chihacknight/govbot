@@ -46,12 +46,19 @@ fn listen(label: &'static str) -> u16 {
     let port = l.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for c in l.incoming().flatten() {
-            NET.lock().unwrap().push(label);
-            // What was asked, for the log (a preconnect sends nothing).
+            // A preconnect sends nothing. A request without a browser's User-Agent is some other
+            // program on this machine (a port prober visits every new listener): not counted.
             let _ = c.set_read_timeout(Some(Duration::from_millis(500)));
-            let mut buf = [0u8; 200];
+            let mut buf = [0u8; 2048];
             let n = std::io::Read::read(&mut &c, &mut buf).unwrap_or(0);
-            let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("").to_string();
+            let text = String::from_utf8_lossy(&buf[..n]).to_string();
+            let line = text.lines().next().unwrap_or("").to_string();
+            let browser = text.lines().any(|h| h.to_ascii_lowercase().starts_with("user-agent:") && h.contains("Mozilla"));
+            if n > 0 && !browser {
+                println!("listener {label}: ignored a non-browser request ({line})");
+                continue;
+            }
+            NET.lock().unwrap().push(label);
             if !line.is_empty() {
                 println!("listener {label} got: {line}");
             }
@@ -93,7 +100,9 @@ fn probe_done(nonce: String, frame: serde_json::Value) {
     // `GOVBOT_DASH_IPC_EXPECT_CLEARED=1` judges the engine as if it were cleared, so a green run is
     // evidence for counting it cleared (the Mac's `MAC_PROVEN`), not just a report.
     let expect_cleared = std::env::var("GOVBOT_DASH_IPC_EXPECT_CLEARED").as_deref() == Ok("1");
-    let cleared = desktop_lib::dash_frame::engine_cleared() || expect_cleared;
+    // The Mac is judged as cleared too: it is behind the dead proxy by design, so a leak there is a
+    // bug to see now, not only once MAC_PROVEN is set.
+    let cleared = desktop_lib::dash_frame::engine_cleared() || expect_cleared || cfg!(target_os = "macos");
     // Linux and the Mac set the proxy in code; if that never happened the run proves nothing.
     let unproxied = (cfg!(target_os = "linux") || cfg!(target_os = "macos")) && !desktop_lib::dash_frame::proxy_set();
     println!(
