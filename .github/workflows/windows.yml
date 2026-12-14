@@ -133,7 +133,7 @@ jobs:
           $head = git --git-dir="$repos\il-104th\.git" rev-parse HEAD
           if ((Get-Content "$repos\il-104th\.git\govbot-written") -ne $head) { throw 'the marker is not at HEAD' }
           if (-not (Cloned 'govbot-data/il-104th')) { throw 'il-104th is not listed as cloned' }
-          & $govbot query bills --jurisdiction il --limit 1 | Out-Null
+          & $govbot query bills --jurisdiction il --limit 1 --govbot-dir $d | Out-Null
           if ($LASTEXITCODE) { throw 'query on the new clone failed' }
           'ok: the next clone replaced what was left and moved into place'
       # The runner is logged on (console session), so the task runs here as it would for a
