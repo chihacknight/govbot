@@ -4,6 +4,7 @@
 import { size } from "../format.ts";
 import type { Job } from "../jobs.ts";
 import { live } from "../jobs.ts";
+import { creditKindOfCatalog, creditSource } from "../credits/credits.ts";
 
 export type Have = { id: string; title: string; required: boolean; installed: boolean; live: boolean; large: boolean; repos: string[] };
 export type Item = {
@@ -64,10 +65,10 @@ export function stateOf(i: Item): State {
 /** The catalogs Add would bring: required ones that are not on this computer. */
 export const missing = (i: Item): Have[] => i.catalogs.filter((c) => c.required && !c.installed);
 
-/** Who gathered a catalog's data, by what the catalog is (the same names Settings credits). */
+/** Who gathered a catalog's data, in the words Settings credits (src/credits/credits.ts). */
 export function creditName(c: Have): string | null {
-  if (c.id.startsWith("legislation-")) return "Open States";
-  return ({ "chi-council": "DataMade", "federal-executive-orders": "the Federal Register", "fec-donors": "FEC.gov" } as Record<string, string>)[c.id] ?? null;
+  const k = creditKindOfCatalog(c.id);
+  return k ? creditSource(k) : null;
 }
 
 function names(list: string[]): string {
