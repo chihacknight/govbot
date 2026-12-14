@@ -86,8 +86,8 @@ pub const DEFAULT_OVERLAP_WORDS: usize = 22;
 /// 3: "Section N" is a heading only in a heading's shape, not mid-sentence. 4: text read from
 /// `substance.jsonl` (two_branch repos), and more states' version names ranked.
 /// 5: `substance.jsonl` paths confined to the bill's folder, its redline flag read first.
-/// 6: page codes and line numbers melted into one-line text (Illinois) are removed, and a
-/// site's "too large to show" notice is not a version.
+/// 6: page codes and line numbers melted into one-line text (Illinois) are removed, so is
+/// ilga.gov's page title, and a site's "too large to show" notice is not a version.
 pub const CHUNKER_VERSION: u32 = 6;
 
 /// The documented defaults, overlap included.

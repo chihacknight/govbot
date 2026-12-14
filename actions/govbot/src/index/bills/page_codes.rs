@@ -42,6 +42,15 @@ static PAGE_CODE: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
+/// The web page's own title, before the bill: `Full Text of SB3270 Illinois General Assembly
+/// ILGA.GOV SB3270 - 104th General Assembly`. It opened every bill's first passage, so its
+/// words ranked every bill alike. What follows it ("104TH GENERAL ASSEMBLY State of Illinois
+/// ... Introduced 2/3/2026, by Sen. ...") is the bill's own cover, and is kept.
+static PAGE_TITLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[ \x{a0}]*Full Text of (\S+) [^\n]{0,80}?ILGA\.GOV \S+ - [0-9]+(?:st|nd|rd|th) General Assembly[ \x{a0}]*")
+        .unwrap()
+});
+
 /// How far ahead the next line number is looked for, in characters: a printed line is about
 /// 65, so this allows one long line and a little.
 const WINDOW: usize = 150;
@@ -71,7 +80,8 @@ pub fn strip(body: &str) -> Option<(String, Removed)> {
     }
     let mut removed = Removed { page_codes: codes.len(), line_numbers: 0 };
     let mut out = String::with_capacity(body.len());
-    out.push_str(&body[..codes[0].start()]);
+    let head = &body[..codes[0].start()];
+    out.push_str(PAGE_TITLE.find(head).map_or(head, |title| &head[title.end()..]));
     for (i, code) in codes.iter().enumerate() {
         let end = codes.get(i + 1).map_or(body.len(), |next| next.start());
         let page: Vec<char> = body[code.end()..end].chars().collect();
@@ -215,6 +225,16 @@ mod tests {
 
     fn cleaned(body: &str) -> String {
         strip(body).unwrap().0
+    }
+
+    #[test]
+    fn the_web_page_title_goes_and_the_bills_cover_stays() {
+        let body = "Full Text of SB3270 Illinois General Assembly ILGA.GOV SB3270 - 104th General Assembly 104TH GENERAL ASSEMBLY State of Illinois SB3270 Introduced 2/3/2026, by Sen. Bill Cunningham  SB3270- 2 -LRB104 18649 LNS 32092 b1gaming on a terminal.";
+        let (text, _) = strip(body).unwrap();
+        assert!(text.starts_with("104TH GENERAL ASSEMBLY State of Illinois SB3270 Introduced"), "{text}");
+        // Only at the start: a bill that quotes the phrase keeps it.
+        let quoted = "The page reads Full Text of SB1 Illinois General Assembly ILGA.GOV SB1 - 104th General Assembly. SB3270- 2 -LRB104 18649 LNS 32092 b1x";
+        assert!(strip(quoted).unwrap().0.contains("Full Text of SB1"));
     }
 
     #[test]
