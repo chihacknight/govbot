@@ -178,6 +178,12 @@ impl Ctx {
         });
     }
 
+    /// "done of total unit" for the step now running (files unpacked, dashboards read).
+    pub fn counts(&self, done: u64, total: u64, unit: &str) {
+        let unit = unit.to_string();
+        self.change(false, move |j| j.counts = Some(Counts { done, total: Some(total), unit }));
+    }
+
     /// A raw progress line from the CLI: kept, and read for "N/M" counts and a step label.
     pub fn line(&self, line: &str) {
         let line = line.trim();
@@ -293,6 +299,15 @@ fn announce(id: &str) {
             let _ = tx.send(id.to_string());
         }
     });
+}
+
+/// A job with no window, for tests of work that runs as one.
+#[cfg(test)]
+pub(crate) fn run_headless<F>(spec: Spec, work: F) -> Result<String, String>
+where
+    F: FnOnce(&Arc<Ctx>) -> Result<String, String>,
+{
+    run_with(None, spec, work)
 }
 
 /// Run `work` as a job, on this (background) thread, and answer with its result. If a job for

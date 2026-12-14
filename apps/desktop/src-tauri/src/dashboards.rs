@@ -65,7 +65,7 @@ pub struct Listing {
 }
 
 /// `^[a-z0-9][a-z0-9-]{0,62}$`
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     let b = id.as_bytes();
     (1..=63).contains(&b.len())
         && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
@@ -104,7 +104,7 @@ fn read_manifest(dir: &Path) -> Result<String, String> {
     Ok(raw)
 }
 
-fn read_one(dir: &Path, folder: &str) -> Result<Dashboard, String> {
+pub(crate) fn read_one(dir: &Path, folder: &str) -> Result<Dashboard, String> {
     let raw = read_manifest(dir)?;
     let v: Value = serde_json::from_str(&raw).map_err(|e| format!("dashboard.json is not valid JSON: {e}"))?;
     // Not trimmed or cleaned: the id must be exactly the folder name.

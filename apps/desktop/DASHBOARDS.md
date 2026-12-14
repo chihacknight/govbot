@@ -55,7 +55,7 @@ The header reads: **For You | Explore | one tab per installed dashboard | +**, a
 - **Tab menu.** Each installed tab has a small menu: Reload (re-reads the list), Open folder
   (`dashboard_folder`, id-checked), Check sources (the section 3 toggle) and Remove. Arrow keys,
   Home, End and Escape work. Remove is not built yet and deletes nothing.
-- **+ tab.** "Create your own" (section 5) and "Browse" (the registry's dashboards).
+- **+ tab.** "Create your own" (section 5) and "Browse" (the ready-made dashboards of section 1c).
 
 ## 1b. The built-in dashboards: For You and Explore
 
@@ -86,6 +86,51 @@ For You and Explore are Svelte tabs, not folders, but each has a manifest like a
 - **Used by.** `catalogs_list` lists the built-ins in each catalog's `used_by`, with `required`
   when the manifest names that catalog as required, so Remove can say what each tab will do.
   A family never marks one state required.
+
+## 1c. Ready-made dashboards: `dashboards/registry.json`
+
+The repo's `dashboards/<id>/` folders are dashboards anyone can add from the **+** tab's Browse list.
+`dashboards/registry.json` lists them and is generated, never edited by hand:
+`python3 scripts/build_dash_registry.py` writes it, `--check` (a step of `deploy-docs.yml`, which also
+runs on a PR touching `dashboards/**`) fails when it is out of date or a folder breaks a rule below.
+Schema: `schemas/govbot.dashboards.registry.schema.json`.
+
+```json
+{ "schema": 1, "dashboards": [ {
+  "id": "my-legislators-votes", "name": "My legislators' votes", "version": "0.1.0", "author": "Govbot",
+  "description": "...", "icon": "vote",
+  "catalogs": [ { "id": "legislation-il", "required": true } ], "listens": ["location", "issues"],
+  "size_bytes": 23359,
+  "files": [ { "path": "index.html", "size": 18000, "sha256": "..." } ]
+} ] }
+```
+
+- An entry carries the manifest's `id`, `name`, `version`, `author`, `description`, `catalogs` and
+  `listens`, and **every file** of the folder with its size and SHA-256. A folder is a ready-made
+  dashboard only if: its name is the manifest `id`; every catalog it names is in `catalogs/data.json`;
+  `govbot.js` and `govbot.css` are byte for byte the SDK's; it holds at most 200 files, 2 MiB a file and
+  10 MiB in all, plain files only, no dot-names, and only `html css js json svg png jpg jpeg webp gif txt md`
+  files. `actions/govbot/tests/dash_check.rs` runs `govbot dash check` on each folder with the real
+  catalog registry, so a ready-made dashboard passes the same check as one Claude makes.
+- **Where it is read from.** The app downloads `registry.json` and `<id>/<path>` from
+  `https://raw.githubusercontent.com/chihacknight/govbot/main/dashboards/`. That address is built into
+  the app (`dash_registry.rs`; `GOVBOT_DASHBOARDS_URL` overrides it for tests), never read from the
+  registry, so a registry cannot send Add somewhere else.
+- **Browse** (`dash_browse`) lists the entries with what is on this computer: whether the dashboard is
+  installed (and which version) and, for each catalog it names, whether that is installed. An entry
+  that breaks a rule (a bad file name, a file over the limits, a missing hash, a repeated id) is left
+  out and logged; one mistake does not hide the rest. A registry with another `schema` number says to
+  update Govbot Desktop.
+- **Add** (`dash_add`, a job `dashboard:<id>`; the same button says **Update** when the registry's
+  version differs and **Open** when it is current). It reads the list again (the window sends only an
+  id), downloads each file under the limits, holds it to its size and SHA-256, writes it to
+  `<workspace>/dashboards/.adding-<id>/`, checks that `dashboard.json` is a manifest the tab bar
+  accepts and matches the entry (name, version, catalogs, entry page), and swaps the folder in (the old
+  copy is put back if the swap fails; a linked folder is never replaced). Then it downloads each
+  **required** catalog that is not installed, each as its own job in the jobs list. If one fails the
+  dashboard stays, its tab shows "Needs: ..." and the error names the catalog. Only then does the
+  window open the tab. Steps: Downloading, Checking, Getting its catalogs.
+- Nothing runs during Add. The dashboard host runs the page later, in the sandbox of section 3.
 
 ## 2. The catalog registry: `catalogs/data.json`
 

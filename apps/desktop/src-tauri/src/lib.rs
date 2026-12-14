@@ -30,6 +30,7 @@ mod catalogs;
 mod cli_contract;
 mod connect;
 mod csv_export;
+mod dash_registry;
 mod dashboards;
 /// Public for `tests/dash_ipc.rs`, the frame IPC regression test.
 pub mod dash_frame;
@@ -1278,6 +1279,8 @@ pub fn run() {
             catalogs::catalog_install,
             catalogs::catalog_update,
             catalogs::catalog_remove,
+            dash_registry::dash_browse,
+            dash_registry::dash_add,
             catalogs::catalog_query,
             catalogs::dashboard_needs,
             improve_tagging::issue_presets,

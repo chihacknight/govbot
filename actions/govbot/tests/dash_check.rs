@@ -62,6 +62,24 @@ fn the_starter_passes_too() {
 }
 
 #[test]
+fn every_dashboard_in_the_repo_registry_passes() {
+    // dashboards/<id>/ are what the Desktop + tab offers to download (dashboards/registry.json),
+    // so each one must pass against the real catalog registry.
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let real = registry_from_file(&root.join("catalogs/data.json"));
+    let mut seen = 0;
+    for e in fs::read_dir(root.join("dashboards")).unwrap().flatten() {
+        if !e.path().is_dir() || e.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let r = check(&e.path(), &real);
+        assert!(r.findings.is_empty(), "{}: {}", e.path().display(), r.render());
+        seen += 1;
+    }
+    assert!(seen >= 1, "dashboards/ holds at least the example dashboard");
+}
+
+#[test]
 fn uncited_numbers_are_errors_with_their_line() {
     let r = run("uncited");
     assert!(!r.ok);

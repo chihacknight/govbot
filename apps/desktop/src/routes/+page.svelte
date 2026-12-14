@@ -131,6 +131,11 @@
       dashReloads[id] = (dashReloads[id] ?? 0) + 1;
     }),
   );
+  // The + tab added a dashboard (id), or tried to ("" : read the list again, stay here).
+  async function addedDash(id: string) {
+    await readDashboards();
+    if (id && dashList.dashboards.some((d) => d.id === id)) screen = dashScreen(id);
+  }
   async function dashAction(d: Dashboard, action: "remove" | "reload" | "folder" | "check") {
     dashNote = "";
     if (action === "reload") {
@@ -763,7 +768,7 @@
       />
       </Needs>
     {:else if screen === "add"}
-      <AddDashboard problems={dashList.problems} taken={[...dashList.dashboards.map((d) => d.id), ...dashList.problems.map((p) => p.folder)]} />
+      <AddDashboard problems={dashList.problems} taken={[...dashList.dashboards.map((d) => d.id), ...dashList.problems.map((p) => p.folder)]} onadded={addedDash} onopen={(id) => (screen = dashScreen(id))} />
     {:else if shownDash}
       {#key shownDash.id + (dashReloads[shownDash.id] ?? 0)}
         <DashboardTab dash={shownDash} reloads={dashReloads[shownDash.id] ?? 0} checking={!!dashChecking[shownDash.id]} {theme} />
