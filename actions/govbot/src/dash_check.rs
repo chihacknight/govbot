@@ -894,7 +894,8 @@ fn normalized(text: &str, kind: Kind) -> String {
                 if let Some(n) = num {
                     return if matches!(n, 9 | 10 | 13) { String::new() } else { ch(n).map(String::from).unwrap_or(whole) };
                 }
-                match &c[3] {
+                // A number too big for a character (`&#99999999999;`) has no name group: left as written.
+                match c.get(3).map_or("", |m| m.as_str()) {
                     "amp" => "&".into(),
                     "lt" => "<".into(),
                     "gt" => ">".into(),
