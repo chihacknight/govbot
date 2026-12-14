@@ -51,11 +51,11 @@ const MEDIA: [&str; 21] = [
 const JUNK: [&str; 2] = ["thumbs.db", "desktop.ini"];
 
 /// Every `rule` a finding can carry. `schemas/govbot.dash.check.schema.json` lists the same ones.
-pub const RULES: [&str; 30] = [
+pub const RULES: [&str; 31] = [
     "not-a-folder", "manifest-missing", "manifest-invalid", "entry-missing", "unknown-catalog", "no-registry", "sdk-missing",
     "sdk-changed", "sdk-not-loaded", "css-not-loaded", "symlink", "special-file", "unreadable", "too-big", "uses-fetch", "uses-network",
     "navigates", "raw-bridge", "remote-url", "uncited-number", "undeclared-catalog", "bad-type", "dynamic-catalog",
-    "settings-not-listened", "number-in-text", "no-heading", "img-no-alt", "bad-encoding", "uses-webrtc", "missing-file",
+    "settings-not-listened", "number-in-text", "no-heading", "img-no-alt", "bad-encoding", "uses-webrtc", "missing-file", "absolute-path",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -480,11 +480,60 @@ pub fn check(folder: &Path, registry: &Result<Registry, String>) -> Report {
     }
 
     check_sdk(&loaded, entry.as_deref(), &mut c);
+    webrtc_pass(folder, &mut c);
     check_code(&loaded, &declared, listens, registry, &mut c);
 
     let errors = c.0.iter().filter(|f| f.level == Level::Error).count();
     let warnings = c.0.len() - errors;
     Report { folder: folder.display().to_string(), id, ok: errors == 0, errors, warnings, findings: c.0 }
+}
+
+/// The names the host refuses to run a dashboard for (`dash_frame::WEBRTC`): WebRTC and WebTransport
+/// reach the network past the CSP.
+const WEBRTC_NAMES: [&str; 3] = ["RTCPeerConnection", "RTCDataChannel", "WebTransport"];
+
+/// Looks for those names the way the host does: every regular file of the folder, hidden names,
+/// media, notes and any extension included (a page can name any file as a script), as a substring
+/// (`RTCPeerConnectionIceEvent` counts), in the text as written and with `\u`, `\x`, octal and `&#..;`
+/// escapes decoded. One finding per file.
+fn webrtc_pass(folder: &Path, c: &mut Collector) {
+    use std::io::Read;
+    let rel_of = |p: &Path| p.strip_prefix(folder).unwrap_or(p).components().map(|x| x.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
+    let mut stack = vec![(folder.to_path_buf(), 0usize)];
+    let (mut files, mut total) = (0usize, 0u64);
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue }; // a folder that cannot be listed is reported by the walk
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() && !ft.is_symlink() {
+                if depth < 32 {
+                    stack.push((e.path(), depth + 1));
+                }
+                continue;
+            }
+            if !ft.is_file() {
+                continue; // links and special files are reported by the walk and never opened
+            }
+            files += 1;
+            if files > MAX_FILES || total >= MAX_TOTAL_BYTES {
+                return; // too-big is reported by the walk, and the host does not run it either
+            }
+            let mut bytes = Vec::new();
+            if std::fs::File::open(e.path()).and_then(|f| f.take(MAX_TOTAL_BYTES - total + 1).read_to_end(&mut bytes)).is_err() {
+                continue;
+            }
+            total += bytes.len() as u64;
+            let text = decode(&bytes);
+            let decoded = normalized(&text, Kind::Html);
+            if let Some(name) = WEBRTC_NAMES.iter().find(|n| text.contains(**n) || decoded.contains(**n)) {
+                let rel = rel_of(&e.path());
+                let line = text.find(name).or_else(|| decoded.find(name)).map(|at| Lines::new(&text).at(at.min(text.len().saturating_sub(1))));
+                c.error("uses-webrtc", Some(&rel), line, format!("{name}: a dashboard has no network, and the host does not run a dashboard with a file that names WebRTC or WebTransport. It reads every file in the folder, notes and hidden names too. (Comments and text count too.)"));
+            }
+        }
+    }
 }
 
 fn check_manifest(m: &Value, folder: &Path, loaded: &Folder, registry: &Result<Registry, String>, c: &mut Collector) {
@@ -589,10 +638,11 @@ impl Lines {
 
 // ----- reading HTML the way a browser tokenizes it (tags and attributes only) -----
 
-/// One start tag: its name, its attributes (name lower-cased, value, offset of the value) and, for
-/// `<script>`, the range of its body.
+/// One start tag: its name, where it starts, its attributes (name lower-cased, value, offset of the
+/// value) and, for `<script>`, the range of its body.
 struct Tag {
     name: String,
+    start: usize,
     attrs: Vec<(String, String, usize)>,
     body: Option<(usize, usize)>,
 }
@@ -609,86 +659,196 @@ fn find_ci(hay: &str, from: usize, needle: &str) -> Option<usize> {
     (from..h.len().saturating_sub(n.len() - 1)).find(|&i| h[i..i + n.len()].eq_ignore_ascii_case(n))
 }
 
-/// Every start tag in `html`. An attribute value ends at its matching quote (or the end of the
-/// text), a bare one at white space or `>`; a stray quote in a name is part of the name, as a
-/// browser reads it. The body of `<script>`, `<style>`, `<textarea>` and `<title>` is text.
+/// Whether `hay` has `needle` (lower case) at `at`, ignoring ASCII case.
+fn at_ci(hay: &[u8], at: usize, needle: &str) -> bool {
+    hay.get(at..at + needle.len()).is_some_and(|s| s.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
+/// `<script` or `</script` at `at` (after the `<`+name length `n`) followed by white space, `/` or `>`:
+/// the only forms a browser treats as a script tag.
+fn script_tag_at(b: &[u8], at: usize, closing: bool) -> bool {
+    let name = if closing { "</script" } else { "<script" };
+    at_ci(b, at, name) && b.get(at + name.len()).is_none_or(|c| c.is_ascii_whitespace() || matches!(c, b'/' | b'>'))
+}
+
+/// Where a script body that starts at `from` ends, following the browser's escaped states: `<!--`
+/// enters "escaped", a `<script` in it enters "double escaped" (where `</script>` does not end the
+/// script), `-->` leaves both. Returns the offset of the real `</script`, or the end of the text.
+fn script_end(html: &str, from: usize) -> usize {
+    let b = html.as_bytes();
+    let (mut k, mut state) = (from, 0u8); // 0 data, 1 escaped, 2 double escaped
+    while k < b.len() {
+        if b[k] == b'<' {
+            if script_tag_at(b, k, true) {
+                if state == 2 {
+                    state = 1;
+                    k += 8;
+                    continue;
+                }
+                return k;
+            }
+            if state == 0 && b[k..].starts_with(b"<!--") {
+                state = 1;
+                k += 4;
+                continue;
+            }
+            if state == 1 && script_tag_at(b, k, false) {
+                state = 2;
+                k += 7;
+                continue;
+            }
+        } else if b[k] == b'-' && state > 0 && b[k..].starts_with(b"-->") {
+            state = 0;
+            k += 3;
+            continue;
+        }
+        k += 1;
+    }
+    b.len()
+}
+
+/// Read one start tag whose `<` is at `st` (the text after it begins with a letter): its name,
+/// attributes and the offset just past its `>`. An attribute value ends at its matching quote (or the
+/// end of the text), a bare one at white space or `>`; a stray quote in a name is part of the name,
+/// as a browser reads it.
+fn read_tag(html: &str, st: usize) -> (String, Vec<(String, String, usize)>, usize) {
+    let b = html.as_bytes();
+    let mut j = st + 1;
+    let ns = j;
+    while j < b.len() && !(b[j].is_ascii_whitespace() || b[j] == b'/' || b[j] == b'>') {
+        j += 1;
+    }
+    let name = html[ns..j].to_ascii_lowercase();
+    let mut attrs = Vec::new();
+    loop {
+        while j < b.len() && (b[j].is_ascii_whitespace() || b[j] == b'/') {
+            j += 1;
+        }
+        if j >= b.len() {
+            break;
+        }
+        if b[j] == b'>' {
+            j += 1;
+            break;
+        }
+        let a0 = j;
+        j += 1;
+        while j < b.len() && !(b[j].is_ascii_whitespace() || matches!(b[j], b'/' | b'>' | b'=')) {
+            j += 1;
+        }
+        let an = html[a0..j].to_ascii_lowercase();
+        while j < b.len() && b[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        if j < b.len() && b[j] == b'=' {
+            j += 1;
+            while j < b.len() && b[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            let (v0, v1);
+            if j < b.len() && (b[j] == b'"' || b[j] == b'\'') {
+                v0 = j + 1;
+                v1 = html[v0..].find(b[j] as char).map(|e| v0 + e).unwrap_or(b.len());
+                j = (v1 + 1).min(b.len());
+            } else {
+                v0 = j;
+                while j < b.len() && !(b[j].is_ascii_whitespace() || b[j] == b'>') {
+                    j += 1;
+                }
+                v1 = j;
+            }
+            attrs.push((an, html[v0..v1].to_string(), v0));
+        } else {
+            attrs.push((an, String::new(), j));
+        }
+    }
+    (name, attrs, j)
+}
+
+/// Elements whose content a browser with scripting on reads as plain text (no tags inside).
+const RAW_TEXT: [&str; 8] = ["style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript"];
+
+/// Every start tag in `html`, read as a browser tokenizes it: comments (`<!-- -->`, `<!...>`, `<?...>`)
+/// are skipped; the content of `<style>`, `<textarea>`, `<title>`, `<xmp>`, `<iframe>`, `<noembed>`,
+/// `<noframes>` and `<noscript>` is text (an SVG `<title>` is not); a `<script>` body ends at its real
+/// `</script`, following the escaped states.
 fn html_tags(html: &str) -> Vec<Tag> {
     let b = html.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
+    let mut foreign = false;
     while let Some(off) = html[i..].find('<') {
         let st = i + off;
-        let mut j = st + 1;
-        if j >= b.len() || !b[j].is_ascii_alphabetic() {
+        if b[st..].starts_with(b"<!--") {
+            // `<!-->` and `<!--->` end the comment at once.
+            let from = st + 4;
+            i = if b[from..].starts_with(b">") { from + 1 } else if b[from..].starts_with(b"->") { from + 2 } else { html[from..].find("-->").map(|e| from + e + 3).unwrap_or(b.len()) };
+            continue;
+        }
+        if matches!(b.get(st + 1), Some(b'!' | b'?')) {
+            i = html[st..].find('>').map(|e| st + e + 1).unwrap_or(b.len());
+            continue;
+        }
+        if b.get(st + 1) == Some(&b'/') {
+            if at_ci(b, st + 2, "svg") || at_ci(b, st + 2, "math") {
+                foreign = false;
+            }
+            i = st + 2;
+            continue;
+        }
+        if !b.get(st + 1).is_some_and(|c| c.is_ascii_alphabetic()) {
             i = st + 1;
             continue;
         }
-        let ns = j;
-        while j < b.len() && !(b[j].is_ascii_whitespace() || b[j] == b'/' || b[j] == b'>') {
-            j += 1;
-        }
-        let name = html[ns..j].to_ascii_lowercase();
-        let mut attrs = Vec::new();
-        loop {
-            while j < b.len() && (b[j].is_ascii_whitespace() || b[j] == b'/') {
-                j += 1;
-            }
-            if j >= b.len() {
-                break;
-            }
-            if b[j] == b'>' {
-                j += 1;
-                break;
-            }
-            let a0 = j;
-            j += 1;
-            while j < b.len() && !(b[j].is_ascii_whitespace() || matches!(b[j], b'/' | b'>' | b'=')) {
-                j += 1;
-            }
-            let an = html[a0..j].to_ascii_lowercase();
-            while j < b.len() && b[j].is_ascii_whitespace() {
-                j += 1;
-            }
-            if j < b.len() && b[j] == b'=' {
-                j += 1;
-                while j < b.len() && b[j].is_ascii_whitespace() {
-                    j += 1;
-                }
-                let (v0, v1);
-                if j < b.len() && (b[j] == b'"' || b[j] == b'\'') {
-                    v0 = j + 1;
-                    v1 = html[v0..].find(b[j] as char).map(|e| v0 + e).unwrap_or(b.len());
-                    j = (v1 + 1).min(b.len());
-                } else {
-                    v0 = j;
-                    while j < b.len() && !(b[j].is_ascii_whitespace() || b[j] == b'>') {
-                        j += 1;
-                    }
-                    v1 = j;
-                }
-                attrs.push((an, html[v0..v1].to_string(), v0));
-            } else {
-                attrs.push((an, String::new(), j));
-            }
-        }
+        let (name, attrs, j) = read_tag(html, st);
         let mut body = None;
         let mut next = j;
-        if matches!(name.as_str(), "script" | "style" | "textarea" | "title") {
-            let end = find_ci(html, j, &format!("</{name}")).unwrap_or(b.len());
-            if name == "script" {
-                body = Some((j, end));
-            }
+        if name == "script" {
+            let end = script_end(html, j);
+            body = Some((j, end));
             next = end;
+        } else if matches!(name.as_str(), "svg" | "math") {
+            foreign = true;
+        } else if !foreign && RAW_TEXT.contains(&name.as_str()) {
+            next = find_ci(html, j, &format!("</{name}")).unwrap_or(b.len());
         }
-        out.push(Tag { name, attrs, body });
+        out.push(Tag { name, start: st, attrs, body });
         i = next.max(st + 1);
     }
     out
 }
 
+/// Every `<script` the text has, found without reading the HTML around it, so a comment, a
+/// `<noscript>` or a quote that a tokenizer would read differently cannot hide one. A superset of
+/// what a browser runs: text that only looks like a script is read as one too.
+fn script_tags(html: &str) -> Vec<Tag> {
+    let b = html.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(st) = find_ci(html, i, "<script") {
+        if !script_tag_at(b, st, false) {
+            i = st + 1;
+            continue;
+        }
+        let (name, attrs, j) = read_tag(html, st);
+        let end = script_end(html, j);
+        out.push(Tag { name, start: st, attrs, body: Some((j, end)) });
+        i = end.max(st + 1);
+    }
+    out
+}
+
+/// The tags of an HTML file: the tokenizer's, plus every script the superset scan found.
+fn all_tags(html: &str) -> Vec<Tag> {
+    let mut tags = html_tags(html);
+    let known: BTreeSet<usize> = tags.iter().filter(|t| t.name == "script").map(|t| t.start).collect();
+    tags.extend(script_tags(html).into_iter().filter(|t| !known.contains(&t.start)));
+    tags
+}
+
 /// `src` of every `<script>`.
 fn script_srcs(html: &str) -> Vec<String> {
-    html_tags(html).iter().filter(|t| t.name == "script").filter_map(|t| t.attr("src").map(String::from)).collect()
+    all_tags(html).iter().filter(|t| t.name == "script").filter_map(|t| t.attr("src").map(String::from)).collect()
 }
 
 /// `href` of every `<link>`; with `only_code`, just the ones a browser runs or applies
@@ -704,7 +864,7 @@ fn link_hrefs(html: &str, only_code: bool) -> Vec<String> {
 
 /// The text of `<script>` blocks without `src`, as (start offset, body), for an HTML file.
 fn inline_scripts(html: &str) -> Vec<(usize, &str)> {
-    html_tags(html).iter().filter(|t| t.name == "script" && t.attr("src").is_none()).filter_map(|t| t.body).map(|(a, z)| (a, &html[a..z])).collect()
+    all_tags(html).iter().filter(|t| t.name == "script" && t.attr("src").is_none()).filter_map(|t| t.body).map(|(a, z)| (a, &html[a..z])).collect()
 }
 
 lazy_re!(ENTITY, r"&(?:#[xX]([0-9a-fA-F]+)|#([0-9]+)|([A-Za-z]+));?");
@@ -754,6 +914,22 @@ fn normalized(text: &str, kind: Kind) -> String {
     out
 }
 
+/// An attribute value with its character references decoded, control characters included
+/// (`&#1;javascript:` is `\u{1}javascript:` to the URL parser, which strips the control character).
+fn decode_attr(value: &str) -> String {
+    ENTITY
+        .replace_all(value, |c: &regex::Captures| {
+            let num = c.get(1).and_then(|h| u32::from_str_radix(h.as_str(), 16).ok()).or_else(|| c.get(2).and_then(|d| d.as_str().parse::<u32>().ok()));
+            match (num, c.get(3).map(|m| m.as_str())) {
+                (Some(n), _) => char::from_u32(n).map(String::from).unwrap_or_else(|| c[0].to_string()),
+                (_, Some("colon")) => ":".into(),
+                (_, Some("Tab" | "NewLine")) => String::new(),
+                _ => c[0].to_string(),
+            }
+        })
+        .into_owned()
+}
+
 lazy_re!(ON_HANDLER, r"^on[a-z]+$");
 
 /// Byte ranges of text a browser runs as script: a JS file whole; in HTML every `<script>` body
@@ -769,8 +945,10 @@ fn script_regions<'a>(text: &'a str, kind: Kind, tags: &[Tag]) -> Vec<(usize, &'
                     out.push((a, &text[a..z]));
                 }
                 for (name, value, at) in &t.attrs {
-                    let cleaned: String = value.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
-                    if ON_HANDLER.is_match(name) || cleaned.trim_start().to_ascii_lowercase().starts_with("javascript:") {
+                    // As the URL parser reads it: character references decoded, tabs and line breaks
+                    // dropped, leading control characters and spaces stripped.
+                    let cleaned: String = decode_attr(value).chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
+                    if ON_HANDLER.is_match(name) || cleaned.trim_start_matches(|c: char| c <= ' ').to_ascii_lowercase().starts_with("javascript:") {
                         out.push((*at, &text[*at..*at + value.len()]));
                     }
                 }
@@ -784,8 +962,11 @@ fn script_regions<'a>(text: &'a str, kind: Kind, tags: &[Tag]) -> Vec<(usize, &'
 
 lazy_re!(
     LOCATION_USE,
-    r"^\s*(?:\.\s*(?:href|assign|replace|reload)\b|\[|\.\s*(?:host|hostname|protocol|port|pathname)\s*(?:\|\||&&|\?\?|\*\*|<<|>>>?|[-+*/%&|^])?=[^=]|(?:\|\||&&|\?\?|\*\*|<<|>>>?|[-+*/%&|^])?=[^=>])"
+    r"^\s*(?:\.\s*(?:assign|replace|reload)\s*\(|\[|\.\s*(?:href|host|hostname|protocol|port|pathname|search)\s*(?:\|\||&&|\?\?|\*\*|<<|>>>?|[-+*/%&|^])?=[^=]|(?:\|\||&&|\?\?|\*\*|<<|>>>?|[-+*/%&|^])?=[^=>])"
 );
+// `(location) = x` and `for (location in o)`, `for (location of a)`
+lazy_re!(LOCATION_PAREN, r"^\s*\)+\s*=[^=>]");
+lazy_re!(LOCATION_FOR_IN, r"^\s+(?:in|of)\b");
 lazy_re!(LOCATION_WORD, r"\blocation\b");
 
 fn is_ident_byte(b: u8) -> bool {
@@ -811,18 +992,80 @@ struct Frame {
     function: usize,
 }
 
+/// What a parenthesis opened after.
+#[derive(Clone, Copy, PartialEq)]
+enum Head {
+    /// `if`, `for`, `while`, `switch`, `catch`, `with` (the keyword).
+    Block(&'static str),
+    /// `function name(`: a parameter list.
+    Func,
+    /// `name(`: a call, or a method head when `{` follows on the same line.
+    Method,
+    Other,
+}
+
+#[derive(Clone, Copy)]
+struct Paren {
+    head: Head,
+    from: usize,
+    /// `location` is declared in this head (`for (const location of ...)`, `catch (location)`).
+    declared: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Closed {
+    head: Head,
+    named: bool,
+    declared: bool,
+    end: usize,
+}
+
+/// The text of a template literal from `i` (just after its opening backtick, or after the `}` that
+/// ended a `${...}`): where it ends and whether it stopped at a `${`.
+fn scan_template(js: &str, mut i: usize) -> (usize, bool) {
+    let b = js.as_bytes();
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 1,
+            b'`' => return (i + 1, false),
+            b'$' if b.get(i + 1) == Some(&b'{') => return (i + 2, true),
+            _ => {}
+        }
+        i += 1;
+    }
+    (b.len(), false)
+}
+
+const KEYWORDS: [&str; 12] = ["return", "typeof", "case", "in", "of", "void", "delete", "throw", "new", "else", "do", "yield"];
+
 /// Offsets in `js` where the page's own `location` is assigned, called or indexed. It reads the
-/// code once (strings, comments and regular expressions skipped, braces tracked) so a variable of
-/// the author's own called `location`, declared in a function or with `let`/`const`, is told from
-/// the page's: a top-level `var location` is the page's own, and its initializer navigates.
+/// code once (strings, template literals with their `${}` read as code, comments and regular
+/// expressions skipped, braces tracked) so a variable of the author's own called `location`,
+/// declared in a function or with `let`/`const`, is told from the page's: a top-level `var
+/// location` is the page's own, and its initializer navigates.
+///
+/// A classic script reads `<!--` and a line-leading `-->` as line comments and a module does not,
+/// so a text that has either is read both ways and what either finds counts.
 fn location_navigations(js: &str) -> Vec<usize> {
+    let mut found = lex_location(js, false);
+    if js.contains("<!--") || js.contains("-->") {
+        found.extend(lex_location(js, true));
+        found.sort_unstable();
+        found.dedup();
+    }
+    found
+}
+
+fn lex_location(js: &str, html_comments: bool) -> Vec<usize> {
     let b = js.as_bytes();
     let n = b.len();
     let mut stack = vec![Frame { shadow: false, var_shadow: false, function: 0 }];
-    let mut parens: Vec<(bool, usize)> = Vec::new(); // (a block keyword came before it, start of its text)
-    let mut last_close: Option<(bool, bool)> = None; // (block keyword, `location` named inside)
+    let mut parens: Vec<Paren> = Vec::new();
+    let mut tmpl: Vec<usize> = Vec::new(); // stack lengths at which a `${` opened
+    let mut last_close: Option<Closed> = None;
     let mut arrow_params = false;
     let mut after_arrow = false;
+    let mut fn_state = 0u8; // 1 after `function` (or `function*`), 2 after its name
     let mut prev = 0u8; // the last significant byte (b'a' stands for a word, string or regex)
     let mut prev_word: Option<&str> = None;
     let mut out = Vec::new();
@@ -833,7 +1076,8 @@ fn location_navigations(js: &str) -> Vec<usize> {
             i += 1;
             continue;
         }
-        if ch == b'/' && i + 1 < n && b[i + 1] == b'/' {
+        let line_start = || b[..i].iter().rev().take_while(|c| **c != b'\n').all(|c| c.is_ascii_whitespace());
+        if (ch == b'/' && i + 1 < n && b[i + 1] == b'/') || (html_comments && ((ch == b'<' && b[i..].starts_with(b"<!--")) || (ch == b'-' && b[i..].starts_with(b"-->") && line_start()))) {
             while i < n && b[i] != b'\n' {
                 i += 1;
             }
@@ -843,10 +1087,27 @@ fn location_navigations(js: &str) -> Vec<usize> {
             i = js[i + 2..].find("*/").map(|e| i + 2 + e + 2).unwrap_or(n);
             continue;
         }
+        let was_fn = std::mem::take(&mut fn_state);
+        // after a closed template literal or a `}` that ended `${...}`
+        let resume_template = |i: &mut usize, stack: &mut Vec<Frame>, tmpl: &mut Vec<usize>| -> bool {
+            let (ni, sub) = scan_template(js, *i);
+            *i = ni;
+            if sub {
+                let top = stack[stack.len() - 1].clone();
+                stack.push(top);
+                tmpl.push(stack.len());
+            }
+            sub
+        };
         match ch {
-            b'\'' | b'"' | b'`' => {
+            b'`' => {
                 i += 1;
-                while i < n && b[i] != ch && (ch == b'`' || b[i] != b'\n') {
+                let sub = resume_template(&mut i, &mut stack, &mut tmpl);
+                (prev, prev_word, after_arrow) = (if sub { b'{' } else { b'a' }, None, false);
+            }
+            b'\'' | b'"' => {
+                i += 1;
+                while i < n && b[i] != ch && b[i] != b'\n' {
                     if b[i] == b'\\' {
                         i += 1;
                     }
@@ -856,7 +1117,8 @@ fn location_navigations(js: &str) -> Vec<usize> {
                 (prev, prev_word, after_arrow) = (b'a', None, false);
             }
             b'/' => {
-                let regex_ok = prev == 0 || b"(,=:[!&|?{};+-*%<>~^".contains(&prev) || matches!(prev_word, Some("return" | "typeof" | "case" | "in" | "of" | "void" | "delete" | "throw" | "new" | "else" | "do"));
+                let block_paren = prev == b')' && last_close.is_some_and(|c| matches!(c.head, Head::Block("if" | "for" | "while" | "with")));
+                let regex_ok = prev == 0 || b"(,=:[!&|?{};+-*%<>~^".contains(&prev) || block_paren || matches!(prev_word, Some(w) if KEYWORDS.contains(&w));
                 i += 1;
                 if regex_ok {
                     let mut class = false;
@@ -886,6 +1148,7 @@ fn location_navigations(js: &str) -> Vec<usize> {
                     i += 1;
                 }
                 let w = &js[st..i];
+                fn_state = if w == "function" && prev != b'.' { 1 } else if was_fn == 1 { 2 } else { 0 };
                 if prev != b'.' {
                     let top = stack.len() - 1;
                     if matches!(w, "var" | "let" | "const" | "function") {
@@ -909,13 +1172,22 @@ fn location_navigations(js: &str) -> Vec<usize> {
                                 if f != 0 {
                                     stack[f].var_shadow = true;
                                 }
+                            } else if w != "function" && parens.last().is_some_and(|p| matches!(p.head, Head::Block(_))) {
+                                // `for (const location of ...)`: this head and its block only
+                                if let Some(p) = parens.last_mut() {
+                                    p.declared = true;
+                                }
                             } else {
                                 stack[top].shadow = true;
                             }
                         }
                     } else if w == "location" {
                         let f = &stack[top];
-                        if !(f.shadow || stack[f.function].var_shadow) && LOCATION_USE.is_match(window(js, i, 120)) {
+                        let own = f.shadow || stack[f.function].var_shadow || parens.iter().any(|p| p.declared);
+                        let rest = window(js, i, 160);
+                        let bare = BLOCK_COMMENT.replace_all(rest, " ");
+                        let in_for_head = parens.last().is_some_and(|p| p.head == Head::Block("for"));
+                        if !own && (LOCATION_USE.is_match(&bare) || (prev == b'(' && LOCATION_PAREN.is_match(&bare)) || (in_for_head && LOCATION_FOR_IN.is_match(&bare))) {
                             out.push(st);
                         }
                     }
@@ -923,43 +1195,76 @@ fn location_navigations(js: &str) -> Vec<usize> {
                 (prev, prev_word, after_arrow) = (b'a', Some(w), false);
             }
             b'(' => {
-                parens.push((matches!(prev_word, Some("if" | "for" | "while" | "switch" | "catch" | "with")), i + 1));
+                let head = match prev_word {
+                    Some(k @ ("if" | "for" | "while" | "switch" | "catch" | "with")) if prev != b'.' => Head::Block(match k {
+                        "if" => "if",
+                        "for" => "for",
+                        "while" => "while",
+                        "switch" => "switch",
+                        "catch" => "catch",
+                        _ => "with",
+                    }),
+                    _ if was_fn > 0 => Head::Func,
+                    Some(w) if prev == b'a' && !KEYWORDS.contains(&w) => Head::Method,
+                    _ => Head::Other,
+                };
+                parens.push(Paren { head, from: i + 1, declared: false });
                 (prev, prev_word, after_arrow) = (b'(', None, false);
                 i += 1;
             }
             b')' => {
-                if let Some((block, from)) = parens.pop() {
-                    last_close = Some((block, i - from <= 2000 && LOCATION_WORD.is_match(&js[from..i])));
+                if let Some(p) = parens.pop() {
+                    let named = i - p.from <= 2000 && LOCATION_WORD.is_match(&js[p.from..i]);
+                    // `catch (location)` declares it for the block
+                    let declared = p.declared || (p.head == Head::Block("catch") && named);
+                    last_close = Some(Closed { head: p.head, named, declared, end: i + 1 });
                 }
                 (prev, prev_word, after_arrow) = (b')', None, false);
                 i += 1;
             }
             b'=' if i + 1 < n && b[i + 1] == b'>' => {
-                arrow_params = prev == b')' && last_close.is_some_and(|c| c.1);
+                arrow_params = prev == b')' && last_close.is_some_and(|c| c.named);
                 (prev, prev_word, after_arrow) = (b'>', None, true);
                 i += 2;
             }
             b'{' => {
-                let (function, param) = if after_arrow {
-                    (true, arrow_params)
-                } else if prev == b')' {
-                    last_close.map(|(block, named)| (!block, !block && named)).unwrap_or((false, false))
-                } else {
-                    (false, false)
-                };
+                let closed = if prev == b')' { last_close } else { None };
+                // `function f(...) {`, `(...) => {`, and `name(...) {` on one line are function bodies;
+                // after a call with a line break (`String(x)\n{`) it is a block.
+                let function = after_arrow || closed.is_some_and(|c| c.head == Head::Func || (c.head == Head::Method && !js[c.end..i].contains('\n')));
+                let param = function && if after_arrow { arrow_params } else { closed.is_some_and(|c| c.named) };
+                let head_decl = !function && closed.is_some_and(|c| c.declared);
                 let parent = stack[stack.len() - 1].clone();
                 let idx = stack.len();
                 // a function inside a function sees the outer function's `var location`
                 let outer = stack[parent.function].var_shadow;
-                stack.push(Frame { shadow: parent.shadow || param, var_shadow: param || outer, function: if function { idx } else { parent.function } });
+                stack.push(Frame { shadow: parent.shadow || param || head_decl, var_shadow: param || outer, function: if function { idx } else { parent.function } });
                 (prev, prev_word, after_arrow) = (b'{', None, false);
                 i += 1;
             }
             b'}' => {
-                if stack.len() > 1 {
+                if tmpl.last() == Some(&stack.len()) {
                     stack.pop();
+                    tmpl.pop();
+                    i += 1;
+                    let sub = resume_template(&mut i, &mut stack, &mut tmpl);
+                    (prev, prev_word, after_arrow) = (if sub { b'{' } else { b'a' }, None, false);
+                } else {
+                    if stack.len() > 1 {
+                        stack.pop();
+                    }
+                    (prev, prev_word, after_arrow) = (b'}', None, false);
+                    i += 1;
                 }
-                (prev, prev_word, after_arrow) = (b'}', None, false);
+            }
+            b'+' | b'-' if i + 1 < n && b[i + 1] == ch => {
+                // `x++ / 2` divides; `++x` and `x + +y` do not make a regex either
+                (prev, prev_word, after_arrow) = (if matches!(prev, b'a' | b')' | b']') { b'a' } else { ch }, None, false);
+                i += 2;
+            }
+            b'*' if was_fn == 1 => {
+                fn_state = 1;
+                (prev, prev_word, after_arrow) = (ch, None, false);
                 i += 1;
             }
             _ => {
@@ -1022,7 +1327,6 @@ fn check_code(loaded: &Folder, declared: &[String], listens: bool, registry: &Re
             r("uses-network", r"\bsendBeacon\b", "sendBeacon"),
             r("uses-network", r"\bimportScripts\b", "importScripts"),
             r("uses-network", r"(?i)\b(?:dns-)?prefetch\b|\bpreconnect\b|\bprerender\b", "prefetch, preconnect or prerender"),
-            r("uses-webrtc", r"\b(?:webkit)?RTCPeerConnection\b|\bRTCDataChannel\b|\bWebTransport\b", "WebRTC or WebTransport"),
             r("raw-bridge", r"\bpostMessage\b|\bwindow\s*\.\s*parent\b", "postMessage or window.parent"),
             r(
                 "navigates",
@@ -1063,7 +1367,7 @@ fn check_code(loaded: &Folder, declared: &[String], listens: bool, registry: &Re
                 // A match inside a comment or a string is reported too: telling them apart is what a hiding trick aims at.
                 c.error(rule, Some(rel), Some(lines.at(m.start())), format!("{msg} (Comments and text count too.)"));
             }
-            let tags = if *kind == Kind::Html { html_tags(text) } else { Vec::new() };
+            let tags = if *kind == Kind::Html { all_tags(text) } else { Vec::new() };
             for (at, js) in script_regions(text, *kind, &tags) {
                 for off in location_navigations(js) {
                     let line = lines.at(at + off);
@@ -1103,6 +1407,9 @@ fn check_code(loaded: &Folder, declared: &[String], listens: bool, registry: &Re
         if *kind == Kind::Html {
             let base = rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
             for named in script_srcs(raw).into_iter().chain(link_hrefs(raw, true)) {
+                if named.starts_with('/') && !named.starts_with("//") {
+                    c.error("absolute-path", Some(rel), None, format!("The page names \"{named}\". A path that starts with / leaves the dashboard on Windows, where the host serves it from http://govbot-dash.localhost/<id>/, so it would be blocked there. Write it relative to the page (\"{}\").", named.trim_start_matches('/')));
+                }
                 let Some(path) = resolve(base, &named) else { continue };
                 if !path.is_empty() && path != SDK_FILE && !loaded.files.contains_key(&path) {
                     c.error("missing-file", Some(rel), None, format!("The page names \"{named}\" but it is not in the dashboard folder (or its name starts with a dot, which the host never serves)."));

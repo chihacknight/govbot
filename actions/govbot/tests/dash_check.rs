@@ -662,7 +662,11 @@ fn hidden_files_are_not_read_and_a_page_that_names_one_is_missing_a_file() {
     // a root-relative name is the folder's root under the host, and is read
     let (_t4, d4) = edit("clean", "index.html", |s| s.replace("<title>", "<script src=\"/app.js\"></script><title>"));
     fs::write(d4.join("app.js"), "fetch('x')").unwrap();
-    assert!(has(&check(&d4, &registry()), "uses-fetch"));
+    let r4 = check(&d4, &registry());
+    assert!(has(&r4, "uses-fetch"));
+    // ...but on Windows it leaves the dashboard, so it is an error of its own
+    assert!(has(&r4, "absolute-path"), "{}", r4.render());
+    assert!(!has(&page_with(|s| s.replace("<title>", "<script src=\"//cdn.example/x.js\"></script><title>")), "absolute-path"));
 }
 
 #[test]
@@ -716,4 +720,103 @@ fn webrtc_has_its_own_rule_and_octal_escapes_are_decoded() {
     assert!(has(&with_script("new WebTransport('x')"), "uses-webrtc"));
     assert!(has(&with_script("self['RTC\\120eerConnection']"), "uses-webrtc"));
     assert!(!has(&with_script("new RTCPeerConnection({})"), "uses-network"));
+}
+
+// ---------- round 5: the third review of dash/sdk ----------
+
+#[test]
+fn ordinary_javascript_cannot_throw_the_location_reader_off() {
+    for code in [
+        "var s = `${location = \"x.html\"}`;",
+        "for (const location of []) {}\nlocation = \"x.html\";",
+        "String(location)\n{ location = \"x.html\" }",
+        "String()\n{ var location = \"x.html\" }",
+        "if (1) /'/.test(''); location = 'x.html';",
+        "var a = 1, b; b = a++ / 2; location = 'x.html'; var c = 1 / 2;",
+        "<!-- `\nlocation = 'x.html';\n// `",
+        "var t = `a ${1} b ${'}'} c`; location = 'x.html';",
+        "location /* a note */ = 'x.html';",
+        "(location) = 'x.html';",
+        "location.search = '?x';",
+        "for (location in { a: 1 }) {}",
+        "location.assign('x.html');",
+    ] {
+        assert!(has(&with_script(code), "navigates"), "{code}");
+    }
+}
+
+#[test]
+fn an_own_variable_called_location_and_plain_reads_are_not_errors() {
+    for code in [
+        "var here = location.href; var s = location.search;",
+        "try { run(); } catch (location) { location = 1; }",
+        "for (const location of []) { location.x = 1; }",
+        "var t = `location = 1 and ${1 + 1}`;",
+        "function f(location) { location = 2; return location; }",
+        "const g = (location) => { location = 2; };",
+        "var o = { go(location) { location = 3; } };",
+        "var d = 4 / 2; var r = /a'b/.test('x'); var e = `x`;",
+        "function f() { var location = 1; return `${location}` + location; }",
+    ] {
+        let r = with_script(code);
+        assert!(!has(&r, "navigates"), "{code}\n{}", r.render());
+    }
+}
+
+#[test]
+fn a_script_is_found_whatever_the_html_around_it_looks_like() {
+    for html in [
+        "<!-- <a title=\" -->\n<script>location = 'x.html'</script>\n<!-- \" -->",
+        "<noscript><p title=\"</noscript><script>location = 'x.html'</script>\"></noscript>",
+        "<svg><title><script>location = 'x.html'</script></title></svg>",
+        "<script>var s = \"</scripts>\"; location = 'x.html';</script>",
+        "<a href=\"&#1;javascript:location='x.html'\">x</a>",
+        "<a href=\"&#x20;&#10;JaVaScRiPt&colon;location='x.html'\">x</a>",
+        "<SCRIPT\n>location = 'x.html'</SCRIPT >",
+    ] {
+        let r = page_with(|s| s.replace("<title>", &format!("{html}<title>")));
+        assert!(has(&r, "navigates"), "{html}\n{}", r.render());
+    }
+    // text that is only a comment or a plain word is not a script
+    let r = page_with(|s| s.replace("<title>", "<p>the scripts and the script tag</p><title>"));
+    assert!(!has(&r, "navigates"), "{}", r.render());
+}
+
+#[test]
+fn script_srcs_are_read_from_scripts_a_tokenizer_would_hide() {
+    let r = page_with(|s| s.replace("<title>", "<svg><title><script src=\"nowhere.js\"></script></title></svg><title>"));
+    assert!(has(&r, "missing-file"), "{}", r.render());
+}
+
+#[test]
+fn webrtc_is_read_the_way_the_host_reads_it() {
+    let with_file = |name: &str, body: &str| {
+        let (_t, d) = edit("clean", "index.html", |s| s);
+        if let Some((dir, _)) = name.rsplit_once('/') {
+            fs::create_dir_all(d.join(dir)).unwrap();
+        }
+        fs::write(d.join(name), body).unwrap();
+        check(&d, &registry())
+    };
+    for (name, body) in [
+        ("notes.txt", "new RTCPeerConnection()"),
+        ("notes.md", "WebTransport"),
+        (".hidden/x.txt", "RTCDataChannel"),
+        ("a.js", "var e = RTCPeerConnectionIceEvent;"),
+        ("b.js", "var x = '&#82;TCPeerConnection';"),
+        ("c.png", "RTCPeerConnection"),
+        ("d.js", "self['RTC\\120eerConnection']"),
+        ("e.js", "self['\\u0052TCDataChannel']"),
+    ] {
+        let r = with_file(name, body);
+        assert!(has(&r, "uses-webrtc"), "{name}: {}", r.render());
+    }
+    // other words are fine
+    assert!(!has(&with_file("ok.txt", "an RTC clock and a peer connection"), "uses-webrtc"));
+    // the finding names the file and gives one line per file
+    let r = with_file("n.txt", "x\nRTCPeerConnection\nRTCPeerConnection");
+    let f: Vec<_> = r.findings.iter().filter(|f| f.rule == "uses-webrtc").collect();
+    assert_eq!(f.len(), 1);
+    assert_eq!(f[0].file.as_deref(), Some("n.txt"));
+    assert_eq!(f[0].line, Some(2));
 }

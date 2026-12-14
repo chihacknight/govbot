@@ -300,8 +300,8 @@ fn dev_server(url: &tauri::Url) -> bool {
 
 /// Names a dashboard may not use at all: WebRTC and WebTransport reach the network past
 /// `connect-src` (no shipping engine enforces `webrtc 'block'`). The same names as the WebRTC entry
-/// of `govbot dash check`'s `uses-network` rule (actions/govbot/src/dash_check.rs); a substring
-/// match, so `webkitRTCPeerConnection` counts too.
+/// of `govbot dash check`'s `uses-webrtc` rule (actions/govbot/src/dash_check.rs `webrtc_pass`), which
+/// reads every file the same way: a substring match, so `webkitRTCPeerConnection` counts too.
 const WEBRTC: [&str; 3] = ["RTCPeerConnection", "RTCDataChannel", "WebTransport"];
 
 /// Run first in every frame of the window, the app's own page, every dashboard frame and every
