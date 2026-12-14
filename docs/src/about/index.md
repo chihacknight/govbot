@@ -14,11 +14,11 @@
 <section id="mission" class="gl-sec">
 <div class="gl-wrap gl-narrow">
 <h2 class="gl-h2">What Govbot does</h2>
-<p class="gl-p gl-long">Our mission: empower people to keep their government accountable with data they can trust. Type your address and pick the issues you care about. Govbot shows you who represents you, how involved each of them has been on those issues, and who funds them. Every vote and bill links to the official record it came from.</p>
+<p class="gl-p gl-long">Our mission: empower people to keep their government accountable with data they can trust. Type your address and pick the issues you care about. Govbot shows you who represents you, how involved each of them has been on those issues, and who funds them, and always gives you the source: every vote and bill links to the official record it came from.</p>
 <p class="gl-p gl-long">It is citizen powered: volunteers at ChiHackNight build it in the open, and it stands on data others work hard to collect (<a href="https://openstates.org" target="_blank" rel="noopener">Open States</a>, <a href="https://datamade.us" target="_blank" rel="noopener">DataMade</a>, the <a href="https://www.federalregister.gov" target="_blank" rel="noopener">Federal Register</a> and <a href="https://www.fec.gov" target="_blank" rel="noopener">the FEC</a>), credited by name. It is ethical AI: it runs on your own computer, and the AI part is small and local.</p>
 <h3 class="gl-h3">Our values</h3>
 <ul class="gl-list">
-<li><b>Data You Can Trust.</b> Every vote and bill links to the official record it came from.</li>
+<li><b>Data You Can Trust.</b> Govbot always gives you the source. Every vote and bill links to the official record it came from.</li>
 <li><b>P2P Citizen Powered.</b> Built in the open by volunteers.</li>
 <li><b>Ethical AI.</b> Energy-efficient and fully local.</li>
 </ul>

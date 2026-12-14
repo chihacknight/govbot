@@ -5,7 +5,7 @@
 <div class="cl-hero">
 <div>
 <div class="cl-app"><div><h1 class="cl-app-name">Audit Your Government</h1><div class="cl-app-by">By volunteers at ChiHackNight</div></div></div>
-<p class="cl-tag">Give your politicians a report card and track the issues you care about. Ask Claude or ChatGPT about what you find, or build your own dashboards. Every vote and bill links to its official record.</p>
+<p class="cl-tag">Give your politicians a report card and track the issues you care about. Ask Claude or ChatGPT about what you find, or build your own dashboards. Govbot always gives you the source: every vote and bill links to its official record.</p>
 <ol class="gl-paths">
 <li><b>Get Govbot Desktop.</b> Download and analyze government data from every state and Congress.</li>
 <li><b>Audit your elected officials.</b> Build your own dashboard of how they vote on the issues you care about.</li>
@@ -35,7 +35,7 @@
 
 <section class="gl-proof" aria-label="Govbot's values">
 <div class="gl-wrap gl-proof-grid gl-proof-3">
-<div class="gl-proof-cell"><span class="gl-num is-word">Data You Can Trust</span><span class="gl-num-label">Every vote and bill links to the official record it came from.</span></div>
+<div class="gl-proof-cell"><span class="gl-num is-word">Data You Can Trust</span><span class="gl-num-label">Govbot always gives you the source. Every vote and bill links to its official record.</span></div>
 <div class="gl-proof-cell"><span class="gl-num is-word">P2P Citizen Powered</span><span class="gl-num-label">Built in the open by volunteers at ChiHackNight for four years.</span></div>
 <div class="gl-proof-cell"><span class="gl-num is-word">Ethical AI</span><span class="gl-num-label">Energy-efficient and fully local. It runs even on a Raspberry Pi.</span></div>
 </div>
