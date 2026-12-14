@@ -84,7 +84,7 @@ pub const DEFAULT_OVERLAP_WORDS: usize = 22;
 /// unchanged passages are kept). 2: the overlap never carries more than `overlap_words`.
 /// 3: "Section N" is a heading only in a heading's shape, not mid-sentence. 4: text read from
 /// `substance.jsonl` (two_branch repos), and more states' version names ranked.
-pub const CHUNKER_VERSION: u32 = 4;
+pub const CHUNKER_VERSION: u32 = 5;
 
 /// The documented defaults, overlap included.
 impl Default for Options {

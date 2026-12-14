@@ -206,6 +206,17 @@ fn is_pinned(model_dir: &Path, local: &str, sha256: &str) -> anyhow::Result<bool
     Ok(true)
 }
 
+/// The model's files in `model_dir` if both are already there and are the pinned ones (hash
+/// checked, or noted as checked before); `None` otherwise. Never downloads.
+pub fn pinned_model_files_present(model_dir: &Path) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    for (_, local, sha256) in MODEL_FILES {
+        if !is_pinned(model_dir, local, sha256).unwrap_or(false) {
+            return None;
+        }
+    }
+    Some((model_dir.join("model.onnx"), model_dir.join("tokenizer.json")))
+}
+
 /// The embedding model's files in `model_dir` (`model.onnx`, `tokenizer.json`), downloaded
 /// from [`MODEL_COMMIT`] and checked against their SHA-256 before they are kept. Files already
 /// there (an older govbot downloaded them from `main` without a check) are checked once too. One

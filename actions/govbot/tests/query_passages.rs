@@ -226,3 +226,53 @@ fn reads_bill_text_from_substance_jsonl() {
     let out = passages(data.path(), &["--jurisdiction", "wy", "--session", "2025", "--text", "aquifer surcharge"]);
     assert_eq!(out["truncation"]["total_matching"], 0, "{out}");
 }
+
+/// A bill whose original is on disk next to its `substance.jsonl` (older layouts have both):
+/// the line's redline caveat still counts, though the original has no "Visual Markup" header.
+#[test]
+fn redline_comes_from_the_line_when_the_original_is_on_disk() {
+    let data = common::data_folder();
+    let bill = data.path().join("repos/wy-legislation").join(govbot::layout::state_dir("wy")).join("sessions/2025/bills/HB0001");
+    let original = "country:us/state:wy/sessions/2025/bills/HB0001/files/HB0001_Enrolled.html";
+    std::fs::create_dir_all(bill.join("files")).unwrap();
+    std::fs::write(bill.join("files/HB0001_Enrolled.html"), "<html>plain, no header</html>").unwrap();
+    let line = serde_json::json!({
+        "bill": "wy~2025~HB0001", "id": "state_text:sha256:x", "source": "state_text", "status": "have",
+        "label": "Enrolled", "version": "Enrolled", "date": "2025-03-01",
+        "text": "Section 1. The groundwater pumping fee is twelve dollars.",
+        "original": { "branch": "files", "path": original, "sha256": "0" },
+        "caveats": [{ "code": "deleted_words_unmarked", "says": "..." }],
+    });
+    std::fs::write(bill.join("substance.jsonl"), line.to_string() + "\n").unwrap();
+    assert!(govbot(data.path(), &["index", "bills", "--stage", "bm25"]).status.success());
+    let out = passages(data.path(), &["--jurisdiction", "wy", "--session", "2025", "--text", "groundwater pumping fee"]);
+    let r = &out["results"][0];
+    assert_eq!(r["citation"]["path"], original, "{out}");
+    assert_eq!(r["redline"], true, "{out}");
+}
+
+/// An `original.path` that leaves the bill's `files/` folder (from a data repo, so untrusted)
+/// is not cited and not opened: the passage cites `substance.jsonl` itself.
+#[test]
+fn an_original_path_out_of_the_bill_is_not_followed() {
+    let data = common::data_folder();
+    let bill = data.path().join("repos/wy-legislation").join(govbot::layout::state_dir("wy")).join("sessions/2025/bills/HB0001");
+    let lines: Vec<String> = ["/etc/hostname", "country:us/state:wy/sessions/2025/bills/HB0002/files/other.html"]
+        .iter()
+        .enumerate()
+        .map(|(i, path)| {
+            serde_json::json!({
+                "bill": "wy~2025~HB0001", "id": format!("state_text:{i}"), "source": "state_text", "status": "have",
+                "label": "Enrolled", "version": "Enrolled", "date": format!("2025-03-0{}", i + 1),
+                "text": "Section 1. The groundwater pumping fee is twelve dollars.",
+                "original": { "branch": "files", "path": path, "sha256": "0" }, "caveats": [],
+            })
+            .to_string()
+        })
+        .collect();
+    std::fs::write(bill.join("substance.jsonl"), lines.join("\n") + "\n").unwrap();
+    assert!(govbot(data.path(), &["index", "bills", "--stage", "bm25"]).status.success());
+    let out = passages(data.path(), &["--jurisdiction", "wy", "--session", "2025", "--text", "groundwater pumping fee"]);
+    let path = out["results"][0]["citation"]["path"].as_str().unwrap();
+    assert!(path.ends_with("HB0001/substance.jsonl"), "{out}");
+}
