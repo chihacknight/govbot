@@ -23,11 +23,18 @@ fn git(args: &[&str]) -> Option<String> {
 
 /// `govbot dash check` knows the catalogs the repo lists, so it can check a dashboard with no
 /// flags: copy `catalogs/data.json` into OUT_DIR for `include_str!` (empty when this checkout
-/// has none, and the check then says so and asks for --catalogs).
+/// has none, and the check then says so and asks for --catalogs). A present file that does not
+/// parse stops the build.
 fn embed_catalog_registry() {
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("embedded_catalogs.json");
     let src = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join("../../catalogs/data.json");
     let text = std::fs::read_to_string(&src).unwrap_or_default();
+    // A file that is there but is not a registry would only fail later, as "no registry", at run
+    // time; fail the build instead, where whoever broke it sees it.
+    if src.exists() {
+        let ok = serde_json::from_str::<serde_json::Value>(&text).is_ok_and(|v| v.get("dataset").is_some_and(|d| d.is_array()));
+        assert!(ok, "{} is not a catalog registry (JSON with a \"dataset\" list); `govbot dash check` embeds it", src.display());
+    }
     std::fs::write(out, text).expect("write embedded_catalogs.json");
     // Watch the file once it exists, else the `catalogs` folder if there is one (a path that does
     // not exist would rebuild on every build, and a folder is scanned whole, so never the repo

@@ -77,9 +77,20 @@ already publish (`schemas/*.data.json`). Every dataset uses the standard fields 
 ## 3. The bridge
 
 A dashboard runs in `<iframe sandbox="allow-scripts">` served from `govbot-dash://<id>/` with
-`default-src govbot-dash:; script-src govbot-dash: 'unsafe-inline'; style-src govbot-dash: 'unsafe-inline'; img-src govbot-dash: data:; connect-src 'none'; frame-src 'none'; form-action 'none'`.
+`default-src govbot-dash://<id>; script-src govbot-dash://<id> 'unsafe-inline'; style-src govbot-dash://<id> 'unsafe-inline'; img-src govbot-dash://<id> data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`
+(`<id>` is the dashboard's own id, so one dashboard cannot load another's scripts).
 It has no network, no same-origin access and no Tauri IPC. It talks to the host only with
 `postMessage`, through `govbot.js` (ship it in every dashboard; never hand-roll the messages).
+
+What the host must also do, because `dash check` reads text and cannot promise anything about what a
+browser runs:
+
+- Serve every text file with `Content-Type: ...; charset=utf-8` and `X-Content-Type-Options: nosniff`,
+  so the browser reads the same text the check read (the check rejects other charsets and NUL/ESC bytes).
+- Block WebRTC (`webrtc 'block'` in the webview's policy, or turn it off where the webview allows):
+  `connect-src 'none'` does not cover it. Turn off DNS prefetch and preconnect too: in WebView2 a
+  `<link rel=dns-prefetch|preconnect>` is not stopped by the CSP, and script can build one.
+- Refuse every navigation of the frame away from `govbot-dash://<id>/` (see the end of this section).
 
 Every message is an object with `govbot: 1`. Requests carry an `id` (a string the dashboard
 picks); the host answers each with the same `id`:
@@ -145,12 +156,23 @@ shown with a source. `govbot dash check <folder> [--catalogs FILE] [--json]` che
 - **Code:** read from the text, comments and strings included (they cannot be told apart from
   code by a scan, and a hiding trick aims at exactly that). Errors: `fetch(`, `XMLHttpRequest`,
   `WebSocket`, `EventSource`, `sendBeacon`, `importScripts`, WebRTC, WebTransport; any `http(s)://`
-  or `//host` address (the SVG namespace aside); hand-written `postMessage` or `window.parent`;
-  navigation: `window.open`, `location` changes, `top`/`parent` access, a meta refresh; a
-  `govbot.query` for a catalog `dashboard.json` does not declare. Every file in the folder is
-  read, whatever its extension, except plain pictures, fonts and media (unless a page names one as
-  a script or stylesheet); a file that cannot be read, is over 2 MiB, is a link or a pipe is an
-  error, not a skip. UTF-16 files are decoded as a browser would.
+  or `//host` address (XML namespaces aside); hand-written `postMessage` or `window.parent`;
+  navigation: `window.open`, `location` changes, `top`/`parent` access, `navigation.navigate`, a
+  meta refresh; a `govbot.query` for a catalog `dashboard.json` does not declare. A bare `open(` or
+  `location` counts only in script text (a script, an `on...=` attribute, a `javascript:` address),
+  so a sentence or a `data-location` attribute is fine; a variable of your own called `location`
+  or `open` declared inside a function (or with `let`/`const`) is fine too, but a top-level
+  `var location` is the page's own `location` and is an error. Entities (`&#104;`) and `\u0068`
+  escapes are decoded before the scan. A file with a NUL or ESC character, or a charset other
+  than UTF-8, is `bad-encoding`.
+  Every file in the folder is read, whatever its extension, except plain pictures, fonts, media and
+  notes (`.md`, `.txt`: a copy of the guides or a `REQUEST.md` is not code) unless a page names one
+  as a script (`<script src>`) or a stylesheet (`<link rel=stylesheet|modulepreload>`; a favicon or
+  a preloaded font is not read). A file that cannot be read, is over 2 MiB, is a link or a pipe is an
+  error, not a skip, and links and pipes are never opened. UTF-16 files are decoded as a browser would.
+  **The check catches the literal forms only.** Plain code that builds the same thing in pieces (a
+  script-made `<a>` and `.click()`, `location` reached through a variable, an address split in a way
+  the scan does not join) passes; the host's navigation guard and the CSP are the real fence.
 - **Numbers** ("every number goes through `govbot.show`"), read from text, not proven: an error
   when the page calls `govbot.query` but never `govbot.show`, writes a count or total into the
   page by hand (`textContent = rows.length`), or has an element whose whole text is a bare
