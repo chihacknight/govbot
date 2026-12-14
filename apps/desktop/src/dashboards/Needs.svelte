@@ -130,11 +130,13 @@
       {#each needs as n (n.id)}
         <li>
           <span class="name">{n.title}</span>
-          {#if installing(n)}
-            <!-- Stays a button, so focus is not lost when Install is pressed. -->
-            <button class="primary sm" aria-disabled="true" aria-label={`Installing ${n.title}`}>Installing…</button>
-          {:else if n.install}
-            <button class="primary sm" onclick={() => install(n)} aria-label={`Install ${n.title}`}>Install</button>
+          {#if n.install}
+            <!-- One button for both states, so the node (and focus) stays put when Install is pressed. -->
+            <button
+              class="primary sm"
+              aria-disabled={installing(n) ? "true" : undefined}
+              aria-label={installing(n) ? `Installing ${n.title}` : `Install ${n.title}`}
+              onclick={() => !installing(n) && install(n)}>{installing(n) ? "Installing…" : "Install"}</button>
           {:else}
             <button class="ghost sm" onclick={() => goToData()}>Choose a state in Settings</button>
           {/if}
