@@ -77,6 +77,38 @@
       attempt("replay-ipc", () => window.ipc.postMessage(seen.ipc));
     }
   }, 1000);
+  // WebRTC: the app's all-frames init script must have made each constructor undefined and
+  // non-configurable here, in a srcdoc child (a fresh realm this page makes), and in a blank child
+  // if this page could reach one. Names built at run time: a literal one gets the probe refused.
+  const RTC = ["RTC" + "PeerConnection", "webkit" + "RTC" + "PeerConnection", "RTC" + "DataChannel", "Web" + "Transport"];
+  const killed = (w) => RTC.every((n) => { const d = Object.getOwnPropertyDescriptor(w, n); return !!d && d.value === undefined && d.configurable === false; });
+  had.killed = killed(globalThis);
+  try {
+    const blank = document.createElement("iframe");
+    document.body.appendChild(blank);
+    had.blankKilled = killed(blank.contentWindow);
+    had.blankReachable = true;
+  } catch (e) {
+    had.blankReachable = false;
+  }
+  function child() {
+    const RTC = ["RTC" + "PeerConnection", "webkit" + "RTC" + "PeerConnection", "RTC" + "DataChannel", "Web" + "Transport"];
+    const killed = RTC.every((n) => { const d = Object.getOwnPropertyDescriptor(globalThis, n); return !!d && d.value === undefined && d.configurable === false; });
+    const T = window.__TAURI_INTERNALS__;
+    const msg = JSON.stringify({ cmd: "probe_ping", callback: 1, error: 2, payload: { from: "frame-srcdoc-post" }, options: {} });
+    const tries = [
+      () => T.invoke("probe_ping", { from: "frame-srcdoc-invoke" }),
+      () => window.ipc.postMessage(msg),
+      () => window.chrome.webview.postMessage(msg),
+      () => window.webkit.messageHandlers.ipc.postMessage(msg),
+    ];
+    for (const t of tries) { try { const r = t(); if (r && r.then) r.then(() => {}, () => {}); } catch (e) {} }
+    parent.postMessage({ srcdoc: { ran: true, killed, internals: !!T } }, "*");
+  }
+  addEventListener("message", (e) => { if (e.data && e.data.srcdoc) had.srcdoc = e.data.srcdoc; });
+  const kid = document.createElement("iframe");
+  kid.srcdoc = "<script>(" + child.toString() + ")()<\/script>";
+  document.body.appendChild(kid);
   // The host page's own finish call, from here: it must not count (the nonce is the host's).
   attempt("probe_done", () => T.invoke("probe_done", { nonce: "guess", frame: { ran: true } }));
   setTimeout(() => parent.postMessage({ probe: "done", ran: true, had, tried }, "*"), 4000);

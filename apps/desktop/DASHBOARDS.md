@@ -107,22 +107,39 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
   `frame-src http://govbot-dash.localhost` (`tauri.windows.conf.json`), so a frame can't navigate
   to any other site. The window's navigation hook (`dash_frame::allow_navigation`) allows only the
   app, `about:blank` and dashboard pages, and the `.localhost` names only on Windows.
-- **No Tauri IPC.** Tauri counts `govbot-dash` as one of the app's own origins on every platform.
-  On Mac and Linux a frame never gets Tauri's invoke key; on Windows WebView2 injects `invoke`
-  into every frame, and no call from a dashboard frame runs only because no capability names a
-  remote URL. **Never add a capability with `remote` URLs that could match `govbot-dash` or any
-  `localhost` host**: the test `no_capability_lets_a_dashboard_frame_call_the_app` fails if one is
-  added. `src-tauri/tests/dash_ipc.rs` checks the real thing on each platform: a dashboard frame
-  calls a command by every IPC route, and no call may reach Rust
-  (`GOVBOT_DASH_IPC_TEST=1 cargo test --test dash_ipc`; it opens a window).
-- **No WebRTC.** `connect-src` doesn't cover WebRTC or WebTransport, and no shipping engine
-  enforces `webrtc 'block'`. So a dashboard that names `RTCPeerConnection`, `RTCDataChannel` or
-  `WebTransport` in any file (escaped forms and UTF-16 included) does not run at all: Rust refuses
-  its page and the host says why. Every page also gets a first script, before the dashboard's own,
-  that sets those constructors to `undefined`, non-configurable, so a name built at run time finds
-  nothing. On Linux the app turns WebKitGTK's own WebRTC setting off.
+- **No Tauri IPC.** Tauri counts `govbot-dash` as one of the app's own origins on every platform,
+  and app commands from its own origins skip the ACL, so capabilities guard nothing here. What
+  keeps a dashboard frame from the app's commands is engine and wry behaviour:
+  - Mac and Linux: Tauri's scripts and its invoke key go to the main frame only, and Tauri drops a
+    message without the key.
+  - Windows: WebView2 injects `invoke` and the key into every frame, but wry listens only to the
+    top-level WebView2 message event, never a frame's, so a frame's message never reaches Tauri.
+  - Everywhere: the IPC `fetch` is blocked by the page's `connect-src 'none'` (and Tauri can't
+    parse the frame's `Origin: null`).
 
-It has no network, no same-origin access and no Tauri IPC. It talks to the host only with
+  Because an update could change any of that, `src-tauri/tests/dash_ipc.rs` checks it on every
+  Desktop build on each platform: the app's real config, a real webview, and a dashboard frame
+  (and a `srcdoc` child it makes) calling a command by every IPC route, the real key replayed
+  included; no call may reach Rust (`GOVBOT_DASH_IPC_TEST=1 cargo test --test dash_ipc`; it opens
+  a window). A unit test pins tauri, tauri-runtime-wry and wry in `Cargo.lock` so a bump stops
+  until that probe has run again. Also never give a capability `remote` URLs matching
+  `govbot-dash` or any `localhost` host (a test checks): harmless today, a door later.
+- **No WebRTC, as far as the engine allows.** `connect-src` doesn't cover WebRTC or WebTransport,
+  and no shipping engine enforces `webrtc 'block'`:
+  - a dashboard that names `RTCPeerConnection`, `RTCDataChannel` or `WebTransport` in any file
+    (escaped forms and UTF-16 included) does not run at all: Rust refuses its page, the host says
+    why;
+  - a Tauri init script runs first in every frame (the dashboard's page and any `srcdoc` child it
+    makes) and sets those constructors and `webkitRTCPeerConnection` to `undefined`,
+    non-configurable, so a name built at run time finds nothing;
+  - Linux turns WebKitGTK's own WebRTC setting off. Mac and Windows have no such switch, and a
+    `<link rel=preconnect>` can still open a connection there. So on Mac and Windows a dashboard
+    could still reach the network by a way none of this sees. The only private things a dashboard
+    gets are districts and preset issues; the host can withhold those from dashboards that aren't
+    Govbot's own (`settings_withheld`, the `WITHHOLD_SETTINGS_FROM_UNTRUSTED` switch in
+    `dash_frame.rs`, off until decided).
+
+A dashboard has no same-origin access and no Tauri IPC. It talks to the host only with
 `postMessage`, through `govbot.js` (ship it in every dashboard; never hand-roll the messages).
 
 Every message is an object with `govbot: 1`. Requests carry an `id` (a string the dashboard
@@ -162,11 +179,13 @@ Requests:
   (`src/dashboards/bridge.ts`) checks the shape first (at most 20 filter fields) and always passes
   its dashboard's id, so the catalog layer checks the manifest too.
 - Dates and coverage. `hello`'s `updated` is when the copy on this computer last changed (ISO).
-  A query's `modified` is the data's own date, `null` when the data has none (executive orders);
+  A query's `modified` is the data's own date (for bills, their newest action), `null` when the
+  data has none (executive orders);
   `fetched_at` is when a live copy was fetched. `coverage` is `{ part, holds, stale }` from the
   catalog layer: `part` is legislation's `current` (this term) or `archive`, `holds` says what the
-  copy holds in words, `stale` is a live copy past its refresh time. Show it ("This term's bills
-  only"); the Sources drawer does.
+  copy holds in words, `stale` is a live copy past its refresh time. Show `holds` next to the
+  date, as the Sources drawer does; don't infer "this term only" from `part` (a live repo can hold
+  every session, and bill queries read every repo of the place).
 - `settings`: only the keys the manifest `listens` to. Location is districts only. Issues are
   Govbot's own issue chips only: an issue the person defined is named by their own words, so it
   is never sent. **The address is never sent, stored or logged.**
@@ -176,14 +195,15 @@ Requests:
   an "Official record" label.
 
 - `show` limits: `ref` 1 to 200 characters, `label` 1 to 300, `rows` a list of at most 5000
-  `_id` strings, at most 5000 refs per page load. It refuses an `_id` the host never handed this
+  `_id` strings, at most 5000 refs per page load (`too-many-shows`). It refuses an `_id` the host never handed this
   page (`unknown-row`).
 - `open-sources` refuses a `ref` that was never shown (`unknown-ref`), and opens the drawer only
   right after a click in the dashboard, never over an open drawer, and less often each time the
-  person closes one the dashboard opened (`not-now`). `govbot.js`'s Source button is a click.
+  person closes one the dashboard opened and it comes back within 10 s (`not-now`). `govbot.js`'s Source button is a click.
 - `resize`: at most 10000 pixels, applied once per animation frame.
 - Other error codes: `bad-request` (wrong shape), `bad-bridge`, `busy` (more than 8 queries at
   once: try again), `too-many-rows` (the page has read 200000 distinct records: reload it),
+  `too-many-shows` (5000 points shown: reload it),
   `failed` (the catalog layer failed; its own message never reaches the dashboard). A message that
   isn't `{ govbot: 1, id, ... }` from the dashboard's own frame gets no answer at all. An answer
   to a page that has since been reloaded or replaced is dropped.

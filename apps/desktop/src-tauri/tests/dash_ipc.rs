@@ -5,7 +5,9 @@
 //! capabilities, a real webview, the real `govbot-dash` handler, and a page holding the
 //! `ipc-probe` dashboard (`tests/fixtures/dashboards/ipc-probe`) in the host's sandboxed frame. The
 //! frame calls `probe_ping` by every IPC route there is; the page calls it once as a control.
-//! It passes when the control reached Rust and nothing from the frame did.
+//! It passes when the control reached Rust and nothing from the frame did. It also checks the
+//! all-frames WebRTC removal (`dash_frame::frame_guard`): in the frame, in a `srcdoc` child the
+//! frame makes (which tries the IPC routes too), and in a blank child if the frame can reach one.
 //!
 //! It opens a window, so it runs only with `GOVBOT_DASH_IPC_TEST=1` (Linux needs a display, e.g.
 //! `xvfb-run`). Run it on every Desktop build on each platform, not only on Tauri or wry updates:
@@ -34,6 +36,11 @@ fn probe_done(nonce: String, frame: serde_json::Value) {
     let from_frame: Vec<&String> = calls.iter().filter(|c| c.as_str() != "main").collect();
     let control = calls.iter().any(|c| c == "main");
     let ran = frame.get("ran").and_then(|v| v.as_bool()) == Some(true);
+    let had = &frame["had"];
+    let webrtc_gone = had["killed"] == true
+        && had["srcdoc"]["ran"] == true
+        && had["srcdoc"]["killed"] == true
+        && (had["blankReachable"] == false || had["blankKilled"] == true);
     println!("what the frame had and tried: {frame}");
     println!("calls that reached Rust: {calls:?}");
     let verdict = if !control {
@@ -42,8 +49,10 @@ fn probe_done(nonce: String, frame: serde_json::Value) {
         "FAIL: the dashboard frame never ran its tries"
     } else if !from_frame.is_empty() {
         "FAIL: a dashboard frame reached the app's commands"
+    } else if !webrtc_gone {
+        "FAIL: WebRTC constructors are still there in a dashboard frame or a child it made"
     } else {
-        "pass: no call from the dashboard frame reached Rust"
+        "pass: no call from the dashboard frame reached Rust, and WebRTC is gone in it and its children"
     };
     println!("dash_ipc: {verdict}");
     std::process::exit(if verdict.starts_with("pass") { 0 } else { 1 });
@@ -99,6 +108,7 @@ addEventListener("message", (e) => {{ if (e.data && e.data.probe === "done") rep
         .register_uri_scheme_protocol("probe-host", move |_ctx, _req| {
             tauri::http::Response::builder().header("Content-Type", "text/html; charset=utf-8").body(page.clone().into_bytes()).unwrap()
         })
+        .plugin(desktop_lib::dash_frame::frame_guard())
         .invoke_handler(tauri::generate_handler![probe_ping, probe_done])
         .setup(move |app| {
             let url = if windows { "http://probe-host.localhost/" } else { "probe-host://localhost/" };

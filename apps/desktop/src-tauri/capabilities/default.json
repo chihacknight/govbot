@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window. Never give any capability remote URLs that could match govbot-dash or any localhost host: on Windows every dashboard frame holds Tauri's invoke, and such a capability would let dashboards run the app's commands. The test no_capability_lets_a_dashboard_frame_call_the_app in src/dash_frame.rs fails if one is added.",
+  "description": "Capability for the main window. Dashboard frames are kept from the app's commands by the engine and wry (tests/dash_ipc.rs checks on every build), not by capabilities: Tauri treats govbot-dash as the app's own origin and skips the ACL. Still never add remote URLs matching govbot-dash or any localhost host here (dash_frame test no_capability_lets_a_dashboard_frame_call_the_app).",
   "windows": [
     "main"
   ],

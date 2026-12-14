@@ -13,7 +13,17 @@ export type Manifest = {
   name: string;
   catalogs: { id: string; required?: boolean }[];
   listens?: string[];
+  /** From Rust: `built-in` (Govbot's own, by content) or `untrusted` (registry or Claude-built). */
+  trust?: "built-in" | "untrusted";
+  /** From Rust: send this dashboard no settings (the Q55 switch, src-tauri/src/dash_frame.rs). */
+  settings_withheld?: boolean;
 };
+
+/** The manifest as the bridge honours it: a dashboard whose settings are withheld listens to
+ *  nothing, so `settings` answers `{}`, no settings event goes out and `hello` lists no listens. */
+export function effectiveManifest<M extends Manifest>(m: M): M {
+  return m.settings_withheld ? { ...m, listens: [] } : m;
+}
 
 /** What a catalog's copy on this computer covers, in the catalog layer's words: `part` is
  *  legislation's `current` (this term) or `archive`, `holds` says what is in it ("This term's
@@ -311,7 +321,7 @@ export function createBridge(deps: HostDeps, ledger = new Ledger()) {
     }
     const unknown = rows.find((r) => !ledger.rows.has(r));
     if (unknown !== undefined) return fail("unknown-row", `${unknown.slice(0, 64)} is not a row this dashboard was given`);
-    if (!ledger.shown.has(msg.ref) && ledger.shown.size >= LIMITS.shows) return fail("busy", "Too many points shown");
+    if (!ledger.shown.has(msg.ref) && ledger.shown.size >= LIMITS.shows) return fail("too-many-shows", `This page has shown ${LIMITS.shows} points; reload it to start again`);
     ledger.shown.set(msg.ref, { ref: msg.ref, label: msg.label, rows: [...new Set(rows as string[])] });
     return {};
   }

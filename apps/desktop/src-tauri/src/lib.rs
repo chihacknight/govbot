@@ -1202,6 +1202,7 @@ pub fn run() {
         // Installed dashboards' files, for their sandboxed frames (dash_frame.rs). Off the main
         // thread: a read must never stall the window.
         .plugin(dash_frame::navigation_guard())
+        .plugin(dash_frame::frame_guard())
         .register_asynchronous_uri_scheme_protocol(dash_frame::SCHEME, |_ctx, req, responder| {
             std::thread::spawn(move || responder.respond(dash_frame::respond(&workspace(), &req, cfg!(windows))));
         })

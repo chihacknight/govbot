@@ -36,6 +36,8 @@ getrandom = "0.3"
 # All three are already in the tree (reqwest through the updater, with its rustls).
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
 regex = "1"
+# Built-in dashboards are recognised by the SHA-256 of their files (dash_frame::BUILT_IN).
+sha2 = "0.11"
 # Chicago's data arrives as one zip (chi_data.rs); the same version is already in the lock file.
 zip = { version = "9", default-features = false, features = ["deflate"] }
 # reqwest's rustls needs a crypto provider installed (ring, as the updater uses).

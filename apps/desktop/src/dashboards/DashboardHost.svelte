@@ -10,7 +10,7 @@
   // answer to a page that is gone (reloaded, or another dashboard now) is dropped.
   import { onDestroy, tick, untrack } from "svelte";
   import Sources from "../home/Sources.svelte";
-  import { createBridge, FRAME_ORIGIN, Ledger, sectionsFor, type HostDeps, type Manifest, type Settings, type Theme } from "./bridge.ts";
+  import { createBridge, effectiveManifest, FRAME_ORIGIN, Ledger, sectionsFor, type HostDeps, type Manifest, type Settings, type Theme } from "./bridge.ts";
   import { frameUrl, listCatalogs, queryCatalog, readManifest } from "./catalogs.ts";
 
   type Full = Manifest & { entry: string };
@@ -45,6 +45,7 @@
   let manifest = $state<Full | null>(null);
   let frame: HTMLIFrameElement | null = $state(null);
   let wrap: HTMLDivElement | null = $state(null);
+  let failButton: HTMLButtonElement | null = $state(null);
   let height = $state(600);
   // Bumped on every `show` and `query`, so the drawer and the lists follow the ledger.
   let shownTick = $state(0);
@@ -76,6 +77,7 @@
   let lastEntry = 0;
   let dashOpened = false;
   let nextOpen = 0;
+  let lastClose = 0;
   let backoff = 1000;
   // resize: at most once a frame.
   let wanted = 0;
@@ -86,7 +88,7 @@
   const bridge = $derived(
     createBridge(
       {
-        manifest: manifest ?? NONE,
+        manifest: manifest ? effectiveManifest(manifest) : NONE,
         catalogs,
         query: (catalog, request) => query(id, catalog, request),
         settings: () => settings,
@@ -122,6 +124,9 @@
     const fromFrame = lastEntry > lastAppInput || now - lastAppInput >= ACTIVATION_MS;
     const active = navigator.userActivation?.isActive ?? true;
     if (!inFrame || !fromFrame || !active || sources?.isOpen() || now < nextOpen) return false;
+    // The wait grows only when the drawer comes back soon after the person closed it; someone
+    // checking one source after another, each with a click, never meets it.
+    backoff = now - lastClose < 10_000 ? Math.min(backoff * 2, 30_000) : 1000;
     dashOpened = true;
     // The drawer gives focus back to whatever had it: make that the frame's box, so the next
     // click into the page counts as entering it again (and a returned focus is no click).
@@ -145,8 +150,8 @@
   function drawerClosed() {
     if (!dashOpened) return;
     dashOpened = false;
-    nextOpen = Date.now() + backoff;
-    backoff = Math.min(backoff * 2, 30_000);
+    lastClose = Date.now();
+    nextOpen = lastClose + backoff;
   }
 
   function post(msg: unknown) {
@@ -197,10 +202,13 @@
     left = false;
     failed = null;
     src = "";
-    status = "";
+    height = 600;
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
     ledger = new Ledger();
     dashOpened = false;
     nextOpen = 0;
+    lastClose = 0;
     backoff = 1000;
     try {
       const m = given ?? (await readManifest(id));
@@ -211,14 +219,21 @@
       src = u;
     } catch (e) {
       // Rust's reasons are plain sentences without paths; anything else isn't shown.
-      if (my === gen) failed = typeof e === "string" ? e.slice(0, 200) : "";
+      if (my !== gen) return;
+      failed = typeof e === "string" ? e.slice(0, 200) : "";
+      status = "";
+      if (focusOnLoad) {
+        // A Reload that failed again: focus stays on the failure's own Reload button.
+        focusOnLoad = false;
+        await tick();
+        failButton?.focus();
+      }
     }
   }
   async function reload() {
     focusOnLoad = true;
     status = `Reloading ${name}.`;
     await start();
-    await tick();
   }
 
   // Load (again) for another dashboard, or when the tab menu says Reload.
@@ -264,11 +279,14 @@
     <Sources bind:this={sources} title={name} {sections} label="(sources)" onclosed={drawerClosed} />
   </div>
   <p class="sr" role="status">{status}</p>
+  {#if manifest?.settings_withheld && manifest.listens?.length}
+    <p class="withheld">Govbot doesn't share your districts or issues with dashboards from outside Govbot on this computer yet.</p>
+  {/if}
 
   {#if failed !== null}
     <div class="left" role="alert">
       <p>Govbot couldn't open {name}.{failed ? ` ${failed}` : ""}</p>
-      <button type="button" onclick={reload}>Reload {name}</button>
+      <button type="button" bind:this={failButton} onclick={reload}>Reload {name}</button>
     </div>
   {:else if left}
     <div class="left" role="alert">
@@ -381,6 +399,11 @@
   }
   .more {
     color: var(--gb-text-2);
+  }
+  .withheld {
+    font-size: 13px;
+    color: var(--gb-text-2);
+    margin: 0;
   }
   .sr {
     position: absolute;

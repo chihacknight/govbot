@@ -11,7 +11,8 @@
 //!   resolves outside the folder (the folder itself included);
 //! - puts the dashboard CSP on every response, errors too, naming only this dashboard as a
 //!   source, so dashboard A can't load B's files as a script or image;
-//! - refuses a subresource whose `Referer` is another dashboard, as a second fence;
+//! - refuses a subresource whose `Referer` is another dashboard (a tidy-up: the frame sends no
+//!   Referer, so the CSP is what keeps dashboards apart);
 //! - serves an HTML page only with a one-time `?load=` token that `frame_url` handed the host for
 //!   that page, so a dashboard that navigates its frame (to another dashboard, or to its own page
 //!   with data in the URL) gets nothing;
@@ -301,25 +302,17 @@ fn dev_server(url: &tauri::Url) -> bool {
 /// match, so `webkitRTCPeerConnection` counts too.
 const WEBRTC: [&str; 3] = ["RTCPeerConnection", "RTCDataChannel", "WebTransport"];
 
-/// The first script of every dashboard page, before any of the dashboard's own: the WebRTC and
-/// WebTransport constructors become `undefined`, non-configurable, so a name built at run time
-/// (`globalThis["RTC" + "PeerConnection"]`) finds nothing either. A child frame can't hand them
-/// back: the page's own child frames are opaque origins it can't reach (WebKit and Chromium,
-/// checked), and its CSP allows no frames or workers.
-pub const FIRST_SCRIPT: &str = "<script>(function(){for(const n of [\"RTCPeerConnection\",\"webkitRTCPeerConnection\",\"RTCDataChannel\",\"WebTransport\"]){try{Object.defineProperty(globalThis,n,{value:undefined,writable:false,configurable:false,enumerable:false})}catch(e){}}})();</script>";
+/// Run first in every frame of the window, the app's own page, every dashboard frame and every
+/// frame a dashboard makes (a `srcdoc` child is a fresh realm with its own constructors): the
+/// WebRTC and WebTransport constructors become `undefined`, non-configurable, so a name built at
+/// run time (`globalThis["RTC" + "PeerConnection"]`) finds nothing and `delete` can't bring it back.
+/// A Tauri init script rather than a `<script>` in the page, which would reach only the page.
+pub const KILL_WEBRTC: &str = r#"(function(){for(const n of ["RTCPeerConnection","webkitRTCPeerConnection","RTCDataChannel","WebTransport"]){try{Object.defineProperty(globalThis,n,{value:undefined,writable:false,configurable:false,enumerable:false})}catch(e){}}})();"#;
 
-/// A page with `FIRST_SCRIPT` put first: after a leading `<!doctype ...>` (before it would switch
-/// the page to quirks mode), else at the very start.
-fn with_first_script(page: &[u8]) -> Vec<u8> {
-    let bom = if page.starts_with(b"\xEF\xBB\xBF") { 3 } else { 0 };
-    let rest = &page[bom..];
-    let lead = rest.iter().take_while(|b| b.is_ascii_whitespace()).count();
-    let at = if rest.len() >= lead + 9 && rest[lead..lead + 9].eq_ignore_ascii_case(b"<!doctype") {
-        rest[lead..].iter().position(|&b| b == b'>').map(|i| bom + lead + i + 1).unwrap_or(bom)
-    } else {
-        bom
-    };
-    [&page[..at], FIRST_SCRIPT.as_bytes(), &page[at..]].concat()
+/// The Tauri plugin that runs `KILL_WEBRTC` in every frame. Separate from the navigation guard so
+/// `tests/dash_ipc.rs` can use it as the app does.
+pub fn frame_guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("dash-frames").js_init_script_on_all_frames(KILL_WEBRTC).build()
 }
 
 /// A file's text as a browser could read it: UTF-16 by its BOM, else UTF-8 (lossy), plus a copy
@@ -371,44 +364,103 @@ fn unescape(s: &str) -> String {
     out
 }
 
-/// The first WebRTC or WebTransport name in any file the dashboard could serve, as
-/// (file, name). Every file is read, whatever its extension: a page can name any file as a
-/// script. Hidden names and links are skipped (the handler never serves them out of the folder).
-pub fn webrtc_use(workspace: &Path, id: &str) -> Option<(String, &'static str)> {
-    let root = workspace.join("dashboards").join(id);
-    let mut stack = vec![(root.clone(), 0usize)];
-    let mut seen = 0usize;
+/// Every file a dashboard holds, as (path inside the folder with `/`, full path), sorted. Hidden
+/// names and links are skipped (the handler never serves them out of the folder); `None` past
+/// 20000 files or 32 levels, which no dashboard needs.
+fn files_of(root: &Path) -> Option<Vec<(String, PathBuf)>> {
+    let mut out = Vec::new();
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         for e in entries.flatten() {
-            seen += 1;
-            if seen > 20_000 {
-                return Some(("(too many files to check)".into(), "RTCPeerConnection"));
-            }
             let name = e.file_name().to_string_lossy().to_string();
             let Ok(kind) = e.file_type() else { continue };
             if name.starts_with('.') || kind.is_symlink() {
                 continue;
             }
-            if kind.is_dir() && depth < 32 {
-                stack.push((e.path(), depth + 1));
-            } else if kind.is_file() && e.metadata().is_ok_and(|m| m.len() <= MAX_FILE) {
-                let Ok(bytes) = std::fs::read(e.path()) else { continue };
-                for text in texts_of(&bytes) {
-                    if let Some(n) = WEBRTC.iter().find(|n| text.contains(**n)) {
-                        let rel = e.path().strip_prefix(&root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or(name);
-                        return Some((rel, n));
-                    }
+            if kind.is_dir() {
+                if depth >= 32 {
+                    return None;
                 }
+                stack.push((e.path(), depth + 1));
+            } else if kind.is_file() {
+                let rel = e.path().strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/");
+                out.push((rel, e.path()));
+                if out.len() > 20_000 {
+                    return None;
+                }
+            }
+        }
+    }
+    out.sort();
+    Some(out)
+}
+
+/// The first WebRTC or WebTransport name in any file the dashboard could serve, as
+/// (file, name). Every file is read, whatever its extension: a page can name any file as a script.
+pub fn webrtc_use(workspace: &Path, id: &str) -> Option<(String, &'static str)> {
+    let Some(files) = files_of(&workspace.join("dashboards").join(id)) else {
+        return Some(("(too many files to check)".into(), "RTCPeerConnection"));
+    };
+    for (rel, path) in files {
+        if std::fs::metadata(&path).map_or(true, |m| m.len() > MAX_FILE) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        for text in texts_of(&bytes) {
+            if let Some(n) = WEBRTC.iter().find(|n| text.contains(**n)) {
+                return Some((rel, n));
             }
         }
     }
     None
 }
 
+/// Dashboards Govbot itself ships and reviews, by id and the SHA-256 of their files
+/// (`folder_digest`). Matched by content, not by id: anyone can name a folder after a built-in.
+/// None yet; For You and Explore are the app's own tabs, not dashboards.
+const BUILT_IN: &[(&str, &str)] = &[];
+
+/// Q55 (decision pending with Sartaj): on an engine where WebRTC or a preconnect could still reach
+/// the network past the CSP (Mac, Windows), untrusted dashboards (registry or Claude-built) get no
+/// districts or issues until a real-send probe passes on that engine. Off until he answers; turning
+/// it on is this one line.
+pub const WITHHOLD_SETTINGS_FROM_UNTRUSTED: bool = false;
+
+/// Engines where nothing gets past the CSP: Linux (WebKitGTK, WebRTC off in the engine). Add an
+/// engine here once a real-send probe (STUN/TURN, preconnect and dns-prefetch to a logged name,
+/// from the page, a srcdoc child and a blank child, nothing arriving) passes on it.
+fn engine_cleared() -> bool {
+    cfg!(target_os = "linux")
+}
+
+/// SHA-256 over every file's path and bytes, in path order.
+pub fn folder_digest(root: &Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for (rel, path) in files_of(root)? {
+        let bytes = std::fs::read(&path).ok()?;
+        h.update((rel.len() as u64).to_le_bytes());
+        h.update(rel.as_bytes());
+        h.update((bytes.len() as u64).to_le_bytes());
+        h.update(&bytes);
+    }
+    Some(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn is_built_in(workspace: &Path, id: &str, built_in: &[(&str, &str)]) -> bool {
+    built_in.iter().any(|(b, digest)| *b == id && folder_digest(&workspace.join("dashboards").join(id)).as_deref() == Some(*digest))
+}
+
+/// Whether the host keeps districts and issues from this dashboard (Q55 option 1).
+fn withhold_settings(built_in: bool, switch_on: bool, engine_cleared: bool) -> bool {
+    switch_on && !built_in && !engine_cleared
+}
+
 /// The engine switches each platform offers, set on every webview: WebKitGTK's own WebRTC and
-/// media-capture settings, off. (WebKitGTK ships WebRTC off; this keeps it so.) WKWebView and
-/// WebView2 have no public switch; there `FIRST_SCRIPT` and `webrtc_use` stand in (security notes).
+/// media-capture settings, off, set explicitly (WebKitGTK defaults to off and wry never sets it).
+/// WKWebView and WebView2 have no public switch; there `KILL_WEBRTC` and `webrtc_use` stand in
+/// (security notes).
 pub fn engine_switches(app: &tauri::App) {
     #[cfg(target_os = "linux")]
     for w in tauri::Manager::webview_windows(app).values() {
@@ -442,6 +494,11 @@ pub struct Manifest {
     pub entry: String,
     pub catalogs: Vec<ManifestCatalog>,
     pub listens: Vec<String>,
+    /// `built-in` (Govbot's own, by content) or `untrusted` (registry or Claude-built).
+    pub trust: &'static str,
+    /// The host sends this dashboard no settings (`withhold_settings`): `listens` is honoured as
+    /// empty, and the host says so.
+    pub settings_withheld: bool,
 }
 
 #[derive(Debug, PartialEq, serde::Serialize)]
@@ -453,7 +510,11 @@ pub struct ManifestCatalog {
 /// A text field, trimmed, without control or bidi-formatting characters.
 fn clean(v: &serde_json::Value, key: &str) -> String {
     let t = v.get(key).and_then(|x| x.as_str()).unwrap_or_default();
-    let t: String = t.chars().filter(|c| !c.is_control() && !matches!(*c as u32, 0x200B..=0x200F | 0x202A..=0x202E | 0x2066..=0x2069 | 0xFEFF)).collect();
+    // Control and format (Cf) characters: bidi marks, zero-width ones, invisible operators.
+    let t: String = t
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(*c as u32, 0xAD | 0x600..=0x605 | 0x61C | 0x6DD | 0x70F | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F))
+        .collect();
     t.trim().to_string()
 }
 
@@ -514,7 +575,9 @@ pub fn read_manifest(workspace: &Path, id: &str) -> Result<Manifest, String> {
         .filter(|l| v.get("listens").and_then(|x| x.as_array()).is_some_and(|a| a.iter().any(|x| x.as_str() == Some(l))))
         .map(String::from)
         .collect();
-    Ok(Manifest { id: id.to_string(), name, entry, catalogs, listens })
+    let built_in = is_built_in(workspace, id, BUILT_IN);
+    let settings_withheld = withhold_settings(built_in, WITHHOLD_SETTINGS_FROM_UNTRUSTED, engine_cleared());
+    Ok(Manifest { id: id.to_string(), name, entry, catalogs, listens, trust: if built_in { "built-in" } else { "untrusted" }, settings_withheld })
 }
 
 /// The host's own read of a dashboard's manifest (see `read_manifest`).
@@ -591,8 +654,7 @@ pub fn respond(workspace: &Path, req: &Request<Vec<u8>>, windows: bool) -> Respo
     let csp = if is_page(name) { csp(&id, windows) } else { ASSET_CSP.to_string() };
     match std::fs::read(&path) {
         Ok(body) => {
-            let body = if head { Vec::new() } else if is_page(name) { with_first_script(&body) } else { body };
-            reply(StatusCode::OK, &csp, mime(name), body)
+            reply(StatusCode::OK, &csp, mime(name), if head { Vec::new() } else { body })
         }
         Err(_) => refuse(Refused::NotFound),
     }
@@ -637,7 +699,7 @@ mod tests {
         put(&ws, "housing/js/app.js", "1");
         let r = load(&ws, "housing", "index.html", false);
         assert_eq!(r.status(), 200);
-        assert_eq!(r.body(), format!("{FIRST_SCRIPT}<h1>hi</h1>").as_bytes());
+        assert_eq!(r.body(), b"<h1>hi</h1>");
         assert_eq!(header(&r, "Content-Type"), "text/html; charset=utf-8");
         assert_eq!(header(&r, "X-Content-Type-Options"), "nosniff");
         let csp = header(&r, "Content-Security-Policy");
@@ -816,12 +878,11 @@ mod tests {
         assert_eq!(win, main.replace("frame-src govbot-dash:", "frame-src http://govbot-dash.localhost"));
     }
 
-    /// The Tauri IPC rule for dashboards (security notes, "Tauri IPC"). On Windows, WebView2 puts
-    /// Tauri's `invoke` and key into every frame, dashboards included, and Tauri counts
-    /// `http://govbot-dash.localhost` as the app's own origin. Today no command from a dashboard
-    /// frame runs, because no capability names a remote URL. A capability with `remote` URLs that
-    /// could match a dashboard (`govbot-dash`, any `localhost`, or a wildcard host) would hand
-    /// every dashboard the app's commands. This test fails if one is ever added.
+    /// Not the fence, a tidy-up (security notes, "Tauri IPC"). Tauri counts `govbot-dash` as the
+    /// app's own origin and skips the ACL for it, so capabilities don't decide whether a
+    /// dashboard frame can call a command; the engine and wry do, and `tests/dash_ipc.rs` checks
+    /// that on every build. A `remote` URL matching a dashboard would still be a door left open
+    /// for a later Tauri, so this fails if one is added.
     #[test]
     fn no_capability_lets_a_dashboard_frame_call_the_app() {
         fn remotes(v: &serde_json::Value, out: &mut Vec<String>) {
@@ -899,18 +960,51 @@ mod tests {
     }
 
     #[test]
-    fn every_page_starts_with_the_webrtc_removal() {
-        let first = |page: &str| String::from_utf8(with_first_script(page.as_bytes())).unwrap();
-        assert_eq!(first("<!doctype html><p>x"), format!("<!doctype html>{FIRST_SCRIPT}<p>x"));
-        assert_eq!(first("\u{FEFF}\n <!DOCTYPE html>\n<p>x"), format!("\u{FEFF}\n <!DOCTYPE html>{FIRST_SCRIPT}\n<p>x"));
-        assert_eq!(first("<html><script>evil()</script>"), format!("{FIRST_SCRIPT}<html><script>evil()</script>"));
-        assert_eq!(first(""), FIRST_SCRIPT);
-        let ws = tmp("first");
+    fn pages_are_served_as_they_are() {
+        // The WebRTC removal is an init script on every frame (`frame_guard`), not in the page.
+        let ws = tmp("asis");
         put(&ws, "housing/index.html", "<!doctype html><script>1</script>");
-        put(&ws, "housing/app.js", "1");
-        let page = load(&ws, "housing", "index.html", false);
-        assert!(String::from_utf8_lossy(page.body()).starts_with(&format!("<!doctype html>{FIRST_SCRIPT}")));
-        assert_eq!(get(&ws, "govbot-dash://housing/app.js", false).body(), b"1", "scripts are served as they are");
+        assert_eq!(load(&ws, "housing", "index.html", false).body(), b"<!doctype html><script>1</script>");
+        assert!(KILL_WEBRTC.contains("\"webkitRTCPeerConnection\"") && KILL_WEBRTC.contains("configurable:false"));
+    }
+
+    /// The frame IPC fences are engine and wry behaviour (security notes, "Tauri IPC"): on Windows,
+    /// wry listens only to the top-level WebView2 message event, never a frame's. `tests/dash_ipc.rs`
+    /// checks that on each Desktop build; this pin makes a tauri or wry bump stop and say so.
+    #[test]
+    fn tauri_and_wry_are_the_versions_the_frame_probe_passed_on() {
+        let lock = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock")).unwrap();
+        let version = |name: &str| {
+            let at = lock.find(&format!("\nname = \"{name}\"\n")).unwrap_or_else(|| panic!("{name} not in Cargo.lock"));
+            lock[at..].lines().nth(2).unwrap().trim().trim_start_matches("version = ").trim_matches('"').to_string()
+        };
+        for (name, passed) in [("tauri", "2.13.0"), ("tauri-runtime-wry", "2.13.0"), ("wry", "0.58.2")] {
+            assert_eq!(
+                version(name),
+                passed,
+                "{name} changed: re-run the dashboard frame IPC probe (GOVBOT_DASH_IPC_TEST=1 cargo test --test dash_ipc) on Windows, Mac and Linux, then update this pin"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_built_in_dashboard_by_content_is_trusted_and_the_switch_withholds_the_rest() {
+        let ws = tmp("trust");
+        put(&ws, "ours/index.html", "<p>ours</p>");
+        put(&ws, "ours/dashboard.json", r#"{"id":"ours","name":"Ours"}"#);
+        let digest = folder_digest(&ws.join("dashboards/ours")).unwrap();
+        let list = [("ours", digest.as_str())];
+        assert!(is_built_in(&ws, "ours", &list));
+        assert!(!is_built_in(&ws, "ours", &[]));
+        put(&ws, "ours/extra.js", "1");
+        assert!(!is_built_in(&ws, "ours", &list), "a changed folder is no longer the built-in one");
+        // Off until Q55 is answered; on, only untrusted dashboards on an engine not yet cleared.
+        assert!(!withhold_settings(false, false, false));
+        assert!(withhold_settings(false, true, false));
+        assert!(!withhold_settings(true, true, false));
+        assert!(!withhold_settings(false, true, true));
+        let m = read_manifest(&ws, "ours").unwrap();
+        assert_eq!((m.trust, m.settings_withheld), ("untrusted", false));
     }
 
     #[test]

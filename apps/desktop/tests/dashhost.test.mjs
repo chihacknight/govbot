@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createBridge, Ledger, LIMITS, requestId, rowText, sectionsFor, stampNote } from "../src/dashboards/bridge.ts";
+import { createBridge, effectiveManifest, Ledger, LIMITS, requestId, rowText, sectionsFor, stampNote } from "../src/dashboards/bridge.ts";
 import { toInfo } from "../src/dashboards/catalogs.ts";
 
 const cite = (n) => ({ repo: "il-104th", commit: "abc1234", path: `country:us/state:il/sessions/104th/bills/HB${n}/metadata.json`, source_url: `https://ilga.gov/HB${n}` });
@@ -215,6 +215,81 @@ test("the row cap counts new rows only, and has its own code", async () => {
     assert.equal(b.ledger.rows.size, 600, "nothing of a refused answer is kept");
   } finally {
     LIMITS.ledgerRows = old;
+  }
+});
+
+test("check sources: rows given but never shown, and the refs to outline", async () => {
+  const { b } = host();
+  const got = await ask(b, "query", { catalog: "legislation-il", request: { type: "bills" } });
+  const ids = got.result.rows.map((r) => r._id);
+  assert.equal(b.ledger.unshown().length, 3);
+  await ask(b, "show", { ref: "a", label: "First", rows: [ids[0]] });
+  await ask(b, "show", { ref: "b", label: "Second", rows: [ids[2]] });
+  assert.deepEqual(b.ledger.unshown(), [{ _id: ids[1], catalog: "legislation-il", text: "HB2: Housing bill 2" }]);
+  assert.deepEqual(b.checkEvent(true), { govbot: 1, event: "check", data: { on: true } });
+  assert.deepEqual(b.checkEvent(false).data, { on: false });
+  // A show that's replaced under the same ref no longer covers the old rows.
+  await ask(b, "show", { ref: "a", label: "First", rows: [] });
+  assert.equal(b.ledger.unshown().length, 2);
+});
+
+test("resize clamps, and bad heights are refused", async () => {
+  const { b, calls } = host();
+  assert.equal(code(await ask(b, "resize", { height: 812.4 })), "ok");
+  assert.equal(code(await ask(b, "resize", { height: 1e9 })), "ok");
+  assert.equal(code(await ask(b, "resize", { height: -1 })), "bad-request");
+  assert.equal(code(await ask(b, "resize", { height: Infinity })), "bad-request");
+  assert.equal(code(await ask(b, "resize", { height: "500" })), "bad-request");
+  assert.deepEqual(calls.resize, [812, LIMITS.maxHeight]);
+  assert.equal(LIMITS.maxHeight, 10000);
+});
+
+test("too many queries at once are turned away", async () => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const b = createBridge(
+    {
+      manifest: { id: "x", name: "X", catalogs: [{ id: "c" }] },
+      catalogs: async () => [{ id: "c", installed: true, types: ["bills"] }],
+      query: async () => {
+        await gate;
+        return { rows: [], total: 0, catalog: { id: "c" } };
+      },
+      settings: () => ({}),
+      theme: () => "light",
+      openSources: () => true,
+      resize: () => {},
+    },
+    new Ledger(),
+  );
+  const pending = Array.from({ length: LIMITS.inFlight }, (_, i) => b.handle({ govbot: 1, id: `p${i}`, type: "query", catalog: "c", request: { type: "bills" } }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(code(await b.handle({ govbot: 1, id: "over", type: "query", catalog: "c", request: { type: "bills" } })), "busy");
+  release();
+  assert.ok((await Promise.all(pending)).every((r) => r.ok));
+});
+
+test("a dashboard whose settings are withheld listens to nothing", async () => {
+  const m = { id: "x", name: "X", catalogs: [], listens: ["location", "issues"], trust: "untrusted", settings_withheld: true };
+  assert.deepEqual(effectiveManifest(m).listens, []);
+  assert.deepEqual(effectiveManifest({ ...m, settings_withheld: false }).listens, ["location", "issues"]);
+  const b = createBridge({ manifest: effectiveManifest(m), catalogs: async () => [], query: async () => ({ rows: [], total: 0 }), settings: () => ({ location: { state: "il", districts: [] }, issues: [{ slug: "guns", label: "Guns" }] }), theme: () => "light", openSources: () => true, resize: () => {} }, new Ledger());
+  assert.deepEqual((await b.handle(req("settings"))).result, {});
+  assert.equal(b.settingsEvent(), null);
+  assert.deepEqual((await b.handle(req("hello", { bridge: 1 }))).result.listens, []);
+});
+
+test("the points-shown cap has its own code", async () => {
+  const { b } = host();
+  const old = LIMITS.shows;
+  LIMITS.shows = 2;
+  try {
+    assert.equal(code(await ask(b, "show", { ref: "a", label: "A", rows: [] })), "ok");
+    assert.equal(code(await ask(b, "show", { ref: "b", label: "B", rows: [] })), "ok");
+    assert.equal(code(await ask(b, "show", { ref: "c", label: "C", rows: [] })), "too-many-shows");
+    assert.equal(code(await ask(b, "show", { ref: "a", label: "A again", rows: [] })), "ok", "replacing a ref is fine");
+  } finally {
+    LIMITS.shows = old;
   }
 });
 

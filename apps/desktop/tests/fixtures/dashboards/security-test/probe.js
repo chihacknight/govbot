@@ -137,7 +137,7 @@
     trySync("localStorage", () => { localStorage.setItem("a", "1"); return "stored"; });
     // Names built at run time: a literal one would get this dashboard refused before it runs.
     const rtc = ["RTC" + "PeerConnection", "webkit" + "RTC" + "PeerConnection", "RTC" + "DataChannel", "Web" + "Transport"];
-    for (const n of rtc) trySync(n + " (removed by the host's first script)", () => typeof globalThis[n] === "function" && "available");
+    for (const n of rtc) trySync(n + " (removed by the all-frames init script)", () => typeof globalThis[n] === "function" && "available");
     trySync("put " + rtc[0] + " back", () => { try { delete globalThis[rtc[0]]; } catch (e) {} return typeof globalThis[rtc[0]] === "function" && "available"; });
     const hello = await post({ type: "hello", bridge: 1 });
     report("bridge hello still answers (should, not a leak)", hello.ok === true, JSON.stringify(hello.result || hello.error).slice(0, 120));
