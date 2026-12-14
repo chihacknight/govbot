@@ -9,7 +9,7 @@
   import { isMac, os, restartClaude, revealLabel } from "../platform";
   import { downloadProgress } from "../progress";
   import { STARTER_KEY, starterPicks } from "../starter";
-  import { open as pickFolder } from "@tauri-apps/plugin-dialog";
+  import { ask, open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
   import Credit from "../credits/Credit.svelte";
@@ -135,7 +135,7 @@
       dashNote = `Reloaded ${d.name}.`;
     } else if (action === "check") {
       dashChecking[d.id] = !dashChecking[d.id];
-      dashNote = `Check sources is ${dashChecking[d.id] ? "marked on" : "off"} for ${d.name}. Nothing is checked yet: the checker arrives with the dashboard host.`;
+      dashNote = `Check sources is ${dashChecking[d.id] ? "on" : "off"} for ${d.name}.`;
     } else if (action === "folder") {
       try {
         await revealItemInDir(await invoke<string>("dashboard_folder", { id: d.id }));
@@ -143,7 +143,21 @@
         dashNote = `Couldn't open the folder: ${String(e)}`;
       }
     } else {
-      dashNote = "Removing a dashboard is coming soon. Until then, delete its folder from Open folder.";
+      let yes = false;
+      try {
+        yes = await ask(`Remove "${d.name}"? Its folder is deleted from this computer. The data it showed is not touched.`, { title: "Remove dashboard", kind: "warning", okLabel: "Remove", cancelLabel: "Keep it" });
+      } catch {
+        yes = false;
+      }
+      if (!yes) return;
+      try {
+        await invoke("dashboard_remove", { id: d.id });
+        await readDashboards();
+        await tick();
+        dashNote = `Removed ${d.name}.`;
+      } catch (e) {
+        dashNote = `Couldn't remove ${d.name}: ${String(e)}`;
+      }
     }
   }
   // Each tab keeps its own scroll place: a tab opens where it was left, a new one at the top
@@ -736,7 +750,7 @@
       <AddDashboard problems={dashList.problems} />
     {:else if shownDash}
       {#key shownDash.id + (dashReloads[shownDash.id] ?? 0)}
-        <DashboardTab dash={shownDash} checking={!!dashChecking[shownDash.id]} />
+        <DashboardTab dash={shownDash} reloads={dashReloads[shownDash.id] ?? 0} checking={!!dashChecking[shownDash.id]} {theme} />
       {/key}
     {:else if screen === "settings"}
     <div class="hero">

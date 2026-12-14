@@ -1239,6 +1239,7 @@ pub fn run() {
             workspace_info,
             dashboards::dashboards_list,
             dashboards::dashboard_folder,
+            dashboards::dashboard_remove,
             set_workspace,
             connect_claude_code,
             disconnect_claude_code,
