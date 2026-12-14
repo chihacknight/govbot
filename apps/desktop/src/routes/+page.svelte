@@ -9,7 +9,7 @@
   import { isMac, os, restartClaude, revealLabel } from "../platform";
   import { downloadProgress } from "../progress";
   import { STARTER_KEY, starterPicks } from "../starter";
-  import { ask, open as pickFolder } from "@tauri-apps/plugin-dialog";
+  import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
   import Credit from "../credits/Credit.svelte";
@@ -20,6 +20,7 @@
   import FecKey from "../home/FecKey.svelte";
   import { aboutLines, type Versions } from "../aboutVersions";
   import { dashIdOf, dashScreen, readListing, screenAfterList, tabMove, type Dashboard, type Listing, type Screen } from "../dashboards";
+  import ConfirmRemove from "../dashboards/ConfirmRemove.svelte";
   import DashTabMenu from "../DashTabMenu.svelte";
   import DashboardTab from "../DashboardTab.svelte";
   import AddDashboard from "../AddDashboard.svelte";
@@ -106,6 +107,8 @@
   // Installed dashboards (<workspace>/dashboards/*/dashboard.json), one tab each.
   let dashList = $state<Listing>({ dashboards: [], problems: [] });
   let dashNote = $state("");
+  // The open "Remove ...?" question: its answer settles the promise in dashAction.
+  let removing = $state<{ name: string; done: (yes: boolean) => void } | null>(null);
   let dashReloads = $state<Record<string, number>>({});
   let dashChecking = $state<Record<string, boolean>>({});
   // A note belongs to the tab it was made on: it goes when the screen changes.
@@ -169,13 +172,14 @@
         dashNote = `Couldn't open the folder: ${String(e)}`;
       }
     } else {
-      let yes = false;
-      try {
-        yes = await ask(`Remove "${d.name}"? Its folder is deleted from this computer. The data it showed is not touched.`, { title: "Remove dashboard", kind: "warning", okLabel: "Remove", cancelLabel: "Keep it" });
-      } catch {
-        yes = false;
+      const yes = await new Promise<boolean>((done) => (removing = { name: d.name, done }));
+      removing = null;
+      if (!yes) {
+        // Back to the menu's button, where the person was.
+        await tick();
+        document.querySelector<HTMLButtonElement>(`.dtab [aria-label="${CSS.escape(`${d.name} options`)}"]`)?.focus();
+        return;
       }
-      if (!yes) return;
       try {
         await invoke("dashboard_remove", { id: d.id });
         await readDashboards();
@@ -677,6 +681,8 @@
 </script>
 
 <div class="app" inert={linkOpen}>
+  <!-- The header has a dozen stops: this jumps past them to the open tab's content. -->
+  <a class="skip" href="#main-content" onclick={(e) => { e.preventDefault(); document.getElementById("main-content")?.focus(); }}>Skip to the page</a>
   <header class="top" class:scrolled class:mac={isMac && !fullscreen} data-tauri-drag-region={drag}>
     <div class="brand" data-tauri-drag-region={drag}>
       <img src={mascot} alt="" width="36" height="36" draggable="false" data-tauri-drag-region={drag} />
@@ -726,7 +732,9 @@
     <span class="sr" role="status">{updates.s.state === "ready" ? `Govbot ${updates.s.version} is ready. Restart to update. Your data and Claude connections stay as they are.` : ""}</span>
   </header>
 
-  <main>
+  {#if removing}<ConfirmRemove name={removing.name} answer={removing.done} />{/if}
+
+  <main id="main-content" tabindex="-1">
     <p class={dashNote ? "note" : "sr"} role="status">{dashNote}</p>
     {#if updates.s.state === "failed"}
       <div class="update warn" role="alert">
@@ -785,7 +793,7 @@
       <AddDashboard first={dashList.dashboards.length === 0 && dashList.problems.length === 0} problems={dashList.problems} taken={[...dashList.dashboards.map((d) => d.id), ...dashList.problems.map((p) => p.folder)]} onadded={addedDash} onopen={(id) => (screen = dashScreen(id))} />
     {:else if shownDash}
       {#key shownDash.id + (dashReloads[shownDash.id] ?? 0)}
-        <Needs dashboard={shownDash.id} tab={shownDash.name} shown blocks {goToData}>
+        <Needs dashboard={shownDash.id} tab={shownDash.name} shown blocks={false} {goToData}>
           <DashboardTab dash={shownDash} reloads={dashReloads[shownDash.id] ?? 0} checking={!!dashChecking[shownDash.id]} {theme} />
         </Needs>
       {/key}
@@ -1196,6 +1204,7 @@
     justify-content: center;
     min-width: 0;
     max-width: 100%;
+    margin-inline: auto; /* centered, also when the row has a line to itself */
     gap: 2px;
     padding: 3px;
     border-radius: 22px; /* a pill when one row, still tidy when the tabs wrap */
@@ -1218,6 +1227,24 @@
     background: var(--app-pane);
     box-shadow: var(--app-lift);
   }
+  .skip {
+    position: absolute;
+    left: 12px;
+    top: -60px;
+    z-index: 50;
+    padding: 8px 14px;
+    background: var(--app-pane);
+    color: var(--gb-text);
+    border: 2px solid var(--gb-primary);
+    border-radius: 10px;
+    font-weight: 600;
+  }
+  .skip:focus {
+    top: 8px;
+  }
+  main:focus {
+    outline: none;
+  }
   .dtab { display: inline-flex; align-items: center; min-width: 0; }
   .dtab > button { min-width: 0; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .views button:focus-visible, .gear:focus-visible { outline: 2px solid var(--gb-primary); outline-offset: 1px; }
@@ -1237,6 +1264,7 @@
   }
   .glass {
     display: flex;
+    margin-left: auto; /* right edge, also when it wraps to its own line */
     align-items: center;
     gap: 2px;
     padding: 4px;
