@@ -111,6 +111,18 @@ class Registry(unittest.TestCase):
         r = subprocess.run([sys.executable, str(b.ROOT / "scripts" / "gen_name_fold.py"), "--check"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_the_name_fold_ts_copies_are_checked_without_unicode_data(self):
+        """CI's Python may have other Unicode data: the TS copies must still be exactly what the JSON renders."""
+        sys.path.insert(0, str(b.ROOT / "scripts"))
+        import gen_name_fold as g
+        table = json.loads(g.JSON_OUT.read_text(encoding="utf-8"))
+        self.assertEqual(g.stale_ts(table), [])
+        table["twins"] += " \u0430a"  # an edit the TS copies don't have
+        self.assertEqual(len(g.stale_ts(table)), 2)
+        table["twins"] = table["twins"][:-3]
+        table["ignore"] = table["ignore"][:-1]
+        self.assertEqual(len(g.stale_ts(table)), 2)
+
     def test_a_name_is_counted_as_the_app_counts_it(self):
         """Invisible characters and trimming don't count toward the 40; look-alikes of a built-in tab are refused."""
         for name, ok in [("x" * 40, True), ("x" * 40 + "\u200b\u00ad ", True), ("x" * 41, False), ("\u200b ", False), ("For\u00a0You", False), ("\u00e9" * 40, True)]:

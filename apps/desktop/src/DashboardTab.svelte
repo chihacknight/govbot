@@ -18,6 +18,6 @@
 </script>
 
 <section aria-labelledby="dash-h">
-  <h1 id="dash-h" tabindex="-1" class="sr">{dash.name}</h1>
+  <h1 id="dash-h" tabindex="-1" class="sr">{dash.name} (dashboard)</h1>
   <DashboardHost id={dash.id} {settings} theme={resolvedTheme(theme, dark)} {checking} {reloads} />
 </section>
