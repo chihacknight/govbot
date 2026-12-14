@@ -539,23 +539,23 @@ const NET_DIRECT: [&str; 2] = ["api.github.com", "localhost"];
 
 /// WebView2's switches for a proxy (Windows), as `additionalBrowserArgs` (WebView2 reads them once,
 /// when the window's browser starts, so they live in the window's config: the main window's in
-/// `tauri.windows.conf.json`, tested to be `webview2_args(DEAD_PROXY)`). Chromium skips a proxy
-/// for loopback addresses on its own; `<-loopback>` turns that off, so a dashboard's preconnect to
-/// 127.0.0.1 goes to the proxy too. `*.localhost` stays direct: the app's page and
-/// `govbot-dash.localhost` are answered inside the webview (Windows CI: frames still load). The
-/// first switch is wry's default, which setting any switches replaces.
-pub fn webview2_args(proxy: &str) -> String {
-    format!(
-        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --proxy-server={proxy} --proxy-bypass-list={};*.localhost;<-loopback>",
-        NET_DIRECT.join(";")
-    )
+/// `tauri.windows.conf.json`, tested to be `webview2_args(DEAD_PROXY, false)`). Only
+/// `api.github.com` goes direct: the app's page and `govbot-dash.localhost` are answered inside the
+/// webview before any proxy (Windows CI: the window and dashboard frames load). Chromium skips a
+/// proxy for loopback addresses on its own; `<-loopback>` turns that off, so a dashboard's
+/// preconnect to 127.0.0.1 or `localhost` goes to the proxy too. `dev` adds `localhost` for
+/// `tauri dev`'s server (`tauri.windows-dev.conf.json`). The first switch is wry's default,
+/// which setting any switches replaces.
+pub fn webview2_args(proxy: &str, dev: bool) -> String {
+    let direct = if dev { NET_DIRECT.join(";") } else { "api.github.com".to_string() };
+    format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --proxy-server={proxy} --proxy-bypass-list={direct};<-loopback>")
 }
 
 /// The engine switches each platform offers, set on every webview: on Linux WebKitGTK's WebRTC and
 /// media-capture settings off (set explicitly: WebKitGTK defaults to off and wry never sets it),
 /// and the webview's network through `DEAD_PROXY` but for `NET_DIRECT`. On Windows the same proxy
-/// is set in the window's config ([`webview2_args`]); on macOS 14 and up on WKWebView's data store
-/// (`mac::set_proxy`). WKWebView and WebView2
+/// is set in the window's config ([`webview2_args`], `localhost` only in `tauri dev`); on macOS 14
+/// and up on WKWebView's data store (`mac::set_proxy`). WKWebView and WebView2
 /// have no public WebRTC switch; there `FRAME_SCRIPT` and `webrtc_use` stand in (security notes).
 pub fn engine_switches(app: &tauri::App) {
     engine_switches_through(app, DEAD_PROXY);
@@ -1163,22 +1163,26 @@ mod tests {
     }
 
     /// On Windows the main window's network goes through the dead proxy: its WebView2 switches are
-    /// exactly `webview2_args(DEAD_PROXY)`, and the Windows window is the main one otherwise
-    /// (a platform config replaces the whole window list, so the two are kept in step here).
+    /// exactly `webview2_args(DEAD_PROXY, false)` (`dev` in the `tauri dev` config), and the
+    /// Windows windows are the main one otherwise (a config replaces the whole window list, so
+    /// they are kept in step here).
     #[test]
     fn the_windows_window_sends_its_network_to_the_dead_proxy() {
         let conf = |f: &str| -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(f)).unwrap()).unwrap() };
         let main = conf("tauri.conf.json")["app"]["windows"].clone();
-        let win = conf("tauri.windows.conf.json")["app"]["windows"].clone();
-        assert_eq!(win.as_array().map(Vec::len), Some(1), "one window: {win}");
-        assert_eq!(win[0]["additionalBrowserArgs"], webview2_args(DEAD_PROXY));
         let mac_only = ["titleBarStyle", "hiddenTitle", "trafficLightPosition"];
-        for (key, value) in main[0].as_object().unwrap() {
-            if !mac_only.contains(&key.as_str()) {
-                assert_eq!(&win[0][key], value, "{key} differs between tauri.conf.json and tauri.windows.conf.json");
+        for (file, dev) in [("tauri.windows.conf.json", false), ("tauri.windows-dev.conf.json", true)] {
+            let win = conf(file)["app"]["windows"].clone();
+            assert_eq!(win.as_array().map(Vec::len), Some(1), "{file}: one window: {win}");
+            assert_eq!(win[0]["additionalBrowserArgs"], webview2_args(DEAD_PROXY, dev), "{file}");
+            for (key, value) in main[0].as_object().unwrap() {
+                if !mac_only.contains(&key.as_str()) {
+                    assert_eq!(&win[0][key], value, "{key} differs between tauri.conf.json and {file}");
+                }
             }
         }
-        assert!(webview2_args("http://127.0.0.1:9").contains("--proxy-bypass-list=api.github.com;localhost;*.localhost;<-loopback>"));
+        assert!(webview2_args("http://127.0.0.1:9", false).ends_with("--proxy-bypass-list=api.github.com;<-loopback>"));
+        assert!(webview2_args("http://127.0.0.1:9", true).ends_with("--proxy-bypass-list=api.github.com;localhost;<-loopback>"));
     }
 
     /// Not the fence, a tidy-up (security notes, "Tauri IPC"). Tauri counts `govbot-dash` as the

@@ -198,7 +198,7 @@ addEventListener("message", (e) => {{ if (e.data && e.data.probe === "done") rep
             // Windows: the app's own WebView2 switches (tauri.windows.conf.json), with the
             // listener as the proxy. Elsewhere engine_switches_through sets it below.
             #[cfg(windows)]
-            let builder = builder.additional_browser_args(&desktop_lib::dash_frame::webview2_args(&proxy));
+            let builder = builder.additional_browser_args(&desktop_lib::dash_frame::webview2_args(&proxy, false));
             builder.build()?;
             desktop_lib::dash_frame::engine_switches_through(app, &proxy);
             Ok(())

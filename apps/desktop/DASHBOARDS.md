@@ -273,9 +273,12 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
     proxy (`dash_frame::DEAD_PROXY`) for every host but `api.github.com` and `localhost`, so a
     preconnect goes nowhere and the engine looks no name up for it;
   - on Windows the main window's WebView2 switches (`tauri.windows.conf.json`, tested to be
-    `dash_frame::webview2_args(DEAD_PROXY)`) send its network through the same dead proxy, for
-    every host but `api.github.com`, `localhost` and `*.localhost` (the app's own pages, answered
-    inside the webview), with `<-loopback>` so a preconnect to 127.0.0.1 goes there too. Windows
+    `dash_frame::webview2_args(DEAD_PROXY, false)`) send its network through the same dead proxy,
+    for every host but `api.github.com` (the app's own pages and `govbot-dash.localhost` are
+    answered inside the webview, before any proxy), with `<-loopback>` so a preconnect to
+    127.0.0.1 or `localhost` goes there too. `tauri dev` on Windows takes
+    `--config src-tauri/tauri.windows-dev.conf.json`, which lets `localhost` (its dev server)
+    through. Windows
     CI wraps `dash_ipc` in a DNS packet capture that fails if a dashboard's `dns-prefetch` name
     is looked up.
 

@@ -300,7 +300,7 @@ the sidecar script from Git Bash).
 cd apps/desktop
 npm install
 sh scripts/build-sidecars.sh      # builds src-tauri/binaries/govbot-<triple>, govbot-mcp-<triple>
-npm run tauri dev                 # live-reloading window
+npm run tauri dev                 # live-reloading window (Windows: add -- --config src-tauri/tauri.windows-dev.conf.json)
 npm run check                     # svelte-check
 (cd src-tauri && cargo test)      # backend tests, in a throwaway HOME
 npm run tauri build               # Govbot.app + .dmg in src-tauri/target/release/bundle/
