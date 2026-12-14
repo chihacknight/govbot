@@ -9,6 +9,23 @@ pub mod store;
 
 use std::path::Path;
 
+/// The commit a cache built from a clone's files may be keyed on: its HEAD, when the files on
+/// disk are HEAD's. Where govbot writes a clone's files itself (Windows: a bare repo in `.git`,
+/// `checkout`), a pull moves HEAD first and `.git/govbot-written` last, so the files are HEAD's
+/// only when that marker names HEAD. While a write is under way, or after one stopped partway,
+/// they are a mix of two commits: a cache made from them would keep a short read as the whole,
+/// for as long as HEAD stays. `None` then (and with no HEAD): read the files, save nothing.
+/// Callers check again after reading, so a write that starts meanwhile isn't saved either.
+pub fn files_commit(repo_dir: &Path) -> Option<String> {
+    let head = crate::query::scan::head_commit_id(repo_dir)?;
+    match std::fs::read_to_string(repo_dir.join(".git").join(crate::checkout::MARKER)) {
+        Ok(written) => (written.trim() == head).then_some(head),
+        // Govbot's layout with no marker yet: its first write never finished.
+        Err(_) if git2::Repository::open(repo_dir).is_ok_and(|r| r.is_bare()) => None,
+        Err(_) => Some(head),
+    }
+}
+
 use anyhow::Result;
 use serde_json::{json, Value};
 
@@ -54,4 +71,34 @@ pub fn run(
         }
     }
     Ok(json!({ "repos": rows }))
+}
+
+#[cfg(test)]
+mod files_commit_tests {
+    use super::files_commit;
+
+    fn commit(repo: &git2::Repository) -> String {
+        let tree = repo.find_tree(repo.treebuilder(None).unwrap().write().unwrap()).unwrap();
+        let sig = git2::Signature::now("test", "test@example.com").unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "x", &tree, &[]).unwrap().to_string()
+    }
+
+    #[test]
+    fn a_checkout_is_its_head() {
+        let dir = tempfile::tempdir().unwrap();
+        let head = commit(&git2::Repository::init(dir.path()).unwrap());
+        assert_eq!(files_commit(dir.path()), Some(head));
+    }
+
+    #[test]
+    fn govbots_own_layout_is_its_head_only_once_the_marker_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let head = commit(&git2::Repository::init_bare(dir.path().join(".git")).unwrap());
+        assert_eq!(files_commit(dir.path()), None, "the first write never finished");
+        let marker = dir.path().join(".git").join(crate::checkout::MARKER);
+        std::fs::write(&marker, "0000000000000000000000000000000000000001").unwrap();
+        assert_eq!(files_commit(dir.path()), None, "a write under way, or one that stopped");
+        std::fs::write(&marker, format!("{head}\n")).unwrap();
+        assert_eq!(files_commit(dir.path()), Some(head));
+    }
 }
