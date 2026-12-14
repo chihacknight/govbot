@@ -1548,7 +1548,10 @@ mod tests {
         let job = wf.split("\n  dash-frame-mac:\n").nth(1).and_then(|j| j.split("\n  release:\n").next()).unwrap();
         assert!(job.contains("    defaults:\n      run:\n        shell: bash\n"), "dash-frame-mac needs shell: bash");
         assert_eq!(wf.matches("| tee \"$RUNNER_TEMP/frame-check.log\"; then exit 0; fi").count(), 2);
-        assert!(include_str!("dash_frame.rs").contains(&format!("pub const MAC_PROVEN: bool = {MAC_PROVEN};")));
+        // The whole line, as the gate's `grep -x` reads it: `contains` would also match this test's
+        // own copy of the text.
+        let line = format!("pub const MAC_PROVEN: bool = {MAC_PROVEN};");
+        assert!(include_str!("dash_frame.rs").lines().any(|l| l == line), "MAC_PROVEN must be one line of its own");
     }
 
     #[test]
