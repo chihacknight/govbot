@@ -622,7 +622,7 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 }
 
 /* ---- site pages below the root (download/, made-with/, about/) and the home teasers ---- */
-/* Home opens with the Govbot Desktop download block, titled "Audit your Government", with the two ways to do it. */
+/* Home opens with the Govbot Desktop download block, titled "Audit Your Government", with the two ways to do it. */
 .gl-home-hero { padding-top: 40px; }
 .gb-landing .gl-dl .gl-paths { list-style: none; margin: 0 0 26px; padding: 0; display: grid; gap: 12px; max-width: 34em; counter-reset: gl-path; }
 .gl-paths li { counter-increment: gl-path; position: relative; padding-left: 40px; font-size: 17px; line-height: 1.45; color: var(--gb-text); }

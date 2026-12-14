@@ -4,7 +4,7 @@
 <div class="gl-wrap">
 <div class="cl-hero">
 <div>
-<div class="cl-app"><div><h1 class="cl-app-name">Audit your Government</h1><div class="cl-app-by">By volunteers at ChiHackNight</div></div></div>
+<div class="cl-app"><div><h1 class="cl-app-name">Audit Your Government</h1><div class="cl-app-by">By volunteers at ChiHackNight</div></div></div>
 <p class="cl-tag">See how the people who represent you voted on the issues you care about.</p>
 <ol class="gl-paths">
 <li><b>Get Govbot Desktop.</b> Download and analyze government data from every state and Congress.</li>
