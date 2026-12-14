@@ -1233,7 +1233,7 @@ pub fn run() {
         .plugin(dash_frame::frame_guard())
         .plugin(dash_frame::engine_guard(dash_frame::DEAD_PROXY.to_string()))
         .register_asynchronous_uri_scheme_protocol(dash_frame::SCHEME, |_ctx, req, responder| {
-            std::thread::spawn(move || responder.respond(dash_frame::respond(&workspace(), &req, cfg!(windows))));
+            std::thread::spawn(move || responder.respond(dash_frame::respond_when_switched(&workspace(), &req, cfg!(windows))));
         })
         .invoke_handler(tauri::generate_handler![
             dash_frame::dashboard_frame_url,
