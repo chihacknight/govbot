@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9222",
         "label": "main",
         "title": "Govbot",
         "width": 1040,

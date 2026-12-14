@@ -83,12 +83,22 @@ jobs:
             try { Invoke-WebRequest http://127.0.0.1:9222/json/version -UseBasicParsing | Out-Null; break } catch { Start-Sleep 2 }
           }
           Start-Sleep 10
-          node apps/desktop/scripts/dash-probe-read.mjs "$env:RUNNER_TEMP\probe-results.json"
 
+          Start-Sleep 60   # the probe takes about a minute
+          # Screenshots of the whole table, a screen at a time (in case DevTools isn't there).
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $shot = New-Object System.Drawing.Bitmap ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width), ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height)
-          [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $shot.Size)
-          $shot.Save("$shots\4-screen.png")
+          $wsh = New-Object -ComObject WScript.Shell
+          function Shot($name) {
+            $shot = New-Object System.Drawing.Bitmap ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width), ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height)
+            [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $shot.Size)
+            $shot.Save("$shots\$name.png")
+          }
+          $wsh.AppActivate($app.Id) | Out-Null
+          Start-Sleep 1
+          Shot "5-page-0"
+          foreach ($i in 1..8) { [System.Windows.Forms.SendKeys]::SendWait("{PGDN}"); Start-Sleep 1; Shot "5-page-$i" }
+          "DevTools: "; try { (Invoke-WebRequest http://127.0.0.1:9222/json/list -UseBasicParsing).Content } catch { "not reachable: $_" }
+          node apps/desktop/scripts/dash-probe-read.mjs "$env:RUNNER_TEMP\probe-results.json"
 
           Stop-Process -Id $app.Id -Force
           Start-Sleep 2
