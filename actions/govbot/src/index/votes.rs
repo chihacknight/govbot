@@ -21,6 +21,7 @@
 //! that is not http(s)) means "rebuild": it is only a cache.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -70,7 +71,7 @@ impl SlimBill {
     }
 
     /// The bill as the votes query sees it: `metadata` holds only the fields kept.
-    fn record(self, repos_dir: &Path, jurisdiction: &Jurisdiction, session_id: &str) -> (BillRecord, Vec<VoteEventRecord>) {
+    fn record(&self, repos_dir: &Path, jurisdiction: &Jurisdiction, session_id: &str) -> (BillRecord, Vec<VoteEventRecord>) {
         let file = repos_dir.join(&self.citation.repo).join(&self.citation.path);
         let bill = BillRecord {
             jurisdiction: jurisdiction.clone(),
@@ -82,11 +83,11 @@ impl SlimBill {
                 "jurisdiction": { "name": self.jurisdiction_name },
             }),
             dir: file.parent().map(Path::to_path_buf).unwrap_or_default(),
-            bill_id: self.bill_id,
-            identifier: self.identifier,
-            citation: self.citation,
+            bill_id: self.bill_id.clone(),
+            identifier: self.identifier.clone(),
+            citation: self.citation.clone(),
         };
-        (bill, self.events)
+        (bill, self.events.clone())
     }
 }
 
@@ -119,26 +120,29 @@ where
         }
         let path = file_for(&index_root, &repo, session_id);
         let key = key(&commit_id, &repo, session_id);
-        let bills = match read(&path, &key, session_id) {
-            Some(saved) => saved.bills,
-            None => {
-                let mut bills = Vec::new();
-                scan::for_each_bill_in(repos_dir, jurisdiction, &repo, &commit, &root, Some(session_id), &shadowed, &mut |bill: BillRecord| {
-                    let events = scan::vote_events(&bill, repos_dir);
-                    bills.push(SlimBill::of(&bill, events));
-                    Ok(ControlFlow::Continue)
-                })?;
-                let saved = SessionVotes { schema: VOTES_SCHEMA, key, session: session_id.to_string(), bills };
-                // Not saved if a pull began while these files were read.
-                if super::files_commit(&repo_dir).as_deref() == Some(commit_id.as_str()) {
-                    if let Err(error) = write(&path, &saved) {
-                        eprintln!("Could not save the votes index to {}: {error}", path.display());
+        let bills = match memo_get(&key) {
+            Some(bills) => bills,
+            None => match read(&path, &key, session_id) {
+                Some(saved) => memo_put(&key, file_bytes(&path), saved.bills),
+                None => {
+                    let mut bills = Vec::new();
+                    scan::for_each_bill_in(repos_dir, jurisdiction, &repo, &commit, &root, Some(session_id), &shadowed, &mut |bill: BillRecord| {
+                        let events = scan::vote_events(&bill, repos_dir);
+                        bills.push(SlimBill::of(&bill, events));
+                        Ok(ControlFlow::Continue)
+                    })?;
+                    let saved = SessionVotes { schema: VOTES_SCHEMA, key, session: session_id.to_string(), bills };
+                    // Not saved if a pull began while these files were read.
+                    if super::files_commit(&repo_dir).as_deref() == Some(commit_id.as_str()) {
+                        if let Err(error) = write(&path, &saved) {
+                            eprintln!("Could not save the votes index to {}: {error}", path.display());
+                        }
                     }
+                    memo_put(&saved.key, file_bytes(&path), saved.bills)
                 }
-                saved.bills
-            }
+            },
         };
-        for bill in bills {
+        for bill in bills.iter() {
             let (bill, events) = bill.record(repos_dir, jurisdiction, session_id);
             if visit(bill, events)? == ControlFlow::Stop {
                 return Ok(());
@@ -161,9 +165,48 @@ fn key(commit_id: &str, repo: &str, session_id: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// Sessions this process has read, least recently used first, each with its index file's size.
+/// A query reads a session up to three times (the coverage report, the `--person` name pass,
+/// the votes themselves): kept, the file is parsed once. Up to [`MEMO_BYTES`] of files (the
+/// parsed copy is a few times that); past it the least recently used is let go, so a query over
+/// every archived session reads some twice rather than holding them all.
+/// One session in [`MEMO`]: its key, its index file's size, its bills.
+type Memoized = (String, u64, Arc<Vec<SlimBill>>);
+static MEMO: Mutex<Vec<Memoized>> = Mutex::new(Vec::new());
+const MEMO_BYTES: u64 = 256 * 1024 * 1024;
+
+fn memo_get(key: &str) -> Option<Arc<Vec<SlimBill>>> {
+    let mut memo = MEMO.lock().ok()?;
+    let at = memo.iter().position(|(k, _, _)| k == key)?;
+    let entry = memo.remove(at);
+    let bills = entry.2.clone();
+    memo.push(entry);
+    Some(bills)
+}
+
+fn memo_put(key: &str, bytes: u64, bills: Vec<SlimBill>) -> Arc<Vec<SlimBill>> {
+    // Not saved (a write failed, or a pull is under way): about what its file would take.
+    let bytes = if bytes == 0 { bills.len() as u64 * 4096 } else { bytes };
+    let bills = Arc::new(bills);
+    if let Ok(mut memo) = MEMO.lock() {
+        memo.retain(|(k, _, _)| k != key);
+        memo.push((key.to_string(), bytes, bills.clone()));
+        while memo.len() > 1 && memo.iter().map(|(_, b, _)| b).sum::<u64>() > MEMO_BYTES {
+            memo.remove(0);
+        }
+    }
+    bills
+}
+
+/// How much a session takes, for [`MEMO`]: its index file's size (0 when it wasn't saved).
+fn file_bytes(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
 fn read(path: &Path, key: &str, session_id: &str) -> Option<SessionVotes> {
-    let raw = std::fs::read(path).ok()?;
-    let saved: SessionVotes = serde_json::from_slice(&raw).ok()?;
+    // Parsed from the file as it is read, so its text (tens of MB) is never held whole too.
+    let file = std::io::BufReader::with_capacity(1 << 20, std::fs::File::open(path).ok()?);
+    let saved: SessionVotes = serde_json::from_reader(file).ok()?;
     if saved.schema != VOTES_SCHEMA || saved.key != key || saved.session != session_id {
         return None;
     }
@@ -185,4 +228,20 @@ fn write(path: &Path, saved: &SessionVotes) -> Result<()> {
         return Err(error.into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod memo_tests {
+    use super::*;
+
+    #[test]
+    fn a_session_is_parsed_once_and_the_least_recently_used_goes_past_the_budget() {
+        let kept = memo_put("memo-test-a", 10, Vec::new());
+        assert!(Arc::ptr_eq(&kept, &memo_get("memo-test-a").unwrap()), "the same parse, not a new one");
+        memo_put("memo-test-b", 10, Vec::new());
+        memo_get("memo-test-a"); // a is now the most recently used
+        memo_put("memo-test-c", MEMO_BYTES, Vec::new());
+        assert!(memo_get("memo-test-b").is_none(), "least recently used: let go");
+        assert!(memo_get("memo-test-c").is_some(), "the newest stays, even alone past the budget");
+    }
 }
