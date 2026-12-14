@@ -23,7 +23,7 @@ SIZE = (1200, 630)
 
 NAME = "Govbot"
 TITLE = ["Audit your", "Government"]
-VALUES = "Data You Can Trust  |  P2P Citizen Power  |  Ethical AI"
+VALUES = "Data You Can Trust  |  P2P Citizen Powered  |  Ethical AI"
 POWERED = ["Powered by Open States, DataMade,", "Federal Register, FEC.gov"]
 FOOT = "getgovbot.org  ·  An open civic data project from ChiHackNight"
 
