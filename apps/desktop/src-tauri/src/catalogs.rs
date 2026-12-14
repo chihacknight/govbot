@@ -238,6 +238,70 @@ pub struct Board {
     /// The `catalogs` lines as written, for "Needs: ...".
     pub wants: Vec<Want>,
     pub listens_issues: bool,
+    /// The person's issues this dashboard is sent: Govbot's preset slugs `settings` gives it,
+    /// set per query from the host (empty unless it listens to issues and isn't withheld).
+    pub issues: Vec<String>,
+}
+
+/// Govbot's own issue chips (`ISSUES` in src/politicians/mine.ts; a test keeps them in step).
+/// An issue the person typed is named by their words, so it never reaches a dashboard.
+pub const PRESET_ISSUES: [&str; 15] =
+    ["housing", "schools", "policing", "climate", "taxes", "health", "transit", "guns", "abortion", "immigration", "labor", "voting", "lgbtq", "government", "technology"];
+
+/// The issues a dashboard may see: those the host says `settings` gives it, kept only if they
+/// are presets and the board listens to issues (false when its settings are withheld).
+pub fn given_issues(board: &Board, from_host: &[String]) -> Vec<String> {
+    if !board.listens_issues {
+        return Vec::new();
+    }
+    let mut v: Vec<String> = from_host.iter().filter(|s| PRESET_ISSUES.contains(&s.as_str())).cloned().collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// Bill rows carry the workspace's topics (`tags`, `tags_below_threshold`): every topic in
+/// govbot.yml, custom ones included. A dashboard sees only the issues it is given; the rest
+/// are taken out before any filter runs, so a filter can't test for them either. The cleaned
+/// copy is kept per bill list and issue set (IL is 13k rows), until the list is read again.
+fn only_given_tags(rows: &Arc<Vec<Value>>, issues: &[String]) -> Arc<Vec<Value>> {
+    const FIELDS: [&str; 2] = ["tags", "tags_below_threshold"];
+    type Cleaned = Vec<(Arc<Vec<Value>>, Vec<String>, Arc<Vec<Value>>)>;
+    static KEPT: OnceLock<Mutex<Cleaned>> = OnceLock::new();
+    let ok = |t: &Value| t.as_str().is_some_and(|t| issues.iter().any(|i| i == t));
+    let clean = |r: &Value| FIELDS.iter().all(|f| r.get(*f).and_then(Value::as_array).is_none_or(|a| a.iter().all(ok)));
+    let kept = KEPT.get_or_init(Default::default);
+    if let Some(hit) = kept.lock().ok().and_then(|k| k.iter().find(|(src, i, _)| Arc::ptr_eq(src, rows) && i == issues).map(|(_, _, c)| c.clone())) {
+        return hit;
+    }
+    if rows.iter().all(clean) {
+        return rows.clone();
+    }
+    let cleaned = Arc::new(
+        rows.iter()
+            .map(|r| {
+                let mut r = r.clone();
+                if let Some(o) = r.as_object_mut() {
+                    for f in FIELDS {
+                        if let Some(Value::Array(a)) = o.get_mut(f) {
+                            a.retain(ok);
+                            if a.is_empty() {
+                                o.remove(f);
+                            }
+                        }
+                    }
+                }
+                r
+            })
+            .collect::<Vec<_>>(),
+    );
+    if let Ok(mut k) = kept.lock() {
+        // Copies of a list no longer cached are dropped; a few issue sets per list at most.
+        k.retain(|(src, _, _)| Arc::strong_count(src) > 1);
+        k.truncate(8);
+        k.push((rows.clone(), issues.to_vec(), cleaned.clone()));
+    }
+    cleaned
 }
 
 /// One `catalogs` line of a manifest.
@@ -286,7 +350,7 @@ fn board_from(m: &Value, folder: &str, built_in: bool) -> Option<Board> {
     catalogs.retain(|c| seen.insert(c.clone()));
     let name = text(&m["name"]).unwrap_or_else(|| folder.to_string());
     let listens_issues = m["listens"].as_array().is_some_and(|l| l.iter().any(|x| x == "issues"));
-    Some(Board { who: UsedBy { id: folder.to_string(), name, required: false }, catalogs, wants, listens_issues })
+    Some(Board { who: UsedBy { id: folder.to_string(), name, required: false }, catalogs, wants, listens_issues, issues: Vec::new() })
 }
 
 pub fn built_in() -> &'static [Board] {
@@ -318,6 +382,8 @@ pub fn dashboards(dirs: &Dirs) -> Vec<Board> {
                 // filter would tell it which issues the person has.
                 // Nor read the person's members of Congress (`fec-donors`: each FEC id spells out
                 // their state and district). The bridge refuses both first; this is the second wall.
+                // With `listens_issues` off it is given no issues, so its bill rows carry no
+                // topics at all (`only_given_tags`).
                 if crate::dash_frame::settings_withheld(&dirs.workspace, &folder) {
                     b.listens_issues = false;
                     b.catalogs.retain(|c| c != "fec-donors");
@@ -932,7 +998,7 @@ fn load(dirs: &Dirs, board: &Board, e: &Entry, b: &Backend, req: &Request) -> Re
             Ok(Got { loaded: Loaded::All(rows), modified, fetched_at: None })
         }
         (Some(code), _, "votes") => {
-            let (rows, total) = legislation::votes(dirs, code, req, board.listens_issues)?;
+            let (rows, total) = legislation::votes(dirs, code, req, &board.issues)?;
             Ok(Got { loaded: Loaded::Page { rows: finish(&e.id, "votes", rows), total }, modified: None, fetched_at: None })
         }
         (Some(code), _, "people") => {
@@ -981,7 +1047,7 @@ pub fn query(dirs: &Dirs, board: &Board, catalog: &str, req: &Request) -> Result
     }
     let copy = load(dirs, board, e, &b, req)?;
     let (rows, total) = match copy.loaded {
-        Loaded::All(rows) => select(&rows, req)?,
+        Loaded::All(rows) => select(&only_given_tags(&rows, &board.issues), req)?,
         Loaded::Page { rows, total } => (rows.into_iter().skip(offset).take(limit).collect(), total),
     };
     Ok(json!({
@@ -1041,15 +1107,9 @@ pub(crate) mod legislation {
 
     /// Roll calls through `govbot query votes`, which filters and caps them itself; `total` is
     /// how many matched. Sorting is the CLI's.
-    /// An issue slug as `govbot.yml` names topics: lowercase letters, digits, `-` and `_`.
-    pub fn slug_ok(s: &str) -> bool {
-        let b = s.as_bytes();
-        !b.is_empty() && b.len() <= 64 && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit()) && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-' || *c == b'_')
-    }
-
-    /// `issues`: the dashboard listens to the person's issues, so it may filter by one (`tag`).
-    /// Otherwise a tag would let it learn them, one guess at a time.
-    pub fn votes(dirs: &Dirs, code: &str, req: &Request, issues: bool) -> Result<(Vec<Row>, usize), QueryError> {
+    /// `issues`: the issues the dashboard is given ([`given_issues`]); it may filter by one of
+    /// them (`tag`) and no other, or a tag would let it learn the rest, one guess at a time.
+    pub fn votes(dirs: &Dirs, code: &str, req: &Request, issues: &[String]) -> Result<(Vec<Row>, usize), QueryError> {
         if req.sort.as_deref().is_some_and(|s| !s.trim().is_empty()) {
             return Err(err("bad-request", "votes come in govbot's order; sort isn't supported for them"));
         }
@@ -1067,11 +1127,8 @@ pub(crate) mod legislation {
             if arg.starts_with('-') || arg.len() > 200 {
                 return Err(err("bad-request", format!("filter {field}: not a usable value")));
             }
-            if field == "tag" && !issues {
-                return Err(err("bad-request", "filter tag: only a dashboard that listens to \"issues\" can filter votes by issue"));
-            }
-            if field == "tag" && !slug_ok(&arg) {
-                return Err(err("bad-request", "filter tag: use an issue's slug, as settings gives it"));
+            if field == "tag" && !issues.contains(&arg) {
+                return Err(err("bad-request", "filter tag: use one of the issues settings gives this dashboard"));
             }
             filters.push(flag.to_string());
             filters.push(arg);
@@ -1176,11 +1233,12 @@ const FAILED: &str = "Govbot couldn't read this catalog on this computer. Try ag
 /// The bridge's `query`, for one dashboard: the catalog must be one its `dashboard.json` names.
 /// There is no way to ask without a dashboard.
 #[tauri::command]
-pub async fn catalog_query(dashboard: String, catalog: String, request: Value) -> Result<Value, QueryError> {
+pub async fn catalog_query(dashboard: String, catalog: String, request: Value, issues: Option<Vec<String>>) -> Result<Value, QueryError> {
     let req: Request = serde_json::from_value(request).map_err(|e| err("bad-request", format!("request: {e}")))?;
     blocking(move || {
         let dirs = Dirs::current();
-        let board = declared(&dirs, &dashboard).ok_or_else(|| err("not-declared", format!("{dashboard:?} has no readable dashboard.json")))?;
+        let mut board = declared(&dirs, &dashboard).ok_or_else(|| err("not-declared", format!("{dashboard:?} has no readable dashboard.json")))?;
+        board.issues = given_issues(&board, &issues.unwrap_or_default());
         query(&dirs, &board, &catalog, &req).map_err(|e| {
             if e.code != "failed" {
                 return e;
@@ -1319,16 +1377,63 @@ mod tests {
     }
 
     #[test]
-    fn only_a_dashboard_that_listens_to_issues_can_filter_votes_by_one() {
+    fn votes_filter_by_one_of_the_given_issues_only() {
         let dirs = Dirs { workspace: tmp("tag") };
-        let ask = |filter: Value, issues: bool| legislation::votes(&dirs, "il", &req(json!({"type": "votes", "filter": filter})), issues).unwrap_err();
-        let e = ask(json!({"tag": "housing"}), false);
-        assert_eq!(e.code, "bad-request");
-        assert!(e.message.contains("listens"), "{}", e.message);
-        for bad in ["../x", "Housing", "a b", "x/y", ""] {
-            assert_eq!(ask(json!({"tag": bad}), true).code, "bad-request", "{bad:?}");
+        let given = vec!["housing".to_string()];
+        let ask = |filter: Value, issues: &[String]| legislation::votes(&dirs, "il", &req(json!({"type": "votes", "filter": filter})), issues).unwrap_err();
+        let e = ask(json!({"tag": "housing"}), &[]);
+        assert_eq!(e.code, "bad-request", "no issues given, no tag");
+        assert!(e.message.contains("settings gives"), "{}", e.message);
+        // A guess (a preset or a custom topic not given) and nonsense get the same answer.
+        for bad in ["schools", "renter-protections", "../x", "Housing", ""] {
+            let e = ask(json!({"tag": bad}), &given);
+            assert_eq!((e.code, e.message.as_str()), ("bad-request", "filter tag: use one of the issues settings gives this dashboard"), "{bad:?}");
         }
-        assert!(legislation::slug_ok("public-safety") && legislation::slug_ok("ag_policy"));
+    }
+
+    #[test]
+    fn a_dashboard_is_given_only_preset_issues_and_only_when_it_listens() {
+        let host = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mine = host(&["transit", "renter-protections", "housing", "housing", "My Block"]);
+        assert_eq!(given_issues(&board(&["legislation-il"], true), &mine), host(&["housing", "transit"]));
+        assert!(given_issues(&board(&["legislation-il"], false), &mine).is_empty(), "doesn't listen (or withheld)");
+    }
+
+    #[test]
+    fn preset_issues_match_the_app_chips() {
+        let ts = include_str!("../../src/politicians/mine.ts");
+        let list = ts.split("export const ISSUES = [").nth(1).and_then(|t| t.split(']').next()).unwrap();
+        let chips: Vec<&str> = list.split(',').map(|x| x.trim().trim_matches('"')).filter(|x| !x.is_empty()).collect();
+        assert_eq!(chips, PRESET_ISSUES.to_vec());
+    }
+
+    #[test]
+    fn bill_rows_carry_only_the_given_issues_and_filters_cannot_see_the_rest() {
+        let rows = Arc::new(vec![
+            json!({"_id": "a", "title": "Rent", "tags": ["housing", "renter-protections"], "tags_below_threshold": ["transit", "my-block"]}),
+            json!({"_id": "b", "title": "Bus", "tags": ["transit"], "tags_below_threshold": ["housing"]}),
+            json!({"_id": "c", "title": "Untagged"}),
+        ]);
+        let given = vec!["housing".to_string()];
+        let seen = only_given_tags(&rows, &given);
+        assert_eq!(seen[0]["tags"], json!(["housing"]));
+        assert!(seen[0].get("tags_below_threshold").is_none(), "nothing given left, so no field");
+        assert!(seen[1].get("tags").is_none());
+        assert_eq!(seen[1]["tags_below_threshold"], json!(["housing"]));
+        assert_eq!(seen[2], rows[2]);
+        let none = only_given_tags(&rows, &[]);
+        assert!(none.iter().all(|r| r.get("tags").is_none() && r.get("tags_below_threshold").is_none()), "not listening: no topics at all");
+        // A filter on a topic not given finds nothing, the same as one nobody has.
+        for (tag, n) in [("renter-protections", 0), ("my-block", 0), ("transit", 0), ("housing", 1)] {
+            let (hits, _) = select(&seen, &req(json!({"type": "bills", "filter": {"tags": tag}}))).unwrap();
+            assert_eq!(hits.len(), n, "{tag}");
+        }
+        // Rows whose topics are all given are passed through as they are, not copied; a cleaned
+        // copy is made once per list and issue set.
+        let plain = Arc::new(vec![json!({"tags": ["housing"]}), json!({"title": "x"})]);
+        assert!(Arc::ptr_eq(&only_given_tags(&plain, &given), &plain));
+        assert!(Arc::ptr_eq(&only_given_tags(&rows, &given), &seen));
+        assert!(!Arc::ptr_eq(&only_given_tags(&rows, &[]), &seen));
     }
 
     #[test]
@@ -1468,13 +1573,22 @@ mod tests {
         let b = declared(&dirs, "housing-votes").unwrap();
         // Withheld where the engine isn't cleared (here: no proxy set in a unit test): no issue
         // filter, no fec-donors.
+        let host = vec!["housing".to_string()];
+        let rows = Arc::new(vec![json!({"tags": ["housing"], "tags_below_threshold": ["transit"]})]);
         if crate::dash_frame::settings_withheld(&ws, "housing-votes") {
             assert_eq!(b.catalogs, ["legislation-il"]);
             assert!(!b.listens_issues);
+            // Withheld: given no issues even if the host sent some, so bill rows carry no topics.
+            assert!(given_issues(&b, &host).is_empty());
+            assert_eq!(only_given_tags(&rows, &given_issues(&b, &host))[0], json!({}));
         } else {
             assert_eq!(b.catalogs, ["legislation-il", "fec-donors"]);
             assert!(b.listens_issues);
+            assert_eq!(only_given_tags(&rows, &given_issues(&b, &host))[0], json!({"tags": ["housing"]}));
         }
+        // The same board with withholding forced on (the Mac today), whatever this machine is.
+        let withheld = Board { listens_issues: false, ..b.clone() };
+        assert_eq!(only_given_tags(&rows, &given_issues(&withheld, &host))[0], json!({}));
         assert!(declared(&dirs, "../housing-votes").is_none());
         assert!(declared(&dirs, "other").is_none());
         // Read the host's way: a link or an oversized file is skipped, never read through.
@@ -1521,6 +1635,15 @@ mod tests {
         let bills = ask("legislation-il", json!({"type": "bills", "filter": {"title": {"contains": "housing"}}, "sort": "-latest_action", "limit": 3})).unwrap();
         assert!(bills["rows"][0]["_source"]["repo"].is_string() && bills["rows"][0]["_id"].as_str().unwrap().starts_with("legislation-il/bills/"));
         ask("legislation-il", json!({"type": "bills", "limit": 1})).unwrap();
+        // Topics: a dashboard given only `housing` sees no other, whatever govbot.yml holds.
+        let given = Board { issues: vec!["housing".into()], listens_issues: true, ..all.clone() };
+        for _ in 0..2 {
+            let t = Instant::now();
+            let r = query(&dirs, &given, "legislation-il", &req(json!({"type": "bills", "limit": 1000}))).unwrap();
+            let names: std::collections::BTreeSet<String> = r["rows"].as_array().unwrap().iter().flat_map(|b| ["tags", "tags_below_threshold"].map(|f| b[f].as_array().cloned().unwrap_or_default())).flatten().filter_map(|t| t.as_str().map(String::from)).collect();
+            println!("given housing: topics on bill rows {names:?} in {:?}", t.elapsed());
+            assert!(names.iter().all(|n| n == "housing"), "{names:?}");
+        }
         ask("legislation-il", json!({"type": "people", "filter": {"chamber": "upper"}, "sort": "name", "limit": 2})).unwrap();
         let _ = ask("chi-council", json!({"type": "bills", "limit": 2}));
         let _ = ask("chi-council", json!({"type": "people", "limit": 2}));

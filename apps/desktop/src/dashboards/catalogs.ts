@@ -37,9 +37,10 @@ export function listCatalogs(): Promise<CatalogInfo[]> {
   return cached.list;
 }
 
-/** A query for one dashboard: the catalog layer checks that its dashboard.json names the catalog. */
-export function queryCatalog(dashboard: string, catalog: string, request: QueryRequest): Promise<QueryResult> {
-  return invoke<QueryResult>("catalog_query", { dashboard, catalog, request });
+/** A query for one dashboard: the catalog layer checks that its dashboard.json names the catalog,
+ *  and keeps only `issues` (what `settings` gives it) of the topics on bill rows. */
+export function queryCatalog(dashboard: string, catalog: string, request: QueryRequest, issues: string[]): Promise<QueryResult> {
+  return invoke<QueryResult>("catalog_query", { dashboard, catalog, request, issues });
 }
 
 /** The frame's URL: the entry page with a one-time token (src-tauri/src/dash_frame.rs). */

@@ -19,8 +19,8 @@ function host({ listens = ["location"], catalogs, rows = [bill(1), bill(2), bill
         { id: "fec-donors", installed: false, types: ["totals"] },
         { id: "chi-council", installed: true, types: ["bills"] },
       ],
-    query: async (catalog, request) => {
-      calls.query.push({ catalog, request });
+    query: async (catalog, request, issues) => {
+      calls.query.push({ catalog, request, issues });
       return { rows: rows.map((r) => ({ ...r })), total: rows.length, catalog: { id: catalog, modified: "2026-12-01", fetched_at: null } };
     },
     settings: () =>
@@ -288,6 +288,23 @@ test("a votes tag filter only for the person's own issues", async () => {
   // Not listening to issues: no tag at all.
   const { b: deaf } = host({ listens: ["location"] });
   assert.equal(code(await ask(deaf, "query", { catalog: "legislation-il", request: { type: "votes", filter: { tag: "housing" } } })), "bad-request");
+});
+
+test("the catalog layer is told which issues a dashboard is given, so bill rows carry no others", async () => {
+  const settings = { location: { state: "il", districts: [] }, issues: [{ slug: "housing", label: "Housing" }, { slug: "transit", label: "Transit" }] };
+  const bills = { catalog: "legislation-il", request: { type: "bills" } };
+  const { b, calls } = host({ listens: ["issues"], settings });
+  await ask(b, "query", bills);
+  assert.deepEqual(calls.query[0].issues, ["housing", "transit"]);
+  const { b: deaf, calls: c2 } = host({ listens: ["location"], settings });
+  await ask(deaf, "query", bills);
+  assert.deepEqual(c2.query[0].issues, [], "doesn't listen to issues: none");
+  // Settings withheld (an untrusted dashboard on an engine not cleared): none either.
+  const m = { id: "x", name: "X", catalogs: [{ id: "legislation-il" }], listens: ["location", "issues"], settings_withheld: true };
+  const sent = [];
+  const w = createBridge({ manifest: effectiveManifest(m), catalogs: async () => [{ id: "legislation-il", installed: true, types: ["bills"], coverage: cover }], query: async (c, r, issues) => (sent.push(issues), { rows: [], total: 0 }), settings: () => settings, theme: () => "light", openSources: () => true, resize: () => {} }, new Ledger());
+  await ask(w, "query", bills);
+  assert.deepEqual(sent, [[]]);
 });
 
 test("with settings withheld, nothing that tells where the person lives", async () => {
