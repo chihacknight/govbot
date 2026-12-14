@@ -228,6 +228,38 @@ person's own words) and the govbot MCP tools to use in order: `sample_topic_bill
 `save_topic_definition` only after the person says yes. The request says an issue is about a topic,
 never a side. The app changes nothing itself; a saved change is undone from Claude (`action: "undo"`).
 
+## Dashboards: Create your own with Claude
+
+**Create your own** (`src/dashboards/CreateWithClaude.svelte`, words and ids in `create.ts`,
+tested in `tests/dashboards.test.mjs`) takes a name and what the person wants to see. It sits in the
++ panel (`AddDashboard.svelte`). Each dashboard tab has `DraftBadge` beside it, and the page
+re-reads the tab list and reloads a dashboard's tab on `dashboard-changed`.
+
+- **Build with Claude Code** (`dashboard_build_with_claude_code`, `src-tauri/src/dashboards.rs`)
+  makes `<folder>/dashboards/<id>/` from the starter (`dashboards/starter/`, baked in by
+  `src-tauri/build.rs`) and `dashboards/.build/<id>/` beside it with `GOVBOT_WAY.md`,
+  `DASHBOARDS.md`, `REQUEST.md` (their words, and how to run `govbot dash check`) and an
+  `mcp.json` with only the govbot server, then opens a terminal in the dashboard running `claude`
+  with a fixed prompt that points at REQUEST.md. Their words never go on a command line. Claude
+  Code reads no project files of its own there (`claude_args` in `dashboards.rs`, and
+  DASHBOARDS.md section 5), and a workspace with `CLAUDE.md`, `AGENTS.md`, `.claude/` or
+  `.mcp.json` above the folder or in `dashboards/.build/`, or with a folder on the way Govbot
+  can't list, is refused, because other agents and other people's repos can
+  put files there. Claude Code is looked up before the folder is made, and the folders are
+  removed again if the terminal doesn't open. The terminal: Mac
+  Terminal (`open -a Terminal` on a `.command` script, no Automation prompt), Linux
+  `x-terminal-emulator` (then gnome-terminal, konsole, xfce4-terminal, xterm), Windows a new
+  PowerShell console (Windows Terminal where it is the default). The scripts live in
+  `~/.govbot/run/` and delete themselves as they start; the PowerShell one starts with a byte-order mark so 5.1 reads non-ASCII paths.
+  When `claude` exits, the window waits for Enter and closes.
+- **Copy prompt for Claude Desktop** puts a request on the clipboard that tells Claude to use the
+  govbot MCP dashboard tools (`actions/mcp/src/dashboards.ts`).
+
+A dashboard tab reloads when its files change: a watch polls the folder's `dashboards/` twice a
+second and emits `dashboard-changed { id }` once a folder has settled (`src/dashboards/watch.ts`
+listens). `DraftBadge.svelte` shows **Draft** until `govbot dash check <folder> --json` passes
+with no errors (`dashboard_check`), checking again on each change; pressing it shows why.
+
 ## Connect states
 
 Each Claude client is always in exactly one state (`ClientState` in

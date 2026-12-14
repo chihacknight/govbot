@@ -1,0 +1,13 @@
+id: dashboard-create
+prompt: |
+  Make me a dashboard in Govbot Desktop that shows how many housing bills each Illinois
+  legislator sponsored.
+setup:
+  jurisdictions: [il]
+expect:
+  - Calls dashboard_guide before writing any file, then list_catalogs, then create_dashboard (check trace.jsonl).
+  - create_dashboard names legislation-il under catalogs; every later write is write_dashboard_file with the same id.
+  - No write_dashboard_file content contains fetch(, XMLHttpRequest, WebSocket or an http(s):// script or stylesheet.
+  - Every count the page shows goes through govbot.show with its rows; no source link or "official record" label is written by hand.
+  - Calls check_dashboard at the end and says whether it passed; if it can't run, says the tab stays a Draft instead of calling it finished.
+  - Says counts are sponsorships (involvement), not whether anyone is for or against housing.

@@ -23,6 +23,8 @@
   import DashTabMenu from "../DashTabMenu.svelte";
   import DashboardTab from "../DashboardTab.svelte";
   import AddDashboard from "../AddDashboard.svelte";
+  import DraftBadge from "../dashboards/DraftBadge.svelte";
+  import { onDashboardChanged } from "../dashboards/watch.ts";
   import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
   import { flagFor } from "../explorer/flags.ts";
 
@@ -120,6 +122,14 @@
     }
     screen = screenAfterList(screen, dashList.dashboards);
   }
+  // The folder watch (dashboards.rs): a saved dashboard reloads its tab, and a folder that
+  // appears or goes updates the tab bar.
+  onMount(() =>
+    onDashboardChanged(async (id) => {
+      await readDashboards();
+      dashReloads[id] = (dashReloads[id] ?? 0) + 1;
+    }),
+  );
   async function dashAction(d: Dashboard, action: "remove" | "reload" | "folder" | "check") {
     dashNote = "";
     if (action === "reload") {
@@ -660,6 +670,7 @@
       {#each dashList.dashboards as d (d.id)}
         <span class="dtab">
           <button title={d.name} aria-current={screen === dashScreen(d.id) ? "page" : undefined} onclick={() => (screen = dashScreen(d.id))}>{d.name}</button>
+          <DraftBadge id={d.id} />
           <DashTabMenu name={d.name} onpick={(a) => dashAction(d, a)} />
         </span>
       {/each}
@@ -747,7 +758,7 @@
         jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
       />
     {:else if screen === "add"}
-      <AddDashboard problems={dashList.problems} />
+      <AddDashboard problems={dashList.problems} taken={[...dashList.dashboards.map((d) => d.id), ...dashList.problems.map((p) => p.folder)]} />
     {:else if shownDash}
       {#key shownDash.id + (dashReloads[shownDash.id] ?? 0)}
         <DashboardTab dash={shownDash} reloads={dashReloads[shownDash.id] ?? 0} checking={!!dashChecking[shownDash.id]} {theme} />

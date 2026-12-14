@@ -18,6 +18,16 @@ be reproduced from a terminal in the same folder.
 3. **Saves what you care about** as topic definitions in plain YAML you can edit.
 4. **Tags** bills against those topics with an AI model that runs on your machine.
 5. **Answers questions** with citations back to a repository, commit, and file path.
+6. **Builds dashboards** for Govbot Desktop in `<workspace>/dashboards/<id>/`, following
+   `apps/desktop/dashboards/GOVBOT_WAY.md` and the contract in `apps/desktop/DASHBOARDS.md`
+   (`dashboard_guide`, `list_catalogs`, `create_dashboard`, `write_dashboard_file`,
+   `check_dashboard`). Writes stay inside the dashboard's folder: no absolute paths, `..`,
+   backslashes, links, hidden or Windows-reserved names, non-ASCII names, Markdown (so never a
+   `CLAUDE.md` or other file a coding agent reads as instructions), no `package.json` or other
+   file build tools run code from, only text file types, 1 MB a file and 10 MB and 500 files a
+   dashboard (`src/dashboards.ts`). The guide, contract, catalog registry and starter
+   are baked into the server by `scripts/embed-dashboard-files.mjs`; rerun it after changing
+   any of them (a test fails until you do).
 
 ## Requirements
 

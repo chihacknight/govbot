@@ -14,7 +14,7 @@
           "listChanged": true
         }
       },
-      "instructions": "<12554 characters>",
+      "instructions": "<12892 characters>",
       "protocolVersion": "2025-06-18",
       "serverInfo": {
         "name": "govbot",
@@ -647,6 +647,179 @@
           },
           "name": "query",
           "title": "Search cloned legislation"
+        },
+        {
+          "annotations": {
+            "openWorldHint": false,
+            "readOnlyHint": true
+          },
+          "description": "Lists the data catalogs Govbot knows (legislation, council records, campaign money and more), which of them are on this computer, and what each can be asked for. Reads only.",
+          "execution": {
+            "taskSupport": "forbidden"
+          },
+          "inputSchema": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "properties": {},
+            "type": "object"
+          },
+          "name": "list_catalogs",
+          "title": "List the data catalogs a dashboard can use"
+        },
+        {
+          "annotations": {
+            "openWorldHint": false,
+            "readOnlyHint": true
+          },
+          "description": "Returns the rules every Govbot dashboard follows (every number with its source, no network, involvement never pro or con) and the exact format. Read it before building or changing a dashboard.",
+          "execution": {
+            "taskSupport": "forbidden"
+          },
+          "inputSchema": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "properties": {},
+            "type": "object"
+          },
+          "name": "dashboard_guide",
+          "title": "Read how to build a Govbot dashboard"
+        },
+        {
+          "annotations": {
+            "destructiveHint": false,
+            "idempotentHint": false,
+            "openWorldHint": false,
+            "readOnlyHint": false
+          },
+          "description": "Creates a new dashboard folder in your govbot workspace (dashboards/<id>) from the starter files, with its name, description and the catalogs it reads. Never changes an existing dashboard.",
+          "execution": {
+            "taskSupport": "forbidden"
+          },
+          "inputSchema": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "additionalProperties": false,
+            "properties": {
+              "catalogs": {
+                "description": "The catalogs it reads, from list_catalogs.",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "description": "A catalog id from list_catalogs.",
+                      "type": "string"
+                    },
+                    "required": {
+                      "description": "True if the dashboard can't show anything without it.",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "required"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "description": {
+                "description": "One line saying what it shows.",
+                "maxLength": 200,
+                "type": "string"
+              },
+              "id": {
+                "description": "The dashboard's id and folder name: lowercase letters, digits and dashes, like `housing-votes`.",
+                "type": "string"
+              },
+              "listens": {
+                "description": "Settings it needs: `location` (districts only, never an address) and/or `issues`.",
+                "items": {
+                  "enum": [
+                    "location",
+                    "issues"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "description": "The tab's name, short and plain, like `Housing votes`.",
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "description",
+              "catalogs"
+            ],
+            "type": "object"
+          },
+          "name": "create_dashboard",
+          "title": "Start a new dashboard"
+        },
+        {
+          "annotations": {
+            "destructiveHint": true,
+            "idempotentHint": true,
+            "openWorldHint": false,
+            "readOnlyHint": false
+          },
+          "description": "Creates or replaces one text file (HTML, CSS, JavaScript, JSON and the like, up to 1 MB) inside one dashboard's folder in your govbot workspace. It can't write anywhere else.",
+          "execution": {
+            "taskSupport": "forbidden"
+          },
+          "inputSchema": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "additionalProperties": false,
+            "properties": {
+              "content": {
+                "description": "The whole file's text (at most 1 MB). It replaces the file if it exists.",
+                "type": "string"
+              },
+              "id": {
+                "description": "The dashboard's id, as given to create_dashboard.",
+                "type": "string"
+              },
+              "path": {
+                "description": "Where in the dashboard's folder, with forward slashes: `index.html`, `js/chart.js`. No absolute paths or `..`.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "path",
+              "content"
+            ],
+            "type": "object"
+          },
+          "name": "write_dashboard_file",
+          "title": "Write a file in a dashboard"
+        },
+        {
+          "annotations": {
+            "openWorldHint": false,
+            "readOnlyHint": true
+          },
+          "description": "Runs govbot's dashboard check on one dashboard: a valid manifest, catalogs that exist, no network use, and every number shown with its source. Reads only.",
+          "execution": {
+            "taskSupport": "forbidden"
+          },
+          "inputSchema": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "description": "The dashboard's id.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          "name": "check_dashboard",
+          "title": "Check a dashboard"
         }
       ]
     }

@@ -203,6 +203,13 @@ say the legislature may have acted since; never present local data as live, and 
 read a short or empty recent list as "nothing happened". That date is when the data
 arrived here, not the date of the newest bill action, so don't call it that.
 
+## Dashboards
+
+When the person asks for a dashboard (a page in Govbot Desktop), call \`dashboard_guide\`
+first and follow it, then \`list_catalogs\`, \`create_dashboard\`, \`write_dashboard_file\`
+for each file, and \`check_dashboard\` until it passes. Data comes only from catalogs; if
+what they want isn't in one, say so instead of fetching it.
+
 ## The workspace
 
 Everything lives in one folder the person owns. Tell them where it is, and that

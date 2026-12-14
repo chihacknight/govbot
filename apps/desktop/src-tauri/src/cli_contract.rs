@@ -24,6 +24,7 @@ const CONTRACT: &[(&[&str], &[&str])] = &[
     (&["tag"], &[]),
     (&["locate"], &["--dry-run"]),
     (&["reps"], &["--state", "--lower", "--upper", "--cd", "--point-stdin", "--govbot-dir"]),
+    (&["dash", "check"], &["--json"]),
 ];
 
 const SOURCES: &[(&str, &str)] = &[
@@ -35,6 +36,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("catalogs.rs", include_str!("catalogs.rs")),
     ("catalogs/exec_orders.rs", include_str!("catalogs/exec_orders.rs")),
     ("improve_tagging.rs", include_str!("improve_tagging.rs")),
+    ("dashboards.rs", include_str!("dashboards.rs")),
 ];
 
 /// The quoted strings in `text`, in order (no escapes: the calls here don't use them).
@@ -173,4 +175,27 @@ fn bundled_govbot_has_everything_the_app_calls() {
         }
     }
     assert!(missing.is_empty(), "the app calls govbot things this build lacks:\n{}", missing.join("\n"));
+}
+
+/// A dashboard Build with Claude Code makes passes the bundled govbot's `dash check` as it is:
+/// the starter, made this dashboard's, is a finished dashboard, so a new tab starts out of Draft
+/// only once Claude has changed it and the check still passes.
+#[test]
+fn a_new_dashboard_passes_the_bundled_dash_check() {
+    let Some(bin) = bundled_govbot().filter(|p| p.metadata().is_ok_and(|m| m.len() > 0)) else {
+        if std::env::var_os("CI").is_some() {
+            panic!("no bundled govbot to check with: run scripts/build-sidecars.sh before cargo test");
+        }
+        eprintln!("skipped: no bundled govbot (run scripts/build-sidecars.sh or set GOVBOT_CONTRACT_BIN)");
+        return;
+    };
+    let ws = std::env::temp_dir().join(format!("govbot-dash-scaffold-check-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&ws);
+    std::fs::create_dir_all(&ws).unwrap();
+    let session = crate::dashboards::Session { request: "Show housing bills.", govbot: &bin, mcp_server: serde_json::json!({ "command": "govbot-mcp" }) };
+    let dir = crate::dashboards::scaffold(&ws, "housing-votes", "Housing votes", &session).unwrap();
+    let out = std::process::Command::new(&bin).args(["dash", "check"]).arg(&dir).arg("--json").output().expect("run govbot dash check");
+    let check = crate::dashboards::read_check(&String::from_utf8_lossy(&out.stdout), &String::from_utf8_lossy(&out.stderr));
+    let _ = std::fs::remove_dir_all(&ws);
+    assert!(check.ran && check.ok, "dash check on a new dashboard: {check:?}\n{}", String::from_utf8_lossy(&out.stdout));
 }

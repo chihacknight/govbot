@@ -1,7 +1,9 @@
-// `npm test`: the tab bar's dashboards (src/dashboards.ts).
+// `npm test`: the tab bar's dashboards (src/dashboards.ts) and Create your own with Claude
+// (src/dashboards/create.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dashIdOf, dashScreen, menuMove, readListing, screenAfterList } from "../src/dashboards.ts";
+import { builtLine, claudeDesktopPrompt, copiedLine, draftReason, idFor } from "../src/dashboards/create.ts";
 
 const d = (id) => ({ id, name: id, version: "", description: "", icon: "" });
 
@@ -33,4 +35,41 @@ test("menu keys wrap, and other keys are left alone", () => {
   assert.equal(menuMove("End", 0, 4), 3);
   assert.equal(menuMove("a", 0, 4), null);
   assert.equal(menuMove("ArrowDown", 0, 0), null);
+});
+
+const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+test("an id comes from the name and always fits the contract", () => {
+  assert.equal(idFor("Housing votes"), "housing-votes");
+  assert.equal(idFor("  José's rent & eviction bills!  "), "jose-s-rent-eviction-bills");
+  assert.equal(idFor("Explore"), "explore-2", "built-in tab names are taken");
+  assert.equal(idFor("Housing votes", ["housing-votes", "housing-votes-2"]), "housing-votes-3");
+  assert.equal(idFor("住宅"), "my-dashboard");
+  assert.equal(idFor("---"), "my-dashboard");
+  for (const name of ["x".repeat(200), "a ".repeat(100), "Ünïcödé — ‘quotes’", "../../etc", "C:\\Windows", "con"]) {
+    assert.match(idFor(name, ["x".repeat(55)]), ID, name);
+  }
+});
+
+test("the Claude Desktop prompt names every dashboard tool in order and says no fetching", () => {
+  const p = claudeDesktopPrompt({ name: " Housing votes ", request: "How my rep voted on housing.\n" });
+  assert.match(p, /called "Housing votes"/);
+  assert.match(p, /How my rep voted on housing\.\n/);
+  const order = ["dashboard_guide", "list_catalogs", "create_dashboard", "write_dashboard_file", "check_dashboard"].map((t) => p.indexOf(t));
+  assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), order.join(","));
+  assert.match(p, /instead of fetching/);
+  assert.doesNotMatch(p, /\u2014/, "no em dashes");
+});
+
+test("status lines say what happened and what's next", () => {
+  assert.match(copiedLine(true), /Paste it into a new chat in Claude Desktop/);
+  assert.match(copiedLine(false), /copy it/);
+  assert.match(builtLine("/home/a/govbot-workspace/dashboards/x"), /dashboards\/x and opened Claude Code/);
+});
+
+test("a dashboard is a Draft until the check runs and finds no errors; warnings don't count", () => {
+  assert.equal(draftReason({ ran: true, ok: true, errors: 0, message: "" }), "");
+  assert.match(draftReason({ ran: true, ok: false, errors: 1, message: "" }), /found 1 error\./);
+  assert.match(draftReason({ ran: true, ok: false, errors: 3, message: "" }), /found 3 errors/);
+  assert.match(draftReason({ ran: false, ok: false, errors: 0, message: "This govbot can't check dashboards yet." }), /didn't run: This govbot/);
 });
