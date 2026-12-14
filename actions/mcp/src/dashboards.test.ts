@@ -282,8 +282,10 @@ test("create_dashboard makes the folder and manifest, and never touches an exist
 test("a catalog is installed where the app keeps it", () => {
   const ws = join(scratch, "catalog-ws");
   const data = join(ws, "govbot_data");
+  const archive = (repo: string) => ({ title: repo, description: "git repository (archive)", format: "git" });
   const registry = {
     dataset: [
+      { identifier: "legislation-tx", title: "Texas", "x-govbot": { kind: "git", types: ["bills"], repos: ["govbot-data/tx-90r"] }, distribution: [archive("govbot-archive/tx-891"), archive("govbot-archive/tx-892")] },
       { identifier: "legislation-il", title: "Illinois", "x-govbot": { kind: "git", types: ["bills"], repos: ["govbot-data/il-104th", "govbot-data/il-history"] } },
       { identifier: "fec-donors", title: "FEC", "x-govbot": { kind: "live", types: ["totals"], needs_key: "fec" } },
       { identifier: "federal-executive-orders", title: "EOs", "x-govbot": { kind: "live" } },
@@ -296,7 +298,13 @@ test("a catalog is installed where the app keeps it", () => {
   const byId = () => Object.fromEntries(catalogs(ws, registry).map((c) => [c.id, c]));
   const before = byId();
   assert.equal(before["legislation-il"]!.installed, false, "one of two repos is not enough");
-  for (const id of ["fec-donors", "federal-executive-orders", "il-elections", "chi-council"]) assert.equal(before[id]!.installed, false, id);
+  for (const id of ["legislation-tx", "fec-donors", "federal-executive-orders", "il-elections", "chi-council"]) assert.equal(before[id]!.installed, false, id);
+
+  // Only earlier sessions downloaded counts, as the app reads them; half of them does not.
+  mkdirSync(join(data, "repos", "tx-891", ".git"), { recursive: true });
+  assert.equal(byId()["legislation-tx"]!.installed, false, "one of two earlier sessions is not enough");
+  mkdirSync(join(data, "repos", "tx-892", ".git"), { recursive: true });
+  assert.equal(byId()["legislation-tx"]!.installed, true);
 
   mkdirSync(join(data, "repos", "il-history", ".git"), { recursive: true });
   mkdirSync(join(data, "repos", "chi-legislation"), { recursive: true });

@@ -286,6 +286,7 @@ interface Dataset {
   description?: unknown;
   modified?: unknown;
   "x-govbot"?: { kind?: unknown; types?: unknown; repos?: unknown; needs_key?: unknown };
+  distribution?: unknown;
 }
 
 const strings = (value: unknown): string[] =>
@@ -300,7 +301,9 @@ export function registryDatasets(registry: unknown = REGISTRY): Dataset[] | null
 
 /**
  * Is a catalog on this computer? Read where the app keeps it (`catalogs.rs` `local_status`):
- * `git`: every repo it lists is a checkout under `<data>/repos/<name>`; Chicago's council is
+ * `git`: every repo it lists is a checkout under `<data>/repos/<name>`, or else every earlier
+ * session's repo (`distribution` entries marked "(archive)"; the app reads those as the catalog
+ * with only earlier sessions downloaded, `legislation_status`); Chicago's council is
  * `<data>/repos/chi-legislation`; executive orders `<data>/exec_orders/federal.json`; Illinois
  * elections `<data>/catalogs/il-elections.json`; donors `<workspace>/donors/` (turned on, or a
  * saved member). A live catalog the person turned off (`<data>/catalogs/off.json`) is not installed.
@@ -317,7 +320,7 @@ export function catalogs(workspaceDir = workspace.workspacePath(), registry: unk
     const { lookedAt, installed } =
       kind === "live" && off.includes(d.identifier)
         ? { lookedAt: [], installed: false }
-        : localCopy(d.identifier, kind, strings(x.repos), data, workspaceDir);
+        : localCopy(d.identifier, kind, strings(x.repos), data, workspaceDir, archiveRepos(d));
     out.push({
       id: d.identifier,
       title: typeof d.title === "string" ? d.title : d.identifier,
@@ -333,10 +336,14 @@ export function catalogs(workspaceDir = workspace.workspacePath(), registry: unk
   return out.sort((a, b) => Number(b.installed) - Number(a.installed) || a.id.localeCompare(b.id));
 }
 
-function localCopy(id: string, kind: string, repos: string[], data: string, ws: string): { lookedAt: string[]; installed: boolean } {
+function localCopy(id: string, kind: string, repos: string[], data: string, ws: string, archive: string[] = []): { lookedAt: string[]; installed: boolean } {
   if (kind === "git") {
-    const lookedAt = repos.map((repo) => join(data, "repos", repo.slice(repo.lastIndexOf("/") + 1)));
-    return { lookedAt, installed: lookedAt.length > 0 && lookedAt.every(isCheckout) };
+    const checkouts = (names: string[]) => names.map((repo) => join(data, "repos", repo.slice(repo.lastIndexOf("/") + 1)));
+    const all = (dirs: string[]) => dirs.length > 0 && dirs.every(isCheckout);
+    const current = checkouts(repos);
+    if (all(current)) return { lookedAt: current, installed: true };
+    const earlier = checkouts(archive);
+    return all(earlier) ? { lookedAt: earlier, installed: true } : { lookedAt: [...current, ...earlier], installed: false };
   }
   const file = (path: string) => ({ lookedAt: [path], installed: isKind(path, "file") });
   switch (id) {
@@ -359,6 +366,14 @@ function localCopy(id: string, kind: string, repos: string[], data: string, ws: 
     default:
       return { lookedAt: [], installed: false };
   }
+}
+
+/** The repos of a catalog's earlier sessions: `distribution` entries marked "(archive)". */
+function archiveRepos(d: Dataset): string[] {
+  if (!Array.isArray(d.distribution)) return [];
+  return d.distribution
+    .filter((x) => x && typeof x.title === "string" && typeof x.description === "string" && x.description.includes("(archive)"))
+    .map((x) => x.title as string);
 }
 
 function isKind(path: string, kind: "file" | "dir"): boolean {

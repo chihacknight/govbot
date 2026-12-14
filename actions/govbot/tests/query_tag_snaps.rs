@@ -652,3 +652,71 @@ fn people_and_coverage_refuse_a_topic_filter() {
         );
     }
 }
+
+/// `query votes` from the votes index (`index::votes`, saved per repo HEAD) answers exactly as
+/// reading the repo does: built on the first query, reused after, rebuilt when the file is bad.
+#[test]
+fn votes_from_the_index_match_a_direct_read() {
+    let ws = workspace();
+    let data = wy_with_votes();
+    let cases: [&[&str]; 6] = [
+        // Every query starts with a coverage report, read from the index too.
+        &["query", "bills", "--jurisdiction", "wy", "--tag", TOPIC],
+        &["query", "votes", "--jurisdiction", "wy"],
+        &["query", "votes", "--jurisdiction", "wy", "--person", "Smith", "--tag", TOPIC],
+        &["query", "votes", "--jurisdiction", "wy", "--session", "2025", "--person", "Jones"],
+        &["query", "votes", "--jurisdiction", "wy", "--chamber", "lower", "--limit", "2"],
+        &["query", "votes", "--jurisdiction", "wy", "--identifier", "HB0002"],
+    ];
+    // A git checkout's citations carry its commit; everything else must be the same.
+    fn without_commit(v: &mut Value) {
+        match v {
+            Value::Object(m) => {
+                m.remove("commit");
+                m.values_mut().for_each(without_commit);
+            }
+            Value::Array(a) => a.iter_mut().for_each(without_commit),
+            _ => {}
+        }
+    }
+    let run = || -> Vec<Value> {
+        cases
+            .iter()
+            .map(|a| {
+                let (out, err, code) = govbot_with_data(data.path(), ws.path(), a);
+                assert_eq!(code, 0, "{a:?}: {err}");
+                let mut v: Value = serde_json::from_str(&out).unwrap();
+                without_commit(&mut v);
+                v
+            })
+            .collect()
+    };
+    let index = data.path().join("index/wy-legislation/votes/2025.json");
+    // Not a git checkout: read directly, nothing saved.
+    let direct = run();
+    assert!(direct[1]["results"].as_array().is_some_and(|r| r.len() == 5), "{}", direct[1]);
+    assert!(direct[0]["coverage"].as_array().is_some_and(|c| !c.is_empty()), "{}", direct[0]);
+    assert!(!index.exists());
+
+    let repo = data.path().join("repos/wy-legislation");
+    git2::Repository::init(&repo).unwrap();
+    let git = git2::Repository::open(&repo).unwrap();
+    let mut gi = git.index().unwrap();
+    gi.add_all(["*"], git2::IndexAddOption::DEFAULT, None).unwrap();
+    gi.write().unwrap();
+    let tree = git.find_tree(gi.write_tree().unwrap()).unwrap();
+    let sig = git2::Signature::now("test", "test@example.com").unwrap();
+    git.commit(Some("HEAD"), &sig, &sig, "mock", &tree, &[]).unwrap();
+
+    assert_eq!(run(), direct, "built");
+    assert!(index.is_file());
+    assert_eq!(run(), direct, "read from the index");
+    std::fs::write(&index, "{ not json").unwrap();
+    assert_eq!(run(), direct, "a bad file is rebuilt");
+    assert!(serde_json::from_slice::<Value>(&std::fs::read(&index).unwrap()).is_ok());
+
+    // Deleting the state deletes its votes index too.
+    let out = Command::new(env!("CARGO_BIN_EXE_govbot")).args(["delete", "wy", "--govbot-dir"]).arg(data.path()).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!repo.exists() && !index.exists());
+}

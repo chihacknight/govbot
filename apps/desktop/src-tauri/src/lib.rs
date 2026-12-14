@@ -1673,9 +1673,11 @@ mod tests {
             let find = |c: &str| lib.iter().find(|j| j.code == c).unwrap();
             let parts = |c: &str| find(c).parts.iter().map(|p| p.part.clone()).collect::<Vec<_>>();
             assert_eq!(parts("il"), ["current", "archive"]);
-            assert_eq!(parts("dc"), ["current"]);
-            assert_eq!(parts("ak"), ["archive"]);
-            assert_eq!(find("dc").parts[0].label, "All sessions, kept up to date");
+            // DC became a session pair (#495): its current session, and the history copy it moved from.
+            assert_eq!(parts("dc"), ["current", "archive"]);
+            // A state between sessions (only finished ones published).
+            assert_eq!(parts("de"), ["archive"]);
+            assert_eq!(find("dc").parts[0].label, "26");
             assert_eq!(find("il").parts[1].label, "Earlier sessions");
             assert!(lib.iter().all(|j| j.parts.iter().all(|p| !p.cloned)));
         }

@@ -1098,10 +1098,15 @@ fn remove_dir_all_robust(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Delete every local clone of a locale (its local folders only; nothing remote)
+/// Delete every local clone of a locale (its local folders only; nothing remote), and each
+/// one's votes index (`index::votes`, tens of MB for a big state; only derived from the repo).
 pub fn delete_repo(locale: &str, repos_dir: &Path) -> Result<()> {
     for folder in repo_folders(locale) {
         delete_folder(&folder, repos_dir)?;
+        let votes = repos_dir.parent().unwrap_or(repos_dir).join("index").join(&folder).join("votes");
+        if votes.is_dir() {
+            let _ = std::fs::remove_dir_all(&votes);
+        }
     }
     Ok(())
 }
