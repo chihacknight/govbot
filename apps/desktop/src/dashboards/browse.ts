@@ -86,6 +86,17 @@ export function addLine(i: Item, mb: Record<string, number | null> = {}): string
   return `Adds ${dash}, then ${parts.join(" and ")}, which ${m.length === 1 ? "is" : "are"} not on this computer yet.${big ? " Data like this can be a large download." : ""}`;
 }
 
+/** The question asked before a download Add would start: which catalog, how big, and that the
+ *  dashboard reads only that data. Empty when Add would download nothing (a live catalog is only
+ *  turned on). */
+export function confirmLine(i: Item, mb: Record<string, number | null> = {}): string {
+  const get = missing(i).filter((c) => !c.live);
+  if (!get.length) return "";
+  const what = names(get.map((c) => (mb[c.id] ? `${c.title} (about ${mb[c.id]} MB)` : `${c.title} (size not known yet; it can be large)`)));
+  const only = names(get.map((c) => c.title));
+  return `${i.name} needs ${what}, which ${get.length === 1 ? "is" : "are"} not on this computer. Add downloads ${get.length === 1 ? "it" : "them"} now. The dashboard covers only ${only}, nothing else.`;
+}
+
 /** What the dashboard can see of the person, said on the card. It can always tell which data
  *  catalogs are on this computer; it never gets an address or a way to send anything out. */
 export function seesLine(i: Item): string {
