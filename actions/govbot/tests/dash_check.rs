@@ -267,6 +267,13 @@ fn the_schema_is_the_one_statement_of_the_manifest_rules() {
     assert!(bad("\"bridge\": 1", "\"bridge\": 3")[0].contains("bridge must be 1"), "x-message is used");
     assert!(bad("\"id\": \"clean\"", "\"id\": \"explore\"").iter().any(|m| m.contains("not for-you or explore")));
     assert!(bad("[\"issues\"]", "[\"issues\", \"issues\"]").iter().any(|m| m.contains("each once")));
+    // the name is what the tab bar takes: 40 characters at most, never a built-in tab's
+    assert!(bad("\"name\": \"Clean\"", &format!("\"name\": \"{}\"", "x".repeat(40))).is_empty());
+    assert!(bad("\"name\": \"Clean\"", &format!("\"name\": \"{}\"", "x".repeat(41))).iter().any(|m| m.contains("1 to 40 characters")));
+    for taken in ["Settings", "for you", " Explore ", "+", "ADD"] {
+        assert!(bad("\"name\": \"Clean\"", &format!("\"name\": \"{taken}\"")).iter().any(|m| m.contains("built-in tab")), "{taken:?}");
+    }
+    assert!(bad("\"name\": \"Clean\"", "\"name\": \"Settings and more\"").is_empty());
     // a nested problem says where it is
     assert!(bad("\"required\": true", "\"required\": 1").iter().any(|m| m.starts_with("catalogs[0]")));
     // and a manifest that follows the schema has no problems

@@ -8,7 +8,7 @@
     {
       "identifier": "legislation-ak",
       "title": "Alaska legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Alaska State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Alaska State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -142,7 +142,7 @@
     {
       "identifier": "legislation-ar",
       "title": "Arkansas legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Arkansas General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Arkansas General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -228,7 +228,7 @@
     {
       "identifier": "legislation-az",
       "title": "Arizona legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Arizona State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Arizona State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -306,7 +306,7 @@
     {
       "identifier": "legislation-ca",
       "title": "California legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the California State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the California State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -538,7 +538,7 @@
     {
       "identifier": "legislation-dc",
       "title": "District of Columbia legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Council of the District of Columbia, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Council of the District of Columbia, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -663,7 +663,7 @@
     {
       "identifier": "legislation-fl",
       "title": "Florida legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Florida Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Florida Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -812,7 +812,7 @@
     {
       "identifier": "legislation-gu",
       "title": "Guam legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Guam Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Guam Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -946,7 +946,7 @@
     {
       "identifier": "legislation-ia",
       "title": "Iowa legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Iowa General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Iowa General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -1080,7 +1080,7 @@
     {
       "identifier": "legislation-il",
       "title": "Illinois legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Illinois General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Illinois General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -1142,7 +1142,7 @@
     {
       "identifier": "legislation-in",
       "title": "Indiana legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Indiana General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Indiana General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -1427,7 +1427,7 @@
     {
       "identifier": "legislation-ma",
       "title": "Massachusetts legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Massachusetts General Court, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Massachusetts General Court, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -1561,7 +1561,7 @@
     {
       "identifier": "legislation-me",
       "title": "Maine legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Maine Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Maine Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -1623,7 +1623,7 @@
     {
       "identifier": "legislation-mi",
       "title": "Michigan legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Michigan Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Michigan Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -1838,7 +1838,7 @@
     {
       "identifier": "legislation-mp",
       "title": "Northern Mariana Islands legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Northern Marianas Commonwealth Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Northern Marianas Commonwealth Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -1900,7 +1900,7 @@
     {
       "identifier": "legislation-ms",
       "title": "Mississippi legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Mississippi Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Mississippi Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -1994,7 +1994,7 @@
     {
       "identifier": "legislation-mt",
       "title": "Montana legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Montana Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Montana Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -2064,7 +2064,7 @@
     {
       "identifier": "legislation-nc",
       "title": "North Carolina legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the North Carolina General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the North Carolina General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -2188,7 +2188,7 @@
     {
       "identifier": "legislation-ne",
       "title": "Nebraska legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Nebraska Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Nebraska Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -2322,7 +2322,7 @@
     {
       "identifier": "legislation-nj",
       "title": "New Jersey legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the New jersey Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the New jersey Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -2483,7 +2483,7 @@
     {
       "identifier": "legislation-nv",
       "title": "Nevada legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Nevada Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Nevada Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -2553,7 +2553,7 @@
     {
       "identifier": "legislation-ny",
       "title": "New York legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the New York Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the New York Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -2615,7 +2615,7 @@
     {
       "identifier": "legislation-oh",
       "title": "Ohio legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Ohio General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Ohio General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -2677,7 +2677,7 @@
     {
       "identifier": "legislation-ok",
       "title": "Oklahoma legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Oklahoma Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Oklahoma Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -2836,7 +2836,7 @@
     {
       "identifier": "legislation-pa",
       "title": "Pennsylvania legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Pennsylvania General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Pennsylvania General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -2898,7 +2898,7 @@
     {
       "identifier": "legislation-pr",
       "title": "Puerto Rico legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Legislative Assembly of Puerto Rico, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Legislative Assembly of Puerto Rico, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -3176,7 +3176,7 @@
     {
       "identifier": "legislation-tn",
       "title": "Tennessee legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Tennessee General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Tennessee General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -3254,7 +3254,7 @@
     {
       "identifier": "legislation-tx",
       "title": "Texas legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Texas Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Texas Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -3340,7 +3340,7 @@
     {
       "identifier": "legislation-usa",
       "title": "U.S. Congress legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the U.S. Congress, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the U.S. Congress, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -3491,7 +3491,7 @@
     {
       "identifier": "legislation-va",
       "title": "Virginia legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Virginia General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Virginia General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -3578,7 +3578,7 @@
     {
       "identifier": "legislation-vi",
       "title": "U.S. Virgin Islands legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Legislature of the Virgin Islands, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Legislature of the Virgin Islands, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -3748,7 +3748,7 @@
     {
       "identifier": "legislation-wi",
       "title": "Wisconsin legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Wisconsin State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Wisconsin State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
@@ -3890,7 +3890,7 @@
     {
       "identifier": "legislation-wy",
       "title": "Wyoming legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Wyoming State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Wyoming State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",

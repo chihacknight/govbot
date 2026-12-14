@@ -38,8 +38,9 @@ mod embedded {
 // The listing (the tab bar)
 // ---------------------------------------------------------------------------
 
-const MAX_MANIFEST: u64 = 64 * 1024;
-const MAX_NAME: usize = 40;
+/// `^[a-z0-9][a-z0-9-]{0,62}$`: one rule for dashboard and catalog ids.
+pub(crate) use crate::catalogs::id_ok as valid_id;
+use crate::dash_frame::{clean as text, BUILT_IN_NAMES, MAX_MANIFEST, MAX_NAME, RESERVED};
 
 /// What the tab bar needs about one dashboard.
 #[derive(Serialize, Debug, PartialEq)]
@@ -64,25 +65,7 @@ pub struct Listing {
     pub problems: Vec<Problem>,
 }
 
-/// `^[a-z0-9][a-z0-9-]{0,62}$`
-pub(crate) fn valid_id(id: &str) -> bool {
-    let b = id.as_bytes();
-    (1..=63).contains(&b.len())
-        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
-        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
-}
 
-/// The two built-in tabs (DASHBOARDS.md section 1).
-const RESERVED: [&str; 2] = ["for-you", "explore"];
-/// Tab names a dashboard may not take, so it cannot pass for a built-in tab.
-const BUILT_IN_NAMES: [&str; 5] = ["for you", "explore", "settings", "add", "+"];
-
-/// A text field of the manifest, trimmed, without control or bidi-formatting characters.
-fn text(v: &Value, key: &str) -> String {
-    let t = v.get(key).and_then(Value::as_str).unwrap_or("");
-    let t: String = t.chars().filter(|c| !c.is_control() && !matches!(*c as u32, 0x200B..=0x200F | 0x202A..=0x202E | 0x2066..=0x2069 | 0xFEFF)).collect();
-    t.trim().to_string()
-}
 
 /// `dashboard.json` as text: a regular file (not a link, pipe or device) of at most 64 KiB.
 fn read_manifest(dir: &Path) -> Result<String, String> {

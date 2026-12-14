@@ -42,7 +42,7 @@
       if (refocus) {
         const id = refocus;
         refocus = null;
-        void focusIn(id);
+        void focusAfter(id);
       }
       // Repo sizes take a walk over every file: ask for them after the list is up.
       const sized = await invoke<Catalog[]>("catalogs_list", { sizes: true });
@@ -59,6 +59,18 @@
     const row = document.getElementById(`cat-${id}`);
     const b = what === "row" ? null : (what && row?.querySelector<HTMLElement>(`[data-act="${what}"]`)) || row?.querySelector<HTMLElement>("button");
     (b ?? row)?.focus();
+  }
+
+  /** After an action: focus back to its row, or to the heading when the row left the page
+   *  (a removed state's legislation). Only when focus is still where the action left it (in the
+   *  row, or lost with it): a job can take minutes, and the person may be typing elsewhere by then. */
+  async function focusAfter(id: string) {
+    const was = document.activeElement;
+    const stayed = !was || was === document.body || !!(was instanceof HTMLElement && was.closest(`#cat-${CSS.escape(id)}`));
+    if (!stayed) return;
+    await tick();
+    const row = document.getElementById(`cat-${id}`);
+    (row?.querySelector<HTMLElement>("button") ?? row ?? document.getElementById("saved-catalogs-h"))?.focus();
   }
 
   async function ask(c: Catalog) {
@@ -86,29 +98,44 @@
 
   const parts = $derived(list ? sections(list) : { saved: [], offered: [] });
 
+  // An action asked for but whose job hasn't shown yet: the row is busy already, so a second
+  // click can't start another.
+  let pending = $state<Record<string, "removing" | "fetching">>({});
+  // What the last action came to, said once for screen readers ("Removed Federal executive orders").
+  let said = $state("");
+
   async function act(c: Catalog, what: "install" | "update" | "remove") {
+    if (pending[c.id] || busy(c, running)) return;
     confirming = null;
     error = "";
+    said = "";
+    pending = { ...pending, [c.id]: what === "remove" ? "removing" : "fetching" };
     // While it works the buttons give way to the spinner: the row keeps focus meanwhile.
     void focusIn(c.id, "row");
+    let ok = true;
     try {
       await invoke(`catalog_${what}`, { id: c.id });
     } catch (e) {
+      ok = false;
       error = `${c.title}: ${e}`;
+    } finally {
+      const { [c.id]: _, ...rest } = pending;
+      pending = rest;
     }
+    said = ok ? `${{ install: "Added", update: "Updated", remove: "Removed" }[what]} ${c.title}.` : `Couldn't ${what === "install" ? "add" : what} ${c.title}.`;
     refocus = c.id;
     await read();
   }
 </script>
 
 {#snippet row(c: Catalog)}
-  {@const doing = busy(c, running)}
+  {@const doing = busy(c, running) ?? pending[c.id] ?? null}
   {@const credit = creditFor(c)}
   {@const note = keyNote(c)}
   <li class="cat" class:have={c.status.installed} id={`cat-${c.id}`} tabindex="-1" aria-label={c.title}>
     <div class="cat-body">
       <div class="cat-name">{c.title}</div>
-      <div class="cat-meta" aria-live="polite">
+      <div class="cat-meta">
         {#if doing === "removing"}
           Removing…
         {:else if doing === "fetching"}
@@ -129,7 +156,7 @@
         <div class="cat-used">From {c.publisher}</div>
       {/if}
       {#if confirming === c.id}
-        <p class="note warn" role="alert">{removeWarning(c)}</p>
+        <p class="note warn" role="alert" id={`warn-${c.id}`}>{removeWarning(c)}</p>
       {/if}
     </div>
     <div class="cat-actions">
@@ -138,8 +165,8 @@
       {:else if !c.status.supported}
         <!-- Nothing to do here until the app is updated. -->
       {:else if confirming === c.id}
-        <button class="ghost sm danger" data-act="confirm" onclick={() => act(c, "remove")} aria-label={`Remove ${c.title} now`}>Remove</button>
-        <button class="ghost sm" data-act="keep" onclick={() => keep(c)} aria-label={`Keep ${c.title}`}>Keep</button>
+        <button class="ghost sm danger" data-act="confirm" onclick={() => act(c, "remove")} aria-label={`Remove ${c.title} now`} aria-describedby={`warn-${c.id}`}>Remove</button>
+        <button class="ghost sm" data-act="keep" onclick={() => keep(c)} aria-label={`Keep ${c.title}`} aria-describedby={`warn-${c.id}`}>Keep</button>
       {:else if c.status.installed}
         <button class="ghost sm" onclick={() => act(c, "update")} aria-label={`Update ${c.title}`}>Update</button>
         <button class="ghost sm danger" data-act="remove" onclick={() => ask(c)} aria-label={`Remove ${c.title}`}>Remove</button>
@@ -151,7 +178,8 @@
 {/snippet}
 
 <section class="saved-catalogs" aria-labelledby="saved-catalogs-h">
-  <h3 id="saved-catalogs-h">Saved data catalogs</h3>
+  <h3 id="saved-catalogs-h" tabindex="-1">Saved data catalogs</h3>
+  <p class="sr" role="status">{said}</p>
   <p class="small">The data your dashboards read, saved on this computer: how big each copy is, how fresh, and which dashboards use it.</p>
 
   {#if failed}

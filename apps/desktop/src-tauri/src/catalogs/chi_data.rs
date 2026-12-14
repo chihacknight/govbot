@@ -42,6 +42,9 @@ pub struct Limits {
 }
 
 pub const LIMITS: Limits = Limits { zip_bytes: 1 << 30, bytes: 4 << 30, files: 250_000 };
+/// The deepest name the zip may hold (the council's go 9 deep) and the longest part of one.
+const MAX_DEPTH: usize = 16;
+const MAX_PART: usize = 255;
 
 /// What an unpack wrote, to check against what the zip listed.
 #[derive(Debug, PartialEq)]
@@ -117,6 +120,8 @@ pub fn unpack(zip_path: &Path, dest: &Path, windows: bool, limits: Limits, mut p
         return Err(format!("The zip unpacks to {}, more than the {} it should ever be", mib(listed_bytes.min(u64::MAX as u128) as u64), mib(limits.bytes)));
     }
     let (mut files, mut bytes) = (0u64, 0u64);
+    // Folders count toward `limits.files` too: names alone could otherwise make a huge tree.
+    let mut folders: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| format!("Entry {i}: {e}"))?;
         // Our own check, not `enclosed_name`: on Windows that rejects every name with a ':'
@@ -129,6 +134,9 @@ pub fn unpack(zip_path: &Path, dest: &Path, windows: bool, limits: Limits, mut p
         {
             return Err(format!("Unsafe name in the zip: {label}"));
         }
+        if parts.len() > MAX_DEPTH || parts.iter().any(|p| p.len() > MAX_PART) {
+            return Err(format!("A name in the zip is too deep or too long: {}", label.chars().take(120).collect::<String>()));
+        }
         let mut path = dest.to_path_buf();
         for p in &parts {
             let n = disk_name(p, windows);
@@ -137,6 +145,12 @@ pub fn unpack(zip_path: &Path, dest: &Path, windows: bool, limits: Limits, mut p
             match (cs.next(), cs.next()) {
                 (Some(Component::Normal(_)), None) => path.push(n),
                 _ => return Err(format!("Unsafe name in the zip: {label}")),
+            }
+        }
+        let dir = if entry.is_dir() { Some(path.as_path()) } else { path.parent() };
+        for a in dir.into_iter().flat_map(Path::ancestors).take_while(|a| *a != dest) {
+            if folders.insert(a.to_path_buf()) && files + folders.len() as u64 > limits.files {
+                return Err(format!("The zip makes more than {} files and folders", limits.files));
             }
         }
         if entry.is_dir() {
@@ -155,6 +169,9 @@ pub fn unpack(zip_path: &Path, dest: &Path, windows: bool, limits: Limits, mut p
             return Err(format!("{label} came out {wrote} bytes, not {want}"));
         }
         files += 1;
+        if files + folders.len() as u64 > limits.files {
+            return Err(format!("The zip makes more than {} files and folders", limits.files));
+        }
         bytes += wrote;
         if bytes > limits.bytes {
             return Err(format!("The zip unpacks to more than {}", mib(limits.bytes)));
@@ -404,5 +421,21 @@ mod tests {
         let small = Limits { bytes: 10, ..LIMITS };
         assert!(unpack(&d.join("a.zip"), &d.join("new"), cfg!(windows), small, |_, _| true).unwrap_err().contains("unpacks to"));
         assert!(!d.join("new").exists(), "nothing written");
+    }
+
+    #[test]
+    fn names_can_not_make_a_deep_or_huge_tree() {
+        let d = tmp("deep");
+        let deep = format!("{}f.json", "a/".repeat(MAX_DEPTH));
+        make(&d.join("deep.zip"), &[(deep.as_str(), "{}")]);
+        assert!(unpack(&d.join("deep.zip"), &d.join("new"), cfg!(windows), LIMITS, |_, _| true).unwrap_err().contains("too deep or too long"));
+        let long = format!("{}/f.json", "x".repeat(MAX_PART + 1));
+        make(&d.join("long.zip"), &[(long.as_str(), "{}")]);
+        assert!(unpack(&d.join("long.zip"), &d.join("new2"), cfg!(windows), LIMITS, |_, _| true).unwrap_err().contains("too deep or too long"));
+        // Three small files, but seven folders: the folders count too.
+        make(&d.join("tree.zip"), &[("a/b/c/1", "x"), ("d/e/f/2", "x"), ("g/3", "x")]);
+        let few = Limits { files: 8, ..LIMITS };
+        assert!(unpack(&d.join("tree.zip"), &d.join("new3"), cfg!(windows), few, |_, _| true).unwrap_err().contains("files and folders"));
+        assert!(unpack(&d.join("tree.zip"), &d.join("new4"), cfg!(windows), Limits { files: 10, ..LIMITS }, |_, _| true).is_ok());
     }
 }
