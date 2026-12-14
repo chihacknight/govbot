@@ -175,9 +175,23 @@ fn read(path: &Path, key: &str, session_id: &str) -> Option<SessionVotes> {
     Some(saved)
 }
 
+/// Removes `.votes.tmp-<pid>` files a write that crashed left in `dir`: those an hour old or
+/// more (a write in progress elsewhere is far newer).
+fn clear_stale_temporaries(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    for e in entries.flatten() {
+        let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < hour_ago);
+        if old && e.file_name().to_string_lossy().starts_with(".votes.tmp-") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
 fn write(path: &Path, saved: &SessionVotes) -> Result<()> {
     let dir = path.parent().expect("votes index path has a parent");
     std::fs::create_dir_all(dir)?;
+    clear_stale_temporaries(dir);
     let tmp = dir.join(format!(".votes.tmp-{}", std::process::id()));
     std::fs::write(&tmp, serde_json::to_vec(saved)?)?;
     if let Err(error) = std::fs::rename(&tmp, path) {

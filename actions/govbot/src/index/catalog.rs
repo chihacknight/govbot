@@ -44,7 +44,7 @@ use super::store::{kind_dir, IndexKind};
 
 /// Bump when [`CatalogRow`], [`TopicCoverage`] or how they are built changes.
 pub const CATALOG_SCHEMA: u32 = 3;
-const CATALOG_FILE: &str = "catalog.json";
+pub(crate) const CATALOG_FILE: &str = "catalog.json";
 
 /// Longest title and latest-action text kept in a row, as on the website.
 const MAX_TITLE: usize = 300;

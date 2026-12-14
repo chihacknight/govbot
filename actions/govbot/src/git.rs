@@ -1098,15 +1098,16 @@ fn remove_dir_all_robust(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Delete every local clone of a locale (its local folders only; nothing remote), and each
-/// one's votes index (`index::votes`, tens of MB for a big state; only derived from the repo).
+/// Delete every local clone of a locale (its local folders only; nothing remote), and what
+/// govbot derived from each alone: its votes index (`index::votes`, tens of MB for a big state)
+/// and bill catalog (`index::catalog`). Bill vectors (`index/<repo>/bills/` too) are kept: they
+/// are slow to make and still good if the state is downloaded again.
 pub fn delete_repo(locale: &str, repos_dir: &Path) -> Result<()> {
     for folder in repo_folders(locale) {
         delete_folder(&folder, repos_dir)?;
-        let votes = repos_dir.parent().unwrap_or(repos_dir).join("index").join(&folder).join("votes");
-        if votes.is_dir() {
-            let _ = std::fs::remove_dir_all(&votes);
-        }
+        let index = repos_dir.parent().unwrap_or(repos_dir).join("index").join(&folder);
+        let _ = std::fs::remove_dir_all(index.join("votes"));
+        let _ = std::fs::remove_file(index.join("bills").join(crate::index::catalog::CATALOG_FILE));
     }
     Ok(())
 }
