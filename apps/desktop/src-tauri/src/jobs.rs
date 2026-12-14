@@ -429,6 +429,32 @@ pub fn job_cancel(id: String) {
     }
 }
 
+/// Runs `f`, which starts other jobs (a dashboard's Add installs its catalogs as jobs of their own).
+/// If `parent` is cancelled meanwhile, the cancellable `download` jobs that started after `f` began
+/// are cancelled too, so the cancel does not leave a clone running that the person thinks is
+/// stopped. The jobs already running when `f` began are left alone.
+pub fn cancel_children_with<T>(parent: &Arc<Ctx>, f: impl FnOnce() -> T) -> T {
+    let before: Vec<String> = reg().jobs.iter().map(|r| r.job.id.clone()).collect();
+    let done = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while !done.load(Ordering::SeqCst) {
+                if parent.cancelled() {
+                    let ctxs: Vec<Arc<Ctx>> = reg().jobs.iter().filter(|r| r.job.state == "running" && r.job.cancellable && r.job.kind == "download" && !before.contains(&r.job.id)).map(|r| r.ctx.clone()).collect();
+                    for c in ctxs {
+                        c.cancel();
+                    }
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let out = f();
+        done.store(true, Ordering::SeqCst);
+        out
+    })
+}
+
 /// Stops every running job of these kinds (Change and Forget me stop the scoring and audits).
 pub fn cancel_kinds(kinds: &[&str]) {
     let ctxs: Vec<Arc<Ctx>> = reg().jobs.iter().filter(|r| r.job.state == "running" && r.job.cancellable && kinds.contains(&r.job.kind.as_str())).map(|r| r.ctx.clone()).collect();
@@ -494,6 +520,42 @@ mod tests {
         assert_eq!(RAN.load(Ordering::SeqCst), 1);
         let j = state_of("test:attach");
         assert_eq!((j.state.as_str(), j.step, j.journey_id.as_deref()), ("done", 2, Some("first-run")));
+    }
+
+    #[test]
+    fn cancelling_a_job_cancels_the_downloads_it_started_but_not_others() {
+        let other = std::thread::spawn(|| {
+            let mut sp = spec("test:other-download");
+            sp.kind = "download";
+            run_with(None, sp, |ctx| {
+                let t = Instant::now();
+                while !ctx.cancelled() && t.elapsed() < Duration::from_millis(1500) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Ok(if ctx.cancelled() { "was cancelled" } else { "ran on" }.into())
+            })
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let parent = std::thread::spawn(|| {
+            run_with(None, spec("test:parent"), |ctx| {
+                cancel_children_with(ctx, || {
+                    let mut sp = spec("test:child");
+                    sp.kind = "download";
+                    run_with(None, sp, |child| {
+                        let t = Instant::now();
+                        while !child.cancelled() && t.elapsed() < Duration::from_millis(3000) {
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                        Ok(if child.cancelled() { "child cancelled" } else { "child ran on" }.into())
+                    })
+                })
+            })
+        });
+        std::thread::sleep(Duration::from_millis(400));
+        job_cancel(state_of("test:parent").id);
+        assert_eq!(parent.join().unwrap(), Err("cancelled".to_string()));
+        assert_eq!(state_of("test:child").state, "cancelled", "the child stopped with its parent");
+        assert_eq!(other.join().unwrap(), Ok("ran on".to_string()), "a download that was already running is not touched");
     }
 
     #[test]

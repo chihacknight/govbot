@@ -159,12 +159,22 @@
           tr.appendChild(all);
           govbot.show(total, capped ? "at least " + rows.length : rows.length, rows, personName(p) + ", roll calls on " + issue.label);
           body.appendChild(tr);
-          if (capped) notes.push(personName(p) + " has " + res.total + " roll calls on this issue. The numbers count the first " + rows.length + ".");
+          if (capped) notes.push({ who: personName(p), total: res.total, shown: rows.length, rows: rows, label: issue.label });
           if (!rows.length) notes.push("No recorded roll call was found for " + personName(p) + " on this issue in the downloaded sessions.");
         });
         table.appendChild(body);
         sec.appendChild(scrolling(table, "Roll calls on " + issue.label));
-        notes.forEach(function (t) { sec.appendChild(el("p", t, "gb-note quiet")); });
+        notes.forEach(function (t) {
+          if (typeof t === "string") { sec.appendChild(el("p", t, "gb-note quiet")); return; }
+          // The full count is a number too: it opens the same rows, the first ones the data returned.
+          var p = el("p", "", "gb-note quiet");
+          var n = el("span", "", "num");
+          p.appendChild(document.createTextNode(t.who + " has "));
+          p.appendChild(n);
+          p.appendChild(document.createTextNode(" roll calls on this issue. The numbers count the first " + t.shown + "."));
+          sec.appendChild(p);
+          govbot.show(n, t.total, t.rows, t.who + ", all roll calls on " + t.label + " (the first " + t.shown + " are listed)");
+        });
 
         recent.sort(function (a, b) { return String(b.row.start_date || "").localeCompare(String(a.row.start_date || "")); });
         if (recent.length) {
