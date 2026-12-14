@@ -1672,13 +1672,28 @@ mod tests {
             let lib = tauri::async_runtime::block_on(library()).unwrap();
             let find = |c: &str| lib.iter().find(|j| j.code == c).unwrap();
             let parts = |c: &str| find(c).parts.iter().map(|p| p.part.clone()).collect::<Vec<_>>();
-            assert_eq!(parts("il"), ["current", "archive"]);
-            // DC became a session pair (#495): its current session, and the history copy it moved from.
-            assert_eq!(parts("dc"), ["current", "archive"]);
-            // A state between sessions (only finished ones published).
-            assert_eq!(parts("de"), ["archive"]);
-            assert_eq!(find("dc").parts[0].label, "26");
-            assert_eq!(find("il").parts[1].label, "Earlier sessions");
+            // Every place's parts, as catalog.json says (not facts copied here, which go stale
+            // as sessions start and end): "current" for its live or session repos, "archive" for
+            // its history and archive repos.
+            let catalog: serde_json::Value = serde_json::from_str(CATALOG).unwrap();
+            let places = catalog["jurisdictions"].as_array().unwrap();
+            assert!(places.len() > 50);
+            for j in places {
+                let code = j["code"].as_str().unwrap();
+                let earlier = |r: &serde_json::Value| r["status"] == "history" || r["status"] == "archive";
+                let repos = j["repos"].as_array().unwrap();
+                let expected: Vec<&str> = [("current", repos.iter().any(|r| !earlier(r))), ("archive", repos.iter().any(earlier))]
+                    .into_iter()
+                    .filter_map(|(part, has)| has.then_some(part))
+                    .collect();
+                assert_eq!(parts(code), expected, "{code}");
+                for p in &find(code).parts {
+                    assert!(!p.label.is_empty(), "{code} {}", p.part);
+                    if p.part == "archive" {
+                        assert_eq!(p.label, "Earlier sessions", "{code}");
+                    }
+                }
+            }
             assert!(lib.iter().all(|j| j.parts.iter().all(|p| !p.cloned)));
         }
 
