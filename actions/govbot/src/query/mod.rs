@@ -901,11 +901,11 @@ fn query_votes(request: &QueryRequest) -> Result<(Vec<Value>, usize, Vec<String>
             let mut candidates = 0usize;
             let mut scored_candidates = 0usize;
 
-            scan::for_each_bill(
-                &request.repos_dir,
+            for_each_bill_votes(
+                request,
                 jurisdiction,
-                Some(&session_id),
-                |bill| {
+                &session_id,
+                |bill, events| {
                     if !bill_matches(request, &bill) {
                         return Ok(ControlFlow::Continue);
                     }
@@ -916,7 +916,7 @@ fn query_votes(request: &QueryRequest) -> Result<(Vec<Value>, usize, Vec<String>
                         tagged_bills += 1;
                     }
                     let mut events_in_scope = 0usize;
-                    for event in scan::vote_events(&bill, &request.repos_dir) {
+                    for event in events {
                         let person_vote = match person_match.as_ref() {
                             Some(resolved) => {
                                 let scope = vote_scope(jurisdiction, &event.chamber, &session_id);
@@ -1705,16 +1705,16 @@ fn coverage_for(request: &QueryRequest, jurisdiction: &Jurisdiction) -> Result<C
 
     let mut voters = NameIndex::new();
     for session_id in report.sessions.clone() {
-        scan::for_each_bill(
+        crate::index::votes::for_each_bill_with_votes(
             &request.repos_dir,
             jurisdiction,
-            Some(&session_id),
-            |bill| {
+            &session_id,
+            |bill, events| {
                 report.bills += 1;
                 if report.jurisdiction_name.is_none() {
                     report.jurisdiction_name = bill.jurisdiction_name();
                 }
-                for event in scan::vote_events(&bill, &request.repos_dir) {
+                for event in events {
                     report.vote_events += 1;
                     report.split_rows_repaired += event.repaired_rows;
                     if event.has_member_votes() {
@@ -1835,16 +1835,37 @@ fn build_sponsor_index(request: &QueryRequest) -> Result<NameIndex> {
 }
 
 /// The same first pass, over voter names.
+/// Every bill of one session with its roll calls: from the votes index
+/// (`index::votes`, cached per repo HEAD) unless the query searches bill text, which
+/// needs all of `metadata.json`.
+fn for_each_bill_votes<F>(
+    request: &QueryRequest,
+    jurisdiction: &Jurisdiction,
+    session_id: &str,
+    mut visit: F,
+) -> Result<()>
+where
+    F: FnMut(BillRecord, Vec<VoteEventRecord>) -> Result<ControlFlow>,
+{
+    if request.text.is_some() {
+        return scan::for_each_bill(&request.repos_dir, jurisdiction, Some(session_id), |bill| {
+            let events = scan::vote_events(&bill, &request.repos_dir);
+            visit(bill, events)
+        });
+    }
+    crate::index::votes::for_each_bill_with_votes(&request.repos_dir, jurisdiction, session_id, visit)
+}
+
 fn build_voter_index(request: &QueryRequest) -> Result<NameIndex> {
     let mut index = NameIndex::new();
     for jurisdiction in &request.jurisdictions {
         for session_id in sessions_in_scope(request, jurisdiction) {
-            scan::for_each_bill(
+            crate::index::votes::for_each_bill_with_votes(
                 &request.repos_dir,
                 jurisdiction,
-                Some(&session_id),
-                |bill| {
-                    for event in scan::vote_events(&bill, &request.repos_dir) {
+                &session_id,
+                |_bill, events| {
+                    for event in events {
                         // Scope for `NameIndex::surname_links`: a bare surname is
                         // only linked to a full name seen in the same jurisdiction,
                         // chamber and session.

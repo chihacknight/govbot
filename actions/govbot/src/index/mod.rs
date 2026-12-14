@@ -4,6 +4,7 @@
 //! The builders that turn changed bills into index entries land in follow-up PRs.
 
 pub mod catalog;
+pub mod votes;
 pub mod store;
 
 use std::path::Path;
