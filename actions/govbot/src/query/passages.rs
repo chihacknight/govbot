@@ -565,7 +565,9 @@ fn identifier_match(sources: &[Source], text: &str, in_session: &dyn Fn(&Source,
 fn official_source_url(repos_dir: &Path, repo: &str, path: &str) -> Option<String> {
     // The bill's folder: before `/files/`, else the cited file's own folder (substance.jsonl).
     let bill_dir = path.split_once("/files/").map(|(d, _)| d).or_else(|| path.rsplit_once('/').map(|(d, _)| d))?;
-    let raw = std::fs::read(repos_dir.join(repo).join(crate::layout::on_disk(bill_dir)).join("metadata.json")).ok()?;
+    // The path is the index's, built from data: stay inside the repo, never through a link.
+    let file = crate::index::bills::corpus::confined_in_repo(&repos_dir.join(repo), &format!("{bill_dir}/metadata.json"))?;
+    let raw = std::fs::read(file).ok()?;
     scan::official_source_url(&serde_json::from_slice(&raw).ok()?)
 }
 
