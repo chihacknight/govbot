@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // Identity is the per-bill context prepended to every chunk before
@@ -343,28 +344,51 @@ func splitParagraphs(text string) []string {
 	return out
 }
 
-// tailOverlap returns the trailing whole paragraphs of pending totaling
-// roughly overlapWords, to seed the next window with shared context.
-// Whole paragraphs, not a word-count-exact slice, so overlap never starts
-// mid-sentence.
+// tailOverlap returns what seeds the next window: the trailing whole paragraphs of
+// pending that fit in overlapWords, so the overlap starts at a paragraph and keeps
+// sentences whole. When even the last paragraph is longer than that, it carries the
+// paragraph's last overlapWords words instead. Never more than overlapWords: carrying a
+// whole long paragraph made windows of up to twice the target, past the embedding
+// model's 256-token limit (design.md §4.3).
 func tailOverlap(pending []string, overlapWords int) ([]string, int) {
 	if overlapWords <= 0 || len(pending) == 0 {
 		return nil, 0
 	}
-	var tail []string
-	total := 0
+	start, total := len(pending), 0
 	for i := len(pending) - 1; i >= 0; i-- {
 		w := len(strings.Fields(pending[i]))
-		if total > 0 && total+w > overlapWords {
+		if total+w > overlapWords {
 			break
 		}
-		tail = append([]string{pending[i]}, tail...)
-		total += w
-		if total >= overlapWords {
-			break
+		start, total = i, total+w
+	}
+	if start == len(pending) {
+		return []string{lastWords(pending[len(pending)-1], overlapWords)}, overlapWords
+	}
+	return append([]string(nil), pending[start:]...), total
+}
+
+// lastWords is p from the start of its n-th word from the end, spacing kept as it is.
+func lastWords(p string, n int) string {
+	skip := len(strings.Fields(p)) - n
+	if skip <= 0 {
+		return p
+	}
+	seen, inWord := 0, false
+	for i, r := range p {
+		if unicode.IsSpace(r) {
+			inWord = false
+			continue
+		}
+		if !inWord {
+			if seen == skip {
+				return p[i:]
+			}
+			seen++
+			inWord = true
 		}
 	}
-	return tail, total
+	return p
 }
 
 // windowWords splits one oversized paragraph into overlapping word windows.

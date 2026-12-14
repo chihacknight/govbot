@@ -134,6 +134,15 @@ fn fuses_words_and_meaning_one_passage_per_bill() {
     let wy = &out["coverage"][0]["repos"][0];
     assert_eq!(wy["vectors"]["done"], wy["vectors"]["docs"], "{wy}");
 
+    // A bill found by a word of its title ("Fast Track Permits Act") shows a passage of its text,
+    // not its identity line (which holds no text); its rank is the same either way.
+    let out = passages(data.path(), &["--jurisdiction", "wy", "--text", "permits"]);
+    let hb2 = out["results"].as_array().unwrap().iter().find(|r| r["id"] == "HB0002").expect("HB0002 found");
+    assert_eq!(hb2["kind"], "passage", "{hb2}");
+    // Its enrolled text says the PDF marked changes in redline, which plain text loses.
+    assert_eq!(hb2["redline"], true, "{hb2}");
+    assert!(out["caveats"].to_string().contains("strikethrough"), "{}", out["caveats"]);
+
     // A bill number still answers by number.
     assert_eq!(passages(data.path(), &["--jurisdiction", "wy", "--text", "HB0002"])["query"]["mode"], "identifier");
     // A session limits the meaning ranking too.

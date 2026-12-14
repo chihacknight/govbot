@@ -117,7 +117,9 @@ pub fn index_state(repo_dir: &Path, kind_dir: &Path) -> IndexState {
         Ok(None) => IndexState::Missing,
         Ok(Some(index)) => {
             let head = scan::head_commit_id(repo_dir);
-            if index.meta.commit.is_some() && index.meta.commit != head {
+            // A new commit, or passages cut by an older chunker: rebuilding would change it.
+            let new_commit = index.meta.commit.is_some() && index.meta.commit != head;
+            if new_commit || index.meta.chunker != super::chunk::CHUNKER_VERSION {
                 IndexState::Outdated(index)
             } else {
                 IndexState::Ready(index)
@@ -130,7 +132,13 @@ pub fn index_state(repo_dir: &Path, kind_dir: &Path) -> IndexState {
 fn index_key(commit: Option<&str>, sessions: &[String], opts: Options) -> Option<String> {
     let commit = commit?;
     let mut h = Sha256::new();
-    h.update(format!("format {}\nchunk {} {}\ncommit {commit}\n", bm25::FORMAT, opts.target_words, opts.overlap_words));
+    h.update(format!(
+        "format {}\nchunk {} {} v{}\ncommit {commit}\n",
+        bm25::FORMAT,
+        opts.target_words,
+        opts.overlap_words,
+        super::chunk::CHUNKER_VERSION
+    ));
     for s in sessions {
         h.update(format!("session {s}\n"));
     }
@@ -235,6 +243,7 @@ pub fn build_repo(repos_dir: &Path, kind_dir: &Path, repo: &str, memory_budget: 
         terms: 0,
         chunk_target_words: opts.target_words,
         chunk_overlap_words: opts.overlap_words,
+        chunker: super::chunk::CHUNKER_VERSION,
         built_at: chrono::Utc::now().to_rfc3339(),
     })?;
 

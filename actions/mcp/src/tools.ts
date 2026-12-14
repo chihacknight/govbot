@@ -1083,7 +1083,9 @@ export const searchBillTextSchema = {
     .positive()
     .max(50)
     .optional()
-    .describe(`Passages to return (default ${PASSAGES_DEFAULT}), one per bill, best first.`),
+    .describe(
+        `Passages to return (default ${PASSAGES_DEFAULT}): one per bill, best first; for a bill number, that bill's passages in order.`,
+      ),
 };
 
 /** `govbot query passages` (schemas/govbot.query.passages.schema.json). */
@@ -1172,7 +1174,12 @@ export function summarizePassages(response: PassagesResponse, reposDir?: string)
   if (returned === 0) {
     lines.push("No passage of the indexed bill text matches.");
   } else if (mode === "identifier") {
-    lines.push(`${returned} passage${returned === 1 ? "" : "s"} of the bill named in the question, in the bill's order.`);
+    lines.push(
+      `${returned} passage${returned === 1 ? "" : "s"} of the bill named in the question, in the bill's order` +
+        (total_matching > returned
+          ? ` (it has ${total_matching}; ask again with a higher \`limit\`, up to 50, to read further).`
+          : "."),
+    );
   } else {
     const how = mode === "hybrid" ? "by its words and by its meaning" : "by its words only";
     lines.push(
@@ -1192,7 +1199,8 @@ export function summarizePassages(response: PassagesResponse, reposDir?: string)
     lines.push(
       "",
       "Each text is an excerpt (about 110 words) of the bill, not the whole bill: read it before relying on it, " +
-        "and quote or cite it rather than summarising past what it says.",
+        "and quote or cite it rather than summarising past what it says. " +
+        "To read more of one bill, search its bill number with its jurisdiction and session: that returns its passages in order.",
     );
     if (reposDir) {
       lines.push(

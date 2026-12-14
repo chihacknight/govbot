@@ -299,3 +299,32 @@ func TestDefaultOptions_HaveOverlapAndZeroValueDoesNot(t *testing.T) {
 		t.Errorf("zero Options overlap = %d, want 0 (explicit 'no overlap' must stay expressible)", got)
 	}
 }
+
+func TestSplit_OverlapNeverOverfillsAWindow(t *testing.T) {
+	// Paragraphs longer than the overlap but within the target: carrying a whole one over
+	// used to make windows of nearly twice the target (design.md §4.3).
+	para := strings.TrimSpace(strings.Repeat("word ", 90))
+	text := "Section 1. Test.\n\n" + strings.Join([]string{para, para, para, para}, "\n\n")
+	chunks := Split(text, Identity{BillID: "HB0001"}, Options{TargetWords: 110, OverlapWords: 22})
+	if len(chunks) < 3 {
+		t.Fatalf("expected several chunks, got %d", len(chunks))
+	}
+	for _, c := range chunks {
+		if c.WordCount > 110+22 {
+			t.Errorf("chunk %d has %d words, over target+overlap (132)", c.Index, c.WordCount)
+		}
+	}
+	// The overlap still carries: chunk 2 starts with the last 22 words of chunk 1.
+	if !strings.HasPrefix(chunks[2].Body, lastNWords(chunks[1].Body, 22)) {
+		t.Errorf("chunk 2 does not start with chunk 1's last 22 words:\n%s", chunks[2].Body)
+	}
+}
+
+func TestLastWords_KeepsSpacingAndCountsFromTheEnd(t *testing.T) {
+	if got := lastWords("one two  three\nfour", 2); got != "three\nfour" {
+		t.Errorf("lastWords = %q", got)
+	}
+	if got := lastWords("one two", 5); got != "one two" {
+		t.Errorf("lastWords (fewer words than n) = %q", got)
+	}
+}

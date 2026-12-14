@@ -5,28 +5,28 @@
     "recall": 0.2274,
     "mrr": 0.3886,
     "ndcg": 0.2642,
-    "top_score_mean": 23.3623,
-    "top_score_min": 14.9366,
-    "top_score_max": 41.1566
+    "top_score_mean": 23.3503,
+    "top_score_min": 14.9341,
+    "top_score_max": 41.1528
   },
   "by_category": {
     "paraphrase": {
       "queries": 15,
       "recall": 0.0439,
       "mrr": 0.0709,
-      "ndcg": 0.0383,
-      "top_score_mean": 19.4614,
-      "top_score_min": 14.9366,
-      "top_score_max": 26.5867
+      "ndcg": 0.0385,
+      "top_score_mean": 19.4486,
+      "top_score_min": 14.9341,
+      "top_score_max": 26.5665
     },
     "topic": {
       "queries": 24,
       "recall": 0.3421,
       "mrr": 0.5872,
       "ndcg": 0.4054,
-      "top_score_mean": 25.8004,
-      "top_score_min": 15.2149,
-      "top_score_max": 41.1566
+      "top_score_mean": 25.7889,
+      "top_score_min": 15.2028,
+      "top_score_max": 41.1528
     }
   },
   "per_query": [
@@ -37,7 +37,7 @@
       "recall": 0.6,
       "reciprocal_rank": 1,
       "ndcg": 0.9364,
-      "top_score": 32.263,
+      "top_score": 32.2476,
       "retrieved": [
         "ca/20252026/AB2579",
         "ca/20252026/SB1007",
@@ -58,7 +58,7 @@
       "recall": 0.2,
       "reciprocal_rank": 1,
       "ndcg": 0.4537,
-      "top_score": 17.7734,
+      "top_score": 17.7626,
       "retrieved": [
         "ca/20252026/SB938",
         "ca/20252026/AB1537",
@@ -79,7 +79,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 22.076,
+      "top_score": 22.0766,
       "retrieved": [
         "ca/20252026/AB101",
         "ca/20252026/AB109",
@@ -100,7 +100,7 @@
       "recall": 0.3571,
       "reciprocal_rank": 0.25,
       "ndcg": 0.3979,
-      "top_score": 28.744,
+      "top_score": 28.7156,
       "retrieved": [
         "ca/20252026/AB2731",
         "ca/20252026/AB828",
@@ -121,7 +121,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 20.756,
+      "top_score": 20.7444,
       "retrieved": [
         "ca/20252026/SB550",
         "ca/20252026/AB922",
@@ -142,7 +142,7 @@
       "recall": 0.4615,
       "reciprocal_rank": 1,
       "ndcg": 0.6719,
-      "top_score": 17.5228,
+      "top_score": 17.5275,
       "retrieved": [
         "ca/20252026/AB2583",
         "ca/20252026/SB503",
@@ -163,7 +163,7 @@
       "recall": 0.3333,
       "reciprocal_rank": 1,
       "ndcg": 0.5104,
-      "top_score": 35.949,
+      "top_score": 35.9072,
       "retrieved": [
         "ca/20252026/AB1128",
         "ca/20252026/AB1543",
@@ -184,7 +184,7 @@
       "recall": 0.6667,
       "reciprocal_rank": 1,
       "ndcg": 0.8365,
-      "top_score": 33.3304,
+      "top_score": 33.3151,
       "retrieved": [
         "ca/20252026/AB313",
         "ca/20252026/AB2251",
@@ -205,7 +205,7 @@
       "recall": 0.2727,
       "reciprocal_rank": 1,
       "ndcg": 0.4537,
-      "top_score": 26.5033,
+      "top_score": 26.4802,
       "retrieved": [
         "ca/20252026/AB1746",
         "ca/20252026/AB1655",
@@ -226,7 +226,7 @@
       "recall": 0.6364,
       "reciprocal_rank": 1,
       "ndcg": 0.7682,
-      "top_score": 19.2514,
+      "top_score": 19.2493,
       "retrieved": [
         "ca/20252026/AB1027",
         "ca/20252026/AB1965",
@@ -247,7 +247,7 @@
       "recall": 0.4545,
       "reciprocal_rank": 0.3333,
       "ndcg": 0.4378,
-      "top_score": 24.1214,
+      "top_score": 24.1121,
       "retrieved": [
         "ca/20252026/SB1433",
         "ca/20252026/SB856",
@@ -268,7 +268,7 @@
       "recall": 0.3636,
       "reciprocal_rank": 0.3333,
       "ndcg": 0.3684,
-      "top_score": 20.3077,
+      "top_score": 20.2956,
       "retrieved": [
         "ca/20252026/SB1368",
         "ca/20252026/SB1443",
@@ -289,7 +289,7 @@
       "recall": 0.3,
       "reciprocal_rank": 1,
       "ndcg": 0.3629,
-      "top_score": 19.675,
+      "top_score": 19.6558,
       "retrieved": [
         "ca/20252026/SB1140",
         "ca/20252026/SB98",
@@ -310,7 +310,7 @@
       "recall": 0.3,
       "reciprocal_rank": 0.2,
       "ndcg": 0.2208,
-      "top_score": 18.2889,
+      "top_score": 18.2941,
       "retrieved": [
         "ca/20252026/SB499",
         "ca/20252026/AB1060",
@@ -331,7 +331,7 @@
       "recall": 0.1111,
       "reciprocal_rank": 0.1429,
       "ndcg": 0.0783,
-      "top_score": 17.4495,
+      "top_score": 17.4482,
       "retrieved": [
         "ca/20252026/AB1422",
         "ca/20252026/SB582",
@@ -352,7 +352,7 @@
       "recall": 0.4444,
       "reciprocal_rank": 1,
       "ndcg": 0.5846,
-      "top_score": 38.9242,
+      "top_score": 38.9241,
       "retrieved": [
         "ca/20252026/AB1812",
         "ca/20252026/SB1031",
@@ -373,7 +373,7 @@
       "recall": 0.3333,
       "reciprocal_rank": 0.5,
       "ndcg": 0.3,
-      "top_score": 24.0925,
+      "top_score": 24.0754,
       "retrieved": [
         "ca/20252026/AB2517",
         "ca/20252026/AB261",
@@ -394,7 +394,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 15.2149,
+      "top_score": 15.2028,
       "retrieved": [
         "ca/20252026/AB1327",
         "ca/20252026/SB517",
@@ -415,7 +415,7 @@
       "recall": 0.875,
       "reciprocal_rank": 1,
       "ndcg": 0.8735,
-      "top_score": 37.2742,
+      "top_score": 37.2534,
       "retrieved": [
         "ca/20252026/AB2433",
         "ca/20252026/AB939",
@@ -436,7 +436,7 @@
       "recall": 0.6667,
       "reciprocal_rank": 0.3333,
       "ndcg": 0.5397,
-      "top_score": 24.6934,
+      "top_score": 24.6845,
       "retrieved": [
         "ca/20252026/AB1668",
         "ca/20252026/SB420",
@@ -457,7 +457,7 @@
       "recall": 0.0833,
       "reciprocal_rank": 1,
       "ndcg": 0.2201,
-      "top_score": 41.1566,
+      "top_score": 41.1528,
       "retrieved": [
         "ca/20252026/AB1774",
         "ca/20252026/SB254",
@@ -478,7 +478,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 25.5857,
+      "top_score": 25.5756,
       "retrieved": [
         "ca/20252026/AB2427",
         "ca/20252026/AB389",
@@ -499,7 +499,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 26.1631,
+      "top_score": 26.1558,
       "retrieved": [
         "ca/20252026/SR131",
         "ca/20252026/HR126",
@@ -520,7 +520,7 @@
       "recall": 0.75,
       "reciprocal_rank": 1,
       "ndcg": 0.7139,
-      "top_score": 32.0944,
+      "top_score": 32.077,
       "retrieved": [
         "ca/20252026/AB1579",
         "ca/20252026/AB2539",
@@ -540,8 +540,8 @@
       "text": "benefits for former military service members",
       "recall": 0.3,
       "reciprocal_rank": 0.5,
-      "ndcg": 0.2719,
-      "top_score": 16.8586,
+      "ndcg": 0.2745,
+      "top_score": 16.8671,
       "retrieved": [
         "ca/20252026/SB774",
         "ca/20252026/AB2219",
@@ -551,8 +551,8 @@
         "ca/20252026/AB1170",
         "ca/20252026/AB1638",
         "ca/20252026/SB519",
-        "ca/20252026/SR106",
-        "ca/20252026/AB264"
+        "ca/20252026/AB264",
+        "ca/20252026/SR106"
       ]
     },
     {
@@ -562,7 +562,7 @@
       "recall": 0.1,
       "reciprocal_rank": 0.1111,
       "ndcg": 0.0663,
-      "top_score": 18.5244,
+      "top_score": 18.5136,
       "retrieved": [
         "ca/20252026/SB551",
         "ca/20252026/AB923",
@@ -583,7 +583,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 20.254,
+      "top_score": 20.2541,
       "retrieved": [
         "ca/20252026/AB1083",
         "ca/20252026/AB158",
@@ -604,7 +604,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 14.9906,
+      "top_score": 14.9797,
       "retrieved": [
         "ca/20252026/SB1433",
         "ca/20252026/SB767",
@@ -625,7 +625,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 14.9366,
+      "top_score": 14.9341,
       "retrieved": [
         "ca/20252026/SB967",
         "ca/20252026/AB1674",
@@ -646,7 +646,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 26.2943,
+      "top_score": 26.2783,
       "retrieved": [
         "ca/20252026/ACR50",
         "ca/20252026/SCR41",
@@ -667,7 +667,7 @@
       "recall": 0.0667,
       "reciprocal_rank": 0.1429,
       "ndcg": 0.0734,
-      "top_score": 18.5809,
+      "top_score": 18.5712,
       "retrieved": [
         "ca/20252026/SB786",
         "ca/20252026/AB507",
@@ -688,7 +688,7 @@
       "recall": 0.0667,
       "reciprocal_rank": 0.1667,
       "ndcg": 0.0784,
-      "top_score": 21.8385,
+      "top_score": 21.8113,
       "retrieved": [
         "ca/20252026/AB134",
         "ca/20252026/SB134",
@@ -709,7 +709,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 26.5867,
+      "top_score": 26.5665,
       "retrieved": [
         "ca/20252026/SB619",
         "ca/20252026/AB227",
@@ -730,7 +730,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 25.5065,
+      "top_score": 25.4884,
       "retrieved": [
         "ca/20252026/SCR191",
         "ca/20252026/AB1726",
@@ -751,7 +751,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 15.7852,
+      "top_score": 15.7631,
       "retrieved": [
         "ca/20252026/AB589",
         "ca/20252026/SB912",
@@ -772,7 +772,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 17.1697,
+      "top_score": 17.1488,
       "retrieved": [
         "ca/20252026/SB525",
         "ca/20252026/AB2165",
@@ -793,7 +793,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 16.9358,
+      "top_score": 16.9216,
       "retrieved": [
         "ca/20252026/AB882",
         "ca/20252026/AB510",
@@ -814,7 +814,7 @@
       "recall": 0.125,
       "reciprocal_rank": 0.1429,
       "ndcg": 0.0843,
-      "top_score": 18.2559,
+      "top_score": 18.2386,
       "retrieved": [
         "ca/20252026/AB2275",
         "ca/20252026/AB994",
@@ -835,7 +835,7 @@
       "recall": 0,
       "reciprocal_rank": 0,
       "ndcg": 0,
-      "top_score": 19.4032,
+      "top_score": 19.392,
       "retrieved": [
         "ca/20252026/SB452",
         "ca/20252026/ACA20",

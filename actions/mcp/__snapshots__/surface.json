@@ -14,7 +14,7 @@
           "listChanged": true
         }
       },
-      "instructions": "<14089 characters>",
+      "instructions": "<14762 characters>",
       "protocolVersion": "2025-06-18",
       "serverInfo": {
         "name": "govbot",
@@ -669,7 +669,7 @@
                 "type": "array"
               },
               "limit": {
-                "description": "Passages to return (default 10), one per bill, best first.",
+                "description": "Passages to return (default 10): one per bill, best first; for a bill number, that bill's passages in order.",
                 "exclusiveMinimum": 0,
                 "maximum": 50,
                 "type": "integer"

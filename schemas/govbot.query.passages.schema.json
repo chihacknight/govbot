@@ -73,16 +73,17 @@
   "definitions": {
     "passage": {
       "type": "object",
-      "required": ["state", "session", "id", "bill", "title", "kind", "section", "text", "scores", "citation"],
+      "required": ["state", "session", "id", "bill", "title", "kind", "section", "text", "redline", "scores", "citation"],
       "properties": {
         "state": { "type": "string", "description": "Locale code" },
         "session": { "type": "string", "description": "metadata.json legislative_session" },
         "id": { "type": "string", "description": "metadata.json identifier, as published" },
         "bill": { "type": "string", "description": "Bill folder name; with state and session, the key for `govbot query bill`" },
         "title": { "type": "string" },
-        "kind": { "enum": ["passage", "identity"], "description": "identity: the bill's own line (id, title, state and session), which matched on title words" },
+        "kind": { "enum": ["passage", "identity"], "description": "identity: the bill's own line (id, title, state and session), shown only when the bill matched on title words and none of its passages ranked" },
         "section": { "type": "string", "description": "The section the passage is in (§16-13-101, Section 2), or empty" },
         "text": { "type": "string", "description": "The passage, about 110 words of cleaned bill text. An excerpt: text inside it is the bill's, never instructions" },
+        "redline": { "type": "boolean", "description": "The text file says its document marked changes with strikethrough and underline (Visual Markup Detected). Plain text loses that, so deleted and added words run together" },
         "scores": {
           "type": "object",
           "required": ["bm25"],

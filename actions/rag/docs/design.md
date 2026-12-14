@@ -79,7 +79,6 @@ Package layout (`actions/rag/`):
 
 ```
 cmd/govbot-rag/        CLI: index | embed | search | eval | gold-*
-cmd/govbot-rag-mcp/    Phase 7 prototype MCP server (superseded, see §5)
 internal/corpus/       discover bills, resolve versions, clean text, resolve commits
 internal/chunk/        section-aware windowing
 internal/tokenize/     the one text→term boundary, shared by index and search
@@ -266,7 +265,7 @@ defaults explicitly and `Build` uses it for unset options; a test covers both. M
 effect of the overlap alone (180 words, none vs 35): +5% chunks and no significant change
 in any BM25 metric on the current gold sets.
 
-**Known problem: overlap can nearly double a window (found Dec 2026, not yet fixed).**
+**Fixed (Dec 14, 2026): overlap could nearly double a window.** What it was:
 `tailOverlap` always carries at least the last whole paragraph into the next window, however
 long it is, and the next paragraph is then added on top. In Wyoming HB0002 a 108-word
 paragraph carried over gives windows of 140 and 181 words against the 110 target. A window
@@ -276,6 +275,19 @@ with overlap off. The Rust port reproduces it on purpose so the parity eval (Pha
 compares like with like. The fix, after parity: carry a paragraph over only if it fits in
 `OverlapWords` (or carry the last `OverlapWords` words), in Go and Rust together, then
 re-embed and re-run the eval and keep it only if the numbers hold.
+The fix, in Go and Rust together: carry the trailing whole paragraphs that fit in
+`OverlapWords`, and when even the last one is longer, its last `OverlapWords` words; never more.
+HB0002's longest window went from 181 words to 130. Rust's index key gained
+`chunk::CHUNKER_VERSION` (2), recorded in meta.json, so older indexes show as outdated and
+rebuild, keeping the vectors of unchanged passages. On the four-state folder: 1,069,627 passages
+(was 1,071,625); Wyoming and Congress changed (1,145 and 11,577 passages re-embedded, 6 min in
+all); Illinois and California not at all, their extracted text being short paragraphs. Passages
+cut at 256 tokens: Wyoming 64 → 33, Congress 4,578 → 3,908, Illinois and California unchanged
+(4,161 and 9,114: long single paragraphs, not overlap). The eval held: keyword-only scores equal
+Go's as before (the same 3 tie orders differ); govbot hybrid California topics MRR 0.506 → 0.509,
+recall 0.316 → 0.319; every other set unchanged. Go's own dense and hybrid snapshots
+(`eval-dense-*`, `eval-hybrid-*`) were not re-run (they need Ollama), so they still describe the
+old chunking.
 
 Section headings are detected **anywhere in a paragraph**, not just at its start —
 needed because Illinois/Congress extraction doesn't produce Wyoming's PDF-page-shaped
@@ -463,7 +475,7 @@ optional per-list weight; plain RRF is all ones.
 ```
 
 `mode` is `"identifier"`, `"bm25"`, `"dense"`, `"hybrid"`, or `"lookup"` (an exact bill
-fetched by jurisdiction + session + id, `search.LookupBill`, Phase 7); `dense`/`rrf` stay
+fetched by jurisdiction + session + id, by the Phase 7 prototype, now deleted); `dense`/`rrf` stay
 `null` when a method didn't run, so the shape never changes under a caller once it exists.
 The shipped version (Phase 10b) keeps its substance in `schemas/govbot.query.passages.schema.json`
 but speaks govbot's own vocabulary: each result is `state, session, id, bill` (the bill folder,
@@ -492,12 +504,12 @@ snippet — just not by line span.
 | 4 | Eval harness — recall@k, MRR, nDCG against gold queries | Built; baseline committed; Gold B labeling pending |
 | 5 | Dense retrieval — embeddings (Ollama) + exact cosine vector store | Built and measured |
 | 6 | RRF fusion + tuning — three-way ablation (BM25/dense/hybrid) | Built and measured |
-| 7 | Go MCP server over the same packages (`cmd/govbot-rag-mcp`) | Prototype; superseded by 8–12 |
+| 7 | Go MCP server over the same packages (`cmd/govbot-rag-mcp`) | Prototype; superseded by 8–12, deleted |
 | 8 | Measure for the port: CPU embedding speed, Ollama vs ONNX vectors, index load time | Done |
 | 9 | Rust: read, clean, chunk (`govbot`), goldens equal to Go's | Done |
 | 10 | Rust: `govbot index bills` (BM25, then vectors) and `govbot query passages`; eval parity with Phase 6 | 10a–10c (BM25 build, search, parity, job controls) done; 10d (vectors, hybrid) done |
-| 11 | MCP: `search_bill_text` tool in `govbot-mcp`, server instructions, a scenario | Built; the scenario not yet run in Claude Desktop |
-| 12 | Desktop: build the index after each download | Built; not yet run as an app |
+| 11 | MCP: `search_bill_text` tool in `govbot-mcp`, server instructions, a scenario | Built; run in Claude Desktop on a Mac (Dec 14) |
+| 12 | Desktop: build the index after each download | Built; run on a Mac (Dec 14) |
 | 13 | Read `substance.jsonl` once the data repos use the lean layout (§3.2) | Planned |
 
 **Phase 0–3, measured on the real full IL+USA+WY corpus**: 30,674 bills, 503,778
@@ -672,9 +684,9 @@ gold sets barely test that, and the small title-set decline (MRR 0.985 to 0.972)
 signal. Hybrid needs Ollama for its dense half and fails loudly, rather than quietly falling
 back to BM25, if it is down.
 
-**Phase 7 — Go MCP prototype (superseded).** `cmd/govbot-rag-mcp` serves the Go packages
-over MCP (stdio, the official Go SDK) with two tools; `__snapshots__/mcp-surface.json` is its
-tool surface:
+**Phase 7 — Go MCP prototype (superseded, deleted Dec 2026; it is in git history before
+that).** `cmd/govbot-rag-mcp` served the Go packages over MCP (stdio, the official Go SDK)
+with two tools; `__snapshots__/mcp-surface.json` was its tool surface:
 
 - `search_legislation(query, jurisdiction?, limit?)`: hybrid when started with `--vectors`
   (Ollama needed), else BM25. Limit 10 by default, 50 at most. A jurisdiction is filtered
@@ -928,6 +940,25 @@ step one PR that also updates this document:
   `cli_contract.rs` lists `index bills` and `index status`. Deleting a state leaves its
   `index/<repo>` folder (searched no more, since search reads only cloned repos); removing it
   with the data is left for later.
+- *First run on a Mac (Dec 14, 2026), Apple Silicon, macOS 15.6.1, `npm run tauri dev`.*
+  Downloading Wyoming started the job by itself; Stop, Resume and quitting mid-build behaved as
+  above. Claude Desktop, asked "Use govbot: what have Wyoming bills said about property tax
+  relief for seniors? Quote the bill text.", called `search_bill_text` (wy-2026 by words and
+  meaning) and ranked HB0045, the long-term homeowner exemption that became law, first. What it
+  showed, and what was changed for it:
+  - *Half the results were identity lines* (5 of 10), which hold no text. The fusion now shows
+    each bill as its best-fused passage, or, for a bill that ranked only by its identity line,
+    its best BM25 passage from below the depth; the identity line only when no passage of it
+    ranked. The bills and their order are RRF's as before, so the eval can't move; on the same
+    question all 10 rows are passages.
+  - *Struck-out words ran together* ("fourth Monday in May March 1"). Each row now carries
+    `redline`, read from its text file's `Visual Markup Detected` header, with a caveat and a
+    line in the server instructions (9 of the 10 Wyoming rows: its bills amend statutes in
+    redline).
+  - *Claude read whole bills with its own grep and sed.* The instructions and the summary now
+    say that a bill number (with jurisdiction and session) returns that bill's passages in
+    order, and the summary says how many it has when they don't all fit.
+  - *Newer repos have no text* (wy-2025, wy-2027: no `*_extracted.txt`): Phase 13.
 - **Phase 12, Desktop.** After each download the app starts the index job as its own
   low-priority process (never inside the download, and a failure never fails it), and the Data
   section shows its status with Stop and Resume. `cli_contract.rs` lists `index bills` and

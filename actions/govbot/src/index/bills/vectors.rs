@@ -477,6 +477,7 @@ mod tests {
             terms: 0,
             chunk_target_words: 110,
             chunk_overlap_words: 22,
+            chunker: crate::index::bills::chunk::CHUNKER_VERSION,
             built_at: String::new(),
         };
         w.finish(meta).unwrap();

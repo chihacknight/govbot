@@ -7,6 +7,6 @@ repo commits:
 index:
 Bills indexed:  37851
 Bills skipped:  729
-Chunks indexed: 1071625
+Chunks indexed: 1069627
 Distinct terms: 379144
-Avg doc length: 75.0 words
+Avg doc length: 74.7 words

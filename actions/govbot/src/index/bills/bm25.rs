@@ -101,6 +101,10 @@ pub struct Meta {
     pub terms: u32,
     pub chunk_target_words: usize,
     pub chunk_overlap_words: usize,
+    /// `chunk::CHUNKER_VERSION` the passages were cut with; 0 in an index from before it was
+    /// recorded. A different one makes the index outdated.
+    #[serde(default)]
+    pub chunker: u32,
     pub built_at: String,
 }
 
@@ -590,6 +594,7 @@ mod tests {
             terms: 0,
             chunk_target_words: 110,
             chunk_overlap_words: 22,
+            chunker: crate::index::bills::chunk::CHUNKER_VERSION,
             built_at: String::new(),
         }
     }

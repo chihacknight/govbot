@@ -78,6 +78,10 @@ pub struct Options {
 pub const DEFAULT_TARGET_WORDS: usize = 110;
 /// 20% of the target, so a sentence cut at a passage boundary is whole in a neighbour.
 pub const DEFAULT_OVERLAP_WORDS: usize = 22;
+/// Bump whenever [`split`] cuts the same text differently with the same options: it is part of
+/// each index's key, so an index cut the old way shows as outdated and is rebuilt (its vectors
+/// for unchanged passages are kept). 2: the overlap never carries more than `overlap_words`.
+pub const CHUNKER_VERSION: u32 = 2;
 
 /// The documented defaults, overlap included. (In Go the zero value meant "no overlap" and
 /// the index was built that way for a long time by mistake; here `default()` is the defaults.)
@@ -227,27 +231,39 @@ fn split_paragraphs(text: &str) -> Vec<&str> {
     text.split("\n\n").map(str::trim).filter(|p| !p.is_empty()).collect()
 }
 
-/// The trailing whole paragraphs of `pending` adding up to about `overlap_words`, to start
-/// the next window. Whole paragraphs, so the overlap never starts mid-sentence. The last
-/// paragraph is always taken, however long it is.
+/// What seeds the next window: the trailing whole paragraphs of `pending` that fit in
+/// `overlap_words`, so the overlap starts at a paragraph and keeps sentences whole. When even
+/// the last paragraph is longer than that, its last `overlap_words` words instead. Never more
+/// than `overlap_words`: carrying a whole long paragraph made windows of up to twice the
+/// target, past the embedding model's 256-token limit (design.md §4.3). Same as Go's
+/// `tailOverlap`.
 fn tail_overlap<'a>(pending: &[&'a str], overlap_words: usize) -> (Vec<&'a str>, usize) {
     if overlap_words == 0 || pending.is_empty() {
         return (Vec::new(), 0);
     }
-    let mut start = pending.len();
-    let mut total = 0;
+    let (mut start, mut total) = (pending.len(), 0);
     for (i, p) in pending.iter().enumerate().rev() {
         let w = word_count(p);
-        if total > 0 && total + w > overlap_words {
+        if total + w > overlap_words {
             break;
         }
-        start = i;
-        total += w;
-        if total >= overlap_words {
-            break;
-        }
+        (start, total) = (i, total + w);
+    }
+    if start == pending.len() {
+        return (vec![last_words(pending[pending.len() - 1], overlap_words)], overlap_words);
     }
     (pending[start..].to_vec(), total)
+}
+
+/// `p` from the start of its `n`-th word from the end, spacing kept as it is (Go's `lastWords`).
+fn last_words(p: &str, n: usize) -> &str {
+    let words: Vec<&str> = p.split_whitespace().collect();
+    if words.len() <= n {
+        return p;
+    }
+    // Each word is a slice of `p`, so its offset is where it starts in `p`.
+    let start = words[words.len() - n].as_ptr() as usize - p.as_ptr() as usize;
+    &p[start..]
 }
 
 /// Cuts one oversized paragraph into overlapping word windows.
@@ -396,6 +412,28 @@ mod tests {
             let tail = words[words.len().saturating_sub(5)..].join(" ");
             assert!(pair[1].body.contains(&tail), "{}", pair[1].body);
         }
+    }
+
+    #[test]
+    fn overlap_never_overfills_a_window() {
+        // Paragraphs longer than the overlap but within the target: carrying a whole one over
+        // used to make windows of nearly twice the target (design.md §4.3). Go has the same test.
+        let para = vec!["word"; 90].join(" ");
+        let text = format!("Section 1. Test.\n\n{}", vec![para.as_str(); 4].join("\n\n"));
+        let id = Identity { bill_id: "HB0001".into(), ..Default::default() };
+        let chunks = split(&text, &id, opts(110, 22));
+        assert!(chunks.len() >= 3);
+        for c in &chunks {
+            assert!(c.word_count <= 110 + 22, "chunk {} has {} words", c.index, c.word_count);
+        }
+        // The overlap still carries: chunk 2 starts with chunk 1's last 22 words.
+        assert!(chunks[2].body.starts_with(last_words(&chunks[1].body, 22)), "{}", chunks[2].body);
+    }
+
+    #[test]
+    fn last_words_keeps_spacing_and_counts_from_the_end() {
+        assert_eq!(last_words("one two  three\nfour", 2), "three\nfour");
+        assert_eq!(last_words("one two", 5), "one two");
     }
 
     #[test]

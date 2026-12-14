@@ -157,9 +157,11 @@ func TestBuild_UnsetChunkOptionsUseDefaultOverlap(t *testing.T) {
 	if len(passages) < 2 {
 		t.Fatalf("got %d passages, want several", len(passages))
 	}
-	// With overlap, the last paragraph of one chunk opens the next.
-	lastParaOfFirst := passages[0].Body[strings.LastIndex(passages[0].Body, "\n\n")+2:]
-	if !strings.HasPrefix(passages[1].Body, lastParaOfFirst[:3]) {
-		t.Errorf("second chunk does not open with the first chunk's last paragraph; overlap is not applied")
+	// With overlap, the end of one chunk opens the next: its last 22 words, since each
+	// 26-word paragraph is longer than the overlap (chunk.tailOverlap).
+	words := strings.Fields(passages[0].Body)
+	tail := strings.Join(words[len(words)-chunk.DefaultOverlapWords:], " ")
+	if !strings.HasPrefix(passages[1].Body, tail) {
+		t.Errorf("second chunk does not open with the first chunk's last %d words; overlap is not applied", chunk.DefaultOverlapWords)
 	}
 }

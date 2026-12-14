@@ -182,6 +182,8 @@ pub fn run(
     let mut results = Vec::with_capacity(hits.len());
     // The bill's official page, read from its metadata.json once per bill returned.
     let mut source_urls = HashMap::new();
+    // Whether the bill's text file says its strikethrough/underline was lost, once per bill.
+    let mut redlines = HashMap::new();
     for hit in &hits {
         let s = &sources[hit.source];
         let doc = s.index.doc(hit.doc)?;
@@ -190,6 +192,7 @@ pub fn run(
             .entry((hit.source, doc.bill))
             .or_insert_with(|| official_source_url(repos_dir, &s.repo, &bill.path))
             .clone();
+        let redline = *redlines.entry((hit.source, doc.bill)).or_insert_with(|| lost_redline(repos_dir, &s.repo, &bill.path));
         results.push(json!({
             "state": s.state,
             "session": bill.session,
@@ -199,6 +202,7 @@ pub fn run(
             "kind": match doc.kind { DocKind::Identity => "identity", DocKind::Passage => "passage" },
             "section": doc.section,
             "text": doc.body,
+            "redline": redline,
             "scores": { "bm25": hit.bm25, "dense": hit.dense, "rrf": hit.rrf },
             "citation": {
                 "repo": s.repo,
@@ -209,6 +213,12 @@ pub fn run(
         }));
     }
 
+    let lost = results.iter().filter(|r| r["redline"] == true).count();
+    if lost > 0 {
+        caveats.push(format!(
+            "{lost} of these passages come from a document that marks changes with strikethrough and underline (\"redline\": true). Plain text loses that, so deleted and added words run together (\"fourth Monday in May March 1\"): don't quote such a phrase as the law, and point to the official page for what changed."
+        ));
+    }
     match matched {
         Some(id) => caveats.push(format!("Matched {id:?} as a bill number, so these are that bill's passages in order, not ranked by relevance.")),
         None if total == 0 => caveats.push("No indexed bill text contains any word of the question.".to_string()),
@@ -399,26 +409,44 @@ fn rrf<K: Copy + Eq + std::hash::Hash + Ord>(lists: &[Vec<K>], weights: &[f64]) 
     out.into_iter().map(|(k, s, _)| (k, s)).collect()
 }
 
-/// Fuses the BM25 and meaning rankings per bill (see the module docs): each bill once, as its
-/// passage that fused highest, with that passage's own scores and the bill's fused score.
+/// Fuses the BM25 and meaning rankings per bill (see the module docs): each bill once, with the
+/// bill's fused score, shown as its passage that fused highest. A bill's identity line is shown
+/// only when none of its passages ranked at all: the line holds no bill text, and a bill found by
+/// its title ("Renters' property tax relief") shows its best BM25 passage instead, from below
+/// the fusion depth if need be. The bills and their order are RRF's either way.
 fn fuse(sources: &[Source], mut bm25: Vec<Hit>, dense: Vec<Hit>, depth: usize) -> Vec<Hit> {
-    bm25.truncate(depth);
+    let deeper = bm25.split_off(depth.min(bm25.len()));
     let docs = |hits: &[Hit]| hits.iter().map(|h| (h.source, h.doc)).collect::<Vec<_>>();
     let bills = |hits: &[Hit]| hits.iter().map(|h| (h.source, bill_of(&sources[h.source], h.doc))).collect::<Vec<_>>();
     let weights = [1.0, DENSE_WEIGHT];
     let by_doc = rrf(&[docs(&bm25), docs(&dense)], &weights);
     let by_bill = rrf(&[bills(&bm25), bills(&dense)], &weights);
+    let bill_key = |source: usize, doc: u32| (source, bill_of(&sources[source], doc));
+    let is_identity = |source: usize, doc: u32| sources[source].index.bills()[bill_of(&sources[source], doc) as usize].first_doc == doc;
 
-    let mut best = std::collections::HashMap::new();
+    let mut best = HashMap::new();
+    let mut identity = HashMap::new();
     for ((source, doc), _) in &by_doc {
-        best.entry((*source, bill_of(&sources[*source], *doc))).or_insert((*source, *doc));
+        let target = if is_identity(*source, *doc) { &mut identity } else { &mut best };
+        target.entry(bill_key(*source, *doc)).or_insert((*source, *doc));
     }
-    let bm25_score: std::collections::HashMap<_, _> = bm25.iter().map(|h| ((h.source, h.doc), h.bm25)).collect();
-    let dense_score: std::collections::HashMap<_, _> = dense.iter().map(|h| ((h.source, h.doc), h.dense)).collect();
+    let mut bm25_score: HashMap<_, _> = bm25.iter().map(|h| ((h.source, h.doc), h.bm25)).collect();
+    // Bills that ranked only by their identity line: their best passage below the depth, if any.
+    let mut wanted: HashSet<_> = identity.keys().filter(|b| !best.contains_key(*b)).copied().collect();
+    for h in &deeper {
+        if wanted.is_empty() {
+            break;
+        }
+        if !is_identity(h.source, h.doc) && wanted.remove(&bill_key(h.source, h.doc)) {
+            best.insert(bill_key(h.source, h.doc), (h.source, h.doc));
+            bm25_score.insert((h.source, h.doc), h.bm25);
+        }
+    }
+    let dense_score: HashMap<_, _> = dense.iter().map(|h| ((h.source, h.doc), h.dense)).collect();
     by_bill
         .into_iter()
         .map(|(bill, score)| {
-            let (source, doc) = best[&bill];
+            let (source, doc) = best.get(&bill).or_else(|| identity.get(&bill)).copied().expect("every fused bill has a document");
             Hit {
                 source,
                 doc,
@@ -485,6 +513,23 @@ fn official_source_url(repos_dir: &Path, repo: &str, path: &str) -> Option<Strin
     scan::official_source_url(&serde_json::from_slice(&raw).ok()?)
 }
 
+/// Whether the text file at `path` says its source marked changes with strikethrough and
+/// underline, which plain text loses (`Visual Markup Detected` in its header, see
+/// `extracted_text`). Reads only the start of the file, where the header is; `false` if
+/// it can't be read.
+fn lost_redline(repos_dir: &Path, repo: &str, path: &str) -> bool {
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open(repos_dir.join(repo).join(crate::layout::on_disk(path))) else { return false };
+    let mut head = Vec::with_capacity(HEADER_BYTES);
+    if file.take(HEADER_BYTES as u64).read_to_end(&mut head).is_err() {
+        return false;
+    }
+    crate::index::bills::extracted_text::parse(&String::from_utf8_lossy(&head)).visual_markup
+}
+
+/// More than any header seen (Congress's longest wrapped title is under 2 KB).
+const HEADER_BYTES: usize = 16 * 1024;
+
 /// "country:us/state:wy/sessions/2026/bills/HB0002/files/x.txt" → "HB0002".
 fn bill_folder(path: &str) -> &str {
     path.split_once("/bills/").and_then(|(_, rest)| rest.split('/').next()).unwrap_or("")
@@ -538,6 +583,7 @@ mod tests {
             terms: 0,
             chunk_target_words: 110,
             chunk_overlap_words: 22,
+            chunker: crate::index::bills::chunk::CHUNKER_VERSION,
             built_at: String::new(),
         };
         w.finish(meta).unwrap();

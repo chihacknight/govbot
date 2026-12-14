@@ -21,6 +21,7 @@ function passage(id: string, state = "il"): Record<string, unknown> {
     kind: "passage",
     section: "",
     text: "Prohibits a landlord from increasing rent by more than 3.5% in a 12-month period.",
+    redline: false,
     scores: { bm25: 26.3, dense: 0.51, rrf: 0.047 },
     citation: {
       repo: `${state}-legislation`,
@@ -90,8 +91,23 @@ test("a repo left out of the search says so", () => {
 });
 
 test("a bill number returns that bill's text in order, not a ranking", () => {
+  const whole = response("identifier", [passage("HB304"), passage("HB304")]);
+  whole.truncation.total_matching = 2;
+  assert.match(summarizePassages(whole), /^2 passages of the bill named in the question, in the bill's order\./);
+
+  // A longer bill than the limit: how to read on.
   const text = summarizePassages(response("identifier", [passage("HB304"), passage("HB304")]));
-  assert.match(text, /^2 passages of the bill named in the question, in the bill's order\./);
+  assert.match(text, /^2 passages of the bill named in the question, in the bill's order \(it has 356; ask again with a higher `limit`, up to 50, to read further\)\./);
+});
+
+test("a ranked answer says how to read more of one bill", () => {
+  const text = summarizePassages(response("hybrid", [passage("SB3530")]));
+  assert.match(text, /To read more of one bill, search its bill number with its jurisdiction and session/);
+});
+
+test("a passage whose redline was lost keeps its mark for the model", () => {
+  const text = summarizePassages(response("hybrid", [{ ...passage("HB0045", "wy"), redline: true }]));
+  assert.equal(rowsOf(text)[0]?.redline, true);
 });
 
 test("no match says so, with no empty rows or citation note", () => {
