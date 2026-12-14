@@ -58,6 +58,23 @@ struct Args {
 }
 
 #[derive(Subcommand, Debug)]
+enum DashCommand {
+    /// Check a dashboard folder: a valid dashboard.json, catalogs that exist, the shipped
+    /// govbot.js, no network, and every number shown through govbot.show. Exit 0 when there
+    /// are no errors, 1 when there are, 2 when the folder cannot be checked.
+    Check {
+        /// The dashboard folder (holds dashboard.json)
+        folder: PathBuf,
+        /// The catalog registry to check catalog ids against (default: catalogs/data.json)
+        #[arg(long)]
+        catalogs: Option<PathBuf>,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
 enum Command {
     /// Clone or pull data pipeline repositories (default: updates existing repos)
     /// Clones if repository doesn't exist, pulls if it does
@@ -422,6 +439,11 @@ enum Command {
     Sign {
         #[command(subcommand)]
         cmd: govbot::signing::SignCommand,
+    },
+    /// Dashboards for Govbot Desktop: check a dashboard folder before it is listed
+    Dash {
+        #[command(subcommand)]
+        cmd: DashCommand,
     },
     /// Who represents one place: state house, state senate, U.S. House and both U.S. senators, as JSON
     ///
@@ -3176,6 +3198,23 @@ async fn real_main() -> anyhow::Result<()> {
             };
             let out = govbot::query::audit::run(&req, chrono::Utc::now().date_naive())?;
             println!("{}", serde_json::to_string_pretty(&out)?);
+            Ok(())
+        }
+        Some(Command::Dash { cmd: DashCommand::Check { folder, catalogs, json } }) => {
+            if !folder.is_dir() {
+                eprintln!("{} is not a folder.", folder.display());
+                std::process::exit(2);
+            }
+            let registry = govbot::dash_check::registry_ids(&catalogs.unwrap_or_else(govbot::dash_check::default_registry));
+            let report = govbot::dash_check::check(&folder, &registry);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print!("{}", report.render());
+            }
+            if !report.ok {
+                std::process::exit(1);
+            }
             Ok(())
         }
         Some(Command::Reps { state, lower, upper, cd, address_stdin, yes_send_to_census, point, point_stdin, wards, govbot_dir, base_url }) => {

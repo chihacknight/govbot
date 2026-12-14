@@ -1,0 +1,47 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "govbot dashboard manifest",
+  "description": "dashboard.json: the manifest at the top of every Govbot Desktop dashboard folder (<workspace>/dashboards/<id>/). The contract is apps/desktop/DASHBOARDS.md section 1; `govbot dash check <folder>` checks a folder against this file and the other rules. `id` must also equal the folder name, and every `catalogs[].id` must be an identifier in the catalog registry (catalogs/data.json); a schema cannot say either, so the checker does.",
+  "type": "object",
+  "required": ["id", "name", "version", "description", "entry", "bridge", "catalogs"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "not": { "enum": ["for-you", "explore"] },
+      "description": "Equal to the folder name. `for-you` and `explore` are reserved for the two default dashboards."
+    },
+    "name": { "type": "string", "minLength": 1, "maxLength": 60, "description": "The tab's title." },
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "author": { "type": "string", "maxLength": 100 },
+    "description": { "type": "string", "minLength": 1, "maxLength": 200, "description": "One plain line about what the dashboard shows." },
+    "icon": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,30}$", "description": "The name of one of the app's built-in icons." },
+    "entry": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!.*\\\\)(?!.*(^|/)\\.\\.(/|$)).+$",
+      "description": "A path inside the folder: no `..`, no absolute path, no backslash."
+    },
+    "bridge": { "const": 1, "description": "The bridge version this dashboard speaks (govbot.js 1)." },
+    "catalogs": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "required": ["id", "required"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "An `identifier` in catalogs/data.json." },
+          "required": { "type": "boolean", "description": "When true and the catalog is not installed the tab shows \"Needs: ...\" with an Install button instead of the dashboard." }
+        }
+      }
+    },
+    "listens": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["location", "issues"] },
+      "description": "Settings the dashboard may read. Without one, the host never sends it."
+    }
+  }
+}

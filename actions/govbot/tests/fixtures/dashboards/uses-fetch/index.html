@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Uses fetch</title><link rel="stylesheet" href="govbot.css"></head>
+<body>
+  <h1>Network</h1>
+  <img src="https://cdn.example.org/logo.png" alt="logo">
+  <script src="govbot.js"></script>
+  <script>
+    fetch("https://api.example.org/bills").then(function (r) { return r.json(); });
+    var ws = new WebSocket("wss://example.org/live");
+    window.parent.postMessage({ govbot: 1, type: "query" }, "*");
+  </script>
+</body>
+</html>

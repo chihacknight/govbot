@@ -33,6 +33,9 @@ Schema: `schemas/govbot.dashboard.schema.json`.
   installed means the tab shows "Needs: ..." with an Install button instead of the dashboard.
 - `listens` is optional. Without `"location"` or `"issues"` the host never sends that setting.
 - `entry` is a path inside the folder. No `..`, no absolute paths, no backslashes.
+- `govbot.js` and `govbot.css` sit at the folder root, copied unchanged from
+  `apps/desktop/dashboards/sdk/`; the entry page loads both. `apps/desktop/dashboards/starter/` is a
+  working folder to copy.
 
 ## 2. The catalog registry: `catalogs/data.json`
 
@@ -111,15 +114,33 @@ Requests:
   an "Official record" label.
 
 Events: `settings` (when location or issues change, same shape as the `settings` result, only to
-dashboards that listen), `theme` (`"light"`/`"dark"`).
+dashboards that listen), `theme` (`"light"`/`"dark"`), `check` (`{ on: boolean }`, when the tab's
+"Check sources" toggle changes; `govbot.css` outlines every point that went through `govbot.show`).
+
+`govbot.js` (version 1) gives a dashboard `query(catalog, request)`, `settings()`, `show(el, value,
+rows, label?)`, `openSources(ref)`, `resize(height?)`, `hello()`, `on(event, fn)` and `info` (the
+`hello` result). Each call returns a promise that rejects with an `Error` whose `code` is the
+host's error code, or `timeout` (no answer in 10 s), `no-host` (not inside Govbot) or
+`bad-request`. `show` writes `value` into `el` as text, adds a "Source" button after it, picks the
+`ref` itself and uses `label`, else the element's `data-label`, else the value, as the label.
 
 ### The source checker
 
 The host keeps a ledger per dashboard: every row it handed over and every `show`. The tab's
 "Check sources" toggle outlines each shown point and lists rows that were received but never
-shown with a source. `govbot dash check <folder>` checks a dashboard before it is listed: a valid
-manifest, declared catalogs exist, `govbot.js` is the shipped version, no `fetch`/`XMLHttpRequest`/
-`WebSocket`/`EventSource`/remote URLs, and every rendered number goes through `govbot.show`.
+shown with a source. `govbot dash check <folder> [--catalogs catalogs/data.json] [--json]` checks a dashboard before it
+is listed: a valid manifest, declared catalogs exist in the registry (a registry that cannot be
+read is an error), `govbot.js` is the shipped version (byte for byte, line endings aside) and the
+entry page loads it, no `fetch`/`XMLHttpRequest`/`WebSocket`/`EventSource`/`sendBeacon`/remote
+URLs and no hand-written `postMessage`, a `govbot.query` only for declared catalogs, and every
+rendered number goes through `govbot.show`. The last one is read from the text, not proven: an error
+when the page calls `govbot.query` but never `govbot.show`, writes a count or total into the page
+by hand (`textContent = rows.length`), or has an element whose whole text is a bare number; a
+warning for a number inside a sentence, a missing `<h1>`, `govbot.css` not linked, an `<img>`
+without `alt`, and settings asked for without `listens`. Exit code 0 when there are no errors, 1
+when there are, 2 when the folder cannot be read; `--json` prints `{ ok, errors, warnings,
+findings: [{ level, rule, file, line, message }] }`. The sandbox and the content-security policy
+are what actually hold the line; the check is the early, plain-worded warning.
 
 ## 4. Rules for every dashboard ("the govbot way")
 

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Clean</title><link rel="stylesheet" href="govbot.css"></head>
+<body>
+  <main>
+    <h1>Housing bills</h1>
+    <p>Bills with housing in the title. This only covers downloaded sessions.</p>
+    <svg xmlns="http://www.w3.org/2000/svg" width="1" height="1" role="img" aria-label="mark"></svg>
+    <span id="n"></span>
+  </main>
+  <script src="govbot.js"></script>
+  <script>
+    // Nothing here fetches anything: the bridge does the asking (no fetch, no XMLHttpRequest).
+    govbot.settings().then(function () {});
+    govbot.query("legislation-il", { type: "bills", filter: { title: { contains: "housing" } } }).then(function (r) {
+      govbot.show(document.getElementById("n"), r.rows.length, r.rows, "Housing bills: " + r.rows.length);
+    });
+  </script>
+</body>
+</html>
