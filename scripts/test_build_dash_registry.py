@@ -79,9 +79,12 @@ class Registry(unittest.TestCase):
         self.assertReports(b.entry_for(d, KNOWN)[1], "only plain files")
 
     def test_instruction_and_tool_files_are_refused(self):
-        for name in ["AGENTS.md", "CLAUDE.md", "sub/claude.local.md", "GEMINI.md", "package.json", "vite.config.js", "gulpfile.js", "con.js", "a/com1.css"]:
+        for name in ["AGENTS.md", "CLAUDE.md", "sub/claude.local.md", "GEMINI.md", "package.json", "vite.config.js", "gulpfile.js", "con.js", "a/com1.css", "LPT9.json"]:
             self.assertReports(self.problems(extra=[(name, "x")]), "not a name a dashboard file can have")
         self.assertEqual(self.problems(extra=[("notes.md", "x"), ("console.js", "x")]), [])
+        # Names Windows can't hold, checked by name (a test on Windows couldn't make the files).
+        for name in ["css./x.css", "a/ends.", "aux.txt", "a/PRN.css"]:
+            self.assertIsNotNone(b.name_problem(name), name)
 
     def test_the_name_rule_is_the_same_as_the_apps(self):
         """The lists above must equal dashboards.rs's, or CI would pass what the app refuses."""

@@ -713,7 +713,7 @@ mod tests {
         // in any case and at any depth (the same rule `dashboards::path_problem` gives Claude's own files).
         for bad in [
             "AGENTS.md", "CLAUDE.md", "claude.MD", "js/CLAUDE.local.md", "GEMINI.md", "REQUEST.md", "GOVBOT_WAY.md", "DASHBOARDS.md", "notes/agents.md",
-            "package.json", "js/Package.JSON", "vite.config.js", "gulpfile.js", "requirements.txt", "con.js", "nul.txt", "ends.", "a/com1.css",
+            "package.json", "js/Package.JSON", "vite.config.js", "gulpfile.js", "requirements.txt", "con.js", "nul.txt", "ends.", "a/com1.css", "LPT9.json", "css./x.css",
         ] {
             assert!(!path_ok(bad), "{bad}");
         }
