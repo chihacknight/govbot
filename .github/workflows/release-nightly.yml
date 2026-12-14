@@ -304,7 +304,12 @@ jobs:
           gh release edit nightly --prerelease
           for f in release_files/*; do
             name="$(basename "$f")"
-            id="$(gh release view nightly --json assets --jq ".assets[] | select(.name==\"incoming-$name\") | .id")"
+            # REST asset id (numeric); `gh release view` only gives the GraphQL node id.
+            id="$(gh api "repos/$GH_REPO/releases/tags/nightly" \
+              --jq ".assets[] | select(.name==\"incoming-$name\") | .id")"
+            case "$id" in
+              ''|*[!0-9]*) echo "::error::incoming-$name not found as a REST asset; old $name left in place"; exit 1 ;;
+            esac
             gh release delete-asset nightly "$name" --yes 2>/dev/null || true
             gh api -X PATCH "repos/$GH_REPO/releases/assets/$id" -f name="$name" >/dev/null
           done
