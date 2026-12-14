@@ -843,8 +843,12 @@
 
       {#if searchLine}
         <div class="note search-line" class:warn={searchLine.tone === "warn"}>
-          <!-- Announced when it changes (started, finished, paused); a failure interrupts. -->
-          <span role={searchLine.tone === "warn" ? "alert" : "status"}>{searchLine.text}</span>
+          <!-- Two live regions that stay mounted, so each change is announced: the state as a
+               status, a failure as an alert. The moving progress (detail) is never announced. -->
+          <span>
+            <span role="status">{searchLine.tone === "warn" ? "" : searchLine.text}</span><span role="alert">{searchLine.tone === "warn" ? searchLine.text : ""}</span>
+            {#if searchLine.detail}<span>{searchLine.detail}</span>{/if}
+          </span>
           {#if searchLine.action}
             <!-- One button whose label changes, so keyboard focus stays on it after Stop / Resume. -->
             <button
@@ -853,6 +857,7 @@
               class:primary={searchLine.action === "resume"}
               onclick={() => { if (!indexBusy) indexControl(searchLine?.action === "stop" ? "index_stop" : "index_resume"); }}
               aria-disabled={indexBusy}
+              aria-label={searchLine.action === "stop" ? "Stop making bills searchable" : indexStatus?.paused ? "Resume making bills searchable" : "Make bills searchable"}
             >{searchLine.action === "stop" ? "Stop" : indexStatus?.paused ? "Resume" : "Make searchable"}</button>
           {/if}
         </div>

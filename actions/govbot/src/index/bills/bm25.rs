@@ -94,6 +94,10 @@ pub struct Meta {
     pub bills: u32,
     /// Bills found with no text to index (none extracted yet, or only amendments).
     pub bills_without_text: u32,
+    /// Bills whose text file is there but couldn't be read (damaged, not UTF-8): left out of
+    /// the index and counted apart from `bills_without_text`. 0 in an index from before.
+    #[serde(default)]
+    pub unreadable: u32,
     pub docs: u32,
     /// Sum of every document's words: with `docs`, gives BM25's average document length, and
     /// adds up across repos when several are searched together.
@@ -474,12 +478,16 @@ impl Bm25Index {
         }
 
         let doclen: Vec<u32> = std::fs::read(dir.join(DOCLEN))?
-            .chunks_exact(4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| u32::from_le_bytes(*b))
             .collect();
         let docs_off: Vec<u64> = std::fs::read(dir.join(DOCS_OFF))?
-            .chunks_exact(8)
-            .map(|b| u64::from_le_bytes(b.try_into().expect("8 bytes")))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|b| u64::from_le_bytes(*b))
             .collect();
 
         let raw = std::fs::read(dir.join(BILLS))?;
@@ -589,6 +597,7 @@ mod tests {
             key: "k".into(),
             bills: 0,
             bills_without_text: 0,
+            unreadable: 0,
             docs: 0,
             total_words: 0,
             terms: 0,

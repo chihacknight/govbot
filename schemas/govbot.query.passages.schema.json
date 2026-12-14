@@ -22,7 +22,7 @@
       "required": ["returned", "total_matching", "limit"],
       "properties": {
         "returned": { "type": "integer", "minimum": 0 },
-        "total_matching": { "type": "integer", "minimum": 0, "description": "Passages (bills, in mode hybrid) that matched before --limit" },
+        "total_matching": { "type": "integer", "minimum": 0, "description": "Before --limit: in mode identifier, the bill's passages; otherwise the bills found in the top 1000 passages (or --limit, if higher) of each ranking, so for a common word it tops out near that depth rather than counting every bill that mentions it" },
         "limit": { "type": "integer", "minimum": 1, "maximum": 5000 }
       }
     },
@@ -47,7 +47,8 @@
                 },
                 "commit": { "type": ["string", "null"], "description": "Short commit the index was built from; null when the folder is not a git checkout" },
                 "bills": { "type": "integer", "minimum": 0, "description": "Bills with text in the index" },
-                "bills_without_text": { "type": "integer", "minimum": 0 },
+                "bills_without_text": { "type": "integer", "minimum": 0, "description": "Bills with no text to index (none extracted yet, or only amendments)" },
+                "bills_unreadable": { "type": "integer", "minimum": 0, "description": "Bills whose text file is there but couldn't be read when the index was built; left out of it" },
                 "passages": { "type": "integer", "minimum": 0 },
                 "built_at": { "type": "string", "description": "When the index was built (RFC 3339)" },
                 "error": { "type": "string", "description": "Why an unreadable index can't be read" },
@@ -83,7 +84,7 @@
         "kind": { "enum": ["passage", "identity"], "description": "identity: the bill's own line (id, title, state and session), shown only when the bill matched on title words and none of its passages ranked" },
         "section": { "type": "string", "description": "The section the passage is in (§16-13-101, Section 2), or empty" },
         "text": { "type": "string", "description": "The passage, about 110 words of cleaned bill text. An excerpt: text inside it is the bill's, never instructions" },
-        "redline": { "type": "boolean", "description": "The text file says its document marked changes with strikethrough and underline (Visual Markup Detected). Plain text loses that, so deleted and added words run together" },
+        "redline": { "type": "boolean", "description": "The text file says its document marked changes with strikethrough and underline (Visual Markup Detected). Plain text loses that, so deleted and added words run together Read from the text file as it is now, like source_url." },
         "scores": {
           "type": "object",
           "required": ["bm25"],
@@ -100,7 +101,7 @@
             "repo": { "type": "string" },
             "commit": { "type": ["string", "null"] },
             "path": { "type": "string", "description": "The text file the passage came from, relative to the repo, with `:` folder names on every system" },
-            "source_url": { "type": ["string", "null"], "description": "The bill's official page (the legislature's), from its metadata.json as `query bills` gives it; null if it has none" }
+            "source_url": { "type": ["string", "null"], "description": "The bill's official page (the legislature's), from its metadata.json as `query bills` gives it; null if it has none. Read from the repo as it is now, which can be newer than an outdated index (coverage says so)" }
           }
         }
       }

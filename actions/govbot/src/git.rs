@@ -1103,7 +1103,11 @@ fn remove_dir_all_robust(path: &Path) -> std::io::Result<()> {
 pub fn delete_repo(locale: &str, repos_dir: &Path) -> Result<()> {
     for folder in repo_folders(locale) {
         delete_folder(&folder, repos_dir)?;
-        delete_index_of(&folder, repos_dir)?;
+        // The index is rebuilt from the data, so failing to remove it (a file held open on
+        // Windows) must not stop the delete halfway through a state: say so and go on.
+        if let Err(e) = delete_index_of(&folder, repos_dir) {
+            eprintln!("⚠️  {e}; remove it by hand or run `govbot delete` again.");
+        }
     }
     Ok(())
 }

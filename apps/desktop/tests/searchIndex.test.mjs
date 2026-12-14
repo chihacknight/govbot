@@ -66,19 +66,20 @@ test("the job's lines in words", () => {
 test("the Data line: running, paused, failed, done, and nothing downloaded", () => {
   const repos = [repo("il-legislation", "il", ready(5, 10)), repo("wy-legislation", "wy", ready(3, 3))];
   const running = summarize(status(repos, { app_running: true, line: "  il-legislation vectors: 5 of 10 (50%), 1/s, about 1 min left" }), names);
-  assert.deepEqual(running, { text: "Making bills searchable for Claude. Illinois: understanding meaning, 50% (about 1 min left)", action: "stop", tone: "" });
+  // The announced text stays put while the progress moves beside it.
+  assert.deepEqual(running, { text: "Making bills searchable for Claude.", detail: "Illinois: understanding meaning, 50% (about 1 min left)", action: "stop", tone: "" });
 
-  assert.deepEqual(summarize(status(repos, { paused: true }), names), { text: "Making bills searchable is paused.", action: "resume", tone: "" });
+  assert.deepEqual(summarize(status(repos, { paused: true }), names), { text: "Making bills searchable is paused.", detail: "", action: "resume", tone: "" });
   assert.equal(summarize(status(repos), names)?.text, "Not searchable yet: Illinois.");
   assert.equal(summarize(status(repos), names)?.action, "resume");
 
   const failed = summarize(status(repos, { failed: "Indexing bill text in il-legislation...\nError: disk full" }), names);
-  assert.deepEqual(failed, { text: "Making bills searchable stopped with an error: Error: disk full", action: "resume", tone: "warn" });
+  assert.deepEqual(failed, { text: "Making bills searchable stopped with an error: Error: disk full", detail: "", action: "resume", tone: "warn" });
 
   const outside = summarize({ ...status(repos), cli: { running: true, repos } }, names);
   assert.equal(outside?.action, null, "a job this app didn't start isn't the app's to stop");
 
-  assert.deepEqual(summarize(status([repos[1]]), names), { text: "Claude can search the text of every downloaded bill.", action: null, tone: "" });
+  assert.deepEqual(summarize(status([repos[1]]), names), { text: "Claude can search the text of every downloaded bill.", detail: "", action: null, tone: "" });
   assert.equal(summarize(status([]), names), null);
   assert.equal(summarize(status([], { error: "govbot: not found" }), names)?.tone, "warn");
 });

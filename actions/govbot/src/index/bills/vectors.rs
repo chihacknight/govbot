@@ -278,7 +278,7 @@ impl Vectors {
         let mut bytes = vec![0u8; dims * 4];
         self.rows.seek(SeekFrom::Start(doc as u64 * dims as u64 * 4))?;
         self.rows.read_exact(&mut bytes)?;
-        Ok(bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect())
+        Ok(bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect())
     }
 
     /// The `k` documents whose vectors are closest to `query` (a unit vector, so the dot product
@@ -473,6 +473,7 @@ mod tests {
             key: String::new(),
             bills: 0,
             bills_without_text: 0,
+            unreadable: 0,
             docs: 0,
             total_words: 0,
             terms: 0,

@@ -177,40 +177,77 @@ const MODEL_FILES: [(&str, &str, &str); 2] = [
     ("onnx/model.onnx", "model.onnx", "759c3cd2b7fe7e93933ad23c4c9181b7396442a2ed746ec7c1d46192c469c46e"),
 ];
 
-/// The SHA-256 of a file, as lowercase hex.
-fn sha256_file(path: &Path) -> anyhow::Result<String> {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    std::io::copy(&mut std::fs::File::open(path)?, &mut hasher)?;
-    Ok(format!("{:x}", hasher.finalize()))
+/// Remembers which model files on disk were checked (`<file> <size> <modified ns>` lines in
+/// `model.verified`), so a 90 MB file is hashed once, not on every run, and again only if it changes.
+const VERIFIED: &str = "model.verified";
+
+fn stamp(path: &Path) -> Option<String> {
+    let m = std::fs::metadata(path).ok()?;
+    let modified = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    Some(format!("{} {modified}", m.len()))
 }
 
-/// The embedding model's files in `model_dir` (`model.onnx`, `tokenizer.json`), downloaded the
-/// first time from [`MODEL_COMMIT`] and checked against their SHA-256 before they are kept. Used
-/// by `govbot tag` and by `govbot index bills` for bill text vectors; the folder is the data folder.
+/// Whether the file at `path` is the pinned one: by its stamp in `model.verified`, else by
+/// hashing it (and noting the stamp when it matches).
+fn is_pinned(model_dir: &Path, local: &str, sha256: &str) -> anyhow::Result<bool> {
+    let path = model_dir.join(local);
+    let Some(stamp) = stamp(&path) else { return Ok(false) };
+    let line = format!("{local} {stamp}");
+    let verified = std::fs::read_to_string(model_dir.join(VERIFIED)).unwrap_or_default();
+    if verified.lines().any(|l| l == line) {
+        return Ok(true);
+    }
+    if crate::contribute::sha256_file(&path)? != sha256 {
+        return Ok(false);
+    }
+    let mut kept: Vec<&str> = verified.lines().filter(|l| !l.starts_with(&format!("{local} "))).collect();
+    kept.push(&line);
+    std::fs::write(model_dir.join(VERIFIED), kept.join("\n") + "\n")?;
+    Ok(true)
+}
+
+/// The embedding model's files in `model_dir` (`model.onnx`, `tokenizer.json`), downloaded
+/// from [`MODEL_COMMIT`] and checked against their SHA-256 before they are kept. Files already
+/// there (an older govbot downloaded them from `main` without a check) are checked once too. One
+/// that doesn't match, damaged or replaced, is an error saying to delete it, never overwritten
+/// or downloaded over unasked: callers then work without the model (`govbot tag` by keywords).
+/// Used by `govbot tag` and by `govbot index bills` for bill text vectors; the folder is the
+/// data folder.
 pub fn ensure_model_files(model_dir: &Path) -> anyhow::Result<(std::path::PathBuf, std::path::PathBuf)> {
     let model_path = model_dir.join("model.onnx");
     let tokenizer_path = model_dir.join("tokenizer.json");
-    if model_path.exists() && tokenizer_path.exists() {
+    let mut missing = Vec::new();
+    for (remote, local, sha256) in MODEL_FILES {
+        let path = model_dir.join(local);
+        if is_pinned(model_dir, local, sha256)? {
+            continue;
+        }
+        if path.exists() {
+            anyhow::bail!(
+                "{} is not the embedding model file govbot expects (its SHA-256 differs); delete it and govbot downloads the right one",
+                path.display()
+            );
+        }
+        missing.push((remote, local, sha256));
+    }
+    if missing.is_empty() {
         return Ok((model_path, tokenizer_path));
     }
     std::fs::create_dir_all(model_dir)?;
-    eprintln!("Embedding files not found. Downloading all-MiniLM-L6-v2 (ONNX) to {}...", model_dir.display());
-    for (remote, local, sha256) in MODEL_FILES {
+    eprintln!("Downloading all-MiniLM-L6-v2 (ONNX) to {}...", model_dir.display());
+    for (remote, local, sha256) in missing {
         let path = model_dir.join(local);
-        if path.exists() {
-            continue;
-        }
         let url = format!("https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/{MODEL_COMMIT}/{remote}");
         // Into a temporary name first, so a stopped or wrong download never looks like a model.
         let tmp = model_dir.join(format!("{local}.part"));
         download_file(&url, &tmp).map_err(|e| anyhow::anyhow!("Failed to download {url}: {e}"))?;
-        let got = sha256_file(&tmp)?;
+        let got = crate::contribute::sha256_file(&tmp)?;
         if got != sha256 {
             let _ = std::fs::remove_file(&tmp);
             anyhow::bail!("{url} is not the expected file (SHA-256 {got}, expected {sha256}); nothing was kept");
         }
         std::fs::rename(&tmp, &path)?;
+        is_pinned(model_dir, local, sha256)?; // notes its stamp
     }
     eprintln!("✅ Successfully downloaded embedding files!");
     Ok((model_path, tokenizer_path))
@@ -784,12 +821,30 @@ pub fn match_tags_keywords(
 #[cfg(test)]
 mod tests {
 
+    /// A file already on disk is hashed once and remembered; a change to it is noticed.
     #[test]
-    fn sha256_of_a_file() {
+    fn checks_files_on_disk_once_and_notices_a_change() {
         let tmp = tempfile::tempdir().unwrap();
-        let p = tmp.path().join("f");
-        std::fs::write(&p, "abc").unwrap();
-        assert_eq!(super::sha256_file(&p).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let dir = tmp.path();
+        std::fs::write(dir.join("t.json"), "abc").unwrap();
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(super::is_pinned(dir, "t.json", abc).unwrap());
+        assert!(std::fs::read_to_string(dir.join(super::VERIFIED)).unwrap().starts_with("t.json 3 "));
+        assert!(super::is_pinned(dir, "t.json", "not checked again: the stamp matches").unwrap());
+        std::fs::write(dir.join("t.json"), "abcd").unwrap();
+        assert!(!super::is_pinned(dir, "t.json", abc).unwrap(), "a changed file is hashed again");
+        assert!(!super::is_pinned(dir, "missing.json", abc).unwrap());
+    }
+
+    /// A model file that isn't the pinned one is refused, before anything is downloaded.
+    #[test]
+    fn refuses_a_model_file_that_is_not_the_pinned_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("tokenizer.json"), "placeholder").unwrap();
+        let e = super::ensure_model_files(tmp.path()).unwrap_err().to_string();
+        assert!(e.contains("tokenizer.json is not the embedding model file") && e.contains("delete it"), "{e}");
+        assert_eq!(std::fs::read_to_string(tmp.path().join("tokenizer.json")).unwrap(), "placeholder", "never overwritten");
+        assert!(!tmp.path().join("model.onnx").exists(), "nothing downloaded");
     }
     use super::*;
     use std::path::PathBuf;

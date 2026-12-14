@@ -122,3 +122,31 @@ fn skips_a_current_index_and_rebuilds_after_a_new_commit() {
         .collect();
     assert_eq!(left.len(), 1, "only the live index folder remains");
 }
+
+/// A text file that is there but can't be opened is counted apart from bills with no text and
+/// named on stderr, so a damaged download doesn't pass for "titles and summaries only".
+#[cfg(unix)]
+#[test]
+fn an_unreadable_text_file_is_counted_apart() {
+    use std::os::unix::fs::PermissionsExt;
+    let data = data_folder();
+    let files = hb0002_files(data.path());
+    let versions = [files.join("HB0002_Introduced_extracted.txt"), files.join("HB0002_Enrolled_extracted.txt")];
+    let set = |mode| versions.iter().for_each(|v| std::fs::set_permissions(v, std::fs::Permissions::from_mode(mode)).unwrap());
+    set(0o000);
+    if std::fs::read(&versions[0]).is_ok() {
+        return; // running as root, which can read it anyway
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_govbot")).env("GOVBOT_EMBEDDER", "fake")
+        .args(["index", "bills", "--stage", "bm25", "--govbot-dir"])
+        .arg(data.path())
+        .output()
+        .unwrap();
+    set(0o644);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("HB0002_Enrolled_extracted.txt"), "{stderr}");
+    let out: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let wy = &row(&out, "wy-legislation")["bm25"];
+    assert_eq!((wy["bills"].as_u64(), wy["bills_without_text"].as_u64(), wy["bills_unreadable"].as_u64()), (Some(0), Some(9), Some(1)));
+}

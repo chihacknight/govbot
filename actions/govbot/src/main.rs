@@ -102,8 +102,10 @@ enum Command {
     /// Build the search index of downloaded bill text, and report which bills changed.
     ///
     /// `govbot index bills` builds each cloned repo's keyword index under
-    /// <govbot-dir>/index/<repo>/bills/, skipping a repo whose index is current. Prints
-    /// `{repos:[{repo, kind, added, changed, removed, bm25}]}`; progress goes to stderr.
+    /// <govbot-dir>/index/<repo>/bills/ (minutes), skipping a repo whose index is current, then
+    /// its vectors for meaning search: that downloads the embedding model (~90 MB) the first
+    /// time and can take hours for a big state; `--stage bm25` stops after the keywords. Prints
+    /// `{repos:[{repo, kind, added, changed, removed, bm25, vectors}]}`; progress goes to stderr.
     /// People have no index yet, so `people` only reports. One build runs at a time per
     /// data folder; stopping one is safe, and running it again resumes.
     /// `govbot index status` shows each repo's index and how the last build went.

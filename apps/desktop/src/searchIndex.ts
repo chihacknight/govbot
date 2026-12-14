@@ -71,7 +71,13 @@ export function describeLine(line: string, nameOf: (repo: string) => string): st
   return "Working…";
 }
 
-export type Summary = { text: string; action: "stop" | "resume" | null; tone: "" | "warn" };
+/**
+ * `text` changes only when the state does (started, paused, finished, failed), so the window
+ * can announce it to screen readers; `detail` is the moving progress ("Illinois: understanding
+ * meaning, 41%"), shown beside it but never announced, or a long build would be read out on
+ * every tick for hours.
+ */
+export type Summary = { text: string; detail: string; action: "stop" | "resume" | null; tone: "" | "warn" };
 
 /**
  * The one line under the Data heading, and its button. `names` gives a jurisdiction's
@@ -79,7 +85,7 @@ export type Summary = { text: string; action: "stop" | "resume" | null; tone: ""
  */
 export function summarize(status: IndexStatus | null, names: (code: string) => string): Summary | null {
   if (!status) return null;
-  if (status.error) return { text: `Couldn't check whether Claude can search the bills: ${status.error}`, action: null, tone: "warn" };
+  if (status.error) return { text: `Couldn't check whether Claude can search the bills: ${status.error}`, detail: "", action: null, tone: "warn" };
   const repos = status.cli?.repos ?? [];
   if (!repos.length) return null;
   const nameOf = (repo: string) => {
@@ -87,23 +93,24 @@ export function summarize(status: IndexStatus | null, names: (code: string) => s
     return code ? names(code) : repo;
   };
   if (status.app_running) {
-    return { text: `Making bills searchable for Claude. ${describeLine(status.line, nameOf)}`, action: "stop", tone: "" };
+    return { text: "Making bills searchable for Claude.", detail: describeLine(status.line, nameOf), action: "stop", tone: "" };
   }
   if (status.cli?.running) {
-    return { text: "Making bills searchable for Claude (started outside this app).", action: null, tone: "" };
+    return { text: "Making bills searchable for Claude (started outside this app).", detail: "", action: null, tone: "" };
   }
   const codes = [...new Set(repos.map((r) => r.jurisdiction).filter((c): c is string => !!c))];
   const pending = codes.filter((c) => searchableFor(status, c)?.state !== "ready");
   if (status.paused) {
     return {
       text: pending.length ? "Making bills searchable is paused." : "Making bills searchable is paused; everything downloaded is searchable.",
+      detail: "",
       action: "resume",
       tone: "",
     };
   }
   if (status.failed) {
-    return { text: `Making bills searchable stopped with an error: ${status.failed.split("\n").at(-1)}`, action: "resume", tone: "warn" };
+    return { text: `Making bills searchable stopped with an error: ${status.failed.split("\n").at(-1)}`, detail: "", action: "resume", tone: "warn" };
   }
-  if (!pending.length) return { text: "Claude can search the text of every downloaded bill.", action: null, tone: "" };
-  return { text: `Not searchable yet: ${pending.map(names).join(", ")}.`, action: "resume", tone: "" };
+  if (!pending.length) return { text: "Claude can search the text of every downloaded bill.", detail: "", action: null, tone: "" };
+  return { text: `Not searchable yet: ${pending.map(names).join(", ")}.`, detail: "", action: "resume", tone: "" };
 }

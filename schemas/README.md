@@ -15,6 +15,7 @@ The `*.schema.json` files are JSON Schema definitions that validate the structur
 - **`fleet-record.schema.json`** - Schema for the jurisdiction records emitted by the fleet-monitor action's `list-fleet` command (one JSON Lines record per locale per fleet)
 - **`fleet-poller-record.schema.json`** - Schema for the per-repo poll records emitted by fleet-monitor's poller and consumed by its metrics shipper and `collect --poller-records`
 - **`govbot.query.catalog.schema.json`** - Schema for `govbot query catalog` output (the Desktop Explorer's bill list): one compact row per bill, with topic coverage and caveats
+- **`govbot.query.passages.schema.json`** - Schema for `govbot query passages` output (bill-text search, used by the MCP tool `search_bill_text`): the passages that best answer a question, each cited, with each repo's index coverage and caveats
 - **`govbot.query.bill.schema.json`** - Schema for `govbot query bill` output (the Desktop Explorer's bill panel): one bill in full with its roll calls, links limited to http(s)
 - **`govbot.p2p.work.schema.json`** - Schema for the P2P work list payload (`actions/pipeline-manager/work_list.py` builds it; govbot signs it; `govbot contribute run` and the intake Worker read it): scrape jobs, pinned image, limits and delegated volunteer keys
 - **`govbot.reps.schema.json`** - Schema for `govbot reps` output (who represents a place: state house, state senate, U.S. House, U.S. senators); `photo_url` points at GitHub Pages, so showing it tells GitHub the district

@@ -81,7 +81,8 @@ pub const DEFAULT_OVERLAP_WORDS: usize = 22;
 /// Bump whenever [`split`] cuts the same text differently with the same options: it is part of
 /// each index's key, so an index cut the old way shows as outdated and is rebuilt (its vectors
 /// for unchanged passages are kept). 2: the overlap never carries more than `overlap_words`.
-pub const CHUNKER_VERSION: u32 = 2;
+/// 3: "Section N" is a heading only in a heading's shape, not mid-sentence.
+pub const CHUNKER_VERSION: u32 = 3;
 
 /// The documented defaults, overlap included.
 impl Default for Options {
@@ -93,11 +94,32 @@ impl Default for Options {
 // The three heading patterns, spelled out as ASCII (Rust's \d, \s and \b are Unicode by
 // default).
 
-/// "Section 1.", "Section 2", and Illinois's "Section 805-575." (without the `-575` part the
-/// label lost what identifies the provision). Case-insensitive.
+/// "Section 1.", "SECTION 2.", and Illinois's "Section 805-575." (without the `-575` part the
+/// label lost what identifies the provision): a capital S and the number's period, followed by
+/// a space. Inside a paragraph it also has to start a sentence ([`starts_sentence`]), so a
+/// cross-reference ("as defined in section 3 of the Act", "under Section 3. The") is not one.
 static SECTION_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)Section[\t\n\x0c\r ]+([0-9]+(?:-[0-9]+)?[A-Za-z]?)(?-u:\b)").unwrap()
+    // `\s` is Unicode here: California puts a non-breaking space after "SECTION 1.".
+    // `$`: a heading alone on its line is a paragraph of its own ("Section 300." in Wyoming).
+    Regex::new(r"(?:Section|SECTION)\s+([0-9]+(?:-[0-9]+)?[A-Za-z]?)\.(?:\s|$)").unwrap()
 });
+
+/// Whether a "Section N." starts a line, or follows the end of a sentence (Illinois runs
+/// headings into one line: "...this Act. Section 5. The ..."), so it opens something new. A line
+/// number left between them ("...Act. 11    Section 10.") is skipped.
+fn starts_sentence(before: &str) -> bool {
+    let on_line = before.trim_end_matches([' ', '\t']);
+    if on_line.is_empty() || on_line.ends_with(['\n', '\r']) {
+        return true; // "...TRANSFERS]\n\nSection 300." (Wyoming's budget bills)
+    }
+    let ends = |s: &str| s.is_empty() || s.ends_with(['\n', '\r', '.', ':', ';', ')', '"', '\u{201d}']);
+    let rest = before.trim_end();
+    if ends(rest) {
+        return true;
+    }
+    let without_number = rest.trim_end_matches(|c: char| c.is_ascii_digit());
+    without_number.len() < rest.len() && ends(without_number.trim_end())
+}
 
 /// A statute citation opening its own definition, "16-13-101. Permitting timeline ...".
 /// The ". " after it is required, so a cross-reference mid-sentence ("as provided in
@@ -130,9 +152,11 @@ fn section_label(paragraph: &str) -> Option<String> {
 
 /// Every position after 0 where a heading starts, sorted, without duplicates.
 fn heading_positions(text: &str) -> Vec<usize> {
-    let mut positions: Vec<usize> = [&*SECTION_RE, &*STATUTE_RE, &*SEC_RE]
+    let sections = SECTION_RE.find_iter(text).map(|m| m.start()).filter(|&p| starts_sentence(&text[..p]));
+    let mut positions: Vec<usize> = [&*STATUTE_RE, &*SEC_RE]
         .into_iter()
         .flat_map(|re| re.find_iter(text).map(|m| m.start()))
+        .chain(sections)
         .filter(|&p| p > 0)
         .collect();
     positions.sort_unstable();
@@ -304,12 +328,32 @@ mod tests {
             // A citation mid-sentence is not a new section.
             ("As required by 16-13-101, the entity shall comply.", None),
             // Illinois's one-hyphen citation keeps its suffix.
-            ("Section 805-575 as follows: (20 ILCS 805/805-575 new)", Some("Section 805-575")),
+            ("Section 805-575. Rules for the program.", Some("Section 805-575")),
+            ("Section 300.", Some("Section 300")),
+            // A reference to a section is not one ("amended by adding Section 805-575 as follows:").
+            ("Section 805-575 as follows: (20 ILCS 805/805-575 new)", None),
+            ("section 3 of the Federal Water Pollution Control Act", None),
             ("SEC. 101. SHORT TITLE. This Act", Some("Section 101")),
         ];
         for (para, want) in cases {
             assert_eq!(section_label(para).as_deref(), want, "{para}");
         }
+    }
+
+    /// A cross-reference mid-paragraph never cuts it, in any case; a heading after a sentence
+    /// end still does (Illinois runs headings into one line).
+    #[test]
+    fn a_section_reference_is_not_a_heading() {
+        let congress = "SEC. 2. DEFINITIONS. The term pollutant has the meaning given in section 3 of the Federal Water Pollution Control Act, and the Administrator shall act under Section 3. The rest.";
+        assert!(heading_positions(congress).is_empty(), "{:?}", heading_positions(congress));
+        let illinois = "Section 1. Short title. This Act is the Example Act. 11    Section 5. The Illinois Act is amended by adding Section 805-575 as follows: text.";
+        let cuts: Vec<&str> = heading_positions(illinois).iter().map(|&p| &illinois[p..p + 10]).collect();
+        assert_eq!(cuts, ["Section 5."], "after a sentence and its line number");
+        let wyoming = "[BUDGET BALANCERS - TRANSFERS]\n\nSection 300.\n\n(a) The state auditor";
+        assert_eq!(heading_positions(wyoming), [32], "at the start of a line, whatever ends the line before");
+        let california = "do enact as follows:SECTION 1.\u{a0}Chapter 26 is added. SEC. 2. Section 570.5 is added to the Code.";
+        let cuts: Vec<&str> = heading_positions(california).iter().map(|&p| &california[p..p + 7]).collect();
+        assert_eq!(cuts, ["SECTION"], "a non-breaking space counts; \"Section 570.5 is added\" is a reference");
     }
 
     #[test]
@@ -398,7 +442,7 @@ mod tests {
     #[test]
     fn overlap_carries_within_a_section() {
         let mut paras = vec!["Section 1. Test section."];
-        paras.extend(std::iter::repeat("This is filler paragraph number for testing overlap behavior here today.").take(20));
+        paras.extend(std::iter::repeat_n("This is filler paragraph number for testing overlap behavior here today.", 20));
         let id = Identity { bill_id: "HB0001".into(), ..Default::default() };
         let chunks = split(&paras.join("\n\n"), &id, opts(60, 20));
         assert!(chunks.len() >= 2);
@@ -417,7 +461,7 @@ mod tests {
         // Paragraphs longer than the overlap but within the target: carrying a whole one over
         // used to make windows of nearly twice the target.
         let para = vec!["word"; 90].join(" ");
-        let text = format!("Section 1. Test.\n\n{}", vec![para.as_str(); 4].join("\n\n"));
+        let text = format!("Section 1. Test.\n\n{}", [para.as_str(); 4].join("\n\n"));
         let id = Identity { bill_id: "HB0001".into(), ..Default::default() };
         let chunks = split(&text, &id, opts(110, 22));
         assert!(chunks.len() >= 3);

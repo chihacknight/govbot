@@ -51,6 +51,9 @@ pub struct BillText {
     pub record: BillRecord,
     /// Sorted by path, so the pick is the same on every run and every system.
     pub versions: Vec<Version>,
+    /// Text files that are there but couldn't be read, with why: left out of `versions`, and
+    /// reported, so a damaged file never passes for a bill with no text.
+    pub unreadable: Vec<(PathBuf, String)>,
 }
 
 impl BillText {
@@ -112,11 +115,11 @@ pub fn version_rank(note: &str) -> u32 {
     }
 }
 
-/// Every `files/*_extracted.txt` in a bill folder, classified. A missing `files/` (a bill
-/// whose text was never scraped) gives none; an unreadable file is skipped, not fatal.
-pub fn versions_in(bill_dir: &Path) -> Vec<Version> {
+/// Every `files/*_extracted.txt` in a bill folder, classified, and the ones that couldn't be
+/// read (not fatal). A missing `files/` (a bill whose text was never scraped) gives none.
+pub fn versions_in(bill_dir: &Path) -> (Vec<Version>, Vec<(PathBuf, String)>) {
     let Ok(entries) = std::fs::read_dir(bill_dir.join("files")) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let mut paths: Vec<PathBuf> = entries
         .flatten()
@@ -127,18 +130,17 @@ pub fn versions_in(bill_dir: &Path) -> Vec<Version> {
         .map(|e| e.path())
         .collect();
     paths.sort();
-    paths
-        .into_iter()
-        .filter_map(|path| {
-            let note = extracted_text::read(&path).ok()?.source_note;
-            Some(Version {
-                is_amendment: is_amendment_note(&note),
-                rank: version_rank(&note),
-                note,
-                text_path: path,
-            })
-        })
-        .collect()
+    let (mut versions, mut unreadable) = (Vec::new(), Vec::new());
+    for path in paths {
+        match extracted_text::read(&path) {
+            Ok(text) => {
+                let note = text.source_note;
+                versions.push(Version { is_amendment: is_amendment_note(&note), rank: version_rank(&note), note, text_path: path });
+            }
+            Err(e) => unreadable.push((path, e.to_string())),
+        }
+    }
+    (versions, unreadable)
 }
 
 /// Calls `visit` with each bill of one repo folder and its versions, in a fixed order.
@@ -156,8 +158,8 @@ where
 {
     let commit = scan::head_commit(&repos_dir.join(repo));
     scan::for_each_bill_in(repos_dir, jurisdiction, repo, &commit, root, None, shadowed, &mut |record: BillRecord| {
-        let versions = versions_in(&record.dir);
-        visit(BillText { record, versions })
+        let (versions, unreadable) = versions_in(&record.dir);
+        visit(BillText { record, versions, unreadable })
     })?;
     Ok(())
 }

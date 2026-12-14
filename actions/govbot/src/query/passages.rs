@@ -140,6 +140,12 @@ pub fn run(
                 }
                 IndexState::Ready(index) => index,
             };
+            if index.meta.unreadable > 0 {
+                caveats.push(format!(
+                    "{repo}: {} bills' text files couldn't be read when the index was built, so those bills can't match here (`govbot index bills` names the first one).",
+                    index.meta.unreadable
+                ));
+            }
             if index.meta.bills == 0 && index.meta.bills_without_text > 0 {
                 caveats.push(format!(
                     "{repo} has {} bills but no bill text in this download yet (titles and summaries only), so nothing in it can match here; `govbot query` searches its titles.",
@@ -368,9 +374,9 @@ fn rank_dense(
     }
 
     let mut hits = Vec::new();
-    for i in 0..sources.len() {
-        let Some(mut v) = sources[i].vectors.take() else { continue };
-        let (repo, meta) = (sources[i].repo.clone(), v.meta.clone());
+    for (i, source) in sources.iter_mut().enumerate() {
+        let Some(mut v) = source.vectors.take() else { continue };
+        let (repo, meta) = (source.repo.clone(), v.meta.clone());
         if meta.model != embedder.model() || meta.dims != embedder.dims() {
             caveats.push(format!("{repo}'s vectors were made by {}, not {}; it was searched by keywords only.", meta.model, embedder.model()));
             continue;
@@ -387,10 +393,10 @@ fn rank_dense(
                 meta.truncated
             ));
         }
-        let s = &sources[i];
+        let s: &Source = source;
         let found = v.top_k(&query, depth, &|doc| session_filter_passes(s, doc, in_session))?;
         hits.extend(found.into_iter().map(|(doc, score)| Hit { source: i, doc, dense: Some(score), ..Default::default() }));
-        sources[i].vectors = Some(v);
+        source.vectors = Some(v);
     }
     hits.sort_by(|a, b| b.dense.partial_cmp(&a.dense).unwrap_or(std::cmp::Ordering::Equal).then((a.source, a.doc).cmp(&(b.source, b.doc))));
     hits.truncate(depth);
@@ -496,9 +502,23 @@ fn session_filter_passes(s: &Source, doc: u32, in_session: &dyn Fn(&Source, u32)
 }
 
 /// Bill-shaped words in a question: 1 to 8 letters, an optional space, 1 to 6 digits
-/// ("HB0002", "SB 575", "HJRES 5"). A shape only: a candidate counts when a bill has it.
+/// ("HB0002", "SB 575", "HJRES 5"). A shape only: a candidate counts when a bill has it, and
+/// inside a longer question only when [`bill_like`] too.
 static IDENTIFIER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i-u)\b[a-z]{1,8}\s?[0-9]{1,6}\b").expect("valid regex"));
+
+/// Whether a bill-shaped word inside a longer question reads as a bill number rather than
+/// ordinary words: two or more letters ("SB 575", "hb2"), or one capital letter ("S 1018",
+/// "A30"), except "A" or "I" opening the question, which is English ("A 30 day notice").
+/// Lowercase "a 30 day notice" and "what's 1" are words, not New York's A30 or Congress's S1.
+/// A question that is only a bill number ("a 30") is matched whole, without this.
+fn bill_like(candidate: &str, at_start: bool) -> bool {
+    let letters: Vec<char> = candidate.chars().take_while(char::is_ascii_alphabetic).collect();
+    match letters[..] {
+        [c] => c.is_ascii_uppercase() && !(at_start && matches!(c, 'A' | 'I')),
+        _ => letters.len() >= 2,
+    }
+}
 
 fn normalize_identifier(s: &str) -> String {
     s.split_whitespace().collect::<String>().to_lowercase()
@@ -508,7 +528,8 @@ fn normalize_identifier(s: &str) -> String {
 /// bill with that identifier, taking turns so one long bill can't hide the others.
 fn identifier_match(sources: &[Source], text: &str, in_session: &dyn Fn(&Source, u32) -> bool) -> Option<(String, Vec<Hit>)> {
     let whole = std::iter::once(text.to_string());
-    let found = IDENTIFIER.find_iter(text).map(|m| m.as_str().to_string());
+    let opening = text.len() - text.trim_start().len();
+    let found = IDENTIFIER.find_iter(text).filter(|m| bill_like(m.as_str(), m.start() == opening)).map(|m| m.as_str().to_string());
     for candidate in whole.chain(found) {
         let wanted = normalize_identifier(&candidate);
         if wanted.is_empty() {
@@ -584,6 +605,13 @@ mod tests {
     fn finds_bill_shaped_words() {
         let found: Vec<_> = IDENTIFIER.find_iter("show me HB0002, SB 575 and HJRES 5 in chapter 13").map(|m| m.as_str()).collect();
         assert_eq!(found, ["HB0002", "SB 575", "HJRES 5", "chapter 13"]);
+        let bills: Vec<_> = found.into_iter().filter(|c| bill_like(c, false)).collect();
+        assert_eq!(bills, ["HB0002", "SB 575", "HJRES 5", "chapter 13"], "two letters or more stay");
+        for words in ["a 30", "s 5", "s5"] {
+            assert!(!bill_like(words, false), "{words}");
+        }
+        assert!(!bill_like("A 30", true) && !bill_like("I 90", true), "English at the start");
+        assert!(bill_like("S 1018", false) && bill_like("S 1018", true) && bill_like("A30", false) && bill_like("hb 2", true));
         assert_eq!(normalize_identifier(" HB  0002 "), "hb0002");
         assert_ne!(normalize_identifier("HB2"), normalize_identifier("HB0002"));
     }
@@ -592,9 +620,13 @@ mod tests {
 
     /// An index of one bill whose passages have these words (each word one term).
     fn index_of(dir: &Path, passages: &[&str]) -> Source {
+        index_of_bill(dir, "HB1", passages)
+    }
+
+    fn index_of_bill(dir: &Path, identifier: &str, passages: &[&str]) -> Source {
         let mut w = Writer::create(dir, 1 << 20).unwrap();
         let bill = BillEntry {
-            identifier: "HB1".into(),
+            identifier: identifier.into(),
             session: "2026".into(),
             title: String::new(),
             path: "country:us/state:wy/sessions/2026/bills/HB1/files/x.txt".into(),
@@ -614,6 +646,7 @@ mod tests {
             key: String::new(),
             bills: 0,
             bills_without_text: 0,
+            unreadable: 0,
             docs: 0,
             total_words: 0,
             terms: 0,
@@ -628,6 +661,18 @@ mod tests {
 
     fn all(_: &Source, _: u32) -> bool {
         true
+    }
+
+    /// New York's Assembly bill A30 is asked for by number, never by "a 30 day notice".
+    #[test]
+    fn words_that_look_like_a_bill_number_are_searched_as_words() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sources = [index_of_bill(&tmp.path().join("i"), "A30", &["A30 title line", "rent notice"])];
+        assert!(identifier_match(&sources, "can my landlord give a 30 day notice", &all).is_none());
+        assert!(identifier_match(&sources, "A 30 day notice", &all).is_none());
+        assert_eq!(identifier_match(&sources, "a 30", &all).unwrap().0, "a 30", "the whole question is a bill number");
+        assert_eq!(identifier_match(&sources, "what does A30 do", &all).unwrap().0, "A30");
+        assert_eq!(identifier_match(&sources, "show me A 30", &all).unwrap().0, "A 30", "how Congress's S 1018 is written");
     }
 
     fn scores(sources: &[Source], query: &str) -> Vec<(usize, u32, f64)> {

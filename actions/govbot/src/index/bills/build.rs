@@ -40,6 +40,8 @@ pub struct BuildReport {
     pub bills: u32,
     /// Bills with no text to index (none extracted yet, or only amendments).
     pub bills_without_text: u32,
+    /// Bills whose text file couldn't be read (see `Meta::unreadable`).
+    pub bills_unreadable: u32,
     pub passages: u32,
     pub terms: u32,
     pub seconds: f64,
@@ -91,6 +93,7 @@ impl IndexState {
                 row["commit"] = serde_json::json!(m.commit.as_deref().map(scan::short_sha));
                 row["bills"] = serde_json::json!(m.bills);
                 row["bills_without_text"] = serde_json::json!(m.bills_without_text);
+                row["bills_unreadable"] = serde_json::json!(m.unreadable);
                 row["passages"] = serde_json::json!(m.docs - m.bills);
                 row["built_at"] = serde_json::json!(m.built_at);
                 row["vectors"] = match current_vectors(index) {
@@ -150,11 +153,11 @@ fn index_key(commit: Option<&str>, sessions: &[String], opts: Options) -> Option
 pub fn build_repo(repos_dir: &Path, kind_dir: &Path, repo: &str, memory_budget: usize) -> Result<BuildReport> {
     let start = Instant::now();
     let Some(locale) = crate::locale_generated::locale_for_folder(repo) else {
-        return Ok(BuildReport { status: "no_bills", bills: 0, bills_without_text: 0, passages: 0, terms: 0, seconds: 0.0 });
+        return Ok(BuildReport { status: "no_bills", bills: 0, bills_without_text: 0, bills_unreadable: 0, passages: 0, terms: 0, seconds: 0.0 });
     };
     let jurisdiction = Jurisdiction::new(locale);
     let Some((_, root)) = scan::cloned_roots(repos_dir, &jurisdiction).into_iter().find(|(f, _)| f == repo) else {
-        return Ok(BuildReport { status: "no_bills", bills: 0, bills_without_text: 0, passages: 0, terms: 0, seconds: 0.0 });
+        return Ok(BuildReport { status: "no_bills", bills: 0, bills_without_text: 0, bills_unreadable: 0, passages: 0, terms: 0, seconds: 0.0 });
     };
     let shadowed = crate::git::shadowed_session_dirs(repos_dir);
     let sessions: Vec<String> =
@@ -169,6 +172,7 @@ pub fn build_repo(repos_dir: &Path, kind_dir: &Path, repo: &str, memory_budget: 
                 status: "current",
                 bills: live.meta.bills,
                 bills_without_text: live.meta.bills_without_text,
+                bills_unreadable: live.meta.unreadable,
                 passages: live.meta.docs - live.meta.bills,
                 terms: live.meta.terms,
                 seconds: start.elapsed().as_secs_f64(),
@@ -187,15 +191,36 @@ pub fn build_repo(repos_dir: &Path, kind_dir: &Path, repo: &str, memory_budget: 
 
     let mut writer = Writer::create(&dir, memory_budget)?;
     let repo_root = repos_dir.join(repo);
-    let (mut without_text, mut passages) = (0u32, 0u32);
+    let (mut without_text, mut unreadable, mut passages) = (0u32, 0u32, 0u32);
+    // A text file that can't be read is named (the first one) and counted, never fatal: one
+    // damaged file mustn't stop a state's index, nor pass for a bill with no text.
+    let can_not_read = |path: &Path, e: &dyn std::fmt::Display, first: bool| {
+        if first {
+            eprintln!("  {repo}: can't read {} ({e})", path.display());
+        }
+    };
+    let mut named = false;
     for_each_bill_text(repos_dir, &jurisdiction, repo, &root, &shadowed, |bill| {
+        for (path, e) in &bill.unreadable {
+            can_not_read(path, e, !named);
+            named = true;
+        }
         let Some(version) = bill.authoritative() else {
-            without_text += 1;
+            if bill.unreadable.is_empty() {
+                without_text += 1;
+            } else {
+                unreadable += 1;
+            }
             return Ok(ControlFlow::Continue);
         };
-        let Ok((text, _)) = load_cleaned_text(&version.text_path) else {
-            without_text += 1; // unreadable: counted, not fatal
-            return Ok(ControlFlow::Continue);
+        let text = match load_cleaned_text(&version.text_path) {
+            Ok((text, _)) => text,
+            Err(e) => {
+                can_not_read(&version.text_path, &e, !named);
+                named = true;
+                unreadable += 1;
+                return Ok(ControlFlow::Continue);
+            }
         };
         let session = bill.session();
         let id = Identity {
@@ -238,6 +263,7 @@ pub fn build_repo(repos_dir: &Path, kind_dir: &Path, repo: &str, memory_budget: 
         key: key.unwrap_or_default(),
         bills: 0,
         bills_without_text: without_text,
+        unreadable,
         docs: 0,
         total_words: 0,
         terms: 0,
@@ -261,10 +287,14 @@ pub fn build_repo(repos_dir: &Path, kind_dir: &Path, repo: &str, memory_budget: 
     std::fs::rename(&tmp, kind_dir.join(CURRENT)).context("switching to the new index")?;
     remove_unused(kind_dir);
 
+    if unreadable > 1 {
+        eprintln!("  {repo}: {unreadable} bills' text files couldn't be read and were left out");
+    }
     Ok(BuildReport {
-        status: if meta.bills == 0 && without_text == 0 { "no_bills" } else { "built" },
+        status: if meta.bills == 0 && without_text == 0 && unreadable == 0 { "no_bills" } else { "built" },
         bills: meta.bills,
         bills_without_text: without_text,
+        bills_unreadable: unreadable,
         passages,
         terms: meta.terms,
         seconds: start.elapsed().as_secs_f64(),
