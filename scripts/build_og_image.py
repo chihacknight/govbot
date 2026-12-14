@@ -24,7 +24,6 @@ SIZE = (1200, 630)
 NAME = "Govbot"
 TITLE = ["Audit your", "Government"]
 VALUES = "Data You Can Trust  |  P2P Citizen Powered  |  Ethical AI"
-POWERED = ["Powered by Open States, DataMade,", "Federal Register, FEC.gov"]
 FOOT = "getgovbot.org  ·  An open civic data project from ChiHackNight"
 
 BG, BG2, TEXT, MUTED, BLUE = "#080B12", "#0F1A33", "#F4F5F7", "#A9B2C3", "#4C7DFF"
@@ -53,10 +52,9 @@ def build(out: Path = OUT) -> None:
            "-size", f"{w}x{h}", f"radial-gradient:{BG2}-{BG}", "-alpha", "off", "-gravity", "NorthWest",
            "(", str(ART), "-resize", "x470", ")", "-geometry", "+90+75", "-composite",
            # A thin blue rule, the slogan as the title, the values, the credits, the footer.
-           "-fill", BLUE, "-draw", "rectangle 600,110 680,118",
-           "-font", serif, "-fill", TEXT, "-pointsize", "80", "-annotate", "+596+132", "\n".join(TITLE),
-           "-font", sans, "-fill", TEXT, "-pointsize", "21", "-annotate", "+600+372", VALUES,
-           "-font", sans, "-fill", MUTED, "-pointsize", "22", "-annotate", "+600+470", "\n".join(POWERED),
+           "-fill", BLUE, "-draw", "rectangle 600,160 680,168",
+           "-font", serif, "-fill", TEXT, "-pointsize", "80", "-annotate", "+596+182", "\n".join(TITLE),
+           "-font", sans, "-fill", TEXT, "-pointsize", "21", "-annotate", "+600+422", VALUES,
            "-gravity", "SouthWest", "-font", sans, "-fill", MUTED, "-pointsize", "24", "-annotate", "+90+36", f"{NAME}  ·  getgovbot.org",
            "-strip", "-colors", "256", "-define", "png:compression-level=9", f"PNG8:{out}"]
     subprocess.run(cmd, check=True)
