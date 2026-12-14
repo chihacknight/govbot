@@ -35,6 +35,8 @@ test("removing names the dashboards that use it", () => {
   const two = { ...il, status: { ...il.status, used_by: [{ id: "a", name: "A" }, { id: "b", name: "B" }, { id: "c", name: "C" }] } };
   assert.match(removeWarning(two), /A, B and C use it/);
   assert.match(removeWarning(eo), /No dashboard uses it/);
+  assert.match(removeWarning(eo), /Home stops fetching it too/, "a catalog Home fetches says it stays off");
+  assert.doesNotMatch(removeWarning(il), /Home stops/);
 });
 
 test("a running job marks the catalog it works on", () => {

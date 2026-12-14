@@ -45,12 +45,14 @@ pub fn check(data: &Value) -> Result<(), String> {
 }
 
 /// Catalog rows: `races` (each race without its candidates, plus how many there are) or
-/// `candidates` (each named candidate, with its race). A race's source is its official list.
+/// `candidates` (each named candidate, with its race). A race's source is its official list,
+/// else the feed's own address.
 pub fn rows(s: &Saved, kind: &str, catalog: &str, path: &str) -> Vec<super::Row> {
     let mut out = Vec::new();
     for r in s.data["races"].as_array().into_iter().flatten() {
         let Some(id) = r["id"].as_str() else { continue };
-        let official = r["official_list_url"].as_str().map(String::from);
+        // The race's official list, else the feed it came in.
+        let official = r["official_list_url"].as_str().and_then(|u| super::web_link(Some(u))).or_else(|| super::web_link(Some(&s.source_url)));
         let named = r["candidates"].as_array().cloned().unwrap_or_default();
         match kind {
             "races" => {
@@ -170,7 +172,7 @@ mod tests {
         assert_eq!(races[0].fields["candidate_count"], 1);
         assert!(races[0].fields.get("candidates").is_none() && races[0].fields.get("potential_candidates").is_none());
         assert_eq!(races[0].source["source_url"], "https://chicagoelections.gov/");
-        assert!(races[1].source.get("source_url").is_none(), "only web links");
+        assert_eq!(races[1].source["source_url"], "https://getgovbot.org/dashboard/elections.json", "not a web link: the feed it came in");
         let cands = rows(&s, "candidates", "il-elections", "p");
         assert_eq!(cands.len(), 1, "potential candidates are not listed");
         assert_eq!(cands[0].key, "chicago-mayor/Casey R. Sample");

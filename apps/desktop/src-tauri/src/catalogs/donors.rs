@@ -44,6 +44,8 @@ const EMPLOYER_ROWS: usize = 40;
 const TOP: usize = 5;
 /// What the row says when the FEC's hourly limit is used up.
 const LIMIT: &str = "FEC limit reached; try again later.";
+/// Home's answer once the person removed the `fec-donors` catalog: nothing is fetched.
+const OFF: &str = "Campaign money is off: it was removed in Settings > Data. Add it there to see it here.";
 /// The shape of `donors/<bioguide>.json` this code writes. An older shape is still shown, but
 /// is fetched again at the next chance.
 const SHAPE: u64 = 3;
@@ -77,6 +79,8 @@ pub struct Saved {
     pub bytes: u64,
     /// The newest fetch (Unix seconds).
     pub newest: Option<i64>,
+    /// The oldest fetch: how fresh the catalog is as a whole.
+    pub oldest: Option<i64>,
 }
 
 /// A saved answer's file name: a bioguide id and `.json`.
@@ -87,27 +91,40 @@ fn member_file(name: &str) -> Option<&str> {
 /// Every saved member answer (links checked again on read, as `read_saved` does). An answer
 /// without a candidate id (an "unavailable" one) is not counted.
 pub fn saved_in(dir: &Path) -> Saved {
-    let mut out = Saved { members: Vec::new(), bytes: 0, newest: None };
+    let mut out = Saved { members: Vec::new(), bytes: 0, newest: None, oldest: None };
     let Ok(rd) = std::fs::read_dir(dir) else { return out };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
         let Some(id) = member_file(&name) else { continue };
         let Some(v) = read_saved(&e.path(), true).filter(|v| v["fec_candidate_id"].is_string()) else { continue };
         out.bytes += e.metadata().map(|m| m.len()).unwrap_or(0);
-        out.newest = out.newest.max(v["fetched_at"].as_i64());
+        let at = v["fetched_at"].as_i64();
+        out.newest = out.newest.max(at);
+        out.oldest = match (out.oldest, at) {
+            (Some(o), Some(a)) => Some(o.min(a)),
+            (o, a) => o.or(a),
+        };
         out.members.push((id.to_string(), v, e.path()));
     }
     out.members.sort_by(|a, b| a.0.cmp(&b.0));
     out
 }
 
-/// What Remove deletes: the saved answers, the id map, the limit note and the turned-on file.
-/// Never the key, which lives in `~/.govbot`, not here.
+/// What Remove deletes: the saved answers, the id map and the turned-on file. Never the key,
+/// which lives in `~/.govbot`, not here, and never the note of the FEC's limit, so a removal
+/// doesn't let the next fetch hit a limited key again at once.
 pub fn saved_files(workspace: &Path) -> Vec<PathBuf> {
     let dir = dir_in(workspace);
     let mut files: Vec<PathBuf> = saved_in(&dir).members.into_iter().map(|(_, _, f)| f).collect();
-    files.extend(["fec-ids.json", "limit.json", TURNED_ON].map(|f| dir.join(f)));
+    files.extend(["fec-ids.json", TURNED_ON].map(|f| dir.join(f)));
     files
+}
+
+/// An FEC page built from an id the FEC gave (nine letters and digits), when a saved link is
+/// missing or was dropped as unknown.
+fn fec_page(kind: &str, id: &Value) -> Option<String> {
+    let id = id.as_str().filter(|i| i.len() == 9 && i.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))?;
+    Some(format!("https://www.fec.gov/data/{kind}/{id}/"))
 }
 
 /// Catalog rows from the saved answers: `totals` (one per member), `pacs` (the committees that
@@ -117,6 +134,9 @@ pub fn rows(saved: &Saved, kind: &str, catalog: &str, shown: impl Fn(&Path) -> S
     for (id, v, file) in &saved.members {
         let path = shown(file);
         let link = |k: &str| v["links"][k].as_str().map(String::from);
+        // Where the member's numbers can be checked when a saved link is missing.
+        let member_page = || link("fec_candidate").or_else(|| v["committee"]["fec_url"].as_str().map(String::from)).or_else(|| fec_page("candidate", &v["fec_candidate_id"]));
+        let fetched_at = v["fetched_at"].as_i64().and_then(super::rfc3339);
         match kind {
             "totals" => {
                 let t = &v["totals"];
@@ -127,17 +147,18 @@ pub fn rows(saved: &Saved, kind: &str, catalog: &str, shown: impl Fn(&Path) -> S
                         "committee_id": v["committee"]["id"], "committee_name": v["committee"]["name"],
                         "receipts": t["receipts"], "individuals": t["individuals"], "pacs": t["pacs"], "parties": t["parties"], "candidate": t["candidate"],
                         "coverage_start": t["coverage_start"], "coverage_end": t["coverage_end"], "last_report": t["last_report"], "fetched": v["fetched"],
+                        "fetched_at": fetched_at,
                     }),
-                    source: super::saved_source(catalog, &path, link("fec_candidate")),
+                    source: super::saved_source(catalog, &path, member_page()),
                 });
             }
             "pacs" => {
                 for g in v["top_pacs"].as_array().into_iter().flatten() {
                     let Some(cid) = g["committee_id"].as_str() else { continue };
-                    let url = g["filings"][0].as_str().or(g["fec_url"].as_str()).map(String::from);
+                    let url = g["filings"][0].as_str().or(g["fec_url"].as_str()).map(String::from).or_else(|| fec_page("committee", &g["committee_id"])).or_else(member_page);
                     out.push(super::Row {
                         key: format!("{id}/{cid}"),
-                        fields: json!({ "bioguide": id, "cycle": v["cycle"], "name": g["name"], "committee_id": cid, "total": g["total"], "count": g["count"], "pacs_at_top": v["pacs_at_top"], "pacs_read": v["pacs_read"] }),
+                        fields: json!({ "bioguide": id, "cycle": v["cycle"], "name": g["name"], "committee_id": cid, "total": g["total"], "count": g["count"], "pacs_at_top": v["pacs_at_top"], "pacs_read": v["pacs_read"], "fetched_at": fetched_at }),
                         source: super::saved_source(catalog, &path, url),
                     });
                 }
@@ -147,8 +168,8 @@ pub fn rows(saved: &Saved, kind: &str, catalog: &str, shown: impl Fn(&Path) -> S
                     let Some(name) = g["name"].as_str() else { continue };
                     out.push(super::Row {
                         key: format!("{id}/{name}"),
-                        fields: json!({ "bioguide": id, "cycle": v["cycle"], "name": name, "total": g["total"], "count": g["count"], "no_employer": g["no_employer"], "employers_read": v["employers_read"] }),
-                        source: super::saved_source(catalog, &path, link("fec_employers")),
+                        fields: json!({ "bioguide": id, "cycle": v["cycle"], "name": name, "total": g["total"], "count": g["count"], "no_employer": g["no_employer"], "employers_read": v["employers_read"], "fetched_at": fetched_at }),
+                        source: super::saved_source(catalog, &path, link("fec_employers").or_else(member_page)),
                     });
                 }
             }
@@ -659,7 +680,7 @@ fn unavailable(bioguide: &str, error: &str, ids: Option<Value>) -> Value {
     json!({
         "schema": 1,
         "bioguide": bioguide,
-        "unavailable": if limited { LIMIT } else { "Couldn't get FEC data right now. Try again later." },
+        "unavailable": if limited { LIMIT } else if error == OFF { OFF } else { "Couldn't get FEC data right now. Try again later." },
         "limited": limited,
         "retry_at": if limited { limited_until(&limit_file()) } else { None },
         "error": error,
@@ -679,6 +700,9 @@ fn fec_job(key: String, title: &str) -> Spec {
 #[tauri::command]
 pub async fn donors(app: AppHandle, bioguide: String, chamber: String, state: String, refresh: bool, saved_only: Option<bool>) -> Result<Value, String> {
     bioguide_ok(&bioguide)?;
+    if blocking(|| super::is_off(super::DONORS)).await {
+        return Ok(if saved_only == Some(true) { Value::Null } else { unavailable(&bioguide, OFF, None) });
+    }
     let file = donors_dir().join(format!("{bioguide}.json"));
     let saved = file.clone();
     if saved_only == Some(true) {
@@ -733,6 +757,9 @@ pub struct Member {
 pub async fn donors_all(app: AppHandle, members: Vec<Member>) -> Result<Value, String> {
     for m in &members {
         bioguide_ok(&m.bioguide)?;
+    }
+    if blocking(|| super::is_off(super::DONORS)).await {
+        return Ok(json!({ "fetched": 0, "failed": [], "limited_until": null }));
     }
     let todo: Vec<Member> = members.into_iter().filter(|m| read_saved(&donors_dir().join(format!("{}.json", m.bioguide)), false).is_none()).collect();
     if todo.is_empty() {
@@ -1099,8 +1126,18 @@ mod tests {
         let s = saved_in(&dir);
         assert_eq!(s.members.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(), ["S000250"], "an unavailable answer and other files aren't members");
         assert_eq!(s.newest, Some(1000));
+        save(&dir.join("D000096.json"), &json!({"schema": 1, "shape": SHAPE, "fetched_at": 400, "fec_candidate_id": "H4IL07037", "top_pacs": [{"committee_id": "C00000935", "name": "X"}], "top_employers": [{"name": "Y"}]})).unwrap();
+        let s = saved_in(&dir);
+        assert_eq!((s.oldest, s.newest), (Some(400), Some(1000)), "the catalog is as fresh as its oldest member");
+        // A missing link falls back to the FEC's own page for the id.
+        let source = |kind: &str| rows(&s, kind, "fec-donors", |_| "x".into()).into_iter().find(|r| r.key.starts_with("D000096")).unwrap().source["source_url"].clone();
+        assert_eq!(source("totals"), "https://www.fec.gov/data/candidate/H4IL07037/");
+        assert_eq!(source("pacs"), "https://www.fec.gov/data/committee/C00000935/");
+        assert_eq!(source("employers"), "https://www.fec.gov/data/candidate/H4IL07037/");
+        assert_eq!(rows(&s, "totals", "fec-donors", |_| "x".into())[0].fields["fetched_at"], "1970-01-01T00:06:40Z");
         let files = saved_files(&ws);
         assert!(files.contains(&dir.join("S000250.json")) && files.contains(&dir.join(TURNED_ON)));
+        assert!(!files.contains(&dir.join("limit.json")), "the FEC limit note outlives a removal");
         assert!(files.iter().all(|f| f.starts_with(&dir)), "only the donors folder; the key lives in ~/.govbot");
         let _ = std::fs::remove_dir_all(&ws);
     }

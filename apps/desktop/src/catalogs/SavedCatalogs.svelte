@@ -4,6 +4,7 @@
   // State legislation is downloaded from the list of states below. Install, Update and Remove run
   // as jobs, so they show in the jobs list; Remove says first which dashboards would lose it.
   import { invoke } from "@tauri-apps/api/core";
+  import { tick } from "svelte";
   import Credit from "../credits/Credit.svelte";
   import { jobs } from "../jobs.svelte";
   import { live } from "../jobs.ts";
@@ -14,15 +15,48 @@
   let error = $state("");
   let confirming = $state<string | null>(null);
 
+  // Only the newest read lands: an older, slower answer never replaces a newer one.
+  let reads = 0;
+  // The row whose action just ended: focus returns to it once the list that shows the result
+  // is drawn (it may have moved between "Saved" and "More catalogs").
+  let refocus: string | null = null;
   async function read() {
+    const mine = ++reads;
     try {
-      list = keepSizes(await invoke<Catalog[]>("catalogs_list", { sizes: false }), list);
+      const quick = await invoke<Catalog[]>("catalogs_list", { sizes: false });
+      if (mine !== reads) return;
+      list = keepSizes(quick, list);
       failed = "";
+      if (refocus) {
+        const id = refocus;
+        refocus = null;
+        void focusIn(id);
+      }
       // Repo sizes take a walk over every file: ask for them after the list is up.
-      list = await invoke<Catalog[]>("catalogs_list", { sizes: true });
+      const sized = await invoke<Catalog[]>("catalogs_list", { sizes: true });
+      if (mine === reads) list = sized;
     } catch (e) {
-      if (!list) failed = String(e);
+      if (mine === reads && !list) failed = String(e);
     }
+  }
+
+  /** Keyboard focus to one of a row's buttons (`what`), or its first one, once it is drawn: the
+   *  button that had it may just have been swapped out. */
+  async function focusIn(id: string, what?: string) {
+    await tick();
+    const row = document.getElementById(`cat-${id}`);
+    const b = what === "row" ? null : (what && row?.querySelector<HTMLElement>(`[data-act="${what}"]`)) || row?.querySelector<HTMLElement>("button");
+    (b ?? row)?.focus();
+  }
+
+  async function ask(c: Catalog) {
+    confirming = c.id;
+    await focusIn(c.id, "keep");
+  }
+
+  async function keep(c: Catalog) {
+    confirming = null;
+    await focusIn(c.id, "remove");
   }
 
   const running = $derived(Object.values(jobs.byId).filter(live));
@@ -43,11 +77,14 @@
   async function act(c: Catalog, what: "install" | "update" | "remove") {
     confirming = null;
     error = "";
+    // While it works the buttons give way to the spinner: the row keeps focus meanwhile.
+    void focusIn(c.id, "row");
     try {
       await invoke(`catalog_${what}`, { id: c.id });
     } catch (e) {
       error = `${c.title}: ${e}`;
     }
+    refocus = c.id;
     await read();
   }
 </script>
@@ -56,10 +93,10 @@
   {@const doing = busy(c, running)}
   {@const credit = creditFor(c)}
   {@const note = keyNote(c)}
-  <li class="cat" class:have={c.status.installed}>
+  <li class="cat" class:have={c.status.installed} id={`cat-${c.id}`} tabindex="-1" aria-label={c.title}>
     <div class="cat-body">
       <div class="cat-name">{c.title}</div>
-      <div class="cat-meta">
+      <div class="cat-meta" aria-live="polite">
         {#if doing === "removing"}
           Removing…
         {:else if doing === "fetching"}
@@ -85,15 +122,15 @@
     </div>
     <div class="cat-actions">
       {#if doing}
-        <span class="spin" aria-label="Working"></span>
+        <span class="spin" role="status" aria-label={doing === "removing" ? `Removing ${c.title}` : `Getting ${c.title}`}></span>
       {:else if !c.status.supported}
         <!-- Nothing to do here until the app is updated. -->
       {:else if confirming === c.id}
-        <button class="ghost sm danger" onclick={() => act(c, "remove")}>Remove</button>
-        <button class="ghost sm" onclick={() => (confirming = null)}>Keep</button>
+        <button class="ghost sm danger" data-act="confirm" onclick={() => act(c, "remove")} aria-label={`Remove ${c.title} now`}>Remove</button>
+        <button class="ghost sm" data-act="keep" onclick={() => keep(c)} aria-label={`Keep ${c.title}`}>Keep</button>
       {:else if c.status.installed}
         <button class="ghost sm" onclick={() => act(c, "update")} aria-label={`Update ${c.title}`}>Update</button>
-        <button class="ghost sm danger" onclick={() => (confirming = c.id)} aria-label={`Remove ${c.title}`}>Remove</button>
+        <button class="ghost sm danger" data-act="remove" onclick={() => ask(c)} aria-label={`Remove ${c.title}`}>Remove</button>
       {:else}
         <button class="ghost sm" onclick={() => act(c, "install")} aria-label={`Add ${c.title}`}>Add</button>
       {/if}
@@ -147,7 +184,7 @@
     padding: 0;
     margin: 10px 0 0;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr));
     gap: 10px;
     align-items: start;
   }
@@ -159,6 +196,10 @@
     border: 1px solid var(--app-pane-border);
     border-radius: var(--gb-radius);
     background: var(--app-inset);
+  }
+  .cat:focus-visible {
+    outline: 2px solid var(--gb-primary);
+    outline-offset: 2px;
   }
   .cat.have {
     border-color: var(--gb-primary);

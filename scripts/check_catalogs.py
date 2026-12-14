@@ -27,7 +27,8 @@ TYPE_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 REPO_RE = re.compile(r"^[^/\s]+/[^/\s]+$")
 KINDS = ["git", "zip", "live"]
 KEYS = ["fec"]
-ALLOWED = {"kind", "types", "repos", "x-filesystem-path", "size_bytes", "needs_key", "ttl_hours"}
+ALLOWED = {"kind", "types", "repos", "coverage", "x-filesystem-path", "size_bytes", "needs_key", "ttl_hours"}
+COVERAGES = ["current-session", "earlier-sessions"]
 REQUIRED_IDS = ["chi-council", "federal-executive-orders", "fec-donors", "il-elections"]
 # The schema lists these as required, but the POD v1.1 spec (DCAT-US) requires them of US federal
 # agencies only (https://resources.data.gov/resources/dcat-us/#bureauCode), which Govbot is not.
@@ -128,6 +129,11 @@ def govbot_problems(ds, where):
             out.append(f"{where}: kind git needs a non-empty x-govbot.repos list of 'owner/name' strings")
     elif "repos" in x:
         out.append(f"{where}: x-govbot.repos only belongs on kind git")
+    if "coverage" in x:
+        if x["coverage"] not in COVERAGES:
+            out.append(f"{where}: x-govbot.coverage must be one of {COVERAGES}")
+        if kind != "git":
+            out.append(f"{where}: x-govbot.coverage only belongs on kind git")
     if kind == "zip" and not has_https(ds, ["downloadURL"]):
         out.append(f"{where}: kind zip needs a distribution with an https downloadURL")
     if kind == "live" and not has_https(ds, ["accessURL", "downloadURL"]):
@@ -169,6 +175,9 @@ def problems(registry, catalog, root_catalog=None):
         out += govbot_problems(ds, where)
         out += url_problems(ds, where)
     by_id = {d["identifier"]: d for d in datasets if isinstance(d, dict) and isinstance(d.get("identifier"), str)}
+    codes = {f"legislation-{j['code']}" for j in root_catalog.get("jurisdictions", [])}
+    for ident in sorted(i for i in by_id if i.startswith("legislation-") and i not in codes):
+        out.append(f"{ident}: no jurisdiction {ident.removeprefix('legislation-')!r} in catalog.json")
     for j in root_catalog.get("jurisdictions", []):
         ident = f"legislation-{j['code']}"
         ds = by_id.get(ident)
@@ -179,8 +188,11 @@ def problems(registry, catalog, root_catalog=None):
         if not isinstance(x, dict):
             continue
         # The current session's repos; a place with none yet has only its earlier sessions.
-        want = [r["repo"] for r in j["repos"] if r["status"] in ("live", "session")] or [
-            r["repo"] for r in j["repos"]]
+        current = [r["repo"] for r in j["repos"] if r["status"] in ("live", "session")]
+        want = current or [r["repo"] for r in j["repos"]]
+        coverage = "current-session" if current else "earlier-sessions"
+        if x.get("coverage") != coverage:
+            out.append(f"{ident}: x-govbot.coverage must be {coverage!r} (got {x.get('coverage')!r})")
         if x.get("kind") != "git":
             out.append(f"{ident}: kind must be git")
         if x.get("repos") != want:

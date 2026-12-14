@@ -323,57 +323,46 @@ fn presets() -> Result<Vec<Preset>, String> {
     serde_json::from_str(&out).map_err(|e| format!("govbot issues --list: {e}"))
 }
 
-/// The Federal Register fetch as a job (one at a time: a second ask waits for the first). Its answer
-/// is the cache, which travels through the job as JSON text.
-async fn fetch_job(app: tauri::AppHandle) -> Result<Cache, String> {
-    let text = blocking(move || {
-        let spec = Spec {
-            kind: "exec_orders",
-            key: "exec_orders".into(),
-            title: "Reading recent executive orders".into(),
-            tab: "home",
-            journey_id: None,
-            steps: vec!["Asking the Federal Register"],
-            retry: None,
-        };
-        jobs::run(&app, spec, |ctx| {
-            let c = tauri::async_runtime::block_on(fetch())?;
-            if ctx.cancelled() {
-                return Err("cancelled".into());
-            }
-            serde_json::to_string(&c).map_err(|e| e.to_string())
-        })
-    })
-    .await?;
-    serde_json::from_str(&text).map_err(|e| e.to_string())
-}
-
-/// Fetch the newest orders and save them, as the catalog's install or update (a job, the same
-/// one Home's fetch runs, so the two never fetch at once).
-pub(crate) fn update_job(app: &tauri::AppHandle) -> Result<String, String> {
+/// The Federal Register fetch as a job (one at a time: a second ask, from Home or Settings,
+/// waits for the first and gets its answer). The answer is the cache, as JSON text, whoever asked.
+fn fetch_as_job(app: &tauri::AppHandle, tab: &'static str) -> Result<Cache, String> {
     let spec = Spec {
         kind: "exec_orders",
         key: "exec_orders".into(),
         title: "Reading recent executive orders".into(),
-        tab: "settings",
+        tab,
         journey_id: None,
         steps: vec!["Asking the Federal Register"],
         retry: None,
     };
-    jobs::run(app, spec, |ctx| {
+    let text = jobs::run(app, spec, |ctx| {
         let c = tauri::async_runtime::block_on(fetch())?;
         if ctx.cancelled() {
             return Err("cancelled".into());
         }
-        write_cache(&cache_path(), &c)?;
-        Ok(format!("{} recent executive orders", c.orders.len()))
-    })
+        serde_json::to_string(&c).map_err(|e| e.to_string())
+    })?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+async fn fetch_job(app: tauri::AppHandle) -> Result<Cache, String> {
+    blocking(move || fetch_as_job(&app, "home")).await
+}
+
+/// Fetch the newest orders and save them, as the catalog's install or update.
+pub(crate) fn update_job(app: &tauri::AppHandle) -> Result<String, String> {
+    let c = fetch_as_job(app, "settings")?;
+    write_cache(&cache_path(), &c)?;
+    Ok(format!("{} recent executive orders", c.orders.len()))
 }
 
 /// Recent federal executive orders that count for these issues (issue slugs, as in `my_audit`).
 /// `refresh` refetches even when the copy on this computer is recent.
 #[tauri::command]
 pub async fn exec_orders(app: tauri::AppHandle, issues: Vec<String>, refresh: bool) -> Result<Value, String> {
+    if blocking(|| super::is_off(super::EXEC_ORDERS)).await {
+        return Err("Executive orders are off: they were removed in Settings > Data. Add them there to see them here.".into());
+    }
     let presets = blocking(presets).await?;
     let path = cache_path();
     let cached = read_cache(&path);

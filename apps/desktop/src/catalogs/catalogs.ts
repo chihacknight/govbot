@@ -91,12 +91,16 @@ export function usedByLine(c: Catalog): string {
   return u.length ? `Used by ${names(u)}` : "No dashboard uses it yet";
 }
 
+/** Live catalogs Home also shows (catalogs.rs EXEC_ORDERS, DONORS): removed, Home stops fetching them. */
+const ON_HOME = new Set(["federal-executive-orders", "fec-donors"]);
+
 /** What removing it would do, said before it is done. */
 export function removeWarning(c: Catalog): string {
   const u = c.status.used_by;
-  if (!u.length) return `Remove ${c.title} from this computer? No dashboard uses it.`;
+  const home = ON_HOME.has(c.id) ? " Home stops fetching it too." : "";
+  if (!u.length) return `Remove ${c.title} from this computer? No dashboard uses it.${home}`;
   const they = u.length === 1 ? `${u[0].name} uses it and will show` : `${names(u)} use it and will show`;
-  return `Remove ${c.title} from this computer? ${they} “Needs: ${c.title}” until you add it again.`;
+  return `Remove ${c.title} from this computer? ${they} “Needs: ${c.title}” until you add it again.${home}`;
 }
 
 /** The note for a catalog that reads a service with a key of the person's own. */

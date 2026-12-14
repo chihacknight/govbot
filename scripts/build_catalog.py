@@ -301,7 +301,8 @@ def legislation_dataset(j, config, legislatures, updated, path_pattern):
         "description": f"Bills, sponsors, actions and roll-call votes from the {body}, gathered by the "
                        "Open States scrapers and published by Govbot as git repositories " + (
                            "(earlier sessions; no session after them has its own repo yet)." if only_earlier else
-                           "(the current session's; earlier sessions are in the other repos listed)."),
+                           "(the current session only; earlier sessions are separate repositories, listed under "
+                           "distribution, and not part of this catalog)."),
         "keyword": ["legislation", "bills", "votes", j["name"]],
         "modified": "R/P1D" if scheduled else updated,
         "accrualPeriodicity": "R/P1D" if scheduled else "irregular",
@@ -322,6 +323,7 @@ def legislation_dataset(j, config, legislatures, updated, path_pattern):
         "kind": "git",
         "types": ["bills", "votes", "people"],
         "repos": [r["repo"] for r in current],
+        "coverage": "earlier-sessions" if only_earlier else "current-session",
         "x-filesystem-path": path_pattern.replace("{country_code}", "us").replace(
             "{jurisdiction_code}", code).replace("{session_id}", "{session}"),
     }

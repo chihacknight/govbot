@@ -8,7 +8,7 @@
     {
       "identifier": "legislation-ak",
       "title": "Alaska legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Alaska State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Alaska State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -63,6 +63,7 @@
         "repos": [
           "govbot-data/ak-34"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:ak/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -134,13 +135,14 @@
           "govbot-archive/al-2025rs",
           "govbot-archive/al-2026rs"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:al/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-ar",
       "title": "Arkansas legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Arkansas General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Arkansas General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -219,13 +221,14 @@
         "repos": [
           "govbot-data/ar-2027"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:ar/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-az",
       "title": "Arizona legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Arizona State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Arizona State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -296,13 +299,14 @@
         "repos": [
           "govbot-data/az-58th-1st-regular"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:az/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-ca",
       "title": "California legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the California State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the California State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -374,6 +378,7 @@
           "govbot-data/ca-20252026",
           "govbot-data/ca-20272028"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:ca/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -454,6 +459,7 @@
           "govbot-archive/co-2025b",
           "govbot-archive/co-2026a"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:co/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -525,13 +531,14 @@
           "govbot-archive/ct-2025",
           "govbot-archive/ct-2026"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:ct/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-dc",
       "title": "District of Columbia legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Council of the District of Columbia, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Council of the District of Columbia, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -586,6 +593,7 @@
         "repos": [
           "govbot-data/dc-26"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:dc/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -648,13 +656,14 @@
           "govbot-history/de-legislation-data",
           "govbot-archive/de-153"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:de/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-fl",
       "title": "Florida legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Florida Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Florida Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -733,6 +742,7 @@
         "repos": [
           "govbot-data/fl-2027"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:fl/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -795,13 +805,14 @@
           "govbot-history/ga-legislation-data",
           "govbot-archive/ga-2025_26"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:ga/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-gu",
       "title": "Guam legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Guam Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Guam Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -856,6 +867,7 @@
         "repos": [
           "govbot-data/gu-38th"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:gu/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -927,13 +939,14 @@
           "govbot-archive/hi-2025",
           "govbot-archive/hi-2026"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:hi/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-ia",
       "title": "Iowa legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Iowa General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Iowa General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -988,6 +1001,7 @@
         "repos": [
           "govbot-data/ia-2025-2026"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:ia/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -1059,13 +1073,14 @@
           "govbot-archive/id-2025",
           "govbot-archive/id-2026"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:id/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-il",
       "title": "Illinois legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Illinois General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Illinois General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -1120,13 +1135,14 @@
         "repos": [
           "govbot-data/il-104th"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:il/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-in",
       "title": "Indiana legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Indiana General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Indiana General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -1197,6 +1213,7 @@
         "repos": [
           "govbot-data/in-2027"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:in/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -1250,6 +1267,7 @@
         "repos": [
           "govbot-history/ks-legislation-data"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:ks/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -1321,6 +1339,7 @@
           "govbot-archive/ky-2025rs",
           "govbot-archive/ky-2026rs"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:ky/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -1401,13 +1420,14 @@
           "govbot-archive/la-2025s1",
           "govbot-archive/la-2026"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:la/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-ma",
       "title": "Massachusetts legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Massachusetts General Court, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Massachusetts General Court, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -1462,6 +1482,7 @@
         "repos": [
           "govbot-data/ma-194th"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:ma/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -1533,13 +1554,14 @@
           "govbot-archive/md-2025",
           "govbot-archive/md-2026"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:md/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-me",
       "title": "Maine legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Maine Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Maine Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -1594,13 +1616,14 @@
         "repos": [
           "govbot-data/me-133"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:me/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-mi",
       "title": "Michigan legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Michigan Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Michigan Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -1655,6 +1678,7 @@
         "repos": [
           "govbot-data/mi-2025-2026"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:mi/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -1717,6 +1741,7 @@
           "govbot-history/mn-legislation-data",
           "govbot-archive/mn-2025s1"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:mn/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -1806,13 +1831,14 @@
           "govbot-archive/mo-2025s2",
           "govbot-archive/mo-2026"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:mo/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-mp",
       "title": "Northern Mariana Islands legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Northern Marianas Commonwealth Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Northern Marianas Commonwealth Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -1867,13 +1893,14 @@
         "repos": [
           "govbot-data/mp-24"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:mp/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-ms",
       "title": "Mississippi legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Mississippi Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Mississippi Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -1960,13 +1987,14 @@
         "repos": [
           "govbot-data/ms-20262e"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:ms/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-mt",
       "title": "Montana legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Montana Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Montana Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -2029,13 +2057,14 @@
         "repos": [
           "govbot-data/mt-2027"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:mt/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-nc",
       "title": "North Carolina legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the North Carolina General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the North Carolina General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -2098,6 +2127,7 @@
         "repos": [
           "govbot-data/nc-2025"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:nc/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -2151,13 +2181,14 @@
         "repos": [
           "govbot-history/nd-legislation-data"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:nd/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-ne",
       "title": "Nebraska legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Nebraska Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Nebraska Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -2212,6 +2243,7 @@
         "repos": [
           "govbot-data/ne-109"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:ne/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -2283,13 +2315,14 @@
           "govbot-archive/nh-2025",
           "govbot-archive/nh-2026"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:nh/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-nj",
       "title": "New Jersey legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the New jersey Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the New jersey Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -2353,6 +2386,7 @@
           "govbot-data/nj-221",
           "govbot-data/nj-222"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:nj/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -2442,13 +2476,14 @@
           "govbot-archive/nm-2025s2",
           "govbot-archive/nm-2026"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:nm/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-nv",
       "title": "Nevada legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Nevada Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Nevada Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -2511,13 +2546,14 @@
         "repos": [
           "govbot-data/nv-84"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:nv/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-ny",
       "title": "New York legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the New York Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the New York Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -2572,13 +2608,14 @@
         "repos": [
           "govbot-data/ny-2025-2026"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:ny/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-oh",
       "title": "Ohio legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Ohio General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Ohio General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -2633,13 +2670,14 @@
         "repos": [
           "govbot-data/oh-136"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:oh/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-ok",
       "title": "Oklahoma legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Oklahoma Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Oklahoma Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -2710,6 +2748,7 @@
         "repos": [
           "govbot-data/ok-2027"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:ok/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -2790,13 +2829,14 @@
           "govbot-archive/or-2025s1",
           "govbot-archive/or-2026r1"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:or/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-pa",
       "title": "Pennsylvania legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Pennsylvania General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Pennsylvania General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -2851,13 +2891,14 @@
         "repos": [
           "govbot-data/pa-2025-2026"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:pa/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-pr",
       "title": "Puerto Rico legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Legislative Assembly of Puerto Rico, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Legislative Assembly of Puerto Rico, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -2912,6 +2953,7 @@
         "repos": [
           "govbot-data/pr-2025-2028"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:pr/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -2983,6 +3025,7 @@
           "govbot-archive/ri-2025",
           "govbot-archive/ri-2026"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:ri/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -3045,6 +3088,7 @@
           "govbot-history/sc-legislation-data",
           "govbot-archive/sc-2025-2026"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:sc/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -3125,13 +3169,14 @@
           "govbot-archive/sd-2025s",
           "govbot-archive/sd-2026"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:sd/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-tn",
       "title": "Tennessee legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Tennessee General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Tennessee General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -3202,13 +3247,14 @@
         "repos": [
           "govbot-data/tn-115"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:tn/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-tx",
       "title": "Texas legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Texas Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Texas Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -3287,13 +3333,14 @@
         "repos": [
           "govbot-data/tx-90r"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:tx/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-usa",
       "title": "U.S. Congress legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the U.S. Congress, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the U.S. Congress, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -3347,6 +3394,7 @@
         "repos": [
           "govbot-data/usa-119"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:usa/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -3436,13 +3484,14 @@
           "govbot-archive/ut-2025s2",
           "govbot-archive/ut-2026"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:ut/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-va",
       "title": "Virginia legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Virginia General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Virginia General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -3522,13 +3571,14 @@
           "govbot-data/va-2026s1",
           "govbot-data/va-2027"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:va/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-vi",
       "title": "U.S. Virgin Islands legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Legislature of the Virgin Islands, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Legislature of the Virgin Islands, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -3583,6 +3633,7 @@
         "repos": [
           "govbot-data/vi-36"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:vi/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -3636,6 +3687,7 @@
         "repos": [
           "govbot-history/vt-legislation-data"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:vt/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -3689,13 +3741,14 @@
         "repos": [
           "govbot-history/wa-legislation-data"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:wa/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-wi",
       "title": "Wisconsin legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Wisconsin State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Wisconsin State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -3758,6 +3811,7 @@
         "repos": [
           "govbot-data/wi-2025"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:wi/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -3829,13 +3883,14 @@
           "govbot-archive/wv-2025",
           "govbot-archive/wv-2026"
         ],
+        "coverage": "earlier-sessions",
         "x-filesystem-path": "country:us/state:wv/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-wy",
       "title": "Wyoming legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Wyoming State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session's; earlier sessions are in the other repos listed).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Wyoming State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session only; earlier sessions are separate repositories, listed under distribution, and not part of this catalog).",
       "keyword": [
         "legislation",
         "bills",
@@ -3906,6 +3961,7 @@
         "repos": [
           "govbot-data/wy-2027"
         ],
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:wy/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },

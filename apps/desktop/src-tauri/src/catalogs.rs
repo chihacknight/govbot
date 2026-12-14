@@ -71,6 +71,10 @@ pub struct Entry {
     pub landing_page: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub license: Option<String>,
+    /// For legislation: `current-session`, or `earlier-sessions` for a place whose current
+    /// session has no repo yet. Earlier sessions are separate repos, not part of the catalog.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<String>,
 }
 
 fn text(v: &Value) -> Option<String> {
@@ -112,6 +116,7 @@ pub fn parse_registry(text_in: &str) -> Result<Vec<Entry>, String> {
             publisher: text(&d["publisher"]["name"]),
             landing_page: web_link(d["landingPage"].as_str()),
             license: web_link(d["license"].as_str()),
+            coverage: text(&x["coverage"]),
             id,
         });
     }
@@ -134,6 +139,10 @@ pub fn id_ok(id: &str) -> bool {
     !b.is_empty() && b.len() <= 63 && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit()) && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
 }
 
+/// The live catalogs Home also fetches (`is_off`).
+pub const EXEC_ORDERS: &str = "federal-executive-orders";
+pub const DONORS: &str = "fec-donors";
+
 /// What reads and writes one catalog on this computer.
 #[derive(Debug, Clone, PartialEq)]
 enum Backend {
@@ -148,8 +157,8 @@ fn backend(e: &Entry) -> Option<Backend> {
     match (e.kind, e.id.as_str()) {
         (Kind::Git, id) => id.strip_prefix("legislation-").filter(|c| !c.is_empty() && c.len() <= 8 && c.bytes().all(|b| b.is_ascii_lowercase())).map(|c| Backend::Legislation(c.to_string())),
         (Kind::Zip, "chi-council") => Some(Backend::Chicago),
-        (Kind::Live, "federal-executive-orders") => Some(Backend::ExecOrders),
-        (Kind::Live, "fec-donors") => Some(Backend::Donors),
+        (Kind::Live, EXEC_ORDERS) => Some(Backend::ExecOrders),
+        (Kind::Live, DONORS) => Some(Backend::Donors),
         (Kind::Live, "il-elections") => Some(Backend::Elections),
         _ => None,
     }
@@ -201,7 +210,7 @@ fn secs(t: std::time::SystemTime) -> Option<i64> {
     t.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs() as i64)
 }
 
-fn rfc3339(secs: i64) -> Option<String> {
+pub(crate) fn rfc3339(secs: i64) -> Option<String> {
     chrono::DateTime::from_timestamp(secs, 0).map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
 }
 
@@ -210,15 +219,24 @@ fn file_size(p: &Path) -> Option<u64> {
 }
 
 /// A dashboard that names a catalog, for Settings ("Used by").
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, Default)]
 pub struct UsedBy {
     pub id: String,
     pub name: String,
 }
 
-/// The catalogs each installed dashboard's `dashboard.json` names: `(dashboard, catalog ids)`.
-/// A folder whose name isn't a dashboard id, or whose manifest can't be read, is skipped.
-pub fn dashboards(dirs: &Dirs) -> Vec<(UsedBy, Vec<String>)> {
+/// What a dashboard's `dashboard.json` says it may read: its catalogs, and whether it listens
+/// to the person's issues (only then may it filter votes by issue).
+#[derive(Debug, Clone, Default)]
+pub struct Board {
+    pub who: UsedBy,
+    pub catalogs: Vec<String>,
+    pub listens_issues: bool,
+}
+
+/// Every installed dashboard's manifest, as `Board`s. A folder whose name isn't a dashboard id,
+/// or whose manifest can't be read, is skipped.
+pub fn dashboards(dirs: &Dirs) -> Vec<Board> {
     let mut out = Vec::new();
     let Ok(rd) = std::fs::read_dir(dirs.workspace.join("dashboards")) else { return out };
     for e in rd.flatten() {
@@ -232,18 +250,59 @@ pub fn dashboards(dirs: &Dirs) -> Vec<(UsedBy, Vec<String>)> {
         }
         let ids = m["catalogs"].as_array().into_iter().flatten().filter_map(|c| c["id"].as_str()).filter(|i| id_ok(i)).map(String::from).collect();
         let name = text(&m["name"]).unwrap_or_else(|| folder.clone());
-        out.push((UsedBy { id: folder, name }, ids));
+        let listens_issues = m["listens"].as_array().is_some_and(|l| l.iter().any(|x| x == "issues"));
+        out.push(Board { who: UsedBy { id: folder, name }, catalogs: ids, listens_issues });
     }
-    out.sort_by_key(|a| a.0.name.to_lowercase());
+    out.sort_by_key(|b| b.who.name.to_lowercase());
     out
 }
 
-/// The catalogs one dashboard declares, or None when it has no readable manifest.
-pub fn declared(dirs: &Dirs, dashboard: &str) -> Option<Vec<String>> {
+/// One dashboard's manifest, or None when it has no readable one.
+pub fn declared(dirs: &Dirs, dashboard: &str) -> Option<Board> {
     if !id_ok(dashboard) {
         return None;
     }
-    dashboards(dirs).into_iter().find(|(d, _)| d.id == dashboard).map(|(_, ids)| ids)
+    dashboards(dirs).into_iter().find(|b| b.who.id == dashboard)
+}
+
+// ---- Live catalogs the person removed ----
+//
+// Home fetches executive orders and campaign money by itself. Once the person removes one of
+// those catalogs, it stays off (Home doesn't fetch it) until they add it again.
+
+fn off_file(data: &Path) -> PathBuf {
+    data.join("catalogs").join("off.json")
+}
+
+fn off_in(data: &Path) -> Vec<String> {
+    std::fs::read_to_string(off_file(data)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+pub fn is_off_in(data: &Path, id: &str) -> bool {
+    off_in(data).iter().any(|i| i == id)
+}
+
+/// Whether the person removed this live catalog (and hasn't added it back).
+pub fn is_off(id: &str) -> bool {
+    is_off_in(&Dirs::current().data(), id)
+}
+
+fn set_off(data: &Path, id: &str, off: bool) -> Result<(), String> {
+    let mut ids = off_in(data);
+    if ids.iter().any(|i| i == id) == off {
+        return Ok(());
+    }
+    ids.retain(|i| i != id);
+    if off {
+        ids.push(id.to_string());
+        ids.sort();
+    }
+    let file = off_file(data);
+    let dir = file.parent().unwrap_or(data);
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let tmp = file.with_extension("json.part");
+    std::fs::write(&tmp, serde_json::to_string_pretty(&ids).unwrap_or_default()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &file).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 /// One catalog and what of it is here, for Settings and the dashboards' "Needs" line.
@@ -284,6 +343,9 @@ fn stale(fetched_secs: Option<i64>, ttl_hours: Option<u64>) -> bool {
 /// What a live or zip catalog holds here. Legislation comes from the CLI (`legislation_status`).
 fn local_status(dirs: &Dirs, e: &Entry, b: &Backend) -> Status {
     let mut s = Status { supported: true, ..Default::default() };
+    if e.kind == Kind::Live && is_off_in(&dirs.data(), &e.id) {
+        return s;
+    }
     match b {
         Backend::Legislation(_) => {}
         Backend::Chicago => {
@@ -312,8 +374,9 @@ fn local_status(dirs: &Dirs, e: &Entry, b: &Backend) -> Status {
             s.installed = donors::turned_on(&dirs.workspace) || !saved.members.is_empty();
             if s.installed {
                 s.size_bytes = Some(saved.bytes);
-                s.updated = saved.newest;
-                s.fetched_at = saved.newest.and_then(rfc3339);
+                // As fresh as its oldest member: one member fetched today doesn't make the rest fresh.
+                s.updated = saved.oldest;
+                s.fetched_at = saved.oldest.and_then(rfc3339);
                 s.holds = Some(plural(saved.members.len(), "member of Congress", "members of Congress"));
             }
         }
@@ -334,13 +397,16 @@ fn local_status(dirs: &Dirs, e: &Entry, b: &Backend) -> Status {
     s
 }
 
-/// The jurisdiction's legislation as the Data list sees it: its current part, else its archive.
-fn legislation_status(code: &str, library: &[crate::Jurisdiction]) -> Status {
+/// The jurisdiction's legislation: the part (`current`, else `archive`) that holds the repos the
+/// catalog names. Installed only when every one of them is cloned, so a query never answers
+/// from part of the sessions the catalog covers.
+fn legislation_status(e: &Entry, code: &str, library: &[crate::Jurisdiction]) -> Status {
     let mut s = Status { supported: true, ..Default::default() };
     let Some(j) = library.iter().find(|j| j.code == code) else { return s };
-    let Some(p) = j.parts.iter().find(|p| p.part == "current").or_else(|| j.parts.first()) else { return s };
+    let holds_all = |p: &&crate::Part| !e.repos.is_empty() && e.repos.iter().all(|r| p.repos.contains(r));
+    let Some(p) = j.parts.iter().find(holds_all).or_else(|| j.parts.iter().find(|p| p.part == "current")).or_else(|| j.parts.first()) else { return s };
     s.part = Some(p.part.clone());
-    s.installed = p.cloned;
+    s.installed = if e.repos.is_empty() { p.cloned } else { e.repos.iter().all(|r| p.cloned_repos.contains(r)) };
     if p.cloned {
         s.size_bytes = (p.size_bytes > 0).then_some(p.size_bytes);
         s.updated = p.updated;
@@ -358,11 +424,11 @@ pub fn list(dirs: &Dirs, sizes: bool) -> Result<Vec<Value>, String> {
         .iter()
         .map(|e| {
             let mut s = match backend(e) {
-                Some(Backend::Legislation(code)) => legislation_status(&code, &library),
+                Some(Backend::Legislation(code)) => legislation_status(e, &code, &library),
                 Some(b) => local_status(dirs, e, &b),
                 None => Status::default(),
             };
-            s.used_by = boards.iter().filter(|(_, ids)| ids.contains(&e.id)).map(|(d, _)| d.clone()).collect();
+            s.used_by = boards.iter().filter(|b| b.catalogs.contains(&e.id)).map(|b| b.who.clone()).collect();
             let mut v = serde_json::to_value(e).unwrap_or(Value::Null);
             v["status"] = serde_json::to_value(&s).unwrap_or(Value::Null);
             v
@@ -374,7 +440,7 @@ pub fn list(dirs: &Dirs, sizes: bool) -> Result<Vec<Value>, String> {
 /// (for the council only that its folder is there: measuring it walks 26,000 files).
 fn installed(dirs: &Dirs, e: &Entry, b: &Backend) -> Result<bool, String> {
     match b {
-        Backend::Legislation(code) => Ok(legislation_status(code, &crate::library_inner(false)?).installed),
+        Backend::Legislation(code) => Ok(legislation_status(e, code, &crate::library_inner(false)?).installed),
         Backend::Chicago => Ok(chi_data::council_dir(&dirs.data()).is_dir()),
         _ => Ok(local_status(dirs, e, b).installed),
     }
@@ -407,13 +473,18 @@ fn run_action(app: &tauri::AppHandle, id: &str, action: Action) -> Result<String
     let e = find(id).ok_or_else(|| format!("{id:?} isn't a catalog Govbot knows"))?;
     let b = backend(e).ok_or_else(|| format!("This version of Govbot Desktop can't read {}. Update Govbot Desktop.", e.title))?;
     let dirs = Dirs::current();
+    // Removing a live catalog turns it off first, so Home doesn't fetch it again meanwhile;
+    // adding or updating it turns it back on.
+    if e.kind == Kind::Live {
+        set_off(&dirs.data(), id, action == Action::Remove)?;
+    }
     let r = match (&b, action) {
         (Backend::Legislation(code), Action::Remove) => {
-            let part = legislation_status(code, &crate::library_inner(false)?).part.unwrap_or_else(|| "current".into());
+            let part = legislation_status(e, code, &crate::library_inner(false)?).part.unwrap_or_else(|| "current".into());
             crate::remove_job(app, code, &part, None)
         }
         (Backend::Legislation(code), _) => {
-            let part = legislation_status(code, &crate::library_inner(false)?).part.unwrap_or_else(|| "current".into());
+            let part = legislation_status(e, code, &crate::library_inner(false)?).part.unwrap_or_else(|| "current".into());
             crate::download_job(app, code, &part, None)
         }
         (Backend::Chicago, Action::Remove) => chi_data::remove_job(app),
@@ -538,21 +609,25 @@ fn passes(row: &Value, field: &str, t: &Test) -> bool {
     }
 }
 
-/// Order two values of one field: numbers by value, text without case; nothing sorts last.
+/// A missing value, null or blank text: these sort last either way.
+fn empty(v: &Value) -> bool {
+    v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty())
+}
+
+/// Order two values of one field, a total order: empty last, then numbers by value before
+/// text (without case, then exactly), before anything else.
 fn order(a: &Value, b: &Value) -> Ordering {
-    match (a.is_null(), b.is_null()) {
-        (true, true) => return Ordering::Equal,
-        (true, false) => return Ordering::Greater,
-        (false, true) => return Ordering::Less,
-        _ => {}
-    }
-    match (a.as_f64(), b.as_f64()) {
-        (Some(x), Some(y)) => x.total_cmp(&y),
-        _ => {
-            let s = |v: &Value| v.as_str().map(str::to_lowercase).unwrap_or_else(|| v.to_string());
-            s(a).cmp(&s(b))
-        }
-    }
+    let rank = |v: &Value| match v {
+        _ if empty(v) => 3,
+        Value::Number(_) => 0,
+        Value::String(_) => 1,
+        _ => 2,
+    };
+    rank(a).cmp(&rank(b)).then_with(|| match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x.as_f64().unwrap_or(0.0).total_cmp(&y.as_f64().unwrap_or(0.0)),
+        (Value::String(x), Value::String(y)) => x.to_lowercase().cmp(&y.to_lowercase()).then_with(|| x.cmp(y)),
+        _ => a.to_string().cmp(&b.to_string()),
+    })
 }
 
 /// `field` or `-field` (descending).
@@ -587,7 +662,7 @@ pub fn select(rows: &[Value], req: &Request) -> Result<(Vec<Value>, usize), Quer
         hits.sort_by(|a, b| {
             let (x, y) = (a.get(field).unwrap_or(&null), b.get(field).unwrap_or(&null));
             // Nothing sorts last either way.
-            match (x.is_null(), y.is_null(), desc) {
+            match (empty(x), empty(y), desc) {
                 (false, false, true) => order(y, x),
                 _ => order(x, y),
             }
@@ -598,6 +673,7 @@ pub fn select(rows: &[Value], req: &Request) -> Result<(Vec<Value>, usize), Quer
 }
 
 /// A row as the backends build it: its fields, its key within the catalog's type, its source.
+#[derive(Debug)]
 pub struct Row {
     pub key: String,
     pub fields: Value,
@@ -648,7 +724,7 @@ fn rows_cache() -> &'static Mutex<RowsCache> {
     C.get_or_init(|| Mutex::new(RowsCache::new()))
 }
 
-fn load(dirs: &Dirs, e: &Entry, b: &Backend, req: &Request) -> Result<Got, QueryError> {
+fn load(dirs: &Dirs, board: &Board, e: &Entry, b: &Backend, req: &Request) -> Result<Got, QueryError> {
     let failed = |m: String| err("failed", m);
     let all = |rows: Vec<Row>| Loaded::All(Arc::new(finish(&e.id, &req.kind, rows)));
     // Legislation and the council are read the same way; Chicago's code is `chi`.
@@ -673,7 +749,7 @@ fn load(dirs: &Dirs, e: &Entry, b: &Backend, req: &Request) -> Result<Got, Query
             Ok(Got { loaded: Loaded::All(rows), modified, fetched_at: None })
         }
         (Some(code), _, "votes") => {
-            let (rows, total) = legislation::votes(dirs, code, req)?;
+            let (rows, total) = legislation::votes(dirs, code, req, board.listens_issues)?;
             Ok(Got { loaded: Loaded::Page { rows: finish(&e.id, "votes", rows), total }, modified: None, fetched_at: None })
         }
         (Some(code), _, "people") => {
@@ -689,7 +765,7 @@ fn load(dirs: &Dirs, e: &Entry, b: &Backend, req: &Request) -> Result<Got, Query
         (_, Backend::Donors, kind) => {
             let saved = donors::saved_in(&donors::dir_in(&dirs.workspace));
             let rows = donors::rows(&saved, kind, &e.id, |p| dirs.shown(p));
-            Ok(Got { loaded: all(rows), modified: None, fetched_at: saved.newest.and_then(rfc3339) })
+            Ok(Got { loaded: all(rows), modified: None, fetched_at: saved.oldest.and_then(rfc3339) })
         }
         (_, Backend::Elections, kind) => {
             let file = elections::saved_file(&dirs.data());
@@ -701,10 +777,10 @@ fn load(dirs: &Dirs, e: &Entry, b: &Backend, req: &Request) -> Result<Got, Query
     }
 }
 
-/// A dashboard's query. `declared` is the catalogs its manifest names (None: no manifest to
-/// check, as for the app's own views). Reads only what is saved here.
-pub fn query(dirs: &Dirs, declared: Option<&[String]>, catalog: &str, req: &Request) -> Result<Value, QueryError> {
-    if declared.is_some_and(|d| !d.iter().any(|c| c == catalog)) {
+/// A dashboard's query: `board` is its manifest, which must name the catalog. Reads only what
+/// is saved here.
+pub fn query(dirs: &Dirs, board: &Board, catalog: &str, req: &Request) -> Result<Value, QueryError> {
+    if !board.catalogs.iter().any(|c| c == catalog) {
         return Err(err("not-declared", format!("{catalog:?} isn't in this dashboard's dashboard.json")));
     }
     let e = find(catalog).ok_or_else(|| err("not-declared", format!("{catalog:?} isn't a catalog Govbot knows")))?;
@@ -719,7 +795,7 @@ pub fn query(dirs: &Dirs, declared: Option<&[String]>, catalog: &str, req: &Requ
     if !installed(dirs, e, &b).map_err(|m| err("failed", m))? {
         return Err(err("not-installed", format!("{} isn't on this computer yet", e.title)));
     }
-    let copy = load(dirs, e, &b, req)?;
+    let copy = load(dirs, board, e, &b, req)?;
     let (rows, total) = match copy.loaded {
         Loaded::All(rows) => select(&rows, req)?,
         Loaded::Page { rows, total } => (rows.into_iter().skip(offset).take(limit).collect(), total),
@@ -727,7 +803,7 @@ pub fn query(dirs: &Dirs, declared: Option<&[String]>, catalog: &str, req: &Requ
     Ok(json!({
         "rows": rows,
         "total": total,
-        "catalog": { "id": e.id, "modified": copy.modified, "fetched_at": copy.fetched_at },
+        "catalog": { "id": e.id, "modified": copy.modified, "fetched_at": copy.fetched_at, "coverage": e.coverage },
     }))
 }
 
@@ -779,7 +855,15 @@ pub(crate) mod legislation {
 
     /// Roll calls through `govbot query votes`, which filters and caps them itself; `total` is
     /// how many matched. Sorting is the CLI's.
-    pub fn votes(dirs: &Dirs, code: &str, req: &Request) -> Result<(Vec<Row>, usize), QueryError> {
+    /// An issue slug as `govbot.yml` names topics: lowercase letters, digits, `-` and `_`.
+    pub fn slug_ok(s: &str) -> bool {
+        let b = s.as_bytes();
+        !b.is_empty() && b.len() <= 64 && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit()) && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-' || *c == b'_')
+    }
+
+    /// `issues`: the dashboard listens to the person's issues, so it may filter by one (`tag`).
+    /// Otherwise a tag would let it learn them, one guess at a time.
+    pub fn votes(dirs: &Dirs, code: &str, req: &Request, issues: bool) -> Result<(Vec<Row>, usize), QueryError> {
         if req.sort.as_deref().is_some_and(|s| !s.trim().is_empty()) {
             return Err(err("bad-request", "votes come in govbot's order; sort isn't supported for them"));
         }
@@ -797,12 +881,18 @@ pub(crate) mod legislation {
             if arg.starts_with('-') || arg.len() > 200 {
                 return Err(err("bad-request", format!("filter {field}: not a usable value")));
             }
+            if field == "tag" && !issues {
+                return Err(err("bad-request", "filter tag: only a dashboard that listens to \"issues\" can filter votes by issue"));
+            }
+            if field == "tag" && !slug_ok(&arg) {
+                return Err(err("bad-request", "filter tag: use an issue's slug, as settings gives it"));
+            }
             filters.push(flag.to_string());
             filters.push(arg);
         }
         // The filter flags come from VOTE_FILTERS (cli_contract.rs checks them).
         let mut c = command(app_cli());
-        c.args(["query", "votes", "--jurisdiction", code, "--limit", &(offset + limit).to_string()]).args(&filters);
+        c.args(["query", "votes", "--jurisdiction", code, "--limit", &offset.saturating_add(limit).to_string()]).args(&filters);
         c.arg("--govbot-dir").arg(dirs.data()).arg("--tags-dir").arg(&dirs.workspace);
         let out = crate::run_output(c, "govbot query votes").map_err(|m| err("failed", m))?;
         let v: Value = serde_json::from_str(&out).map_err(|e| err("failed", format!("reading govbot's votes: {e}")))?;
@@ -834,9 +924,9 @@ pub(crate) mod legislation {
             Ok(t) => t,
             Err(_) => return Err(err("not-installed", "This place's list of officials isn't on this computer yet. Update the catalog to get it.")),
         };
-        let v: Value = serde_json::from_str(crate::without_bom(&text_in)).map_err(|e| err("failed", format!("{}: {e}", file.display())))?;
+        let v: Value = serde_json::from_str(crate::without_bom(&text_in)).map_err(|e| err("failed", format!("{}: {e}", dirs.shown(&file))))?;
         if v["schema"] != 1 || !v["people"].is_array() {
-            return Err(err("failed", format!("{} is a roster this version of Govbot can't read", file.display())));
+            return Err(err("failed", format!("{} is a roster this version of Govbot can't read", dirs.shown(&file))));
         }
         // The CLI's roster address (roster.rs DEFAULT_URL_BASE); Chicago's comes in the zip.
         let from = (code != "chi").then(|| format!("https://getgovbot.org/roster/{name}.json"));
@@ -879,17 +969,25 @@ pub async fn catalog_remove(app: tauri::AppHandle, id: String) -> Result<String,
     blocking(move || run_action(&app, &id, Action::Remove)).await
 }
 
-/// The bridge's `query`. With `dashboard`, the catalog must be one its `dashboard.json` names.
+/// What a dashboard is told when reading went wrong. The details (CLI output, paths on this
+/// computer, the person's issue names in a CLI message) stay in the app's log.
+const FAILED: &str = "Govbot couldn't read this catalog on this computer. Try again, or update it in Settings > Data.";
+
+/// The bridge's `query`, for one dashboard: the catalog must be one its `dashboard.json` names.
+/// There is no way to ask without a dashboard.
 #[tauri::command]
-pub async fn catalog_query(dashboard: Option<String>, catalog: String, request: Value) -> Result<Value, QueryError> {
+pub async fn catalog_query(dashboard: String, catalog: String, request: Value) -> Result<Value, QueryError> {
     let req: Request = serde_json::from_value(request).map_err(|e| err("bad-request", format!("request: {e}")))?;
     blocking(move || {
         let dirs = Dirs::current();
-        let declared = match &dashboard {
-            Some(d) => Some(declared(&dirs, d).ok_or_else(|| err("not-declared", format!("{d:?} has no readable dashboard.json")))?),
-            None => None,
-        };
-        query(&dirs, declared.as_deref(), &catalog, &req)
+        let board = declared(&dirs, &dashboard).ok_or_else(|| err("not-declared", format!("{dashboard:?} has no readable dashboard.json")))?;
+        query(&dirs, &board, &catalog, &req).map_err(|e| {
+            if e.code != "failed" {
+                return e;
+            }
+            eprintln!("catalog_query {dashboard} {catalog}: {}", e.message);
+            err("failed", FAILED)
+        })
     })
     .await
 }
@@ -977,6 +1075,13 @@ mod tests {
         assert_eq!(page.iter().map(|v| v["votes"].as_u64().unwrap()).collect::<Vec<_>>(), [1, 3, 10], "numbers sort by value");
         let (page, total) = select(&rows(), &req(json!({"type": "bills", "offset": 9}))).unwrap();
         assert_eq!((page.len(), total), (0, 3));
+        // A field with mixed values still sorts (a total order): numbers, text, then blanks.
+        let mixed = vec![json!({"v": ""}), json!({"v": "b"}), json!({"v": 2}), json!({"v": true}), json!({"v": "A"}), json!({}), json!({"v": 10})];
+        let (page, _) = select(&mixed, &req(json!({"type": "x", "sort": "v"}))).unwrap();
+        assert_eq!(page.iter().map(|r| r.get("v").cloned().unwrap_or(Value::Null)).collect::<Vec<_>>(), [json!(2), json!(10), json!("A"), json!("b"), json!(true), json!(""), Value::Null]);
+        let (page, _) = select(&mixed, &req(json!({"type": "x", "sort": "-v"}))).unwrap();
+        assert_eq!(page[0]["v"], true);
+        assert!(page[5..].iter().all(|r| empty(r.get("v").unwrap_or(&Value::Null))), "blanks last, also descending");
     }
 
     #[test]
@@ -991,20 +1096,73 @@ mod tests {
         assert_eq!(select(&rows(), &req(json!({"type": "bills"}))).unwrap().0.len(), 3, "limit defaults to 100");
     }
 
+    /// A dashboard whose manifest names these catalogs.
+    fn board(catalogs: &[&str], listens_issues: bool) -> Board {
+        Board { catalogs: catalogs.iter().map(|c| c.to_string()).collect(), listens_issues, ..Default::default() }
+    }
+
     #[test]
     fn undeclared_unknown_and_wrong_type_queries_are_refused() {
         let dirs = Dirs { workspace: tmp("refused") };
         let r = req(json!({"type": "orders"}));
-        let declared = vec!["legislation-il".to_string()];
-        assert_eq!(query(&dirs, Some(&declared), "federal-executive-orders", &r).unwrap_err().code, "not-declared");
-        assert_eq!(query(&dirs, None, "no-such-catalog", &r).unwrap_err().code, "not-declared");
-        let e = query(&dirs, None, "federal-executive-orders", &req(json!({"type": "bills"}))).unwrap_err();
+        assert_eq!(query(&dirs, &board(&["legislation-il"], false), "federal-executive-orders", &r).unwrap_err().code, "not-declared");
+        assert_eq!(query(&dirs, &Board::default(), "federal-executive-orders", &r).unwrap_err().code, "not-declared", "no manifest, nothing to read");
+        let all = board(&["no-such-catalog", "federal-executive-orders", "legislation-il", "il-elections"], false);
+        assert_eq!(query(&dirs, &all, "no-such-catalog", &r).unwrap_err().code, "not-declared");
+        let e = query(&dirs, &all, "federal-executive-orders", &req(json!({"type": "bills"}))).unwrap_err();
         assert_eq!(e.code, "bad-type");
         assert!(e.message.contains("orders"), "{}", e.message);
-        assert_eq!(query(&dirs, None, "legislation-il", &req(json!({"type": "donors"}))).unwrap_err().code, "bad-type");
-        assert_eq!(query(&dirs, None, "federal-executive-orders", &r).unwrap_err().code, "not-installed");
-        assert_eq!(query(&dirs, None, "il-elections", &req(json!({"type": "races"}))).unwrap_err().code, "not-installed");
-        assert_eq!(query(&dirs, None, "federal-executive-orders", &req(json!({"type": "orders", "limit": 5000}))).unwrap_err().code, "bad-request");
+        assert_eq!(query(&dirs, &all, "legislation-il", &req(json!({"type": "donors"}))).unwrap_err().code, "bad-type");
+        assert_eq!(query(&dirs, &all, "federal-executive-orders", &r).unwrap_err().code, "not-installed");
+        assert_eq!(query(&dirs, &all, "il-elections", &req(json!({"type": "races"}))).unwrap_err().code, "not-installed");
+        assert_eq!(query(&dirs, &all, "federal-executive-orders", &req(json!({"type": "orders", "limit": 5000}))).unwrap_err().code, "bad-request");
+    }
+
+    #[test]
+    fn only_a_dashboard_that_listens_to_issues_can_filter_votes_by_one() {
+        let dirs = Dirs { workspace: tmp("tag") };
+        let ask = |filter: Value, issues: bool| legislation::votes(&dirs, "il", &req(json!({"type": "votes", "filter": filter})), issues).unwrap_err();
+        let e = ask(json!({"tag": "housing"}), false);
+        assert_eq!(e.code, "bad-request");
+        assert!(e.message.contains("listens"), "{}", e.message);
+        for bad in ["../x", "Housing", "a b", "x/y", ""] {
+            assert_eq!(ask(json!({"tag": bad}), true).code, "bad-request", "{bad:?}");
+        }
+        assert!(legislation::slug_ok("public-safety") && legislation::slug_ok("ag_policy"));
+    }
+
+    #[test]
+    fn a_removed_live_catalog_stays_off_until_it_is_added_again() {
+        let ws = tmp("off");
+        let dirs = Dirs { workspace: ws.clone() };
+        let file = exec_orders::cache_file(&dirs.data());
+        exec_orders::write_cache(&file, &exec_orders::Cache { fetched_at: "2026-12-14T08:00:00Z".into(), source_url: exec_orders::query_url(), total_on_record: Some(0), orders: vec![] }).unwrap();
+        let e = find(EXEC_ORDERS).unwrap();
+        assert!(local_status(&dirs, e, &Backend::ExecOrders).installed);
+        set_off(&dirs.data(), EXEC_ORDERS, true).unwrap();
+        assert!(is_off_in(&dirs.data(), EXEC_ORDERS) && !is_off_in(&dirs.data(), DONORS));
+        assert!(!local_status(&dirs, e, &Backend::ExecOrders).installed, "a copy Home saved meanwhile doesn't bring it back");
+        set_off(&dirs.data(), EXEC_ORDERS, true).unwrap();
+        assert_eq!(off_in(&dirs.data()), [EXEC_ORDERS]);
+        set_off(&dirs.data(), EXEC_ORDERS, false).unwrap();
+        assert!(local_status(&dirs, e, &Backend::ExecOrders).installed);
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn legislation_is_installed_only_with_every_repo_the_catalog_names() {
+        let entry = |repos: &[&str]| Entry { repos: repos.iter().map(|r| r.to_string()).collect(), ..find("legislation-tx").unwrap().clone() };
+        let part = |name: &str, repos: &[&str], cloned: &[&str]| crate::Part::for_test(name, repos, cloned);
+        let tx = |current: crate::Part, archive: crate::Part| vec![crate::Jurisdiction::for_test("tx", vec![current, archive])];
+        let lib = tx(part("current", &["o/tx-90r"], &["o/tx-90r"]), part("archive", &["o/h", "o/tx-891"], &["o/tx-891"]));
+        let s = legislation_status(&entry(&["o/tx-90r"]), "tx", &lib);
+        assert!(s.installed && s.part.as_deref() == Some("current"));
+        let s = legislation_status(&entry(&["o/h", "o/tx-891"]), "tx", &lib);
+        assert_eq!(s.part.as_deref(), Some("archive"));
+        assert!(!s.installed, "one of the two earlier-session repos isn't here");
+        let lib = tx(part("current", &["o/tx-90r", "o/tx-90s"], &["o/tx-90r"]), part("archive", &[], &[]));
+        assert!(!legislation_status(&entry(&["o/tx-90r", "o/tx-90s"]), "tx", &lib).installed);
+        assert_eq!(find("legislation-tx").unwrap().coverage.as_deref(), Some("current-session"));
     }
 
     #[test]
@@ -1015,7 +1173,7 @@ mod tests {
         let older = exec_orders::Order { document_number: "2026-1".into(), signed: Some("2026-01-02".into()), html_url: None, ..o.clone() };
         o.title = "Housing Supply".into();
         exec_orders::write_cache(&exec_orders::cache_file(&dirs.data()), &exec_orders::Cache { fetched_at: "2026-12-14T08:00:00Z".into(), source_url: exec_orders::query_url(), total_on_record: Some(2), orders: vec![o, older] }).unwrap();
-        let v = query(&dirs, Some(&["federal-executive-orders".to_string()]), "federal-executive-orders", &req(json!({"type": "orders", "sort": "-signed"}))).unwrap();
+        let v = query(&dirs, &board(&["federal-executive-orders"], false), "federal-executive-orders", &req(json!({"type": "orders", "sort": "-signed"}))).unwrap();
         assert_eq!(v["total"], 2);
         assert_eq!(v["catalog"]["fetched_at"], "2026-12-14T08:00:00Z");
         let row = &v["rows"][0];
@@ -1037,16 +1195,18 @@ mod tests {
             std::fs::create_dir_all(ws.join("dashboards").join(folder)).unwrap();
             std::fs::write(ws.join("dashboards").join(folder).join("dashboard.json"), body).unwrap();
         };
-        put("housing-votes", r#"{"id":"housing-votes","name":"Housing votes","catalogs":[{"id":"legislation-il","required":true},{"id":"fec-donors"}]}"#);
+        put("housing-votes", r#"{"id":"housing-votes","name":"Housing votes","listens":["issues"],"catalogs":[{"id":"legislation-il","required":true},{"id":"fec-donors"}]}"#);
         put("other", r#"{"id":"not-the-folder","catalogs":[{"id":"legislation-il"}]}"#);
         put("Bad_Name", r#"{"id":"Bad_Name","catalogs":[{"id":"legislation-il"}]}"#);
         put("broken", "{ nope");
         let found = dashboards(&dirs);
         assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].0, UsedBy { id: "housing-votes".into(), name: "Housing votes".into() });
-        assert_eq!(declared(&dirs, "housing-votes").unwrap(), ["legislation-il", "fec-donors"]);
-        assert_eq!(declared(&dirs, "../housing-votes"), None);
-        assert_eq!(declared(&dirs, "other"), None);
+        assert_eq!(found[0].who, UsedBy { id: "housing-votes".into(), name: "Housing votes".into() });
+        let b = declared(&dirs, "housing-votes").unwrap();
+        assert_eq!(b.catalogs, ["legislation-il", "fec-donors"]);
+        assert!(b.listens_issues);
+        assert!(declared(&dirs, "../housing-votes").is_none());
+        assert!(declared(&dirs, "other").is_none());
         let _ = std::fs::remove_dir_all(&ws);
     }
 
@@ -1070,9 +1230,10 @@ mod tests {
         for c in listed.iter().filter(|c| c["status"]["installed"] == true) {
             println!("installed: {} ({})", c["id"], c["status"]["holds"]);
         }
+        let all = Board { catalogs: registry().iter().map(|e| e.id.clone()).collect(), ..Default::default() };
         let ask = |catalog: &str, v: Value| {
             let t = Instant::now();
-            let r = query(&dirs, None, catalog, &req(v));
+            let r = query(&dirs, &all, catalog, &req(v));
             match &r {
                 Ok(v) => println!("{catalog}: {} of {} rows in {:?}; first: {}", v["rows"].as_array().unwrap().len(), v["total"], t.elapsed(), v["rows"][0].to_string().chars().take(300).collect::<String>()),
                 Err(e) => println!("{catalog}: {} {}", e.code, e.message),

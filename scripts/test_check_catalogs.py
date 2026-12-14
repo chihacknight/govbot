@@ -55,6 +55,19 @@ class CheckCatalogs(unittest.TestCase):
         found = self.broken(lambda c: c["dataset"][0]["x-govbot"].update(needs_key="fec"))
         self.assertReports(found, "needs_key only belongs on kind live")
 
+    def test_coverage_matches_the_repos(self):
+        found = self.broken(lambda c: by_id(c, "legislation-tx")["x-govbot"].update(coverage="earlier-sessions"))
+        self.assertReports(found, "legislation-tx: x-govbot.coverage must be 'current-session'")
+        found = self.broken(lambda c: by_id(c, "fec-donors")["x-govbot"].update(coverage="current-session"))
+        self.assertReports(found, "coverage only belongs on kind git")
+
+    def test_legislation_for_no_jurisdiction(self):
+        def add(c):
+            extra = copy.deepcopy(by_id(c, "legislation-il"))
+            extra["identifier"] = "legislation-zz"
+            c["dataset"].append(extra)
+        self.assertReports(self.broken(add), "legislation-zz: no jurisdiction 'zz'")
+
     def test_extra_key(self):
         found = self.broken(lambda c: c["dataset"][0]["x-govbot"].update(surprise=1))
         self.assertReports(found, "unknown keys")

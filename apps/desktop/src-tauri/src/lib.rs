@@ -750,10 +750,29 @@ struct Part {
     /// "Earlier sessions".
     label: String,
     repos: Vec<String>,
+    /// Some of its repos are cloned.
     cloned: bool,
+    /// Which of them (a catalog is installed only with all it names: catalogs.rs).
+    #[serde(skip)]
+    cloned_repos: Vec<String>,
     size_bytes: u64,
     /// When it was last synced (Unix seconds), if downloaded.
     updated: Option<i64>,
+}
+
+#[cfg(test)]
+impl Part {
+    fn for_test(part: &str, repos: &[&str], cloned: &[&str]) -> Self {
+        let own = |l: &[&str]| l.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+        Part { part: part.into(), label: part.into(), repos: own(repos), cloned: !cloned.is_empty(), cloned_repos: own(cloned), size_bytes: 0, updated: None }
+    }
+}
+
+#[cfg(test)]
+impl Jurisdiction {
+    fn for_test(code: &str, parts: Vec<Part>) -> Self {
+        Jurisdiction { code: code.into(), name: code.into(), kind: "state".into(), parts }
+    }
 }
 
 #[derive(Serialize)]
@@ -855,6 +874,7 @@ fn library_inner(sizes: bool) -> Result<Vec<Jurisdiction>, String> {
                 part: part.into(),
                 label: part_label(part, &mine),
                 cloned: !here.is_empty(),
+                cloned_repos: here.iter().filter_map(|l| l["repo"].as_str()).map(String::from).collect(),
                 size_bytes: here.iter().filter_map(|l| l["size_bytes"].as_u64()).sum(),
                 updated: here
                     .iter()
