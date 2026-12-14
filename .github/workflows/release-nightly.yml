@@ -239,7 +239,7 @@ jobs:
 
       # Takes whatever artifacts exist. When mcp-bundle failed there is no
       # govbot.mcpb / govbot-mcp-version.json directory and the loop below just
-      # skips them. The release action replaces all old assets, so that night's
+      # skips them. The release step removes assets this run did not produce, so that night's
       # release has no bundle: the README link 404s until the next good build,
       # and installed servers treat the missing version file as "could not
       # check" (no notice, nothing cached).
@@ -268,13 +268,31 @@ jobs:
           fi
           ls -l release_files
 
+      # Upload first, delete after: the old action deleted every asset and then
+      # uploaded, so for a few seconds the download URLs (install scripts, `govbot
+      # update`, the Windows check) answered 404. Now each file is replaced in place
+      # (--clobber) and only assets that are not in this run's files are removed.
       - name: Update Nightly Release
-        uses: andelf/nightly-release@main
+        shell: bash
         env:
-            GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-            tag_name: nightly
-            prerelease: true
-            files: |
-              release_files/*
-        
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view nightly >/dev/null 2>&1; then
+            # Move the tag to this commit (assets stay attached to the release).
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" \
+              -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          else
+            gh release create nightly --prerelease --target "$GITHUB_SHA" \
+              --title nightly --notes "Nightly build of main."
+          fi
+          gh release upload nightly release_files/* --clobber
+          gh release edit nightly --prerelease
+          # Only now drop assets this run did not produce (e.g. a bundle that failed tonight).
+          gh release view nightly --json assets --jq '.assets[].name' | while read -r name; do
+            if [ ! -e "release_files/$name" ]; then
+              echo "Removing stale asset: $name"
+              gh release delete-asset nightly "$name" --yes
+            fi
+          done
