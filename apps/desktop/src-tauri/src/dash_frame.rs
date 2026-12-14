@@ -327,9 +327,12 @@ pub fn frame_guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("dash-frames").js_init_script_on_all_frames(FRAME_SCRIPT).build()
 }
 
-/// A file's text as a browser could read it: UTF-16 by its BOM, else UTF-8 (lossy), plus a copy
-/// with JavaScript and HTML character escapes decoded (`\u0052TC...`, `&#82;TC...`).
-fn texts_of(bytes: &[u8]) -> [String; 2] {
+/// A file's text as a browser could read it: UTF-16 by its BOM, else UTF-8 (lossy), then with
+/// JavaScript and HTML character escapes decoded once and twice (`\u0052TC...`, `&#82;TC...`, and
+/// the two layers an attribute can hold, `onclick="...['&#92;u0052TC...']"`, in either order).
+/// `govbot dash check` decodes two rounds too (dash_check.rs `webrtc_pass`), so a dashboard the host
+/// would refuse never passes the check.
+fn texts_of(bytes: &[u8]) -> [String; 3] {
     let text = if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
         let le = bytes[0] == 0xFF;
         let units: Vec<u16> = bytes[2..].as_chunks::<2>().0.iter().map(|&c| if le { u16::from_le_bytes(c) } else { u16::from_be_bytes(c) }).collect();
@@ -337,8 +340,9 @@ fn texts_of(bytes: &[u8]) -> [String; 2] {
     } else {
         String::from_utf8_lossy(bytes).into_owned()
     };
-    let decoded = unescape(&text);
-    [text, decoded]
+    let once = unescape(&text);
+    let twice = unescape(&once);
+    [text, once, twice]
 }
 
 /// `\uXXXX`, `\u{X..}`, `\xXX`, octal `\122`, `&#NN`, `&#xNN` (with or without the `;`) decoded;
@@ -1512,6 +1516,9 @@ mod tests {
             ("e.html", "<p>&#82;TCPeerConnection</p>"),
             ("f.html", "<p>&#x52;TCPeerConnection</p>"),
             ("g.html", "<p>&#82TCPeerConnection</p>"),
+            // two layers: an attribute's entity decoded, then the script's escape (and the other way round)
+            ("h.html", "<p onclick=\"x['&#92;u0052TCPeerConnection']\">x</p>"),
+            ("i.js", "x['\\u0026#82;TCPeerConnection']"),
             (".hidden.js", "new RTCPeerConnection()"),
         ] {
             let _ = std::fs::remove_dir_all(ws.join("dashboards/bad"));

@@ -495,7 +495,7 @@ const WEBRTC_NAMES: [&str; 3] = ["RTCPeerConnection", "RTCDataChannel", "WebTran
 /// Looks for those names the way the host does: every regular file of the folder, hidden names,
 /// media, notes and any extension included (a page can name any file as a script), as a substring
 /// (`RTCPeerConnectionIceEvent` counts), in the text as written and with `\u`, `\x`, octal and `&#..;`
-/// escapes decoded. One finding per file.
+/// escapes decoded once and twice (an entity then an escape, or the other way round). One finding per file.
 fn webrtc_pass(folder: &Path, c: &mut Collector) {
     use std::io::Read;
     let rel_of = |p: &Path| p.strip_prefix(folder).unwrap_or(p).components().map(|x| x.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
@@ -535,10 +535,13 @@ fn webrtc_pass(folder: &Path, c: &mut Collector) {
                 continue;
             }
             let text = decode(&bytes);
+            // Two rounds, as the host reads a file (`dash_frame::texts_of`): an attribute's entity and then the
+            // script's escape (`&#92;u0052TC...`), or the other way round.
             let decoded = normalized(&text, Kind::Html);
-            if let Some(name) = WEBRTC_NAMES.iter().find(|n| text.contains(**n) || decoded.contains(**n)) {
+            let decoded2 = normalized(&decoded, Kind::Html);
+            if let Some(name) = WEBRTC_NAMES.iter().find(|n| text.contains(**n) || decoded.contains(**n) || decoded2.contains(**n)) {
                 let rel = rel_of(&e.path());
-                let line = text.find(name).or_else(|| decoded.find(name)).map(|at| Lines::new(&text).at(at.min(text.len().saturating_sub(1))));
+                let line = text.find(name).or_else(|| decoded.find(name)).or_else(|| decoded2.find(name)).map(|at| Lines::new(&text).at(at.min(text.len().saturating_sub(1))));
                 c.error("uses-webrtc", Some(&rel), line, format!("{name}: a dashboard has no network, and the host does not run a dashboard with a file that names WebRTC or WebTransport. It reads every file in the folder, notes and hidden names too. (Comments and text count too.)"));
             }
         }
