@@ -39,7 +39,10 @@ mod embedded {
 // ---------------------------------------------------------------------------
 
 const MAX_MANIFEST: u64 = 64 * 1024;
-const MAX_NAME: usize = 40;
+/// The longest tab name. The one rule for every reader and writer of `name`: this listing, the
+/// host (`dash_frame`), Build with Claude Code, the MCP server's create_dashboard, the + panel and
+/// the manifest schema (`govbot dash check`).
+pub const MAX_NAME: usize = 40;
 
 /// What the tab bar needs about one dashboard.
 #[derive(Serialize, Debug, PartialEq)]
@@ -64,24 +67,41 @@ pub struct Listing {
     pub problems: Vec<Problem>,
 }
 
-/// `^[a-z0-9][a-z0-9-]{0,62}$`
+/// `^[a-z0-9][a-z0-9-]{0,62}$`: the same rule as a catalog id.
 fn valid_id(id: &str) -> bool {
-    let b = id.as_bytes();
-    (1..=63).contains(&b.len())
-        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
-        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+    crate::catalogs::id_ok(id)
 }
 
 /// The two built-in tabs (DASHBOARDS.md section 1).
-const RESERVED: [&str; 2] = ["for-you", "explore"];
+pub const RESERVED: [&str; 2] = ["for-you", "explore"];
 /// Tab names a dashboard may not take, so it cannot pass for a built-in tab.
 const BUILT_IN_NAMES: [&str; 5] = ["for you", "explore", "settings", "add", "+"];
 
-/// A text field of the manifest, trimmed, without control or bidi-formatting characters.
-fn text(v: &Value, key: &str) -> String {
-    let t = v.get(key).and_then(Value::as_str).unwrap_or("");
-    let t: String = t.chars().filter(|c| !c.is_control() && !matches!(*c as u32, 0x200B..=0x200F | 0x202A..=0x202E | 0x2066..=0x2069 | 0xFEFF)).collect();
+/// `t` trimmed, without control or format (Cf) characters: bidi marks, zero-width ones, invisible
+/// operators. What every reader of a manifest's text fields shows.
+pub fn clean_text(t: &str) -> String {
+    let t: String = t
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(*c as u32, 0xAD | 0x600..=0x605 | 0x61C | 0x6DD | 0x70F | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F))
+        .collect();
     t.trim().to_string()
+}
+
+/// Why a cleaned `name` can't be a tab's name, or None: 1 to `MAX_NAME` characters, and not a
+/// built-in tab's name in any case.
+pub fn name_problem(name: &str) -> Option<String> {
+    if name.is_empty() {
+        return Some("name is missing".into());
+    }
+    if name.chars().count() > MAX_NAME {
+        return Some(format!("name is longer than {MAX_NAME} characters"));
+    }
+    BUILT_IN_NAMES.contains(&name.to_lowercase().as_str()).then(|| format!("\"{name}\" is the name of a built-in tab"))
+}
+
+/// A text field of the manifest, cleaned ([`clean_text`]).
+fn text(v: &Value, key: &str) -> String {
+    clean_text(v.get(key).and_then(Value::as_str).unwrap_or(""))
 }
 
 /// `dashboard.json` as text: a regular file (not a link, pipe or device) of at most 64 KiB.
@@ -119,14 +139,8 @@ fn read_one(dir: &Path, folder: &str) -> Result<Dashboard, String> {
         return Err(format!("\"{id}\" is a reserved name"));
     }
     let name = text(&v, "name");
-    if name.is_empty() {
-        return Err("name is missing".into());
-    }
-    if name.chars().count() > MAX_NAME {
-        return Err(format!("name is longer than {MAX_NAME} characters"));
-    }
-    if BUILT_IN_NAMES.contains(&name.to_lowercase().as_str()) {
-        return Err(format!("\"{name}\" is the name of a built-in tab"));
+    if let Some(why) = name_problem(&name) {
+        return Err(why);
     }
     Ok(Dashboard { id, name, version: text(&v, "version"), description: text(&v, "description"), icon: text(&v, "icon") })
 }
@@ -421,10 +435,11 @@ pub fn scaffold(workspace: &Path, id: &str, name: &str, session: &Session) -> Re
     if let Some(why) = id_problem(id) {
         return Err(why);
     }
-    let name = name.trim();
-    if name.is_empty() || name.chars().count() > 80 {
-        return Err("Give the dashboard a short name (at most 80 characters).".into());
+    let name = clean_text(name);
+    if name_problem(&name).is_some() {
+        return Err(format!("Give the dashboard a short name of your own (at most {MAX_NAME} characters, and not For You, Explore or Settings)."));
     }
+    let name = name.as_str();
     let parent = dashboards_dir(workspace);
     real_folder(&parent)?;
     let builds = parent.join(BUILD_DIR);
@@ -959,6 +974,21 @@ mod tests {
         assert_eq!(list_in(Path::new("/nonexistent/govbot/dashboards")), Listing::default());
     }
 
+    /// One name rule for the listing and the host: a soft hyphen or bidi mark can't make a
+    /// built-in tab's name look different, and the length counts characters.
+    #[test]
+    fn names_follow_one_rule() {
+        assert_eq!(clean_text("  Sett\u{AD}ings\u{200B} "), "Settings");
+        assert!(name_problem(&clean_text("Sett\u{AD}ings")).is_some());
+        assert!(name_problem("").is_some());
+        assert!(name_problem(&"é".repeat(MAX_NAME)).is_none());
+        assert!(name_problem(&"é".repeat(MAX_NAME + 1)).is_some());
+        for built_in in ["For You", "explore", "Settings", "Add", "+"] {
+            assert!(name_problem(built_in).is_some(), "{built_in}");
+        }
+        assert!(name_problem("Housing votes").is_none());
+    }
+
     #[test]
     fn id_rules() {
         for ok in ["a", "0", "housing-votes", "a-b-c"] {
@@ -1051,6 +1081,10 @@ mod tests {
         assert!(scaffold(&ws, "explore", "x", &session("x")).is_err());
         assert!(scaffold(&ws, "../up", "x", &session("x")).is_err());
         assert!(scaffold(&ws, "blank", "  ", &session("x")).is_err());
+        // The tab bar's name rule: a name it would refuse is refused here first.
+        assert!(scaffold(&ws, "long", &"x".repeat(MAX_NAME + 1), &session("x")).is_err());
+        assert!(scaffold(&ws, "fake", "SETTINGS", &session("x")).is_err());
+        assert!(scaffold(&ws, "hidden-name", "Sett\u{AD}ings", &session("x")).is_err());
 
         // A leftover .build/<id>/ (its dashboard was deleted) is replaced, not reused.
         std::fs::remove_dir_all(&dir).unwrap();

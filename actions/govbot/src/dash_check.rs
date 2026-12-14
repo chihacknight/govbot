@@ -435,7 +435,8 @@ fn kind_of(rel: &str) -> Kind {
 /// `src` as written in a page that sits in `base`, as a path from the folder root (`None` if it
 /// leaves the folder or is a full address).
 fn resolve(base: &str, src: &str) -> Option<String> {
-    // `/x.js` is the folder's root under the host's address; `//host/x` and `scheme://` are remote.
+    // `/x.js` is the folder's root under the host's address on Mac and Linux (the page reports it,
+    // since on Windows it is outside the dashboard); `//host/x` and `scheme://` are remote.
     if src.contains("://") || src.starts_with("//") {
         return None;
     }
@@ -1103,6 +1104,12 @@ fn check_code(loaded: &Folder, declared: &[String], listens: bool, registry: &Re
         if *kind == Kind::Html {
             let base = rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
             for named in script_srcs(raw).into_iter().chain(link_hrefs(raw, true)) {
+                // On Windows a dashboard's address is http://govbot-dash.localhost/<id>/..., so `/x`
+                // is outside it and never loads (elsewhere it would). Its file is still read below.
+                if named.starts_with('/') && !named.starts_with("//") {
+                    c.error("missing-file", Some(rel), None, format!("The page names \"{named}\" from the address's root. On Windows that is outside the dashboard, so it would not load: write it relative to the page, like \"{}\".", named.trim_start_matches('/')));
+                    continue;
+                }
                 let Some(path) = resolve(base, &named) else { continue };
                 if !path.is_empty() && path != SDK_FILE && !loaded.files.contains_key(&path) {
                     c.error("missing-file", Some(rel), None, format!("The page names \"{named}\" but it is not in the dashboard folder (or its name starts with a dot, which the host never serves)."));

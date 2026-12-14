@@ -124,6 +124,11 @@ fn manifest_rules() {
     assert!(has(&bad("\"id\": \"clean\"", "\"id\": \"other\""), "manifest-invalid"), "id must equal the folder name");
     assert!(has(&bad("\"id\": \"clean\"", "\"id\": \"for-you\""), "manifest-invalid"), "reserved id");
     assert!(has(&bad("\"id\": \"clean\"", "\"id\": \"Clean_1\""), "manifest-invalid"), "id pattern");
+    // the tab bar's name rule: at most 40 characters, not a built-in tab's name
+    assert!(has(&bad("\"name\": \"Clean\"", &format!("\"name\": \"{}\"", "x".repeat(41))), "manifest-invalid"), "41 characters");
+    assert!(!has(&bad("\"name\": \"Clean\"", &format!("\"name\": \"{}\"", "x".repeat(40))), "manifest-invalid"), "40 characters");
+    assert!(has(&bad("\"name\": \"Clean\"", "\"name\": \" settings \""), "manifest-invalid"), "a built-in tab's name");
+    assert!(!has(&bad("\"name\": \"Clean\"", "\"name\": \"Settings for my rep\""), "manifest-invalid"));
     assert!(has(&bad("\"entry\": \"index.html\"", "\"entry\": \"../index.html\""), "manifest-invalid"));
     assert!(has(&bad("\"entry\": \"index.html\"", "\"entry\": \"a\\\\b.html\""), "manifest-invalid"));
     assert!(has(&bad("\"entry\": \"index.html\"", "\"entry\": \"/etc/passwd\""), "manifest-invalid"));
@@ -659,10 +664,13 @@ fn hidden_files_are_not_read_and_a_page_that_names_one_is_missing_a_file() {
     // and a name that is simply not there
     let (_t3, d3) = edit("clean", "index.html", |s| s.replace("<title>", "<script src=\"nope.js\"></script><title>"));
     assert!(has(&check(&d3, &registry()), "missing-file"));
-    // a root-relative name is the folder's root under the host, and is read
+    // a root-relative name is outside the dashboard on Windows, so it is reported; its file is
+    // still read
     let (_t4, d4) = edit("clean", "index.html", |s| s.replace("<title>", "<script src=\"/app.js\"></script><title>"));
     fs::write(d4.join("app.js"), "fetch('x')").unwrap();
-    assert!(has(&check(&d4, &registry()), "uses-fetch"));
+    let r4 = check(&d4, &registry());
+    assert!(has(&r4, "missing-file") && has(&r4, "uses-fetch"), "{}", r4.render());
+    assert!(r4.render().contains("relative to the page"), "{}", r4.render());
 }
 
 #[test]

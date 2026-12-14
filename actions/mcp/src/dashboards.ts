@@ -29,6 +29,21 @@ import * as workspace from "./workspace.js";
 export const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 /** The two built-in tabs (DASHBOARDS.md section 1). */
 export const RESERVED_IDS = new Set(["for-you", "explore"]);
+/** The tab bar's name rule (Desktop dashboards.rs `name_problem`, the manifest schema): at most 40
+ * characters, and not a built-in tab's name in any case. */
+export const MAX_NAME = 40;
+const BUILT_IN_NAMES = new Set(["for you", "explore", "settings", "add", "+"]);
+// Control and format characters, as the Desktop's clean_text drops them.
+const INVISIBLE = /[\p{Cc}\u00AD\u0600-\u0605\u061C\u06DD\u070F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB\u{110BD}\u{1D173}-\u{1D17A}\u{E0001}\u{E0020}-\u{E007F}]/gu;
+
+/** Why `name` can't be a tab's name, or null. */
+export function nameProblem(name: string): string | null {
+  const shown = name.replace(INVISIBLE, "").trim();
+  if (!shown) return "Give the dashboard a name.";
+  if ([...shown].length > MAX_NAME) return `"${shown}" is longer than ${MAX_NAME} characters; pick a shorter name.`;
+  if (BUILT_IN_NAMES.has(shown.toLowerCase())) return `"${shown}" is the name of a built-in tab; pick another name.`;
+  return null;
+}
 
 /** Text files a dashboard is made of. Anything else (programs, shortcuts, archives) is refused. */
 export const ALLOWED_EXTENSIONS = new Set([".html", ".css", ".js", ".mjs", ".json", ".svg", ".txt", ".csv"]);
@@ -239,6 +254,9 @@ function checkManifest(id: string, content: string): void {
     throw new DashboardError("dashboard.json must be a JSON object.");
   }
   if (manifest.id !== id) throw new DashboardError(`dashboard.json's "id" must be "${id}", the folder's name.`);
+  // The tab bar would refuse it: say so now rather than leave a dashboard that never shows.
+  const nameIssue = nameProblem(typeof manifest.name === "string" ? manifest.name : "");
+  if (nameIssue) throw new DashboardError(`dashboard.json "name": ${nameIssue}`);
   if (typeof manifest.entry === "string") {
     const problem = pathProblem(manifest.entry);
     if (problem) throw new DashboardError(`dashboard.json "entry": ${problem}`);
@@ -397,7 +415,7 @@ export const createDashboardSchema = {
   id: z
     .string()
     .describe("The dashboard's id and folder name: lowercase letters, digits and dashes, like `housing-votes`."),
-  name: z.string().min(1).max(80).describe("The tab's name, short and plain, like `Housing votes`."),
+  name: z.string().min(1).max(MAX_NAME).describe("The tab's name, short and plain, like `Housing votes` (at most 40 characters)."),
   description: z.string().max(200).describe("One line saying what it shows."),
   catalogs: z.array(catalogRef).describe("The catalogs it reads, from list_catalogs."),
   listens: z
@@ -418,6 +436,8 @@ export async function createDashboard(args: CreateArgs): Promise<ToolOutput> {
   return refusals(async () => {
     const idIssue = idProblem(args.id);
     if (idIssue) return fail(idIssue);
+    const nameIssue = nameProblem(args.name);
+    if (nameIssue) return fail(nameIssue);
     const known = registryDatasets() ? new Set(catalogs().map((c) => c.id)) : null;
     const unknown = known ? args.catalogs.filter((c) => !known.has(c.id)).map((c) => c.id) : [];
     if (unknown.length) {

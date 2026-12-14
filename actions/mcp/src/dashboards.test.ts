@@ -29,6 +29,8 @@ import {
   idProblem,
   MAX_ENTRIES,
   MAX_FILE_BYTES,
+  MAX_NAME,
+  nameProblem,
   pathProblem,
   writeDashboardFile,
   writeDashboardFileTool,
@@ -224,13 +226,23 @@ test("the entry cap counts the folders a write would make, and a refused write m
   assert.equal((await writeDashboardFileTool({ id: "nearly", path: "a/c.txt", content: "" })).isError, undefined);
 });
 
+test("a dashboard's name follows the tab bar's rule", () => {
+  assert.equal(nameProblem("Housing votes"), null);
+  assert.equal(nameProblem("é".repeat(MAX_NAME)), null);
+  for (const bad of ["", "  ", "x".repeat(MAX_NAME + 1), "Settings", "EXPLORE", "for you", "+", "Sett\u00ADings", "Explore\u200B"]) {
+    assert.notEqual(nameProblem(bad), null, JSON.stringify(bad));
+  }
+});
+
 test("dashboard.json must parse, name its folder and keep entry inside", async () => {
   makeDashboard("manifest");
   const write = (content: string) => writeDashboardFileTool({ id: "manifest", path: "dashboard.json", content });
   assert.equal((await write("{not json")).isError, true);
   assert.equal((await write('{"id": "other"}')).isError, true);
   assert.equal((await write('{"id": "manifest", "entry": "../index.html"}')).isError, true);
-  assert.equal((await write('{"id": "manifest", "entry": "index.html"}')).isError, undefined);
+  assert.equal((await write('{"id": "manifest", "name": "Settings", "entry": "index.html"}')).isError, true);
+  assert.equal((await write(`{"id": "manifest", "name": "${"x".repeat(41)}", "entry": "index.html"}`)).isError, true);
+  assert.equal((await write('{"id": "manifest", "name": "Manifest", "entry": "index.html"}')).isError, undefined);
   // Another spelling is the same file on macOS and Windows, so it is checked too.
   const shouted = await writeDashboardFileTool({ id: "manifest", path: "DASHBOARD.JSON", content: '{"id": "explore"}' });
   assert.equal(shouted.isError, true);

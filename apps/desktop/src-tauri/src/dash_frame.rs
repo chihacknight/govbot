@@ -539,11 +539,9 @@ pub fn engine_switches_through(app: &tauri::App, proxy: &str) {
 
 /// The biggest `dashboard.json` the host reads. The folder is untrusted, whatever listed it.
 const MAX_MANIFEST: u64 = 64 * 1024;
-/// The rules the tab bar's listing (`dashboards.rs` on dash/tab-shell) holds a manifest to, so a
-/// dashboard the tab bar refuses can't be opened here either.
-const MAX_NAME: usize = 40;
-const RESERVED: [&str; 2] = ["for-you", "explore"];
-const BUILT_IN_NAMES: [&str; 5] = ["for you", "explore", "settings", "add", "+"];
+/// The rules the tab bar's listing holds a manifest to (`dashboards.rs`), shared, so a dashboard
+/// the tab bar refuses can't be opened here either.
+use crate::dashboards::{name_problem, RESERVED};
 
 /// What the host needs from `dashboard.json`, checked: the id is the folder's, the entry is a page
 /// inside it, catalog ids follow the registry's rule, `listens` keeps only the two settings, and
@@ -568,15 +566,9 @@ pub struct ManifestCatalog {
     pub required: bool,
 }
 
-/// A text field, trimmed, without control or bidi-formatting characters.
+/// A text field, cleaned as the tab bar cleans it.
 fn clean(v: &serde_json::Value, key: &str) -> String {
-    let t = v.get(key).and_then(|x| x.as_str()).unwrap_or_default();
-    // Control and format (Cf) characters: bidi marks, zero-width ones, invisible operators.
-    let t: String = t
-        .chars()
-        .filter(|c| !c.is_control() && !matches!(*c as u32, 0xAD | 0x600..=0x605 | 0x61C | 0x6DD | 0x70F | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F))
-        .collect();
-    t.trim().to_string()
+    crate::dashboards::clean_text(v.get(key).and_then(|x| x.as_str()).unwrap_or_default())
 }
 
 pub fn read_manifest(workspace: &Path, id: &str) -> Result<Manifest, String> {
@@ -610,11 +602,8 @@ pub fn read_manifest(workspace: &Path, id: &str) -> Result<Manifest, String> {
         return Err(format!("{id}/dashboard.json names another id"));
     }
     let name = clean(&v, "name");
-    if name.is_empty() || name.chars().count() > MAX_NAME {
-        return Err(format!("{id}/dashboard.json needs a name of 1 to {MAX_NAME} characters"));
-    }
-    if BUILT_IN_NAMES.contains(&name.to_lowercase().as_str()) {
-        return Err(format!("{id}/dashboard.json: {name:?} is the name of a built-in tab"));
+    if let Some(why) = name_problem(&name) {
+        return Err(format!("{id}/dashboard.json: {why}"));
     }
     let entry = match v.get("entry").and_then(|x| x.as_str()).unwrap_or_default() {
         "" => "index.html".to_string(),

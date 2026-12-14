@@ -46,7 +46,9 @@ The header reads: **For You | Explore | one tab per installed dashboard | +**, a
   and returns `{ dashboards: [{ id, name, version, description, icon }], problems: [{ folder, message }] }`.
   A folder is a tab only if `id` equals the folder name exactly (no trimming) and matches the id
   rule, is not reserved, and `name` is present, at most 40 characters and not a built-in tab name
-  (For You, Explore, Settings). Anything else goes to `problems`, which the **+** tab shows as
+  (For You, Explore, Settings, Add, +) in any case, after control and format characters are
+  removed. That one rule is the schema's (`govbot dash check`), the host's, Build with Claude
+  Code's and the MCP server's. Anything else goes to `problems`, which the **+** tab shows as
   "Dashboards that can't be used". Folders are untrusted: linked folders and a `dashboard.json`
   that is not a plain file of at most 64 KiB are refused, control and bidi characters are removed
   from text, and the read runs off the main thread. The listing only reads those text fields; `entry`,
@@ -368,7 +370,8 @@ CSPs, the token and the navigation hook are what hold.
   `desktop.ini` and names that start with a dot (the host serves none), unless a page names one as
   a script (`<script src>`) or a stylesheet (`<link rel=stylesheet|modulepreload>`; a favicon or
   a preloaded font is not read). A script or stylesheet the page names that is not in the folder
-  is `missing-file`. A file that cannot be read, a folder that cannot be listed, a file over
+  is `missing-file`, and so is one named from the address's root (`/app.js`): on Windows a
+  dashboard's address is `http://govbot-dash.localhost/<id>/`, so the root is outside it. A file that cannot be read, a folder that cannot be listed, a file over
   2 MiB, a folder over 20 MiB or 2000 files, a link or a pipe is an error, not a skip, and links
   and pipes are never opened. At most 25 findings are kept per rule and file. UTF-16 files are
   decoded as a browser would.

@@ -56,7 +56,7 @@
   <h2 id="create-own-h">Create your own</h2>
   <p>Say what you want to see. Claude builds it from the data on this computer, with a source for every number.</p>
   <label for="create-own-name">Name</label>
-  <input id="create-own-name" type="text" maxlength="80" placeholder="Housing votes" bind:value={name} disabled={busy} />
+  <input id="create-own-name" type="text" maxlength="40" placeholder="Housing votes" bind:value={name} disabled={busy} />
   <label for="create-own-request">What do you want to see?</label>
   <textarea id="create-own-request" rows="4" aria-describedby="create-own-private" placeholder="How my state representative voted on housing bills this session." bind:value={request} disabled={busy}></textarea>
   <p id="create-own-private" class="hint">Your words are saved on this computer, in a hidden folder beside the dashboard, for Claude to read. Leave out anything private, like your address.</p>
