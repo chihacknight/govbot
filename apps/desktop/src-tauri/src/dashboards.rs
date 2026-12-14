@@ -117,6 +117,10 @@ pub(crate) fn read_one(dir: &Path, folder: &str) -> Result<Dashboard, String> {
 /// Lists `root/*/dashboard.json`, sorted by id. A missing `root` is an empty list.
 pub fn list_in(root: &Path) -> Listing {
     let mut out = Listing::default();
+    // A linked root is never followed (its folder shows as a problem from the command below).
+    if std::fs::symlink_metadata(root).is_ok_and(|m| !m.is_dir()) {
+        return out;
+    }
     let Ok(entries) = std::fs::read_dir(root) else { return out };
     let all: Vec<_> = entries.flatten().collect();
     let links: Vec<_> = all.iter().filter(|e| e.file_type().is_ok_and(|t| t.is_symlink())).collect();
@@ -146,10 +150,44 @@ pub fn dir() -> PathBuf {
     dashboards_dir(&crate::workspace())
 }
 
+/// The dashboards folder, only if it and every folder between it and the workspace are real
+/// folders. A workspace cloned from someone else's repo can ship `dashboards -> ..`; following it
+/// would make Remove delete the Govbot folder itself. The workspace itself may be a link (the
+/// person chose that folder); nothing inside it may be.
+pub fn plain_root(root: &Path, workspace: &Path) -> Result<(), String> {
+    let mut at = Some(root);
+    while let Some(p) = at {
+        if p == workspace || (!p.starts_with(workspace) && p != root) {
+            break;
+        }
+        match std::fs::symlink_metadata(p) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => return Err("the dashboards folder is a link or not a folder, so it is not used".into()),
+            Err(_) => return Err("there is no dashboards folder".into()),
+        }
+        at = p.parent();
+    }
+    Ok(())
+}
+
+fn safe_dir() -> Result<PathBuf, String> {
+    let (ws, root) = (crate::workspace(), dir());
+    plain_root(&root, &ws)?;
+    Ok(root)
+}
+
 /// Async and on a blocking thread: the folders are untrusted and a slow disk must not freeze the window.
 #[tauri::command]
 pub async fn dashboards_list() -> Listing {
-    tauri::async_runtime::spawn_blocking(|| list_in(&dir())).await.unwrap_or_default()
+    tauri::async_runtime::spawn_blocking(|| match safe_dir() {
+        Ok(root) => list_in(&root),
+        Err(why) if dir().exists() || std::fs::symlink_metadata(dir()).is_ok() => {
+            Listing { dashboards: vec![], problems: vec![Problem { folder: "dashboards".into(), message: why }] }
+        }
+        Err(_) => Listing::default(), // no dashboards folder yet: nothing installed
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// The folder of one dashboard, for "Open folder". The id is checked, so it cannot name a path.
@@ -158,8 +196,8 @@ pub fn dashboard_folder(id: String) -> Result<String, String> {
     if !valid_id(&id) {
         return Err("not a dashboard id".into());
     }
-    let p = dir().join(&id);
-    if !p.is_dir() {
+    let p = safe_dir()?.join(&id);
+    if !std::fs::symlink_metadata(&p).is_ok_and(|m| m.is_dir()) {
         return Err("that dashboard is not installed".into());
     }
     Ok(p.to_string_lossy().to_string())
@@ -167,10 +205,11 @@ pub fn dashboard_folder(id: String) -> Result<String, String> {
 
 /// Deletes one installed dashboard's folder. The id is checked, the folder must be a real folder
 /// (not a link) directly under `root`, and links inside it are removed, never followed.
-pub fn remove_in(root: &Path, id: &str) -> Result<(), String> {
+pub fn remove_in(root: &Path, workspace: &Path, id: &str) -> Result<(), String> {
     if !valid_id(id) {
         return Err("not a dashboard id".into());
     }
+    plain_root(root, workspace)?;
     let p = root.join(id);
     let meta = std::fs::symlink_metadata(&p).map_err(|_| "that dashboard is not installed".to_string())?;
     if !meta.is_dir() {
@@ -181,7 +220,7 @@ pub fn remove_in(root: &Path, id: &str) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn dashboard_remove(id: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || remove_in(&dir(), &id)).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || remove_in(&dir(), &crate::workspace(), &id)).await.map_err(|e| e.to_string())?
 }
 
 // ---------------------------------------------------------------------------
@@ -921,20 +960,56 @@ mod tests {
         let r = scratch("remove");
         put(&r, "a", r#"{"id":"a","name":"A"}"#);
         put(&r, "b", r#"{"id":"b","name":"B"}"#);
-        assert!(remove_in(&r, "../x").is_err());
-        assert!(remove_in(&r, "gone").is_err());
-        remove_in(&r, "a").unwrap();
+        assert!(remove_in(&r, &r, "../x").is_err());
+        assert!(remove_in(&r, &r, "gone").is_err());
+        remove_in(&r, &r, "a").unwrap();
         assert!(!r.join("a").exists() && r.join("b").exists());
         #[cfg(unix)]
         {
             let keep = scratch("remove-keep");
             fs::write(keep.join("f"), "x").unwrap();
             std::os::unix::fs::symlink(&keep, r.join("link")).unwrap();
-            assert!(remove_in(&r, "link").is_err(), "a linked folder is refused");
+            assert!(remove_in(&r, &r, "link").is_err(), "a linked folder is refused");
             assert!(keep.join("f").exists());
             let _ = fs::remove_dir_all(&keep);
         }
         let _ = fs::remove_dir_all(&r);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remove_never_follows_a_linked_dashboards_root_or_parent() {
+        use std::os::unix::fs::symlink;
+        let ws = scratch("rm-ws");
+        fs::write(ws.join("precious.txt"), "keep").unwrap();
+        put(&ws, "x", r#"{"id":"x","name":"X"}"#); // a manifest-bearing folder in the workspace itself
+        // dashboards -> the workspace
+        symlink(&ws, ws.join("dashboards")).unwrap();
+        let root = ws.join("dashboards");
+        assert!(remove_in(&root, &ws, "x").is_err());
+        assert!(ws.join("x").exists() && ws.join("precious.txt").exists());
+        assert!(list_in(&root).dashboards.is_empty(), "a linked root lists nothing");
+        // a real dashboards folder under a linked parent folder
+        let other = scratch("rm-other");
+        fs::create_dir_all(other.join("dashboards")).unwrap();
+        put(&other.join("dashboards"), "y", r#"{"id":"y","name":"Y"}"#);
+        symlink(&other, ws.join("sub")).unwrap();
+        let deep = ws.join("sub").join("dashboards");
+        assert!(plain_root(&deep, &ws).is_err());
+        assert!(remove_in(&deep, &ws, "y").is_err());
+        assert!(other.join("dashboards").join("y").exists());
+        // a real root passes, and a linked workspace itself is fine
+        let real = scratch("rm-real");
+        fs::create_dir_all(real.join("dashboards")).unwrap();
+        put(&real.join("dashboards"), "z", r#"{"id":"z","name":"Z"}"#);
+        let linked_ws = scratch("rm-lws");
+        let lw = linked_ws.join("w");
+        symlink(&real, &lw).unwrap();
+        remove_in(&lw.join("dashboards"), &lw, "z").unwrap();
+        assert!(!real.join("dashboards").join("z").exists());
+        for d in [&ws, &other, &real, &linked_ws] {
+            let _ = fs::remove_dir_all(d);
+        }
     }
 
     #[test]
