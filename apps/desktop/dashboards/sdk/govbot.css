@@ -1,0 +1,134 @@
+/* govbot.css 1: Govbot's look for a dashboard, light and dark.
+   Ship it unchanged next to govbot.js. The theme is the app's: govbot.js sets
+   data-theme on <html> from the host (hello and the theme event). Without it the page follows the
+   system. Colours are the app's tokens (docs/src/dashboard/assets/govbot.css); text is at least
+   4.5:1 on its background in both themes. */
+
+:root {
+  color-scheme: light;
+  --gb-bg: #F4F8FB;
+  --gb-surface: #FFFFFF;
+  --gb-inset: #F4F8FB;
+  --gb-border: rgba(11, 17, 26, 0.12);
+  --gb-border-strong: rgba(11, 17, 26, 0.24);
+  --gb-text: #0B1119;
+  --gb-primary: #0A5F91;
+  --gb-on-primary: #FFFFFF;
+  --gb-link: #1747C9;
+  --gb-focus: #1E56E6;
+  --gb-row-alt: rgba(11, 17, 26, 0.028);
+  --gb-lift: 0 1px 2px rgba(11, 17, 26, 0.06), 0 6px 20px rgba(11, 17, 26, 0.07);
+  --gb-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --gb-bg: #080B12;
+  --gb-surface: #161D29;
+  --gb-inset: #0D111A;
+  --gb-border: #273042;
+  --gb-border-strong: #3A455C;
+  --gb-text: #F4F5F7;
+  --gb-primary: #6CC4EE;
+  --gb-on-primary: #04121C;
+  --gb-link: #8AB4FF;
+  --gb-focus: #4C7DFF;
+  --gb-row-alt: rgba(255, 255, 255, 0.04);
+  --gb-lift: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+/* The same dark tokens again, for a page opened with no host to say which theme (plain CSS cannot share them). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --gb-bg: #080B12;
+    --gb-surface: #161D29;
+    --gb-inset: #0D111A;
+    --gb-border: #273042;
+    --gb-border-strong: #3A455C;
+    --gb-text: #F4F5F7;
+    --gb-primary: #6CC4EE;
+    --gb-on-primary: #04121C;
+    --gb-link: #8AB4FF;
+    --gb-focus: #4C7DFF;
+    --gb-row-alt: rgba(255, 255, 255, 0.04);
+    --gb-lift: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 16px;
+  background: var(--gb-bg);
+  color: var(--gb-text);
+  font: 16px/1.5 var(--gb-font);
+}
+h1, h2, h3 { line-height: 1.25; margin: 0 0 8px; }
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1.2rem; }
+p { margin: 0 0 12px; }
+a { color: var(--gb-link); text-decoration: underline; text-underline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--gb-focus); outline-offset: 2px; }
+.gb-note { color: var(--gb-text); border-left: 3px solid var(--gb-border-strong); padding-left: 10px; margin: 12px 0; }
+
+/* card: a pane that lifts off the page */
+.gb-card {
+  background: var(--gb-surface);
+  border: 1px solid var(--gb-border);
+  border-radius: 12px;
+  box-shadow: var(--gb-lift);
+  padding: 16px;
+  margin: 0 0 16px;
+}
+.gb-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+
+/* number: a big figure, its label and its source button (govbot.show adds the button) */
+.gb-number { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.gb-number .gb-figure { font-size: 2.25rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.gb-number .gb-label { flex-basis: 100%; order: 3; }
+
+/* the source button next to every shown point */
+.gb-source {
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--gb-link);
+  background: transparent;
+  border: 1px solid var(--gb-border-strong);
+  border-radius: 999px;
+  padding: 2px 10px;
+  min-height: 24px;
+  cursor: pointer;
+}
+.gb-source:hover { background: var(--gb-row-alt); }
+
+/* "Check sources" in the tab (the host sends the check event): outline every point shown with
+   govbot.show. A number on the page with no outline did not go through govbot.show. */
+.gb-check [data-govbot-ref] { outline: 2px dashed var(--gb-primary); outline-offset: 2px; }
+
+/* table: also the text form of any chart */
+.gb-table { width: 100%; border-collapse: collapse; }
+.gb-table caption { text-align: left; font-weight: 600; padding: 0 0 8px; }
+.gb-table th, .gb-table td { overflow-wrap: anywhere; text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--gb-border); vertical-align: top; }
+.gb-table thead th { border-bottom: 2px solid var(--gb-border-strong); }
+.gb-table tbody tr:nth-child(even) { background: var(--gb-row-alt); }
+.gb-table td.gb-num, .gb-table th.gb-num { text-align: right; font-variant-numeric: tabular-nums; }
+
+.gb-btn {
+  font: inherit;
+  color: var(--gb-on-primary);
+  background: var(--gb-primary);
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 14px;
+  min-height: 36px;
+  cursor: pointer;
+}
+input, select {
+  font: inherit;
+  color: var(--gb-text);
+  background: var(--gb-inset);
+  border: 1px solid var(--gb-border-strong);
+  border-radius: 8px;
+  padding: 8px 10px;
+  min-height: 36px;
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

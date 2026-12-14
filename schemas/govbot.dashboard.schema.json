@@ -1,0 +1,55 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "govbot dashboard manifest",
+  "description": "dashboard.json: the manifest at the top of every Govbot Desktop dashboard folder (<workspace>/dashboards/<id>/). This file is the one statement of the manifest rules: `govbot dash check` evaluates it (a small draft-07 subset: type, const, enum, pattern, minLength, maxLength, required, properties, additionalProperties, items, uniqueItems, not), and `x-message` is the plain sentence it prints when the rule fails. Three rules a schema cannot say are in the checker: `id` equals the folder name, `entry` is a file in the folder, and every `catalogs[].id` is an identifier in the catalog registry (catalogs/data.json). The contract is apps/desktop/DASHBOARDS.md section 1.",
+  "type": "object",
+  "required": ["id", "name", "version", "description", "entry", "bridge", "catalogs"],
+  "additionalProperties": false,
+  "x-message": "dashboard.json must be a JSON object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "not": { "enum": ["for-you", "explore"] },
+      "x-message": "id must be lowercase letters, digits and dashes, starting with a letter or digit (at most 63 characters), and not for-you or explore (those are the built-in dashboards)",
+      "description": "Equal to the folder name. `for-you` and `explore` are reserved for the two default dashboards."
+    },
+    "name": { "type": "string", "pattern": "\\S", "maxLength": 60, "x-message": "name must be 1 to 60 characters and not blank", "description": "The tab's title." },
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$", "x-message": "version must look like 0.1.0" },
+    "author": { "type": "string", "pattern": "\\S", "maxLength": 100, "x-message": "author must be 1 to 100 characters and not blank (leave the field out instead)" },
+    "description": { "type": "string", "pattern": "\\S", "maxLength": 200, "x-message": "description must be one line of 1 to 200 characters and not blank" },
+    "icon": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,30}$", "x-message": "icon must be the name of a built-in icon (lowercase letters, digits, dashes)" },
+    "entry": {
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "description": "Matches a path that leaves the folder: leading slash, drive letter, backslash, or a .. part.",
+        "pattern": "^/|^[A-Za-z]:|\\\\|(^|/)\\.\\.(/|$)"
+      },
+      "x-message": "entry must be a path inside the folder: no \"..\", no leading \"/\", no drive letter, no backslash",
+      "description": "A path inside the folder."
+    },
+    "bridge": { "const": 1, "x-message": "bridge must be 1: this govbot speaks bridge 1 only", "description": "The bridge version this dashboard speaks (govbot.js 1)." },
+    "catalogs": {
+      "type": "array",
+      "x-message": "catalogs must be a list",
+      "items": {
+        "type": "object",
+        "required": ["id", "required"],
+        "additionalProperties": false,
+        "x-message": "each catalog is { \"id\": \"...\", \"required\": true or false }",
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "x-message": "catalog id must be an identifier (lowercase letters, digits, dashes)", "description": "An `identifier` in catalogs/data.json." },
+          "required": { "type": "boolean", "x-message": "\"required\" must be true or false", "description": "When true and the catalog is not installed the tab shows \"Needs: ...\" with an Install button instead of the dashboard." }
+        }
+      }
+    },
+    "listens": {
+      "type": "array",
+      "uniqueItems": true,
+      "x-message": "listens may hold only \"location\" and \"issues\", each once",
+      "items": { "enum": ["location", "issues"] },
+      "description": "Settings the dashboard may read. Without one, the host never sends it."
+    }
+  }
+}

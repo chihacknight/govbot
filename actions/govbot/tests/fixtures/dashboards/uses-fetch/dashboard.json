@@ -1,0 +1,2 @@
+{ "id": "uses-fetch", "name": "Uses fetch", "version": "0.1.0", "description": "Reaches for the network.", "entry": "index.html", "bridge": 1,
+  "catalogs": [{ "id": "legislation-il", "required": true }] }

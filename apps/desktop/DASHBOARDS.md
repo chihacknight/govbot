@@ -33,6 +33,9 @@ Schema: `schemas/govbot.dashboard.schema.json`.
   installed means the tab shows "Needs: ..." with an Install button instead of the dashboard.
 - `listens` is optional. Without `"location"` or `"issues"` the host never sends that setting.
 - `entry` is a path inside the folder. No `..`, no absolute paths, no backslashes.
+- `govbot.js` and `govbot.css` sit at the folder root, copied unchanged from
+  `apps/desktop/dashboards/sdk/`; the entry page loads both. `apps/desktop/dashboards/starter/` is a
+  working folder to copy.
 
 ## 2. The catalog registry: `catalogs/data.json`
 
@@ -92,10 +95,85 @@ already publish (`schemas/*.data.json`). Every dataset uses the standard fields 
 
 ## 3. The bridge
 
-A dashboard runs in `<iframe sandbox="allow-scripts">` served from `govbot-dash://<id>/` with
-`default-src govbot-dash:; script-src govbot-dash: 'unsafe-inline'; style-src govbot-dash: 'unsafe-inline'; img-src govbot-dash: data:; connect-src 'none'; frame-src 'none'; form-action 'none'`.
-It has no network, no same-origin access and no Tauri IPC. It talks to the host only with
+A dashboard runs in `<iframe sandbox="allow-scripts">` served from `govbot-dash://<id>/` (on
+Windows, where WebView2 serves custom schemes as `*.localhost`: `http://govbot-dash.localhost/<id>/`).
+`src-tauri/src/dash_frame.rs` serves the files, only from the dashboard's folder (no `..`, hidden
+names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard_frame_url`).
+
+- **One page.** A dashboard is one HTML page (`entry`, default `index.html`) and its assets. The
+  page loads only by the URL the host asks Rust for, which carries a one-time `?load=` token (good
+  for one request, for that page, for 60 seconds). Any later page load in the frame, including a
+  link to `details.html` in the same folder, `?tab=2` or `location.reload()`, is treated as the
+  dashboard trying to leave: the host removes the frame and offers Reload. Use tabs or sections
+  inside the one page instead.
+- **The page's CSP** names only that dashboard (`<me>` below), so one dashboard can't load
+  another's files:
+  `default-src <me>; script-src <me> 'unsafe-inline'; style-src <me> 'unsafe-inline'; img-src <me> data:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'`.
+  Every other response (scripts, styles, pictures, refusals) gets
+  `default-src 'none'; style-src 'unsafe-inline'; img-src data:`, so an `.svg` opened on its own
+  runs nothing. Every response also has `X-DNS-Prefetch-Control: off`, `nosniff`, `no-store` and
+  `Access-Control-Allow-Origin: *` (the frame's origin is opaque, and `<script type="module">` is
+  fetched in CORS mode: without it a module never runs).
+- **The window's CSP** has `frame-src govbot-dash:` (`tauri.conf.json`), and on Windows
+  `frame-src http://govbot-dash.localhost` (`tauri.windows.conf.json`), so a frame can't navigate
+  to any other site. The window's navigation hook (`dash_frame::allow_navigation`) allows only the
+  app, `about:blank` and dashboard pages, and the `.localhost` names only on Windows.
+- **No Tauri IPC.** Tauri counts `govbot-dash` as one of the app's own origins on every platform,
+  and app commands from its own origins skip the ACL, so capabilities guard nothing here. What
+  keeps a dashboard frame from the app's commands is engine and wry behaviour:
+  - Mac and Linux: Tauri's scripts and its invoke key go to the main frame only, and Tauri drops a
+    message without the key.
+  - Windows: WebView2 injects `invoke` and the key into every frame, but wry listens only to the
+    top-level WebView2 message event, never a frame's, so a frame's message never reaches Tauri.
+  - Everywhere: the IPC `fetch` is blocked by the page's `connect-src 'none'` (and Tauri can't
+    parse the frame's `Origin: null`).
+
+  Because an update could change any of that, `src-tauri/tests/dash_ipc.rs` checks it on every
+  Desktop build on each platform: the app's real config, a real webview, and a dashboard frame
+  (and a `srcdoc` child it makes) calling a command by every IPC route, the real key replayed
+  included; no call may reach Rust (`GOVBOT_DASH_IPC_TEST=1 cargo test --test dash_ipc`; it opens
+  a window). A unit test pins tauri, tauri-runtime-wry and wry in `Cargo.lock` so a bump stops
+  until that probe has run again. Also never give a capability `remote` URLs matching
+  `govbot-dash` or any `localhost` host (a test checks): harmless today, a door later.
+- **No WebRTC, as far as the engine allows.** `connect-src` doesn't cover WebRTC or WebTransport,
+  and no shipping engine enforces `webrtc 'block'`:
+  - a dashboard that names `RTCPeerConnection`, `RTCDataChannel` or `WebTransport` in any file
+    (escaped forms and UTF-16 included) does not run at all: Rust refuses its page, the host says
+    why;
+  - a Tauri init script runs first in every frame (the dashboard's page and any `srcdoc` child it
+    makes) and sets those constructors and `webkitRTCPeerConnection` to `undefined`,
+    non-configurable, so a name built at run time finds nothing;
+  - Linux turns WebKitGTK's own WebRTC setting off. Mac and Windows have no such switch, and a
+    `<link rel=preconnect>` can still open a connection there. So on Mac and Windows a dashboard
+    could still reach the network by a way none of this sees. The only private things a dashboard
+    gets are districts and preset issues; the host can withhold those from dashboards that aren't
+    Govbot's own (`settings_withheld`, the `WITHHOLD_SETTINGS_FROM_UNTRUSTED` switch in
+    `dash_frame.rs`, off until decided).
+
+A dashboard has no same-origin access and no Tauri IPC. It talks to the host only with
 `postMessage`, through `govbot.js` (ship it in every dashboard; never hand-roll the messages).
+
+What `govbot dash check` relies on the host for. The check reads text, and a clean result means
+"nothing found", never "proven": plain code that builds a forbidden thing in pieces passes it, so
+the host's duties above are the fence and the check is the early, plain-worded warning:
+
+- **Same text.** The host serves HTML, JS, CSS, text and Markdown as UTF-8 (`charset=utf-8`) with
+  `nosniff`, so the browser reads the text the check read. The check rejects a charset other than
+  UTF-8 and NUL or ESC bytes (`bad-encoding`), and reads UTF-16 files that have a byte-order mark
+  as a browser would.
+- **Same files.** The host serves no name that starts with a dot, so the check skips them too
+  (`.DS_Store`, `.git`, `.claude`) and reports a page that names one (`missing-file`). `Thumbs.db`
+  and `desktop.ini` are read only if a page names them.
+- **WebRTC and popups.** A page that names `RTCPeerConnection`, `RTCDataChannel` or
+  `WebTransport` is `uses-webrtc`, and the host does not run it; a name built at run time is made
+  harmless by the host's first script, not by the check. The sandbox has no `allow-popups`, so
+  `window.open` finds nothing; the check still flags the literal.
+- **Prefetch and preconnect.** `X-DNS-Prefetch-Control: off` stops `dns-prefetch` only, and on Mac
+  and Windows nothing stops `<link rel=preconnect>` (see the WebRTC bullet). The check refuses the
+  literal words `prefetch`, `preconnect` and `prerender` and addresses built in pieces
+  (`"https://" + host`); a link built from other pieces is not caught.
+- **No navigation.** The host refuses every navigation of the frame away from its page (the end of
+  this section).
 
 Every message is an object with `govbot: 1`. Requests carry an `id` (a string the dashboard
 picks); the host answers each with the same `id`:
@@ -110,7 +188,7 @@ Requests:
 
 | type | fields | result |
 |---|---|---|
-| `hello` | `bridge: 1` | `{ dashboard: id, catalogs: [{ id, installed, modified, fetched_at }], theme: "light"\|"dark", listens }` |
+| `hello` | `bridge: 1` | `{ dashboard: id, catalogs: [{ id, installed, updated, fetched_at, coverage }], theme: "light"\|"dark", listens }` |
 | `query` | `catalog`, `request: { type, filter?, sort?, limit?, offset? }` | `{ rows, total, catalog: { id, modified, fetched_at, coverage } }` |
 | `settings` | none | `{ location?: { state, districts: [{ ocd, kind, name }] }, issues?: [{ slug, label }] }` |
 | `show` | `ref`, `rows: [_id]`, `label` | `{}` |
@@ -137,23 +215,102 @@ Requests:
   Rust: `catalogs::query` (`src-tauri/src/catalogs.rs`), command `catalog_query`, which requires
   the dashboard id and reads that dashboard's `dashboard.json` itself: there is no query without a
   dashboard.
+- Dates and coverage. `hello`'s `updated` is when the copy on this computer last changed (ISO).
+  A query's `modified` is the data's own date (`null` when the data has none, as for executive
+  orders) and `fetched_at` is when a live copy was fetched. `coverage` is `{ part, holds, stale }`:
+  `part` is legislation's `current` (this term) or `archive` (else `null`), `holds` says in words
+  what the copy holds, `stale` is a live copy past its refresh time. A dashboard that shows when
+  its data is from shows `coverage.holds` with it ("This term's bills only"), as the Sources
+  drawer does.
 - `settings`: only the keys the manifest `listens` to. Location is districts only. **The address
   is never sent, stored or logged.**
 - `show`: marks a data point on screen. `ref` is a dashboard-chosen string, `rows` are the `_id`s
   the point was computed from, `label` says what it is ("Votes on housing: 41"). The host builds
   the Sources section from its own copy of those rows, so a dashboard cannot invent a source or
   an "Official record" label.
+- Other codes a call can fail with: `not-now` (`open-sources` answers it unless it follows a click
+  in the dashboard, which is what `govbot.js`'s Source button is), `busy` (too many queries at
+  once: try again), `too-many-rows` (the page has read too many distinct records: reload it),
+  `unknown-ref` and `unknown-row` (a `ref` or row the host never saw), `failed`. The host's own
+  section on the bridge lists every limit.
 
 Events: `settings` (when location or issues change, same shape as the `settings` result, only to
-dashboards that listen), `theme` (`"light"`/`"dark"`).
+dashboards that listen), `theme` (`"light"`/`"dark"`), `check` (`{ on: boolean }`, when the tab's
+"Check sources" toggle changes; `govbot.css` outlines every point that went through `govbot.show`).
+
+`govbot.js` (version 1) gives a dashboard `query(catalog, request)`, `settings()`, `show(el, value,
+rows, label?)`, `openSources(ref)`, `resize(height?)`, `hello()`, `on(event, fn)` and `info` (the
+`hello` result). Each call returns a promise that rejects with an `Error` whose `code` is the
+host's error code, or `timeout` (no answer in 10 s), `no-host` (not inside Govbot) or
+`bad-request`. `show` writes `value` into `el` as text, adds a "Source" button after it, picks the
+`ref` itself and uses `label`, else the element's `data-label`, else the value, as the label.
 
 ### The source checker
 
 The host keeps a ledger per dashboard: every row it handed over and every `show`. The tab's
 "Check sources" toggle outlines each shown point and lists rows that were received but never
-shown with a source. `govbot dash check <folder>` checks a dashboard before it is listed: a valid
-manifest, declared catalogs exist, `govbot.js` is the shipped version, no `fetch`/`XMLHttpRequest`/
-`WebSocket`/`EventSource`/remote URLs, and every rendered number goes through `govbot.show`.
+shown with a source. `govbot dash check <folder> [--catalogs FILE] [--json]` checks a dashboard before it is listed.
+
+- **Manifest:** `schemas/govbot.dashboard.schema.json` is the one statement of the rules; the
+  command evaluates that file (and prints its `x-message` sentences). Three rules a schema cannot
+  say are in the command: `id` equals the folder name, `entry` is a file in the folder, and each
+  catalog id is in the registry.
+- **Registry:** with no flag the command uses the `catalogs/data.json` compiled into the `govbot`
+  binary at build time (so it works from any folder, and a Desktop's bundled `govbot` knows the
+  catalogs of its own release); `--catalogs FILE` overrides it. A build that had no
+  `catalogs/data.json`, or a file that cannot be read, is an error (`no-registry`), never a pass.
+  The registry's `x-govbot.types` are used too: `govbot.query("cat", { type: "x" })` with a type
+  the catalog lacks is `bad-type`.
+- **SDK:** `govbot.js` equals the copy this govbot embeds (line endings aside) and the entry page
+  loads it.
+- **Code:** read from the text, comments and strings included (they cannot be told apart from
+  code by a scan, and a hiding trick aims at exactly that). Errors: `fetch(`, `XMLHttpRequest`,
+  `WebSocket`, `EventSource`, `sendBeacon`, `importScripts`, `prefetch`/`preconnect`/`prerender`
+  (`uses-network`); `RTCPeerConnection`, `RTCDataChannel`, `WebTransport` (`uses-webrtc`); any
+  `http(s)://` or `//host` address, or one built as `"https://" + host` (XML namespaces aside);
+  hand-written `postMessage` or `window.parent`; navigation: `window.open`, `window["location"]`,
+  `top`/`parent` access, `navigation.navigate`, `http-equiv=refresh` in any case or set by script,
+  and the page's own `location` assigned, called or indexed; a `govbot.query` for a catalog
+  `dashboard.json` does not declare. `location` is read as code, with its scope: a variable of your
+  own called `location`, declared inside a function (as `var`, `let`, `const` or a parameter) or
+  with `let`/`const`, is fine, but a top-level `var location`, or a `var` inside an `if`/`try`
+  block, is the page's own and is an error. A bare `open(` is not flagged (the sandbox has no
+  popups), so a sentence like "open (in committee)" or a method called `open` is fine. Script text
+  is every `<script>` body (even one with `src`), `on...=` value and `javascript:` value, read
+  whole. Entities (`&#104;`), `\u0068`, `\x68` and octal escapes are decoded before the scan; tags
+  are read as a browser tokenizes them. A file with a NUL or ESC character, or a charset other
+  than UTF-8, is `bad-encoding`.
+  Every file in the folder is read, whatever its extension, except plain pictures, fonts, media,
+  notes (`.md`, `.txt`: a copy of the guides or a `REQUEST.md` is not code), `Thumbs.db`,
+  `desktop.ini` and names that start with a dot (the host serves none), unless a page names one as
+  a script (`<script src>`) or a stylesheet (`<link rel=stylesheet|modulepreload>`; a favicon or
+  a preloaded font is not read). A script or stylesheet the page names that is not in the folder
+  is `missing-file`. A file that cannot be read, a folder that cannot be listed, a file over
+  2 MiB, a folder over 20 MiB or 2000 files, a link or a pipe is an error, not a skip, and links
+  and pipes are never opened. At most 25 findings are kept per rule and file. UTF-16 files are
+  decoded as a browser would.
+  **The check catches the literal forms only.** Plain code that builds the same thing in pieces (a
+  script-made `<a>` and `.click()`, `self["RTCPeer" + "Connection"]`, an address split in a way the
+  scan does not join) passes; the host's guards and the CSP are the real fence.
+- **Numbers** ("every number goes through `govbot.show`"), read from text, not proven: an error
+  when the page calls `govbot.query` but never `govbot.show`, writes a count or total into the
+  page by hand (`textContent = rows.length`), or has an element whose whole text is a bare
+  number. Warnings: a number inside a sentence, a missing `<h1>`, `govbot.css` not linked, an
+  `<img>` without `alt`, settings asked for without `listens`, a catalog id that is not a plain
+  string.
+- **Output and exit code.** Exit 0 with no errors (warnings never fail a dashboard), 1 with
+  errors, 2 when the path is not a folder. `--json` prints the same JSON in every case, shaped by
+  `schemas/govbot.dash.check.schema.json` (the list of `rule` names is there):
+  `{ folder, id, ok, errors, warnings, findings: [{ level, rule, file?, line?, message }] }`.
+  This `findings` shape is the contract for every tool that reads the check (the Desktop's Draft
+  badge, the MCP `check_dashboard` tool). The text form shows control characters as `\u{..}`.
+
+The sandbox, the content-security policy and the host are what actually hold the line, and the
+check is the early, plain-worded warning. **The host must refuse every navigation of the frame away
+from `govbot-dash://<id>/`** (`location`, a meta refresh, a form, a link): `sandbox="allow-scripts"`
+stops popups and top navigation but not the frame navigating itself, and an address it navigates to
+could carry the person's districts and issues out. `govbot dash check` passing is never a reason
+for the host to relax that.
 
 ## 4. Rules for every dashboard ("the govbot way")
 

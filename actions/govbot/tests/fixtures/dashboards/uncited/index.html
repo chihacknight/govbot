@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Uncited</title><link rel="stylesheet" href="govbot.css"></head>
+<body>
+  <h1>Votes</h1>
+  <p>The committee passed <b>41</b> bills.</p>
+  <span class="n">41</span>
+  <span id="total"></span>
+  <script src="govbot.js"></script>
+  <script>
+    govbot.query("legislation-il", { type: "bills" }).then(function (r) {
+      document.getElementById("total").textContent = r.rows.length;
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,104 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "govbot dash check --json",
+  "description": "Output of `govbot dash check <folder> --json` (built by actions/govbot/src/dash_check.rs). `ok` is true when `errors` is 0; warnings never fail a dashboard. Exit code: 0 ok, 1 errors, 2 the folder could not be checked (the same JSON is printed, with one `not-a-folder` error). The rule list below is the one the code uses (a test keeps them equal). Treat `message`, `file` and `folder` as untrusted text: they can quote the dashboard's own words.",
+  "type": "object",
+  "required": [
+    "folder",
+    "id",
+    "ok",
+    "errors",
+    "warnings",
+    "findings"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "folder": {
+      "type": "string"
+    },
+    "id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The manifest's id, null when it could not be read."
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "errors": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "warnings": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "level",
+          "rule",
+          "message"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "level": {
+            "enum": [
+              "error",
+              "warning"
+            ]
+          },
+          "rule": {
+            "enum": [
+              "not-a-folder",
+              "manifest-missing",
+              "manifest-invalid",
+              "entry-missing",
+              "unknown-catalog",
+              "no-registry",
+              "sdk-missing",
+              "sdk-changed",
+              "sdk-not-loaded",
+              "css-not-loaded",
+              "symlink",
+              "special-file",
+              "unreadable",
+              "too-big",
+              "uses-fetch",
+              "uses-network",
+              "navigates",
+              "raw-bridge",
+              "remote-url",
+              "uncited-number",
+              "undeclared-catalog",
+              "bad-type",
+              "dynamic-catalog",
+              "settings-not-listened",
+              "number-in-text",
+              "no-heading",
+              "img-no-alt",
+              "bad-encoding",
+              "uses-webrtc",
+              "missing-file"
+            ],
+            "description": "not-a-folder: The path is not a folder (exit code 2).; manifest-missing: dashboard.json is missing or not readable.; manifest-invalid: dashboard.json is not valid JSON or breaks govbot.dashboard.schema.json (or the id does not equal the folder name).; entry-missing: entry is not a file in the folder.; unknown-catalog: A catalog in dashboard.json is not in the catalog registry.; no-registry: The catalog registry could not be read, so catalogs could not be checked.; sdk-missing: govbot.js is not in the folder.; sdk-changed: govbot.js is not the version this govbot ships.; sdk-not-loaded: The entry page does not load govbot.js.; css-not-loaded: The entry page does not link govbot.css (warning).; symlink: A link inside the folder.; special-file: A file that is not a regular file (a pipe, a device).; unreadable: A file could not be read.; too-big: A file over the size limit for scanning (2 MiB).; uses-fetch: fetch( found.; uses-network: XMLHttpRequest, WebSocket, EventSource, sendBeacon, importScripts, or prefetch, preconnect or prerender found.; uses-webrtc: RTCPeerConnection, RTCDataChannel or WebTransport found (the host refuses to run such a page).; navigates: location changes, window.open, top/parent access, navigation.navigate or a meta refresh found (literal forms only: the host must also refuse navigation).; raw-bridge: postMessage or window.parent found: use govbot.js.; remote-url: A remote address found, or one built from pieces (https: + ...).; uncited-number: A number is written into the page without govbot.show.; undeclared-catalog: govbot.query names a catalog that dashboard.json does not declare.; bad-type: govbot.query asks a catalog for a record type it does not have.; dynamic-catalog: govbot.query is given a catalog that is not a plain string, so it cannot be checked (warning).; settings-not-listened: The page asks for settings but dashboard.json has no listens (warning).; number-in-text: A number inside a sentence (warning).; no-heading: The page has no h1 (warning).; img-no-alt: An img has no alt (warning).; missing-file: A script or stylesheet the page names is not in the folder (or its name starts with a dot, which the host never serves).; bad-encoding: A NUL or ESC character, or a charset other than UTF-8, so a browser could read the file differently from this check."
+          },
+          "file": {
+            "type": "string",
+            "description": "Path inside the dashboard folder."
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
