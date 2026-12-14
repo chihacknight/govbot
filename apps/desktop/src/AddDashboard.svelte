@@ -10,7 +10,7 @@
   import { jobs } from "./jobs.svelte";
   import { jobLine, live } from "./jobs.ts";
 
-  let { problems = [], taken = [], onadded, onopen }: { problems?: Problem[]; taken?: string[]; onadded: (id: string) => void | Promise<void>; onopen: (id: string) => void } = $props();
+  let { problems = [], taken = [], first = false, onadded, onopen }: { problems?: Problem[]; taken?: string[]; first?: boolean; onadded: (id: string) => void | Promise<void>; onopen: (id: string) => void } = $props();
 
   let items = $state<Item[] | null>(null);
   let loadError = $state("");
@@ -60,6 +60,17 @@
 
 <section aria-labelledby="add-h">
   <h1 id="add-h" tabindex="-1">Add a dashboard</h1>
+
+  {#if first}
+    <div class="first">
+      <p><b>You have no dashboards of your own yet.</b> For You and Explore come with Govbot. A dashboard is a page of numbers from the data on this computer, and every number links to its source.</p>
+      <ol>
+        <li>Add a ready-made one from Browse, or name your own and say what you want to see.</li>
+        <li>A dashboard of your own is built by Claude. It shows up as a tab next to Explore, marked Draft until it passes the source check.</li>
+        <li>Use the tab's <b>…</b> menu to reload, open its folder or remove it.</li>
+      </ol>
+    </div>
+  {/if}
 
   <section aria-labelledby="create-own-h" class="part">
     <CreateWithClaude {taken} />
@@ -113,6 +124,9 @@
 
 <style>
   .part { margin-top: 24px; max-width: 640px; }
+  .first { max-width: 640px; margin-top: 12px; padding: 12px 16px; border: 1px solid var(--gb-border); border-radius: 12px; background: var(--app-pane); }
+  .first p { margin: 0 0 6px; }
+  .first ol { margin: 0; padding-left: 20px; line-height: 1.6; }
   .list { list-style: none; padding: 0; margin: 0; }
   .cards { display: flex; flex-direction: column; gap: 12px; }
   .card { background: var(--app-pane); border: 1px solid var(--gb-border); border-radius: 12px; padding: 12px 16px; }

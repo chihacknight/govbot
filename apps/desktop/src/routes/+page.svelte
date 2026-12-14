@@ -19,7 +19,7 @@
   import { size, when } from "../format.ts";
   import FecKey from "../home/FecKey.svelte";
   import { aboutLines, type Versions } from "../aboutVersions";
-  import { dashIdOf, dashScreen, readListing, screenAfterList, type Dashboard, type Listing, type Screen } from "../dashboards";
+  import { dashIdOf, dashScreen, readListing, screenAfterList, tabMove, type Dashboard, type Listing, type Screen } from "../dashboards";
   import DashTabMenu from "../DashTabMenu.svelte";
   import DashboardTab from "../DashboardTab.svelte";
   import AddDashboard from "../AddDashboard.svelte";
@@ -113,6 +113,16 @@
     void screen;
     dashNote = "";
   });
+  function tabKeys(e: KeyboardEvent) {
+    const tabs = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>(":scope > button, :scope > .dtab > button")];
+    const at = tabs.indexOf(e.target as HTMLButtonElement);
+    if (at < 0) return; // a badge or a tab menu has its own keys
+    const to = tabMove(e.key, at, tabs.length);
+    if (to !== null) {
+      e.preventDefault();
+      tabs[to].focus();
+    }
+  }
   const openDash = $derived(dashIdOf(screen));
   const shownDash = $derived<Dashboard | undefined>(dashList.dashboards.find((d) => d.id === openDash));
   async function readDashboards() {
@@ -670,7 +680,9 @@
       <img src={mascot} alt="" width="36" height="36" draggable="false" data-tauri-drag-region={drag} />
       <span data-tauri-drag-region={drag}>Govbot</span>
     </div>
-    <nav class="views" aria-label="Views">
+    <!-- Every button stays a Tab stop; Left/Right/Home/End also move between the tabs themselves. -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions (the keys come from the buttons inside) -->
+    <nav class="views" aria-label="Views" onkeydown={tabKeys}>
       <button aria-current={screen === "home" ? "page" : undefined} onclick={() => (screen = "home")}>For You</button>
       <button aria-current={screen === "explorer" ? "page" : undefined} onclick={() => { exploreRequest = null; screen = "explorer"; }}>Explore</button>
       {#each dashList.dashboards as d (d.id)}
@@ -768,7 +780,7 @@
       />
       </Needs>
     {:else if screen === "add"}
-      <AddDashboard problems={dashList.problems} taken={[...dashList.dashboards.map((d) => d.id), ...dashList.problems.map((p) => p.folder)]} onadded={addedDash} onopen={(id) => (screen = dashScreen(id))} />
+      <AddDashboard first={dashList.dashboards.length === 0 && dashList.problems.length === 0} problems={dashList.problems} taken={[...dashList.dashboards.map((d) => d.id), ...dashList.problems.map((p) => p.folder)]} onadded={addedDash} onopen={(id) => (screen = dashScreen(id))} />
     {:else if shownDash}
       {#key shownDash.id + (dashReloads[shownDash.id] ?? 0)}
         <DashboardTab dash={shownDash} reloads={dashReloads[shownDash.id] ?? 0} checking={!!dashChecking[shownDash.id]} {theme} />
