@@ -19,6 +19,10 @@
   import { size, when } from "../format.ts";
   import FecKey from "../home/FecKey.svelte";
   import { aboutLines, type Versions } from "../aboutVersions";
+  import { dashIdOf, dashScreen, readListing, screenAfterList, type Dashboard, type Listing, type Screen } from "../dashboards";
+  import DashTabMenu from "../DashTabMenu.svelte";
+  import DashboardTab from "../DashboardTab.svelte";
+  import AddDashboard from "../AddDashboard.svelte";
   import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
   import { flagFor } from "../explorer/flags.ts";
 
@@ -95,7 +99,41 @@
   // Home (audit your politicians), the Explorer, or Settings (Connect Claude, Data, the old
   // Home). A tile's Explore button opens the Explorer on that jurisdiction; a finished
   // download offers it.
-  let screen = $state<"home" | "explorer" | "settings">("home");
+  let screen = $state<Screen>("home");
+  // Installed dashboards (<workspace>/dashboards/*/dashboard.json), one tab each.
+  let dashList = $state<Listing>({ dashboards: [], problems: [] });
+  let dashNote = $state("");
+  let dashReloads = $state<Record<string, number>>({});
+  let dashChecking = $state<Record<string, boolean>>({});
+  const openDash = $derived(dashIdOf(screen));
+  const shownDash = $derived<Dashboard | undefined>(dashList.dashboards.find((d) => d.id === openDash));
+  async function readDashboards() {
+    try {
+      dashList = readListing(await invoke("dashboards_list"));
+    } catch {
+      dashList = { dashboards: [], problems: [] };
+    }
+    screen = screenAfterList(screen, dashList.dashboards);
+  }
+  async function dashAction(d: Dashboard, action: "remove" | "reload" | "folder" | "check") {
+    dashNote = "";
+    if (action === "reload") {
+      await readDashboards();
+      dashReloads[d.id] = (dashReloads[d.id] ?? 0) + 1;
+      dashNote = `Reloaded ${d.name}.`;
+    } else if (action === "check") {
+      dashChecking[d.id] = !dashChecking[d.id];
+      dashNote = `Check sources is ${dashChecking[d.id] ? "on" : "off"} for ${d.name}.`;
+    } else if (action === "folder") {
+      try {
+        await revealItemInDir(await invoke<string>("dashboard_folder", { id: d.id }));
+      } catch (e) {
+        dashNote = `Couldn't open the folder: ${String(e)}`;
+      }
+    } else {
+      dashNote = "Removing a dashboard is coming soon. Until then, delete its folder from Open folder.";
+    }
+  }
   // Each tab keeps its own scroll place: a tab opens where it was left, a new one at the top
   // (the page is one scroll, so Settings used to open halfway down the Home list).
   const scrollOf: Record<string, number> = {};
@@ -571,6 +609,7 @@
       } catch (e) {
         setupError = String(e);
       }
+      await readDashboards();
       await refreshStatus();
       await refreshLibrary(true);
       void startStarter();
@@ -591,11 +630,20 @@
       <span data-tauri-drag-region={drag}>Govbot</span>
     </div>
     <nav class="views" aria-label="Views">
-      <button aria-current={screen === "home" ? "page" : undefined} onclick={() => (screen = "home")}>Home</button>
+      <button aria-current={screen === "home" ? "page" : undefined} onclick={() => (screen = "home")}>For You</button>
       <button aria-current={screen === "explorer" ? "page" : undefined} onclick={() => { exploreRequest = null; screen = "explorer"; }}>Explore</button>
-      <button aria-current={screen === "settings" ? "page" : undefined} onclick={() => (screen = "settings")}>Settings</button>
+      {#each dashList.dashboards as d (d.id)}
+        <span class="dtab">
+          <button aria-current={screen === dashScreen(d.id) ? "page" : undefined} onclick={() => (screen = dashScreen(d.id))}>{d.name}</button>
+          <DashTabMenu name={d.name} onpick={(a) => dashAction(d, a)} />
+        </span>
+      {/each}
+      <button class="plus" aria-label="Add a dashboard" title="Add a dashboard" aria-current={screen === "add" ? "page" : undefined} onclick={() => (screen = "add")}>+</button>
     </nav>
     <div class="glass">
+      <button class="gear" aria-label="Settings" title="Settings" aria-current={screen === "settings" ? "page" : undefined} onclick={() => (screen = "settings")}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
       <JobsMenu go={(tab) => (screen = tab === "explore" ? "explorer" : tab)} />
       <button
         class="version"
@@ -623,6 +671,7 @@
   </header>
 
   <main>
+    <p class={dashNote ? "note" : "sr"} role="status">{dashNote}</p>
     {#if updates.s.state === "failed"}
       <div class="update warn" role="alert">
         <span>{updates.s.message}{#if updates.s.version} Govbot {updates.s.version} is available from the download page.{/if}</span>
@@ -672,6 +721,12 @@
         {goToData}
         jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
       />
+    {:else if screen === "add"}
+      <AddDashboard />
+    {:else if shownDash}
+      {#key shownDash.id + (dashReloads[shownDash.id] ?? 0)}
+        <DashboardTab dash={shownDash} reloads={dashReloads[shownDash.id] ?? 0} checking={!!dashChecking[shownDash.id]} />
+      {/key}
     {:else if screen === "settings"}
     <div class="hero">
       <div>
@@ -1065,7 +1120,7 @@
     border-color: var(--gb-amber);
     background: color-mix(in srgb, var(--gb-amber) 10%, var(--app-pane));
   }
-  /* Home | Explorer, a segmented switch in the header. */
+  /* For You | Explore | dashboards | +, a segmented switch in the header. */
   .views {
     display: flex;
     gap: 2px;
@@ -1090,6 +1145,14 @@
     background: var(--app-pane);
     box-shadow: var(--app-lift);
   }
+  .dtab { display: inline-flex; align-items: center; }
+  .views .plus { font-size: 18px; line-height: 1; padding: 4px 12px; }
+  .gear {
+    display: inline-grid; place-items: center; width: 34px; height: 34px;
+    color: var(--gb-text-muted); background: none; border: 1px solid transparent; border-radius: 999px; cursor: pointer;
+  }
+  .gear:hover { color: var(--gb-text); background: var(--app-inset); }
+  .gear[aria-current="page"] { color: var(--gb-text); background: var(--app-pane); border-color: var(--gb-border); }
   .explore-next {
     display: flex;
     gap: 12px;

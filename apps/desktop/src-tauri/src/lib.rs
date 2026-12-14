@@ -30,6 +30,7 @@ mod chi_data;
 mod cli_contract;
 mod connect;
 mod csv_export;
+mod dashboards;
 mod exec_orders;
 mod improve_tagging;
 mod donors;
@@ -1203,6 +1204,8 @@ pub fn run() {
             jobs::job_retry,
             status,
             workspace_info,
+            dashboards::dashboards_list,
+            dashboards::dashboard_folder,
             set_workspace,
             connect_claude_code,
             disconnect_claude_code,

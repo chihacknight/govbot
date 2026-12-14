@@ -1,7 +1,9 @@
 # Govbot Desktop
 
-The easy way to audit your politicians and connect govbot to Claude. The header has three tabs
-(**Home | Explore | Settings**) and a "N running" jobs menu; everything is built around one folder
+The easy way to audit your politicians and connect govbot to Claude. The header has the tabs
+**For You | Explore | one per installed dashboard | +** (installed dashboards are the folders in
+`<folder>/dashboards/`, see `DASHBOARDS.md`; each tab has a small menu: Reload, Open folder, Check
+sources, Remove; **+** creates or browses dashboards), a gear for **Settings**, and a "N running" jobs menu; everything is built around one folder
 you choose (the bar under the header: **Change…**, **Show in Finder**).
 
 1. **Home**: "Audit your Politicians". A scorecard per politician ("Overall involvement" as 1-5 dots and a
