@@ -229,6 +229,10 @@ jobs:
     if: always() && github.ref == 'refs/heads/main' && needs.build.result == 'success'
     needs: [build, mcp-bundle]
     runs-on: ubuntu-latest
+    # Two nightlies must not swap assets at the same time (queue, never cancel mid-swap).
+    concurrency:
+      group: nightly-release
+      cancel-in-progress: false
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -268,10 +272,13 @@ jobs:
           fi
           ls -l release_files
 
-      # Upload first, delete after: the old action deleted every asset and then
+      # Upload first, swap after: the old action deleted every asset and then
       # uploaded, so for a few seconds the download URLs (install scripts, `govbot
-      # update`, the Windows check) answered 404. Now each file is replaced in place
-      # (--clobber) and only assets that are not in this run's files are removed.
+      # update`, the Windows check) answered 404. `--clobber` is no better (it deletes
+      # the old asset, then uploads). So each file goes up under a temporary name
+      # (`incoming-<name>`) while the old one keeps serving; then, per asset, the old
+      # one is deleted and the new one renamed, a gap of one API call instead of an
+      # upload. Assets this run did not produce are removed last.
       - name: Update Nightly Release
         shell: bash
         env:
@@ -287,8 +294,20 @@ jobs:
             gh release create nightly --prerelease --target "$GITHUB_SHA" \
               --title nightly --notes "Nightly build of main."
           fi
-          gh release upload nightly release_files/* --clobber
+          # Leftovers from a run that died mid-swap.
+          gh release view nightly --json assets --jq '.assets[].name' | while read -r name; do
+            case "$name" in incoming-*) gh release delete-asset nightly "$name" --yes ;; esac
+          done
+          mkdir -p incoming
+          for f in release_files/*; do cp "$f" "incoming/incoming-$(basename "$f")"; done
+          gh release upload nightly incoming/*
           gh release edit nightly --prerelease
+          for f in release_files/*; do
+            name="$(basename "$f")"
+            id="$(gh release view nightly --json assets --jq ".assets[] | select(.name==\"incoming-$name\") | .id")"
+            gh release delete-asset nightly "$name" --yes 2>/dev/null || true
+            gh api -X PATCH "repos/$GH_REPO/releases/assets/$id" -f name="$name" >/dev/null
+          done
           # Only now drop assets this run did not produce (e.g. a bundle that failed tonight).
           gh release view nightly --json assets --jq '.assets[].name' | while read -r name; do
             if [ ! -e "release_files/$name" ]; then
