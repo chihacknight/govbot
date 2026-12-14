@@ -286,6 +286,74 @@ pub fn allow_navigation(url: &tauri::Url) -> bool {
     }
 }
 
+/// The biggest `dashboard.json` the host reads. The folder is untrusted, whatever listed it.
+const MAX_MANIFEST: u64 = 64 * 1024;
+
+/// What the host needs from `dashboard.json`, checked: the id is the folder's, the entry is a page
+/// inside it, catalog ids follow the registry's rule, `listens` keeps only the two settings, and
+/// the name is short. Read here rather than from the tab list, so the host trusts no other reader.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Manifest {
+    pub id: String,
+    pub name: String,
+    pub entry: String,
+    pub catalogs: Vec<ManifestCatalog>,
+    pub listens: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct ManifestCatalog {
+    pub id: String,
+    pub required: bool,
+}
+
+pub fn read_manifest(workspace: &Path, id: &str) -> Result<Manifest, String> {
+    if !valid_id(id) {
+        return Err(format!("{id:?} isn't a dashboard id"));
+    }
+    let path = resolve(workspace, id, &["dashboard.json".to_string()]).map_err(|e| format!("{id}/dashboard.json: {e:?}"))?;
+    if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(u64::MAX) > MAX_MANIFEST {
+        return Err(format!("{id}/dashboard.json is bigger than {MAX_MANIFEST} bytes"));
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{id}/dashboard.json: {e}"))?;
+    let v: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{FEFF}')).map_err(|e| format!("{id}/dashboard.json: {e}"))?;
+    let text_of = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().trim().to_string();
+    if text_of("id") != id {
+        return Err(format!("{id}/dashboard.json names another id"));
+    }
+    let name = text_of("name");
+    if name.is_empty() || name.chars().count() > 100 {
+        return Err(format!("{id}/dashboard.json needs a name of 1 to 100 characters"));
+    }
+    let entry = match text_of("entry") {
+        e if e.is_empty() => "index.html".to_string(),
+        e => e,
+    };
+    if !entry.split('/').all(plain) || !is_page(&entry) {
+        return Err(format!("{id}/dashboard.json: entry {entry:?} isn't a page inside the folder"));
+    }
+    let mut catalogs = Vec::new();
+    for c in v.get("catalogs").and_then(|x| x.as_array()).map(Vec::as_slice).unwrap_or_default().iter().take(50) {
+        let cid = c.get("id").and_then(|x| x.as_str()).unwrap_or_default();
+        if !valid_id(cid) {
+            return Err(format!("{id}/dashboard.json: catalog {cid:?} isn't a catalog id"));
+        }
+        catalogs.push(ManifestCatalog { id: cid.to_string(), required: c.get("required").and_then(|x| x.as_bool()).unwrap_or(false) });
+    }
+    let listens = ["location", "issues"]
+        .into_iter()
+        .filter(|l| v.get("listens").and_then(|x| x.as_array()).is_some_and(|a| a.iter().any(|x| x.as_str() == Some(l))))
+        .map(String::from)
+        .collect();
+    Ok(Manifest { id: id.to_string(), name, entry, catalogs, listens })
+}
+
+/// The host's own read of a dashboard's manifest (see `read_manifest`).
+#[tauri::command]
+pub fn dashboard_manifest(id: String) -> Result<Manifest, String> {
+    read_manifest(&crate::workspace(), &id)
+}
+
 /// The host's frame URL for a dashboard's entry page (see `frame_url`).
 #[tauri::command]
 pub fn dashboard_frame_url(id: String, entry: String) -> Result<String, String> {
@@ -539,6 +607,30 @@ mod tests {
         for u in ["https://example.com/?districts=il-12", "http://127.0.0.1:8799/leave", "about:srcdoc", "data:text/html,x", "file:///etc/passwd", "javascript:alert(1)", "http://govbot-dash.localhost.evil.com/", "tauri://evil/", "blob:govbot-dash://x/1"] {
             assert!(!ok(u), "{u}");
         }
+    }
+
+    #[test]
+    fn the_manifest_is_read_bounded_and_checked() {
+        let ws = tmp("manifest");
+        put(&ws, "housing/dashboard.json", r#"{"id":"housing","name":" Housing votes ","entry":"app/main.html","catalogs":[{"id":"legislation-il","required":true},{"id":"fec-donors"}],"listens":["issues","contacts","location","issues"]}"#);
+        put(&ws, "housing/app/main.html", "x");
+        let m = read_manifest(&ws, "housing").unwrap();
+        assert_eq!(m.name, "Housing votes");
+        assert_eq!(m.entry, "app/main.html");
+        assert_eq!(m.catalogs, vec![ManifestCatalog { id: "legislation-il".into(), required: true }, ManifestCatalog { id: "fec-donors".into(), required: false }]);
+        assert_eq!(m.listens, vec!["location", "issues"]);
+        let bad = |json: &str| {
+            put(&ws, "bad/dashboard.json", json);
+            read_manifest(&ws, "bad").unwrap_err()
+        };
+        assert!(bad(r#"{"id":"other","name":"x"}"#).contains("another id"));
+        assert!(bad(r#"{"id":"bad","name":""}"#).contains("name"));
+        assert!(bad(r#"{"id":"bad","name":"x","entry":"../housing/index.html"}"#).contains("entry"));
+        assert!(bad(r#"{"id":"bad","name":"x","entry":"app.js"}"#).contains("entry"));
+        assert!(bad(r#"{"id":"bad","name":"x","catalogs":[{"id":"../x"}]}"#).contains("catalog"));
+        assert!(bad(&format!(r#"{{"id":"bad","name":"x","pad":"{}"}}"#, "x".repeat(70_000))).contains("bigger"));
+        assert!(read_manifest(&ws, "nobody").is_err());
+        assert!(read_manifest(&ws, "../x").is_err());
     }
 
     #[test]

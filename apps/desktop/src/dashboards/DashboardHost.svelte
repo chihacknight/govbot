@@ -1,28 +1,37 @@
 <script lang="ts">
-  // One installed dashboard: its sandboxed frame, the bridge it talks to, its Sources drawer and
-  // the "Check sources" toggle (DASHBOARDS.md section 3). The frame has allow-scripts only: no
-  // same origin, no forms, no popups, no top navigation, and its page CSP allows no network.
-  // Everything it gets comes through `bridge.ts`, which checks every message.
+  // One installed dashboard: its sandboxed frame, the bridge it talks to and its Sources drawer
+  // (DASHBOARDS.md section 3). The frame has allow-scripts only: no same origin, no forms, no
+  // popups, no top navigation, and its page CSP allows no network. Everything it gets comes
+  // through `bridge.ts`, which checks every message. The manifest is read here, from Rust
+  // (`dashboard_manifest`, bounded and checked), never taken from whoever listed the tab.
+  // The tab's menu owns "Check sources" and "Reload": pass them as `checking` and `reloads`.
   import { onDestroy, untrack } from "svelte";
   import Sources from "../home/Sources.svelte";
   import { createBridge, FRAME_ORIGIN, ledgerFor, sectionsFor, type HostDeps, type Manifest, type Settings, type Theme } from "./bridge.ts";
-  import { frameUrl, listCatalogs, queryCatalog } from "./catalogs.ts";
+  import { frameUrl, listCatalogs, queryCatalog, readManifest } from "./catalogs.ts";
+
+  type Full = Manifest & { entry: string };
 
   let {
-    manifest,
-    entry = "index.html",
+    id,
     settings,
     theme,
+    checking = false,
+    reloads = 0,
+    manifest: given = undefined,
     catalogs = listCatalogs,
     query = queryCatalog,
     url = frameUrl,
   }: {
-    manifest: Manifest;
-    /** The manifest's `entry`, already checked by the installer (no `..`, no absolute path). */
-    entry?: string;
+    id: string;
     settings: Settings;
     theme: Theme;
-    /** The catalog layer; the app's own by default (tests pass fixtures). */
+    /** The tab menu's "Check sources". */
+    checking?: boolean;
+    /** Bumped by the tab menu's "Reload". */
+    reloads?: number;
+    /** Tests only: a manifest instead of Rust's read. */
+    manifest?: Full;
     catalogs?: HostDeps["catalogs"];
     /** Always called with this dashboard's id, so the catalog layer checks its manifest too. */
     query?: (dashboard: string, catalog: string, request: Parameters<HostDeps["query"]>[1]) => ReturnType<HostDeps["query"]>;
@@ -30,9 +39,9 @@
     url?: (id: string, entry: string) => Promise<string>;
   } = $props();
 
+  let manifest = $state<Full | null>(null);
   let frame: HTMLIFrameElement | null = $state(null);
   let height = $state(600);
-  let checking = $state(false);
   // Bumped on every `show`, so the drawer and the unshown list follow the ledger.
   let shownTick = $state(0);
   let rowsTick = $state(0);
@@ -47,13 +56,14 @@
   let sources: Sources | null = $state(null);
   let lastOpen = 0;
 
-  const ledger = $derived(ledgerFor(manifest.id));
+  const ledger = $derived(ledgerFor(id));
+  const NONE: Full = { id: "", name: "", entry: "", catalogs: [] };
   const bridge = $derived(
     createBridge(
       {
-        manifest,
+        manifest: manifest ?? NONE,
         catalogs,
-        query: (catalog, request) => query(manifest.id, catalog, request),
+        query: (catalog, request) => query(id, catalog, request),
         settings: () => settings,
         theme: () => theme,
         openSources: (ref) => {
@@ -85,7 +95,7 @@
   }
 
   async function onMessage(e: MessageEvent) {
-    if (left || !frame || e.source !== frame.contentWindow || e.origin !== FRAME_ORIGIN) return;
+    if (left || !manifest || !frame || e.source !== frame.contentWindow || e.origin !== FRAME_ORIGIN) return;
     const type = (e.data as { type?: unknown } | null)?.type;
     const reply = await bridge.handle(e.data);
     if (!reply) return;
@@ -115,17 +125,19 @@
     failed = "";
     src = "";
     try {
-      src = await url(manifest.id, entry);
+      const m = given ?? (await readManifest(id));
+      manifest = m;
+      src = await url(id, m.entry);
     } catch (e) {
       failed = String(e);
     }
   }
   const reload = start;
 
-  // Load (again) whenever the dashboard or its entry changes.
+  // Load (again) for another dashboard, or when the tab menu says Reload.
   $effect(() => {
-    void manifest.id;
-    void entry;
+    void id;
+    void reloads;
     untrack(() => void start());
   });
   $effect(() => {
@@ -151,20 +163,16 @@
 
 <div class="dash-host">
   <div class="bar">
-    <Sources bind:this={sources} title={manifest.name} {sections} label="(sources)" />
-    <label class="check">
-      <input type="checkbox" bind:checked={checking} />
-      Check sources
-    </label>
+    <Sources bind:this={sources} title={manifest?.name ?? id} {sections} label="(sources)" />
   </div>
 
   {#if failed}
-    <p class="left" role="alert">Govbot couldn't open {manifest.name}: {failed}</p>
+    <p class="left" role="alert">Govbot couldn't open {manifest?.name ?? id}: {failed}</p>
   {/if}
   {#if left}
     <div class="left" role="alert">
       <p>This dashboard tried to leave its own page, so Govbot stopped it.</p>
-      <button type="button" onclick={reload}>Reload {manifest.name}</button>
+      <button type="button" onclick={reload}>Reload {manifest?.name ?? id}</button>
     </div>
   {/if}
   {#if src && !left}
@@ -173,7 +181,7 @@
       sandbox="allow-scripts"
       allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; display-capture 'none'; usb 'none'; serial 'none'; hid 'none'; bluetooth 'none'"
       referrerpolicy="no-referrer"
-      title={manifest.name}
+      title={manifest?.name ?? id}
       {src}
       style:height={`${height}px`}
       onload={onLoad}
@@ -209,11 +217,6 @@
     justify-content: flex-end;
     gap: 16px;
     font-size: 13px;
-  }
-  .check {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
   }
   iframe {
     width: 100%;

@@ -266,3 +266,23 @@ test("the catalog layer's _id is kept; its error codes pass, its words don't", a
   errors.push({ code: "weird", message: "/Users/jane" });
   assert.equal(code(await q({})), "failed");
 });
+
+test("settings come from For You's saved districts and issues, never an address or own words", async () => {
+  const { settingsFromMine, resolvedTheme } = await import("../src/dashboards/settings.ts");
+  const s = settingsFromMine({ state: "IL", lower: "12", upper: "6", cd: "7", ward: "3", issues: ["housing", "my-own"], own: { "my-own": "rent near my bus stop" } });
+  assert.deepEqual(s.location, {
+    state: "il",
+    districts: [
+      { ocd: "ocd-division/country:us/state:il/sldl:12", kind: "sldl", name: "State House district 12" },
+      { ocd: "ocd-division/country:us/state:il/sldu:6", kind: "sldu", name: "State Senate district 6" },
+      { ocd: "ocd-division/country:us/state:il/cd:7", kind: "cd", name: "U.S. House district 7" },
+      { ocd: "ocd-division/country:us/state:il/place:chicago/ward:3", kind: "ward", name: "Chicago ward 3" },
+    ],
+  });
+  assert.equal(s.issues[0].slug, "housing");
+  assert.ok(!JSON.stringify(s).includes("bus stop"));
+  assert.deepEqual(settingsFromMine(null), {});
+  assert.equal(settingsFromMine({ state: "tx", lower: "", upper: "", cd: "", ward: "3", issues: [] }).location.districts.length, 0, "a ward only in Chicago");
+  assert.equal(resolvedTheme("system", true), "dark");
+  assert.equal(resolvedTheme("light", true), "light");
+});

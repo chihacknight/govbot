@@ -1206,6 +1206,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             dash_frame::dashboard_frame_url,
+            dash_frame::dashboard_manifest,
             setup,
             versions,
             jobs::jobs_list,

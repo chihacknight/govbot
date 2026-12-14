@@ -2,7 +2,7 @@
 // `catalogs_list` runs the CLI, so the host reuses its answer for a few seconds.
 
 import { invoke } from "@tauri-apps/api/core";
-import type { CatalogInfo, QueryRequest, QueryResult } from "./bridge.ts";
+import type { CatalogInfo, Manifest, QueryRequest, QueryResult } from "./bridge.ts";
 
 type Listed = { id: string; types?: string[]; status?: { installed?: boolean; updated?: number | null; fetched_at?: string | null } };
 
@@ -37,4 +37,9 @@ export function queryCatalog(dashboard: string, catalog: string, request: QueryR
 /** The frame's URL: the entry page with a one-time token (src-tauri/src/dash_frame.rs). */
 export function frameUrl(id: string, entry: string): Promise<string> {
   return invoke<string>("dashboard_frame_url", { id, entry });
+}
+
+/** The dashboard's manifest as Rust read and checked it (src-tauri/src/dash_frame.rs). */
+export function readManifest(id: string): Promise<Manifest & { entry: string }> {
+  return invoke<Manifest & { entry: string }>("dashboard_manifest", { id });
 }
