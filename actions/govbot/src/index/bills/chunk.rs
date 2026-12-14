@@ -2,7 +2,8 @@
 //! model, each prefixed with enough identity to make sense when retrieved alone.
 //!
 //! The Wyoming HB0002 passages are checked exactly in `tests/bill_text_chunk.rs` (a deliberate
-//! change rewrites its goldens with `UPDATE_GOLDENS=1` and bumps [`CHUNKER_VERSION`]).
+//! change rewrites its goldens with `UPDATE_GOLDENS=1` and bumps [`CHUNKER_VERSION`], as does
+//! any change to cleaning).
 
 use std::sync::LazyLock;
 
@@ -84,7 +85,10 @@ pub const DEFAULT_OVERLAP_WORDS: usize = 22;
 /// unchanged passages are kept). 2: the overlap never carries more than `overlap_words`.
 /// 3: "Section N" is a heading only in a heading's shape, not mid-sentence. 4: text read from
 /// `substance.jsonl` (two_branch repos), and more states' version names ranked.
-pub const CHUNKER_VERSION: u32 = 5;
+/// 5: `substance.jsonl` paths confined to the bill's folder, its redline flag read first.
+/// 6: page codes and line numbers melted into one-line text (Illinois) are removed, and a
+/// site's "too large to show" notice is not a version.
+pub const CHUNKER_VERSION: u32 = 6;
 
 /// The documented defaults, overlap included.
 impl Default for Options {

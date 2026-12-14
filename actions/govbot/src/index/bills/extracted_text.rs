@@ -35,6 +35,21 @@ pub struct ExtractedText {
 
 const RULE: &str = "====";
 
+/// What ilga.gov serves instead of a bill too long for its page ("The full text of the file you
+/// requested is too large for display in this window. You may either view the PDF version
+/// linked above..."); its extraction is this one sentence. 440 of Illinois's 17,489 texts in
+/// the 104th General Assembly, the longest bills (budgets among them), Dec 2026.
+const TOO_LARGE_PLACEHOLDER: &str = "full text of the file you requested is too large for display";
+
+impl ExtractedText {
+    /// The body is a site's "too large to show" notice, not the bill: it says nothing about
+    /// what the bill does, so it is not the bill's text. Only a short body counts, so a bill
+    /// that quotes the sentence is still text.
+    pub fn is_placeholder(&self) -> bool {
+        self.body.len() < 1000 && self.body.contains(TOO_LARGE_PLACEHOLDER)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Field {
     None,
