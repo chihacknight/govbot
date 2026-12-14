@@ -75,6 +75,16 @@ export function dashboardDir(id: string): string {
   return join(dashboardsDir(), id);
 }
 
+const BUILT_IN_TAB_NAMES = ["for you", "explore", "settings", "add", "+"];
+
+/** Why `name` can't be a dashboard's tab name (the host's rule: 1 to 40 characters, not a built-in tab), or null. */
+export function nameProblem(name: string): string | null {
+  const n = name.trim();
+  if (!n || [...n].length > 40) return "A dashboard's name must be 1 to 40 characters.";
+  if (BUILT_IN_TAB_NAMES.includes(n.toLowerCase())) return `"${n}" is the name of a tab Govbot already has (For You, Explore, Settings, Add). Pick another name.`;
+  return null;
+}
+
 /** Why `id` can't name a dashboard, or null when it can. */
 export function idProblem(id: string): string | null {
   if (!ID_PATTERN.test(id)) {
@@ -397,7 +407,12 @@ export const createDashboardSchema = {
   id: z
     .string()
     .describe("The dashboard's id and folder name: lowercase letters, digits and dashes, like `housing-votes`."),
-  name: z.string().min(1).max(80).describe("The tab's name, short and plain, like `Housing votes`."),
+  name: z
+    .string()
+    .min(1)
+    .max(40)
+    .refine((n) => nameProblem(n) === null, { message: "That name is the name of a tab Govbot already has (For You, Explore, Settings, Add). Pick another name." })
+    .describe("The tab's name, 1 to 40 characters, short and plain, like `Housing votes`. Not For You, Explore, Settings or Add."),
   description: z.string().max(200).describe("One line saying what it shows."),
   catalogs: z.array(catalogRef).describe("The catalogs it reads, from list_catalogs."),
   listens: z
@@ -418,6 +433,8 @@ export async function createDashboard(args: CreateArgs): Promise<ToolOutput> {
   return refusals(async () => {
     const idIssue = idProblem(args.id);
     if (idIssue) return fail(idIssue);
+    const nameIssue = nameProblem(args.name);
+    if (nameIssue) return fail(nameIssue);
     const known = registryDatasets() ? new Set(catalogs().map((c) => c.id)) : null;
     const unknown = known ? args.catalogs.filter((c) => !known.has(c.id)).map((c) => c.id) : [];
     if (unknown.length) {

@@ -501,6 +501,13 @@ fn webrtc_pass(folder: &Path, c: &mut Collector) {
     let rel_of = |p: &Path| p.strip_prefix(folder).unwrap_or(p).components().map(|x| x.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
     let mut stack = vec![(folder.to_path_buf(), 0usize)];
     let (mut files, mut total) = (0usize, 0u64);
+    // The host counts every file (media and hidden names too) by its size on disk, and refuses the
+    // folder past 2000 files, 20 MiB or 32 levels (`dash_frame::files_of`): so does the check.
+    let too_big = |c: &mut Collector, why: &str| {
+        if !c.0.iter().any(|f| f.rule == "too-big" && f.file.is_none()) {
+            c.error("too-big", None, None, format!("{why} Govbot Desktop does not run a dashboard bigger than 2000 files, 20 MiB in all or 32 folders deep. A dashboard keeps its data in catalogs, not in files."));
+        }
+    };
     while let Some((dir, depth)) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue }; // a folder that cannot be listed is reported by the walk
         let mut entries: Vec<_> = rd.flatten().collect();
@@ -508,23 +515,25 @@ fn webrtc_pass(folder: &Path, c: &mut Collector) {
         for e in entries {
             let Ok(ft) = e.file_type() else { continue };
             if ft.is_dir() && !ft.is_symlink() {
-                if depth < 32 {
-                    stack.push((e.path(), depth + 1));
+                if depth >= 32 {
+                    return too_big(c, "This folder is more than 32 folders deep.");
                 }
+                stack.push((e.path(), depth + 1));
                 continue;
             }
             if !ft.is_file() {
                 continue; // links and special files are reported by the walk and never opened
             }
             files += 1;
-            if files > MAX_FILES || total >= MAX_TOTAL_BYTES {
-                return; // too-big is reported by the walk, and the host does not run it either
+            total += e.metadata().map(|m| m.len()).unwrap_or(0);
+            if files > MAX_FILES || total > MAX_TOTAL_BYTES {
+                return too_big(c, &format!("This folder has more than {MAX_FILES} files or is over {} MiB.", MAX_TOTAL_BYTES / 1024 / 1024));
             }
             let mut bytes = Vec::new();
-            if std::fs::File::open(e.path()).and_then(|f| f.take(MAX_TOTAL_BYTES - total + 1).read_to_end(&mut bytes)).is_err() {
+            // Read at most the file's share of the budget; a file that grew since is cut off.
+            if std::fs::File::open(e.path()).and_then(|f| f.take(MAX_TOTAL_BYTES + 1).read_to_end(&mut bytes)).is_err() {
                 continue;
             }
-            total += bytes.len() as u64;
             let text = decode(&bytes);
             let decoded = normalized(&text, Kind::Html);
             if let Some(name) = WEBRTC_NAMES.iter().find(|n| text.contains(**n) || decoded.contains(**n)) {
@@ -868,7 +877,7 @@ fn inline_scripts(html: &str) -> Vec<(usize, &str)> {
 }
 
 lazy_re!(ENTITY, r"&(?:#[xX]([0-9a-fA-F]+)|#([0-9]+)|([A-Za-z]+));?");
-lazy_re!(JS_ESCAPE, r"\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\([0-7]{1,3})");
+lazy_re!(JS_ESCAPE, r"\\u\{0*([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\([0-7]{1,3})");
 
 /// Entities and `\u`, `\x` and octal escapes decoded, as a browser would before it reads an
 /// address or an attribute: `&#104;ttp://` and `"\u0068ttp://"` are `http://`. A tab or a line

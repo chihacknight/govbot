@@ -259,6 +259,10 @@ test("create_dashboard makes the folder and manifest, and never touches an exist
   assert.equal(readFileSync(join(dashboardDir("housing-votes"), "index.html"), "utf8"), "mine");
 
   assert.equal((await createDashboard({ ...args, id: "explore" })).isError, true);
+  const named = async (name: string) => (await createDashboard({ ...args, id: "named-one", name })).isError;
+  assert.equal(await named("Explore"), true, "a built-in tab's name");
+  assert.equal(await named("x".repeat(41)), true, "over 40 characters");
+  assert.equal(await named("   "), true);
   assert.equal((await createDashboard({ ...args, id: "../up" })).isError, true);
   assert.equal(existsSync(join(ws, "up")), false);
 });
