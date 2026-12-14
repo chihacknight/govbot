@@ -15,6 +15,14 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::LazyLock;
+
+/// A regex compiled once, on first use (the scans run over every file of a shared dashboard).
+macro_rules! lazy_re {
+    ($name:ident, $pat:expr) => {
+        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($pat).expect("static pattern"));
+    };
+}
 
 /// The `govbot.js` every dashboard ships. A dashboard's copy must be this one, byte for byte.
 pub const SHIPPED_SDK: &str = include_str!("../../../apps/desktop/dashboards/sdk/govbot.js");
@@ -27,19 +35,27 @@ const SDK_FILE: &str = "govbot.js";
 const CSS_FILE: &str = "govbot.css";
 /// Scanned files above this size are an error and are not read.
 const MAX_SCANNED_BYTES: u64 = 2 * 1024 * 1024;
+/// A folder is read up to this many bytes and files in all; more is an error (`too-big`), so a
+/// shared folder cannot make the check run for minutes or fill the memory.
+const MAX_TOTAL_BYTES: u64 = 20 * 1024 * 1024;
+const MAX_FILES: usize = 2000;
+/// At most this many findings are kept for one rule in one file.
+const MAX_PER_RULE: usize = 25;
 /// Files that are never read as text (unless a page names them as a script or stylesheet): pictures,
 /// fonts, media, and plain notes (`REQUEST.md`, a copy of the guides) that a browser never runs.
 const MEDIA: [&str; 21] = [
     "png", "jpg", "jpeg", "gif", "webp", "avif", "ico", "bmp", "woff", "woff2", "ttf", "otf", "eot", "mp3", "mp4", "webm", "ogg", "wav", "pdf", "md",
     "txt",
 ];
+/// Names Windows and other file managers drop into a folder: not code unless a page names them.
+const JUNK: [&str; 2] = ["thumbs.db", "desktop.ini"];
 
 /// Every `rule` a finding can carry. `schemas/govbot.dash.check.schema.json` lists the same ones.
-pub const RULES: [&str; 28] = [
+pub const RULES: [&str; 30] = [
     "not-a-folder", "manifest-missing", "manifest-invalid", "entry-missing", "unknown-catalog", "no-registry", "sdk-missing",
     "sdk-changed", "sdk-not-loaded", "css-not-loaded", "symlink", "special-file", "unreadable", "too-big", "uses-fetch", "uses-network",
     "navigates", "raw-bridge", "remote-url", "uncited-number", "undeclared-catalog", "bad-type", "dynamic-catalog",
-    "settings-not-listened", "number-in-text", "no-heading", "img-no-alt", "bad-encoding",
+    "settings-not-listened", "number-in-text", "no-heading", "img-no-alt", "bad-encoding", "uses-webrtc", "missing-file",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -73,11 +89,17 @@ pub struct Report {
     pub findings: Vec<Finding>,
 }
 
-struct Collector(Vec<Finding>);
+struct Collector(Vec<Finding>, BTreeMap<(&'static str, Option<String>), usize>);
 
 impl Collector {
     fn add(&mut self, level: Level, rule: &'static str, file: Option<&str>, line: Option<usize>, message: impl Into<String>) {
         debug_assert!(RULES.contains(&rule), "unlisted rule {rule}");
+        // A crafted file could make one rule fire a million times: keep the first few per file.
+        let n = self.1.entry((rule, file.map(String::from))).or_insert(0);
+        *n += 1;
+        if *n > MAX_PER_RULE {
+            return;
+        }
         self.0.push(Finding { level, rule, file: file.map(String::from), line, message: message.into() });
     }
     fn error(&mut self, rule: &'static str, file: Option<&str>, line: Option<usize>, message: impl Into<String>) {
@@ -242,7 +264,17 @@ pub fn manifest_problems(manifest: &Value) -> Vec<String> {
 // ---------- the folder ----------
 
 fn media(rel: &str) -> bool {
-    rel.rsplit_once('.').is_some_and(|(_, e)| MEDIA.contains(&e.to_ascii_lowercase().as_str()))
+    let name = rel.rsplit('/').next().unwrap_or(rel).to_ascii_lowercase();
+    JUNK.contains(&name.as_str()) || name.rsplit_once('.').is_some_and(|(_, e)| MEDIA.contains(&e))
+}
+
+/// How much of the folder has been read: a total cap, so a shared folder cannot run the check
+/// for minutes or fill the memory.
+#[derive(Default)]
+struct Budget {
+    bytes: u64,
+    files: usize,
+    said: bool,
 }
 
 /// The folder's files: path inside it (`/`-joined) to text, `None` for a file left unread.
@@ -265,8 +297,16 @@ fn decode(bytes: &[u8]) -> String {
     }
 }
 
-fn read_text(path: &Path, rel: &str, c: &mut Collector) -> Option<String> {
+fn read_text(path: &Path, rel: &str, budget: &mut Budget, c: &mut Collector) -> Option<String> {
     use std::io::Read;
+    budget.files += 1;
+    if budget.bytes >= MAX_TOTAL_BYTES || budget.files > MAX_FILES {
+        if !budget.said {
+            budget.said = true;
+            c.error("too-big", Some(rel), None, format!("The folder is over {} MiB or {MAX_FILES} files, too large to check: this file and the rest were not read. A dashboard keeps its data in catalogs, not in files.", MAX_TOTAL_BYTES / 1024 / 1024));
+        }
+        return None;
+    }
     let unreadable = |c: &mut Collector, e: std::io::Error| c.error("unreadable", Some(rel), None, format!("This file could not be read ({e}), so it could not be checked."));
     // Only ever called for a regular file the walk saw; the read is capped anyway, so a file that
     // grew or changed type since can never run on for ever.
@@ -276,7 +316,10 @@ fn read_text(path: &Path, rel: &str, c: &mut Collector) -> Option<String> {
             c.error("too-big", Some(rel), None, format!("This file is over {} MiB, too large to check. A dashboard keeps its data in catalogs, not in files.", MAX_SCANNED_BYTES / 1024 / 1024));
             None
         }
-        Ok(_) => Some(decode(&bytes)),
+        Ok(_) => {
+            budget.bytes += bytes.len() as u64;
+            Some(decode(&bytes))
+        }
         Err(e) => {
             unreadable(c, e);
             None
@@ -284,19 +327,49 @@ fn read_text(path: &Path, rel: &str, c: &mut Collector) -> Option<String> {
     }
 }
 
-fn walk(dir: &Path, base: &Path, files: &mut BTreeMap<String, Option<String>>, regular: &mut BTreeSet<String>, c: &mut Collector) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    let mut entries: Vec<_> = rd.flatten().collect();
+/// Names the host never serves (it refuses every name that starts with a dot), so a page cannot
+/// load them and the check does not read them: `.DS_Store`, `.git`, `.claude`.
+fn hidden(name: &std::ffi::OsStr) -> bool {
+    name.to_string_lossy().starts_with('.')
+}
+
+fn walk(dir: &Path, base: &Path, files: &mut BTreeMap<String, Option<String>>, regular: &mut BTreeSet<String>, budget: &mut Budget, c: &mut Collector) {
+    let rel_of = |path: &Path| path.strip_prefix(base).unwrap_or(path).components().map(|p| p.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
+    // A folder or entry that cannot be listed is an error, never a skip: code in it could still be served by name.
+    let rd = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) => {
+            c.error("unreadable", Some(&rel_of(dir)), None, format!("This folder could not be listed ({e}), so what is in it could not be checked."));
+            return;
+        }
+    };
+    let mut entries = Vec::new();
+    for e in rd {
+        match e {
+            Ok(e) => entries.push(e),
+            Err(e) => c.error("unreadable", Some(&rel_of(dir)), None, format!("An entry of this folder could not be read ({e}), so it could not be checked.")),
+        }
+    }
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
+        if hidden(&e.file_name()) {
+            continue;
+        }
         let path = e.path();
-        let rel = path.strip_prefix(base).unwrap_or(&path).components().map(|p| p.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
-        let Ok(ft) = e.file_type() else { continue };
+        let rel = rel_of(&path);
+        let ft = match e.file_type() {
+            Ok(ft) => ft,
+            Err(err) => {
+                c.error("unreadable", Some(&rel), None, format!("This entry could not be examined ({err}), so it could not be checked."));
+                files.insert(rel, None);
+                continue;
+            }
+        };
         if ft.is_symlink() {
             c.error("symlink", Some(&rel), None, "A link inside a dashboard folder is not allowed: it could point outside the folder. Copy the file instead.");
             files.insert(rel, None);
         } else if ft.is_dir() {
-            walk(&path, base, files, regular, c);
+            walk(&path, base, files, regular, budget, c);
         } else if !ft.is_file() {
             c.error("special-file", Some(&rel), None, "This is not a regular file (a pipe or a device). Remove it.");
             files.insert(rel, None);
@@ -305,7 +378,7 @@ fn walk(dir: &Path, base: &Path, files: &mut BTreeMap<String, Option<String>>, r
             files.insert(rel, None); // read later only if a page names it as a script or stylesheet
         } else {
             regular.insert(rel.clone());
-            let text = read_text(&path, &rel, c);
+            let text = read_text(&path, &rel, budget, c);
             files.insert(rel, text);
         }
     }
@@ -318,12 +391,13 @@ impl Folder {
     fn load(folder: &Path, c: &mut Collector) -> Folder {
         let mut files = BTreeMap::new();
         let mut regular = BTreeSet::new();
-        walk(folder, folder, &mut files, &mut regular, c);
+        let mut budget = Budget::default();
+        walk(folder, folder, &mut files, &mut regular, &mut budget, c);
         let mut f = Folder { files, regular };
         // A page can name any file as its script or stylesheet; whatever its extension, read it.
         let named: BTreeSet<String> = f.files.iter().filter(|(rel, _)| kind_of(rel) == Kind::Html).filter_map(|(rel, t)| t.as_deref().map(|t| f.referenced(rel, t))).flatten().collect();
         for rel in named.into_iter().filter(|r| media(r) && f.regular.contains(r)) {
-            let text = read_text(&folder.join(&rel), &rel, c);
+            let text = read_text(&folder.join(&rel), &rel, &mut budget, c);
             f.files.insert(rel, text);
         }
         f
@@ -341,28 +415,6 @@ impl Folder {
     fn text(&self, rel: &str) -> Option<&str> {
         self.files.get(rel).and_then(|t| t.as_deref())
     }
-}
-
-/// The value of attribute `name` in the attribute text of one tag: quoted or bare.
-fn attr(attrs: &str, name: &str) -> Option<String> {
-    let re = Regex::new(&format!(r#"(?is)(?:^|[\s"'/]){name}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#)).expect("static pattern");
-    re.captures(attrs).and_then(|c| c.get(1).or(c.get(2)).or(c.get(3))).map(|m| m.as_str().trim().to_string())
-}
-
-/// `src` of every `<script>`.
-fn script_srcs(html: &str) -> Vec<String> {
-    let tag = Regex::new(r"(?is)<script\b([^>]*)>").expect("static pattern");
-    tag.captures_iter(html).filter_map(|c| attr(&c[1], "src")).collect()
-}
-
-/// `href` of every `<link>`; with `only_code`, just the ones a browser runs or applies
-/// (`rel` has `stylesheet` or `modulepreload`).
-fn link_hrefs(html: &str, only_code: bool) -> Vec<String> {
-    let tag = Regex::new(r"(?is)<link\b([^>]*)>").expect("static pattern");
-    tag.captures_iter(html)
-        .filter(|c| !only_code || attr(&c[1], "rel").is_some_and(|r| r.split_whitespace().any(|w| w.eq_ignore_ascii_case("stylesheet") || w.eq_ignore_ascii_case("modulepreload"))))
-        .filter_map(|c| attr(&c[1], "href"))
-        .collect()
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -383,9 +435,11 @@ fn kind_of(rel: &str) -> Kind {
 /// `src` as written in a page that sits in `base`, as a path from the folder root (`None` if it
 /// leaves the folder or is a full address).
 fn resolve(base: &str, src: &str) -> Option<String> {
-    if src.contains("://") || src.starts_with('/') {
+    // `/x.js` is the folder's root under the host's address; `//host/x` and `scheme://` are remote.
+    if src.contains("://") || src.starts_with("//") {
         return None;
     }
+    let (base, src) = if let Some(rest) = src.strip_prefix('/') { ("", rest) } else { (base, src) };
     let mut parts: Vec<&str> = base.split('/').filter(|p| !p.is_empty()).collect();
     for p in src.split(['?', '#']).next().unwrap_or("").split('/') {
         match p {
@@ -403,7 +457,7 @@ fn resolve(base: &str, src: &str) -> Option<String> {
 
 /// Check one dashboard folder. `registry` is the catalog registry, or why it could not be read.
 pub fn check(folder: &Path, registry: &Result<Registry, String>) -> Report {
-    let mut c = Collector(Vec::new());
+    let mut c = Collector(Vec::new(), BTreeMap::new());
     let loaded = Folder::load(folder, &mut c);
     let mut id = None;
     let mut declared: Vec<String> = Vec::new();
@@ -500,50 +554,176 @@ fn blank(s: &str) -> String {
     s.chars().map(|ch| if ch == '\n' { '\n' } else { ' ' }).collect()
 }
 
+lazy_re!(BLOCK_COMMENT, r"(?s)/\*.*?\*/");
+lazy_re!(LINE_COMMENT, r"(?m)^\s*//.*$");
+lazy_re!(HTML_COMMENT, r"(?s)<!--.*?-->");
+
 /// Replace comment text with spaces, keeping newlines. Used only for the number checks, where a
 /// note like "41 bills" in a comment is not on the page. Never used to look for banned names.
 fn blank_comments(text: &str, kind: Kind) -> String {
-    let mut res: Vec<&str> = vec![r"(?s)/\*.*?\*/"];
+    let mut res: Vec<&Regex> = vec![&BLOCK_COMMENT];
     if kind != Kind::Css {
-        res.push(r"(?m)^\s*//.*$");
+        res.push(&LINE_COMMENT);
     }
     if kind == Kind::Html {
-        res.push(r"(?s)<!--.*?-->");
+        res.push(&HTML_COMMENT);
     }
     let mut out = text.to_string();
-    for p in res {
-        out = Regex::new(p).expect("static pattern").replace_all(&out, |caps: &regex::Captures| blank(&caps[0])).into_owned();
+    for re in res {
+        out = re.replace_all(&out, |caps: &regex::Captures| blank(&caps[0])).into_owned();
     }
     out
 }
 
-fn line_of(text: &str, offset: usize) -> usize {
-    text[..offset.min(text.len())].bytes().filter(|b| *b == b'\n').count() + 1
+/// Line numbers by binary search: a scan of a big file can have many matches.
+struct Lines(Vec<usize>);
+
+impl Lines {
+    fn new(text: &str) -> Lines {
+        Lines(text.bytes().enumerate().filter(|(_, b)| *b == b'\n').map(|(i, _)| i).collect())
+    }
+    fn at(&self, offset: usize) -> usize {
+        self.0.partition_point(|&n| n < offset) + 1
+    }
+}
+
+// ----- reading HTML the way a browser tokenizes it (tags and attributes only) -----
+
+/// One start tag: its name, its attributes (name lower-cased, value, offset of the value) and, for
+/// `<script>`, the range of its body.
+struct Tag {
+    name: String,
+    attrs: Vec<(String, String, usize)>,
+    body: Option<(usize, usize)>,
+}
+
+impl Tag {
+    fn attr(&self, name: &str) -> Option<&str> {
+        self.attrs.iter().find(|(n, _, _)| n == name).map(|(_, v, _)| v.trim())
+    }
+}
+
+/// Find `needle` (lower case) in `hay` from `from`, ignoring ASCII case.
+fn find_ci(hay: &str, from: usize, needle: &str) -> Option<usize> {
+    let (h, n) = (hay.as_bytes(), needle.as_bytes());
+    (from..h.len().saturating_sub(n.len() - 1)).find(|&i| h[i..i + n.len()].eq_ignore_ascii_case(n))
+}
+
+/// Every start tag in `html`. An attribute value ends at its matching quote (or the end of the
+/// text), a bare one at white space or `>`; a stray quote in a name is part of the name, as a
+/// browser reads it. The body of `<script>`, `<style>`, `<textarea>` and `<title>` is text.
+fn html_tags(html: &str) -> Vec<Tag> {
+    let b = html.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(off) = html[i..].find('<') {
+        let st = i + off;
+        let mut j = st + 1;
+        if j >= b.len() || !b[j].is_ascii_alphabetic() {
+            i = st + 1;
+            continue;
+        }
+        let ns = j;
+        while j < b.len() && !(b[j].is_ascii_whitespace() || b[j] == b'/' || b[j] == b'>') {
+            j += 1;
+        }
+        let name = html[ns..j].to_ascii_lowercase();
+        let mut attrs = Vec::new();
+        loop {
+            while j < b.len() && (b[j].is_ascii_whitespace() || b[j] == b'/') {
+                j += 1;
+            }
+            if j >= b.len() {
+                break;
+            }
+            if b[j] == b'>' {
+                j += 1;
+                break;
+            }
+            let a0 = j;
+            j += 1;
+            while j < b.len() && !(b[j].is_ascii_whitespace() || matches!(b[j], b'/' | b'>' | b'=')) {
+                j += 1;
+            }
+            let an = html[a0..j].to_ascii_lowercase();
+            while j < b.len() && b[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < b.len() && b[j] == b'=' {
+                j += 1;
+                while j < b.len() && b[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                let (v0, v1);
+                if j < b.len() && (b[j] == b'"' || b[j] == b'\'') {
+                    v0 = j + 1;
+                    v1 = html[v0..].find(b[j] as char).map(|e| v0 + e).unwrap_or(b.len());
+                    j = (v1 + 1).min(b.len());
+                } else {
+                    v0 = j;
+                    while j < b.len() && !(b[j].is_ascii_whitespace() || b[j] == b'>') {
+                        j += 1;
+                    }
+                    v1 = j;
+                }
+                attrs.push((an, html[v0..v1].to_string(), v0));
+            } else {
+                attrs.push((an, String::new(), j));
+            }
+        }
+        let mut body = None;
+        let mut next = j;
+        if matches!(name.as_str(), "script" | "style" | "textarea" | "title") {
+            let end = find_ci(html, j, &format!("</{name}")).unwrap_or(b.len());
+            if name == "script" {
+                body = Some((j, end));
+            }
+            next = end;
+        }
+        out.push(Tag { name, attrs, body });
+        i = next.max(st + 1);
+    }
+    out
+}
+
+/// `src` of every `<script>`.
+fn script_srcs(html: &str) -> Vec<String> {
+    html_tags(html).iter().filter(|t| t.name == "script").filter_map(|t| t.attr("src").map(String::from)).collect()
+}
+
+/// `href` of every `<link>`; with `only_code`, just the ones a browser runs or applies
+/// (`rel` has `stylesheet` or `modulepreload`).
+fn link_hrefs(html: &str, only_code: bool) -> Vec<String> {
+    html_tags(html)
+        .iter()
+        .filter(|t| t.name == "link")
+        .filter(|t| !only_code || t.attr("rel").is_some_and(|r| r.split_whitespace().any(|w| w.eq_ignore_ascii_case("stylesheet") || w.eq_ignore_ascii_case("modulepreload"))))
+        .filter_map(|t| t.attr("href").map(String::from))
+        .collect()
 }
 
 /// The text of `<script>` blocks without `src`, as (start offset, body), for an HTML file.
 fn inline_scripts(html: &str) -> Vec<(usize, &str)> {
-    let re = Regex::new(r"(?is)<script\b([^>]*)>(.*?)(?:</script|\z)").expect("static pattern");
-    let has_src = Regex::new(r"(?i)\bsrc\s*=").expect("static pattern");
-    re.captures_iter(html).filter(|cap| !has_src.is_match(&cap[1])).map(|cap| (cap.get(2).unwrap().start(), cap.get(2).unwrap().as_str())).collect()
+    html_tags(html).iter().filter(|t| t.name == "script" && t.attr("src").is_none()).filter_map(|t| t.body).map(|(a, z)| (a, &html[a..z])).collect()
 }
 
-/// Entities and `\u` / `\x` escapes decoded, as a browser would before it reads an address or an
-/// attribute: `&#104;ttp://` and `"\u0068ttp://"` are `http://`. A control character stays as
-/// written, so line numbers do not move.
+lazy_re!(ENTITY, r"&(?:#[xX]([0-9a-fA-F]+)|#([0-9]+)|([A-Za-z]+));?");
+lazy_re!(JS_ESCAPE, r"\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\([0-7]{1,3})");
+
+/// Entities and `\u`, `\x` and octal escapes decoded, as a browser would before it reads an
+/// address or an attribute: `&#104;ttp://` and `"\u0068ttp://"` are `http://`. A tab or a line
+/// break written as an entity is dropped (a browser strips them from an address); any other
+/// control character stays as written, so line numbers do not move.
 fn normalized(text: &str, kind: Kind) -> String {
     let mut out = text.to_string();
     let ch = |n: u32| char::from_u32(n).filter(|c| !c.is_control());
     if kind == Kind::Html {
-        let ent = Regex::new(r"&(?:#[xX]([0-9a-fA-F]+)|#([0-9]+)|([A-Za-z]+));?").expect("static pattern");
-        out = ent
+        out = ENTITY
             .replace_all(&out, |c: &regex::Captures| {
                 let whole = c[0].to_string();
-                if let Some(h) = c.get(1) {
-                    return u32::from_str_radix(h.as_str(), 16).ok().and_then(ch).map(String::from).unwrap_or(whole);
-                }
-                if let Some(d) = c.get(2) {
-                    return d.as_str().parse::<u32>().ok().and_then(ch).map(String::from).unwrap_or(whole);
+                let num = c.get(1).and_then(|h| u32::from_str_radix(h.as_str(), 16).ok()).or_else(|| c.get(2).and_then(|d| d.as_str().parse::<u32>().ok()));
+                if let Some(n) = num {
+                    return if matches!(n, 9 | 10 | 13) { String::new() } else { ch(n).map(String::from).unwrap_or(whole) };
                 }
                 match &c[3] {
                     "amp" => "&".into(),
@@ -564,34 +744,231 @@ fn normalized(text: &str, kind: Kind) -> String {
             .into_owned();
     }
     if kind != Kind::Css {
-        let esc = Regex::new(r"\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})").expect("static pattern");
-        out = esc
+        out = JS_ESCAPE
             .replace_all(&out, |c: &regex::Captures| {
-                let hex = c.get(1).or(c.get(2)).or(c.get(3)).map(|m| m.as_str()).unwrap_or("");
-                u32::from_str_radix(hex, 16).ok().and_then(ch).map(String::from).unwrap_or_else(|| c[0].to_string())
+                let hex = c.get(1).or(c.get(2)).or(c.get(3)).map(|m| (m.as_str(), 16)).or_else(|| c.get(4).map(|m| (m.as_str(), 8)));
+                hex.and_then(|(h, radix)| u32::from_str_radix(h, radix).ok()).and_then(ch).map(String::from).unwrap_or_else(|| c[0].to_string())
             })
             .into_owned();
     }
     out
 }
 
-/// Byte ranges of text a browser runs as script: a JS file whole; in HTML the inline `<script>`
-/// bodies, `on...=` attribute values and `javascript:` addresses (an unclosed `<script>` runs to the end).
-fn script_regions(text: &str, kind: Kind) -> Vec<(usize, &str)> {
+lazy_re!(ON_HANDLER, r"^on[a-z]+$");
+
+/// Byte ranges of text a browser runs as script: a JS file whole; in HTML every `<script>` body
+/// (even one that also has `src`), every `on...=` value and every `javascript:` value, taken whole.
+fn script_regions<'a>(text: &'a str, kind: Kind, tags: &[Tag]) -> Vec<(usize, &'a str)> {
     match kind {
         Kind::Js => vec![(0, text)],
         Kind::Css => vec![],
         Kind::Html => {
-            let inline = Regex::new(r"(?is)<script\b([^>]*)>(.*?)(?:</script|\z)").expect("static pattern");
-            let has_src = Regex::new(r#"(?i)(?:^|[\s"'/])src\s*="#).expect("static pattern");
-            let handler = Regex::new(r#"(?is)[\s"'/]on[a-z]+\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))"#).expect("static pattern");
-            let url = Regex::new(r#"(?i)javascript:[^"'>]*"#).expect("static pattern");
-            let mut out: Vec<(usize, &str)> = inline.captures_iter(text).filter(|c| !has_src.is_match(&c[1])).filter_map(|c| c.get(2)).map(|m| (m.start(), m.as_str())).collect();
-            out.extend(handler.captures_iter(text).filter_map(|c| c.get(1).or(c.get(2)).or(c.get(3))).map(|m| (m.start(), m.as_str())));
-            out.extend(url.find_iter(text).map(|m| (m.start(), m.as_str())));
+            let mut out = Vec::new();
+            for t in tags {
+                if let Some((a, z)) = t.body {
+                    out.push((a, &text[a..z]));
+                }
+                for (name, value, at) in &t.attrs {
+                    let cleaned: String = value.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
+                    if ON_HANDLER.is_match(name) || cleaned.trim_start().to_ascii_lowercase().starts_with("javascript:") {
+                        out.push((*at, &text[*at..*at + value.len()]));
+                    }
+                }
+            }
             out
         }
     }
+}
+
+// ----- the page's own `location`, found with its scope -----
+
+lazy_re!(
+    LOCATION_USE,
+    r"^\s*(?:\.\s*(?:href|assign|replace|reload)\b|\[|\.\s*(?:host|hostname|protocol|port|pathname)\s*(?:\|\||&&|\?\?|\*\*|<<|>>>?|[-+*/%&|^])?=[^=]|(?:\|\||&&|\?\?|\*\*|<<|>>>?|[-+*/%&|^])?=[^=>])"
+);
+lazy_re!(LOCATION_WORD, r"\blocation\b");
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80
+}
+
+/// A slice of `text` from `from`, at most `len` bytes long, cut at a character boundary.
+fn window(text: &str, from: usize, len: usize) -> &str {
+    let mut end = (from + len).min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[from..end]
+}
+
+#[derive(Clone)]
+struct Frame {
+    /// `location` is declared in this block or one around it (`let`, `const`, `function`).
+    shadow: bool,
+    /// For a function: `location` is a parameter or a `var` of this function.
+    var_shadow: bool,
+    /// The nearest function frame (0 is the top level).
+    function: usize,
+}
+
+/// Offsets in `js` where the page's own `location` is assigned, called or indexed. It reads the
+/// code once (strings, comments and regular expressions skipped, braces tracked) so a variable of
+/// the author's own called `location`, declared in a function or with `let`/`const`, is told from
+/// the page's: a top-level `var location` is the page's own, and its initializer navigates.
+fn location_navigations(js: &str) -> Vec<usize> {
+    let b = js.as_bytes();
+    let n = b.len();
+    let mut stack = vec![Frame { shadow: false, var_shadow: false, function: 0 }];
+    let mut parens: Vec<(bool, usize)> = Vec::new(); // (a block keyword came before it, start of its text)
+    let mut last_close: Option<(bool, bool)> = None; // (block keyword, `location` named inside)
+    let mut arrow_params = false;
+    let mut after_arrow = false;
+    let mut prev = 0u8; // the last significant byte (b'a' stands for a word, string or regex)
+    let mut prev_word: Option<&str> = None;
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n {
+        let ch = b[i];
+        if ch.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if ch == b'/' && i + 1 < n && b[i + 1] == b'/' {
+            while i < n && b[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if ch == b'/' && i + 1 < n && b[i + 1] == b'*' {
+            i = js[i + 2..].find("*/").map(|e| i + 2 + e + 2).unwrap_or(n);
+            continue;
+        }
+        match ch {
+            b'\'' | b'"' | b'`' => {
+                i += 1;
+                while i < n && b[i] != ch && (ch == b'`' || b[i] != b'\n') {
+                    if b[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                i += 1;
+                (prev, prev_word, after_arrow) = (b'a', None, false);
+            }
+            b'/' => {
+                let regex_ok = prev == 0 || b"(,=:[!&|?{};+-*%<>~^".contains(&prev) || matches!(prev_word, Some("return" | "typeof" | "case" | "in" | "of" | "void" | "delete" | "throw" | "new" | "else" | "do"));
+                i += 1;
+                if regex_ok {
+                    let mut class = false;
+                    while i < n && b[i] != b'\n' {
+                        match b[i] {
+                            b'\\' => i += 1,
+                            b'[' => class = true,
+                            b']' => class = false,
+                            b'/' if !class => break,
+                            _ => {}
+                        }
+                        i += 1;
+                    }
+                    i += 1;
+                    while i < n && is_ident_byte(b[i]) {
+                        i += 1;
+                    }
+                    prev = b'a';
+                } else {
+                    prev = b'/';
+                }
+                (prev_word, after_arrow) = (None, false);
+            }
+            c if is_ident_byte(c) => {
+                let st = i;
+                while i < n && is_ident_byte(b[i]) {
+                    i += 1;
+                }
+                let w = &js[st..i];
+                if prev != b'.' {
+                    let top = stack.len() - 1;
+                    if matches!(w, "var" | "let" | "const" | "function") {
+                        let mut j = i;
+                        while j < n && b[j].is_ascii_whitespace() {
+                            j += 1;
+                        }
+                        if w == "function" && j < n && b[j] == b'*' {
+                            j += 1;
+                            while j < n && b[j].is_ascii_whitespace() {
+                                j += 1;
+                            }
+                        }
+                        let k = j;
+                        while j < n && is_ident_byte(b[j]) {
+                            j += 1;
+                        }
+                        if &js[k..j] == "location" {
+                            if w == "var" {
+                                let f = stack[top].function;
+                                if f != 0 {
+                                    stack[f].var_shadow = true;
+                                }
+                            } else {
+                                stack[top].shadow = true;
+                            }
+                        }
+                    } else if w == "location" {
+                        let f = &stack[top];
+                        if !(f.shadow || stack[f.function].var_shadow) && LOCATION_USE.is_match(window(js, i, 120)) {
+                            out.push(st);
+                        }
+                    }
+                }
+                (prev, prev_word, after_arrow) = (b'a', Some(w), false);
+            }
+            b'(' => {
+                parens.push((matches!(prev_word, Some("if" | "for" | "while" | "switch" | "catch" | "with")), i + 1));
+                (prev, prev_word, after_arrow) = (b'(', None, false);
+                i += 1;
+            }
+            b')' => {
+                if let Some((block, from)) = parens.pop() {
+                    last_close = Some((block, i - from <= 2000 && LOCATION_WORD.is_match(&js[from..i])));
+                }
+                (prev, prev_word, after_arrow) = (b')', None, false);
+                i += 1;
+            }
+            b'=' if i + 1 < n && b[i + 1] == b'>' => {
+                arrow_params = prev == b')' && last_close.is_some_and(|c| c.1);
+                (prev, prev_word, after_arrow) = (b'>', None, true);
+                i += 2;
+            }
+            b'{' => {
+                let (function, param) = if after_arrow {
+                    (true, arrow_params)
+                } else if prev == b')' {
+                    last_close.map(|(block, named)| (!block, !block && named)).unwrap_or((false, false))
+                } else {
+                    (false, false)
+                };
+                let parent = stack[stack.len() - 1].clone();
+                let idx = stack.len();
+                // a function inside a function sees the outer function's `var location`
+                let outer = stack[parent.function].var_shadow;
+                stack.push(Frame { shadow: parent.shadow || param, var_shadow: param || outer, function: if function { idx } else { parent.function } });
+                (prev, prev_word, after_arrow) = (b'{', None, false);
+                i += 1;
+            }
+            b'}' => {
+                if stack.len() > 1 {
+                    stack.pop();
+                }
+                (prev, prev_word, after_arrow) = (b'}', None, false);
+                i += 1;
+            }
+            _ => {
+                (prev, prev_word, after_arrow) = (ch, None, false);
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 /// Brace depth before each byte of `text` (an estimate: strings and comments are not skipped).
@@ -610,61 +987,56 @@ fn brace_depths(text: &str) -> Vec<i32> {
         .collect()
 }
 
-/// Is `name` (`location`, `open`) declared in this script before `at` in a scope still open at
-/// `at`? A top-level `var location` is not: it is the page's own `location`, and its initializer
-/// navigates. A `let`/`const`, a function-level `var`, or a `function open` is the author's own.
-fn shadowed(script: &str, depth: &[i32], name: &str, at: usize) -> bool {
-    let decl = Regex::new(r"\b(var|let|const|function)\s+(location|open)\b").expect("static pattern");
-    let found = decl.captures_iter(script).any(|c| {
-        let (kw, start) = (&c[1], c.get(0).unwrap().start());
-        let d = depth.get(start).copied().unwrap_or(0);
-        &c[2] == name && start < at && (kw != "var" || d > 0) && depth[start..=at.min(depth.len() - 1)].iter().all(|x| *x >= d)
-    });
-    found
-}
-
 /// The `type` of a `govbot.query(cat, { type: "x", ... })` call: the literal top-level key of the
 /// options object that follows the catalog (`rest` starts after the catalog string).
 fn query_type(rest: &str) -> Option<String> {
-    let rest = rest.trim_start().strip_prefix(',')?.trim_start();
+    let rest = window(rest, 0, 4000).trim_start().strip_prefix(',')?.trim_start();
     if !rest.starts_with('{') {
         return None;
     }
     let depth = brace_depths(rest);
     let end = depth.iter().enumerate().skip(1).find(|(_, d)| **d == 0).map(|(i, _)| i).unwrap_or(rest.len());
     let obj = &rest[..end];
-    let key = Regex::new(r#"["']?\btype\b["']?\s*:\s*["']([^"']*)["']"#).expect("static pattern");
-    let found = key.captures_iter(obj).find(|c| depth[c.get(0).unwrap().start()] == 1).map(|c| c[1].to_string());
+    lazy_re!(KEY, r#"["']?\btype\b["']?\s*:\s*["']([^"']*)["']"#);
+    let found = KEY.captures_iter(obj).find(|c| depth[c.get(0).unwrap().start()] == 1).map(|c| c[1].to_string());
     found
 }
+
+lazy_re!(HTTP_EQUIV, r"(?i)http-equiv");
+lazy_re!(XMLNS_BEFORE, r#"(?i)xmlns(?::[\w.-]+)?\s*=\s*["']?\s*$"#);
+lazy_re!(REMOTE, r#"(?i)https?://([a-z0-9.-]+)|(?:\b(?:src|href|action|poster|url)\s*=\s*|url\(\s*|@import\s+)["']?//[a-z0-9]"#);
+lazy_re!(CHARSET, r#"(?i)\bcharset\s*=\s*["']?\s*([\w:.-]+)|@charset\s+["']([^"']+)["']"#);
 
 fn check_code(loaded: &Folder, declared: &[String], listens: bool, registry: &Result<Registry, String>, c: &mut Collector) {
     // govbot.js is compared byte for byte above; its own code is the bridge and must not be scanned.
     let sources: Vec<(&str, &str, Kind)> = loaded.files.iter().filter(|(rel, _)| rel.as_str() != SDK_FILE).filter_map(|(rel, t)| t.as_deref().map(|t| (rel.as_str(), t, kind_of(rel)))).collect();
 
     // Names a dashboard may never use, looked for anywhere in the text.
-    let banned: [(&str, Regex, &str); 10] = [
-        ("uses-fetch", Regex::new(r"\bfetch\s*\(").unwrap(), "fetch()"),
-        ("uses-network", Regex::new(r"\bXMLHttpRequest\b").unwrap(), "XMLHttpRequest"),
-        ("uses-network", Regex::new(r"\bWebSocket\b").unwrap(), "WebSocket"),
-        ("uses-network", Regex::new(r"\bEventSource\b").unwrap(), "EventSource"),
-        ("uses-network", Regex::new(r"\bsendBeacon\b").unwrap(), "sendBeacon"),
-        ("uses-network", Regex::new(r"\bimportScripts\b").unwrap(), "importScripts"),
-        ("uses-network", Regex::new(r"\b(?:webkit)?RTCPeerConnection\b|\bRTCDataChannel\b|\bWebTransport\b").unwrap(), "WebRTC or WebTransport"),
-        ("raw-bridge", Regex::new(r"\bpostMessage\b|\bwindow\s*\.\s*parent\b").unwrap(), "postMessage or window.parent"),
-        (
-            "navigates",
-            Regex::new(r#"\b(?:window|document|self|globalThis|top|parent|frames)\s*\.\s*(?:location|open)\b|\b(?:top|parent)\s*\.\s*(?:document|frames)\b|\bnavigation\s*\.\s*navigate\b|\bhttpEquiv\b|http-equiv\s*=\s*["']?\s*refresh"#).unwrap(),
-            "window.open, location, top, parent, navigation or a meta refresh",
-        ),
-        ("remote-url", Regex::new(r#"(?i)["'`]\s*https?:\s*["'`]"#).unwrap(), "an address built from pieces"),
-    ];
-    // A bare `open(` or `location` is a navigation only in script text (in a sentence, "open (in committee)" is not).
-    let bare_open = Regex::new(r"(?:^|[^.\w$])(open)\s*\(").expect("static pattern");
-    let bare_loc = Regex::new(r"(?:^|[^.\w$])(location)\s*(?:\.\s*(?:href|assign|replace|reload)\b|\[|\.\s*(?:host|hostname|protocol|port|pathname)\s*=[^=]|=[^=>])").expect("static pattern");
-    let remote = Regex::new(r#"(?i)https?://([a-z0-9.-]+)|(?:\b(?:src|href|action|poster)\s*=\s*|url\(\s*|@import\s+)["']?//[a-z0-9]"#).expect("static pattern");
-    let xmlns = Regex::new(r#"(?i)xmlns(?::[\w.-]+)?\s*=\s*["']?\s*$"#).expect("static pattern");
-    let charset = Regex::new(r#"(?i)\bcharset\s*=\s*["']?\s*([\w:.-]+)|@charset\s+["']([^"']+)["']"#).expect("static pattern");
+    static BANNED: LazyLock<Vec<(&'static str, Regex, &'static str)>> = LazyLock::new(|| {
+        let r = |rule: &'static str, p: &str, name: &'static str| (rule, Regex::new(p).expect("static pattern"), name);
+        vec![
+            r("uses-fetch", r"\bfetch\s*\(", "fetch()"),
+            r("uses-network", r"\bXMLHttpRequest\b", "XMLHttpRequest"),
+            r("uses-network", r"\bWebSocket\b", "WebSocket"),
+            r("uses-network", r"\bEventSource\b", "EventSource"),
+            r("uses-network", r"\bsendBeacon\b", "sendBeacon"),
+            r("uses-network", r"\bimportScripts\b", "importScripts"),
+            r("uses-network", r"(?i)\b(?:dns-)?prefetch\b|\bpreconnect\b|\bprerender\b", "prefetch, preconnect or prerender"),
+            r("uses-webrtc", r"\b(?:webkit)?RTCPeerConnection\b|\bRTCDataChannel\b|\bWebTransport\b", "WebRTC or WebTransport"),
+            r("raw-bridge", r"\bpostMessage\b|\bwindow\s*\.\s*parent\b", "postMessage or window.parent"),
+            r(
+                "navigates",
+                r#"\b(?:window|document|self|globalThis|top|parent|frames)\s*(?:\.\s*|\[\s*["'`])(?:location|open)\b|\b(?:top|parent)\s*\.\s*(?:document|frames)\b|\bnavigation\s*\.\s*navigate\b|\bhttpEquiv\b|(?i:http-equiv\s*=\s*["']?\s*refresh)"#,
+                "window.open, location, top, parent, navigation or a meta refresh",
+            ),
+            // An address built in pieces ("https://" + host, "https:" + "//...", `https://${host}`).
+            r(
+                "remote-url",
+                r#"(?i)["'`]\s*https?:(?://)?\s*["'`]\s*\+|\+\s*["'`]\s*(?:https?:)?//\s*["'`]|https?://\$\{"#,
+                "an address built from pieces",
+            ),
+        ]
+    });
 
     for (rel, raw, kind) in &sources {
         if raw.contains('\0') || raw.contains('\u{1b}') {
@@ -675,7 +1047,8 @@ fn check_code(loaded: &Folder, declared: &[String], listens: bool, registry: &Re
         let texts: Vec<&str> = if decoded == **raw { vec![raw] } else { vec![raw, &decoded] };
         let mut said: BTreeSet<(String, usize)> = BTreeSet::new();
         for text in texts {
-            for (rule, re, name) in &banned {
+            let lines = Lines::new(text);
+            for (rule, re, name) in BANNED.iter() {
                 let Some(m) = re.find(text) else { continue };
                 if !said.insert((name.to_string(), 0)) {
                     continue;
@@ -684,43 +1057,55 @@ fn check_code(loaded: &Folder, declared: &[String], listens: bool, registry: &Re
                     "raw-bridge" => format!("{name}: never write bridge messages by hand. Use govbot.query, govbot.show and the others from govbot.js."),
                     "navigates" => format!("{name}: a dashboard must stay on its own page. It cannot open windows, change its address or refresh to another page."),
                     "remote-url" => format!("{name}: remote addresses are blocked. Put the file in the dashboard folder."),
+                    "uses-webrtc" => format!("{name}: a dashboard has no network, and the host does not run a page that names WebRTC or WebTransport."),
                     _ => format!("{name}: a dashboard has no network. Read data with govbot.query from a declared catalog."),
                 };
                 // A match inside a comment or a string is reported too: telling them apart is what a hiding trick aims at.
-                c.error(rule, Some(rel), Some(line_of(text, m.start())), format!("{msg} (Comments and text count too.)"));
+                c.error(rule, Some(rel), Some(lines.at(m.start())), format!("{msg} (Comments and text count too.)"));
             }
-            for (at, js) in script_regions(text, *kind) {
-                let depth = brace_depths(js);
-                for (re, what) in [(&bare_open, "open("), (&bare_loc, "location")] {
-                    for m in re.captures_iter(js) {
-                        let name = m.get(1).unwrap();
-                        if shadowed(js, &depth, name.as_str(), name.start()) {
-                            continue;
-                        }
-                        let line = line_of(text, at + m.get(0).unwrap().start());
-                        if said.insert((what.to_string(), line)) {
-                            c.error("navigates", Some(rel), Some(line), format!("{what}: a dashboard must stay on its own page. It cannot open windows, change its address or refresh to another page. (If this is your own variable named {}, rename it. Comments and text count too.)", name.as_str()));
-                        }
+            let tags = if *kind == Kind::Html { html_tags(text) } else { Vec::new() };
+            for (at, js) in script_regions(text, *kind, &tags) {
+                for off in location_navigations(js) {
+                    let line = lines.at(at + off);
+                    if said.insert(("location".to_string(), line)) {
+                        c.error("navigates", Some(rel), Some(line), "location: a dashboard must stay on its own page. It cannot change its address. (If this is your own variable named location, declare it inside a function or with let, or rename it. Comments and text count too.)");
                     }
                 }
+                if HTTP_EQUIV.is_match(js) && said.insert(("http-equiv".to_string(), 0)) {
+                    c.error("navigates", Some(rel), None, "http-equiv in script: a dashboard cannot make a meta refresh.");
+                }
             }
-            for m in remote.captures_iter(text) {
+            for m in REMOTE.captures_iter(text) {
                 // An XML namespace names a format; it is never requested.
                 let whole = m.get(0).unwrap();
-                if m.get(1).is_some_and(|h| h.as_str().eq_ignore_ascii_case("www.w3.org")) || xmlns.is_match(&text[..whole.start()]) {
+                let mut from = whole.start().saturating_sub(64);
+                while !text.is_char_boundary(from) {
+                    from += 1;
+                }
+                if (m.get(1).is_some_and(|h| h.as_str().eq_ignore_ascii_case("www.w3.org")) && !text[whole.end()..].starts_with('@')) || (*kind == Kind::Html && XMLNS_BEFORE.is_match(&text[from..whole.start()])) {
                     continue;
                 }
-                let line = line_of(text, whole.start());
+                let line = lines.at(whole.start());
                 if said.insert((whole.as_str().trim().to_string(), line)) {
                     c.error("remote-url", Some(rel), Some(line), format!("{}: remote addresses are blocked, even in a comment. Put the file in the dashboard folder.", whole.as_str().trim()));
                 }
             }
             if *kind != Kind::Js || text.contains("@charset") {
-                for m in charset.captures_iter(text) {
+                for m in CHARSET.captures_iter(text) {
                     let label = m.get(1).or(m.get(2)).map(|x| x.as_str()).unwrap_or("");
                     if !label.eq_ignore_ascii_case("utf-8") && !label.eq_ignore_ascii_case("utf8") {
-                        c.error("bad-encoding", Some(rel), Some(line_of(text, m.get(0).unwrap().start())), format!("charset \"{label}\": a dashboard is plain UTF-8 text and the host serves it as UTF-8, so any other charset would make the page differ from what was checked."));
+                        c.error("bad-encoding", Some(rel), Some(lines.at(m.get(0).unwrap().start())), format!("charset \"{label}\": a dashboard is plain UTF-8 text and the host serves it as UTF-8, so any other charset would make the page differ from what was checked."));
                     }
+                }
+            }
+        }
+        // A script or stylesheet the page names must be in the folder (the host never serves hidden names).
+        if *kind == Kind::Html {
+            let base = rel.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+            for named in script_srcs(raw).into_iter().chain(link_hrefs(raw, true)) {
+                let Some(path) = resolve(base, &named) else { continue };
+                if !path.is_empty() && path != SDK_FILE && !loaded.files.contains_key(&path) {
+                    c.error("missing-file", Some(rel), None, format!("The page names \"{named}\" but it is not in the dashboard folder (or its name starts with a dot, which the host never serves)."));
                 }
             }
         }
@@ -728,37 +1113,42 @@ fn check_code(loaded: &Folder, declared: &[String], listens: bool, registry: &Re
 
     // Text with comments blanked, for the number checks (honesty, not security).
     let blanked: Vec<(&str, String, Kind)> = sources.iter().map(|(rel, t, k)| (*rel, blank_comments(t, *k), *k)).collect();
-    let all_js: Vec<(&str, &str, usize)> = blanked
+    let all_js: Vec<(&str, &str, usize, usize)> = blanked
         .iter()
-        .flat_map(|(rel, t, k)| match k {
-            Kind::Js => vec![(*rel, t.as_str(), 0)],
-            Kind::Html => inline_scripts(t).into_iter().map(|(at, body)| (*rel, body, at)).collect(),
-            Kind::Css => vec![],
+        .flat_map(|(rel, t, k)| {
+            let lines = Lines::new(t);
+            match k {
+                Kind::Js => vec![(*rel, t.as_str(), 0, 0)],
+                Kind::Html => inline_scripts(t).into_iter().map(|(at, body)| (*rel, body, at, lines.at(at) - 1)).collect(),
+                Kind::Css => vec![],
+            }
         })
         .collect();
-    let file_text = |rel: &str| blanked.iter().find(|(r, _, _)| *r == rel).map(|(_, t, _)| t.as_str()).unwrap_or("");
 
-    let query_re = Regex::new(r#"\bgovbot\s*\.\s*query\s*\(\s*(?:["']([^"']*)["'])?"#).expect("static pattern");
-    let show_re = Regex::new(r"\bgovbot\s*\.\s*show\s*\(").expect("static pattern");
-    let any_query = all_js.iter().any(|(_, t, _)| query_re.is_match(t));
-    let any_show = all_js.iter().any(|(_, t, _)| show_re.is_match(t));
+    lazy_re!(QUERY, r#"\bgovbot\s*\.\s*query\s*\(\s*(?:["']([^"']*)["'])?"#);
+    lazy_re!(SHOW, r"\bgovbot\s*\.\s*show\s*\(");
+    let any_query = all_js.iter().any(|(_, t, _, _)| QUERY.is_match(t));
+    let any_show = all_js.iter().any(|(_, t, _, _)| SHOW.is_match(t));
     if any_query && !any_show {
         c.error("uncited-number", None, None, "The dashboard reads data with govbot.query but never calls govbot.show. Every number, row and chart point must go through govbot.show(el, value, rows) so it gets a source button.");
     }
 
     // A number written to the page by hand: the right-hand side is a count, a total or a format call.
-    let assign = Regex::new(r"\.(?:textContent|innerText|innerHTML)\s*=\s*([^;\n]+)").expect("static pattern");
-    let numeric = Regex::new(r"\.length\b|\.total\b|\btotal\b|\.count\b|\bcount\b|toLocaleString|toFixed|\bNumber\(|parseInt|parseFloat|\bMath\.|\.reduce\(|^\s*-?[0-9][0-9.,]*\s*$").expect("static pattern");
-    let wants_settings = Regex::new(r#"\bgovbot\s*\.\s*settings\s*\(|\.on\(\s*["']settings["']"#).expect("static pattern");
-    for (rel, js, at) in &all_js {
-        let base_line = if *at == 0 { 0 } else { line_of(file_text(rel), *at) - 1 };
-        for m in assign.captures_iter(js) {
-            if numeric.is_match(&m[1]) {
-                c.error("uncited-number", Some(rel), Some(base_line + line_of(js, m.get(0).unwrap().start())), format!("A number is written to the page by hand ({}). Use govbot.show(el, value, rows) so it carries its source.", m[1].trim()));
+    lazy_re!(ASSIGN, r"\.(?:textContent|innerText|innerHTML)\s*=\s*([^;\n]+)");
+    lazy_re!(
+        NUMERIC,
+        r"\.length\b|\.total\b|\btotal\b|\.count\b|\bcount\b|toLocaleString|toFixed|\bNumber\(|parseInt|parseFloat|\bMath\.|\.reduce\(|^\s*-?[0-9][0-9.,]*\s*$"
+    );
+    lazy_re!(WANTS_SETTINGS, r#"\bgovbot\s*\.\s*settings\s*\(|\.on\(\s*["']settings["']"#);
+    for (rel, js, _at, base_line) in &all_js {
+        let lines = Lines::new(js);
+        for m in ASSIGN.captures_iter(js) {
+            if NUMERIC.is_match(&m[1]) {
+                c.error("uncited-number", Some(rel), Some(base_line + lines.at(m.get(0).unwrap().start())), format!("A number is written to the page by hand ({}). Use govbot.show(el, value, rows) so it carries its source.", m[1].trim()));
             }
         }
-        for m in query_re.captures_iter(js) {
-            let line = base_line + line_of(js, m.get(0).unwrap().start());
+        for m in QUERY.captures_iter(js) {
+            let line = base_line + lines.at(m.get(0).unwrap().start());
             let Some(cat) = m.get(1) else {
                 c.warn("dynamic-catalog", Some(rel), Some(line), "govbot.query is given a catalog that is not a plain string, so this check cannot tell whether dashboard.json declares it. Use the catalog id as text.");
                 continue;
@@ -768,12 +1158,12 @@ fn check_code(loaded: &Folder, declared: &[String], listens: bool, registry: &Re
                 c.error("undeclared-catalog", Some(rel), Some(line), format!("govbot.query(\"{cat}\") but \"{cat}\" is not under \"catalogs\" in dashboard.json. The host would answer not-declared."));
             } else if let (Some(ty), Ok(reg)) = (query_type(&js[m.get(0).unwrap().end()..]), registry) {
                 let known = reg.0.get(cat).filter(|t| !t.is_empty());
-                if let Some(types) = known.filter(|t| !t.iter().any(|x| *x == ty)) {
+                if let Some(types) = known.filter(|t| !t.contains(&ty)) {
                     c.error("bad-type", Some(rel), Some(line), format!("catalog \"{cat}\" has no record type \"{ty}\". Its types: {}. The host would answer bad-type.", types.join(", ")));
                 }
             }
         }
-        if !listens && wants_settings.is_match(js) {
+        if !listens && WANTS_SETTINGS.is_match(js) {
             c.warn("settings-not-listened", Some(rel), None, "The dashboard asks for settings but dashboard.json has no \"listens\". The host will send nothing: add \"location\" or \"issues\".");
         }
     }
@@ -785,42 +1175,46 @@ fn check_code(loaded: &Folder, declared: &[String], listens: bool, registry: &Re
     }
 }
 
+lazy_re!(HIDE, r"(?is)<(script|style|head|title|svg)\b.*?</(?:script|style|head|title|svg)>");
+lazy_re!(BARE_NUMBER, r"(?s)>\s*([+-]?\$?[0-9][0-9,]*(?:\.[0-9]+)?%?)\s*<");
+lazy_re!(ANY_TAG, r"(?s)<[^>]*>");
+lazy_re!(ANY_ENTITY, r"&#?[A-Za-z0-9]+;");
+lazy_re!(NUMBER_WORD, r"\b[0-9][0-9,]*(?:\.[0-9]+)?(?:st|nd|rd|th)?\b");
+lazy_re!(H1, r"(?i)<h1\b");
+lazy_re!(IMG, r"(?is)<img\b[^>]*>");
+lazy_re!(ALT, r"(?i)\balt\s*=");
+
 fn check_html(rel: &str, text: &str, c: &mut Collector) {
     // Visible text only: scripts, styles and the head are not on the page.
-    let hide = Regex::new(r"(?is)<(script|style|head|title|svg)\b.*?</(?:script|style|head|title|svg)>").expect("static pattern");
-    let page = hide.replace_all(text, |caps: &regex::Captures| blank(&caps[0])).into_owned();
+    let page = HIDE.replace_all(text, |caps: &regex::Captures| blank(&caps[0])).into_owned();
+    let lines = Lines::new(&page);
 
     // An element whose whole text is a bare number, written into the page by hand.
-    let bare = Regex::new(r"(?s)>\s*([+-]?\$?[0-9][0-9,]*(?:\.[0-9]+)?%?)\s*<").expect("static pattern");
-    for m in bare.captures_iter(&page) {
+    for m in BARE_NUMBER.captures_iter(&page) {
         let n = &m[1];
         if is_year(n) {
             continue;
         }
-        c.error("uncited-number", Some(rel), Some(line_of(&page, m.get(1).unwrap().start())), format!("The number {n} is written into the page. A number must be put on the page with govbot.show(el, value, rows) so it carries its source."));
+        c.error("uncited-number", Some(rel), Some(lines.at(m.get(1).unwrap().start())), format!("The number {n} is written into the page. A number must be put on the page with govbot.show(el, value, rows) so it carries its source."));
     }
 
     // Numbers inside sentences: not always data, so this only asks.
-    let tag = Regex::new(r"(?s)<[^>]*>").expect("static pattern");
-    let entity = Regex::new(r"&#?[A-Za-z0-9]+;").expect("static pattern");
-    let words = tag.replace_all(&page, |caps: &regex::Captures| blank(&caps[0])).into_owned();
-    let words = entity.replace_all(&words, " ").into_owned();
-    let number = Regex::new(r"\b[0-9][0-9,]*(?:\.[0-9]+)?(?:st|nd|rd|th)?\b").expect("static pattern");
-    for m in number.find_iter(&words) {
+    let words = ANY_TAG.replace_all(&page, |caps: &regex::Captures| blank(&caps[0])).into_owned();
+    let words = ANY_ENTITY.replace_all(&words, " ").into_owned();
+    for m in NUMBER_WORD.find_iter(&words) {
         let n = m.as_str();
         if ["st", "nd", "rd", "th"].iter().any(|s| n.ends_with(s)) || is_year(n) {
             continue;
         }
-        c.warn("number-in-text", Some(rel), Some(line_of(&words, m.start())), format!("The number {n} is written in the text. If it comes from data, put it on the page with govbot.show so it has a source."));
+        c.warn("number-in-text", Some(rel), Some(lines.at(m.start())), format!("The number {n} is written in the text. If it comes from data, put it on the page with govbot.show so it has a source."));
     }
 
-    if !Regex::new(r"(?i)<h1\b").unwrap().is_match(&page) {
+    if !H1.is_match(&page) {
         c.warn("no-heading", Some(rel), None, "The page has no <h1>. Give it a real heading.");
     }
-    let has_alt = Regex::new(r"(?i)\balt\s*=").expect("static pattern");
-    for m in Regex::new(r"(?is)<img\b[^>]*>").unwrap().find_iter(&page) {
-        if !has_alt.is_match(m.as_str()) {
-            c.warn("img-no-alt", Some(rel), Some(line_of(&page, m.start())), "An <img> has no alt text.");
+    for m in IMG.find_iter(&page) {
+        if !ALT.is_match(m.as_str()) {
+            c.warn("img-no-alt", Some(rel), Some(lines.at(m.start())), "An <img> has no alt text.");
         }
     }
 }

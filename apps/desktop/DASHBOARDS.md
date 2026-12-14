@@ -76,21 +76,85 @@ already publish (`schemas/*.data.json`). Every dataset uses the standard fields 
 
 ## 3. The bridge
 
-A dashboard runs in `<iframe sandbox="allow-scripts">` served from `govbot-dash://<id>/` with
-`default-src govbot-dash://<id>; script-src govbot-dash://<id> 'unsafe-inline'; style-src govbot-dash://<id> 'unsafe-inline'; img-src govbot-dash://<id> data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`
-(`<id>` is the dashboard's own id, so one dashboard cannot load another's scripts).
-It has no network, no same-origin access and no Tauri IPC. It talks to the host only with
+A dashboard runs in `<iframe sandbox="allow-scripts">` served from `govbot-dash://<id>/` (on
+Windows, where WebView2 serves custom schemes as `*.localhost`: `http://govbot-dash.localhost/<id>/`).
+`src-tauri/src/dash_frame.rs` serves the files, only from the dashboard's folder (no `..`, hidden
+names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard_frame_url`).
+
+- **One page.** A dashboard is one HTML page (`entry`, default `index.html`) and its assets. The
+  page loads only by the URL the host asks Rust for, which carries a one-time `?load=` token (good
+  for one request, for that page, for 60 seconds). Any later page load in the frame, including a
+  link to `details.html` in the same folder, `?tab=2` or `location.reload()`, is treated as the
+  dashboard trying to leave: the host removes the frame and offers Reload. Use tabs or sections
+  inside the one page instead.
+- **The page's CSP** names only that dashboard (`<me>` below), so one dashboard can't load
+  another's files:
+  `default-src <me>; script-src <me> 'unsafe-inline'; style-src <me> 'unsafe-inline'; img-src <me> data:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'`.
+  Every other response (scripts, styles, pictures, refusals) gets
+  `default-src 'none'; style-src 'unsafe-inline'; img-src data:`, so an `.svg` opened on its own
+  runs nothing. Every response also has `X-DNS-Prefetch-Control: off`, `nosniff`, `no-store` and
+  `Access-Control-Allow-Origin: *` (the frame's origin is opaque, and `<script type="module">` is
+  fetched in CORS mode: without it a module never runs).
+- **The window's CSP** has `frame-src govbot-dash:` (`tauri.conf.json`), and on Windows
+  `frame-src http://govbot-dash.localhost` (`tauri.windows.conf.json`), so a frame can't navigate
+  to any other site. The window's navigation hook (`dash_frame::allow_navigation`) allows only the
+  app, `about:blank` and dashboard pages, and the `.localhost` names only on Windows.
+- **No Tauri IPC.** Tauri counts `govbot-dash` as one of the app's own origins on every platform,
+  and app commands from its own origins skip the ACL, so capabilities guard nothing here. What
+  keeps a dashboard frame from the app's commands is engine and wry behaviour:
+  - Mac and Linux: Tauri's scripts and its invoke key go to the main frame only, and Tauri drops a
+    message without the key.
+  - Windows: WebView2 injects `invoke` and the key into every frame, but wry listens only to the
+    top-level WebView2 message event, never a frame's, so a frame's message never reaches Tauri.
+  - Everywhere: the IPC `fetch` is blocked by the page's `connect-src 'none'` (and Tauri can't
+    parse the frame's `Origin: null`).
+
+  Because an update could change any of that, `src-tauri/tests/dash_ipc.rs` checks it on every
+  Desktop build on each platform: the app's real config, a real webview, and a dashboard frame
+  (and a `srcdoc` child it makes) calling a command by every IPC route, the real key replayed
+  included; no call may reach Rust (`GOVBOT_DASH_IPC_TEST=1 cargo test --test dash_ipc`; it opens
+  a window). A unit test pins tauri, tauri-runtime-wry and wry in `Cargo.lock` so a bump stops
+  until that probe has run again. Also never give a capability `remote` URLs matching
+  `govbot-dash` or any `localhost` host (a test checks): harmless today, a door later.
+- **No WebRTC, as far as the engine allows.** `connect-src` doesn't cover WebRTC or WebTransport,
+  and no shipping engine enforces `webrtc 'block'`:
+  - a dashboard that names `RTCPeerConnection`, `RTCDataChannel` or `WebTransport` in any file
+    (escaped forms and UTF-16 included) does not run at all: Rust refuses its page, the host says
+    why;
+  - a Tauri init script runs first in every frame (the dashboard's page and any `srcdoc` child it
+    makes) and sets those constructors and `webkitRTCPeerConnection` to `undefined`,
+    non-configurable, so a name built at run time finds nothing;
+  - Linux turns WebKitGTK's own WebRTC setting off. Mac and Windows have no such switch, and a
+    `<link rel=preconnect>` can still open a connection there. So on Mac and Windows a dashboard
+    could still reach the network by a way none of this sees. The only private things a dashboard
+    gets are districts and preset issues; the host can withhold those from dashboards that aren't
+    Govbot's own (`settings_withheld`, the `WITHHOLD_SETTINGS_FROM_UNTRUSTED` switch in
+    `dash_frame.rs`, off until decided).
+
+A dashboard has no same-origin access and no Tauri IPC. It talks to the host only with
 `postMessage`, through `govbot.js` (ship it in every dashboard; never hand-roll the messages).
 
-What the host must also do, because `dash check` reads text and cannot promise anything about what a
-browser runs:
+What `govbot dash check` relies on the host for. The check reads text, and a clean result means
+"nothing found", never "proven": plain code that builds a forbidden thing in pieces passes it, so
+the host's duties above are the fence and the check is the early, plain-worded warning:
 
-- Serve every text file with `Content-Type: ...; charset=utf-8` and `X-Content-Type-Options: nosniff`,
-  so the browser reads the same text the check read (the check rejects other charsets and NUL/ESC bytes).
-- Block WebRTC (`webrtc 'block'` in the webview's policy, or turn it off where the webview allows):
-  `connect-src 'none'` does not cover it. Turn off DNS prefetch and preconnect too: in WebView2 a
-  `<link rel=dns-prefetch|preconnect>` is not stopped by the CSP, and script can build one.
-- Refuse every navigation of the frame away from `govbot-dash://<id>/` (see the end of this section).
+- **Same text.** The host serves HTML, JS, CSS, text and Markdown as UTF-8 (`charset=utf-8`) with
+  `nosniff`, so the browser reads the text the check read. The check rejects a charset other than
+  UTF-8 and NUL or ESC bytes (`bad-encoding`), and reads UTF-16 files that have a byte-order mark
+  as a browser would.
+- **Same files.** The host serves no name that starts with a dot, so the check skips them too
+  (`.DS_Store`, `.git`, `.claude`) and reports a page that names one (`missing-file`). `Thumbs.db`
+  and `desktop.ini` are read only if a page names them.
+- **WebRTC and popups.** A page that names `RTCPeerConnection`, `RTCDataChannel` or
+  `WebTransport` is `uses-webrtc`, and the host does not run it; a name built at run time is made
+  harmless by the host's first script, not by the check. The sandbox has no `allow-popups`, so
+  `window.open` finds nothing; the check still flags the literal.
+- **Prefetch and preconnect.** `X-DNS-Prefetch-Control: off` stops `dns-prefetch` only, and on Mac
+  and Windows nothing stops `<link rel=preconnect>` (see the WebRTC bullet). The check refuses the
+  literal words `prefetch`, `preconnect` and `prerender` and addresses built in pieces
+  (`"https://" + host`); a link built from other pieces is not caught.
+- **No navigation.** The host refuses every navigation of the frame away from its page (the end of
+  this section).
 
 Every message is an object with `govbot: 1`. Requests carry an `id` (a string the dashboard
 picks); the host answers each with the same `id`:
@@ -167,24 +231,33 @@ shown with a source. `govbot dash check <folder> [--catalogs FILE] [--json]` che
   loads it.
 - **Code:** read from the text, comments and strings included (they cannot be told apart from
   code by a scan, and a hiding trick aims at exactly that). Errors: `fetch(`, `XMLHttpRequest`,
-  `WebSocket`, `EventSource`, `sendBeacon`, `importScripts`, WebRTC, WebTransport; any `http(s)://`
-  or `//host` address (XML namespaces aside); hand-written `postMessage` or `window.parent`;
-  navigation: `window.open`, `location` changes, `top`/`parent` access, `navigation.navigate`, a
-  meta refresh; a `govbot.query` for a catalog `dashboard.json` does not declare. A bare `open(` or
-  `location` counts only in script text (a script, an `on...=` attribute, a `javascript:` address),
-  so a sentence or a `data-location` attribute is fine; a variable of your own called `location`
-  or `open` declared inside a function (or with `let`/`const`) is fine too, but a top-level
-  `var location` is the page's own `location` and is an error. Entities (`&#104;`) and `\u0068`
-  escapes are decoded before the scan. A file with a NUL or ESC character, or a charset other
+  `WebSocket`, `EventSource`, `sendBeacon`, `importScripts`, `prefetch`/`preconnect`/`prerender`
+  (`uses-network`); `RTCPeerConnection`, `RTCDataChannel`, `WebTransport` (`uses-webrtc`); any
+  `http(s)://` or `//host` address, or one built as `"https://" + host` (XML namespaces aside);
+  hand-written `postMessage` or `window.parent`; navigation: `window.open`, `window["location"]`,
+  `top`/`parent` access, `navigation.navigate`, `http-equiv=refresh` in any case or set by script,
+  and the page's own `location` assigned, called or indexed; a `govbot.query` for a catalog
+  `dashboard.json` does not declare. `location` is read as code, with its scope: a variable of your
+  own called `location`, declared inside a function (as `var`, `let`, `const` or a parameter) or
+  with `let`/`const`, is fine, but a top-level `var location`, or a `var` inside an `if`/`try`
+  block, is the page's own and is an error. A bare `open(` is not flagged (the sandbox has no
+  popups), so a sentence like "open (in committee)" or a method called `open` is fine. Script text
+  is every `<script>` body (even one with `src`), `on...=` value and `javascript:` value, read
+  whole. Entities (`&#104;`), `\u0068`, `\x68` and octal escapes are decoded before the scan; tags
+  are read as a browser tokenizes them. A file with a NUL or ESC character, or a charset other
   than UTF-8, is `bad-encoding`.
-  Every file in the folder is read, whatever its extension, except plain pictures, fonts, media and
-  notes (`.md`, `.txt`: a copy of the guides or a `REQUEST.md` is not code) unless a page names one
-  as a script (`<script src>`) or a stylesheet (`<link rel=stylesheet|modulepreload>`; a favicon or
-  a preloaded font is not read). A file that cannot be read, is over 2 MiB, is a link or a pipe is an
-  error, not a skip, and links and pipes are never opened. UTF-16 files are decoded as a browser would.
+  Every file in the folder is read, whatever its extension, except plain pictures, fonts, media,
+  notes (`.md`, `.txt`: a copy of the guides or a `REQUEST.md` is not code), `Thumbs.db`,
+  `desktop.ini` and names that start with a dot (the host serves none), unless a page names one as
+  a script (`<script src>`) or a stylesheet (`<link rel=stylesheet|modulepreload>`; a favicon or
+  a preloaded font is not read). A script or stylesheet the page names that is not in the folder
+  is `missing-file`. A file that cannot be read, a folder that cannot be listed, a file over
+  2 MiB, a folder over 20 MiB or 2000 files, a link or a pipe is an error, not a skip, and links
+  and pipes are never opened. At most 25 findings are kept per rule and file. UTF-16 files are
+  decoded as a browser would.
   **The check catches the literal forms only.** Plain code that builds the same thing in pieces (a
-  script-made `<a>` and `.click()`, `location` reached through a variable, an address split in a way
-  the scan does not join) passes; the host's navigation guard and the CSP are the real fence.
+  script-made `<a>` and `.click()`, `self["RTCPeer" + "Connection"]`, an address split in a way the
+  scan does not join) passes; the host's guards and the CSP are the real fence.
 - **Numbers** ("every number goes through `govbot.show`"), read from text, not proven: an error
   when the page calls `govbot.query` but never `govbot.show`, writes a count or total into the
   page by hand (`textContent = rows.length`), or has an element whose whole text is a bare
