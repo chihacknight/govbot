@@ -237,6 +237,15 @@ jobs:
       - name: Backend tests
         working-directory: apps/desktop/src-tauri
         run: cargo test
+      # WebView2 puts Tauri's scripts, invoke included, into every frame, so on Windows only the
+      # capabilities keep a dashboard from calling the app. This opens the real window and fails
+      # if any call from a dashboard frame reaches Rust (src-tauri/tests/dash_ipc.rs).
+      - name: A dashboard frame can't call the app
+        working-directory: apps/desktop/src-tauri
+        timeout-minutes: 10
+        env:
+          GOVBOT_DASH_IPC_TEST: "1"
+        run: cargo test --test dash_ipc
       - name: Build the installer (unsigned, not uploaded)
         working-directory: apps/desktop
         run: npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
