@@ -20,9 +20,11 @@
 //!    back once, as its passage fused highest. These settings measured best overall on question
 //!    sets over Illinois, California, Congress and Wyoming (Dec 2026).
 //!
-//!    Repos with no vectors yet are searched by BM25 alone inside the fusion (their passages
-//!    can only earn the BM25 share), and a caveat says so. With no vectors anywhere, or no
-//!    model downloaded, the answer is BM25 alone (`mode: bm25`).
+//!    Meaning is used only when every repo searched has all its vectors. Fusing a part would
+//!    tilt the ranking: only passages with a vector earn the meaning share, and vectors are
+//!    built in folder order, so at 10% done the top results were all early House bills and the
+//!    best matches fell to ~90th (Illinois, Dec 2026). Until then, and with no model, the
+//!    answer is BM25 alone (`mode: bm25`) and a caveat says why.
 //!
 //! **BM25**, for each query term in a passage:
 //!
@@ -330,16 +332,25 @@ fn rank_dense(
     load_embedder: EmbedderLoader,
     caveats: &mut Vec<String>,
 ) -> Result<Option<Vec<Hit>>> {
-    // Repos with bill text but no vectors (a repo with no text needs none).
-    let without: Vec<String> = sources.iter().filter(|s| s.vectors.is_none() && s.index.meta.docs > 0).map(|s| s.repo.clone()).collect();
-    if sources.iter().all(|s| s.vectors.is_none()) {
-        if !without.is_empty() {
-            caveats.push(format!(
-                "Searched by keywords only: no passage vectors yet for {}, so passages that say the same thing in other words are missed. `govbot index bills` makes them.",
-                without.join(", ")
-            ));
-        }
+    // Repos with bill text whose vectors aren't all made (a repo with no text needs none).
+    let unfinished: Vec<String> = sources
+        .iter()
+        .filter(|s| s.index.meta.docs > 0)
+        .filter_map(|s| match &s.vectors {
+            None => Some(format!("{} (none yet)", s.repo)),
+            Some(v) if v.meta.done < v.meta.docs => Some(format!("{} ({} of {})", s.repo, v.meta.done, v.meta.docs)),
+            Some(_) => None,
+        })
+        .collect();
+    if !unfinished.is_empty() {
+        caveats.push(format!(
+"Searched by keywords only: search by meaning waits until every passage searched has a vector, and these don't yet: {}. Passages that say the same thing in other words are missed until `govbot index bills` finishes them.",
+            unfinished.join(", ")
+        ));
         return Ok(None);
+    }
+    if sources.iter().all(|s| s.vectors.is_none()) {
+        return Ok(None); // no bill text anywhere
     }
     // A model that is missing or won't load or run (a damaged model.onnx) costs meaning search,
     // never the answer: the keyword index is complete without it.
@@ -365,29 +376,20 @@ fn rank_dense(
     if !cut.is_empty() {
         caveats.push("The question was longer than the model reads (256 tokens); its meaning was taken from the start.".to_string());
     }
-    if !without.is_empty() {
-        caveats.push(format!(
-            "{} {} no passage vectors yet, so {} searched by keywords only.",
-            without.join(", "),
-            if without.len() == 1 { "has" } else { "have" },
-            if without.len() == 1 { "it was" } else { "they were" }
-        ));
+    // Vectors from another model can't be compared with this question's, so the same rule.
+    let other: Vec<String> = sources
+        .iter()
+        .filter_map(|s| s.vectors.as_ref().filter(|v| v.meta.model != embedder.model() || v.meta.dims != embedder.dims()).map(|v| format!("{} ({})", s.repo, v.meta.model)))
+        .collect();
+    if !other.is_empty() {
+        caveats.push(format!("Searched by keywords only: the passage vectors of {} were made by another model than {}.", other.join(", "), embedder.model()));
+        return Ok(None);
     }
 
     let mut hits = Vec::new();
     for (i, source) in sources.iter_mut().enumerate() {
         let Some(mut v) = source.vectors.take() else { continue };
         let (repo, meta) = (source.repo.clone(), v.meta.clone());
-        if meta.model != embedder.model() || meta.dims != embedder.dims() {
-            caveats.push(format!("{repo}'s vectors were made by {}, not {}; it was searched by keywords only.", meta.model, embedder.model()));
-            continue;
-        }
-        if meta.done < meta.docs {
-            caveats.push(format!(
-                "Only {} of {repo}'s {} passages have vectors so far; the rest can only be found by keywords. `govbot index bills` carries on.",
-                meta.done, meta.docs
-            ));
-        }
         if meta.truncated > 0 {
             caveats.push(format!(
                 "{} of {repo}'s passages were longer than the model reads; their meaning comes from their start.",

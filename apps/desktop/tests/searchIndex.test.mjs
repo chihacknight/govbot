@@ -23,7 +23,7 @@ test("a state is searchable once every repo with text has its meaning index", ()
 
 test("words first, meaning as it comes", () => {
   const s = status([repo("usa-legislation", "usa", ready(43008, 501540))]);
-  assert.deepEqual(searchableFor(s, "usa"), { state: "words", text: "Searchable by words, by meaning 8%" });
+  assert.deepEqual(searchableFor(s, "usa"), { state: "words", text: "Searchable by words; by meaning when finished (8%)" });
   const none = status([repo("wy-legislation", "wy", { index: "ready", bills: 3, passages: 9, vectors: null })]);
   assert.deepEqual(searchableFor(none, "wy"), { state: "words", text: "Searchable by words" });
 });

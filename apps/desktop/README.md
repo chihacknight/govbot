@@ -70,7 +70,7 @@ version and whether it is the app's own. The app, the CLI and the Claude extensi
   `~/.govbot/desktop-settings.json`) until **Resume**. A download during a build asks for one more
   run when it ends. Quitting the app or changing folder kills the job; that is safe, and the next
   run carries on. The line under the Data heading and each tile's "Searchable by Claude" /
-  "Searchable by words, by meaning 40%" / "Not searchable yet" come from `govbot index status`
+  "Searchable by words; by meaning when finished (40%)" / "Not searchable yet" come from `govbot index status`
   (repos grouped by its `jurisdiction`) plus what only the app knows (it runs the job, it was
   paused, the job's latest line, a failure's last lines). A build started from a terminal is
   shown as running but has no Stop here. Events in the log: `index_started`, `index_finished`,

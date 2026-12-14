@@ -78,8 +78,12 @@ test("a state with no or partial meaning index is named as searched by words", (
   const none = summarizePassages(response("bm25", [passage("SB3530")], null));
   assert.match(none, /ranked by its words only/);
   assert.match(none, /il-legislation: .* searched by words only \(no meaning index yet\)\./);
-  const partial = summarizePassages(response("hybrid", [passage("SB3530")], { done: 43008, docs: 501540 }));
-  assert.match(partial, /searched by words, and by meaning for 8% of its passages so far\./);
+  // Meaning waits for a complete index (a part would rank its own bills first).
+  const partial = summarizePassages(response("bm25", [passage("SB3530")], { done: 43008, docs: 501540 }));
+  assert.match(partial, /ranked by its words only/);
+  assert.match(partial, /il-legislation: .* searched by words only \(its meaning index is 8% built\)\./);
+  const complete = summarizePassages(response("hybrid", [passage("SB3530")]));
+  assert.match(complete, /il-legislation: .* searched by words and meaning\./);
 });
 
 test("a repo left out of the search says so", () => {

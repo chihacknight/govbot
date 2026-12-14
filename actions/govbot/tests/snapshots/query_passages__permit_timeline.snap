@@ -5,7 +5,7 @@ expression: out
 {
   "caveats": [
     "gu-legislation has 5 bills but no bill text in this download yet (titles and summaries only), so nothing in it can match here; `govbot query` searches its titles.",
-    "Searched by keywords only: no passage vectors yet for wy-legislation, so passages that say the same thing in other words are missed. `govbot index bills` makes them.",
+    "Searched by keywords only: search by meaning waits until every passage searched has a vector, and these don't yet: wy-legislation (none yet). Passages that say the same thing in other words are missed until `govbot index bills` finishes them.",
     "1 of these passages comes from a document that marks changes with strikethrough and underline (\"redline\": true). Plain text loses that, so deleted and added words run together (\"fourth Monday in May March 1\"): don't quote such a phrase as the law, and point to the official page for what changed.",
     "Ranked by keywords (BM25), top 1000 passages; one passage per bill.",
     "Passages are excerpts of each bill's most final version (enrolled, else engrossed, else introduced); amendments are not searched."

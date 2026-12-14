@@ -1192,7 +1192,7 @@ export function summarizePassages(response: PassagesResponse, reposDir?: string)
 
   lines.push("Searched:");
   for (const entry of response.coverage) {
-    for (const repo of entry.repos) lines.push(`  ${passageIndexLine(repo)}`);
+    for (const repo of entry.repos) lines.push(`  ${passageIndexLine(repo, mode)}`);
   }
 
   pushCaveats(lines, response.caveats);
@@ -1217,7 +1217,9 @@ export function summarizePassages(response: PassagesResponse, reposDir?: string)
   return lines.join("\n");
 }
 
-function passageIndexLine(repo: PassageIndex): string {
+/** Meaning is used only once every searched repo's index is complete (the CLI's rule), so a
+ * repo whose own index is complete can still have been searched by words alone. */
+function passageIndexLine(repo: PassageIndex, mode: PassagesResponse["query"]["mode"]): string {
   if (repo.index === "missing") return `${repo.repo}: NOT searched, its text isn't indexed yet.`;
   if (repo.index === "unreadable") return `${repo.repo}: NOT searched, its index can't be read.`;
   const bills =
@@ -1228,8 +1230,10 @@ function passageIndexLine(repo: PassageIndex): string {
   const how = !v
     ? "by words only (no meaning index yet)"
     : v.done < v.docs
-      ? `by words, and by meaning for ${percent(v.done, v.docs)} of its passages so far`
-      : "by words and meaning";
+      ? `by words only (its meaning index is ${percent(v.done, v.docs)} built)`
+      : mode === "bm25"
+        ? "by words only"
+        : "by words and meaning";
   const outdated = repo.index === "outdated" ? "; index older than the data" : "";
   return `${repo.repo}:${bills}, searched ${how}${outdated}.`;
 }

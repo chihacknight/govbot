@@ -42,7 +42,8 @@ export function searchableFor(status: IndexStatus | null, code: string): Searcha
   const allDone = withText.every((r) => r.vectors && r.vectors.docs > 0 && r.vectors.done >= r.vectors.docs);
   const outdated = repos.some((r) => r.index === "outdated") ? "; newest bills not yet" : "";
   if (allDone) return { state: "ready", text: `Searchable by Claude${outdated}` };
-  const meaning = done > 0 && docs > 0 ? `, by meaning ${percent(done, docs)}` : "";
+  // Search uses meaning only once it is finished (a part would rank its own bills first).
+  const meaning = done > 0 && docs > 0 ? `; by meaning when finished (${percent(done, docs)})` : "";
   return { state: "words", text: `Searchable by words${meaning}${outdated}` };
 }
 

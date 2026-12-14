@@ -155,7 +155,8 @@ fn says_when_vectors_are_partial_or_missing() {
     let data = indexed_with_vectors();
     let wy = govbot::index::bills::build::current_dir(&data.path().join("index/wy-legislation/bills")).unwrap();
 
-    // Half done, as after a stop: the rest is found by keywords only, and the caveat says how many.
+    // Half done, as after a stop: keywords alone until all are made (only the passages with a
+    // vector would earn the meaning share, pushing the rest down), and the caveat says why.
     let mut done = std::fs::read(wy.join("vectors.done")).unwrap();
     done[8..].iter_mut().for_each(|b| *b = 0);
     std::fs::write(wy.join("vectors.done"), &done).unwrap();
@@ -163,16 +164,16 @@ fn says_when_vectors_are_partial_or_missing() {
     meta["done"] = 8.into();
     std::fs::write(wy.join("vectors.json"), meta.to_string()).unwrap();
     let out = passages(data.path(), &["--jurisdiction", "wy", "--text", "permits", "--limit", "50"]);
-    assert_eq!(out["query"]["mode"], "hybrid");
-    assert!(out["caveats"].to_string().contains("Only 8 of wy-legislation's 16 passages have vectors"), "{}", out["caveats"]);
+    assert_eq!(out["query"]["mode"], "bm25");
+    assert!(out["caveats"].to_string().contains("these don't yet: wy-legislation (8 of 16)."), "{}", out["caveats"]);
     let ranked_by_meaning = |r: &Value| r["scores"]["dense"].is_f64();
-    assert!(out["results"].as_array().unwrap().iter().any(ranked_by_meaning));
+    assert!(!out["results"].as_array().unwrap().iter().any(ranked_by_meaning));
 
     // None: keywords alone, saying so.
     std::fs::remove_file(wy.join("vectors.json")).unwrap();
     let out = passages(data.path(), &["--jurisdiction", "wy,gu", "--text", "permits"]);
     assert_eq!(out["query"]["mode"], "bm25");
-    assert!(out["caveats"].to_string().contains("no passage vectors yet for wy-legislation,"), "{}", out["caveats"]);
+    assert!(out["caveats"].to_string().contains("these don't yet: wy-legislation (none yet)."), "{}", out["caveats"]);
 
     // The next `index bills` fills them in. (The mocks have no commit, so their keyword index
     // is rebuilt every time; with nothing to carry over, every passage is embedded.)
