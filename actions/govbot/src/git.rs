@@ -434,6 +434,11 @@ fn clone_or_pull_target(
 
     let mut builder = RepoBuilder::new();
     builder.fetch_options(fetch_options);
+    // The files are written below, by `checkout_head`, inside the in-progress marker: a clone
+    // stopped while writing them is then known as one (`checkout::WRITING`).
+    let mut no_files = git2::build::CheckoutBuilder::new();
+    no_files.dry_run();
+    builder.with_checkout(no_files);
 
     // The Windows layout clones bare into <folder>/.git, and govbot writes the files
     // itself (see checkout.rs): git can't check out the ':' names there.
@@ -455,6 +460,8 @@ fn clone_or_pull_target(
     // After cloning, check if we need to set HEAD to main or master
     let repo = Repository::open(&target_dir)
         .map_err(|e| Error::Config(format!("Failed to open cloned repository: {}", e)))?;
+    // No files yet (see `with_checkout` above): marked until `checkout_head` writes them.
+    crate::checkout::begin_write(&repo)?;
 
     // Try to find the default branch (main or master)
     // Check local branches first
@@ -521,8 +528,8 @@ fn clone_or_pull_target(
             .map_err(|e| Error::Config(format!("Failed to checkout {}: {}", default_branch, e)))?;
         checked_out = true;
     }
-    // A normal clone has checked its files out already; the Windows layout writes them now.
-    if windows_layout && !checked_out {
+    // The clone wrote no files (see `with_checkout` above): write them now.
+    if !checked_out {
         checkout_head(&repo).map_err(|e| Error::Config(format!("Failed to write {}: {}", repo_path, e)))?;
     }
 
@@ -709,6 +716,7 @@ fn pull_repo_internal(repo: &Repository, token: Option<&str>, quiet: bool) -> Re
             repo.branch(target_local_branch, &commit_obj, false)?;
         }
 
+        crate::checkout::begin_write(repo)?;
         repo.set_head(&format!("refs/heads/{}", target_local_branch))
             .map_err(|e| {
                 Error::Config(format!(
@@ -727,8 +735,9 @@ fn pull_repo_internal(repo: &Repository, token: Option<&str>, quiet: bool) -> Re
         .map_err(|e| Error::Config(format!("Failed to analyze merge: {}", e)))?;
 
     if analysis.0.is_up_to_date() {
-        // Already up to date. On Windows the files may not be: finish a write that stopped.
-        if cfg!(windows) {
+        // Already up to date. The files may not be: finish a write that stopped (on Windows,
+        // where govbot writes them, `write_head` knows; elsewhere the in-progress marker says).
+        if cfg!(windows) || crate::checkout::write_unfinished(repo) {
             checkout_head(repo).map_err(|e| Error::Config(format!("Failed to write the files: {}", e)))?;
         }
         return Ok(false);
@@ -737,6 +746,7 @@ fn pull_repo_internal(repo: &Repository, token: Option<&str>, quiet: bool) -> Re
         let mut reference = head
             .resolve()
             .map_err(|e| Error::Config(format!("Failed to resolve HEAD: {}", e)))?;
+        crate::checkout::begin_write(repo)?;
         reference
             .set_target(fetch_commit.id(), "Fast-forward")
             .map_err(|e| Error::Config(format!("Failed to update reference: {}", e)))?;
@@ -756,13 +766,18 @@ fn pull_repo_internal(repo: &Repository, token: Option<&str>, quiet: bool) -> Re
     }
 }
 
-/// Make the files on disk match HEAD: git's own forced checkout, or on Windows govbot
-/// writes them (checkout.rs).
+/// Make the files on disk match HEAD: git's own forced checkout, or on Windows govbot writes
+/// them (checkout.rs). Inside the in-progress marker (`checkout::WRITING`): callers that move
+/// HEAD call [`crate::checkout::begin_write`] first, so the marker covers the move too. It is
+/// left in place if the write fails or is stopped.
 fn checkout_head(repo: &Repository) -> Result<()> {
+    crate::checkout::begin_write(repo)?;
     if cfg!(windows) {
-        return crate::checkout::write_head(repo);
+        crate::checkout::write_head(repo)?;
+    } else {
+        repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))?;
     }
-    Ok(repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))?)
+    crate::checkout::end_write(repo)
 }
 
 /// Pull a repository for a given locale
@@ -1166,6 +1181,67 @@ fn delete_folder(repo_name: &str, repos_dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod part_tests {
     use super::*;
+
+    /// A commit on `upstream`'s HEAD holding `file` with `text`.
+    fn commit_file(upstream: &Repository, file: &str, text: &str) {
+        let dir = upstream.workdir().unwrap();
+        std::fs::write(dir.join(file), text).unwrap();
+        let mut index = upstream.index().unwrap();
+        index.add_path(Path::new(file)).unwrap();
+        index.write().unwrap();
+        let tree = upstream.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::now("test", "test@example.com").unwrap();
+        let parent = upstream.head().ok().and_then(|h| h.peel_to_commit().ok());
+        let parents: Vec<&git2::Commit> = parent.iter().collect();
+        upstream.commit(Some("HEAD"), &sig, &sig, text, &tree, &parents).unwrap();
+    }
+
+    /// A clone or pull marks its write of the files while it lasts (`checkout::WRITING`), on
+    /// every platform, and one that was stopped is finished by the next update.
+    #[test]
+    fn a_write_of_the_files_is_marked_until_it_is_done() {
+        let dir = tempfile::tempdir().unwrap();
+        let upstream = Repository::init(dir.path().join("upstream")).unwrap();
+        commit_file(&upstream, "a.txt", "one");
+        let repos = dir.path().join("repos");
+        std::fs::create_dir_all(&repos).unwrap();
+        let target = RepoTarget {
+            url: format!("file://{}", dir.path().join("upstream").display()),
+            folder: "xx-legislation".into(),
+            path: "test/xx-legislation".into(),
+            optional: false,
+        };
+        let clone = repos.join("xx-legislation");
+        let head = |r: &Repository| r.head().unwrap().peel_to_commit().unwrap().id().to_string();
+
+        clone_or_pull_target(&target, &repos, None, true).unwrap();
+        let repo = Repository::open(&clone).unwrap();
+        assert_eq!(std::fs::read_to_string(clone.join("a.txt")).unwrap(), "one");
+        assert!(!crate::checkout::write_unfinished(&repo), "a finished clone leaves no marker");
+        assert_eq!(crate::index::files_commit(&clone), Some(head(&repo)));
+
+        // A pull stopped after moving HEAD, before the files were written.
+        commit_file(&upstream, "a.txt", "two");
+        let new = upstream.head().unwrap().peel_to_commit().unwrap().id();
+        let mut remote = repo.find_remote("origin").unwrap();
+        remote.fetch(&[] as &[&str], None, None).unwrap();
+        crate::checkout::begin_write(&repo).unwrap();
+        repo.head().unwrap().resolve().unwrap().set_target(new, "stopped pull").unwrap();
+        assert_eq!(std::fs::read_to_string(clone.join("a.txt")).unwrap(), "one", "files still the old commit's");
+        assert_eq!(crate::index::files_commit(&clone), None, "nothing caches a write in progress");
+
+        // The next update finds HEAD current, and finishes the write.
+        clone_or_pull_target(&target, &repos, None, true).unwrap();
+        assert_eq!(std::fs::read_to_string(clone.join("a.txt")).unwrap(), "two");
+        assert!(!crate::checkout::write_unfinished(&repo));
+        assert_eq!(crate::index::files_commit(&clone), Some(new.to_string()));
+
+        // An ordinary pull leaves no marker either.
+        commit_file(&upstream, "a.txt", "three");
+        clone_or_pull_target(&target, &repos, None, true).unwrap();
+        assert_eq!(std::fs::read_to_string(clone.join("a.txt")).unwrap(), "three");
+        assert!(!crate::checkout::write_unfinished(&repo));
+    }
 
     #[test]
     fn the_token_goes_only_to_github_com() {

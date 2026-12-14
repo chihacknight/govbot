@@ -23,6 +23,31 @@ use std::path::{Component, Path, PathBuf};
 /// In `.git`: the commit the files on disk match, written after they all are.
 pub(crate) const MARKER: &str = "govbot-written";
 
+/// In `.git`, on every platform: a write of the files has begun and not finished. Made before a
+/// pull or clone moves HEAD or writes a file, removed once the checkout is done; left behind by
+/// one that was stopped, until the next `govbot clone`/`update` writes the files again. Readers
+/// that cache what they read (`index::files_commit`) don't, while it is there.
+pub(crate) const WRITING: &str = "govbot-writing";
+
+/// Marks a write of `repo`'s files as begun (see [`WRITING`]).
+pub fn begin_write(repo: &Repository) -> Result<()> {
+    std::fs::write(repo.path().join(WRITING), format!("{}\n", std::process::id()))?;
+    Ok(())
+}
+
+/// Marks it finished.
+pub fn end_write(repo: &Repository) -> Result<()> {
+    match std::fs::remove_file(repo.path().join(WRITING)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Whether a write of `repo`'s files began and never finished.
+pub fn write_unfinished(repo: &Repository) -> bool {
+    repo.path().join(WRITING).exists()
+}
+
 /// The folder the files go in: the one holding `.git`.
 fn workdir(repo: &Repository) -> Result<PathBuf> {
     repo.path()
