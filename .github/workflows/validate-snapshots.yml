@@ -34,7 +34,8 @@ jobs:
           MODULES=(
             "report-publisher:actions/report-publisher"
             "pipeline-manager:actions/pipeline-manager"
-            "govbot:actions/govbot actions/pipeline-manager/jurisdictions.yml actions/pipeline-manager/archive-repos.json"
+            # dashboards/ (ready-made) and the SDK are run through `govbot dash check` by tests/dash_check.rs
+            "govbot:actions/govbot actions/pipeline-manager/jurisdictions.yml actions/pipeline-manager/archive-repos.json dashboards apps/desktop/dashboards/sdk"
             "format:actions/format"
             "scrape:actions/scrape"
             "state-auditor:actions/state-auditor actions/pipeline-manager/jurisdictions.py"

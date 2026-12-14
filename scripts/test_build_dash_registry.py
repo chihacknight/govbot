@@ -70,6 +70,14 @@ class Registry(unittest.TestCase):
         (d / "a.png").symlink_to("/etc/hostname")
         self.assertReports(b.entry_for(d, KNOWN)[1], "only plain files")
 
+    def test_a_subfolder_is_fine_and_its_files_are_listed(self):
+        entry, problems = b.entry_for(self.folder(extra=[("css/x.css", "body{}"), ("img/a/b.svg", "<svg/>")]), KNOWN)
+        self.assertEqual(problems, [])
+        self.assertEqual([f["path"] for f in entry["files"] if "/" in f["path"]], ["css/x.css", "img/a/b.svg"])
+        d = self.folder()
+        (d / "linked").symlink_to(d.parent)
+        self.assertReports(b.entry_for(d, KNOWN)[1], "only plain files")
+
     def test_dot_names_are_not_listed(self):
         entry, problems = b.entry_for(self.folder(extra=[(".DS_Store", "x"), (".git/config", "x")]), KNOWN)
         self.assertEqual(problems, [])

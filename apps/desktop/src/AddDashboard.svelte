@@ -40,9 +40,15 @@
     if (untrack(() => items)) void load();
   });
 
+  // Dashboards whose Add this window has started and not yet seen end: a quick second press does
+  // nothing (the job list would attach it to the first anyway, but this window would then open the tab twice).
+  let starting = $state<Record<string, boolean>>({});
+
   async function act(i: Item) {
     const state = stateOf(i);
     if (state === "added") return onopen(i.id);
+    if (starting[i.id]) return;
+    starting = { ...starting, [i.id]: true };
     failed = { ...failed, [i.id]: "" };
     try {
       await invoke("dash_add", { id: i.id });
@@ -54,6 +60,8 @@
       await load();
       await onadded("");
       await tick();
+    } finally {
+      starting = { ...starting, [i.id]: false };
     }
   }
 </script>
@@ -92,9 +100,13 @@
             <p class="small meta">{i.author ? `By ${i.author} · ` : ""}{i.version ? `version ${i.version}` : ""}{st === "added" ? " · On this computer" : st === "update" ? ` · Installed: version ${i.installed}` : ""}</p>
             <p class="small">{seesLine(i)}</p>
             {#if st === "new" || st === "update"}<p class="small">{addLine(i)}</p>{/if}
-            {#if job}
-              {@const pct = percent(job)}
-              <p class="small" role="status">{jobLine(job, jobs.left[job.id] ?? null)}</p>
+            <!-- Always in the page, so a screen reader hears each step as it changes (a status added
+                 with its text already in it is not announced). Only the step is in it: the counts
+                 and time left below change every second and are not read out. -->
+            <div role="status">{#if job || starting[i.id]}<p class="small">{job ? job.line || "Adding…" : "Starting…"}</p>{/if}</div>
+            {#if job || starting[i.id]}
+              {@const pct = job ? percent(job) : null}
+              {#if job}<p class="small" aria-hidden="true">{jobLine(job, jobs.left[job.id] ?? null)}</p>{/if}
               {#if pct !== null}<progress max="100" value={pct} aria-label={`Adding ${i.name}`}></progress>{/if}
               <p class="small">The catalogs it needs show in the jobs list at the top.</p>
             {:else if st === "yours" || st === "changed"}

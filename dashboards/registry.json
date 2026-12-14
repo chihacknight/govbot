@@ -17,7 +17,7 @@
         "location",
         "issues"
       ],
-      "size_bytes": 23977,
+      "size_bytes": 24582,
       "files": [
         {
           "path": "dashboard.json",
@@ -36,8 +36,8 @@
         },
         {
           "path": "index.html",
-          "size": 11656,
-          "sha256": "7fbc772f9ad68d687e1fbeee469180cf584ad32ac39e05fdd99233381b9c01ce"
+          "size": 12261,
+          "sha256": "8ad619f1bc2a9995dd7630b6daf2ee67a4fdb19f8121542471fe4d96835bc064"
         }
       ],
       "icon": "vote"

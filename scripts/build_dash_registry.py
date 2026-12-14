@@ -47,6 +47,8 @@ def files_of(folder):
         rel = p.relative_to(folder)
         if any(part.startswith(".") for part in rel.parts):
             continue
+        if p.is_dir() and not p.is_symlink():
+            continue  # a folder holds files, which are listed; a linked folder falls through and is refused
         out.append((rel.as_posix(), p))
     return out
 

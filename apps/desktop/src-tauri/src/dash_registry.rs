@@ -561,7 +561,7 @@ fn add_to(
         }
         let title = catalogs::find(&need.id).map(|c| c.title.clone()).unwrap_or_else(|| need.id.clone());
         ctx.line(&format!("Getting its catalogs: {title} ({} of {})", i + 1, missing.len()));
-        install(&need.id).map_err(|why| format!("{} was added, but {title} could not be downloaded: {why} Open Settings, then Data, to try again.", entry.name))?;
+        jobs::cancel_children_with(ctx, || install(&need.id)).map_err(|why| if ctx.cancelled() { "Cancelled".to_string() } else { format!("{} was added, but {title} could not be downloaded: {why} Open Settings, then Data, to try again.", entry.name) })?;
     }
     Ok(format!("Added {}", entry.name))
 }
