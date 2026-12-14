@@ -286,8 +286,11 @@ the host's duties above are the fence and the check is the early, plain-worded w
 - **Same files.** The host serves no name that starts with a dot, so the check skips them too
   (`.DS_Store`, `.git`, `.claude`) and reports a page that names one (`missing-file`). `Thumbs.db`
   and `desktop.ini` are read only if a page names them.
-- **WebRTC and popups.** A page that names `RTCPeerConnection`, `RTCDataChannel` or
-  `WebTransport` is `uses-webrtc`, and the host does not run it; a name built at run time is made
+- **WebRTC and popups.** A folder with any file that names `RTCPeerConnection`, `RTCDataChannel` or
+  `WebTransport` is `uses-webrtc`, and the host does not run it. The host reads every file, whatever
+  its name or type (notes, hidden names and pictures too), as a substring (`RTCPeerConnectionIceEvent`
+  counts), as written and with `\u`, `\x` and `&#..;` escapes decoded, and the check does the same
+  (and decodes octal escapes too); a name built at run time is made
   harmless by the host's first script, not by the check. The sandbox has no `allow-popups`, so
   `window.open` finds nothing; the check still flags the literal.
 - **Prefetch and preconnect.** `X-DNS-Prefetch-Control: off` stops `dns-prefetch` only, and on the
@@ -341,8 +344,8 @@ Requests:
   A query's `modified` is the data's own date (for bills, their newest action), `null` when the
   data has none (executive orders);
   `fetched_at` is when a live copy was fetched. `coverage` is `{ part, holds, stale }` from the
-  catalog layer: `part` is legislation's `current` (this term) or `archive`, `holds` says what the
-  copy holds in words, `stale` is a live copy past its refresh time. Show `holds` next to the
+  catalog layer: `part` is legislation's `current` or `archive` (the group of repos the catalog layer
+  read, not a promise about terms), `holds` says what the copy holds in words, `stale` is a live copy past its refresh time. Show `holds` next to the
   date, as the Sources drawer does; don't infer "this term only" from `part` (a live repo can hold
   every session, and bill queries read every repo of the place).
 - `settings`: only the keys the manifest `listens` to. Location is districts only. Issues are
@@ -388,9 +391,11 @@ host's error code, or `timeout` (no answer in 10 s), `no-host` (not inside Govbo
 The host keeps a ledger per page load: every row it handed over and every `show` (a Reload starts
 a new one, so the drawer describes what is on screen). The tab's "Check sources" toggle outlines
 each shown point and lists rows that were received but never shown with a source, and shown rows
-whose `_source` can't be read. `govbot dash check` is advisory, never a fence: it reads text, so a
-name built at run time (`globalThis["RTC" + "PeerConnection"]`) gets past it. The sandbox, the
-CSPs, the token and the navigation hook are what hold.
+whose `_source` can't be read. **`govbot dash check` is advisory. The sandbox is the fence.** The
+check reads text and gives an early, plain-worded warning; it is not a proof, and a clean result
+means "nothing found". A name built at run time (`globalThis["RTC" + "PeerConnection"]`) gets past
+it. The sandbox, the CSPs, the token and the navigation hook are what hold, and nothing here depends
+on the check finding every trick.
 
 `govbot dash check <folder> [--catalogs FILE] [--json]` checks a dashboard before it is listed.
 
@@ -409,7 +414,8 @@ CSPs, the token and the navigation hook are what hold.
 - **Code:** read from the text, comments and strings included (they cannot be told apart from
   code by a scan, and a hiding trick aims at exactly that). Errors: `fetch(`, `XMLHttpRequest`,
   `WebSocket`, `EventSource`, `sendBeacon`, `importScripts`, `prefetch`/`preconnect`/`prerender`
-  (`uses-network`); `RTCPeerConnection`, `RTCDataChannel`, `WebTransport` (`uses-webrtc`); any
+  (`uses-network`); `RTCPeerConnection`, `RTCDataChannel`, `WebTransport` in any file of the folder
+  (`uses-webrtc`, read as the host reads it: see section 3); any
   `http(s)://` or `//host` address, or one built as `"https://" + host` (XML namespaces aside);
   hand-written `postMessage` or `window.parent`; navigation: `window.open`, `window["location"]`,
   `top`/`parent` access, `navigation.navigate`, `http-equiv=refresh` in any case or set by script,
@@ -417,10 +423,15 @@ CSPs, the token and the navigation hook are what hold.
   `dashboard.json` does not declare. `location` is read as code, with its scope: a variable of your
   own called `location`, declared inside a function (as `var`, `let`, `const` or a parameter) or
   with `let`/`const`, is fine, but a top-level `var location`, or a `var` inside an `if`/`try`
-  block, is the page's own and is an error. A bare `open(` is not flagged (the sandbox has no
+  block, is the page's own and is an error. A `${...}` inside a template literal is read as code. `<!--` and a
+  line-leading `-->` are comments in a classic script and not in a module, so a file that has either is
+  read both ways. A bare `open(` is not flagged (the sandbox has no
   popups), so a sentence like "open (in committee)" or a method called `open` is fine. Script text
   is every `<script>` body (even one with `src`), `on...=` value and `javascript:` value, read
-  whole. Entities (`&#104;`), `\u0068`, `\x68` and octal escapes are decoded before the scan; tags
+  whole. Scripts are found by looking for `<script` itself, so a comment, a `<noscript>`, an SVG
+  `<title>` or a stray quote cannot hide one, and a body ends at its real `</script` (`"</scripts>"`
+  in a string does not end it). A `javascript:` value is read as the URL parser reads it: character
+  references decoded, leading control characters stripped. Entities (`&#104;`), `\u0068`, `\x68` and octal escapes are decoded before the scan; tags
   are read as a browser tokenizes them. A file with a NUL or ESC character, or a charset other
   than UTF-8, is `bad-encoding`.
   Every file in the folder is read, whatever its extension, except plain pictures, fonts, media,
@@ -428,7 +439,9 @@ CSPs, the token and the navigation hook are what hold.
   `desktop.ini` and names that start with a dot (the host serves none), unless a page names one as
   a script (`<script src>`) or a stylesheet (`<link rel=stylesheet|modulepreload>`; a favicon or
   a preloaded font is not read). A script or stylesheet the page names that is not in the folder
-  is `missing-file`. A file that cannot be read, a folder that cannot be listed, a file over
+  is `missing-file`, and one named with a leading `/` (`/app.js`) is `absolute-path`: the folder's
+  root on Mac and Linux, but on Windows the page is served from `http://govbot-dash.localhost/<id>/`
+  and a path that starts with `/` leaves it and is blocked. A file that cannot be read, a folder that cannot be listed, a file over
   2 MiB, a folder over 20 MiB or 2000 files, a link or a pipe is an error, not a skip, and links
   and pipes are never opened. At most 25 findings are kept per rule and file. UTF-16 files are
   decoded as a browser would.
