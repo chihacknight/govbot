@@ -9,6 +9,7 @@ on:
       - "scripts/**"
       - "catalog.json"
       - "catalogs/**"
+      - "dashboards/**"
       - "schemas/pod-v1.1/**"
       - "actions/pipeline-manager/jurisdictions.yml"
       - ".github/workflows/deploy-docs.yml"
@@ -59,6 +60,9 @@ jobs:
       - name: Check the data catalog registry
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         run: python3 scripts/check_catalogs.py
+      - name: Check the dashboard registry
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        run: python3 scripts/build_dash_registry.py --check
 
       # ---------------------------------------------------------------------
       # Fast path for frontend-only changes.
@@ -126,6 +130,9 @@ jobs:
           #   scripts/legislatures.json   the Desktop's catalog registry and its check; the
           #                           site never reads them (build_catalog.py rewrites
           #                           catalogs/data.json with every catalog.json change)
+          #   dashboards/**, scripts/build_dash_registry.py, the registry schema, .gitattributes
+          #                           the Desktop's ready-made dashboards (the + tab downloads
+          #                           them from the repo); the site never reads them
           # The ~40-min refresh is skipped and mdbook rebuilds with the last full build's
           # data. Anything else (actions/**, scripts/**, schemas/**, this workflow, …) is a
           # data/machinery change and forces a full refresh.
@@ -136,8 +143,9 @@ jobs:
             | grep -vE '^tamara-notes/' \
             | grep -vE '^apps/' \
             | grep -vE '^\.github/' \
-            | grep -vE '^scripts/(requirements\.txt|test_[^/]*\.py|build_chi_council\.py|check_catalogs\.py|legislatures\.json)$' \
-            | grep -vE '^(catalogs|schemas/pod-v1\.1)/' \
+            | grep -vE '^scripts/(requirements\.txt|test_[^/]*\.py|build_chi_council\.py|check_catalogs\.py|build_dash_registry\.py|legislatures\.json)$' \
+            | grep -vE '^(catalogs|dashboards|schemas/pod-v1\.1)/' \
+            | grep -vE '^(\.gitattributes|schemas/govbot\.dashboards\.registry\.schema\.json)$' \
             || true)"
           if printf '%s\n' "$CHANGED" | grep -qx '.github/workflows/deploy-docs.yml'; then
             REST="$REST .github/workflows/deploy-docs.yml"

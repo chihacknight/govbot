@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "dashboards": [
+    {
+      "id": "my-legislators-votes",
+      "name": "My legislators' votes",
+      "version": "0.1.0",
+      "author": "Govbot",
+      "description": "How my Illinois state representative and senator voted on my issues, with the roll call behind every number.",
+      "catalogs": [
+        {
+          "id": "legislation-il",
+          "required": true
+        }
+      ],
+      "listens": [
+        "location",
+        "issues"
+      ],
+      "size_bytes": 23977,
+      "files": [
+        {
+          "path": "dashboard.json",
+          "size": 408,
+          "sha256": "2190b43b0db1f2bb6610ba20893373bce70d5ef17fed1589b00e1af6f530a0a7"
+        },
+        {
+          "path": "govbot.css",
+          "size": 4865,
+          "sha256": "a62ced560f0adabb917e4a82cebe4f43b34d41d25659aa9e4891c4f8b22721ed"
+        },
+        {
+          "path": "govbot.js",
+          "size": 7048,
+          "sha256": "e7b674f16bdeffff5c2be7332946007e2b9c69eba24e9a39a799f0fea868bbcd"
+        },
+        {
+          "path": "index.html",
+          "size": 11656,
+          "sha256": "7fbc772f9ad68d687e1fbeee469180cf584ad32ac39e05fdd99233381b9c01ce"
+        }
+      ],
+      "icon": "vote"
+    }
+  ]
+}

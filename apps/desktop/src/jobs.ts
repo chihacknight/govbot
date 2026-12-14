@@ -13,7 +13,7 @@ export type Job = {
   key: string;
   kind: "download" | "remove" | "tag" | "audit" | "chamber_audit" | "exec_orders" | "fec" | "chicago" | string;
   title: string;
-  tab: "home" | "explore" | "settings";
+  tab: "home" | "explore" | "settings" | "add";
   journey_id: string | null;
   state: JobState;
   steps: string[];

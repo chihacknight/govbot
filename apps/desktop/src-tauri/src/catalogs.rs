@@ -599,6 +599,13 @@ fn installed(dirs: &Dirs, e: &Entry, b: &Backend) -> Result<bool, String> {
     }
 }
 
+/// Whether one catalog is on this computer (Add downloads the ones a dashboard needs that are not).
+pub(crate) fn is_installed(id: &str) -> Result<bool, String> {
+    let e = find(id).ok_or_else(|| format!("{id:?} isn't a catalog Govbot knows"))?;
+    let b = backend(e).ok_or_else(|| format!("This version of Govbot Desktop can't read {}. Update Govbot Desktop.", e.title))?;
+    installed(&Dirs::current(), e, &b)
+}
+
 // ---- Install, update, remove ----
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -622,7 +629,7 @@ fn forget_rows(id: &str) {
     }
 }
 
-fn run_action(app: &tauri::AppHandle, id: &str, action: Action) -> Result<String, String> {
+pub(crate) fn run_action(app: &tauri::AppHandle, id: &str, action: Action) -> Result<String, String> {
     let e = find(id).ok_or_else(|| format!("{id:?} isn't a catalog Govbot knows"))?;
     let b = backend(e).ok_or_else(|| format!("This version of Govbot Desktop can't read {}. Update Govbot Desktop.", e.title))?;
     let dirs = Dirs::current();
