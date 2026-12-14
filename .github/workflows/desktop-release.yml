@@ -205,6 +205,8 @@ jobs:
           GOVBOT_DASH_IPC_EXPECT_CLEARED: "1"
           GOVBOT_DASH_IPC_PROXY: dead
         run: |
+          # The runner's DNS has failed for a whole step (#561, 2026-12-14): fetch first, retried.
+          for i in 1 2 3; do cargo fetch --locked && break; sleep 30; done
           export GOVBOT_DASH_IPC_HOST="$(ipconfig getifaddr en0 || ipconfig getifaddr en1)"
           bash tests/dash_ipc_dns.sh 2>&1 | tee "$RUNNER_TEMP/frame-check.log" && exit 0
           grep -q "the dead proxy was never set" "$RUNNER_TEMP/frame-check.log" && exit 1
@@ -293,6 +295,8 @@ jobs:
         env:
           GOVBOT_DASH_IPC_EXPECT_CLEARED: "1"
         run: |
+          # The runner's DNS has failed for a whole step (#561, 2026-12-14): fetch first, retried.
+          for i in 1 2 3; do cargo fetch --locked && break; sleep 30; done
           export GOVBOT_DASH_IPC_HOST="$(ipconfig getifaddr en0 || ipconfig getifaddr en1)"
           { bash tests/dash_ipc_dns.sh && GOVBOT_DASH_IPC_PROXY=dead bash tests/dash_ipc_dns.sh; } 2>&1 | tee "$RUNNER_TEMP/frame-check.log" && exit 0
           grep -q "the dead proxy was never set" "$RUNNER_TEMP/frame-check.log" && exit 1
