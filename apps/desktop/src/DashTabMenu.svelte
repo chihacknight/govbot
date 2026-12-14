@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The small menu on an installed dashboard's tab: Remove, Reload, Open folder, Check sources.
+  // The small menu on an installed dashboard's tab: Reload, Open folder, Check sources, Remove.
   // A button that opens a list; arrows move, Escape closes and gives focus back, a click outside closes.
   import { tick } from "svelte";
   import { menuMove } from "./dashboards";
@@ -33,7 +33,7 @@
       return;
     }
     if (e.key === "Tab") {
-      close(false);
+      close(true); // focus goes back to the button, then Tab carries on from there
       return;
     }
     const to = menuMove(e.key, els.indexOf(document.activeElement as HTMLButtonElement), items.length);
@@ -77,6 +77,7 @@
     width: 24px; height: 24px; margin-left: -6px;
     color: var(--gb-text-muted); background: none; border: none; border-radius: 999px; cursor: pointer;
   }
+  .more:focus-visible { outline: 2px solid var(--gb-primary); outline-offset: 1px; }
   .more:hover, .more[aria-expanded="true"] { color: var(--gb-text); background: var(--app-pane); }
   .menu {
     position: absolute; top: calc(100% + 6px); left: 0; z-index: 30; min-width: 150px;

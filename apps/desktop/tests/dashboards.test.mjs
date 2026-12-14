@@ -28,6 +28,7 @@ test("a listing from the host keeps only well-formed entries", () => {
 test("menu keys wrap, and other keys are left alone", () => {
   assert.equal(menuMove("ArrowDown", 3, 4), 0);
   assert.equal(menuMove("ArrowUp", 0, 4), 3);
+  assert.equal(menuMove("ArrowUp", -1, 4), 3, "nothing focused yet: Up lands on the last item");
   assert.equal(menuMove("Home", 2, 4), 0);
   assert.equal(menuMove("End", 0, 4), 3);
   assert.equal(menuMove("a", 0, 4), null);

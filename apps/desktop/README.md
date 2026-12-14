@@ -6,7 +6,7 @@ The easy way to audit your politicians and connect govbot to Claude. The header 
 sources, Remove; **+** creates or browses dashboards), a gear for **Settings**, and a "N running" jobs menu; everything is built around one folder
 you choose (the bar under the header: **Change…**, **Show in Finder**).
 
-1. **Home**: "Audit your Politicians". A scorecard per politician ("Overall involvement" as 1-5 dots and a
+1. **For You** (the Home tab): "Audit your Politicians". A scorecard per politician ("Overall involvement" as 1-5 dots and a
    level word, then attendance and each issue with its counts and dots) and a "(sources)" drawer that lists every item counted,
    linked to the official record and to the govbot data file. It also shows campaign money (FEC),
    federal executive orders and Chicago City Council. A journey panel shows the setup steps

@@ -105,6 +105,11 @@
   let dashNote = $state("");
   let dashReloads = $state<Record<string, number>>({});
   let dashChecking = $state<Record<string, boolean>>({});
+  // A note belongs to the tab it was made on: it goes when the screen changes.
+  $effect.pre(() => {
+    void screen;
+    dashNote = "";
+  });
   const openDash = $derived(dashIdOf(screen));
   const shownDash = $derived<Dashboard | undefined>(dashList.dashboards.find((d) => d.id === openDash));
   async function readDashboards() {
@@ -119,11 +124,18 @@
     dashNote = "";
     if (action === "reload") {
       await readDashboards();
+      if (!dashList.dashboards.some((x) => x.id === d.id)) {
+        // The tab is gone (and the screen moved off it): say why, after that change settles.
+        const why = dashList.problems.find((p) => p.folder === d.id)?.message ?? "its folder is gone";
+        await tick();
+        dashNote = `${d.name} can't be used now: ${why}.`;
+        return;
+      }
       dashReloads[d.id] = (dashReloads[d.id] ?? 0) + 1;
       dashNote = `Reloaded ${d.name}.`;
     } else if (action === "check") {
       dashChecking[d.id] = !dashChecking[d.id];
-      dashNote = `Check sources is ${dashChecking[d.id] ? "on" : "off"} for ${d.name}.`;
+      dashNote = `Check sources is ${dashChecking[d.id] ? "marked on" : "off"} for ${d.name}. Nothing is checked yet: the checker arrives with the dashboard host.`;
     } else if (action === "folder") {
       try {
         await revealItemInDir(await invoke<string>("dashboard_folder", { id: d.id }));
@@ -215,7 +227,7 @@
       // Sizes belong to the old folder: clear them, and drop a walk of it that is still running.
       sizes = {};
       sizesEpoch++;
-      await Promise.all([refreshLibrary(true), refreshStatus()]);
+      await Promise.all([refreshLibrary(true), refreshStatus(), readDashboards()]);
     } catch (e) {
       folderMessage = { kind: "error", text: String(e) };
     } finally {
@@ -609,8 +621,7 @@
       } catch (e) {
         setupError = String(e);
       }
-      await readDashboards();
-      await refreshStatus();
+      await Promise.all([readDashboards(), refreshStatus()]);
       await refreshLibrary(true);
       void startStarter();
     })();
@@ -634,7 +645,7 @@
       <button aria-current={screen === "explorer" ? "page" : undefined} onclick={() => { exploreRequest = null; screen = "explorer"; }}>Explore</button>
       {#each dashList.dashboards as d (d.id)}
         <span class="dtab">
-          <button aria-current={screen === dashScreen(d.id) ? "page" : undefined} onclick={() => (screen = dashScreen(d.id))}>{d.name}</button>
+          <button title={d.name} aria-current={screen === dashScreen(d.id) ? "page" : undefined} onclick={() => (screen = dashScreen(d.id))}>{d.name}</button>
           <DashTabMenu name={d.name} onpick={(a) => dashAction(d, a)} />
         </span>
       {/each}
@@ -722,10 +733,10 @@
         jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
       />
     {:else if screen === "add"}
-      <AddDashboard />
+      <AddDashboard problems={dashList.problems} />
     {:else if shownDash}
       {#key shownDash.id + (dashReloads[shownDash.id] ?? 0)}
-        <DashboardTab dash={shownDash} reloads={dashReloads[shownDash.id] ?? 0} checking={!!dashChecking[shownDash.id]} />
+        <DashboardTab dash={shownDash} checking={!!dashChecking[shownDash.id]} />
       {/key}
     {:else if screen === "settings"}
     <div class="hero">
@@ -1123,6 +1134,9 @@
   /* For You | Explore | dashboards | +, a segmented switch in the header. */
   .views {
     display: flex;
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
     gap: 2px;
     padding: 3px;
     border-radius: var(--gb-radius-pill);
@@ -1146,6 +1160,8 @@
     box-shadow: var(--app-lift);
   }
   .dtab { display: inline-flex; align-items: center; }
+  .dtab > button { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .views button:focus-visible, .gear:focus-visible { outline: 2px solid var(--gb-primary); outline-offset: 1px; }
   .views .plus { font-size: 18px; line-height: 1; padding: 4px 12px; }
   .gear {
     display: inline-grid; place-items: center; width: 34px; height: 34px;

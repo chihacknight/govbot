@@ -35,7 +35,7 @@ export function readListing(raw: unknown): Listing {
 export function menuMove(key: string, at: number, n: number): number | null {
   if (n <= 0) return null;
   if (key === "ArrowDown") return (at + 1) % n;
-  if (key === "ArrowUp") return (at - 1 + n) % n;
+  if (key === "ArrowUp") return at <= 0 ? n - 1 : at - 1;
   if (key === "Home") return 0;
   if (key === "End") return n - 1;
   return null;

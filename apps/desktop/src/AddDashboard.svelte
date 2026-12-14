@@ -1,5 +1,7 @@
 <script lang="ts">
   // The + tab: make a dashboard with Claude, or browse ready-made ones. UI only for now.
+  import type { Problem } from "./dashboards";
+  let { problems = [] }: { problems?: Problem[] } = $props();
   let idea = $state("");
   let said = $state("");
 </script>
@@ -20,9 +22,17 @@
 
   <section aria-labelledby="browse-h" class="part">
     <h2 id="browse-h">Browse</h2>
-    <ul class="list" aria-label="Dashboards you can add"></ul>
     <p class="small">Nothing to browse yet.</p>
   </section>
+
+  {#if problems.length}
+    <section aria-labelledby="problems-h" class="part">
+      <h2 id="problems-h">Dashboards that can't be used</h2>
+      <ul class="list">
+        {#each problems as p (p.folder)}<li><b>{p.folder}</b>: {p.message}</li>{/each}
+      </ul>
+    </section>
+  {/if}
 </section>
 
 <style>
