@@ -744,6 +744,7 @@ fn votes_say_whether_the_person_matched_and_how_new_the_roll_calls_are() {
     assert_eq!(nobody["person_match"]["matched"], false, "{nobody}");
     assert_eq!(nobody["person_match"]["query"], "Nobody Atall", "{nobody}");
     assert_eq!(nobody["data_through"], "2026-02-15", "{nobody}");
+}
 
 /// Where govbot writes a clone's files itself (Windows), `.git/govbot-written` names the commit
 /// they match; a pull moves HEAD first and the marker last. A write that stopped partway leaves
