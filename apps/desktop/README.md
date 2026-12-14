@@ -1,17 +1,19 @@
 # Govbot Desktop
 
-The easy way to connect govbot to Claude. The app is one screen built around a folder you choose (the bar under the header: **Change…**,
-**Show in Finder**), then three sections:
+The easy way to audit your politicians and connect govbot to Claude. The header has three tabs
+(**Home | Explore | Settings**) and a "N running" jobs menu; everything is built around one folder
+you choose (the bar under the header: **Change…**, **Show in Finder**).
 
-1. **Connect Claude** (top): one click to connect govbot to Claude Code or Claude Desktop, then ask
-   Claude about bills, votes and legislators.
-2. **Data**: what Govbot has in the chosen folder (jurisdictions already downloaded come first, with
-   size and last update, under a summary line), then one Download button per state for its latest data (the current session).
-   Earlier sessions (the archive, often several GB) sit behind an **Other versions** link,
-   and the app shows the archive's size and asks before downloading it.
-3. **Contribute your computer** (coming soon): lend your home connection to scrapers that
-   cloud servers can't reach.
- Answers come from data on your computer, with a citation for every claim.
+1. **Home**: "Audit your Politicians". A scorecard per politician ("Overall involvement" as 1-5 dots and a
+   level word, then attendance and each issue with its counts and dots) and a "(sources)" drawer that lists every item counted,
+   linked to the official record and to the govbot data file. It also shows campaign money (FEC),
+   federal executive orders and Chicago City Council. A journey panel shows the setup steps
+   (data, rosters, tagging, audit) with counts and time left.
+2. **Explore**: search and browse the bills you downloaded (map, list, bills, topics, people).
+3. **Settings**: **Connect Claude** (one click for Claude Code or Claude Desktop) and **Data**
+   (what Govbot has in the folder, one Download per state; the archive sits behind **Other
+   versions**), plus a coming-soon "Contribute your computer".
+
 There is nothing else to install: no Node, no Rust, no terminal.
 
 ## How it works
@@ -67,7 +69,7 @@ or a menu don't get it; on Windows it also looks for `claude.exe`/`claude.cmd` i
 
 ## Explorer
 
-The header's **Explorer** searches and browses the bills you downloaded, read from this
+The header's **Explore** tab searches and browses the bills you downloaded, read from this
 computer (it replaces the website's Explore Legislation page). Pick a jurisdiction, then
 search by bill number, title or sponsor and filter by session, chamber, last action and
 topic; columns sort, and a bill opens in a side panel with its status, sponsors, roll-call
@@ -130,7 +132,7 @@ and a finished download offers one too.
 
 ## My Politicians
 
-The third tab (`src/politicians/`) shows what the person's own legislators did on the issues
+The setup behind Home (`src/politicians/`) shows what the person's own legislators did on the issues
 they care about, read from data on this computer.
 
 - **Setup**: state and districts (or an address lookup: the address goes once, on stdin, to
@@ -138,7 +140,8 @@ they care about, read from data on this computer.
   kept), then issues (the 12 built-in chips, or words of the person's own), then the data:
   - the state's current session and the rosters;
   - `govbot issues --define/--add` writes the definitions into the workspace's `govbot.yml`;
-  - `govbot logs … | govbot tag --overwrite` scores the state's bills (`my_tag`,
+  - `govbot logs … | govbot tag` scores the state's bills (`my_tag`; the tag cache scores only
+    what is new or changed, so the app never passes `--overwrite`;
     `src-tauri/src/politicians.rs`);
   - the dashboard opens. Congress follows in the background (`congress.svelte.ts`).
 - **Dashboard**: `govbot audit` (`my_audit`) gives a card per politician and a feed, each item
@@ -156,6 +159,65 @@ they care about, read from data on this computer.
   the first `govbot tag` downloads its matching model (about 90 MB).
 - Change and Forget me bump a generation number; audit, re-scoring and the Congress job
   check it after every await, so work for an older setup never writes or shows.
+
+## Home: scorecards, sources, jobs, money, Chicago
+
+- **Scorecards** (`src/home/Scorecard.svelte`, `scorecard.ts`): "Overall involvement" as dots and a level word,
+  then attendance and each issue with its counts and 1-5 dots (levels in `scorecard.ts`), from `govbot audit`.
+  Ranks ("1st of 80") are in the sources drawer. Involvement only, never merit or a stance. "(sources)" (`Sources.svelte`) opens every item counted.
+- **Jobs and journey** (`src/jobs.ts`, `jobs.svelte.ts`, `JobsMenu.svelte`, `JourneyPanel.svelte`):
+  every long command runs as a job from `src-tauri/src/jobs.rs`; the header menu lists them with
+  Cancel and Retry, and the journey panel shows the current step.
+- **Money** (`Money.svelte`, `donors.rs`): FEC donors, one fetch at a time (the demo key allows
+  about 10 calls an hour).
+- **Chicago** (`sources.rs`): a Chicago ward's alderperson is audited from the City Council's own
+  records; its tags are written under `state:il/place:chicago`.
+
+## Home: executive branch
+
+`src/home/Executives.svelte` (logic in `executives.ts`) sits below the legislators' scorecards: the
+elected executives of the person's address from `govbot audit`'s `executives` (President and Vice
+President, the state's statewide officials, and for a Chicago ward the Mayor, City Clerk and City
+Treasurer; roster in `govbot_data/roster/executive/`, fetched by `govbot roster`).
+
+- **No involvement level**: they don't vote on bills, so there's nothing to compare; the card says
+  "No rating" (`NO_RATING`, the scorecards' word) and the section says why once. Instead each issue row says what the records show: signed and vetoed
+  bills (President, Governor), tied Senate votes that passed (Vice President), council matters
+  introduced (Mayor, City Clerk), and the President's executive orders on the issue (the same
+  `exec_orders` answer as the section below, one call between them via `loadOrders`).
+- **Show its work**: each row opens the (sources) drawer at that issue with every item, its
+  official record and data file; the card links where the name comes from (Open States,
+  congress-legislators, or the office's own page with the day it was checked).
+- Offices the data records nothing for (Lt. Governor, Attorney General, ...) get one line each under
+  "Also in office", never an empty card.
+
+## Home: executive orders
+
+`src/home/ExecOrders.svelte` lists the newest federal executive orders that touch the person's
+issues (`exec_orders`, `src-tauri/src/exec_orders.rs`).
+
+- **Source**: the Federal Register API (public domain, no key), the 200 newest executive orders.
+- **Matching**: the built-in issue keywords from `govbot issues --list`, matched with `govbot tag`'s
+  rules: keywords in each order's title and abstract (the abstract is usually empty), exclude words
+  in the title alone. Issues of the person's own have no keywords, so they are "not checked yet",
+  never "none matched".
+- **Show its work**: each order links its Federal Register page and PDF (only https links on
+  federalregister.gov and govinfo.gov are passed on). The "(sources)" drawer shows the query, the
+  rule, the date range read and every order counted.
+- **Network and storage**: one request (about 100 KB) when the copy in
+  `govbot_data/exec_orders/federal.json` is more than 6 hours old, or on "Check again". If the
+  Federal Register can't be reached or answers with no orders, the last copy is shown and the page
+  says so; a copy that can't be saved is still shown, with a note.
+
+## Home: improve tagging quality
+
+"How your issues are found" (`src/home/ImproveTagging.svelte`) has an "Improve tagging quality" button per
+issue. It puts a request on the clipboard for Claude Desktop or Claude Code (`src/home/improveTagging.ts`):
+the issue, the state, its current definition (built-in keywords from `govbot issues --list`, or the
+person's own words) and the govbot MCP tools to use in order: `sample_topic_bills`, then
+`measure_topic_definition` (held-out bills, precision and recall before and after), then
+`save_topic_definition` only after the person says yes. The request says an issue is about a topic,
+never a side. The app changes nothing itself; a saved change is undone from Claude (`action: "undo"`).
 
 ## Connect states
 

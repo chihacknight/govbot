@@ -1,0 +1,82 @@
+# Elected executive officials that no open roster carries yet: the CC0 Open States people
+# repo has no Illinois Secretary of State, Comptroller or Treasurer, and no Chicago City Clerk
+# or City Treasurer. Each entry names its source, the office's own official page, and the day
+# someone checked that page. build_executive_roster.py copies these into the published
+# executive roster beside the Open States and congress-legislators entries.
+#
+# When a term ends (`end`, the last day in office) the entry drops out of the roster by
+# itself, so it has to be checked again, not left to go stale. If Open States adds one of
+# these offices, its entry wins and the one here is skipped (and should be deleted).
+#
+# place: the roster it goes in (a two-letter state code); level: state or city;
+# city: the city's code in govbot (chi) for a city office.
+
+- office: secretary_of_state
+  label: Secretary of State
+  place: il
+  level: state
+  name: Alexi Giannoulias
+  given: Alexi
+  family: Giannoulias
+  party: Democratic
+  end: "2027-01-10"
+  source_url: https://www.ilsos.gov/
+  source_note: >-
+    Illinois Secretary of State's website (checked through the Internet Archive's copy of
+    2026-12-11, https://web.archive.org/web/20261211143628/https://www.ilsos.gov/, because the
+    site did not answer from the checking machine)
+  checked: "2026-12-13"
+
+- office: comptroller
+  label: Comptroller
+  place: il
+  level: state
+  name: Susana Mendoza
+  given: Susana
+  family: Mendoza
+  party: Democratic
+  end: "2027-01-10"
+  source_url: https://illinoiscomptroller.gov/
+  source_note: Illinois Comptroller's website
+  checked: "2026-12-13"
+
+- office: treasurer
+  label: Treasurer
+  place: il
+  level: state
+  name: Michael Frerichs
+  given: Michael
+  family: Frerichs
+  party: Democratic
+  end: "2027-01-10"
+  source_url: https://illinoistreasurer.gov/
+  source_note: Illinois Treasurer's website
+  checked: "2026-12-13"
+
+- office: city_clerk
+  label: City Clerk
+  place: il
+  level: city
+  city: chi
+  name: Anna M. Valencia
+  given: Anna
+  family: Valencia
+  party: ""
+  end: "2027-05-16"
+  source_url: https://www.chicityclerk.com/about-office-city-clerk/about-clerk-valencia
+  source_note: Office of the City Clerk of Chicago's website
+  checked: "2026-12-13"
+
+- office: city_treasurer
+  label: City Treasurer
+  place: il
+  level: city
+  city: chi
+  name: Melissa Conyears-Ervin
+  given: Melissa
+  family: Conyears-Ervin
+  party: ""
+  end: "2027-05-16"
+  source_url: https://www.chicagocitytreasurer.com/
+  source_note: Chicago City Treasurer's Office website
+  checked: "2026-12-13"

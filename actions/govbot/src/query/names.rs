@@ -118,6 +118,10 @@ pub struct NameMatch {
     /// surname, or a source hint. Their rows are left out; callers should say so.
     #[serde(skip)]
     pub unlinked_surname_only_spellings: Vec<String>,
+    /// Other full spellings of this person, from a roster's `other_names`, each with the
+    /// method and confidence it matched by itself (not the main match's).
+    #[serde(skip)]
+    pub extra_spellings: BTreeMap<String, (MatchMethod, Confidence)>,
     /// The member ids (see [`member_id`]) of the person matched. A row that
     /// carries a member id belongs to them only if it is one of these, whatever
     /// its name says: `Grijalva` is two members of Congress. Empty outside
@@ -127,7 +131,7 @@ pub struct NameMatch {
 }
 
 impl NameMatch {
-    fn unmatched() -> Self {
+    pub fn unmatched() -> Self {
         Self {
             method: MatchMethod::Unmatched,
             confidence: Confidence::None,
@@ -135,6 +139,7 @@ impl NameMatch {
             surname_only_spellings: Vec::new(),
             surname_only_scopes: BTreeMap::new(),
             unlinked_surname_only_spellings: Vec::new(),
+            extra_spellings: Default::default(),
             member_ids: Vec::new(),
         }
     }
@@ -160,6 +165,7 @@ impl NameMatch {
             surname_only_spellings: Vec::new(),
             surname_only_scopes: BTreeMap::new(),
             unlinked_surname_only_spellings: Vec::new(),
+            extra_spellings: Default::default(),
             member_ids: Vec::new(),
         }
     }
@@ -172,6 +178,7 @@ impl NameMatch {
             surname_only_spellings: Vec::new(),
             surname_only_scopes: BTreeMap::new(),
             unlinked_surname_only_spellings: Vec::new(),
+            extra_spellings: Default::default(),
             member_ids: Vec::new(),
         }
     }
@@ -188,6 +195,9 @@ impl NameMatch {
     pub fn confidence_for(&self, raw: &str, scope: Option<&str>) -> Option<Confidence> {
         if self.candidates.iter().any(|c| c == raw) {
             return Some(self.confidence);
+        }
+        if let Some((_, c)) = self.extra_spellings.get(raw) {
+            return Some(*c);
         }
         let linked_here = scope.is_some_and(|scope| {
             self.surname_only_scopes
@@ -212,8 +222,18 @@ impl NameMatch {
     /// The match as it applies to one row naming `raw`, so a row reached through
     /// a surname-only spelling reports that, at medium confidence, instead of
     /// inheriting the full-name match's.
+    /// Whether `raw` is one of this person's full spellings (the match's or a roster alias).
+    pub fn knows(&self, raw: &str) -> bool {
+        self.candidates.iter().any(|c| c == raw) || self.extra_spellings.contains_key(raw)
+    }
+
     pub fn for_spelling(&self, raw: &str) -> NameMatch {
         let mut row_match = self.clone();
+        if let Some((m, c)) = self.extra_spellings.get(raw) {
+            row_match.method = *m;
+            row_match.confidence = *c;
+            return row_match;
+        }
         if !self.candidates.iter().any(|c| c == raw)
             && self.surname_only_spellings.iter().any(|c| c == raw)
         {
@@ -445,6 +465,8 @@ pub struct RawVoteRow {
     pub voter_name: String,
     pub option: String,
     pub note: String,
+    /// The data's own id for the voter (`ocd-person/...`), when it has one (Chicago does).
+    pub voter_id: String,
 }
 
 /// Rejoin vote rows that an upstream parser split on a comma.
@@ -493,8 +515,7 @@ pub fn repair_split_rows(rows: Vec<RawVoteRow>) -> (Vec<RawVoteRow>, usize) {
                     next.voter_name.trim().trim_end_matches('.')
                 ),
                 option: current.option.clone(),
-                note: current.note.clone(),
-            });
+                note: current.note.clone(), voter_id: String::new(), });
             repairs += 1;
             index += 2;
         } else {
@@ -1410,6 +1431,7 @@ mod tests {
             voter_name: name.to_string(),
             option: "yes".to_string(),
             note: note.to_string(),
+            voter_id: String::new(),
         }
     }
 
@@ -1554,6 +1576,7 @@ mod tests {
             voter_name: name.to_string(),
             option: option.to_string(),
             note: String::new(),
+            voter_id: String::new(),
         }
     }
 }

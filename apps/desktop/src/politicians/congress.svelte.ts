@@ -5,6 +5,7 @@
 // redo it; a visit that finds it unfinished (the app was closed) starts it again.
 
 import { invoke } from "@tauri-apps/api/core";
+import { currentJourney } from "../jobs.svelte.ts";
 import { listen } from "@tauri-apps/api/event";
 import { MINE_KEY, readMine, scoredKey, tagProgress } from "./mine.ts";
 
@@ -64,7 +65,7 @@ async function run() {
         if (problem) throw new Error(problem);
       }
       congress.phase = "tagging";
-      await invoke("my_tag", { code: "usa", tags: job.tags, own: job.own });
+      await invoke("my_tag", { code: "usa", tags: job.tags, own: job.own, journeyId: currentJourney() || null });
       if (g !== generation) return;
       if (!wanted || wanted.key !== job.key) continue; // the issues changed meanwhile: score again
       const m = readMine(localStorage.getItem(MINE_KEY));

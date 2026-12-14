@@ -1380,12 +1380,10 @@ mod vote_filter_tests {
         let yes = names::RawVoteRow {
             voter_name: "Cunningham".into(),
             option: "yes".into(),
-            note: String::new(),
-        };
+            note: String::new(), voter_id: String::new(), };
         let no = names::RawVoteRow {
             option: "no".into(),
-            ..yes.clone()
-        };
+            ..yes.clone() };
         summary.record(&event("Third Reading", "upper", "2026-03-01"), Some(&yes));
         summary.record(&event("Third Reading", "upper", "2025-05-01"), Some(&no));
         summary.record(&event("Executive", "upper", "2025-04-01"), Some(&yes));
@@ -2130,6 +2128,7 @@ mod tests {
             surname_only_spellings: Vec::new(),
             surname_only_scopes: BTreeMap::new(),
             unlinked_surname_only_spellings: Vec::new(),
+            extra_spellings: Default::default(),
             member_ids: Vec::new(),
         };
         let caveats = describe_match("Brown", &resolved, Confidence::Medium);
@@ -2148,6 +2147,7 @@ mod tests {
             surname_only_spellings: Vec::new(),
             surname_only_scopes: BTreeMap::new(),
             unlinked_surname_only_spellings: Vec::new(),
+            extra_spellings: Default::default(),
             member_ids: Vec::new(),
         };
         let caveats = describe_match("Nobody", &resolved, Confidence::Medium);
@@ -2163,6 +2163,7 @@ mod tests {
             surname_only_spellings: Vec::new(),
             surname_only_scopes: BTreeMap::new(),
             unlinked_surname_only_spellings: Vec::new(),
+            extra_spellings: Default::default(),
             member_ids: Vec::new(),
         };
         let caveats = describe_match("Filer", &resolved, Confidence::Medium);
@@ -2216,6 +2217,7 @@ mod tests {
             surname_only_spellings: Vec::new(),
             surname_only_scopes: BTreeMap::new(),
             unlinked_surname_only_spellings: Vec::new(),
+            extra_spellings: Default::default(),
             member_ids: Vec::new(),
         };
         assert!(describe_match("Bill Cunningham", &resolved, Confidence::Medium).is_empty());
@@ -2233,6 +2235,7 @@ mod tests {
                 BTreeSet::from(["il|upper|104th".to_string()]),
             )]),
             unlinked_surname_only_spellings: Vec::new(),
+            extra_spellings: Default::default(),
             member_ids: Vec::new(),
         };
         let caveats = describe_match("Bill Cunningham", &resolved, Confidence::Medium);
@@ -2258,14 +2261,14 @@ mod tests {
                 BTreeSet::from(["il|upper|104th".to_string()]),
             )]),
             unlinked_surname_only_spellings: Vec::new(),
+            extra_spellings: Default::default(),
             member_ids: Vec::new(),
         };
         let event = VoteEventRecord {
             votes: vec![names::RawVoteRow {
                 voter_name: "Cunningham".into(),
                 option: "yes".into(),
-                note: String::new(),
-            }],
+                note: String::new(), voter_id: String::new(), }],
             bill_identifier: "SB 1".into(),
             motion_text: "Third Reading".into(),
             start_date: String::new(),
@@ -2303,8 +2306,7 @@ mod tests {
         let row = |name: &str, note: &str| names::RawVoteRow {
             voter_name: name.into(),
             option: "yes".into(),
-            note: note.into(),
-        };
+            note: note.into(), voter_id: String::new(), };
         let mut event = VoteEventRecord {
             votes: vec![row("Kelly (IL)", "K000385"), row("Kelly (PA)", "K000376")],
             bill_identifier: "HR 1".into(),
@@ -2381,6 +2383,7 @@ mod tests {
             surname_only_spellings: Vec::new(),
             surname_only_scopes: BTreeMap::new(),
             unlinked_surname_only_spellings: vec!["Brown".into()],
+            extra_spellings: Default::default(),
             member_ids: Vec::new(),
         };
         let caveats = describe_match("Brown, L", &resolved, Confidence::Medium);

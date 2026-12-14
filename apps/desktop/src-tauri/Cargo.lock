@@ -1378,7 +1378,11 @@ dependencies = [
 name = "govbot-desktop"
 version = "0.2.0"
 dependencies = [
+ "chrono",
  "dunce",
+ "regex",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tauri",

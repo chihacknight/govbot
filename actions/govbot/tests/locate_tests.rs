@@ -263,3 +263,18 @@ fn empty_stdin_is_a_usage_error() {
     let run = locate(dir.path(), &[], Some("  \n"));
     assert_eq!(run.code, 2);
 }
+
+#[test]
+fn only_a_dry_run_prints_the_point_and_nothing_saves_it() {
+    let f = fixture("mn_acs2025");
+    let dir = tempfile::tempdir().unwrap();
+    let dry = locate(dir.path(), &["--fixture", f.to_str().unwrap(), "--dry-run"], None);
+    let printed: Value = serde_json::from_str(&dry.stdout).unwrap();
+    assert!(printed["point"]["lat"].as_f64().unwrap() > 44.0, "{}", dry.stdout);
+    assert!(printed["point"]["lon"].as_f64().unwrap() < -93.0);
+
+    let wet = locate(dir.path(), &["--fixture", f.to_str().unwrap()], None);
+    assert!(!wet.stdout.contains("point"), "{}", wet.stdout);
+    let yml = std::fs::read_to_string(dir.path().join("govbot.yml")).unwrap();
+    assert!(!yml.contains("point") && !yml.contains("44.9"), "{yml}");
+}
