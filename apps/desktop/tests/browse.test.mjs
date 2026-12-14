@@ -1,7 +1,7 @@
 // `npm test`: the + tab's Browse list (src/dashboards/browse.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addLine, adding, buttonLabel, missing, percent, readItems, seesLine, stateOf, whyNot } from "../src/dashboards/browse.ts";
+import { addLine, adding, buttonLabel, confirmLine, missing, percent, readItems, seesLine, stateOf, whyNot } from "../src/dashboards/browse.ts";
 
 const item = (over = {}) => ({
   id: "demo", name: "Demo", version: "1.0.0", author: "A", description: "d", size_bytes: 23359, installed: null, source: "none", update: false, listens: ["location", "issues"], withheld: false,
@@ -165,4 +165,17 @@ test("two cards asking about one repository at once send one request", async () 
   const [x, y] = await Promise.all([repoMb(["o/r"], { get, storage }), repoMb(["o/r"], { get, storage })]);
   assert.deepEqual([x, y, calls], [3, 3, 1]);
   forgetSizes();
+});
+
+test("a download is confirmed first: which catalog, its size, and that it covers only that", () => {
+  const il = item();
+  const line = confirmLine(il, { [il.catalogs[0].id]: 759 });
+  assert.match(line, /needs Illinois legislation \(about 759 MB\), which is not on this computer\./);
+  assert.match(line, /covers only Illinois legislation, nothing else\./);
+  assert.match(confirmLine(il, {}), /size not known yet; it can be large/);
+  assert.equal(confirmLine(item({ catalogs: [] })), "");
+  const here = item({ catalogs: [{ id: "a", title: "A", required: true, installed: true }] });
+  assert.equal(confirmLine(here), "");
+  const live = item({ catalogs: [{ id: "f", title: "Campaign money", required: true, installed: false, live: true }] });
+  assert.equal(confirmLine(live), "");
 });

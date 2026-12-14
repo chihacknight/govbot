@@ -7,7 +7,7 @@
   import type { Problem } from "./dashboards";
   import CreateWithClaude from "./dashboards/CreateWithClaude.svelte";
   import { repoMb } from "./repoSize.ts";
-  import { addLine, adding, buttonLabel, missing, percent, readItems, seesLine, stateOf, whyNot, type Item } from "./dashboards/browse.ts";
+  import { addLine, adding, buttonLabel, confirmLine, missing, percent, readItems, seesLine, stateOf, whyNot, type Item } from "./dashboards/browse.ts";
   import { jobs } from "./jobs.svelte";
   import { jobLine, live } from "./jobs.ts";
 
@@ -59,7 +59,23 @@
   // nothing (the job list would attach it to the first anyway, but this window would then open the tab twice).
   let starting = $state<Record<string, boolean>>({});
 
+  // Cards that are asking "download this catalog?" before Add starts.
+  let confirming = $state<Record<string, boolean>>({});
+  async function ask(i: Item) {
+    if (stateOf(i) === "added" || !confirmLine(i, mb)) return void act(i);
+    confirming = { ...confirming, [i.id]: true };
+    await tick();
+    // Cancel first: a big download is not started by a stray Enter.
+    document.getElementById(`cancel-${i.id}`)?.focus();
+  }
+  async function cancel(i: Item) {
+    confirming = { ...confirming, [i.id]: false };
+    await tick();
+    document.getElementById(`add-${i.id}`)?.focus();
+  }
+
   async function act(i: Item) {
+    confirming = { ...confirming, [i.id]: false };
     const state = stateOf(i);
     if (state === "added") return onopen(i.id);
     if (starting[i.id]) return;
@@ -129,8 +145,14 @@
               <p class="small">The catalogs it needs show in the jobs list at the top.</p>
             {:else if st === "yours" || st === "changed"}
               <p class="note">{whyNot(st)}</p>
+            {:else if confirming[i.id]}
+              <div class="confirm" role="group" aria-labelledby={`cq-${i.id}`}>
+                <p id={`cq-${i.id}`} class="note">{confirmLine(i, mb)}</p>
+                <button class="primary sm" onclick={() => act(i)}>Add and download</button>
+                <button class="ghost sm" id={`cancel-${i.id}`} onclick={() => cancel(i)}>Cancel</button>
+              </div>
             {:else}
-              <button class={st === "added" ? "ghost sm" : "primary sm"} onclick={() => act(i)} aria-label={buttonLabel(i, st)}>
+              <button id={`add-${i.id}`} class={st === "added" ? "ghost sm" : "primary sm"} onclick={() => ask(i)} aria-label={buttonLabel(i, st)}>
                 {st === "update" ? "Update" : st === "added" ? "Open" : "Add"}
               </button>
             {/if}
@@ -163,6 +185,8 @@
   .list { list-style: none; padding: 0; margin: 0; }
   .cards { display: flex; flex-direction: column; gap: 12px; }
   .card { background: var(--app-pane); border: 1px solid var(--gb-border); border-radius: 12px; padding: 12px 16px; }
+  .confirm { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .confirm p { flex: 1 1 100%; margin: 0; }
   .card h3 { margin: 0 0 4px; font-size: 1.05rem; }
   .card p { margin: 4px 0; }
   .meta { opacity: 0.85; }
