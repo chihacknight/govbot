@@ -112,14 +112,29 @@ pub(crate) fn claude_store_package(local: &Path) -> Option<PathBuf> {
     found.pop()
 }
 
+/// The Store build's settings folder. Current builds (seen Dec 2026, 19.x) keep them in
+/// `<local>\Claude-Data\<package folder, lowercased>` (`claude_pzs8sxrjxfjjc`), whose README
+/// says it holds "your settings"; older ones in the package's own AppData copy,
+/// `LocalCache\Roaming\Claude`. A config written to the old folder once the new one exists is
+/// never read, and Govbot reported "Connected" while Claude never started it.
+fn store_desktop_dir(local: &Path, pkg: &Path) -> PathBuf {
+    let name = pkg.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let current = local.join("Claude-Data").join(name);
+    if current.is_dir() {
+        current
+    } else {
+        pkg.join("LocalCache").join("Roaming").join("Claude")
+    }
+}
+
 /// Claude Desktop's settings folder on Windows: %APPDATA%\Claude for the older installer's
-/// build, the package's own AppData copy for the Store build. With both installed, the one
+/// build, the Store build's own folder ([`store_desktop_dir`]). With both installed, the one
 /// whose claude_desktop_config.json was saved last (a folder alone means little: opening the
 /// Store build once makes it); with neither file, the older build's.
 fn windows_desktop_dir(local: &Path, roaming: &Path) -> PathBuf {
     let classic = roaming.join("Claude");
     let Some(pkg) = claude_store_package(local) else { return classic };
-    let store = pkg.join("LocalCache").join("Roaming").join("Claude");
+    let store = store_desktop_dir(local, &pkg);
     let saved = |d: &Path| std::fs::metadata(d.join("claude_desktop_config.json")).and_then(|m| m.modified()).ok();
     let classic_installed = local.join("AnthropicClaude").exists();
     match (saved(&store), saved(&classic)) {
@@ -1365,6 +1380,26 @@ mod tests {
         // Only the Store build has a config: it wins.
         std::fs::remove_file(&classic_cfg).unwrap();
         assert_eq!(super::windows_desktop_dir(&local, &roaming), store_dir);
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    /// Current Store builds keep their settings in Claude-Data, named after the package in
+    /// lower case; the old folder, even with a config Govbot wrote there, is no longer read.
+    #[test]
+    fn a_current_store_build_keeps_its_settings_in_claude_data() {
+        let t = std::env::temp_dir().join(format!("govbot-claude-data-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let (local, roaming) = (t.join("Local"), t.join("Roaming"));
+        let pkg = local.join("Packages").join("Claude_pzs8sxrjxfjjc");
+        let old = pkg.join("LocalCache").join("Roaming").join("Claude");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("claude_desktop_config.json"), "{}").unwrap();
+        assert_eq!(super::windows_desktop_dir(&local, &roaming), old, "an older Store build");
+        let current = local.join("Claude-Data").join("claude_pzs8sxrjxfjjc");
+        std::fs::create_dir_all(&current).unwrap();
+        assert_eq!(super::windows_desktop_dir(&local, &roaming), current, "before Claude has saved a config there");
+        std::fs::write(current.join("claude_desktop_config.json"), "{}").unwrap();
+        assert_eq!(super::windows_desktop_dir(&local, &roaming), current);
         let _ = std::fs::remove_dir_all(&t);
     }
 
