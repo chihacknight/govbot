@@ -28,6 +28,7 @@ Tested offline by test_build_chi_council.py.
 
 import argparse
 import collections
+import datetime
 import json
 import re
 import sqlite3
@@ -210,6 +211,27 @@ def display_name(name: str) -> str:
     return name or ""
 
 
+def seated_since(terms: list[tuple[str, str]], start: str) -> str:
+    """When an alderperson took their seat, from all their Alderman memberships (start, end), given the
+    current one's start. Memberships that follow one another (a new one starting within a week of the
+    last one's end, as at a new term) are one stay, and it began at the first. A gap before the
+    current one means DataMade is missing rows (Reilly has 2007-2019 then 2022-2027, though he held
+    the 42nd throughout), so when they took the seat is not known: "" rather than a date years late."""
+    if not start:
+        return ""
+    since = start
+    for s, e in sorted(((s or "", e or "") for s, e in terms if (s or "") < start), reverse=True):
+        if not e:
+            continue  # an open earlier row says nothing about when it ended
+        gap = (datetime.date.fromisoformat(since[:10]) - datetime.date.fromisoformat(e[:10])).days
+        if gap > 7:
+            return ""
+        since = s or ""
+        if not since:
+            return ""
+    return since
+
+
 def current_alders(db_path: Path, today: str) -> list[dict]:
     """The seated ward aldermen: ward, name, photo and OCD ids (people.json style), ordered by ward."""
     db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
@@ -229,6 +251,10 @@ def current_alders(db_path: Path, today: str) -> list[dict]:
                      "source": "Chicago City Council via DataMade chicago-council-scrapers (Councilmatic)"}
     if sorted(out) != list(range(1, 51)):
         raise SystemExit(f"error: expected exactly wards 1-50, found {len(out)} (missing: {sorted(set(range(1, 51)) - set(out))})")
+    for a in out.values():
+        terms = db.execute("select m.start_date, m.end_date from membership m join post po on po.id=m.post_id "
+                           "where po.role='Alderman' and m.person_id=?", (a["ocd_id"],)).fetchall()
+        a["term_start"] = seated_since([(t[0], t[1]) for t in terms], a["term_start"] or "")
     return [out[w] for w in sorted(out)]
 
 
@@ -289,7 +315,6 @@ def main(argv=None) -> int:
     n, stats = convert(Path(args.db), Path(args.out), args.session, args.limit, args.force, args.db_session)
     print(f"{n} bills written to {args.out}; voter ids filled by name: {stats['matched']}, ambiguous (left empty): {stats['ambiguous']}, unmatched (left empty): {stats['unmatched']}")
     if args.wards:
-        import datetime
         today = args.today or datetime.date.today().isoformat()
         alders = current_alders(Path(args.db), today)
         wards_out = Path(args.wards_out) if args.wards_out else Path(args.out) / "lookup" / "chicago-wards.geojson"

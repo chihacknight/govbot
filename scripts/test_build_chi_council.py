@@ -86,6 +86,27 @@ insert into personvote values ('1','yes','Quinn, Marty','','ocd-vote/v1','ocd-pe
             raise AssertionError("one ward is not fifty")
         except SystemExit:
             pass
+    # When they took the seat: one stay over back-to-back terms; a gap in DataMade's rows is not a date.
+    assert m.seated_since([("2023-05-15", "2027-05-16")], "2023-05-15") == "2023-05-15"
+    assert m.seated_since([("2019-05-20", "2023-05-14"), ("2023-05-15", "2027-05-16")], "2023-05-15") == "2019-05-20", "re-elected: seated since the first term"
+    assert m.seated_since([("2007-05-21", "2019-05-28"), ("2022-01-10", "2027-05-16")], "2022-01-10") == "", "Reilly: rows missing 2019-2022, so not known"
+    assert m.seated_since([("2011-05-16", "2015-05-17"), ("2022-02-07", "2027-05-16")], "2022-02-07") == "", "Sposato, the same"
+    assert m.seated_since([], "") == ""
+    with tempfile.TemporaryDirectory() as t3:  # the roster's start goes through seated_since, from the real rows
+        db3 = Path(t3) / "c.db"
+        c3 = sqlite3.connect(db3)
+        c3.executescript(SCHEMA)
+        for w in range(1, 51):
+            c3.execute("insert into post values (?,?,'Alderman','d')", (f"w{w}", f"Ward {w}"))
+            c3.execute("insert into person values (?,?,'')", (f"p{w}", f"Alder{w}, Ann"))
+            c3.execute("insert into membership values (?,?,?,'2023-05-15','2027-05-16')", (f"m{w}", f"p{w}", f"w{w}"))
+        c3.execute("insert into membership values ('old42','p42','w42','2007-05-21','2019-05-28')")
+        c3.execute("insert into membership values ('old11','p11','w11','2019-05-20','2023-05-14')")
+        c3.commit()
+        c3.close()
+        alders = {a["ward"]: a for a in m.current_alders(db3, "2026-12-14")}
+        assert alders[1]["term_start"] == "2023-05-15" and alders[11]["term_start"] == "2019-05-20" and alders[42]["term_start"] == ""
+        assert m.roster_json([alders[42]], "t")["people"][0]["start"] == ""
     assert m.folder_name("SO2026 -0001/x") == "SO2026-0001x"
     assert m.split_name("Moreno, Proco Joe") == ("Proco Joe", "Moreno") and m.split_name("Burnett, Jr., Walter") == ("Walter", "Burnett Jr.")
     r = m.roster_json([{"ward": 42, "name": "Ann Alder", "sort_name": "Alder, Ann", "ocd_id": "ocd-person/a42", "term_start": "2019-05-20"}], "t")
