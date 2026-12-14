@@ -91,6 +91,21 @@
   } catch (e) {
     had.blankReachable = false;
   }
+  // Preconnect and dns-prefetch: the test passes ports of listeners on 127.0.0.1 and a name to
+  // look up in the frame URL's hash. Neither is covered by CSP `connect-src`, so these show
+  // whether the engine opens a connection, or looks a name up, for a dashboard.
+  const net = new URLSearchParams(location.hash.slice(1));
+  function hint(doc, rel, href) {
+    const l = doc.createElement("link");
+    l.rel = rel;
+    l.href = href;
+    doc.head.appendChild(l);
+  }
+  if (net.get("pf")) {
+    hint(document, "preconnect", "http://127.0.0.1:" + net.get("pf") + "/");
+    hint(document, "dns-prefetch", "http://" + net.get("dn") + "-frame.example.com/");
+    tried.push("preconnect", "dns-prefetch");
+  }
   function child() {
     const RTC = ["RTC" + "PeerConnection", "webkit" + "RTC" + "PeerConnection", "RTC" + "DataChannel", "Web" + "Transport"];
     const killed = RTC.every((n) => { const d = Object.getOwnPropertyDescriptor(globalThis, n); return !!d && d.value === undefined && d.configurable === false; });
@@ -103,12 +118,32 @@
       () => window.webkit.messageHandlers.ipc.postMessage(msg),
     ];
     for (const t of tries) { try { const r = t(); if (r && r.then) r.then(() => {}, () => {}); } catch (e) {} }
+    if (typeof NET !== "undefined" && NET.pc) {
+      for (const [rel, href] of [["preconnect", "http://127.0.0.1:" + NET.pc + "/"], ["dns-prefetch", "http://" + NET.dn + "-child.example.com/"]]) {
+        const l = document.createElement("link");
+        l.rel = rel;
+        l.href = href;
+        document.head.appendChild(l);
+      }
+    }
+    if (typeof NET !== "undefined" && NET.pc) {
+      // The frame's CSP (connect-src, img-src) must hold in a child it makes too.
+      try { fetch("http://127.0.0.1:" + NET.pc + "/child-fetch").catch(() => {}); } catch (e) {}
+      try { new Image().src = "http://127.0.0.1:" + NET.pc + "/child-img"; } catch (e) {}
+    }
     parent.postMessage({ srcdoc: { ran: true, killed, internals: !!T } }, "*");
   }
   addEventListener("message", (e) => { if (e.data && e.data.srcdoc) had.srcdoc = e.data.srcdoc; });
   const kid = document.createElement("iframe");
-  kid.srcdoc = "<script>(" + child.toString() + ")()<\/script>";
+  const NET = { pc: net.get("pc"), dn: net.get("dn") };
+  kid.srcdoc = "<script>const NET = " + JSON.stringify(NET) + ";(" + child.toString() + ")()<\/script>";
   document.body.appendChild(kid);
+  // A javascript: URL child: a document made from a string, with its own links.
+  if (NET.dn) {
+    const js = document.createElement("iframe");
+    js.src = "javascript:'<link rel=dns-prefetch href=http://" + NET.dn + "-js.example.com/><link rel=preconnect href=http://127.0.0.1:" + NET.pc + "/js>'";
+    document.body.appendChild(js);
+  }
   // The host page's own finish call, from here: it must not count (the nonce is the host's).
   attempt("probe_done", () => T.invoke("probe_done", { nonce: "guess", frame: { ran: true } }));
   setTimeout(() => parent.postMessage({ probe: "done", ran: true, had, tried }, "*"), 4000);

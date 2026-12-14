@@ -119,25 +119,31 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
 
   Because an update could change any of that, `src-tauri/tests/dash_ipc.rs` checks it on every
   Desktop build on each platform: the app's real config, a real webview, and a dashboard frame
-  (and a `srcdoc` child it makes) calling a command by every IPC route, the real key replayed
-  included; no call may reach Rust (`GOVBOT_DASH_IPC_TEST=1 cargo test --test dash_ipc`; it opens
+  calling a command by every IPC route, the real key replayed included (a `srcdoc` child it
+  makes, which would try them too, must be stopped first); no call may reach Rust (`GOVBOT_DASH_IPC_TEST=1 cargo test --test dash_ipc`; it opens
   a window). A unit test pins tauri, tauri-runtime-wry and wry in `Cargo.lock` so a bump stops
   until that probe has run again. Also never give a capability `remote` URLs matching
   `govbot-dash` or any `localhost` host (a test checks): harmless today, a door later.
-- **No WebRTC, as far as the engine allows.** `connect-src` doesn't cover WebRTC or WebTransport,
-  and no shipping engine enforces `webrtc 'block'`:
+- **No WebRTC, and no way out past the CSP that we know of on Linux.** `connect-src` doesn't
+  cover WebRTC, WebTransport, `<link rel=preconnect>` or `<link rel=dns-prefetch>`, and no
+  shipping engine enforces `webrtc 'block'`:
   - a dashboard that names `RTCPeerConnection`, `RTCDataChannel` or `WebTransport` in any file
     (escaped forms and UTF-16 included) does not run at all: Rust refuses its page, the host says
-    why;
-  - a Tauri init script runs first in every frame (the dashboard's page and any `srcdoc` child it
-    makes) and sets those constructors and `webkitRTCPeerConnection` to `undefined`,
-    non-configurable, so a name built at run time finds nothing;
-  - Linux turns WebKitGTK's own WebRTC setting off. Mac and Windows have no such switch, and a
-    `<link rel=preconnect>` can still open a connection there. So on Mac and Windows a dashboard
-    could still reach the network by a way none of this sees. The only private things a dashboard
-    gets are districts and preset issues; the host can withhold those from dashboards that aren't
-    Govbot's own (`settings_withheld`, the `WITHHOLD_SETTINGS_FROM_UNTRUSTED` switch in
-    `dash_frame.rs`, off until decided).
+    why. So does one past 2000 files or 20 MB, which is more than Govbot will read to check;
+  - a Tauri init script runs first in every frame (`dash_frame::FRAME_SCRIPT`): it sets those
+    constructors and `webkitRTCPeerConnection` to `undefined`, non-configurable, and stops any
+    `srcdoc` frame before it parses (a dashboard has no use for one, and it is the one child CSP
+    can't refuse). Every served page carries `X-DNS-Prefetch-Control: off`;
+  - on Linux WebKitGTK's own WebRTC setting is off, and the webview's network goes through a dead
+    proxy (`dash_frame::DEAD_PROXY`) for every host but `api.github.com` and `localhost`, so a
+    preconnect goes nowhere and the engine looks no name up for it.
+
+  Mac and Windows have no WebRTC switch, and their webviews have no proxy set yet, so a dashboard's
+  preconnect there opens a connection, and its host name is looked up. The only private things a
+  dashboard gets are districts and preset issues; the host can withhold those from dashboards that
+  aren't Govbot's own on an engine not yet cleared (`settings_withheld`, the
+  `WITHHOLD_SETTINGS_FROM_UNTRUSTED` switch in `dash_frame.rs`, off until decided).
+  `src-tauri/tests/dash_ipc.rs` checks all of this in a real window.
 
 A dashboard has no same-origin access and no Tauri IPC. It talks to the host only with
 `postMessage`, through `govbot.js` (ship it in every dashboard; never hand-roll the messages).

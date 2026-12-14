@@ -243,8 +243,10 @@ pub fn frame_url(workspace: &Path, id: &str, entry: &str, windows: bool) -> Resu
         return Err(format!("{entry:?} isn't a page inside the dashboard"));
     }
     resolve(workspace, id, &parts).map_err(|e| format!("{id}/{entry}: {e:?}"))?;
-    if let Some((file, name)) = webrtc_use(workspace, id) {
-        return Err(format!("This dashboard uses {name} (in {file}), which could send data out past Govbot's other protections, so Govbot won't run it."));
+    // The API's name only: a file name is the dashboard's own text and could be made to read as
+    // Govbot's.
+    if let Some((_, name)) = webrtc_use(workspace, id)? {
+        return Err(format!("This dashboard uses {name}, which could send data out past Govbot's other protections, so Govbot won't run it."));
     }
     let token = new_token()?;
     let mut t = TOKENS.lock().unwrap_or_else(|e| e.into_inner());
@@ -303,16 +305,22 @@ fn dev_server(url: &tauri::Url) -> bool {
 const WEBRTC: [&str; 3] = ["RTCPeerConnection", "RTCDataChannel", "WebTransport"];
 
 /// Run first in every frame of the window, the app's own page, every dashboard frame and every
-/// frame a dashboard makes (a `srcdoc` child is a fresh realm with its own constructors): the
-/// WebRTC and WebTransport constructors become `undefined`, non-configurable, so a name built at
-/// run time (`globalThis["RTC" + "PeerConnection"]`) finds nothing and `delete` can't bring it back.
+/// frame a dashboard makes, before any of the frame's own script:
+/// - the WebRTC and WebTransport constructors become `undefined`, non-configurable, so a name
+///   built at run time (`globalThis["RTC" + "PeerConnection"]`) finds nothing and `delete` can't
+///   bring it back;
+/// - an `about:srcdoc` document is stopped before it parses. A dashboard has no use for one, and
+///   it is the one child CSP can't refuse: it runs its own script under the frame's
+///   `'unsafe-inline'`, and on WebKitGTK its `<link rel=dns-prefetch>` looks up any name (it has
+///   no `X-DNS-Prefetch-Control` header), past the proxy and the CSP. The app's page makes none.
+///
 /// A Tauri init script rather than a `<script>` in the page, which would reach only the page.
-pub const KILL_WEBRTC: &str = r#"(function(){for(const n of ["RTCPeerConnection","webkitRTCPeerConnection","RTCDataChannel","WebTransport"]){try{Object.defineProperty(globalThis,n,{value:undefined,writable:false,configurable:false,enumerable:false})}catch(e){}}})();"#;
+pub const FRAME_SCRIPT: &str = r#"(function(){for(const n of ["RTCPeerConnection","webkitRTCPeerConnection","RTCDataChannel","WebTransport"]){try{Object.defineProperty(globalThis,n,{value:undefined,writable:false,configurable:false,enumerable:false})}catch(e){}}if(location.href==="about:srcdoc"){try{window.stop()}catch(e){}}})();"#;
 
-/// The Tauri plugin that runs `KILL_WEBRTC` in every frame. Separate from the navigation guard so
+/// The Tauri plugin that runs `FRAME_SCRIPT` in every frame. Separate from the navigation guard so
 /// `tests/dash_ipc.rs` can use it as the app does.
 pub fn frame_guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
-    tauri::plugin::Builder::new("dash-frames").js_init_script_on_all_frames(KILL_WEBRTC).build()
+    tauri::plugin::Builder::new("dash-frames").js_init_script_on_all_frames(FRAME_SCRIPT).build()
 }
 
 /// A file's text as a browser could read it: UTF-16 by its BOM, else UTF-8 (lossy), plus a copy
@@ -320,7 +328,7 @@ pub fn frame_guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 fn texts_of(bytes: &[u8]) -> [String; 2] {
     let text = if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
         let le = bytes[0] == 0xFF;
-        let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) }).collect();
+        let units: Vec<u16> = bytes[2..].as_chunks::<2>().0.iter().map(|&c| if le { u16::from_le_bytes(c) } else { u16::from_be_bytes(c) }).collect();
         String::from_utf16_lossy(&units)
     } else {
         String::from_utf8_lossy(bytes).into_owned()
@@ -329,25 +337,32 @@ fn texts_of(bytes: &[u8]) -> [String; 2] {
     [text, decoded]
 }
 
-/// `\uXXXX`, `\u{X..}`, `\xXX`, `&#NN;` and `&#xNN;` decoded; anything else left as it is.
+/// `\uXXXX`, `\u{X..}`, `\xXX`, `&#NN`, `&#xNN` (with or without the `;`) decoded; anything else
+/// left as it is. Each escape looks at most 10 characters ahead, so a file full of `\u{` costs
+/// no more than any other.
 fn unescape(s: &str) -> String {
     let c: Vec<char> = s.chars().collect();
     let mut out = String::with_capacity(s.len());
     let mut i = 0;
     let hex = |from: usize, to: usize| -> Option<char> { u32::from_str_radix(&c.get(from..to)?.iter().collect::<String>(), 16).ok().and_then(char::from_u32) };
+    // How many characters from `from` (at most `max`) pass `ok`.
+    let run = |from: usize, max: usize, ok: fn(&char) -> bool| c.get(from..).map_or(0, |t| t.iter().take(max).take_while(|x| ok(x)).count());
     while i < c.len() {
         let got = match (c[i], c.get(i + 1)) {
-            ('\\', Some('u')) if c.get(i + 2) == Some(&'{') => c[i + 3..].iter().position(|&x| x == '}').and_then(|e| hex(i + 3, i + 3 + e).map(|ch| (ch, e + 4))),
+            ('\\', Some('u')) if c.get(i + 2) == Some(&'{') => {
+                let n = run(i + 3, 8, char::is_ascii_hexdigit);
+                (n > 0 && c.get(i + 3 + n) == Some(&'}')).then(|| hex(i + 3, i + 3 + n)).flatten().map(|ch| (ch, n + 4))
+            }
             ('\\', Some('u')) => hex(i + 2, i + 6).map(|ch| (ch, 6)),
             ('\\', Some('x')) => hex(i + 2, i + 4).map(|ch| (ch, 4)),
-            ('&', Some('#')) => c[i + 2..].iter().take(10).position(|&x| x == ';').and_then(|e| {
-                let body: String = c[i + 2..i + 2 + e].iter().collect();
-                let n = match body.strip_prefix(['x', 'X']) {
-                    Some(h) => u32::from_str_radix(h, 16).ok(),
-                    None => body.parse().ok(),
-                };
-                n.and_then(char::from_u32).map(|ch| (ch, e + 3))
-            }),
+            ('&', Some('#')) => {
+                let x = matches!(c.get(i + 2), Some('x' | 'X'));
+                let from = i + 2 + usize::from(x);
+                let n = if x { run(from, 8, char::is_ascii_hexdigit) } else { run(from, 8, char::is_ascii_digit) };
+                let body: String = c.get(from..from + n).unwrap_or_default().iter().collect();
+                let semi = usize::from(c.get(from + n) == Some(&';'));
+                (n > 0).then(|| u32::from_str_radix(&body, if x { 16 } else { 10 }).ok().and_then(char::from_u32)).flatten().map(|ch| (ch, from + n + semi - i))
+            }
             _ => None,
         };
         match got {
@@ -364,18 +379,25 @@ fn unescape(s: &str) -> String {
     out
 }
 
-/// Every file a dashboard holds, as (path inside the folder with `/`, full path), sorted. Hidden
-/// names and links are skipped (the handler never serves them out of the folder); `None` past
-/// 20000 files or 32 levels, which no dashboard needs.
+/// How much of a dashboard the app reads to check it, the same as `govbot dash check`: past
+/// either, the dashboard doesn't run, so opening a tab can't keep the app reading for long.
+const MAX_FILES: usize = 2000;
+const MAX_TOTAL: u64 = 20 * 1024 * 1024;
+const TOO_BIG: &str = "This dashboard is bigger than Govbot runs (more than 2000 files, 20 MB in all, or 32 folders deep).";
+
+/// Every file a dashboard holds, as (path inside the folder with `/`, full path), sorted, hidden
+/// ones included (an in-folder link can serve one). Links are skipped: the handler serves only
+/// what they point to inside the folder, which is listed itself. `None` past `MAX_FILES` files,
+/// `MAX_TOTAL` bytes or 32 levels.
 fn files_of(root: &Path) -> Option<Vec<(String, PathBuf)>> {
     let mut out = Vec::new();
+    let mut total = 0u64;
     let mut stack = vec![(root.to_path_buf(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         for e in entries.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
             let Ok(kind) = e.file_type() else { continue };
-            if name.starts_with('.') || kind.is_symlink() {
+            if kind.is_symlink() {
                 continue;
             }
             if kind.is_dir() {
@@ -385,8 +407,9 @@ fn files_of(root: &Path) -> Option<Vec<(String, PathBuf)>> {
                 stack.push((e.path(), depth + 1));
             } else if kind.is_file() {
                 let rel = e.path().strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/");
+                total += e.metadata().ok()?.len();
                 out.push((rel, e.path()));
-                if out.len() > 20_000 {
+                if out.len() > MAX_FILES || total > MAX_TOTAL {
                     return None;
                 }
             }
@@ -398,22 +421,18 @@ fn files_of(root: &Path) -> Option<Vec<(String, PathBuf)>> {
 
 /// The first WebRTC or WebTransport name in any file the dashboard could serve, as
 /// (file, name). Every file is read, whatever its extension: a page can name any file as a script.
-pub fn webrtc_use(workspace: &Path, id: &str) -> Option<(String, &'static str)> {
-    let Some(files) = files_of(&workspace.join("dashboards").join(id)) else {
-        return Some(("(too many files to check)".into(), "RTCPeerConnection"));
-    };
+/// `Err` when the dashboard is too big to check (`TOO_BIG`).
+pub fn webrtc_use(workspace: &Path, id: &str) -> Result<Option<(String, &'static str)>, String> {
+    let files = files_of(&workspace.join("dashboards").join(id)).ok_or(TOO_BIG)?;
     for (rel, path) in files {
-        if std::fs::metadata(&path).map_or(true, |m| m.len() > MAX_FILE) {
-            continue;
-        }
         let Ok(bytes) = std::fs::read(&path) else { continue };
         for text in texts_of(&bytes) {
             if let Some(n) = WEBRTC.iter().find(|n| text.contains(**n)) {
-                return Some((rel, n));
+                return Ok(Some((rel, n)));
             }
         }
     }
-    None
+    Ok(None)
 }
 
 /// Dashboards Govbot itself ships and reviews, by id and the SHA-256 of their files
@@ -427,10 +446,12 @@ const BUILT_IN: &[(&str, &str)] = &[];
 /// it on is this one line.
 pub const WITHHOLD_SETTINGS_FROM_UNTRUSTED: bool = false;
 
-/// Engines where nothing gets past the CSP: Linux (WebKitGTK, WebRTC off in the engine). Add an
-/// engine here once a real-send probe (STUN/TURN, preconnect and dns-prefetch to a logged name,
-/// from the page, a srcdoc child and a blank child, nothing arriving) passes on it.
-fn engine_cleared() -> bool {
+/// Engines where nothing we know of gets past the CSP. Linux: WebKitGTK's WebRTC off, the dead
+/// proxy for preconnect, srcdoc children stopped; `tests/dash_ipc.rs` fails there if a
+/// dashboard's preconnect arrives or a srcdoc child runs, and on 2026-12-14 tcpdump saw no lookup
+/// of its dns-prefetch names. Add an engine once the same holds on it (Windows needs a proxy for
+/// WebView2 first; Mac a WKWebView proxy, macOS 14 and up).
+pub fn engine_cleared() -> bool {
     cfg!(target_os = "linux")
 }
 
@@ -457,23 +478,45 @@ fn withhold_settings(built_in: bool, switch_on: bool, engine_cleared: bool) -> b
     switch_on && !built_in && !engine_cleared
 }
 
-/// The engine switches each platform offers, set on every webview: WebKitGTK's own WebRTC and
-/// media-capture settings, off, set explicitly (WebKitGTK defaults to off and wry never sets it).
-/// WKWebView and WebView2 have no public switch; there `KILL_WEBRTC` and `webrtc_use` stand in
-/// (security notes).
+/// Where the webview's own network traffic goes on Linux: nowhere (nothing listens on the discard
+/// port, so a connection is refused at once). The app's page reaches only `NET_DIRECT` itself;
+/// everything else the engine opens on its own, a dashboard's `<link rel=preconnect>` or
+/// `dns-prefetch` above all, which no CSP covers, goes here, and the engine doesn't look the name
+/// up itself.
+pub const DEAD_PROXY: &str = "http://127.0.0.1:9";
+/// The only hosts the app's page fetches directly (its window CSP's `connect-src`), and the dev
+/// server.
+const NET_DIRECT: [&str; 2] = ["api.github.com", "localhost"];
+
+/// The engine switches each platform offers, set on every webview: on Linux WebKitGTK's WebRTC and
+/// media-capture settings off (set explicitly: WebKitGTK defaults to off and wry never sets it),
+/// and the webview's network through `DEAD_PROXY` but for `NET_DIRECT`. WKWebView and WebView2
+/// have no public WebRTC switch; there `FRAME_SCRIPT` and `webrtc_use` stand in (security notes).
 pub fn engine_switches(app: &tauri::App) {
+    engine_switches_through(app, DEAD_PROXY);
+}
+
+/// `engine_switches` with another proxy: `tests/dash_ipc.rs` passes a listener, to see what the
+/// engine sends there.
+pub fn engine_switches_through(app: &tauri::App, proxy: &str) {
     #[cfg(target_os = "linux")]
     for w in tauri::Manager::webview_windows(app).values() {
-        let _ = w.with_webview(|wv| {
-            use webkit2gtk::{SettingsExt, WebViewExt};
-            if let Some(s) = wv.inner().settings() {
+        let proxy = proxy.to_string();
+        let _ = w.with_webview(move |wv| {
+            use webkit2gtk::{NetworkProxyMode, NetworkProxySettings, SettingsExt, WebViewExt, WebsiteDataManagerExt};
+            let wv = wv.inner();
+            if let Some(s) = wv.settings() {
                 s.set_enable_webrtc(false);
                 s.set_enable_media_stream(false);
+            }
+            if let Some(data) = wv.website_data_manager() {
+                let mut p = NetworkProxySettings::new(Some(&proxy), &NET_DIRECT);
+                data.set_network_proxy_settings(NetworkProxyMode::Custom, Some(&mut p));
             }
         });
     }
     #[cfg(not(target_os = "linux"))]
-    let _ = app;
+    let _ = (app, proxy);
 }
 
 /// The biggest `dashboard.json` the host reads. The folder is untrusted, whatever listed it.
@@ -586,10 +629,11 @@ pub fn dashboard_manifest(id: String) -> Result<Manifest, String> {
     read_manifest(&crate::workspace(), &id)
 }
 
-/// The host's frame URL for a dashboard's entry page (see `frame_url`).
+/// The host's frame URL for a dashboard's entry page (see `frame_url`). Async and on a blocking
+/// thread: it reads the whole dashboard first, which must never hold up the window.
 #[tauri::command]
-pub fn dashboard_frame_url(id: String, entry: String) -> Result<String, String> {
-    frame_url(&crate::workspace(), &id, &entry, cfg!(windows))
+pub async fn dashboard_frame_url(id: String, entry: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || frame_url(&crate::workspace(), &id, &entry, cfg!(windows))).await.map_err(|e| format!("checking the dashboard: {e}"))?
 }
 
 /// The Tauri plugin that holds every webview to `allow_navigation`. A refusal is logged by scheme
@@ -965,7 +1009,8 @@ mod tests {
         let ws = tmp("asis");
         put(&ws, "housing/index.html", "<!doctype html><script>1</script>");
         assert_eq!(load(&ws, "housing", "index.html", false).body(), b"<!doctype html><script>1</script>");
-        assert!(KILL_WEBRTC.contains("\"webkitRTCPeerConnection\"") && KILL_WEBRTC.contains("configurable:false"));
+        assert!(FRAME_SCRIPT.contains("\"webkitRTCPeerConnection\"") && FRAME_SCRIPT.contains("configurable:false"));
+        assert!(FRAME_SCRIPT.contains(r#"location.href==="about:srcdoc""#) && FRAME_SCRIPT.contains("window.stop()"));
     }
 
     /// The frame IPC fences are engine and wry behaviour (security notes, "Tauri IPC"): on Windows,
@@ -1011,7 +1056,7 @@ mod tests {
     fn a_dashboard_that_names_webrtc_does_not_run() {
         let ws = tmp("webrtc");
         put(&ws, "clean/index.html", "<p>Bills: 3</p>");
-        assert_eq!(webrtc_use(&ws, "clean"), None);
+        assert_eq!(webrtc_use(&ws, "clean"), Ok(None));
         for (file, body) in [
             ("js/app.js", "new RTCPeerConnection({})"),
             ("notes.txt", "webkitRTCPeerConnection"),
@@ -1021,13 +1066,15 @@ mod tests {
             ("d.js", "window['\\u{52}TCDataChannel']"),
             ("e.html", "<p>&#82;TCPeerConnection</p>"),
             ("f.html", "<p>&#x52;TCPeerConnection</p>"),
+            ("g.html", "<p>&#82TCPeerConnection</p>"),
+            (".hidden.js", "new RTCPeerConnection()"),
         ] {
             let _ = std::fs::remove_dir_all(ws.join("dashboards/bad"));
             put(&ws, "bad/index.html", "<p>x</p>");
             put(&ws, &format!("bad/{file}"), body);
-            assert_eq!(webrtc_use(&ws, "bad").map(|(f, _)| f), Some(file.to_string()), "{body}");
+            assert_eq!(webrtc_use(&ws, "bad").unwrap().map(|(f, _)| f), Some(file.to_string()), "{body}");
             let err = frame_url(&ws, "bad", "index.html", false).unwrap_err();
-            assert!(err.contains("won't run it") && err.contains(file), "{err}");
+            assert!(err.contains("won't run it") && !err.contains(file), "{err}");
         }
         // UTF-16 text is read as a browser would.
         let _ = std::fs::remove_dir_all(ws.join("dashboards/bad"));
@@ -1035,7 +1082,29 @@ mod tests {
         let mut utf16 = vec![0xFF, 0xFE];
         utf16.extend("x = RTCPeerConnection".encode_utf16().flat_map(u16::to_le_bytes));
         std::fs::write(ws.join("dashboards/bad/u.js"), utf16).unwrap();
-        assert_eq!(webrtc_use(&ws, "bad").map(|(_, n)| n), Some("RTCPeerConnection"));
+        assert_eq!(webrtc_use(&ws, "bad").unwrap().map(|(_, n)| n), Some("RTCPeerConnection"));
+    }
+
+    #[test]
+    fn the_scan_is_linear_and_capped() {
+        // 4 MB of `\u{` (each with no `}`) once took minutes; now it is one pass.
+        let ws = tmp("scanbig");
+        put(&ws, "slow/index.html", "<p>x</p>");
+        put(&ws, "slow/data.txt", &"\\u{".repeat(1_000_000));
+        let t = std::time::Instant::now();
+        assert_eq!(webrtc_use(&ws, "slow"), Ok(None));
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "{:?}", t.elapsed());
+        assert_eq!(unescape("\\u{52}\\u{}\\u{123456789}&#82;&#x52&#;"), "R\\u{}\\u{123456789}RR&#;");
+        // Past the caps the dashboard doesn't run, and the reason says so.
+        put(&ws, "huge/index.html", "<p>x</p>");
+        std::fs::write(ws.join("dashboards/huge/big.bin"), vec![b'a'; (MAX_TOTAL + 1) as usize]).unwrap();
+        assert_eq!(webrtc_use(&ws, "huge"), Err(TOO_BIG.to_string()));
+        assert_eq!(frame_url(&ws, "huge", "index.html", false).unwrap_err(), TOO_BIG);
+        put(&ws, "many/index.html", "<p>x</p>");
+        for n in 0..MAX_FILES {
+            put(&ws, &format!("many/f{n}.js"), "1");
+        }
+        assert_eq!(webrtc_use(&ws, "many"), Err(TOO_BIG.to_string()));
     }
 
     #[test]

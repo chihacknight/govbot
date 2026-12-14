@@ -6,8 +6,17 @@
 //! `ipc-probe` dashboard (`tests/fixtures/dashboards/ipc-probe`) in the host's sandboxed frame. The
 //! frame calls `probe_ping` by every IPC route there is; the page calls it once as a control.
 //! It passes when the control reached Rust and nothing from the frame did. It also checks the
-//! all-frames WebRTC removal (`dash_frame::frame_guard`): in the frame, in a `srcdoc` child the
-//! frame makes (which tries the IPC routes too), and in a blank child if the frame can reach one.
+//! all-frames frame script (`dash_frame::frame_guard`): WebRTC gone in the frame (and in a blank
+//! child if the frame can reach one), and a `srcdoc` child the frame makes stopped before it runs
+//! (it would try the IPC routes, fetch and an image too). A `javascript:` URL child tries
+//! dns-prefetch and preconnect.
+//!
+//! And it tries `<link rel=preconnect>` (to listeners on 127.0.0.1, from the page as a control, the
+//! frame and its srcdoc child) and `<link rel=dns-prefetch>` (to `<nonce>-frame.example.com`; watch
+//! DNS with `tcpdump -n port 53` to see those). Neither is covered by `connect-src`. A preconnect
+//! that arrives from a dashboard is reported; it fails the test only on an engine
+//! `dash_frame::engine_cleared` counts as cleared, since that is what lets an untrusted dashboard
+//! have the person's settings there (Q55).
 //!
 //! It opens a window, so it runs only with `GOVBOT_DASH_IPC_TEST=1` (Linux needs a display, e.g.
 //! `xvfb-run`). Run it on every Desktop build on each platform, not only on Tauri or wry updates:
@@ -19,6 +28,27 @@ use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 static TRACE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static NONCE: Mutex<String> = Mutex::new(String::new());
+/// Which listeners on 127.0.0.1 got a connection: `control`, `frame`, `child`.
+static NET: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+fn listen(label: &'static str) -> u16 {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for c in l.incoming().flatten() {
+            NET.lock().unwrap().push(label);
+            // What was asked, for the log (a preconnect sends nothing).
+            let _ = c.set_read_timeout(Some(Duration::from_millis(500)));
+            let mut buf = [0u8; 200];
+            let n = std::io::Read::read(&mut &c, &mut buf).unwrap_or(0);
+            let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("").to_string();
+            if !line.is_empty() {
+                println!("listener {label} got: {line}");
+            }
+        }
+    });
+    port
+}
 
 #[tauri::command]
 fn probe_ping(from: String) {
@@ -37,12 +67,25 @@ fn probe_done(nonce: String, frame: serde_json::Value) {
     let control = calls.iter().any(|c| c == "main");
     let ran = frame.get("ran").and_then(|v| v.as_bool()) == Some(true);
     let had = &frame["had"];
+    // The frame script stops a srcdoc child before it parses; if an engine lets one run anyway,
+    // WebRTC must still be gone in it.
+    let srcdoc_ran = had["srcdoc"]["ran"] == true;
     let webrtc_gone = had["killed"] == true
-        && had["srcdoc"]["ran"] == true
-        && had["srcdoc"]["killed"] == true
+        && (!srcdoc_ran || had["srcdoc"]["killed"] == true)
         && (had["blankReachable"] == false || had["blankKilled"] == true);
+    println!("srcdoc child: {}", if srcdoc_ran { "ran (the frame script didn't stop it)" } else { "stopped before it ran" });
     println!("what the frame had and tried: {frame}");
     println!("calls that reached Rust: {calls:?}");
+    let net = NET.lock().unwrap().clone();
+    let control_net = net.contains(&"control");
+    let leaked: Vec<&&str> = net.iter().filter(|l| matches!(**l, "frame" | "child")).collect();
+    let proxied = net.iter().filter(|l| **l == "proxy").count();
+    let cleared = desktop_lib::dash_frame::engine_cleared();
+    println!(
+        "preconnect: the page's own {}; {proxied} connection(s) went to the proxy instead; straight from the dashboard: {} (engine counted as cleared: {cleared})",
+        if control_net { "arrived straight" } else { "did not arrive straight" },
+        if leaked.is_empty() { "none".to_string() } else { format!("{leaked:?}") },
+    );
     let verdict = if !control {
         "FAIL: the page's own call never reached Rust, so this run proves nothing"
     } else if !ran {
@@ -51,8 +94,12 @@ fn probe_done(nonce: String, frame: serde_json::Value) {
         "FAIL: a dashboard frame reached the app's commands"
     } else if !webrtc_gone {
         "FAIL: WebRTC constructors are still there in a dashboard frame or a child it made"
+    } else if cleared && !leaked.is_empty() {
+        "FAIL: a dashboard opened a connection by preconnect on an engine counted as cleared (dash_frame::engine_cleared)"
+    } else if cleared && srcdoc_ran {
+        "FAIL: a srcdoc child ran on an engine counted as cleared; there its dns-prefetch looks names up"
     } else {
-        "pass: no call from the dashboard frame reached Rust, and WebRTC is gone in it and its children"
+        "pass: no call from the dashboard frame reached Rust, WebRTC is gone in it, and its children are stopped or bare"
     };
     println!("dash_ipc: {verdict}");
     std::process::exit(if verdict.starts_with("pass") { 0 } else { 1 });
@@ -75,11 +122,16 @@ fn main() {
     let _ = std::fs::remove_dir_all(&ws);
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/dashboards/ipc-probe");
     copy_dir(&fixture, &ws.join("dashboards/ipc-probe"));
-    let frame = desktop_lib::dash_frame::frame_url(&ws, "ipc-probe", "index.html", windows).expect("a frame URL for the probe");
     let nonce: String = format!("{:x}{:x}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+    let (control_port, frame_port, child_port, proxy_port) = (listen("control"), listen("frame"), listen("child"), listen("proxy"));
+    let dns = format!("gb{}", &nonce[nonce.len().saturating_sub(12)..]);
+    println!("dns-prefetch names: {dns}-frame.example.com, {dns}-child.example.com");
+    let frame = desktop_lib::dash_frame::frame_url(&ws, "ipc-probe", "index.html", windows).expect("a frame URL for the probe");
+    let frame = format!("{frame}#pf={frame_port}&pc={child_port}&dn={dns}");
     *NONCE.lock().unwrap() = nonce.clone();
     let page = format!(
         r#"<!doctype html><meta charset="utf-8"><title>dash_ipc</title><p>dash_ipc running</p>
+<link rel="preconnect" href="http://127.0.0.1:{control_port}/">
 <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" src="{frame}" style="width:600px;height:300px"></iframe>
 <script>
 const invoke = (c, a) => window.__TAURI_INTERNALS__.invoke(c, a);
@@ -113,7 +165,7 @@ addEventListener("message", (e) => {{ if (e.data && e.data.probe === "done") rep
         .setup(move |app| {
             let url = if windows { "http://probe-host.localhost/" } else { "probe-host://localhost/" };
             WebviewWindowBuilder::new(app, "main", WebviewUrl::CustomProtocol(url.parse().unwrap())).title("dash_ipc").build()?;
-            desktop_lib::dash_frame::engine_switches(app);
+            desktop_lib::dash_frame::engine_switches_through(app, &format!("http://127.0.0.1:{proxy_port}"));
             Ok(())
         })
         .build(context)
