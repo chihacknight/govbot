@@ -143,7 +143,7 @@ Schema: `schemas/govbot.dashboards.registry.schema.json`.
 - **Browse** (`dash_browse`) lists the entries with what is in the dashboards folder: for the folder
   of the same name, its version and **who made it**, and for each catalog the dashboard names whether
   it is on this computer. The card also says what the dashboard can see of the person (`listens`) and what Add
-  will bring ("downloads X" or, for a live catalog such as campaign money, "turns on X"), with "(about N MB)" for a git catalog: the window asks GitHub's repository size once per catalog (`src/repoSize.ts`, the same call the first-run download uses); offline, the card says it can be a large download). An entry
+  will bring ("downloads X" or, for a live catalog such as campaign money, "turns on X"), with "(about N MB)" for a git catalog: the window asks GitHub's repository size (`src/repoSize.ts`, the same call the first-run download uses): once per repository, kept for a day in local storage, a refusal or no network remembered for 15 minutes with no retry, and then the card says it can be a large download). An entry
   that breaks a rule (a bad file name, a file over the limits, a missing hash, a repeated id) is left
   out and logged; one mistake does not hide the rest. A registry with another `schema` number says to
   update Govbot Desktop.

@@ -79,20 +79,90 @@ test("a size from GitHub goes on the card, and a missing one keeps the plain war
   assert.match(addLine(item(), {}), /large download\.$/);
 });
 
+const store = () => {
+  const m = new Map();
+  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v), raw: m };
+};
+const answer = (kb) => async () => ({ ok: true, json: async () => ({ size: kb }) });
+
 test("repo sizes are asked of GitHub once, summed, and a failure says nothing", async () => {
   const { repoMb, forgetSizes } = await import("../src/repoSize.ts");
   forgetSizes();
   let calls = 0;
-  const ok = (kb) => async () => (calls++, { ok: true, json: async () => ({ size: kb }) });
-  assert.equal(await repoMb(["a/b", "c/d"], async (u) => (calls++, { ok: true, json: async () => ({ size: u.endsWith("a/b") ? 51200 : 1024 }) })), 51);
+  const get = async (u) => (calls++, { ok: true, json: async () => ({ size: u.endsWith("a/b") ? 51200 : 1024 }) });
+  const storage = store();
+  assert.equal(await repoMb(["a/b", "c/d"], { get, storage }), 51);
   assert.equal(calls, 2);
-  assert.equal(await repoMb(["a/b"], ok(0)), 50, "a repository already asked about is not asked again");
+  assert.equal(await repoMb(["a/b"], { get: answer(0), storage }), 50, "a repository already asked about is not asked again");
   assert.equal(calls, 2);
-  assert.equal(await repoMb(["tiny/one"], ok(10)), 1, "never 0 MB");
-  assert.equal(await repoMb(["x/y"], async () => ({ ok: false })), null);
-  assert.equal(await repoMb(["x/y"], async () => { throw new Error("offline"); }), null);
-  assert.equal(await repoMb([], ok(1)), null);
-  assert.equal(await repoMb(["not a repo"], ok(1)), null, "only owner/name is put in the address");
-  assert.equal(await repoMb(["../../x/y"], ok(1)), null);
+  assert.equal(await repoMb(["tiny/one"], { get: answer(10), storage }), 1, "never 0 MB");
+  assert.equal(await repoMb([], { get: answer(1), storage }), null);
+  assert.equal(await repoMb(["not a repo"], { get: answer(1), storage }), null, "only owner/name is put in the address");
+  assert.equal(await repoMb(["../../x/y"], { get: answer(1), storage }), null);
+  forgetSizes();
+});
+
+test("a size is kept for a day on disk, so a restart asks nothing", async () => {
+  const { repoMb, forgetSizes } = await import("../src/repoSize.ts");
+  forgetSizes();
+  const storage = store();
+  let t = 1_000_000;
+  const now = () => t;
+  let calls = 0;
+  const get = async () => (calls++, { ok: true, json: async () => ({ size: 2048 }) });
+  assert.equal(await repoMb(["o/r"], { get, storage, now }), 2);
+  forgetSizes(); // a new session
+  t += 23 * 3600 * 1000;
+  assert.equal(await repoMb(["o/r"], { get, storage, now }), 2);
+  assert.equal(calls, 1, "answered from storage");
+  forgetSizes();
+  t += 2 * 3600 * 1000; // now more than a day old
+  assert.equal(await repoMb(["o/r"], { get, storage, now }), 2);
+  assert.equal(calls, 2, "asked again after a day");
+  // a damaged or odd store is ignored, not trusted
+  forgetSizes();
+  storage.raw.set("govbot-repo-kb", '{"o/r":["x",1],"p/q":[-5,1]}');
+  assert.equal(await repoMb(["p/q"], { get, storage, now }), 2);
+  storage.raw.set("govbot-repo-kb", "not json");
+  forgetSizes();
+  assert.equal(await repoMb(["p/q"], { get, storage, now }), 2);
+  forgetSizes();
+});
+
+test("a refusal is remembered for 15 minutes: no loop, no second repository asked", async () => {
+  const { repoMb, forgetSizes } = await import("../src/repoSize.ts");
+  forgetSizes();
+  const storage = store();
+  let t = 5_000_000;
+  const now = () => t;
+  let calls = 0;
+  const limited = async () => (calls++, { ok: false, status: 403, json: async () => ({}) });
+  assert.equal(await repoMb(["a/one", "b/two"], { get: limited, storage, now }), null);
+  assert.equal(calls, 1, "the second repository is not asked once the first failed");
+  for (let i = 0; i < 20; i++) assert.equal(await repoMb(["a/one"], { get: limited, storage, now }), null);
+  assert.equal(calls, 1, "twenty more asks inside the cooldown send nothing");
+  t += 16 * 60 * 1000;
+  assert.equal(await repoMb(["a/one"], { get: answer(1024), storage, now }), 1, "asked again after the cooldown");
+  // offline (the request throws) is the same
+  forgetSizes();
+  let thrown = 0;
+  const offline = async () => { thrown++; throw new Error("offline"); };
+  assert.equal(await repoMb(["c/three"], { get: offline, storage, now }), null);
+  assert.equal(await repoMb(["c/three"], { get: offline, storage, now }), null);
+  assert.equal(thrown, 1);
+  // a clock that went backwards does not make a failure last for ever
+  t -= 3600 * 1000;
+  assert.equal(await repoMb(["c/three"], { get: answer(1024), storage, now }), 1);
+  forgetSizes();
+});
+
+test("two cards asking about one repository at once send one request", async () => {
+  const { repoMb, forgetSizes } = await import("../src/repoSize.ts");
+  forgetSizes();
+  let calls = 0;
+  const get = async () => { calls++; await new Promise((r) => setTimeout(r, 20)); return { ok: true, json: async () => ({ size: 3072 }) }; };
+  const storage = store();
+  const [x, y] = await Promise.all([repoMb(["o/r"], { get, storage }), repoMb(["o/r"], { get, storage })]);
+  assert.deepEqual([x, y, calls], [3, 3, 1]);
   forgetSizes();
 });
