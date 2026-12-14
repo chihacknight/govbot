@@ -772,8 +772,55 @@ mod mac {
             if can {
                 let _: () = msg_send![prefs, _setDNSPrefetchingEnabled: false];
             }
-            can
+            let features = dns_prefetch_features_off(prefs);
+            eprintln!("dashboard DNS prefetch: preference {}; WebKit features turned off: {features:?}", if can { "off" } else { "missing" });
+            // The preference covers `X-DNS-Prefetch-Control`; a `<link rel=dns-prefetch>` is its
+            // own WebKit feature (still looked up with the preference off, macOS CI 2026-12-14).
+            can && !features.is_empty()
         }
+    }
+
+    /// WebKit's internal features whose key mentions DNS prefetch (`LinkDNSPrefetchEnabled` and
+    /// any like it), turned off on `prefs`; their keys. Private API like the preference above:
+    /// `+[WKPreferences _features]` and `-_setEnabled:forFeature:`, each used only if present.
+    unsafe fn dns_prefetch_features_off(prefs: *mut AnyObject) -> Vec<String> {
+        let mut off = Vec::new();
+        // SAFETY: Objective-C calls on WKPreferences and its `_WKFeature` objects, each selector
+        // checked with respondsToSelector first; strings read with UTF8String while alive.
+        unsafe {
+            let cls = class!(WKPreferences);
+            let has_list: bool = msg_send![cls, respondsToSelector: sel!(_features)];
+            let can_set: bool = msg_send![prefs, respondsToSelector: sel!(_setEnabled:forFeature:)];
+            if !has_list || !can_set {
+                return off;
+            }
+            let list: *mut AnyObject = msg_send![cls, _features];
+            if list.is_null() {
+                return off;
+            }
+            let n: usize = msg_send![list, count];
+            for i in 0..n {
+                let f: *mut AnyObject = msg_send![list, objectAtIndex: i];
+                let has_key: bool = msg_send![f, respondsToSelector: sel!(key)];
+                if !has_key {
+                    continue;
+                }
+                let key: *mut AnyObject = msg_send![f, key];
+                if key.is_null() {
+                    continue;
+                }
+                let utf8: *const c_char = msg_send![key, UTF8String];
+                if utf8.is_null() {
+                    continue;
+                }
+                let key = CStr::from_ptr(utf8).to_string_lossy().into_owned();
+                if key.to_ascii_lowercase().contains("dnsprefetch") {
+                    let _: () = msg_send![prefs, _setEnabled: false, forFeature: f];
+                    off.push(key);
+                }
+            }
+        }
+        off
     }
 
     /// Whether this WKWebView uses the default data store (the one `engine_guard` set).
