@@ -834,6 +834,9 @@ fn webrtc_is_read_the_way_the_host_reads_it() {
         ("e.js", "self['\\u0052TCDataChannel']"),
         ("f.js", "self['\\u{00000052}TCDataChannel']"),
         ("g.js", "self['\\u{000000000000052}TCDataChannel']"),
+        // two layers, the host's two rounds: an attribute's entity then the script's escape, and the reverse
+        ("h.html", "<p onclick=\"x['&#92;u0052TCPeerConnection']\">x</p>"),
+        ("i.js", "x['\\u0026#82;TCPeerConnection']"),
     ] {
         let r = with_file(name, body);
         assert!(has(&r, "uses-webrtc"), "{name}: {}", r.render());
