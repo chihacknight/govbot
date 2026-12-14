@@ -499,6 +499,19 @@ function rankedSection(g: Grades[string]): SourceSection[] {
   ];
 }
 
+/** When the roster says a term already ended: "Term ended Dec 5, 2026; the records haven't caught up
+ *  yet." Empty when there is no end, it is today or later, or it is not a date. `today` is a
+ *  YYYY-MM-DD string (the person's own day). */
+export function termEndedLine(end: string | undefined, today: string): string {
+  const d = (end ?? "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d >= today) return "";
+  return `Term ended ${dayText(d)}; the records haven't caught up yet.`;
+}
+function dayText(d: string): string {
+  const t = new Date(`${d}T12:00:00Z`);
+  return Number.isNaN(t.getTime()) ? d : t.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+}
+
 /** Whose record an office's votes are in, in words: an alderperson's is the Chicago City
  *  Council's (never the state's), Congress for U.S. seats, else the state. */
 export function placeOf(office: string, stateName: string): string {
