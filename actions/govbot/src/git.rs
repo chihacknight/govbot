@@ -1098,12 +1098,27 @@ fn remove_dir_all_robust(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Delete every local clone of a locale (its local folders only; nothing remote)
+/// Delete every local clone of a locale (its local folders only; nothing remote), and what
+/// `govbot index` and `govbot tag` built from each (see [`delete_index_of`]).
 pub fn delete_repo(locale: &str, repos_dir: &Path) -> Result<()> {
     for folder in repo_folders(locale) {
         delete_folder(&folder, repos_dir)?;
+        delete_index_of(&folder, repos_dir)?;
     }
     Ok(())
+}
+
+/// Removes `<data>/index/<folder>/` (the data folder is `repos_dir`'s parent): the search index,
+/// its vectors, the catalog cache and tag vectors, all built from that one clone, so they go with
+/// it. Left behind, they took disk space and nothing read them. Also removes one left by an
+/// older govbot whose clone is already gone. The index folder's shared files (`index.lock`,
+/// `events.jsonl`, `_issues/`) are not a repo's and stay.
+fn delete_index_of(folder: &str, repos_dir: &Path) -> Result<()> {
+    let dir = repos_dir.parent().unwrap_or(repos_dir).join("index").join(folder);
+    if !dir.exists() {
+        return Ok(());
+    }
+    remove_dir_all_robust(&dir).map_err(|e| Error::Config(format!("Failed to delete the search index of {folder}: {e}")))
 }
 
 /// Delete one local clone folder under repos_dir
@@ -1161,6 +1176,29 @@ fn delete_folder(repo_name: &str, repos_dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod part_tests {
     use super::*;
+
+    #[test]
+    fn deleting_a_state_deletes_its_index_too() {
+        let data = tempfile::tempdir().unwrap();
+        let (repos, index) = (data.path().join("repos"), data.path().join("index"));
+        let folders = repo_folders("wy");
+        // The first folder cloned and indexed; the second gone, but its index left by an older
+        // govbot; another state's index and the index folder's own files.
+        std::fs::create_dir_all(repos.join(&folders[0]).join("country:us")).unwrap();
+        for f in &folders[..2] {
+            std::fs::create_dir_all(index.join(f).join("bills/bm25-k")).unwrap();
+        }
+        std::fs::create_dir_all(index.join("il-legislation/bills")).unwrap();
+        std::fs::write(index.join("index.lock"), "").unwrap();
+        std::fs::write(index.join("events.jsonl"), "").unwrap();
+
+        delete_repo("wy", &repos).unwrap();
+
+        assert!(!repos.join(&folders[0]).exists());
+        assert!(!index.join(&folders[0]).exists() && !index.join(&folders[1]).exists());
+        assert!(index.join("il-legislation/bills").exists(), "another state's index stays");
+        assert!(index.join("index.lock").exists() && index.join("events.jsonl").exists());
+    }
 
     #[test]
     fn the_token_goes_only_to_github_com() {

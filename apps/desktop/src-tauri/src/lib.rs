@@ -1162,7 +1162,13 @@ pub(crate) fn remove_job(app: &AppHandle, code: &str, part: &str, journey: Optio
         steps: vec!["Deleting"],
         retry: Some(jobs::Retry::Remove { code: code.into(), part: part.into() }),
     };
-    jobs::run(app, job, |ctx| run_with_progress(app, &["delete"], &spec, &spec, Some(ctx)))
+    // `govbot delete` removes the state's search index too. A running index job may be reading
+    // that state, and would write its index back: stop it for the delete (safe, see index_job.rs)
+    // and start it again after, when it carries on with the others.
+    index_job::kill();
+    let done = jobs::run(app, job, |ctx| run_with_progress(app, &["delete"], &spec, &spec, Some(ctx)));
+    index_job::start(app);
+    done
 }
 
 /// Makes govbot:// links open this copy of the app. The installers (.deb, .rpm, the Windows

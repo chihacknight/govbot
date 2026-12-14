@@ -937,9 +937,11 @@ step one PR that also updates this document:
   …" with "Make searchable") and, on each downloaded tile, "Searchable by Claude", "Searchable
   by words, by meaning 8%" or "Not searchable yet", grouped by a new `jurisdiction` field in
   `govbot index status`'s repo rows (folder names like `il-104th` don't match the catalog's).
-  `cli_contract.rs` lists `index bills` and `index status`. Deleting a state leaves its
-  `index/<repo>` folder (searched no more, since search reads only cloned repos); removing it
-  with the data is left for later.
+  `cli_contract.rs` lists `index bills` and `index status`. Deleting a state used to leave its
+  `index/<repo>` folder (searched no more, since search reads only cloned repos). Since Dec 14,
+  `govbot delete` removes `index/<folder>` with each clone folder (`git::delete_index_of`,
+  also one left by an older govbot), and Desktop stops the index job for the delete and starts
+  it again after.
 - *First run on a Mac (Dec 14, 2026), Apple Silicon, macOS 15.6.1, `npm run tauri dev`.*
   Downloading Wyoming started the job by itself; Stop, Resume and quitting mid-build behaved as
   above. Claude Desktop, asked "Use govbot: what have Wyoming bills said about property tax
