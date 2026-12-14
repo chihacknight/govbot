@@ -3,6 +3,7 @@
   // campaign money. What is on this computer comes from `data_sources` (no network, no FEC call).
   // Refresh and Remove run as jobs, so they show in the jobs list like a state's download.
   import { invoke } from "@tauri-apps/api/core";
+  import Credit from "./credits/Credit.svelte";
   import { jobs } from "./jobs.svelte";
   import { live } from "./jobs.ts";
   import { size, when } from "./format.ts";
@@ -93,9 +94,7 @@
               Not on this computer.
             {/if}
           </div>
-          <div class="src-credit">
-            From the City Clerk's eLMS, gathered by <a href="https://github.com/datamade/chicago-council-scrapers" target="_blank" rel="noopener">DataMade</a>.
-          </div>
+          <Credit kind="chicago" />
         </div>
         <div class="src-actions">
           {#if removing}
@@ -121,7 +120,7 @@
               Not fetched yet.
             {/if}
           </div>
-          <div class="src-credit">From the <a href="https://www.federalregister.gov" target="_blank" rel="noopener">Federal Register</a>, public domain.</div>
+          <Credit kind="execOrders" />
         </div>
         <div class="src-actions">
           {#if refreshing}
@@ -142,7 +141,8 @@
               Nothing saved yet. It is fetched when you open a politician's Money.
             {/if}
           </div>
-          <div class="src-credit">From the <a href="https://www.fec.gov/data/" target="_blank" rel="noopener">FEC</a>'s public data. Each answer is kept a week.</div>
+          <Credit kind="money" />
+          <div class="src-credit">Each answer is kept a week.</div>
         </div>
       </li>
     </ul>

@@ -5,6 +5,7 @@
   // bill updates, executive orders and how your issues are found. Until the address input
   // (Where) exists, the existing My Politicians flow stands in for the first sections and hands
   // its audit and issues to the dashboard below.
+  import Credit from "../credits/Credit.svelte";
   import { improveIssue } from "./improve.ts";
   import { billsPlace } from "./improveTagging.ts";
   import ConnectBanner from "./ConnectBanner.svelte";
@@ -82,6 +83,7 @@
     </div>
     {#if council.length}
       <h2 class="group">Chicago City Council</h2>
+      <Credit kind="chicago" />
       <div class="scorecards">
         {#each council as p (p.politician.id)}
           <Scorecard politician={p.politician} {grades} ranking={false} rankError="" />

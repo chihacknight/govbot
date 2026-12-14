@@ -12,6 +12,7 @@
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
+  import Credit from "../credits/Credit.svelte";
   import Home from "../home/Home.svelte";
   import JobsMenu from "../JobsMenu.svelte";
   import OtherSources from "../OtherSources.svelte";
@@ -843,6 +844,7 @@
         {#if !shown.length}
           <p class="small">No jurisdiction matches “{filter}”.</p>
         {/if}
+        <Credit kind="states" />
       {/if}
 
       <OtherSources />

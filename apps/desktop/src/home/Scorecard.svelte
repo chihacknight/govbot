@@ -96,7 +96,7 @@
 
   <footer>
     {#if g}
-      <Sources bind:this={drawer} title={`${politician.name}'s scorecard`} sections={sections(g, (a) => (improve && a.key !== "attendance" ? { label: "Improve tagging quality", aria: `Improve tagging quality for ${a.label}`, hint: `If ${a.label} misses bills or counts unrelated ones, Claude can check a sample, suggest better keywords and show what would change. Nothing changes unless you say yes.`, run: () => improve(a.key) } : undefined))} version={RULES.version} />
+      <Sources bind:this={drawer} credit={politician.office === "alderperson" ? "chicago" : "states"} title={`${politician.name}'s scorecard`} sections={sections(g, (a) => (improve && a.key !== "attendance" ? { label: "Improve tagging quality", aria: `Improve tagging quality for ${a.label}`, hint: `If ${a.label} misses bills or counts unrelated ones, Claude can check a sample, suggest better keywords and show what would change. Nothing changes unless you say yes.`, run: () => improve(a.key) } : undefined))} version={RULES.version} />
       {#if !g.why}<p class="rules">{#if g.billsOnly}Issues rated on the bills they sponsored only (no roll-call votes in the data). {/if}
         {status || legendLine(g.basis.chamber)}
         <button class="row-src" type="button" onclick={() => drawer?.showAt("impact")} aria-label={`How ${politician.name}'s involvement is worked out`} title="Sources">

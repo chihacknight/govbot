@@ -9,6 +9,8 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { tick } from "svelte";
   import head from "../../assets/govbot-head-32.png";
+  import Credit from "../credits/Credit.svelte";
+  import type { CreditKind } from "../credits/credits.ts";
   import { commitGone, fileUrl, linkLabel, officialLink, type SourceSection } from "./sources.ts";
 
   let {
@@ -16,6 +18,7 @@
     sections,
     version = "",
     label = "(sources)",
+    credit,
   }: {
     /** What the drawer is about, e.g. "Margaret Croke's scorecard". */
     title: string;
@@ -23,6 +26,8 @@
     /** The rules the numbers follow, named in the drawer (e.g. "scorecard.v1"). */
     version?: string;
     label?: string;
+    /** Who gathered the data behind these numbers: a quiet "Powered by" line at the foot. */
+    credit?: CreditKind;
   } = $props();
 
   const FEW = 25;
@@ -143,6 +148,7 @@
         {/if}
       </section>
     {/each}
+    {#if credit}<footer class="credit-foot"><Credit kind={credit} /></footer>{/if}
   {/if}
 </dialog>
 
@@ -154,6 +160,11 @@
     overflow: hidden;
     clip: rect(0 0 0 0);
     white-space: nowrap;
+  }
+  .credit-foot {
+    margin-top: 16px;
+    padding-top: 8px;
+    border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
   }
   .sources-btn {
     display: inline-flex;

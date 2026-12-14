@@ -4,6 +4,7 @@
   // employers of individual donors, each with its FEC sources. Home fetches it once in the
   // background (fec.svelte.ts); the row shows the saved copy (donors.rs), so a look costs no
   // FEC call. Donors' names stay on the FEC's site; "Open on OpenSecrets" is theirs to read.
+  import Credit from "../credits/Credit.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import type { Politician } from "../politicians/audit.ts";
@@ -75,7 +76,7 @@
     <div class="top">
       <span class="label">Money</span>
       <div class="actions">
-        {#if donors}<Sources bind:this={drawer} title={`${politician.name}'s campaign money`} sections={moneySections(donors)} />{/if}
+        {#if donors}<Sources bind:this={drawer} title={`${politician.name}'s campaign money`} sections={moneySections(donors)} credit="money" />{/if}
         <button class="link" type="button" onclick={() => go(openSecretsUrl(answer, politician.name))}>Open on OpenSecrets ↗</button>
       </div>
     </div>
@@ -124,6 +125,7 @@
         {donors.stale ? `Saved copy from ${donors.fetched}; couldn't refresh.` : `Live data from the FEC, fetched ${donors.fetched}.`}
         <button class="link" type="button" disabled={busy || !!limitLine} onclick={() => load(true)}>{busy ? "Refreshing…" : "Refresh"}</button>
       </p>
+      <Credit kind="money" />
       {#if limitLine}<p class="meta">{limitLine}</p>{/if}
     {:else if busy || fecRun.busy}
       <p class="line meta">Getting FEC data…</p>
