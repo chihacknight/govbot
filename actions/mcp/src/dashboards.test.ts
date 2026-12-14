@@ -26,6 +26,7 @@ import { z } from "zod";
 import {
   catalogs,
   checkDashboard,
+  cloneFolder,
   createDashboard,
   createDashboardSchema,
   dashboardDir,
@@ -286,6 +287,26 @@ test("create_dashboard makes the folder and manifest, and never touches an exist
   assert.equal(nameOk("Ex\u200Bplore"), false, "an invisible character doesn't hide a built-in name");
   assert.equal((await createDashboard({ ...args, id: "../up" })).isError, true);
   assert.equal(existsSync(join(ws, "up")), false);
+});
+
+test("a repo is looked for in the folder govbot clone puts it in (the CLI's table)", () => {
+  const table = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "govbot", "src", "locale_generated.rs"), "utf8");
+  const pairs = [...table.matchAll(/\("([a-z0-9-]+\/[^"]+)", "([^"]+)"\)/g)].map((m) => [m[1]!, m[2]!] as const);
+  assert.ok(pairs.length > 50, `the table has the data repos (${pairs.length})`);
+  assert.ok(pairs.some(([repo]) => repo.startsWith("govbot-history/")), "and history repos");
+  for (const [repo, folder] of pairs) assert.equal(cloneFolder(repo), folder, repo);
+
+  // A state whose earlier sessions are its old history repo plus session archives.
+  const ws = join(scratch, "history-ws");
+  const registry = {
+    dataset: [{ identifier: "legislation-al", title: "Alabama", "x-govbot": { kind: "git", types: ["bills"], repos: ["govbot-history/al-legislation-data", "govbot-archive/al-2025rs"] } }],
+  };
+  mkdirSync(join(ws, "govbot_data", "repos", "al-2025rs", ".git"), { recursive: true });
+  assert.equal(catalogs(ws, registry)[0]!.installed, false);
+  mkdirSync(join(ws, "govbot_data", "repos", "al-legislation", ".git"), { recursive: true });
+  const al = catalogs(ws, registry)[0]!;
+  assert.equal(al.installed, true);
+  assert.ok(al.lookedAt.includes(join(ws, "govbot_data", "repos", "al-legislation")));
 });
 
 test("a catalog is installed where the app keeps it", () => {
