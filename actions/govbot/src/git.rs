@@ -1223,7 +1223,8 @@ mod part_tests {
         let repos = dir.path().join("repos");
         std::fs::create_dir_all(&repos).unwrap();
         let target = RepoTarget {
-            url: format!("file://{}", dir.path().join("upstream").display()),
+            // A plain path: libgit2 on Windows can't read `file://C:\...`.
+            url: dir.path().join("upstream").display().to_string(),
             folder: "xx-legislation".into(),
             path: "test/xx-legislation".into(),
             optional: false,
@@ -1233,6 +1234,8 @@ mod part_tests {
 
         // A clone stopped after git set HEAD, before the files were written: no repo folder.
         let stopped = repos.join(CLONING).join("xx-legislation");
+        // As clone_or_pull_target does: libgit2 makes only the last folder of the path on Windows.
+        std::fs::create_dir_all(repos.join(CLONING)).unwrap();
         let mut no_files = git2::build::CheckoutBuilder::new();
         no_files.dry_run();
         git2::build::RepoBuilder::new().with_checkout(no_files).clone(&target.url, &stopped).unwrap();
