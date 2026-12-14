@@ -1231,7 +1231,7 @@ pub fn run() {
         // thread: a read must never stall the window.
         .plugin(dash_frame::navigation_guard())
         .plugin(dash_frame::frame_guard())
-        .plugin(dash_frame::engine_guard(dash_frame::DEAD_PROXY.to_string()))
+        .plugin(dash_frame::engine_guard(dash_frame::DEAD_PROXY.to_string(), tauri::is_dev()))
         .register_asynchronous_uri_scheme_protocol(dash_frame::SCHEME, |_ctx, req, responder| {
             std::thread::spawn(move || responder.respond(dash_frame::respond_when_switched(&workspace(), &req, cfg!(windows))));
         })
