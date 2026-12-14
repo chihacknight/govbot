@@ -73,6 +73,10 @@ For You and Explore are Svelte tabs, not folders, but each has a manifest like a
 - **Families.** Only a built-in may name `legislation-*` (every `legislation-` catalog in the
   registry). `"of": "location"` makes the family's required one the person's own state. `dash
   check` refuses both in a folder, and the app ignores them there.
+- **Earlier sessions.** A `legislation-` catalog names the current session's repos, but bills
+  and votes are read from every cloned repo of the place, so with only earlier sessions
+  downloaded it counts as installed, as those (`coverage.part` is `archive`). One state on
+  disk that Explore may not read is one failure on the map, not a blank map.
 - **The gate.** Every command those tabs call for data (`my_audit`, `my_chamber_audit`,
   `my_tag`, `locate_ward`, `people_roster`, `fetch_roster`, `query_bill`, `explorer_catalog`,
   `explorer_overview`, `exec_orders`, `donors`, `donors_all`) first passes `catalogs::reads`:
@@ -82,8 +86,8 @@ For You and Explore are Svelte tabs, not folders, but each has a manifest like a
   catalogs not on this computer (`install` is the id Install adds, or null when the person must
   choose a state). `src/dashboards/Needs.svelte` shows "Needs: ..." with Install: in place of
   Explore, and above For You once the person has said where they live (before that, For You's
-  own setup asks, and gets the data). A folder dashboard shows its own
-  "Needs" in the host.
+  own setup asks, and gets the data). A folder dashboard gets the same, in place of the
+  dashboard, before its page loads. `scripts/test_builtin_manifests.py` checks the two manifests.
 - **Request a catalog.** In "Needs" and in Settings' Saved data catalogs: a GitHub issue
   (`.github/ISSUE_TEMPLATE/catalog-request.md`), opened in the person's browser, filled in with the
   questions and the app's version and tab. Nothing about the person goes in it.

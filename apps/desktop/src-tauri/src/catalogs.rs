@@ -633,9 +633,18 @@ fn legislation_status(e: &Entry, code: &str, library: &[crate::Jurisdiction]) ->
     let mut s = Status { supported: true, ..Default::default() };
     let Some(j) = library.iter().find(|j| j.code == code) else { return s };
     let holds_all = |p: &&crate::Part| !e.repos.is_empty() && e.repos.iter().all(|r| p.repos.contains(r));
-    let Some(p) = j.parts.iter().find(holds_all).or_else(|| j.parts.iter().find(|p| p.part == "current")).or_else(|| j.parts.first()) else { return s };
-    s.part = Some(p.part.clone());
+    let Some(mut p) = j.parts.iter().find(holds_all).or_else(|| j.parts.iter().find(|p| p.part == "current")).or_else(|| j.parts.first()) else { return s };
     s.installed = if e.repos.is_empty() { p.cloned } else { e.repos.iter().all(|r| p.cloned_repos.contains(r)) };
+    // The catalog names the current session's repos, but bills and votes are read from every
+    // cloned repo of the place (as Explore's map counts them): with only earlier sessions here,
+    // it is installed as those.
+    if !s.installed
+        && let Some(q) = j.parts.iter().find(|q| q.part != p.part && q.cloned && q.repos.iter().all(|r| q.cloned_repos.contains(r)))
+    {
+        p = q;
+        s.installed = true;
+    }
+    s.part = Some(p.part.clone());
     if p.cloned {
         s.size_bytes = (p.size_bytes > 0).then_some(p.size_bytes);
         s.updated = p.updated;
@@ -1468,7 +1477,7 @@ mod tests {
     }
 
     #[test]
-    fn legislation_is_installed_only_with_every_repo_the_catalog_names() {
+    fn legislation_is_installed_with_every_repo_of_a_part() {
         let entry = |repos: &[&str]| Entry { repos: repos.iter().map(|r| r.to_string()).collect(), ..find("legislation-tx").unwrap().clone() };
         let part = |name: &str, repos: &[&str], cloned: &[&str]| crate::Part::for_test(name, repos, cloned);
         let tx = |current: crate::Part, archive: crate::Part| vec![crate::Jurisdiction::for_test("tx", vec![current, archive])];
@@ -1480,12 +1489,21 @@ mod tests {
         assert_eq!(coverage(&s), json!({"part": "current", "holds": "current and earlier sessions", "stale": false}));
         let alone = tx(part("current", &["o/tx-90r"], &["o/tx-90r"]), part("archive", &["o/tx-891"], &[]));
         assert_eq!(legislation_status(&entry(&["o/tx-90r"]), "tx", &alone).holds.as_deref(), Some("current"));
-        assert_eq!(legislation_status(&entry(&["o/h", "o/tx-891"]), "tx", &lib).holds.as_deref(), Some("archive and the current session"));
+        let only_old = tx(part("current", &["o/tx-90r"], &["o/tx-90r"]), part("archive", &["o/tx-891"], &["o/tx-891"]));
+        assert_eq!(legislation_status(&entry(&["o/tx-891"]), "tx", &only_old).holds.as_deref(), Some("archive and the current session"));
         let s = legislation_status(&entry(&["o/h", "o/tx-891"]), "tx", &lib);
-        assert_eq!(s.part.as_deref(), Some("archive"));
-        assert!(!s.installed, "one of the two earlier-session repos isn't here");
+        assert_eq!(s.part.as_deref(), Some("current"), "one of the two earlier-session repos isn't here; the current session is");
+        assert!(s.installed);
         let lib = tx(part("current", &["o/tx-90r", "o/tx-90s"], &["o/tx-90r"]), part("archive", &[], &[]));
         assert!(!legislation_status(&entry(&["o/tx-90r", "o/tx-90s"]), "tx", &lib).installed);
+        // Only earlier sessions downloaded: installed as those (Explore and dashboards read them).
+        let old = tx(part("current", &["o/tx-90r"], &[]), part("archive", &["o/tx-891"], &["o/tx-891"]));
+        let s = legislation_status(&entry(&["o/tx-90r"]), "tx", &old);
+        assert!(s.installed);
+        assert_eq!(coverage(&s), json!({"part": "archive", "holds": "archive", "stale": false}));
+        // Half an archive is not a copy.
+        let half = tx(part("current", &["o/tx-90r"], &[]), part("archive", &["o/h", "o/tx-891"], &["o/tx-891"]));
+        assert!(!legislation_status(&entry(&["o/tx-90r"]), "tx", &half).installed);
         assert_eq!(find("legislation-tx").unwrap().coverage.as_deref(), Some("current-session"));
     }
 
