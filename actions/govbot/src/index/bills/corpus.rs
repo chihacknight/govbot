@@ -120,7 +120,9 @@ pub fn versions_in(bill_dir: &Path) -> Vec<Version> {
     };
     let mut paths: Vec<PathBuf> = entries
         .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()))
+        // Real files only. `file_type` doesn't follow links, so a symbolic link committed to a
+        // data repo (`a_extracted.txt -> ~/.ssh/id_ed25519`) is never read into the index.
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .filter(|e| e.file_name().to_str().is_some_and(|n| n.ends_with("_extracted.txt")))
         .map(|e| e.path())
         .collect();

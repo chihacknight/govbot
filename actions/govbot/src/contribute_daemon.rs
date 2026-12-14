@@ -145,7 +145,9 @@ pub fn append_event(dir: &Path, kind: &str, fields: serde_json::Value) -> String
         let _ = fs::rename(&path, dir.join("events.jsonl.1"));
     }
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = writeln!(f, "{line}");
+        // One write per line: the index job's workers append at the same time, and two writes
+        // (text, then newline) could interleave into one unreadable line.
+        let _ = f.write_all(format!("{line}\n").as_bytes());
     }
     line
 }

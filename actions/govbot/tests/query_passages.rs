@@ -74,7 +74,7 @@ fn a_bill_number_returns_that_bill_in_order() {
 fn filters_by_session() {
     let data = indexed();
     let text = ["--jurisdiction", "wy", "--text", "permits"];
-    assert_eq!(ids(&passages(data.path(), &[&text[..], &["--session", "2026", "--limit", "1"]].concat())), ["HB0002 identity"]);
+    assert_eq!(ids(&passages(data.path(), &[&text[..], &["--session", "2026", "--limit", "1"]].concat())), ["HB0002 passage"], "the bill's best passage, not its title line");
     let out = passages(data.path(), &[&text[..], &["--session", "2025"]].concat());
     assert_eq!(out["truncation"]["total_matching"], 0, "HB0002's 2025 namesake has no text");
 }

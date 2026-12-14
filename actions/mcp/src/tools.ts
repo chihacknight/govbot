@@ -1176,9 +1176,11 @@ export function summarizePassages(response: PassagesResponse, reposDir?: string)
   } else if (mode === "identifier") {
     lines.push(
       `${returned} passage${returned === 1 ? "" : "s"} of the bill named in the question, in the bill's order` +
-        (total_matching > returned
-          ? ` (it has ${total_matching}; ask again with a higher \`limit\`, up to 50, to read further).`
-          : "."),
+        (total_matching <= returned
+          ? "."
+          : returned < 50
+            ? ` (it has ${total_matching}; ask again with a higher \`limit\`, up to 50, to read further).`
+            : ` (it has ${total_matching}; only the first 50 can be read here, so for the rest point to the bill's official page).`),
     );
   } else {
     const how = mode === "hybrid" ? "by its words and by its meaning" : "by its words only";

@@ -13,7 +13,7 @@
         "text": { "type": "string", "description": "The question, as given" },
         "jurisdictions": { "type": "array", "items": { "type": "string" }, "description": "Locale codes searched, in order" },
         "session": { "type": ["string", "null"], "description": "Only bills of this session (its name in metadata.json, or its folder)" },
-        "mode": { "enum": ["identifier", "hybrid", "bm25"], "description": "identifier: the text named a bill; hybrid: ranked by words and meaning, one passage per bill; bm25: ranked by words alone" }
+        "mode": { "enum": ["identifier", "hybrid", "bm25"], "description": "identifier: the text named a bill; hybrid: ranked by words and meaning, one passage per bill; bm25: ranked by words alone, one passage per bill" }
       }
     },
     "results": { "type": "array", "items": { "$ref": "#/definitions/passage" } },

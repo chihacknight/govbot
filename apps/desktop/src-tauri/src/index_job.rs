@@ -10,9 +10,8 @@
 //!   until they press Resume. A download that lands while a build runs asks for one more run
 //!   when it ends, since the running build listed the repos when it started.
 //! - **How:** its own process, never inside a download (a failure here never fails one), at
-//!   low priority: `renice` right after it starts on Mac and Linux, before it loads the model
-//!   or starts its workers, so their threads inherit it; a below-normal priority class on
-//!   Windows. The model uses every core, but only what other programs leave.
+//!   low priority from its first instruction: started through `nice -n 10` on Mac and Linux,
+//!   so every thread it starts inherits it; a below-normal priority class on Windows. The model uses every core, but only what other programs leave.
 //! - **Stopping:** Stop, quitting the app, or picking another folder kills it. That is safe
 //!   (the CLI writes whole files and marks vectors done only once they are on disk).
 //!
@@ -76,6 +75,16 @@ pub fn start(app: &AppHandle) {
 }
 
 fn spawn(app: &AppHandle, s: &mut State) {
+    // Low priority from the start, through `nice` (Mac, Linux): it sets the priority and then
+    // becomes govbot, so every thread govbot starts inherits it and the pid is govbot's. Setting
+    // it afterwards (renice) reached only the main thread on Linux, where priority is per thread.
+    #[cfg(unix)]
+    let mut c = {
+        let mut c = command("nice");
+        c.args(["-n", "10"]).arg(app_cli());
+        c
+    };
+    #[cfg(not(unix))]
     let mut c = command(app_cli());
     c.args(["index", "bills", "--govbot-dir"])
         .arg(data_dir())
@@ -96,11 +105,6 @@ fn spawn(app: &AppHandle, s: &mut State) {
             return;
         }
     };
-    #[cfg(unix)]
-    {
-        // Lower priority before the job starts its threads (they inherit it). Best effort.
-        let _ = command("renice").args(["-n", "10", "-p", &child.id().to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    }
     let pid = child.id();
     connect::log("app", "index_started", json!({ "pid": pid, "folder": data_dir().display().to_string() }));
     let stderr = child.stderr.take();

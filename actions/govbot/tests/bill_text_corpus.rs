@@ -109,3 +109,21 @@ fn nothing_cloned_reads_nothing() {
     let wy = Jurisdiction::new("wy");
     assert!(cloned_roots(tmp.path(), &wy).is_empty());
 }
+
+/// A symbolic link named like a text file is never read: a data repo could otherwise point one
+/// at a private file on the computer and have it indexed and shown as bill text.
+#[cfg(unix)]
+#[test]
+fn a_symbolic_link_is_not_a_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    build(tmp.path(), "il-legislation");
+    let secret = tmp.path().join("secret.txt");
+    std::fs::write(&secret, "PRIVATE KEY").unwrap();
+    let files = bills_dir(tmp.path(), "il-legislation").join("HB0001/files");
+    std::fs::create_dir_all(&files).unwrap();
+    std::os::unix::fs::symlink(&secret, files.join("bill_content_Introduced_extracted.txt")).unwrap();
+
+    let bills = read_all(tmp.path());
+    let hb0001 = &bills.iter().find(|(_, b)| b.record.identifier == "HB0001").unwrap().1;
+    assert!(hb0001.versions.is_empty(), "{:?}", hb0001.versions);
+}

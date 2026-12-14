@@ -140,6 +140,12 @@ pub fn run(
                 }
                 IndexState::Ready(index) => index,
             };
+            if index.meta.bills == 0 && index.meta.bills_without_text > 0 {
+                caveats.push(format!(
+                    "{repo} has {} bills but no bill text in this download yet (titles and summaries only), so nothing in it can match here; `govbot query` searches its titles.",
+                    index.meta.bills_without_text
+                ));
+            }
             let vectors = match Vectors::open(index.dir()) {
                 Ok(v) => v.filter(|v| v.meta.done > 0),
                 Err(e) => {
@@ -154,6 +160,9 @@ pub fn run(
     if sources.is_empty() {
         if coverage.iter().all(|c| c["repos"].as_array().is_none_or(|r| r.is_empty())) {
             let codes: Vec<&str> = jurisdictions.iter().map(|j| j.locale.as_str()).collect();
+            if codes.is_empty() {
+                bail!("Nothing is downloaded yet. Run `govbot clone <state>` first.");
+            }
             bail!("Nothing is downloaded for {} yet. Run `govbot clone {}` first.", codes.join(", "), codes.join(" "));
         }
         bail!("None of the asked-for jurisdictions has a search index yet. Run `govbot index bills` first.");
@@ -172,7 +181,13 @@ pub fn run(
             let depth = DEPTH.max(limit);
             match rank_dense(&mut sources, text, depth, &in_session, load_embedder, &mut caveats)? {
                 Some(dense) => ("hybrid", None, fuse(&sources, bm25, dense, depth)),
-                None => ("bm25", None, bm25),
+                // Keywords alone: the same one passage per bill, in BM25's order (RRF over one list
+                // keeps its order), with no fused score to report.
+                None => {
+                    let mut per_bill = fuse(&sources, bm25, Vec::new(), depth);
+                    per_bill.iter_mut().for_each(|h| h.rrf = None);
+                    ("bm25", None, per_bill)
+                }
             }
         }
     };
@@ -216,7 +231,8 @@ pub fn run(
     let lost = results.iter().filter(|r| r["redline"] == true).count();
     if lost > 0 {
         caveats.push(format!(
-            "{lost} of these passages come from a document that marks changes with strikethrough and underline (\"redline\": true). Plain text loses that, so deleted and added words run together (\"fourth Monday in May March 1\"): don't quote such a phrase as the law, and point to the official page for what changed."
+            "{lost} of these passages {} from a document that marks changes with strikethrough and underline (\"redline\": true). Plain text loses that, so deleted and added words run together (\"fourth Monday in May March 1\"): don't quote such a phrase as the law, and point to the official page for what changed.",
+            if lost == 1 { "comes" } else { "come" }
         ));
     }
     match matched {
@@ -226,7 +242,7 @@ pub fn run(
             "Ranked by keywords (BM25) and by meaning, fused by Reciprocal Rank Fusion (k=60, meaning counts double, top {} of each); one passage per bill.",
             DEPTH.max(limit)
         )),
-        None => {}
+        None => caveats.push(format!("Ranked by keywords (BM25), top {} passages; one passage per bill.", DEPTH.max(limit))),
     }
     caveats.push(
         "Passages are excerpts of each bill's most final version (enrolled, else engrossed, else introduced); amendments are not searched."
@@ -318,11 +334,26 @@ fn rank_dense(
         }
         return Ok(None);
     }
-    let Some(mut embedder) = load_embedder()? else {
-        caveats.push("Searched by keywords only: the embedding model isn't downloaded (`govbot index bills` downloads it).".to_string());
-        return Ok(None);
+    // A model that is missing or won't load or run (a damaged model.onnx) costs meaning search,
+    // never the answer: the keyword index is complete without it.
+    let mut embedder = match load_embedder() {
+        Ok(Some(e)) => e,
+        Ok(None) => {
+            caveats.push("Searched by keywords only: the embedding model isn't downloaded (`govbot index bills` downloads it).".to_string());
+            return Ok(None);
+        }
+        Err(e) => {
+            caveats.push(format!("Searched by keywords only: the embedding model couldn't be loaded ({e:#})."));
+            return Ok(None);
+        }
     };
-    let (q, cut) = embedder.embed(&[text])?;
+    let (q, cut) = match embedder.embed(&[text]) {
+        Ok(out) => out,
+        Err(e) => {
+            caveats.push(format!("Searched by keywords only: the embedding model failed on the question ({e:#})."));
+            return Ok(None);
+        }
+    };
     let query = q.into_iter().next().unwrap_or_default();
     if !cut.is_empty() {
         caveats.push("The question was longer than the model reads (256 tokens); its meaning was taken from the start.".to_string());
@@ -519,7 +550,12 @@ fn official_source_url(repos_dir: &Path, repo: &str, path: &str) -> Option<Strin
 /// it can't be read.
 fn lost_redline(repos_dir: &Path, repo: &str, path: &str) -> bool {
     use std::io::Read;
-    let Ok(file) = std::fs::File::open(repos_dir.join(repo).join(crate::layout::on_disk(path))) else { return false };
+    let full = repos_dir.join(repo).join(crate::layout::on_disk(path));
+    // A real file only, never through a symbolic link (as the index reads them).
+    if !std::fs::symlink_metadata(&full).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let Ok(file) = std::fs::File::open(full) else { return false };
     let mut head = Vec::with_capacity(HEADER_BYTES);
     if file.take(HEADER_BYTES as u64).read_to_end(&mut head).is_err() {
         return false;

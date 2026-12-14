@@ -98,6 +98,12 @@ test("a bill number returns that bill's text in order, not a ranking", () => {
   // A longer bill than the limit: how to read on.
   const text = summarizePassages(response("identifier", [passage("HB304"), passage("HB304")]));
   assert.match(text, /^2 passages of the bill named in the question, in the bill's order \(it has 356; ask again with a higher `limit`, up to 50, to read further\)\./);
+
+  // At the 50 cap there is no reading on here: say so, never "ask again".
+  const capped = response("identifier", Array.from({ length: 50 }, () => passage("HB304")));
+  const atCap = summarizePassages(capped);
+  assert.match(atCap, /\(it has 356; only the first 50 can be read here, so for the rest point to the bill's official page\)\./);
+  assert.doesNotMatch(atCap, /ask again/);
 });
 
 test("a ranked answer says how to read more of one bill", () => {

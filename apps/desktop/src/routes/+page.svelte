@@ -843,11 +843,17 @@
 
       {#if searchLine}
         <div class="note search-line" class:warn={searchLine.tone === "warn"}>
-          <span>{searchLine.text}</span>
-          {#if searchLine.action === "stop"}
-            <button class="ghost sm" onclick={() => { if (!indexBusy) indexControl("index_stop"); }} aria-disabled={indexBusy}>Stop</button>
-          {:else if searchLine.action === "resume"}
-            <button class="primary sm" onclick={() => { if (!indexBusy) indexControl("index_resume"); }} aria-disabled={indexBusy}>{indexStatus?.paused ? "Resume" : "Make searchable"}</button>
+          <!-- Announced when it changes (started, finished, paused); a failure interrupts. -->
+          <span role={searchLine.tone === "warn" ? "alert" : "status"}>{searchLine.text}</span>
+          {#if searchLine.action}
+            <!-- One button whose label changes, so keyboard focus stays on it after Stop / Resume. -->
+            <button
+              class="sm"
+              class:ghost={searchLine.action === "stop"}
+              class:primary={searchLine.action === "resume"}
+              onclick={() => { if (!indexBusy) indexControl(searchLine?.action === "stop" ? "index_stop" : "index_resume"); }}
+              aria-disabled={indexBusy}
+            >{searchLine.action === "stop" ? "Stop" : indexStatus?.paused ? "Resume" : "Make searchable"}</button>
           {/if}
         </div>
       {/if}
@@ -1162,7 +1168,7 @@
     margin-top: 2px;
   }
   .tile-search.ready::before {
-    content: "✓ ";
+    content: "✓ " / ""; /* decoration: the words already say it */
     color: var(--gb-primary);
   }
   .explore-next {

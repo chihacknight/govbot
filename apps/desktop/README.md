@@ -64,8 +64,8 @@ version and whether it is the app's own. The app, the CLI and the Claude extensi
 - **Making bills searchable** (`src-tauri/src/index_job.rs`, `src/searchIndex.ts`): Claude's
   `search_bill_text` reads an index of each state's bill text that `govbot index bills` builds:
   keywords first (minutes), then meaning (about an hour for a big state; ~700 MB of memory). The
-  app runs it as its own process, never inside a download, at low priority (`renice -n 10` on Mac
-  and Linux, a below-normal priority class on Windows): at launch and after every download, unless
+  app runs it as its own process, never inside a download, at low priority (started through `nice -n 10`
+  on Mac and Linux, a below-normal priority class on Windows): at launch and after every download, unless
   the person pressed **Stop** under the Data heading, which is remembered (`index_paused` in
   `~/.govbot/desktop-settings.json`) until **Resume**. A download during a build asks for one more
   run when it ends. Quitting the app or changing folder kills the job; that is safe, and the next

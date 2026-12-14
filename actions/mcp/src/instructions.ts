@@ -55,8 +55,9 @@ and lists of bills.
   so the person can read it whole, and the repository, commit and file.
 - **To read more of a bill** (a whole section, what comes before or after a passage),
   call \`search_bill_text\` with just its bill number (\`HB0045\`), its jurisdiction and
-  session, and a \`limit\` up to 50: that returns the bill's passages in order. Do this
-  rather than reading the bill's files from the disk yourself.
+  session, and a \`limit\` up to 50: that returns the bill's first passages in order (only
+  the first 50; for the rest, point to the bill's official page). Do this rather than
+  reading the bill's files from the disk yourself.
 - **Struck-out words run together.** A passage with \`"redline": true\` comes from a
   document that marked changes with strikethrough and underline, which plain text loses:
   "fourth Monday in May March 1" is an old and a new deadline side by side. Don't quote

@@ -209,6 +209,11 @@ impl Vectors {
         if done.len() != meta.docs as usize || rows.metadata()?.len() != meta.docs as u64 * meta.dims as u64 * 4 {
             bail!("the vectors in {} are incomplete", dir.display());
         }
+        // The counts come from the marks, not the JSON: a stop between marking a block done and
+        // saving vectors.json would otherwise leave `done` short for good (nothing left to embed).
+        let mut meta = meta;
+        meta.done = done.iter().filter(|&&m| m != 0).count() as u32;
+        meta.truncated = done.iter().filter(|&&m| m == 2).count() as u32;
         Ok(Some(Vectors { meta, rows, done_file, done }))
     }
 
@@ -495,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn embeds_the_same_text_as_the_go_prototype() {
+    fn embeds_each_document_with_its_identity_line() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("i");
         index_of(&dir, &["landlords may not raise rent"]);
@@ -521,6 +526,13 @@ mod tests {
         assert_eq!((second.status, second.already, second.embedded), ("done", BLOCK as u32, 1102 - BLOCK as u32));
         assert_eq!(e.1, 1102, "nothing embedded twice");
         assert_eq!(fill(&dir, &mut e, None, &mut |_, _| {}).unwrap().embedded, 0);
+
+        // A stop after marking a block done but before saving vectors.json leaves the JSON's
+        // count short: the marks are what count, so the vectors still read as complete.
+        let meta = std::fs::read_to_string(dir.join(META)).unwrap();
+        assert!(meta.contains("\"done\": 1102"), "{meta}");
+        std::fs::write(dir.join(META), meta.replace("\"done\": 1102", "\"done\": 590")).unwrap();
+        assert_eq!(Vectors::open(&dir).unwrap().unwrap().meta.done, 1102);
 
         let mut v = Vectors::open(&dir).unwrap().unwrap();
         let (q, _) = FakeEmbedder.embed(&["rent lease landlord"]).unwrap();

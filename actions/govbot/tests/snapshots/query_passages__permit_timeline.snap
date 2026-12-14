@@ -4,8 +4,10 @@ expression: out
 ---
 {
   "caveats": [
+    "gu-legislation has 5 bills but no bill text in this download yet (titles and summaries only), so nothing in it can match here; `govbot query` searches its titles.",
     "Searched by keywords only: no passage vectors yet for wy-legislation, so passages that say the same thing in other words are missed. `govbot index bills` makes them.",
-    "2 of these passages come from a document that marks changes with strikethrough and underline (\"redline\": true). Plain text loses that, so deleted and added words run together (\"fourth Monday in May March 1\"): don't quote such a phrase as the law, and point to the official page for what changed.",
+    "1 of these passages comes from a document that marks changes with strikethrough and underline (\"redline\": true). Plain text loses that, so deleted and added words run together (\"fourth Monday in May March 1\"): don't quote such a phrase as the law, and point to the official page for what changed.",
+    "Ranked by keywords (BM25), top 1000 passages; one passage per bill.",
     "Passages are excerpts of each bill's most final version (enrolled, else engrossed, else introduced); amendments are not searched."
   ],
   "coverage": [
@@ -72,33 +74,11 @@ expression: out
       "state": "wy",
       "text": "16-13-102. Permitting timeline for residential building permits. (a) As used in this section: (i) \"Application\" means a residential building permit application submitted by an applicant for the construction of a dwelling that: (A) Is not more than three (3) stories above grade plane in height; (B) Does not have accessory structures that are more than three (3) stories above grade plane in height; (C) Has not more than three thousand (3,000) square feet of finished floor area per dwelling unit or townhouse unit; and (D) Is regulated under the most recent version of the International Residential Code adopted by the local government entity. (ii) \"Delivered by electronic means\" includes delivery",
       "title": "Fast Track Permits Act."
-    },
-    {
-      "bill": "HB0002",
-      "citation": {
-        "commit": null,
-        "path": "country:us/state:wy/sessions/2026/bills/HB0002/files/HB0002_Enrolled_extracted.txt",
-        "repo": "wy-legislation",
-        "source_url": "https://wyoleg.gov/Legislation/2026/HB0002"
-      },
-      "id": "HB0002",
-      "kind": "passage",
-      "redline": true,
-      "scores": {
-        "bm25": 3.4048673322675995,
-        "dense": null,
-        "rrf": null
-      },
-      "section": "Section 1",
-      "session": "2026",
-      "state": "wy",
-      "text": "Section 1. W.S. 16-13-101 and 16-13-102 are created to read: CHAPTER 13 BUILDING PERMIT TIMELINES ",
-      "title": "Fast Track Permits Act."
     }
   ],
   "truncation": {
     "limit": 2,
-    "returned": 2,
-    "total_matching": 7
+    "returned": 1,
+    "total_matching": 1
   }
 }

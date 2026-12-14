@@ -139,9 +139,9 @@ fn download_file(url: &str, path: &Path) -> anyhow::Result<()> {
     eprintln!("Downloading {}...", url);
 
     // `reqwest::blocking` builds its own tokio runtime and panics when that runtime
-    // is dropped inside an async context — which is where every caller here sits,
-    // since the commands are `async fn`s run with `block_on` on the big-stack thread in `main`. Doing the download
-    // on a plain thread keeps the blocking runtime out of the async one.
+    // is dropped inside an async context, which is where every caller here sits: the
+    // commands are `async fn`s run with `block_on` on the big-stack thread in `main`.
+    // Doing the download on a plain thread keeps the blocking runtime out of the async one.
     //
     // Without this, `govbot tag` panics the first time it runs on any machine that
     // does not already have the embedding model cached:
@@ -166,9 +166,28 @@ fn download_file(url: &str, path: &Path) -> anyhow::Result<()> {
     .map_err(|_| anyhow::anyhow!("Download thread panicked"))?
 }
 
-/// The embedding model's files in `model_dir` (`model.onnx`, `tokenizer.json`), downloaded from
-/// Hugging Face (Xenova's ONNX export of all-MiniLM-L6-v2) the first time. Used by `govbot tag`
-/// and by `govbot index bills` for bill text vectors; the folder is the data folder.
+/// The model's files as published at one fixed Hugging Face commit of Xenova's ONNX export of
+/// all-MiniLM-L6-v2 (July 2025), with their SHA-256. Pinned, not `main`: the files are run by ONNX
+/// Runtime, so a changed or tampered upload must never load, and a different model would make
+/// vectors that don't compare with the ones already built. Update the commit and both hashes
+/// together, and bump `vectors::FORMAT` if the model's numbers change.
+const MODEL_COMMIT: &str = "751bff37182d3f1213fa05d7196b954e230abad9";
+const MODEL_FILES: [(&str, &str, &str); 2] = [
+    ("tokenizer.json", "tokenizer.json", "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"),
+    ("onnx/model.onnx", "model.onnx", "759c3cd2b7fe7e93933ad23c4c9181b7396442a2ed746ec7c1d46192c469c46e"),
+];
+
+/// The SHA-256 of a file, as lowercase hex.
+fn sha256_file(path: &Path) -> anyhow::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut std::fs::File::open(path)?, &mut hasher)?;
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// The embedding model's files in `model_dir` (`model.onnx`, `tokenizer.json`), downloaded the
+/// first time from [`MODEL_COMMIT`] and checked against their SHA-256 before they are kept. Used
+/// by `govbot tag` and by `govbot index bills` for bill text vectors; the folder is the data folder.
 pub fn ensure_model_files(model_dir: &Path) -> anyhow::Result<(std::path::PathBuf, std::path::PathBuf)> {
     let model_path = model_dir.join("model.onnx");
     let tokenizer_path = model_dir.join("tokenizer.json");
@@ -177,17 +196,21 @@ pub fn ensure_model_files(model_dir: &Path) -> anyhow::Result<(std::path::PathBu
     }
     std::fs::create_dir_all(model_dir)?;
     eprintln!("Embedding files not found. Downloading all-MiniLM-L6-v2 (ONNX) to {}...", model_dir.display());
-    let onnx_url = "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/onnx/model.onnx";
-    let tokenizer_url = "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/tokenizer.json";
-    for (url, path) in [(tokenizer_url, &tokenizer_path), (onnx_url, &model_path)] {
-        if !path.exists() {
-            // Into a temporary name first, so a stopped download never looks like a model.
-            let mut tmp = path.as_os_str().to_owned();
-            tmp.push(".part");
-            let tmp = std::path::PathBuf::from(tmp);
-            download_file(url, &tmp).map_err(|e| anyhow::anyhow!("Failed to download {}: {e}", url))?;
-            std::fs::rename(&tmp, path)?;
+    for (remote, local, sha256) in MODEL_FILES {
+        let path = model_dir.join(local);
+        if path.exists() {
+            continue;
         }
+        let url = format!("https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/{MODEL_COMMIT}/{remote}");
+        // Into a temporary name first, so a stopped or wrong download never looks like a model.
+        let tmp = model_dir.join(format!("{local}.part"));
+        download_file(&url, &tmp).map_err(|e| anyhow::anyhow!("Failed to download {url}: {e}"))?;
+        let got = sha256_file(&tmp)?;
+        if got != sha256 {
+            let _ = std::fs::remove_file(&tmp);
+            anyhow::bail!("{url} is not the expected file (SHA-256 {got}, expected {sha256}); nothing was kept");
+        }
+        std::fs::rename(&tmp, &path)?;
     }
     eprintln!("✅ Successfully downloaded embedding files!");
     Ok((model_path, tokenizer_path))
@@ -760,6 +783,14 @@ pub fn match_tags_keywords(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn sha256_of_a_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("f");
+        std::fs::write(&p, "abc").unwrap();
+        assert_eq!(super::sha256_file(&p).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
     use super::*;
     use std::path::PathBuf;
 
