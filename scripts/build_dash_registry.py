@@ -39,7 +39,7 @@ INVISIBLE = re.compile("[\x00-\x1f\x7f-\x9f\u00ad\u0600-\u0605\u061c\u06dd\u070f
 MAX_NAME = 40
 # The one fold table every reader of the tab-name rule uses (made by scripts/gen_name_fold.py).
 _FOLD = json.loads((ROOT / "apps" / "desktop" / "dashboards" / "name-fold.json").read_text(encoding="utf-8"))
-TWINS = {p[0]: p[1] for p in _FOLD["twins"].split(" ")}
+TWINS = {p[0]: p[1:] for p in _FOLD["twins"].split(" ")}
 IGNORE = [tuple(r) for r in _FOLD["ignore"]]
 BUILT_IN_NAMES = ["For You", "Explore", "Settings", "Add"]
 
@@ -50,7 +50,10 @@ def name_key(name):
     Only the table decides, never Python's idea of a letter, so it agrees with the app."""
     out = []
     for c in name:
-        c = TWINS.get(c) or (c.lower() if "A" <= c <= "Z" else c)
+        if c in TWINS:
+            out.append(TWINS[c])
+            continue
+        c = c.lower() if "A" <= c <= "Z" else c
         if not any(lo <= ord(c) <= hi for lo, hi in IGNORE):
             out.append(c)
     return "".join(out)

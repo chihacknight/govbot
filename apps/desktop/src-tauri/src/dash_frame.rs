@@ -912,7 +912,7 @@ pub(crate) const BUILT_IN_NAMES: [&str; 4] = ["For You", "Explore", "Settings", 
 /// the Add panel, the MCP server and the registry builder read the same table): look-alike letters
 /// and digits, and the ranges that are dropped (spaces, punctuation, marks, invisible characters).
 struct Fold {
-    twins: std::collections::HashMap<char, char>,
+    twins: std::collections::HashMap<char, String>,
     ignore: Vec<(u32, u32)>,
 }
 
@@ -920,25 +920,32 @@ fn fold() -> &'static Fold {
     static FOLD: std::sync::OnceLock<Fold> = std::sync::OnceLock::new();
     FOLD.get_or_init(|| {
         let v: serde_json::Value = serde_json::from_str(include_str!("../../dashboards/name-fold.json")).unwrap_or_default();
-        let twins = v["twins"].as_str().unwrap_or("").split(' ').filter_map(|p| { let mut c = p.chars(); Some((c.next()?, c.next()?)) }).collect();
+        let twins = v["twins"].as_str().unwrap_or("").split(' ').filter_map(|p| { let mut c = p.chars(); Some((c.next()?, c.collect::<String>())) }).collect();
         let ignore = v["ignore"].as_array().map(|a| a.iter().filter_map(|r| Some((r[0].as_u64()? as u32, r[1].as_u64()? as u32))).collect()).unwrap_or_default();
         Fold { twins, ignore }
     })
 }
 
 /// What a name looks like at a glance: each character looked up in the twins table (look-alike
-/// letters, accented and styled letters, i/I/l/1/| as one), an ASCII capital lower-cased, and the
-/// ignored ranges (spaces, punctuation, marks, invisible characters) dropped. Only the table and its
+/// letters, accented, styled and letter-like forms, i/I/l/1/| as one), an ASCII capital lower-cased,
+/// and the ignored ranges (default-ignorable and invisible characters, spaces, punctuation, symbols,
+/// marks) dropped. Only the table and its
 /// ranges decide, never this language's idea of a letter or a mark, so the + panel, the MCP server and
 /// the registry builder, which read the same table, can't disagree. The built-in-tab rule compares
 /// this. Not exhaustive; the tab bar marking dashboard tabs is the real answer to a name that passes
 /// for Govbot's.
 pub(crate) fn name_key(name: &str) -> String {
     let f = fold();
-    name.chars()
-        .map(|c| f.twins.get(&c).copied().unwrap_or_else(|| c.to_ascii_lowercase()))
-        .filter(|c| !f.ignore.iter().any(|(lo, hi)| (*lo..=*hi).contains(&(*c as u32))))
-        .collect()
+    let mut out = String::new();
+    for c in name.chars() {
+        // a twin is one or more ASCII letters, digits or `+` (a compatibility form such as U+2113 or a roman numeral)
+        match f.twins.get(&c) {
+            Some(t) => out.push_str(t),
+            None if !f.ignore.iter().any(|(lo, hi)| (*lo..=*hi).contains(&(c as u32))) => out.push(c.to_ascii_lowercase()),
+            None => {}
+        }
+    }
+    out
 }
 
 /// True when `name` looks like a built-in tab's name (a name made only of `+` is the Add tab's).

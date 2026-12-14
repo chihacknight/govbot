@@ -15,7 +15,14 @@ punctuation, marks, invisible characters); else keep it. Only ranges and the tab
 language's own idea of "letter" or "mark", so the four cannot disagree.
 
   gen_name_fold.py          write the three files
-  gen_name_fold.py --check  fail if they are not what this would write (a test runs it)
+  gen_name_fold.py --check  fail if they are not what this would write (a test runs it; skipped when this
+                            Python's Unicode data is not the version the table was made with)
+
+The tables come from Unicode data (unicodedata): every character whose NFKD, without marks, is ASCII letters,
+digits and "+" folds to them (accents, full-width, letter-like U+2100-218F, roman numerals, math letters,
+ligatures, super/subscripts); a short hand list adds Cyrillic/Greek/Armenian twins and a few plus signs;
+the ignored ranges are Unicode's Default_Ignorable_Code_Point plus the control, format, space, mark,
+punctuation and symbol categories.
 """
 import json
 import sys
@@ -28,75 +35,101 @@ TS_OUT = [ROOT / "apps/desktop/src/dashboards/nameFold.ts", ROOT / "actions/mcp/
 
 # i, I, l, 1 and | all pass for each other, so they are one letter here (and 0 and o). The built-in
 # names are folded the same way, so "SettIngs" and "Settlngs" are both "Settings".
+ASCII_FOLD = {"i": "l", "I": "l", "1": "l", "|": "l", "0": "o"}
 HAND = {
     # Cyrillic, Greek, Armenian and other letters that look like a Latin one (lower case; upper is added below)
-    "а": "a", "е": "e", "о": "o", "р": "p", "у": "y", "х": "x", "і": "l", "ѕ": "s",
-    "ԁ": "d", "ս": "u", "ո": "n", "ӏ": "l", "ɡ": "g", "ο": "o", "ρ": "p", "υ": "u",
-    "α": "a", "ε": "e", "ι": "l", "τ": "t", "χ": "x", "ⅼ": "l", "ү": "y", "ı": "l",
-    "ł": "l", "ø": "o", "đ": "d", "ј": "l", "ն": "n", "ա": "w",
-    # ASCII look-alikes
-    "i": "l", "1": "l", "|": "l", "0": "o",
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0443": "y", "\u0445": "x", "\u0456": "l", "\u0455": "s",
+    "\u0501": "d", "\u057d": "u", "\u0578": "n", "\u04cf": "l", "\u0261": "g", "\u03bf": "o", "\u03c1": "p", "\u03c5": "u",
+    "\u03b1": "a", "\u03b5": "e", "\u03b9": "l", "\u03c4": "t", "\u03c7": "x", "\u04af": "y", "\u0131": "l",
+    "\u0142": "l", "\u00f8": "o", "\u0111": "d", "\u0458": "l", "\u0576": "n", "\u0561": "w",
+    # plus signs that are not NFKC-equivalent to "+"
+    "\u2795": "+", "\u271a": "+", "\u271b": "+", "\u271c": "+", "\u1429": "+",
 }
 # Upper-case twins that are not just the upper case of a lower-case one
-HAND_UPPER = {"Υ": "y", "Ү": "y", "Ι": "l", "І": "l", "Ӏ": "l", "I": "l", "İ": "l", "Η": "h", "Ν": "n", "Ρ": "p", "Β": "b", "Ε": "e", "Ο": "o", "Χ": "x", "Т": "t", "Н": "h", "К": "k", "М": "m", "В": "b"}
+HAND_UPPER = {"\u03a5": "y", "\u04ae": "y", "\u0399": "l", "\u0406": "l", "\u04c0": "l", "\u0130": "l", "\u0397": "h", "\u039d": "n", "\u03a1": "p", "\u0392": "b", "\u0395": "e", "\u039f": "o", "\u03a7": "x", "\u0422": "t", "\u041d": "h", "\u041a": "k", "\u041c": "m", "\u0412": "b"}
 
-# Ranges that are dropped from a key: marks, spaces, punctuation, symbols and invisible characters.
-IGNORE = [
-    (0x00, 0x2A), (0x2C, 0x2F), (0x3A, 0x40), (0x5B, 0x60), (0x7B, 0xBF), (0xD7, 0xD7), (0xF7, 0xF7),  # ASCII punctuation (not +), C1, Latin-1 punctuation
-    (0x02B0, 0x02FF),  # modifier letters
-    (0x0300, 0x036F),  # combining marks (U+0345 too)
-    (0x0483, 0x0489), (0x0600, 0x0605), (0x061C, 0x061C), (0x06DD, 0x06DD), (0x070F, 0x070F),
-    (0x115F, 0x1160),  # Hangul fillers
-    (0x180E, 0x180E),
-    (0x1AB0, 0x1AFF), (0x1DC0, 0x1DFF),
-    (0x2000, 0x206F),  # spaces, zero-width and bidi marks, dashes, general punctuation, invisible operators
-    (0x2190, 0x2BFF),  # arrows, symbols, dingbats (enclosed letters are in `twins`, which is looked up first)
-    (0x20D0, 0x20FF),
-    (0x3000, 0x303F), (0x3164, 0x3164),  # CJK punctuation, the ideographic space, the Hangul filler
-    (0xFE00, 0xFE0F), (0xFE20, 0xFE2F), (0xFEFF, 0xFEFF),
-    (0xFF00, 0xFF0F), (0xFF1A, 0xFF20), (0xFF3B, 0xFF40), (0xFF5B, 0xFF65), (0xFFA0, 0xFFA0), (0xFFE0, 0xFFEF), (0xFFF9, 0xFFFB),
-    (0x110BD, 0x110BD), (0x1D173, 0x1D17A), (0xE0001, 0xE0001), (0xE0020, 0xE007F), (0xE0100, 0xE01EF),
+# Unicode's Default_Ignorable_Code_Point (Unicode 17, from the standard's DerivedCoreProperties; checked
+# against node's \p{Default_Ignorable_Code_Point}): invisible whatever they are called, so a name with one
+# reads exactly as without it. Python's unicodedata has no such property, so the list is written out.
+DEFAULT_IGNORABLE = [
+    (0xAD, 0xAD), (0x34F, 0x34F), (0x61C, 0x61C), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x200B, 0x200F),
+    (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8),
+    (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF),
 ]
+# General categories that are dropped from a key: controls and format characters, every kind of space
+# and separator, combining marks, punctuation and symbols (except "+").
+DROP_CATEGORIES = ("Cc", "Cf", "Zs", "Zl", "Zp", "Mn", "Me", "Pc", "Pd", "Ps", "Pe", "Pi", "Pf", "Po", "Sm", "Sc", "Sk", "So")
+# Compatibility forms that are not worth a table entry: CJK unit squares and the like
+SKIP = [(0x3300, 0x33FF), (0xE000, 0xF8FF), (0xD800, 0xDFFF)]
 
 
-def base_of(c):
-    """The ASCII letter or digit a character is a variant of (an accented or styled letter), or None."""
-    d = unicodedata.normalize("NFKD", c)
-    if not d or not (d[0].isascii() and d[0].isalnum()):
-        return None
-    if any(not unicodedata.combining(x) for x in d[1:]):
-        return None
-    return d[0]
+def fold_char(ch):
+    """What one character of a compatibility expansion becomes: an ASCII letter, digit or +, or None."""
+    if ch.isascii():
+        if ch in ASCII_FOLD:
+            return ASCII_FOLD[ch]
+        return ch.lower() if (ch.isalnum() or ch == "+") else None
+    return HAND_ALL.get(ch)
+
+
+HAND_ALL = dict(HAND)
+for _k, _v in list(HAND.items()):
+    if _k.upper() != _k and len(_k.upper()) == 1:
+        HAND_ALL[_k.upper()] = _v
+HAND_ALL.update(HAND_UPPER)
 
 
 def twins():
-    t = {}
-    for k, v in HAND.items():
+    t = {k: v for k, v in HAND_ALL.items()}
+    for k, v in ASCII_FOLD.items():
         t[k] = v
-        if k.upper() != k and len(k.upper()) == 1:
-            t[k.upper()] = v
-    t.update(HAND_UPPER)
-    # Accented and styled variants: Latin-1 to Latin Extended Additional, full-width, enclosed, math alphanumerics
-    for lo, hi in [(0xC0, 0x24F), (0x1E00, 0x1EFF), (0x2460, 0x24FF), (0xFF10, 0xFF5A), (0x1D400, 0x1D7FF), (0x2070, 0x209F), (0x1D2C, 0x1D6A)]:
-        for cp in range(lo, hi + 1):
-            c = chr(cp)
-            if c in t or c.isascii():
-                continue
-            b = base_of(c)
-            if b is None:
-                continue
-            t[c] = HAND.get(b.lower(), b.lower()) if b.lower() in HAND else ("l" if b == "I" else b.lower())
-    t["＋"] = "+"
+    # Every character whose compatibility decomposition (NFKD, accents and other marks dropped) is made of
+    # ASCII letters, digits and "+": accented, full-width, enclosed, mathematical, letter-like (U+2100-218F),
+    # roman numerals, ligatures, superscripts and subscripts (the "+" ones too).
+    for cp in range(0x80, 0x110000):
+        if any(lo <= cp <= hi for lo, hi in SKIP):
+            continue
+        c = chr(cp)
+        if c in t:
+            continue
+        d = [x for x in unicodedata.normalize("NFKD", c) if not unicodedata.combining(x)]
+        if not d or len(d) > 4:
+            continue
+        parts = [fold_char(x) for x in d]
+        if any(p is None for p in parts):
+            continue
+        t[c] = "".join(parts)
     return t
+
+
+def ignore_ranges(t):
+    """Merged ranges of everything dropped from a key: default-ignorable code points, and the dropped categories."""
+    marks = [False] * 0x110000
+    for lo, hi in DEFAULT_IGNORABLE:
+        for cp in range(lo, hi + 1):
+            marks[cp] = True
+    for cp in range(0x110000):
+        if not marks[cp] and unicodedata.category(chr(cp)) in DROP_CATEGORIES and chr(cp) not in t and chr(cp) != "+":
+            marks[cp] = True
+    out, start = [], None
+    for cp in range(0x110001):
+        on = cp < 0x110000 and marks[cp]
+        if on and start is None:
+            start = cp
+        elif not on and start is not None:
+            out.append((start, cp - 1))
+            start = None
+    return out
 
 
 def build():
     t = twins()
+    ignore = ignore_ranges(t)
     pairs = " ".join(k + v for k, v in sorted(t.items(), key=lambda kv: ord(kv[0])))
-    table = {"about": "Generated by scripts/gen_name_fold.py. Do not edit.", "twins": pairs, "ignore": [list(r) for r in IGNORE]}
+    table = {"about": "Generated by scripts/gen_name_fold.py. Do not edit.", "unicode": unicodedata.unidata_version, "twins": pairs, "ignore": [list(r) for r in ignore]}
     js = json.dumps(table, indent=1, ensure_ascii=True) + "\n"
     ts = ("// Generated by scripts/gen_name_fold.py from the one name-fold table. Do not edit.\n"
-          "export const NAME_FOLD: { twins: string; ignore: [number, number][] } = " + json.dumps({"twins": pairs, "ignore": [list(r) for r in IGNORE]}, ensure_ascii=True) + ";\n")
+          "export const NAME_FOLD: { twins: string; ignore: [number, number][] } = " + json.dumps({"twins": pairs, "ignore": [list(r) for r in ignore]}, ensure_ascii=True) + ";\n")
     return js, ts
 
 
@@ -104,6 +137,11 @@ def main():
     js, ts = build()
     outs = [(JSON_OUT, js)] + [(p, ts) for p in TS_OUT]
     if "--check" in sys.argv:
+        made = json.loads(JSON_OUT.read_text(encoding="utf-8")).get("unicode") if JSON_OUT.exists() else None
+        if made and made != unicodedata.unidata_version:
+            # The table is made from this Python's Unicode data; another version would write a different one.
+            print(f"skipped: the table was made with Unicode {made}, this Python has {unicodedata.unidata_version}")
+            return
         bad = [str(p.relative_to(ROOT)) for p, text in outs if not p.exists() or p.read_text(encoding="utf-8") != text]
         if bad:
             print("stale, run scripts/gen_name_fold.py:", ", ".join(bad))

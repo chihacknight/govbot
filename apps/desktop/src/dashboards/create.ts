@@ -18,11 +18,13 @@ const INVISIBLE = /[\p{Cc}\u00AD\u0600-\u0605\u061C\u06DD\u070F\u180E\u200B-\u20
  *  panel and the registry builder read the same table): look-alike letters, an ASCII capital lower-cased,
  *  then the ignored ranges (spaces, punctuation, marks, invisible characters) dropped. Only the table
  *  decides, never this language's idea of a letter, so every reader agrees. */
-const TWINS = new Map<string, string>(NAME_FOLD.twins.split(" ").map((p) => { const a = [...p]; return [a[0], a[1]] as [string, string]; }));
+const TWINS = new Map<string, string>(NAME_FOLD.twins.split(" ").map((p) => { const a = [...p]; return [a[0], a.slice(1).join("")] as [string, string]; }));
 export function nameKey(name: string): string {
   let out = "";
   for (const c of name) {
-    const l = TWINS.get(c) ?? (c >= "A" && c <= "Z" ? c.toLowerCase() : c);
+    const t = TWINS.get(c);
+    if (t !== undefined) { out += t; continue; }
+    const l = c >= "A" && c <= "Z" ? c.toLowerCase() : c;
     const cp = l.codePointAt(0)!;
     if (!NAME_FOLD.ignore.some(([lo, hi]) => cp >= lo && cp <= hi)) out += l;
   }
