@@ -37,6 +37,26 @@ Schema: `schemas/govbot.dashboard.schema.json`.
   `apps/desktop/dashboards/sdk/`; the entry page loads both. `apps/desktop/dashboards/starter/` is a
   working folder to copy.
 
+## 1a. The shell: tabs, gear, listing
+
+The header reads: **For You | Explore | one tab per installed dashboard | +**, and a **gear**
+(`aria-label` "Settings") on the right that opens Settings. Tabs show the manifest `name`.
+
+- **Listing.** The host command `dashboards_list` reads `<workspace>/dashboards/*/dashboard.json`
+  and returns `{ dashboards: [{ id, name, version, description, icon }], problems: [{ folder, message }] }`.
+  A folder is a tab only if `id` equals the folder name exactly (no trimming) and matches the id
+  rule, is not reserved, and `name` is present, at most 40 characters and not a built-in tab name
+  (For You, Explore, Settings). Anything else goes to `problems`, which the **+** tab shows as
+  "Dashboards that can't be used". Folders are untrusted: linked folders and a `dashboard.json`
+  that is not a plain file of at most 64 KiB are refused, control and bidi characters are removed
+  from text, and the read runs off the main thread. The listing only reads those text fields; `entry`,
+  `bridge` and `catalogs` are checked by `govbot dash check`, which the host runs before it shows a
+  dashboard. `icon` is passed along but not drawn yet.
+- **Tab menu.** Each installed tab has a small menu: Reload (re-reads the list), Open folder
+  (`dashboard_folder`, id-checked), Check sources (the section 3 toggle) and Remove. Arrow keys,
+  Home, End and Escape work. Remove is not built yet and deletes nothing.
+- **+ tab.** "Create your own" (a text box and Create) and "Browse" (the registry's dashboards).
+
 ## 2. The catalog registry: `catalogs/data.json`
 
 A Project Open Data v1.1 (DCAT-US) catalog, the format data.gov uses and the one our data repos

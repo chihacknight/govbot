@@ -30,6 +30,7 @@ mod catalogs;
 mod cli_contract;
 mod connect;
 mod csv_export;
+mod dashboards;
 mod improve_tagging;
 mod folder;
 mod jobs;
@@ -1225,6 +1226,8 @@ pub fn run() {
             jobs::job_retry,
             status,
             workspace_info,
+            dashboards::dashboards_list,
+            dashboards::dashboard_folder,
             set_workspace,
             connect_claude_code,
             disconnect_claude_code,
