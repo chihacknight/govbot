@@ -128,19 +128,48 @@ host's error code, or `timeout` (no answer in 10 s), `no-host` (not inside Govbo
 
 The host keeps a ledger per dashboard: every row it handed over and every `show`. The tab's
 "Check sources" toggle outlines each shown point and lists rows that were received but never
-shown with a source. `govbot dash check <folder> [--catalogs catalogs/data.json] [--json]` checks a dashboard before it
-is listed: a valid manifest, declared catalogs exist in the registry (a registry that cannot be
-read is an error), `govbot.js` is the shipped version (byte for byte, line endings aside) and the
-entry page loads it, no `fetch`/`XMLHttpRequest`/`WebSocket`/`EventSource`/`sendBeacon`/remote
-URLs and no hand-written `postMessage`, a `govbot.query` only for declared catalogs, and every
-rendered number goes through `govbot.show`. The last one is read from the text, not proven: an error
-when the page calls `govbot.query` but never `govbot.show`, writes a count or total into the page
-by hand (`textContent = rows.length`), or has an element whose whole text is a bare number; a
-warning for a number inside a sentence, a missing `<h1>`, `govbot.css` not linked, an `<img>`
-without `alt`, and settings asked for without `listens`. Exit code 0 when there are no errors, 1
-when there are, 2 when the folder cannot be read; `--json` prints `{ ok, errors, warnings,
-findings: [{ level, rule, file, line, message }] }`. The sandbox and the content-security policy
-are what actually hold the line; the check is the early, plain-worded warning.
+shown with a source. `govbot dash check <folder> [--catalogs FILE] [--json]` checks a dashboard before it is listed.
+
+- **Manifest:** `schemas/govbot.dashboard.schema.json` is the one statement of the rules; the
+  command evaluates that file (and prints its `x-message` sentences). Three rules a schema cannot
+  say are in the command: `id` equals the folder name, `entry` is a file in the folder, and each
+  catalog id is in the registry.
+- **Registry:** with no flag the command uses the `catalogs/data.json` compiled into the `govbot`
+  binary at build time (so it works from any folder, and a Desktop's bundled `govbot` knows the
+  catalogs of its own release); `--catalogs FILE` overrides it. A build that had no
+  `catalogs/data.json`, or a file that cannot be read, is an error (`no-registry`), never a pass.
+  The registry's `x-govbot.types` are used too: `govbot.query("cat", { type: "x" })` with a type
+  the catalog lacks is `bad-type`.
+- **SDK:** `govbot.js` equals the copy this govbot embeds (line endings aside) and the entry page
+  loads it.
+- **Code:** read from the text, comments and strings included (they cannot be told apart from
+  code by a scan, and a hiding trick aims at exactly that). Errors: `fetch(`, `XMLHttpRequest`,
+  `WebSocket`, `EventSource`, `sendBeacon`, `importScripts`, WebRTC, WebTransport; any `http(s)://`
+  or `//host` address (the SVG namespace aside); hand-written `postMessage` or `window.parent`;
+  navigation: `window.open`, `location` changes, `top`/`parent` access, a meta refresh; a
+  `govbot.query` for a catalog `dashboard.json` does not declare. Every file in the folder is
+  read, whatever its extension, except plain pictures, fonts and media (unless a page names one as
+  a script or stylesheet); a file that cannot be read, is over 2 MiB, is a link or a pipe is an
+  error, not a skip. UTF-16 files are decoded as a browser would.
+- **Numbers** ("every number goes through `govbot.show`"), read from text, not proven: an error
+  when the page calls `govbot.query` but never `govbot.show`, writes a count or total into the
+  page by hand (`textContent = rows.length`), or has an element whose whole text is a bare
+  number. Warnings: a number inside a sentence, a missing `<h1>`, `govbot.css` not linked, an
+  `<img>` without `alt`, settings asked for without `listens`, a catalog id that is not a plain
+  string.
+- **Output and exit code.** Exit 0 with no errors (warnings never fail a dashboard), 1 with
+  errors, 2 when the path is not a folder. `--json` prints the same JSON in every case, shaped by
+  `schemas/govbot.dash.check.schema.json` (the list of `rule` names is there):
+  `{ folder, id, ok, errors, warnings, findings: [{ level, rule, file?, line?, message }] }`.
+  This `findings` shape is the contract for every tool that reads the check (the Desktop's Draft
+  badge, the MCP `check_dashboard` tool). The text form shows control characters as `\u{..}`.
+
+The sandbox, the content-security policy and the host are what actually hold the line, and the
+check is the early, plain-worded warning. **The host must refuse every navigation of the frame away
+from `govbot-dash://<id>/`** (`location`, a meta refresh, a form, a link): `sandbox="allow-scripts"`
+stops popups and top navigation but not the frame navigating itself, and an address it navigates to
+could carry the person's districts and issues out. `govbot dash check` passing is never a reason
+for the host to relax that.
 
 ## 4. Rules for every dashboard ("the govbot way")
 

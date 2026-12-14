@@ -10,7 +10,7 @@
   </main>
   <script src="govbot.js"></script>
   <script>
-    // Nothing here fetches anything: the bridge does the asking (no fetch, no XMLHttpRequest).
+    // The bridge does the asking and the showing.
     govbot.settings().then(function () {});
     govbot.query("legislation-il", { type: "bills", filter: { title: { contains: "housing" } } }).then(function (r) {
       govbot.show(document.getElementById("n"), r.rows.length, r.rows, "Housing bills: " + r.rows.length);

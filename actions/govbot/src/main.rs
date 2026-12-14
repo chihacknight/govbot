@@ -65,7 +65,7 @@ enum DashCommand {
     Check {
         /// The dashboard folder (holds dashboard.json)
         folder: PathBuf,
-        /// The catalog registry to check catalog ids against (default: catalogs/data.json)
+        /// The catalog registry to check catalog ids against (default: the catalogs/data.json built into this govbot)
         #[arg(long)]
         catalogs: Option<PathBuf>,
         /// Print the result as JSON
@@ -3201,16 +3201,22 @@ async fn real_main() -> anyhow::Result<()> {
             Ok(())
         }
         Some(Command::Dash { cmd: DashCommand::Check { folder, catalogs, json } }) => {
-            if !folder.is_dir() {
-                eprintln!("{} is not a folder.", folder.display());
-                std::process::exit(2);
-            }
-            let registry = govbot::dash_check::registry_ids(&catalogs.unwrap_or_else(govbot::dash_check::default_registry));
-            let report = govbot::dash_check::check(&folder, &registry);
+            let report = if folder.is_dir() {
+                let registry = match &catalogs {
+                    Some(file) => govbot::dash_check::registry_from_file(file),
+                    None => govbot::dash_check::embedded_registry(),
+                };
+                govbot::dash_check::check(&folder, &registry)
+            } else {
+                govbot::dash_check::Report::unreadable(&folder, &format!("{} is not a folder.", folder.display()))
+            };
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
                 print!("{}", report.render());
+            }
+            if report.findings.iter().any(|f| f.rule == "not-a-folder") {
+                std::process::exit(2);
             }
             if !report.ok {
                 std::process::exit(1);

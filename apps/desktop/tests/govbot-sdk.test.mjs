@@ -14,7 +14,6 @@ const HOST = { name: "host" };
 // A page with just enough DOM for govbot.show, and a host the test drives by hand.
 function setup({ timeoutMs = 50 } = {}) {
   const sent = [];
-  const timers = [];
   let onMessage;
   const attrs = (o) => ({
     _a: {}, getAttribute(k) { return k in this._a ? this._a[k] : null; }, setAttribute(k, v) { this._a[k] = String(v); }, ...o,
@@ -47,7 +46,7 @@ function setup({ timeoutMs = 50 } = {}) {
     post: (m) => sent.push(m),
     listen: (fn) => { onMessage = fn; },
     isHost: (s) => s === HOST,
-    setTimeout: (f, ms) => { const t = setTimeout(f, ms); timers.push(t); return t; },
+    setTimeout: (f, ms) => { return setTimeout(f, ms); },
     clearTimeout: (t) => clearTimeout(t),
   });
   const reply = (id, result) => onMessage(HOST, { govbot: 1, id, ok: true, result });

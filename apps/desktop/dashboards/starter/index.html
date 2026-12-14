@@ -40,12 +40,16 @@
 
       function row(bill) {
         var tr = document.createElement("tr");
-        [bill.bill, bill.title].forEach(function (text, i) {
-          var cell = document.createElement(i === 0 ? "th" : "td");
-          if (i === 0) cell.scope = "row";
-          cell.textContent = text == null ? "" : String(text);
-          tr.appendChild(cell);
-        });
+        var head = document.createElement("th");
+        head.scope = "row";
+        var name = document.createElement("span");
+        head.appendChild(name);
+        tr.appendChild(head);
+        var title = document.createElement("td");
+        title.textContent = bill.title == null ? "" : String(bill.title);
+        tr.appendChild(title);
+        // each bill number is a point too: its source is the bill's own row
+        govbot.show(name, bill.bill == null ? "" : bill.bill, [bill], "Bill " + bill.bill);
         return tr;
       }
 
@@ -53,13 +57,17 @@
 
       govbot.query("legislation-il", { type: "bills", filter: { title: { contains: "housing" } }, limit: 1000 })
         .then(function (result) {
-          // The number is the rows we were handed, so the source button can list every one.
-          govbot.show(count, result.rows.length, result.rows, "Illinois bills with housing in the title: " + result.rows.length);
+          var rows = result.rows;
+          // The query hands over at most 1000 rows. When there are more, the number says so
+          // ("at least"), so it never claims more than its sources list.
+          var capped = result.total > rows.length;
+          var value = capped ? "at least " + rows.length : rows.length;
+          govbot.show(count, value, rows, "Illinois bills with housing in the title: " + value);
           var when = result.catalog.fetched_at || result.catalog.modified;
           say("Data from " + (when ? when : "an unknown date") + "." +
-            (result.total > result.rows.length ? " Showing the first " + result.rows.length + " of " + result.total + "." : ""));
-          result.rows.slice(0, 5).forEach(function (b) { tbody.appendChild(row(b)); });
-          return govbot.resize();
+            (capped ? " Showing the first " + rows.length + " of " + result.total + "." : ""));
+          rows.slice(0, 5).forEach(function (b) { tbody.appendChild(row(b)); });
+          govbot.resize().catch(function () {}); // a missing host must not undo a loaded number
         })
         .catch(function (e) {
           count.textContent = "";

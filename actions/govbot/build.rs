@@ -21,7 +21,25 @@ fn git(args: &[&str]) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|s| !s.is_empty())
 }
 
+/// `govbot dash check` knows the catalogs the repo lists, so it can check a dashboard with no
+/// flags: copy `catalogs/data.json` into OUT_DIR for `include_str!` (empty when this checkout
+/// has none, and the check then says so and asks for --catalogs).
+fn embed_catalog_registry() {
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("embedded_catalogs.json");
+    let src = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default()).join("../../catalogs/data.json");
+    let text = std::fs::read_to_string(&src).unwrap_or_default();
+    std::fs::write(out, text).expect("write embedded_catalogs.json");
+    // Watch the file once it exists, else the `catalogs` folder if there is one (a path that does
+    // not exist would rebuild on every build, and a folder is scanned whole, so never the repo
+    // root). A checkout that adds the file changes HEAD, which is watched below.
+    let watch = if src.exists() { Some(src.as_path()) } else { src.parent().filter(|p| p.exists()) };
+    if let Some(w) = watch {
+        println!("cargo:rerun-if-changed={}", w.display());
+    }
+}
+
 fn main() {
+    embed_catalog_registry();
     let version = env("GOVBOT_VERSION").unwrap_or_else(|| format!("{}+dev", std::env::var("CARGO_PKG_VERSION").unwrap_or_default()));
     let commit = env("GOVBOT_COMMIT")
         .or_else(|| env("GITHUB_SHA"))

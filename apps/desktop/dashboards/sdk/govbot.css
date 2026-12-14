@@ -35,6 +35,7 @@
   --gb-row-alt: rgba(255, 255, 255, 0.04);
   --gb-lift: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
 }
+/* The same dark tokens again, for a page opened with no host to say which theme (plain CSS cannot share them). */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     color-scheme: dark;
@@ -66,7 +67,7 @@ h1 { font-size: 1.5rem; }
 h2 { font-size: 1.2rem; }
 p { margin: 0 0 12px; }
 a { color: var(--gb-link); text-decoration: underline; text-underline-offset: 2px; }
-:focus-visible { outline: 2px solid var(--gb-focus); outline-offset: 2px; border-radius: 4px; }
+:focus-visible { outline: 2px solid var(--gb-focus); outline-offset: 2px; }
 .gb-note { color: var(--gb-text); border-left: 3px solid var(--gb-border-strong); padding-left: 10px; margin: 12px 0; }
 
 /* card: a pane that lifts off the page */
@@ -99,13 +100,14 @@ a { color: var(--gb-link); text-decoration: underline; text-underline-offset: 2p
 }
 .gb-source:hover { background: var(--gb-row-alt); }
 
-/* "Check sources" in the tab: outline every shown point; a number without a source button stands out */
+/* "Check sources" in the tab (the host sends the check event): outline every point shown with
+   govbot.show. A number on the page with no outline did not go through govbot.show. */
 .gb-check [data-govbot-ref] { outline: 2px dashed var(--gb-primary); outline-offset: 2px; }
 
 /* table: also the text form of any chart */
 .gb-table { width: 100%; border-collapse: collapse; }
 .gb-table caption { text-align: left; font-weight: 600; padding: 0 0 8px; }
-.gb-table th, .gb-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--gb-border); vertical-align: top; }
+.gb-table th, .gb-table td { overflow-wrap: anywhere; text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--gb-border); vertical-align: top; }
 .gb-table thead th { border-bottom: 2px solid var(--gb-border-strong); }
 .gb-table tbody tr:nth-child(even) { background: var(--gb-row-alt); }
 .gb-table td.gb-num, .gb-table th.gb-num { text-align: right; font-variant-numeric: tabular-nums; }

@@ -2,8 +2,7 @@
 //! the network, one that names a catalog that does not exist) plus the manifest and SDK rules.
 //! Each fixture holds only dashboard.json and index.html; the test adds the shipped govbot.js.
 
-use govbot::dash_check::{check, registry_ids, Level, Report, SHIPPED_SDK};
-use std::collections::BTreeSet;
+use govbot::dash_check::{check, registry_from_file, Level, Registry, Report, MANIFEST_SCHEMA, RULES, SHIPPED_SDK, SUPPORTED_KEYWORDS};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,8 +11,8 @@ fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dashboards")
 }
 
-fn registry() -> Result<BTreeSet<String>, String> {
-    registry_ids(&fixtures().join("catalogs.json"))
+fn registry() -> Result<Registry, String> {
+    registry_from_file(&fixtures().join("catalogs.json"))
 }
 
 /// Copy a fixture to a temp folder named like it, with the shipped govbot.js and govbot.css next to it.
@@ -57,6 +56,9 @@ fn the_starter_passes_too() {
     let starter = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/dashboards/starter");
     let r = check(&starter, &registry());
     assert!(r.findings.is_empty(), "{}", r.render());
+    // govbot.js is held by the check; keep the stylesheet copy from drifting too
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/dashboards/sdk");
+    assert_eq!(fs::read(starter.join("govbot.css")).unwrap(), fs::read(sdk.join("govbot.css")).unwrap());
 }
 
 #[test]
@@ -95,16 +97,15 @@ fn a_catalog_that_is_not_in_the_registry_is_an_error_that_names_the_known_ones()
 #[test]
 fn a_missing_registry_is_an_error_not_a_pass() {
     let (_tmp, dest) = stage("clean");
-    let r = check(&dest, &registry_ids(Path::new("/nonexistent/data.json")));
+    let r = check(&dest, &registry_from_file(Path::new("/nonexistent/data.json")));
     assert!(!r.ok);
     assert!(has(&r, "no-registry"));
 }
 
 #[test]
-fn a_comment_that_mentions_fetch_is_not_code() {
-    // the clean fixture has "no fetch, no XMLHttpRequest" in a comment and the SVG namespace address
+fn the_svg_namespace_is_not_a_remote_address() {
     let r = run("clean");
-    assert!(!has(&r, "uses-fetch") && !has(&r, "uses-network") && !has(&r, "remote-url"));
+    assert!(!has(&r, "remote-url"), "{}", r.render());
 }
 
 fn edit(name: &str, file: &str, f: impl Fn(String) -> String) -> (tempfile::TempDir, PathBuf) {
@@ -123,9 +124,9 @@ fn manifest_rules() {
     assert!(has(&bad("\"id\": \"clean\"", "\"id\": \"other\""), "manifest-invalid"), "id must equal the folder name");
     assert!(has(&bad("\"id\": \"clean\"", "\"id\": \"for-you\""), "manifest-invalid"), "reserved id");
     assert!(has(&bad("\"id\": \"clean\"", "\"id\": \"Clean_1\""), "manifest-invalid"), "id pattern");
-    assert!(has(&bad("\"entry\": \"index.html\"", "\"entry\": \"../index.html\""), "entry-unsafe"));
-    assert!(has(&bad("\"entry\": \"index.html\"", "\"entry\": \"a\\\\b.html\""), "entry-unsafe"));
-    assert!(has(&bad("\"entry\": \"index.html\"", "\"entry\": \"/etc/passwd\""), "entry-unsafe"));
+    assert!(has(&bad("\"entry\": \"index.html\"", "\"entry\": \"../index.html\""), "manifest-invalid"));
+    assert!(has(&bad("\"entry\": \"index.html\"", "\"entry\": \"a\\\\b.html\""), "manifest-invalid"));
+    assert!(has(&bad("\"entry\": \"index.html\"", "\"entry\": \"/etc/passwd\""), "manifest-invalid"));
     assert!(has(&bad("\"entry\": \"index.html\"", "\"entry\": \"nope.html\""), "entry-missing"));
     assert!(has(&bad("\"bridge\": 1", "\"bridge\": 2"), "manifest-invalid"));
     assert!(has(&bad("\"listens\": [\"issues\"]", "\"listens\": [\"address\"]"), "manifest-invalid"));
@@ -233,13 +234,219 @@ fn json_output_has_the_findings_and_the_same_exit_code() {
 }
 
 #[test]
-fn the_schema_and_the_checker_agree_on_the_id_pattern_and_required_fields() {
-    let schema: serde_json::Value = serde_json::from_str(&fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/govbot.dashboard.schema.json")).unwrap()).unwrap();
-    assert_eq!(schema["properties"]["id"]["pattern"], "^[a-z0-9][a-z0-9-]{0,62}$");
-    let mut req: Vec<_> = schema["required"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
-    req.sort();
-    assert_eq!(req, ["bridge", "catalogs", "description", "entry", "id", "name", "version"]);
-    let mut props: Vec<_> = schema["properties"].as_object().unwrap().keys().map(String::as_str).collect();
-    props.sort();
-    assert_eq!(props, ["author", "bridge", "catalogs", "description", "entry", "icon", "id", "listens", "name", "version"]);
+fn the_schema_is_the_one_statement_of_the_manifest_rules() {
+    let bad = |from: &str, to: &str| {
+        let (_t, d) = edit("clean", "dashboard.json", |s| s.replace(from, to));
+        let r = check(&d, &registry());
+        r.findings.iter().filter(|f| f.rule == "manifest-invalid").map(|f| f.message.clone()).collect::<Vec<_>>()
+    };
+    // blank text is refused everywhere the schema says so (it used to pass the schema and fail the checker)
+    assert!(!bad("\"name\": \"Clean\"", "\"name\": \"  \"").is_empty());
+    assert!(!bad("\"author\": \"Test\"", "\"author\": \"\"").is_empty());
+    assert!(!bad("\"description\": \"A passing dashboard: one sourced number.\"", "\"description\": \"\\t\"").is_empty());
+    assert!(!bad("\"icon\": \"home\"", "\"icon\": \"Home Icon\"").is_empty());
+    // the schema's own plain sentence reaches the author
+    assert!(bad("\"bridge\": 1", "\"bridge\": 3")[0].contains("bridge must be 1"), "x-message is used");
+    assert!(bad("\"id\": \"clean\"", "\"id\": \"explore\"").iter().any(|m| m.contains("not for-you or explore")));
+    assert!(bad("[\"issues\"]", "[\"issues\", \"issues\"]").iter().any(|m| m.contains("each once")));
+    // a nested problem says where it is
+    assert!(bad("\"required\": true", "\"required\": 1").iter().any(|m| m.starts_with("catalogs[0]")));
+    // and a manifest that follows the schema has no problems
+    assert!(bad("\"name\": \"Clean\"", "\"name\": \"Clean\"").is_empty());
+}
+
+#[test]
+fn the_checker_understands_every_keyword_the_schema_uses() {
+    fn walk(schema: &serde_json::Value, found: &mut Vec<String>) {
+        let Some(obj) = schema.as_object() else { return };
+        for (k, v) in obj {
+            found.push(k.clone());
+            match k.as_str() {
+                "properties" => v.as_object().unwrap().values().for_each(|s| walk(s, found)),
+                "items" | "not" => walk(v, found),
+                _ => {}
+            }
+        }
+    }
+    let schema: serde_json::Value = serde_json::from_str(MANIFEST_SCHEMA).unwrap();
+    let mut found = Vec::new();
+    walk(&schema, &mut found);
+    // "properties" holds property names, not keywords; walk only descended into their schemas
+    let unknown: Vec<&String> = found.iter().filter(|k| !SUPPORTED_KEYWORDS.contains(&k.as_str())).collect();
+    assert!(unknown.is_empty(), "the schema uses {unknown:?}, which govbot dash check does not evaluate: add it to validate() or drop it");
+    // the checked-in file is the one the binary embeds
+    assert_eq!(fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/govbot.dashboard.schema.json")).unwrap(), MANIFEST_SCHEMA);
+}
+
+#[test]
+fn the_json_shape_matches_its_schema_and_every_rule_is_listed() {
+    let schema: serde_json::Value = serde_json::from_str(&fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/govbot.dash.check.schema.json")).unwrap()).unwrap();
+    let listed: Vec<&str> = schema["properties"]["findings"]["items"]["properties"]["rule"]["enum"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    let mut a: Vec<&str> = listed.clone();
+    let mut b: Vec<&str> = RULES.to_vec();
+    a.sort();
+    b.sort();
+    assert_eq!(a, b, "schemas/govbot.dash.check.schema.json and RULES must list the same rules");
+
+    let r = run("uses-fetch");
+    let v = serde_json::to_value(&r).unwrap();
+    let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort();
+    let mut want: Vec<&str> = schema["required"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    want.sort();
+    assert_eq!(keys, want);
+    let allowed: Vec<&str> = schema["properties"]["findings"]["items"]["properties"].as_object().unwrap().keys().map(String::as_str).collect();
+    for f in v["findings"].as_array().unwrap() {
+        assert!(f.as_object().unwrap().keys().all(|k| allowed.contains(&k.as_str())), "{f}");
+        assert!(f["level"] == "error" || f["level"] == "warning");
+        assert!(listed.contains(&f["rule"].as_str().unwrap()), "{f}");
+    }
+}
+
+// ----- the scans cannot be hidden from -----
+
+fn with_script(body: &str) -> Report {
+    let (_t, d) = edit("clean", "index.html", |s| s.replace("// The bridge does the asking and the showing.", body));
+    check(&d, &registry())
+}
+
+#[test]
+fn a_banned_name_counts_in_a_comment_a_string_or_after_a_fake_comment() {
+    assert!(has(&with_script("// fetch(url) would be wrong here"), "uses-fetch"));
+    assert!(has(&with_script("var a = \"/*\"; fetch(u); var b = \"*/\";"), "uses-fetch"));
+    assert!(has(&with_script("/* old */ new WebSocket(u)"), "uses-network"));
+}
+
+#[test]
+fn one_invalid_byte_does_not_hide_a_file() {
+    let (_t, d) = stage("clean");
+    let mut bytes = fs::read(d.join("index.html")).unwrap();
+    let at = bytes.windows(8).position(|w| w == b"<script>").unwrap() + 8;
+    bytes.splice(at..at, b"// \xFF\xFE\nfetch(\"x\");\n".iter().copied());
+    fs::write(d.join("index.html"), bytes).unwrap();
+    let r = check(&d, &registry());
+    assert!(has(&r, "uses-fetch") && !r.ok, "{}", r.render());
+}
+
+#[test]
+fn a_utf16_script_is_read_as_a_browser_would() {
+    let (_t, d) = stage("clean");
+    let mut bytes = vec![0xFF, 0xFE];
+    for u in "fetch('x')".encode_utf16() {
+        bytes.extend_from_slice(&u.to_le_bytes());
+    }
+    fs::write(d.join("extra.js"), bytes).unwrap();
+    assert!(has(&check(&d, &registry()), "uses-fetch"));
+}
+
+#[test]
+fn a_script_with_any_extension_is_scanned() {
+    let (_t, d) = edit("clean", "index.html", |s| s.replace("<script src=\"govbot.js\"></script>", "<script src=\"govbot.js\"></script><script src=\"app.txt\"></script><script src=\"logo.png\"></script>"));
+    fs::write(d.join("app.txt"), "fetch('x')").unwrap();
+    fs::write(d.join("logo.png"), "new WebSocket('x')").unwrap();
+    let r = check(&d, &registry());
+    assert!(r.findings.iter().any(|f| f.rule == "uses-fetch" && f.file.as_deref() == Some("app.txt")), "{}", r.render());
+    assert!(r.findings.iter().any(|f| f.rule == "uses-network" && f.file.as_deref() == Some("logo.png")), "{}", r.render());
+}
+
+#[test]
+fn a_real_picture_is_not_read_as_text() {
+    let (_t, d) = stage("clean");
+    fs::write(d.join("mark.png"), b"\x89PNG\r\n\x1a\n<x:xmpmeta xmlns:x=\"http://ns.adobe.com/x/\">http://ns.adobe.com/xap/1.0/").unwrap();
+    assert!(check(&d, &registry()).findings.is_empty());
+}
+
+#[test]
+fn navigation_webrtc_and_refresh_are_errors() {
+    for (code, what) in [
+        ("window.open('x')", "window.open"),
+        ("location.href = 'x'", "location.href"),
+        ("window.location = 'x'", "window.location"),
+        ("document.location.replace('x')", "document.location"),
+        ("location.assign('x')", "location.assign"),
+        ("top.location = 'x'", "top.location"),
+        ("parent.document.title", "parent.document"),
+        ("open('x')", "bare open("),
+        ("new RTCPeerConnection({})", "WebRTC"),
+        ("new webkitRTCPeerConnection({})", "webkit WebRTC"),
+    ] {
+        let r = with_script(code);
+        assert!(has(&r, "navigates") || has(&r, "uses-network"), "{what} was not flagged:\n{}", r.render());
+    }
+    let (_t, d) = edit("clean", "index.html", |s| s.replace("<title>", "<meta http-equiv=\"refresh\" content=\"0;url=x.html\"><title>"));
+    assert!(has(&check(&d, &registry()), "navigates"));
+}
+
+#[test]
+fn a_variable_called_location_and_the_word_in_settings_are_fine() {
+    let r = with_script("var location = null; let where = settings.location; if (where.location === 1) {} document.title = 'a location';");
+    assert!(!has(&r, "navigates"), "{}", r.render());
+    let r = with_script("const location = 1;");
+    assert!(!has(&r, "navigates"), "{}", r.render());
+}
+
+#[test]
+fn files_that_cannot_be_checked_are_errors_not_passes() {
+    let (_t, d) = stage("clean");
+    fs::write(d.join("big.js"), vec![b' '; 3 * 1024 * 1024]).unwrap();
+    assert!(has(&check(&d, &registry()), "too-big"));
+    #[cfg(unix)]
+    {
+        let (_t, d) = stage("clean");
+        assert!(Command::new("mkfifo").arg(d.join("pipe.js")).status().unwrap().success());
+        assert!(has(&check(&d, &registry()), "special-file"));
+    }
+}
+
+#[test]
+fn entry_may_be_written_with_a_dot_and_entities_are_not_numbers() {
+    let (_t, d) = edit("clean", "dashboard.json", |s| s.replace("\"entry\": \"index.html\"", "\"entry\": \"./index.html\""));
+    assert!(check(&d, &registry()).ok);
+    let (_t, d) = edit("clean", "index.html", |s| s.replace("Bills with housing", "Bills that don&#8217;t hide, with housing"));
+    assert!(!has(&check(&d, &registry()), "number-in-text"));
+}
+
+#[test]
+fn queries_are_checked_against_the_registry_types_and_dynamic_ones_are_flagged() {
+    let r = with_script("govbot.query(\"legislation-il\", { type: \"vibes\" });");
+    assert!(r.findings.iter().any(|f| f.rule == "bad-type" && f.message.contains("bills, votes")), "{}", r.render());
+    let r = with_script("var c = 'legislation-il'; govbot.query(c, { type: 'bills' });");
+    assert!(has(&r, "dynamic-catalog") && r.ok, "{}", r.render());
+    let r = with_script("govbot.query('legislation-il', { type: 'votes' });");
+    assert!(!has(&r, "bad-type"));
+}
+
+#[test]
+fn text_from_the_dashboard_cannot_carry_terminal_escapes_into_the_report() {
+    let (_t, d) = edit("clean", "index.html", |s| s.replace("<h1>Housing bills</h1>", "<h1>x</h1><span>\u{1b}[2K\u{1b}[1Apasses</span><b>7</b>"));
+    let r = check(&d, &registry());
+    let out = r.render();
+    assert!(!out.contains('\u{1b}'), "{out:?}");
+    // --json is safe as JSON escapes them
+    assert!(serde_json::to_string(&r).unwrap().is_ascii());
+}
+
+#[test]
+fn the_default_registry_is_the_one_built_into_govbot() {
+    let (_t, d) = stage("clean");
+    let o = govbot(&["dash", "check", d.to_str().unwrap(), "--json"]);
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let in_repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalogs/data.json").exists();
+    if in_repo {
+        // no --catalogs and a different folder: the repo's registry knows the catalogs the clean fixture names
+        assert_eq!(o.status.code(), Some(0), "{v}");
+    } else {
+        // this checkout has no catalogs/data.json yet: the build says so, never "passes"
+        assert_eq!(o.status.code(), Some(1));
+        assert!(v["findings"].as_array().unwrap().iter().any(|f| f["rule"] == "no-registry" && f["message"].as_str().unwrap().contains("built without catalogs/data.json")), "{v}");
+    }
+}
+
+#[test]
+fn json_is_printed_for_a_missing_folder_too() {
+    let o = govbot(&["dash", "check", "/nonexistent/folder", "--json"]);
+    assert_eq!(o.status.code(), Some(2));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["findings"][0]["rule"], "not-a-folder");
 }
