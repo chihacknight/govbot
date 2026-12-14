@@ -22,7 +22,8 @@ ART = ROOT / "docs/src/dashboard/assets/govbot/govbot-chicago.webp"
 SIZE = (1200, 630)
 
 NAME = "Govbot"
-TAGLINE = ["Legislative data you can", "download and explore"]
+TAGLINE = ["One place to download the", "open government data others", "work hard to collect."]
+POWERED = ["Powered by Open States, DataMade,", "Federal Register, FEC.gov"]
 FOOT = "getgovbot.org  ·  An open civic data project from ChiHackNight"
 
 BG, BG2, TEXT, MUTED, BLUE = "#080B12", "#0F1A33", "#F4F5F7", "#A9B2C3", "#4C7DFF"
@@ -53,8 +54,8 @@ def build(out: Path = OUT) -> None:
            # A thin blue rule, the name, the tagline, the footer.
            "-fill", BLUE, "-draw", "rectangle 600,140 680,148",
            "-font", serif, "-fill", TEXT, "-pointsize", "112", "-annotate", "+600+160", NAME,
-           "-font", sans, "-fill", TEXT, "-pointsize", "46", "-annotate", "+600+330", "\n".join(TAGLINE),
-           "-font", sans, "-fill", MUTED, "-pointsize", "26", "-annotate", "+600+500", "An open civic data project\nfrom ChiHackNight",
+           "-font", sans, "-fill", TEXT, "-pointsize", "37", "-annotate", "+600+318", "\n".join(TAGLINE),
+           "-font", sans, "-fill", MUTED, "-pointsize", "26", "-annotate", "+600+490", "\n".join(POWERED),
            "-gravity", "SouthWest", "-font", sans, "-fill", MUTED, "-pointsize", "24", "-annotate", "+90+36", FOOT.split("  ·  ")[0],
            "-strip", "-colors", "256", "-define", "png:compression-level=9", f"PNG8:{out}"]
     subprocess.run(cmd, check=True)
