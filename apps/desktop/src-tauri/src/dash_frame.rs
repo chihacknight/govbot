@@ -500,8 +500,8 @@ const NET_DIRECT: [&str; 2] = ["api.github.com", "localhost"];
 /// first switch is wry's default, which setting any switches replaces.
 pub fn webview2_args(proxy: &str) -> String {
     format!(
-        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --proxy-server={proxy} --proxy-bypass-list={};*.localhost;<-loopback>",
-        NET_DIRECT.join(";")
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --proxy-server={proxy} --proxy-bypass-list={};<-loopback>",
+        "api.github.com"
     )
 }
 
@@ -945,7 +945,7 @@ mod tests {
                 assert_eq!(&win[0][key], value, "{key} differs between tauri.conf.json and tauri.windows.conf.json");
             }
         }
-        assert!(webview2_args("http://127.0.0.1:9").contains("--proxy-bypass-list=api.github.com;localhost;*.localhost;<-loopback>"));
+        assert!(webview2_args("http://127.0.0.1:9").contains("--proxy-bypass-list=api.github.com;<-loopback>"));
     }
 
     /// Not the fence, a tidy-up (security notes, "Tauri IPC"). Tauri counts `govbot-dash` as the
