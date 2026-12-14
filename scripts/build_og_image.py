@@ -23,7 +23,7 @@ SIZE = (1200, 630)
 
 NAME = "Govbot"
 TITLE = ["Audit your", "Government"]
-VALUES = "Data You Can Trust  |  P2P Citizen Powered  |  Ethical AI"
+VALUES = "Data You Can Trust  ·  P2P Citizen Powered  ·  Ethical AI"
 FOOT = "getgovbot.org  ·  An open civic data project from ChiHackNight"
 
 BG, BG2, TEXT, MUTED, BLUE = "#080B12", "#0F1A33", "#F4F5F7", "#A9B2C3", "#4C7DFF"
@@ -31,6 +31,8 @@ BLUE_HI = "#8FB0FF"
 
 SERIF = ["/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
          "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"]
+SANS_BOLD = ["/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
 SANS = ["/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
 
@@ -46,18 +48,18 @@ def build(out: Path = OUT) -> None:
     convert = shutil.which("magick") or shutil.which("convert")
     if not convert:
         raise SystemExit("ImageMagick (convert) is needed")
-    serif, sans = font(SERIF), font(SANS)
+    serif, sans, sans_bold = font(SERIF), font(SANS), font(SANS_BOLD)
     w, h = SIZE
     cmd = [convert,
            # Dark background with a soft blue glow, flattened so nothing is transparent.
            "-size", f"{w}x{h}", f"radial-gradient:{BG2}-{BG}", "-alpha", "off", "-gravity", "NorthWest",
-           "(", str(ART), "-resize", "x470", ")", "-geometry", "+90+75", "-composite",
-           # The name, a thin blue rule, the slogan as the title, the values, the address.
-           "-font", serif, "-fill", TEXT, "-pointsize", "60", "-annotate", "+598+62", NAME,
-           "-fill", BLUE, "-draw", "rectangle 600,160 680,168",
-           "-font", serif, "-fill", TEXT, "-pointsize", "76", "-annotate", "+596+182", "\n".join(TITLE),
-           "-font", sans, "-fill", TEXT, "-pointsize", "21", "-annotate", "+600+405", VALUES,
-           "-font", sans, "-fill", BLUE_HI, "-pointsize", "40", "-annotate", "+600+500", "getgovbot.org",
+           # Left: Erin's Govbot with the name under it. Right: the slogan, the values, the address.
+           "(", str(ART), "-resize", "x400", ")", "-geometry", "+125+40", "-composite",
+           "-font", serif, "-fill", TEXT, "-pointsize", "72", "-annotate", "+150+460", NAME,
+           "-fill", BLUE, "-draw", "rectangle 600,140 680,147",
+           "-font", serif, "-fill", TEXT, "-pointsize", "80", "-annotate", "+596+160", "\n".join(TITLE),
+           "-font", sans, "-fill", MUTED, "-pointsize", "21", "-annotate", "+600+390", VALUES,
+           "-font", sans_bold, "-fill", BLUE_HI, "-pointsize", "44", "-annotate", "+600+470", "getgovbot.org",
            "-strip", "-colors", "256", "-define", "png:compression-level=9", f"PNG8:{out}"]
     subprocess.run(cmd, check=True)
 
