@@ -508,7 +508,8 @@ pub fn webview2_args(proxy: &str) -> String {
 /// The engine switches each platform offers, set on every webview: on Linux WebKitGTK's WebRTC and
 /// media-capture settings off (set explicitly: WebKitGTK defaults to off and wry never sets it),
 /// and the webview's network through `DEAD_PROXY` but for `NET_DIRECT`. On Windows the same proxy
-/// is set in the window's config ([`webview2_args`]). WKWebView and WebView2
+/// is set in the window's config ([`webview2_args`]); on macOS 14 and up on WKWebView's data store
+/// (`mac::set_proxy`). WKWebView and WebView2
 /// have no public WebRTC switch; there `FRAME_SCRIPT` and `webrtc_use` stand in (security notes).
 pub fn engine_switches(app: &tauri::App) {
     engine_switches_through(app, DEAD_PROXY);
@@ -533,8 +534,73 @@ pub fn engine_switches_through(app: &tauri::App, proxy: &str) {
             }
         });
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    for w in tauri::Manager::webview_windows(app).values() {
+        let proxy = proxy.to_string();
+        let _ = w.with_webview(move |wv| {
+            if let Err(e) = mac::set_proxy(wv.inner(), &proxy) {
+                eprintln!("dashboard proxy not set: {e}");
+            }
+        });
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let _ = (app, proxy);
+}
+
+/// "http://host:port" as (host, port).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn host_port(url: &str) -> Option<(&str, &str)> {
+    let rest = url.strip_prefix("http://")?.trim_end_matches('/');
+    let (host, port) = rest.rsplit_once(':')?;
+    (!host.is_empty() && port.parse::<u16>().is_ok()).then_some((host, port))
+}
+
+/// WKWebView's proxy: `WKWebsiteDataStore.proxyConfigurations` (macOS 14 and up), an HTTP CONNECT
+/// proxy from Network.framework with `NET_DIRECT` excluded. wry's own `mac-proxy` sets the same
+/// property but can't exclude domains, so it isn't used.
+#[cfg(target_os = "macos")]
+mod mac {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send, sel};
+    use std::ffi::{CString, c_char, c_void};
+
+    #[link(name = "Network", kind = "framework")]
+    unsafe extern "C" {
+        fn nw_endpoint_create_host(host: *const c_char, port: *const c_char) -> *mut c_void;
+        fn nw_proxy_config_create_http_connect(endpoint: *mut c_void, tls: *mut c_void) -> *mut c_void;
+        fn nw_proxy_config_add_excluded_domain(config: *mut c_void, domain: *const c_char);
+    }
+
+    pub fn set_proxy(webview: *mut c_void, proxy: &str) -> Result<(), String> {
+        let (host, port) = super::host_port(proxy).ok_or("not an http://host:port proxy")?;
+        let (host, port) = (CString::new(host).map_err(|e| e.to_string())?, CString::new(port).map_err(|e| e.to_string())?);
+        let direct: Vec<CString> = super::NET_DIRECT.iter().map(|d| CString::new(*d).unwrap_or_default()).collect();
+        // SAFETY: `webview` is the live WKWebView wry hands `with_webview`, on the main thread;
+        // each selector is checked or exists on every macOS Tauri supports.
+        unsafe {
+            let webview = webview as *mut AnyObject;
+            let config: *mut AnyObject = msg_send![webview, configuration];
+            let store: *mut AnyObject = msg_send![config, websiteDataStore];
+            if store.is_null() {
+                return Err("no data store".into());
+            }
+            let can: bool = msg_send![store, respondsToSelector: sel!(setProxyConfigurations:)];
+            if !can {
+                return Err("this macOS has no WKWebView proxy (macOS 14 and up)".into());
+            }
+            let endpoint = nw_endpoint_create_host(host.as_ptr(), port.as_ptr());
+            let proxy = nw_proxy_config_create_http_connect(endpoint, std::ptr::null_mut());
+            if proxy.is_null() {
+                return Err("Network.framework made no proxy".into());
+            }
+            for d in &direct {
+                nw_proxy_config_add_excluded_domain(proxy, d.as_ptr());
+            }
+            let list: *mut AnyObject = msg_send![class!(NSArray), arrayWithObject: proxy as *mut AnyObject];
+            let _: () = msg_send![store, setProxyConfigurations: list];
+        }
+        Ok(())
+    }
 }
 
 /// The biggest `dashboard.json` the host reads. The folder is untrusted, whatever listed it.
@@ -1120,6 +1186,14 @@ mod tests {
         utf16.extend("x = RTCPeerConnection".encode_utf16().flat_map(u16::to_le_bytes));
         std::fs::write(ws.join("dashboards/bad/u.js"), utf16).unwrap();
         assert_eq!(webrtc_use(&ws, "bad").unwrap().map(|(_, n)| n), Some("RTCPeerConnection"));
+    }
+
+    #[test]
+    fn proxy_urls_split_into_host_and_port() {
+        assert_eq!(host_port(DEAD_PROXY), Some(("127.0.0.1", "9")));
+        assert_eq!(host_port("http://127.0.0.1:5123/"), Some(("127.0.0.1", "5123")));
+        assert_eq!(host_port("socks5://h:1"), None);
+        assert_eq!(host_port("http://h:port"), None);
     }
 
     #[test]

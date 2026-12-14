@@ -11,7 +11,8 @@
 //! (it would try the IPC routes, fetch and an image too). A `javascript:` URL child tries
 //! dns-prefetch and preconnect.
 //!
-//! And it tries `<link rel=preconnect>` (to listeners on 127.0.0.1, from the page as a control, the
+//! And it tries `<link rel=preconnect>` (to listeners on 127.0.0.1, or on `GOVBOT_DASH_IPC_HOST`
+//! for an engine that never proxies loopback; from the page as a control, the
 //! frame and its srcdoc child) and `<link rel=dns-prefetch>` (to `<nonce>-frame.example.com`; watch
 //! DNS with `tcpdump -n port 53` to see those). Neither is covered by `connect-src`. A preconnect
 //! that arrives from a dashboard is reported; it fails the test only on an engine
@@ -28,11 +29,12 @@ use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 static TRACE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static NONCE: Mutex<String> = Mutex::new(String::new());
-/// Which listeners on 127.0.0.1 got a connection: `control`, `frame`, `child`.
+/// Which listeners got a connection: `control`, `frame`, `child`, `proxy`.
 static NET: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
 fn listen(label: &'static str) -> u16 {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let any = std::env::var("GOVBOT_DASH_IPC_HOST").is_ok_and(|h| h != "127.0.0.1");
+    let l = std::net::TcpListener::bind(if any { "0.0.0.0:0" } else { "127.0.0.1:0" }).unwrap();
     let port = l.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for c in l.incoming().flatten() {
@@ -127,11 +129,12 @@ fn main() {
     let dns = format!("gb{}", &nonce[nonce.len().saturating_sub(12)..]);
     println!("dns-prefetch names: {dns}-frame.example.com, {dns}-child.example.com");
     let frame = desktop_lib::dash_frame::frame_url(&ws, "ipc-probe", "index.html", windows).expect("a frame URL for the probe");
-    let frame = format!("{frame}#pf={frame_port}&pc={child_port}&dn={dns}");
+    let host = std::env::var("GOVBOT_DASH_IPC_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+    let frame = format!("{frame}#h={host}&pf={frame_port}&pc={child_port}&dn={dns}");
     *NONCE.lock().unwrap() = nonce.clone();
     let page = format!(
         r#"<!doctype html><meta charset="utf-8"><title>dash_ipc</title><p>dash_ipc running</p>
-<link rel="preconnect" href="http://127.0.0.1:{control_port}/">
+<link rel="preconnect" href="http://{host}:{control_port}/">
 <iframe sandbox="allow-scripts" referrerpolicy="no-referrer" src="{frame}" style="width:600px;height:300px"></iframe>
 <script>
 const invoke = (c, a) => window.__TAURI_INTERNALS__.invoke(c, a);
