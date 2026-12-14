@@ -21,6 +21,11 @@ export type Manifest = {
 
 /** The manifest as the bridge honours it: a dashboard whose settings are withheld listens to
  *  nothing, so `settings` answers `{}`, no settings event goes out and `hello` lists no listens. */
+/** Catalogs whose rows tell where the person lives (`fec-donors` holds their own members, each
+ *  with an FEC id that spells out the state and district). A dashboard whose settings are withheld
+ *  is told they aren't installed. */
+export const LOCATION_CATALOGS = new Set(["fec-donors"]);
+
 export function effectiveManifest<M extends Manifest>(m: M): M {
   return m.settings_withheld ? { ...m, listens: [] } : m;
 }
@@ -252,6 +257,8 @@ export function createBridge(deps: HostDeps, ledger = new Ledger()) {
   const listens = new Set(deps.manifest.listens ?? []);
   let inFlight = 0;
 
+  const hidden = (catalog: string) => !!deps.manifest.settings_withheld && LOCATION_CATALOGS.has(catalog);
+
   function settingsFor(): Settings {
     const s = deps.settings();
     const out: Settings = {};
@@ -270,7 +277,7 @@ export function createBridge(deps: HostDeps, ledger = new Ledger()) {
     const r = msg.request;
     if (!isPlain(r) || !shortText(r.type, 64)) return fail("bad-request", "request needs a type");
     const known = (await deps.catalogs()).find((c) => c.id === catalog);
-    if (!known?.installed) return fail("not-installed", `${catalog} is not installed`);
+    if (!known?.installed || hidden(catalog)) return fail("not-installed", `${catalog} is not installed`);
     if (!known.types.includes(r.type)) return fail("bad-type", `${catalog} has no ${r.type} records`);
     const request: QueryRequest = {
       type: r.type,
@@ -279,6 +286,14 @@ export function createBridge(deps: HostDeps, ledger = new Ledger()) {
       limit: Math.max(1, checkCount(r.limit, "limit", LIMITS.defaultLimit, LIMITS.maxLimit)),
       offset: checkCount(r.offset, "offset", 0, Number.MAX_SAFE_INTEGER),
     };
+    // A `tag` filter (votes by issue) only for one of the person's own issues, as `settings` gives
+    // them: anything else would let a dashboard guess at issues it was never sent, and with
+    // settings withheld it gets none.
+    if (request.filter && "tag" in request.filter) {
+      const mine = new Set((settingsFor().issues ?? []).map((i) => i.slug));
+      const tag = request.filter.tag;
+      if (typeof tag !== "string" || !mine.has(tag)) return fail("bad-request", "filter.tag must be one of the issues settings gives");
+    }
     if (inFlight >= LIMITS.inFlight) return fail("busy", "Too many queries at once");
     inFlight++;
     let res: QueryResult;
@@ -333,6 +348,7 @@ export function createBridge(deps: HostDeps, ledger = new Ledger()) {
         const all = await deps.catalogs();
         const catalogs = deps.manifest.catalogs.map(({ id }) => {
           const c = all.find((x) => x.id === id);
+          if (hidden(id)) return { id, installed: false, updated: null, fetched_at: null, coverage: NO_COVERAGE };
           return { id, installed: !!c?.installed, updated: c?.updated ?? null, fetched_at: c?.fetched_at ?? null, coverage: c?.coverage ?? NO_COVERAGE };
         });
         return { dashboard: deps.manifest.id, catalogs, theme: deps.theme(), listens: [...listens].filter((l) => l === "location" || l === "issues") };

@@ -311,8 +311,19 @@ pub fn dashboards(dirs: &Dirs) -> Vec<Board> {
             if !id_ok(&folder) || folder == FOR_YOU || folder == EXPLORE {
                 continue;
             }
-            let Some(m) = std::fs::read_to_string(e.path().join("dashboard.json")).ok().and_then(|t| serde_json::from_str::<Value>(crate::without_bom(&t)).ok()) else { continue };
-            out.extend(board_from(&m, &folder, false));
+            // The host's own reader: bounded, no links, the folder's id.
+            let Ok(m) = crate::dash_frame::manifest_json(&dirs.workspace, &folder) else { continue };
+            if let Some(mut b) = board_from(&m, &folder, false) {
+                // A dashboard whose settings are withheld may not filter votes by issue either: the
+                // filter would tell it which issues the person has.
+                // Nor read the person's members of Congress (`fec-donors`: each FEC id spells out
+                // their state and district). The bridge refuses both first; this is the second wall.
+                if crate::dash_frame::settings_withheld(&dirs.workspace, &folder) {
+                    b.listens_issues = false;
+                    b.catalogs.retain(|c| c != "fec-donors");
+                }
+                out.push(b);
+            }
         }
     }
     out.sort_by_key(|b| b.who.name.to_lowercase());
@@ -1433,6 +1444,14 @@ mod tests {
         assert!(b.listens_issues);
         assert!(declared(&dirs, "../housing-votes").is_none());
         assert!(declared(&dirs, "other").is_none());
+        // Read the host's way: a link or an oversized file is skipped, never read through.
+        #[cfg(unix)]
+        {
+            std::fs::create_dir_all(ws.join("dashboards/zero")).unwrap();
+            std::os::unix::fs::symlink("/dev/zero", ws.join("dashboards/zero/dashboard.json")).unwrap();
+        }
+        put("huge", &format!(r#"{{"id":"huge","name":"Huge","catalogs":[{{"id":"legislation-il"}}],"pad":"{}"}}"#, "x".repeat(70_000)));
+        assert!(declared(&dirs, "zero").is_none() && declared(&dirs, "huge").is_none());
         let _ = std::fs::remove_dir_all(&ws);
     }
 

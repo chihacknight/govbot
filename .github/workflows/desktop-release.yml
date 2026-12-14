@@ -189,7 +189,7 @@ jobs:
       - name: Dashboard frame check
         if: runner.os == 'Linux'
         working-directory: apps/desktop/src-tauri
-        run: tests/dash_ipc_dns.sh
+        run: bash tests/dash_ipc_dns.sh
 
       - name: Build the app
         working-directory: apps/desktop
@@ -266,11 +266,11 @@ jobs:
           sw_vers
       - name: Dashboard frame check (loopback)
         working-directory: apps/desktop/src-tauri
-        run: tests/dash_ipc_dns.sh
+        run: bash tests/dash_ipc_dns.sh
       - name: Dashboard frame check (the runner's address)
         if: always()
         working-directory: apps/desktop/src-tauri
-        run: GOVBOT_DASH_IPC_HOST="$(ipconfig getifaddr en0 || ipconfig getifaddr en1)" tests/dash_ipc_dns.sh
+        run: GOVBOT_DASH_IPC_HOST="$(ipconfig getifaddr en0 || ipconfig getifaddr en1)" bash tests/dash_ipc_dns.sh
 
   release:
     if: needs.version.outputs.release == 'true'

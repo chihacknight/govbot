@@ -279,6 +279,40 @@ test("a dashboard whose settings are withheld listens to nothing", async () => {
   assert.deepEqual((await b.handle(req("hello", { bridge: 1 }))).result.listens, []);
 });
 
+test("a votes tag filter only for the person's own issues", async () => {
+  const { b, calls } = host({ listens: ["location", "issues"] });
+  const votes = (tag) => ask(b, "query", { catalog: "legislation-il", request: { type: "votes", filter: { tag } } });
+  assert.equal(code(await votes("housing")), "ok");
+  for (const guess of ["guns", "my-own-topic", { contains: "hous" }, 5]) assert.equal(code(await votes(guess)), "bad-request", JSON.stringify(guess));
+  assert.equal(calls.query.length, 1, "a refused tag never reaches the catalog layer");
+  // Not listening to issues: no tag at all.
+  const { b: deaf } = host({ listens: ["location"] });
+  assert.equal(code(await ask(deaf, "query", { catalog: "legislation-il", request: { type: "votes", filter: { tag: "housing" } } })), "bad-request");
+});
+
+test("with settings withheld, nothing that tells where the person lives", async () => {
+  const catalogs = [
+    { id: "legislation-il", installed: true, types: ["bills", "votes"], coverage: cover },
+    { id: "fec-donors", installed: true, types: ["totals"] },
+  ];
+  const mk = (withheld) => {
+    const m = { id: "housing", name: "Housing", catalogs: [{ id: "legislation-il" }, { id: "fec-donors" }], listens: ["location", "issues"], settings_withheld: withheld };
+    const calls = [];
+    const b = createBridge({ manifest: effectiveManifest(m), catalogs: async () => catalogs, query: async (c, r) => (calls.push(c), { rows: [], total: 0 }), settings: () => ({ location: { state: "il", districts: [] }, issues: [{ slug: "housing", label: "Housing" }] }), theme: () => "light", openSources: () => true, resize: () => {} }, new Ledger());
+    return { b, calls };
+  };
+  const open = mk(false);
+  assert.equal((await ask(open.b, "hello", { bridge: 1 })).result.catalogs.find((c) => c.id === "fec-donors").installed, true);
+  assert.equal(code(await ask(open.b, "query", { catalog: "fec-donors", request: { type: "totals" } })), "ok");
+  const shut = mk(true);
+  const hello = (await ask(shut.b, "hello", { bridge: 1 })).result;
+  assert.equal(hello.catalogs.find((c) => c.id === "fec-donors").installed, false);
+  assert.deepEqual(hello.listens, []);
+  assert.equal(code(await ask(shut.b, "query", { catalog: "fec-donors", request: { type: "totals" } })), "not-installed");
+  assert.equal(code(await ask(shut.b, "query", { catalog: "legislation-il", request: { type: "votes", filter: { tag: "housing" } } })), "bad-request");
+  assert.deepEqual(shut.calls, []);
+});
+
 test("the points-shown cap has its own code", async () => {
   const { b } = host();
   const old = LIMITS.shows;
@@ -311,14 +345,14 @@ test("the catalog layer's _id is kept; its error codes pass, its words don't", a
   const errors = [];
   const b = createBridge(
     {
-      manifest: { id: "x", name: "X", catalogs: [{ id: "legislation-il" }] },
+      manifest: { id: "x", name: "X", catalogs: [{ id: "legislation-il" }], listens: ["issues"] },
       catalogs: async () => [{ id: "legislation-il", installed: true, types: ["bills", "votes"] }],
       query: async (catalog, request) => {
         const e = errors.shift();
         if (e) throw e;
         return { rows: [{ _id: "legislation-il/bills/il-104th-HB1", title: "Rent", _source: cite(1) }], total: 1, catalog: { id: catalog } };
       },
-      settings: () => ({}),
+      settings: () => ({ issues: [{ slug: "guns", label: "Guns" }] }),
       theme: () => "light",
       openSources: () => true,
       resize: () => {},

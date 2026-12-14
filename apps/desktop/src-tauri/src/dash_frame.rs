@@ -454,9 +454,15 @@ pub const WITHHOLD_SETTINGS_FROM_UNTRUSTED: bool = false;
 /// `webview2_args`, srcdoc children stopped; dash_ipc fails there the same way, and windows.yml
 /// wraps it in a DNS capture that fails on a lookup of its dns-prefetch names. Add an engine once
 /// the same holds on it (Mac needs a WKWebView proxy, macOS 14 and up).
+///
+/// Linux counts only once its proxy has actually been set (`PROXY_SET`): a webview without a data
+/// manager, or a failed `with_webview`, leaves it uncleared rather than silently open.
 pub fn engine_cleared() -> bool {
-    cfg!(any(target_os = "linux", windows))
+    (cfg!(target_os = "linux") && PROXY_SET.load(std::sync::atomic::Ordering::SeqCst)) || cfg!(windows)
 }
+
+/// Set once `engine_switches` has put the webview behind the dead proxy (Linux).
+static PROXY_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// SHA-256 over every file's path and bytes, in path order.
 pub fn folder_digest(root: &Path) -> Option<String> {
@@ -527,10 +533,19 @@ pub fn engine_switches_through(app: &tauri::App, proxy: &str) {
             if let Some(s) = wv.settings() {
                 s.set_enable_webrtc(false);
                 s.set_enable_media_stream(false);
+                // `<a ping>` posts on a click; through the proxy anyway, but off.
+                s.set_enable_hyperlink_auditing(false);
+                // Does nothing on WebKitGTK 2.52 (measured: a srcdoc child's dns-prefetch still went
+                // out until FRAME_SCRIPT stopped srcdoc documents); kept for older WebKitGTK.
+                #[allow(deprecated)]
+                s.set_enable_dns_prefetching(false);
             }
             if let Some(data) = wv.website_data_manager() {
                 let mut p = NetworkProxySettings::new(Some(&proxy), &NET_DIRECT);
                 data.set_network_proxy_settings(NetworkProxyMode::Custom, Some(&mut p));
+                PROXY_SET.store(true, std::sync::atomic::Ordering::SeqCst);
+            } else {
+                eprintln!("dashboard proxy not set: the webview has no data manager");
             }
         });
     }
@@ -646,6 +661,14 @@ fn clean(v: &serde_json::Value, key: &str) -> String {
 }
 
 pub fn read_manifest(workspace: &Path, id: &str) -> Result<Manifest, String> {
+    let v = manifest_json(workspace, id)?;
+    read_manifest_from(workspace, id, &v)
+}
+
+/// A dashboard's `dashboard.json` as JSON, read the one safe way: neither the folder nor the
+/// file a link, at most `MAX_MANIFEST` bytes, and naming exactly its folder's id. Every reader of
+/// a manifest (the host, the catalog layer) goes through this.
+pub fn manifest_json(workspace: &Path, id: &str) -> Result<serde_json::Value, String> {
     use std::io::Read;
     if !valid_id(id) {
         return Err(format!("{id:?} isn't a dashboard id"));
@@ -675,6 +698,18 @@ pub fn read_manifest(workspace: &Path, id: &str) -> Result<Manifest, String> {
     if v.get("id").and_then(|x| x.as_str()) != Some(id) {
         return Err(format!("{id}/dashboard.json names another id"));
     }
+    Ok(v)
+}
+
+/// Whether the host keeps the person's settings, and everything that tells where they live,
+/// from this dashboard (Q55 option 1; see `withhold_settings`). The folder digest is taken only
+/// when the switch is on and the engine isn't cleared.
+pub fn settings_withheld(workspace: &Path, id: &str) -> bool {
+    WITHHOLD_SETTINGS_FROM_UNTRUSTED && !engine_cleared() && !is_built_in(workspace, id, BUILT_IN)
+}
+
+fn read_manifest_from(workspace: &Path, id: &str, v: &serde_json::Value) -> Result<Manifest, String> {
+    let v = v.clone();
     let name = clean(&v, "name");
     if name.is_empty() || name.chars().count() > MAX_NAME {
         return Err(format!("{id}/dashboard.json needs a name of 1 to {MAX_NAME} characters"));
