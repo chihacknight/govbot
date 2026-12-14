@@ -348,6 +348,12 @@ test("row text, and the catalog list as the bridge reads it", () => {
   assert.equal(rowText({ identifier: "HB1", title: "Rent" }), "HB1: Rent");
   assert.equal(rowText({ name: "Jane Doe" }), "Jane Doe");
   assert.equal(rowText({}), "A record");
+  assert.equal(
+    rowText({ bill_identifier: "HR652", bill_title: "ICE-ELECTIONS/POLLING PLACES", motion_text: "Third Reading", start_date: "2026-05-28" }),
+    "HR652: ICE-ELECTIONS/POLLING PLACES · Third Reading · 2026-05-28",
+  );
+  assert.equal(rowText({ motion_text: "Third Reading", start_date: "2026-05-28" }), "Roll call · Third Reading · 2026-05-28");
+  assert.equal(rowText({ title: "Rent", start_date: "2026-05-28" }), "Rent");
   assert.equal(rowText({ title: "x".repeat(400) }).length, 300);
   assert.deepEqual(
     toInfo([{ id: "legislation-il", types: ["bills"], status: { installed: true, updated: 1765700000, fetched_at: null, part: "current", holds: "This term's bills, votes and members", stale: false } }, { id: "fec-donors", status: {} }]),
