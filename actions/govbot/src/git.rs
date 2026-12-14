@@ -338,6 +338,13 @@ pub fn clone_or_pull_repo_quiet(
 
 /// Clone or pull one repository into its folder.
 /// Returns action: "clone", "recloned", "pulled", or "no_updates"
+/// The folder under `repos/` a new clone is made in, as `<folder>`, before it is moved to
+/// `repos/<folder>`, once `checkout_head` has written its files. A clone stopped before then
+/// leaves no repo folder (nothing that lists `repos/` reads this one: it is hidden, holds no
+/// `country:us` and is not itself a repo), so no HEAD without files is ever read or cached;
+/// the next clone of the folder starts over.
+pub(crate) const CLONING: &str = ".govbot-cloning";
+
 fn clone_or_pull_target(
     target: &RepoTarget,
     repos_dir: &Path,
@@ -423,7 +430,13 @@ fn clone_or_pull_target(
         std::fs::remove_dir_all(&target_dir)?;
     }
 
-    // Repository doesn't exist, clone it
+    // Repository doesn't exist, clone it: into `repos/.govbot-cloning/<folder>`, moved to
+    // `repos/<folder>` once its files are written (see CLONING).
+    let staging = repos_dir.join(CLONING).join(&repo_name);
+    if staging.exists() {
+        std::fs::remove_dir_all(&staging)?; // a clone that was stopped
+    }
+    std::fs::create_dir_all(repos_dir.join(CLONING))?;
 
     let mut fetch_options = FetchOptions::new();
     // Use a reasonable depth (50 commits) instead of depth=1
@@ -434,8 +447,7 @@ fn clone_or_pull_target(
 
     let mut builder = RepoBuilder::new();
     builder.fetch_options(fetch_options);
-    // The files are written below, by `checkout_head`, inside the in-progress marker: a clone
-    // stopped while writing them is then known as one (`checkout::WRITING`).
+    // The files are written below, by `checkout_head` (one way of writing them, every platform).
     let mut no_files = git2::build::CheckoutBuilder::new();
     no_files.dry_run();
     builder.with_checkout(no_files);
@@ -444,10 +456,10 @@ fn clone_or_pull_target(
     // itself (see checkout.rs): git can't check out the ':' names there.
     let windows_layout = cfg!(windows);
     builder.bare(windows_layout);
-    let clone_into = if windows_layout { target_dir.join(".git") } else { target_dir.clone() };
+    let clone_into = if windows_layout { staging.join(".git") } else { staging.clone() };
     if windows_layout {
         // libgit2 makes only the last folder of the path on Windows.
-        std::fs::create_dir_all(&target_dir)?;
+        std::fs::create_dir_all(&staging)?;
     }
 
     builder.clone(&clone_url, &clone_into).map_err(|e| {
@@ -458,10 +470,8 @@ fn clone_or_pull_target(
     })?;
 
     // After cloning, check if we need to set HEAD to main or master
-    let repo = Repository::open(&target_dir)
+    let repo = Repository::open(&staging)
         .map_err(|e| Error::Config(format!("Failed to open cloned repository: {}", e)))?;
-    // No files yet (see `with_checkout` above): marked until `checkout_head` writes them.
-    crate::checkout::begin_write(&repo)?;
 
     // Try to find the default branch (main or master)
     // Check local branches first
@@ -540,6 +550,11 @@ fn clone_or_pull_target(
     // Give the file system a moment to release all locks
     // This helps on macOS where file handles might not be released immediately
     std::thread::sleep(std::time::Duration::from_millis(50));
+
+    // Complete: now it is the repo folder.
+    std::fs::rename(&staging, &target_dir)
+        .map_err(|e| Error::Config(format!("Failed to move the new clone of {} into place: {}", repo_path, e)))?;
+    let _ = std::fs::remove_dir(repos_dir.join(CLONING)); // only if no other clone is under way
 
     // Clear any progress line
     if !quiet {
@@ -1120,6 +1135,7 @@ fn remove_dir_all_robust(path: &Path) -> std::io::Result<()> {
 pub fn delete_repo(locale: &str, repos_dir: &Path) -> Result<()> {
     for folder in repo_folders(locale) {
         delete_folder(&folder, repos_dir)?;
+        let _ = std::fs::remove_dir_all(repos_dir.join(CLONING).join(&folder));
         let index = repos_dir.parent().unwrap_or(repos_dir).join("index").join(&folder);
         let _ = std::fs::remove_dir_all(index.join("votes"));
         let _ = std::fs::remove_file(index.join("bills").join(crate::index::catalog::CATALOG_FILE));
@@ -1215,7 +1231,17 @@ mod part_tests {
         let clone = repos.join("xx-legislation");
         let head = |r: &Repository| r.head().unwrap().peel_to_commit().unwrap().id().to_string();
 
+        // A clone stopped after git set HEAD, before the files were written: no repo folder.
+        let stopped = repos.join(CLONING).join("xx-legislation");
+        let mut no_files = git2::build::CheckoutBuilder::new();
+        no_files.dry_run();
+        git2::build::RepoBuilder::new().with_checkout(no_files).clone(&target.url, &stopped).unwrap();
+        assert!(!clone.exists() && crate::index::files_commit(&clone).is_none());
+        assert!(crate::index::store::repo_folders_present(&repos).is_empty());
+        assert!(get_available_locales(&repos).unwrap().is_empty(), "nothing lists the stopped clone");
+
         clone_or_pull_target(&target, &repos, None, true).unwrap();
+        assert!(!repos.join(CLONING).exists(), "the clone was moved into place");
         let repo = Repository::open(&clone).unwrap();
         assert_eq!(std::fs::read_to_string(clone.join("a.txt")).unwrap(), "one");
         assert!(!crate::checkout::write_unfinished(&repo), "a finished clone leaves no marker");
