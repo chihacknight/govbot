@@ -522,3 +522,14 @@ test("a row's text: counts, then money linked by name beside them when there is 
   assert.equal(rowText({ value: null, counts: "2 votes, 1 bill", money: "$12k linked" }), "Too little to rate");
   assert.equal(rowText({ value: null, instead: "Can't vote on the floor" }), "Can't vote on the floor");
 });
+
+test("a term that already ended is said on the card, with the date", async () => {
+  const { termEndedLine } = await import("../src/home/scorecard.ts");
+  assert.equal(termEndedLine("2026-12-05", "2026-12-14"), "Term ended Dec 5, 2026; the records haven't caught up yet.");
+  assert.equal(termEndedLine("2027-05-17", "2026-12-14"), "", "not yet ended");
+  assert.equal(termEndedLine("2026-12-14", "2026-12-14"), "", "the last day itself is still the term");
+  assert.equal(termEndedLine(undefined, "2026-12-14"), "");
+  assert.equal(termEndedLine("", "2026-12-14"), "");
+  assert.equal(termEndedLine("soon", "2026-12-14"), "");
+  assert.equal(termEndedLine("2026-12-05T00:00:00Z", "2026-12-14"), "Term ended Dec 5, 2026; the records haven't caught up yet.");
+});
