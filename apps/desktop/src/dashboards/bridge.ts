@@ -200,12 +200,20 @@ function stripped(row: Record<string, unknown>): string {
   return JSON.stringify(rest);
 }
 
-/** A row in a sentence, from the host's copy: its title or name, else its identifier. */
+/** A row in a sentence, from the host's copy: its title or name, else its identifier. A roll call
+ *  also names its motion and date, so a list of them reads "HB1: Rent  ·  Third Reading  ·  2026-05-28". */
 export function rowText(row: Record<string, unknown>): string {
-  const pick = (k: string) => (typeof row[k] === "string" && (row[k] as string).trim() ? (row[k] as string).trim() : null);
-  const id = pick("identifier") ?? pick("bill_id") ?? pick("id");
-  const what = pick("title") ?? pick("name") ?? pick("description") ?? pick("motion");
-  const text = id && what ? `${id}: ${what}` : (what ?? id ?? "A record");
+  const pick = (...keys: string[]) => {
+    for (const k of keys) if (typeof row[k] === "string" && (row[k] as string).trim()) return (row[k] as string).trim();
+    return null;
+  };
+  const id = pick("identifier", "bill_identifier", "bill_id", "id");
+  const what = pick("title", "bill_title", "name", "description", "motion");
+  const base = id && what ? `${id}: ${what}` : (what ?? id);
+  // Only a roll call has a motion_text: its motion and date say which vote this is.
+  const motion = pick("motion_text");
+  const when = motion ? pick("start_date", "date") : null;
+  const text = [base ?? (motion ? "Roll call" : "A record"), motion, when].filter((x) => x).join(" · ");
   return text.length > 300 ? `${text.slice(0, 299)}…` : text;
 }
 
