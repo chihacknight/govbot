@@ -711,14 +711,33 @@ fn votes_from_the_index_match_a_direct_read() {
     assert_eq!(run(), direct, "built");
     assert!(index.is_file());
     assert_eq!(run(), direct, "read from the index");
+    // The index answers, not the files: with a bill's roll calls gone from disk (HEAD unchanged),
+    // the answers are the same.
+    let log = data.path().join("repos/wy-legislation").join(govbot::layout::state_dir("wy")).join("sessions/2025/bills/HB0004/vote_event_logs.jsonl");
+    let kept = std::fs::read(&log).unwrap();
+    std::fs::remove_file(&log).unwrap();
+    assert_eq!(run(), direct, "answered by the index file");
+    std::fs::write(&log, &kept).unwrap();
+
+    // A temporary file a crashed write left behind is cleared by the next write (an hour on).
+    let stale = index.with_file_name(".votes.tmp-999999");
+    std::fs::write(&stale, "half").unwrap();
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+    std::fs::File::options().write(true).open(&stale).unwrap().set_modified(hour_ago).unwrap();
     std::fs::write(&index, "{ not json").unwrap();
     assert_eq!(run(), direct, "a bad file is rebuilt");
     assert!(serde_json::from_slice::<Value>(&std::fs::read(&index).unwrap()).is_ok());
 
-    // Deleting the state deletes its votes index too.
+    assert!(!stale.exists(), "the crashed write's temporary file is gone");
+
+    // Deleting the state deletes its votes index and bill catalog too.
+    let (_, err, code) = govbot_with_data(data.path(), ws.path(), &["query", "catalog", "--jurisdiction", "wy"]);
+    assert_eq!(code, 0, "{err}");
+    let catalog = data.path().join("index/wy-legislation/bills/catalog.json");
+    assert!(catalog.is_file());
     let out = Command::new(env!("CARGO_BIN_EXE_govbot")).args(["delete", "wy", "--govbot-dir"]).arg(data.path()).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert!(!repo.exists() && !index.exists());
+    assert!(!repo.exists() && !index.exists() && !catalog.exists());
 }
 
 #[test]
