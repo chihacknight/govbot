@@ -246,14 +246,14 @@ jobs:
   # Linux are all first-class, and the download page links releases/latest/download/<name>
   # for each, so a latest release without one of them would break that link. A failure on
   # any platform holds the whole release until a later merge builds all three.
-  # The same check on macOS for pull requests (the build job builds macOS only on main). It may
-  # fail until WKWebView's proxy is proven (dash_frame::mac); then it moves into the build job
-  # and this job goes. Run twice: listeners on loopback, and on the runner's own address, in
-  # case WKWebView sends loopback around its proxy.
+  # The same check on macOS for pull requests (the build job builds macOS only on main). Run
+  # twice: listeners on loopback, and on the runner's own address, in case WKWebView sends
+  # loopback around its proxy. Until the Mac is proven, a failure is a warning; once
+  # `MAC_PROVEN` in src-tauri/src/dash_frame.rs is true (the line that also counts the Mac as
+  # cleared), a failure fails the job.
   dash-frame-mac:
     if: github.event_name == 'pull_request'
     runs-on: macos-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -266,11 +266,17 @@ jobs:
           sw_vers
       - name: Dashboard frame check (loopback)
         working-directory: apps/desktop/src-tauri
-        run: bash tests/dash_ipc_dns.sh
+        run: |
+          bash tests/dash_ipc_dns.sh && exit 0
+          grep -q 'pub const MAC_PROVEN: bool = true' src/dash_frame.rs && exit 1
+          echo "::warning::Mac dashboard frame check failed; not gating until MAC_PROVEN is true in dash_frame.rs"
       - name: Dashboard frame check (the runner's address)
         if: always()
         working-directory: apps/desktop/src-tauri
-        run: GOVBOT_DASH_IPC_HOST="$(ipconfig getifaddr en0 || ipconfig getifaddr en1)" bash tests/dash_ipc_dns.sh
+        run: |
+          GOVBOT_DASH_IPC_HOST="$(ipconfig getifaddr en0 || ipconfig getifaddr en1)" bash tests/dash_ipc_dns.sh && exit 0
+          grep -q 'pub const MAC_PROVEN: bool = true' src/dash_frame.rs && exit 1
+          echo "::warning::Mac dashboard frame check failed; not gating until MAC_PROVEN is true in dash_frame.rs"
 
   release:
     if: needs.version.outputs.release == 'true'

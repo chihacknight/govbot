@@ -440,11 +440,17 @@ pub fn webrtc_use(workspace: &Path, id: &str) -> Result<Option<(String, &'static
 /// None yet; For You and Explore are the app's own tabs, not dashboards.
 const BUILT_IN: &[(&str, &str)] = &[];
 
-/// Q55 (decision pending with Sartaj): on an engine where WebRTC or a preconnect could still reach
-/// the network past the CSP (Mac, Windows), untrusted dashboards (registry or Claude-built) get no
-/// districts or issues until a real-send probe passes on that engine. Off until he answers; turning
-/// it on is this one line.
-pub const WITHHOLD_SETTINGS_FROM_UNTRUSTED: bool = false;
+/// Q55 (decision pending with Sartaj): on an engine where a preconnect could still reach the
+/// network past the CSP, untrusted dashboards (registry or Claude-built) get no districts, issues
+/// or other place-telling data (`settings_withheld`). On until he answers and the Mac is proven
+/// (chief-of-staff, 2026-12-14); it changes nothing on a cleared engine.
+pub const WITHHOLD_SETTINGS_FROM_UNTRUSTED: bool = true;
+
+/// Whether WKWebView behind the dead proxy has passed the frame check on a real Mac
+/// (`dash-frame-mac` in desktop-release.yml, or `tests/dash_ipc_dns.sh` on Sartaj's Mac). This one
+/// line both counts the Mac as cleared and makes that CI job fail the build instead of warning:
+/// the job reads it from this file.
+pub const MAC_PROVEN: bool = false;
 
 /// Engines where nothing we know of gets past the CSP. Linux: WebKitGTK's WebRTC off, the dead
 /// proxy for preconnect, srcdoc children stopped; `tests/dash_ipc.rs` fails there if a
@@ -455,14 +461,40 @@ pub const WITHHOLD_SETTINGS_FROM_UNTRUSTED: bool = false;
 /// wraps it in a DNS capture that fails on a lookup of its dns-prefetch names. Add an engine once
 /// the same holds on it (Mac needs a WKWebView proxy, macOS 14 and up).
 ///
-/// Linux counts only once its proxy has actually been set (`PROXY_SET`): a webview without a data
-/// manager, or a failed `with_webview`, leaves it uncleared rather than silently open.
+/// Linux and the Mac count only once the proxy has actually been set (`proxy_set`): a webview
+/// without a data manager, macOS 13 or older (no WKWebView proxy), or any failure leaves the
+/// engine uncleared rather than silently open.
 pub fn engine_cleared() -> bool {
-    (cfg!(target_os = "linux") && PROXY_SET.load(std::sync::atomic::Ordering::SeqCst)) || cfg!(windows)
+    let proxied = proxy_set();
+    (cfg!(target_os = "linux") && proxied) || cfg!(windows) || (cfg!(target_os = "macos") && MAC_PROVEN && proxied)
 }
 
-/// Set once `engine_switches` has put the webview behind the dead proxy (Linux).
+/// Whether the dead proxy is in place: Linux once `engine_switches` set it on the webview, the
+/// Mac once `engine_guard` set it on the data store before any window existed.
+pub fn proxy_set() -> bool {
+    PROXY_SET.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 static PROXY_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The plugin that puts the Mac's webviews behind `proxy` before any page exists: Tauri sets up
+/// plugins before it creates the config's windows, and wry gives every window the default
+/// `WKWebsiteDataStore` (no incognito, no data store id in our config). Nothing on other systems:
+/// Linux sets its proxy per webview (`engine_switches`), Windows in the window's browser args.
+pub fn engine_guard(proxy: String) -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("dash-engine")
+        .setup(move |_app, _api| {
+            #[cfg(target_os = "macos")]
+            match mac::set_default_store_proxy(&proxy) {
+                Ok(()) => PROXY_SET.store(true, std::sync::atomic::Ordering::SeqCst),
+                Err(e) => eprintln!("dashboard proxy not set: {e}"),
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = &proxy;
+            Ok(())
+        })
+        .build()
+}
 
 /// SHA-256 over every file's path and bytes, in path order.
 pub fn folder_digest(root: &Path) -> Option<String> {
@@ -549,17 +581,21 @@ pub fn engine_switches_through(app: &tauri::App, proxy: &str) {
             }
         });
     }
+    // The Mac's proxy is set before the windows exist (`engine_guard`); here only a check that each
+    // webview really uses that store.
     #[cfg(target_os = "macos")]
     for w in tauri::Manager::webview_windows(app).values() {
-        let proxy = proxy.to_string();
-        let _ = w.with_webview(move |wv| {
-            if let Err(e) = mac::set_proxy(wv.inner(), &proxy) {
-                eprintln!("dashboard proxy not set: {e}");
+        let _ = w.with_webview(|wv| {
+            if !mac::uses_default_store(wv.inner()) {
+                PROXY_SET.store(false, std::sync::atomic::Ordering::SeqCst);
+                eprintln!("dashboard proxy not in place: a webview has its own data store");
             }
         });
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = proxy;
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    let _ = (app, proxy);
+    let _ = app;
 }
 
 /// "http://host:port" as (host, port).
@@ -572,46 +608,87 @@ fn host_port(url: &str) -> Option<(&str, &str)> {
 
 /// WKWebView's proxy: `WKWebsiteDataStore.proxyConfigurations` (macOS 14 and up), an HTTP CONNECT
 /// proxy from Network.framework with `NET_DIRECT` excluded. wry's own `mac-proxy` sets the same
-/// property but can't exclude domains, so it isn't used.
+/// property but can't exclude domains, so it isn't used. The Network.framework calls are looked
+/// up at run time, not linked: they are macOS 14 symbols, and a strong link would stop the app
+/// launching on macOS 13 and older, where this just reports no proxy (the Mac stays uncleared).
 #[cfg(target_os = "macos")]
 mod mac {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send, sel};
-    use std::ffi::{CString, c_char, c_void};
+    use std::ffi::{CStr, CString, c_char, c_int, c_void};
 
-    #[link(name = "Network", kind = "framework")]
     unsafe extern "C" {
-        fn nw_endpoint_create_host(host: *const c_char, port: *const c_char) -> *mut c_void;
-        fn nw_proxy_config_create_http_connect(endpoint: *mut c_void, tls: *mut c_void) -> *mut c_void;
-        fn nw_proxy_config_add_excluded_domain(config: *mut c_void, domain: *const c_char);
+        fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+    }
+    const RTLD_LAZY: c_int = 0x1;
+
+    type EndpointCreateHost = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut c_void;
+    type ProxyCreateHttpConnect = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+    type ProxyAddExcluded = unsafe extern "C" fn(*mut c_void, *const c_char);
+
+    struct Network {
+        endpoint: EndpointCreateHost,
+        proxy: ProxyCreateHttpConnect,
+        exclude: ProxyAddExcluded,
     }
 
-    pub fn set_proxy(webview: *mut c_void, proxy: &str) -> Result<(), String> {
+    fn network() -> Option<Network> {
+        // SAFETY: dlopen/dlsym from libSystem; each symbol is cast to its documented C signature.
+        unsafe {
+            let h = dlopen(c"/System/Library/Frameworks/Network.framework/Network".as_ptr(), RTLD_LAZY);
+            if h.is_null() {
+                return None;
+            }
+            let sym = |n: &CStr| Some(dlsym(h, n.as_ptr())).filter(|p| !p.is_null());
+            Some(Network {
+                endpoint: std::mem::transmute::<*mut c_void, EndpointCreateHost>(sym(c"nw_endpoint_create_host")?),
+                proxy: std::mem::transmute::<*mut c_void, ProxyCreateHttpConnect>(sym(c"nw_proxy_config_create_http_connect")?),
+                exclude: std::mem::transmute::<*mut c_void, ProxyAddExcluded>(sym(c"nw_proxy_config_add_excluded_domain")?),
+            })
+        }
+    }
+
+    fn default_store() -> *mut AnyObject {
+        // SAFETY: a class method on WebKit's WKWebsiteDataStore (linked by wry), main thread.
+        unsafe { msg_send![class!(WKWebsiteDataStore), defaultDataStore] }
+    }
+
+    /// Whether this WKWebView uses the default data store (the one `engine_guard` set).
+    pub fn uses_default_store(webview: *mut c_void) -> bool {
+        // SAFETY: `webview` is the live WKWebView wry hands `with_webview`, on the main thread.
+        unsafe {
+            let config: *mut AnyObject = msg_send![webview as *mut AnyObject, configuration];
+            let store: *mut AnyObject = msg_send![config, websiteDataStore];
+            std::ptr::eq(store, default_store())
+        }
+    }
+
+    pub fn set_default_store_proxy(proxy: &str) -> Result<(), String> {
         let (host, port) = super::host_port(proxy).ok_or("not an http://host:port proxy")?;
         let (host, port) = (CString::new(host).map_err(|e| e.to_string())?, CString::new(port).map_err(|e| e.to_string())?);
         let direct: Vec<CString> = super::NET_DIRECT.iter().map(|d| CString::new(*d).unwrap_or_default()).collect();
-        // SAFETY: `webview` is the live WKWebView wry hands `with_webview`, on the main thread;
-        // each selector is checked or exists on every macOS Tauri supports.
+        let nw = network().ok_or("this macOS has no Network.framework proxy (macOS 14 and up)")?;
+        // SAFETY: main thread (Tauri sets up plugins there); every selector is checked or exists on
+        // every macOS Tauri supports; the Network calls have their C signatures.
         unsafe {
-            let webview = webview as *mut AnyObject;
-            let config: *mut AnyObject = msg_send![webview, configuration];
-            let store: *mut AnyObject = msg_send![config, websiteDataStore];
+            let store = default_store();
             if store.is_null() {
-                return Err("no data store".into());
+                return Err("no default data store".into());
             }
             let can: bool = msg_send![store, respondsToSelector: sel!(setProxyConfigurations:)];
             if !can {
                 return Err("this macOS has no WKWebView proxy (macOS 14 and up)".into());
             }
-            let endpoint = nw_endpoint_create_host(host.as_ptr(), port.as_ptr());
-            let proxy = nw_proxy_config_create_http_connect(endpoint, std::ptr::null_mut());
-            if proxy.is_null() {
+            let endpoint = (nw.endpoint)(host.as_ptr(), port.as_ptr());
+            let config = (nw.proxy)(endpoint, std::ptr::null_mut());
+            if config.is_null() {
                 return Err("Network.framework made no proxy".into());
             }
             for d in &direct {
-                nw_proxy_config_add_excluded_domain(proxy, d.as_ptr());
+                (nw.exclude)(config, d.as_ptr());
             }
-            let list: *mut AnyObject = msg_send![class!(NSArray), arrayWithObject: proxy as *mut AnyObject];
+            let list: *mut AnyObject = msg_send![class!(NSArray), arrayWithObject: config as *mut AnyObject];
             let _: () = msg_send![store, setProxyConfigurations: list];
         }
         Ok(())
@@ -1188,7 +1265,10 @@ mod tests {
         assert!(!withhold_settings(true, true, false));
         assert!(!withhold_settings(false, true, true));
         let m = read_manifest(&ws, "ours").unwrap();
-        assert_eq!((m.trust, m.settings_withheld), ("untrusted", false));
+        // On until Q55 is answered: withheld exactly where the engine isn't cleared (in a unit test
+        // no proxy has been set, so not even Linux is).
+        const { assert!(WITHHOLD_SETTINGS_FROM_UNTRUSTED) };
+        assert_eq!((m.trust, m.settings_withheld), ("untrusted", !engine_cleared()));
     }
 
     #[test]
@@ -1222,6 +1302,14 @@ mod tests {
         utf16.extend("x = RTCPeerConnection".encode_utf16().flat_map(u16::to_le_bytes));
         std::fs::write(ws.join("dashboards/bad/u.js"), utf16).unwrap();
         assert_eq!(webrtc_use(&ws, "bad").unwrap().map(|(_, n)| n), Some("RTCPeerConnection"));
+    }
+
+    /// desktop-release.yml's Mac job gates on this exact line; renaming it would quietly stop that.
+    #[test]
+    fn the_mac_ci_job_reads_mac_proven() {
+        let wf = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.github/workflows/desktop-release.yml")).unwrap();
+        assert!(wf.contains("grep -q 'pub const MAC_PROVEN: bool = true' src/dash_frame.rs"));
+        assert!(include_str!("dash_frame.rs").contains(&format!("pub const MAC_PROVEN: bool = {MAC_PROVEN};")));
     }
 
     #[test]
