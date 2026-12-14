@@ -1,22 +1,10 @@
-# Windows test bench: builds and tests the govbot CLI, the MCP server and Govbot Desktop on
-# windows-latest. Nothing here publishes anything; it only proves the Windows build works.
-#
-# Checkout: some test data has ':' in its file names, which Windows can't hold, so
-# actions/checkout fails there. scripts/windows-checkout.sh checks out everything else.
+# PROBE ONLY (branch wip/windows-dash-probe, never merged): runs the dashboard sandbox probe
+# (tests/fixtures/dashboards/security-test) in Govbot Desktop on WebView2 and reports what got
+# out. Publishes nothing. The real Windows workflow is unchanged on every other branch.
 name: Windows
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - ".github/workflows/windows.yml"
-      - ".github/workflows/release-nightly.yml"
-      - "scripts/windows-vc-runtime.sh"
-      - "scripts/windows_sparse_dirs.py"
-      - "scripts/windows-checkout.sh"
-      - "actions/govbot/**"
-      - "actions/mcp/**"
-      - "apps/desktop/**"
 
 permissions:
   contents: read
@@ -30,176 +18,10 @@ defaults:
     shell: bash
 
 jobs:
-  cli:
-    name: "Windows: CLI tests and govbot.exe smoke test"
+  probe:
+    name: "Windows: dashboard sandbox probe (WebView2)"
     runs-on: windows-latest
-    steps:
-      - name: Checkout (without ':' file names)
-        run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: actions/govbot
-      - name: Tests (cargo test runs them on Windows)
-        working-directory: actions/govbot
-        run: cargo test --no-fail-fast
-      - name: Build govbot.exe
-        working-directory: actions/govbot
-        run: cargo build --bin govbot
-      # Smoke test of the built govbot.exe on real data with ':' in its folder names (vi, about
-      # 1 MB): clone it (country:us is country_us on disk), pull, then query it and read the log.
-      - name: Smoke test, govbot.exe clones vi through the ':' to '_' mapping and queries it
-        working-directory: ${{ runner.temp }}
-        run: |
-          govbot="$GITHUB_WORKSPACE/actions/govbot/target/debug/govbot.exe"
-          "$govbot" clone vi < /dev/null
-          # Since its 2026-12 move vi is its session's own fresh repo, vi-36; its old repo (in
-          # govbot-history) holds only that session, so a plain clone leaves it out.
-          test -d govbot_data/repos/vi-36/country_us/state_vi/sessions
-          test ! -e govbot_data/repos/vi-legislation
-          # The marker says which commit the files match.
-          repo=govbot_data/repos/vi-36
-          head=$(git --git-dir=$repo/.git rev-parse HEAD)
-          test "$(cat $repo/.git/govbot-written)" = "$head"
-          "$govbot" clone vi < /dev/null
-          # As if a pull had stopped partway: the marker one commit back. The next clone
-          # (up to date) writes the difference and moves the marker to HEAD.
-          git --git-dir=$repo/.git rev-parse HEAD~1 > $repo/.git/govbot-written
-          "$govbot" clone vi < /dev/null
-          test "$(cat $repo/.git/govbot-written)" = "$head"
-          # No marker: not a complete clone, so it is cloned again (the stray file goes with
-          # the old folder; an up-to-date pull would keep it).
-          rm $repo/.git/govbot-written
-          touch $repo/stray.txt
-          "$govbot" clone vi < /dev/null
-          test ! -e $repo/stray.txt
-          test "$(cat $repo/.git/govbot-written)" = "$head"
-          "$govbot" query bills --jurisdiction vi --limit 1 > bills.json
-          grep -q '"path": "country:us/state:vi/sessions/' bills.json
-          test "$("$govbot" logs | wc -l)" -gt 0
-          # A file left off the disk is noted once when the repo is read (and nothing else
-          # changes): vi has none, so stand one in.
-          printf 'country:us/a?.pdf\tname\n' > $repo/.git/govbot-skipped
-          # Once per repo, on stderr only (stdout is still the JSON).
-          "$govbot" query bills --jurisdiction vi --limit 1 2> note.txt > bills.json
-          test "$(grep -c '1 file(s) of vi-36' note.txt)" = 1
-          grep -q '"path": "country:us/state:vi/sessions/' bills.json
-          if grep -q 'file(s) of' bills.json; then echo 'the note reached stdout'; exit 1; fi
-          "$govbot" logs 2> note.txt > logs.txt
-          test "$(grep -c '1 file(s) of vi-36' note.txt)" = 1
-          if grep -q 'file(s) of' logs.txt; then echo 'the note reached stdout'; exit 1; fi
-          rm $repo/.git/govbot-skipped
-      # The runner is logged on (console session), so the task runs here as it would for a
-      # volunteer. The work list is a stand-in: the daemon logs that it can't read it and goes on.
-      - name: contribute service install makes a scheduled task that runs the daemon and restarts it; uninstall removes it
-        shell: pwsh
-        timeout-minutes: 30
-        working-directory: ${{ runner.temp }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $built = "$env:GITHUB_WORKSPACE\actions\govbot\target\debug\govbot.exe"
-          # A key must live under the user's folder; a space on purpose.
-          $h = "$env:USERPROFILE\contribute home"
-          New-Item -ItemType Directory $h, "$env:RUNNER_TEMP\intake" | Out-Null
-          '{}' | Set-Content work.json; '{}' | Set-Content keyring.json
-          $task = "Govbot contribute $env:USERDOMAIN-$env:USERNAME"
-          # The task runs the exe every 5 minutes: one that other accounts may replace is refused.
-          & $built contribute init --home $h; if ($LASTEXITCODE) { exit 1 }
-          & $built contribute service install --home $h --work work.json --keyring keyring.json --intake "$env:RUNNER_TEMP\intake" 2>&1 | Tee-Object -Variable refused
-          if ($LASTEXITCODE -eq 0 -or "$refused" -notlike '*outside your user folder*') { throw 'a govbot outside the user folder was not refused' }
-          New-Item -ItemType Directory "$env:USERPROFILE\.govbot\bin" -Force | Out-Null
-          $govbot = "$env:USERPROFILE\.govbot\bin\govbot.exe"
-          Copy-Item $built $govbot
-          $flags = @('--home', $h, '--work', 'work.json', '--keyring', 'keyring.json', '--intake', "$env:RUNNER_TEMP\intake")
-          function Daemons { @(Get-CimInstance Win32_Process -Filter "Name='govbot.exe'" | Where-Object CommandLine -like '*contribute run --daemon*') }
-          function WaitFor($what, $secs, $cond) {
-            $t = [Diagnostics.Stopwatch]::StartNew()
-            while (-not (& $cond)) { if ($t.Elapsed.TotalSeconds -gt $secs) { throw "timed out: $what" }; Start-Sleep 2 }
-            "ok: $what ($([int]$t.Elapsed.TotalSeconds) s)"
-          }
-          function Running { (& $govbot contribute status --home $h --json | ConvertFrom-Json).daemon_running }
-
-          # A standard user (no admin) can register the same task for themselves.
-          $pw = 'Vol-' + [guid]::NewGuid().ToString('N').Substring(0, 16) + '!a'
-          $sec = ConvertTo-SecureString $pw -AsPlainText -Force
-          New-LocalUser -Name govvol -Password $sec -PasswordNeverExpires | Out-Null
-          $cred = [pscredential]::new("$env:COMPUTERNAME\govvol", $sec)
-          $v = 'C:\govvol'
-          New-Item -ItemType Directory $v, "$v\intake" | Out-Null
-          Copy-Item $built, work.json, keyring.json $v
-          icacls $v /grant 'govvol:(OI)(CI)M' /T | Out-Null
-          # As govvol: a key in their own folder, then the task's XML for them.
-          Set-Content "$v\vol.ps1" @'
-          # Start-Process -Credential passes on the caller's environment: set this user's own.
-          $env:USERNAME = 'govvol'; $env:USERDOMAIN = $env:COMPUTERNAME
-          $env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
-          $g = "$env:USERPROFILE\govbot.exe"
-          Copy-Item C:\govvol\govbot.exe $g
-          $h = "$env:USERPROFILE\contribute"
-          "$(whoami), profile $env:USERPROFILE"
-          & $g contribute init --home $h; if ($LASTEXITCODE) { exit 1 }
-          & $g contribute service install --print --home $h --work C:\govvol\work.json --keyring C:\govvol\keyring.json --intake C:\govvol\intake > C:\govvol\task.xml
-          "print exit $LASTEXITCODE"; exit $LASTEXITCODE
-          '@
-          $p = Start-Process powershell -Credential $cred -Wait -PassThru -NoNewWindow -WorkingDirectory $v -RedirectStandardOutput "$v\vol.out" -RedirectStandardError "$v\vol.err" `
-            -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File $v\vol.ps1"
-          Get-Content "$v\vol.out", "$v\vol.err"
-          if ($p.ExitCode) { throw "init or print as govvol failed ($($p.ExitCode))" }
-          # schtasks reads the file as the UTF-16 its declaration names.
-          # (Windows PowerShell's > already writes UTF-16; read it whatever it is, write UTF-16.)
-          [IO.File]::WriteAllText("$v\task16.xml", (Get-Content -Raw "$v\task.xml"), [Text.Encoding]::Unicode)
-          $p = Start-Process schtasks -Credential $cred -Wait -PassThru -NoNewWindow -WorkingDirectory $v -RedirectStandardOutput "$v\create.out" -RedirectStandardError "$v\create.err" `
-            -ArgumentList "/Create /TN `"Govbot contribute $env:COMPUTERNAME-govvol`" /XML $v\task16.xml /F"
-          Get-Content "$v\create.out", "$v\create.err"
-          if ($p.ExitCode) { throw 'a standard user could not register the task' }
-          schtasks /Query /TN "Govbot contribute $env:COMPUTERNAME-govvol" /V /FO LIST | Select-String 'TaskName|Run As User|Logon Mode'
-          schtasks /Delete /TN "Govbot contribute $env:COMPUTERNAME-govvol" /F | Out-Null
-
-          & $govbot contribute service install @flags; if ($LASTEXITCODE) { exit 1 }
-          WaitFor 'the task starts the daemon' 60 { (Daemons).Count -eq 1 }
-          WaitFor 'status says it runs' 30 { Running }
-          $d = (Daemons)[0]
-          $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($d.ParentProcessId)"
-          if ($parent.Name -ne 'conhost.exe' -or $parent.CommandLine -notlike '*--headless*') { throw "not under conhost --headless: $($parent.CommandLine)" }
-          schtasks /Query /TN $task /V /FO LIST | Select-String 'TaskName|Status|Logon Mode|Run As User|Repeat: Every'
-
-          # Installing again replaces the task and the daemon; still one.
-          & $govbot contribute service install @flags; if ($LASTEXITCODE) { exit 1 }
-          WaitFor 'one daemon after a second install' 60 { (Daemons).Count -eq 1 -and (Running) }
-
-          # A daemon that dies is started again by the 5-minute retry.
-          Stop-Process -Id (Daemons)[0].ProcessId -Force
-          WaitFor 'the daemon is gone' 30 { (Daemons).Count -eq 0 }
-          WaitFor 'the task starts it again' 330 { (Daemons).Count -eq 1 }
-          WaitFor 'status says it runs again' 30 { Running }
-          if (@(Select-String '"event":"start"' "$h\events.jsonl").Count -lt 3) { throw 'expected three start events' }
-
-          & $govbot contribute service uninstall; if ($LASTEXITCODE) { exit 1 }
-          WaitFor 'uninstall stops the daemon' 30 { (Daemons).Count -eq 0 -and -not (Running) }
-          schtasks /Query /TN $task 2>$null; if ($LASTEXITCODE -eq 0) { throw 'the task is still there' }
-          & $govbot contribute service uninstall; if ($LASTEXITCODE) { throw 'a second uninstall should do nothing' }
-
-          exit 0
-
-  mcp:
-    name: "Windows: MCP server tests"
-    runs-on: windows-latest
-    steps:
-      - name: Checkout (without ':' file names)
-        run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Tests
-        working-directory: actions/mcp
-        run: |
-          npm ci
-          npm run build
-          npm test
-
-  desktop:
-    name: "Windows: Desktop build, tests and installer"
-    runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout (without ':' file names)
         run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
@@ -216,277 +38,71 @@ jobs:
       - name: Build bundled programs (govbot CLI + govbot-mcp)
         working-directory: apps/desktop
         run: sh scripts/build-sidecars.sh x86_64-pc-windows-msvc
-      - name: Check the compiled MCP server answers
-        working-directory: apps/desktop
-        run: |
-          printf '%s\n' \
-            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
-            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-            | (cat; sleep 3) | src-tauri/binaries/govbot-mcp-x86_64-pc-windows-msvc.exe > mcp.out
-          grep -q '"name":"query"' mcp.out
       - name: Install app dependencies
         working-directory: apps/desktop
         run: npm ci
-      - name: Check the UI
+      - name: Build the app (debug, so it logs to a console; no installer)
         working-directory: apps/desktop
-        run: npm run check
-      - name: UI logic tests (Explorer)
-        working-directory: apps/desktop
-        run: npm test
-      - name: Backend tests
-        working-directory: apps/desktop/src-tauri
-        run: cargo test
-      - name: Build the installer (unsigned, not uploaded)
-        working-directory: apps/desktop
-        run: npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":false}}'
-      - name: The app needs no Visual C++ runtime DLL beyond the ones shipped
-        run: sh scripts/windows-vc-runtime.sh - apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/govbot-desktop.exe
-      # Proof the shipped DLLs are enough: Windows Server Core has no Visual C++ runtime.
-      # With the install folder as NSIS lays it out, govbot.exe runs and the app loads; with
-      # the programs alone, govbot.exe fails with STATUS_DLL_NOT_FOUND (0xC0000135 =
-      # -1073741515) and the app (static C runtime) still loads.
-      # The runner's screen is small (1024x768), smaller than the window Govbot asks for, so this
-      # is the case fit_to_screen is for: the whole window, title bar included, must be on screen.
-      - name: Govbot Desktop's window fits a small screen, title bar included
+        run: npm run tauri build -- --debug --no-bundle
+      - name: Run the probe
         shell: pwsh
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          Add-Type @'
-          using System; using System.Runtime.InteropServices;
-          public static class W {
-            [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
-            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
-            [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
-          }
+          $ErrorActionPreference = 'Continue'
+          $shots = "$env:RUNNER_TEMP\shots"; New-Item -ItemType Directory $shots -Force | Out-Null
+          $ws = "$env:USERPROFILE\govbot-workspace\dashboards"
+          New-Item -ItemType Directory $ws -Force | Out-Null
+          Copy-Item apps\desktop\tests\fixtures\dashboards\* $ws -Recurse -Force
+          Get-ChildItem $ws -Recurse | Select-Object FullName
+
+          # The listener: logs every request that reaches 127.0.0.1:8799.
+          $listener = @'
+          import http.server, sys, datetime
+          class H(http.server.BaseHTTPRequestHandler):
+              def any(self):
+                  with open(sys.argv[1], "a") as f: f.write(f"{datetime.datetime.now().isoformat()} {self.command} {self.path} ref={self.headers.get('Referer')} origin={self.headers.get('Origin')} upgrade={self.headers.get('Upgrade')}\n")
+                  self.send_response(200); self.send_header("Access-Control-Allow-Origin","*"); self.send_header("Content-Type","text/plain"); self.end_headers(); self.wfile.write(b"ok")
+              do_GET = do_POST = any
+              def log_message(self, *a): pass
+          http.server.ThreadingHTTPServer(("127.0.0.1", 8799), H).serve_forever()
           '@
-          [W]::SetProcessDPIAware() | Out-Null
-          $app = Start-Process "$env:GITHUB_WORKSPACE\apps\desktop\src-tauri\target\x86_64-pc-windows-msvc\release\govbot-desktop.exe" -PassThru
+          $listener | Set-Content "$env:RUNNER_TEMP\listener.py"
+          New-Item "$env:RUNNER_TEMP\listener.log" -Force | Out-Null
+          $l = Start-Process python -ArgumentList "$env:RUNNER_TEMP\listener.py", "$env:RUNNER_TEMP\listener.log" -PassThru -WindowStyle Hidden
+          Start-Sleep 2
+          Invoke-WebRequest http://127.0.0.1:8799/selftest -UseBasicParsing | Out-Null
+          "listener self-test:"; Get-Content "$env:RUNNER_TEMP\listener.log"
+          Clear-Content "$env:RUNNER_TEMP\listener.log"
+
+          # Tauri's own WebView2 arguments, plus the DevTools port the reader uses.
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9222'
+          $exe = "$env:GITHUB_WORKSPACE\apps\desktop\src-tauri\target\debug\govbot-desktop.exe"
+          $app = Start-Process $exe -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\app.out" -RedirectStandardError "$env:RUNNER_TEMP\app.err"
           $t = [Diagnostics.Stopwatch]::StartNew()
-          while ($t.Elapsed.TotalSeconds -lt 60) {
-            $app.Refresh()
-            if ($app.MainWindowHandle -ne 0) { break }
-            Start-Sleep 1
+          while ($t.Elapsed.TotalSeconds -lt 90) {
+            try { Invoke-WebRequest http://127.0.0.1:9222/json/version -UseBasicParsing | Out-Null; break } catch { Start-Sleep 2 }
           }
-          if ($app.MainWindowHandle -eq 0) { throw 'no window in 60 s' }
-          Start-Sleep 8   # the fit runs in setup; let the page draw for the screenshot
-          $r = New-Object W+R
-          [W]::GetWindowRect($app.MainWindowHandle, [ref]$r) | Out-Null
-          $work = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-          "screen $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds), work area $work"
-          "window: left $($r.L) top $($r.T) right $($r.Rt) bottom $($r.B)"
+          Start-Sleep 10
+          node apps/desktop/scripts/dash-probe-read.mjs "$env:RUNNER_TEMP\probe-results.json"
+
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $shot = New-Object System.Drawing.Bitmap ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width), ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height)
           [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $shot.Size)
-          New-Item -ItemType Directory "$env:RUNNER_TEMP\shots" -Force | Out-Null
-          $shot.Save("$env:RUNNER_TEMP\shots\govbot-desktop-window.png")
-          Get-Content "$env:USERPROFILE\.govbot\logs\desktop.log" -ErrorAction SilentlyContinue | Select-String window_fitted
+          $shot.Save("$shots\4-screen.png")
+
           Stop-Process -Id $app.Id -Force
-          # Windows 10/11 frames have an invisible resize border of a few px outside the visible
-          # edge; allow 10 px for it.
-          if ($r.T -lt $work.Top - 10 -or $r.B -gt $work.Bottom + 10 -or $r.L -lt $work.Left - 10 -or $r.Rt -gt $work.Right + 10) {
-            throw 'the window runs off the screen'
-          }
-      - name: Upload the window screenshot
+          Start-Sleep 2
+          Stop-Process -Id $l.Id -Force
+          "---- listener log (anything here got out) ----"; Get-Content "$env:RUNNER_TEMP\listener.log"
+          "---- app stdout (IPC refusals, navigation refusals) ----"; Get-Content "$env:RUNNER_TEMP\app.out" -Tail 200
+          "---- app stderr ----"; Get-Content "$env:RUNNER_TEMP\app.err" -Tail 200
+          "---- desktop.log ----"; Get-Content "$env:USERPROFILE\.govbot\logs\desktop.log" -ErrorAction SilentlyContinue -Tail 100
+          Copy-Item "$env:RUNNER_TEMP\listener.log", "$env:RUNNER_TEMP\app.out", "$env:RUNNER_TEMP\app.err", "$env:RUNNER_TEMP\probe-results.json" $shots -ErrorAction SilentlyContinue
+          Copy-Item "$env:USERPROFILE\.govbot\logs\desktop.log" $shots -ErrorAction SilentlyContinue
+      - name: Upload the results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: govbot-desktop-window
+          name: dash-probe-windows
           path: ${{ runner.temp }}/shots/
           if-no-files-found: ignore
-      - name: The installed programs start on a Windows without the Visual C++ runtime
-        shell: pwsh
-        run: |
-          $setup = Get-ChildItem apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe | Select-Object -First 1
-          Start-Process $setup.FullName -ArgumentList '/S' -Wait
-          $app = Join-Path $env:LOCALAPPDATA 'Govbot'
-          Get-ChildItem $app | Format-Table Name, Length
-          $with = Join-Path $env:RUNNER_TEMP 'with-dlls'
-          $without = Join-Path $env:RUNNER_TEMP 'without-dlls'
-          Copy-Item $app $with -Recurse
-          New-Item -ItemType Directory $without | Out-Null
-          Copy-Item "$app\*.exe" $without
-
-          $tag = if ([Environment]::OSVersion.Version.Build -ge 26100) { 'ltsc2025' } else { 'ltsc2022' }
-          $image = "mcr.microsoft.com/windows/servercore:$tag"
-          # The runner has Docker but leaves its service stopped.
-          $docker = Get-Service docker -ErrorAction SilentlyContinue
-          if (-not $docker) {
-            Get-WindowsOptionalFeature -Online -FeatureName Containers | Format-List FeatureName, State
-            throw 'no Docker service on this runner'
-          }
-          if ($docker.Status -ne 'Running') { Start-Service docker }
-          docker version
-          if ($LASTEXITCODE) { throw 'Docker did not start' }
-          docker pull -q $image
-          if ($LASTEXITCODE) { throw "couldn't pull $image" }
-
-          # Server Core lacks DirectML.dll, which govbot.exe imports for ONNX Runtime and every
-          # Windows 10/11 desktop has (since 1903). Copy the host's into both test folders so the
-          # check below tests only the Visual C++ runtime; any other missing import fails the step.
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
-          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -Last 1
-          $imports = & $dumpbin.FullName -nologo -dependents "$app\govbot.exe" "$app\govbot-desktop.exe" |
-            ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ -match '^[\w.-]+\.dll$' } | Sort-Object -Unique
-          $list = $imports -join ','
-          $check = "'$list'.Split(',') | Where-Object { -not (Test-Path (Join-Path `$env:SystemRoot\System32 `$_)) }"
-          $missing = docker run --rm $image powershell -NoProfile -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($check))) |
-            Where-Object { $_ -match '^[\w.-]+\.dll$' -and $_ -notmatch '^(api|ext)-ms-' }
-          Write-Host "imports: $list"
-          Write-Host "not in the container's System32: $($missing -join ', ')"
-          foreach ($d in $missing) {
-            if ($d -in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll') { continue }
-            if ($d -ne 'directml.dll') { throw "the container lacks $d, which isn't known to be on every Windows desktop" }
-            Copy-Item "$env:SystemRoot\System32\$d" $with
-            Copy-Item "$env:SystemRoot\System32\$d" $without
-          }
-          $probe = @'
-          $ErrorActionPreference = 'Continue'
-          $runtime = Test-Path "$env:SystemRoot\System32\vcruntime140.dll"
-          & C:\app\govbot.exe --version | Out-Null
-          $cli = $LASTEXITCODE
-          $p = Start-Process C:\app\govbot-desktop.exe -PassThru
-          $desktop = if ($p.WaitForExit(15000)) { $p.ExitCode } else { $p.Kill(); 'running' }
-          "runtime=$runtime cli=$cli desktop=$desktop"
-          '@
-          $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probe))
-          $notFound = '-1073741515'
-          $r = docker run --rm -v "${with}:C:\app" $image powershell -NoProfile -EncodedCommand $encoded | Select-Object -Last 1
-          Write-Host "with the DLLs: $r"
-          if ($r -notmatch 'runtime=False ') { throw "this image has the Visual C++ runtime, so it proves nothing: $r" }
-          if ($r -notmatch ' cli=0 ') { throw "govbot.exe didn't run with the shipped DLLs: $r" }
-          if ($r -match "desktop=$notFound") { throw "the app couldn't load with the shipped DLLs: $r" }
-          $r = docker run --rm -v "${without}:C:\app" $image powershell -NoProfile -EncodedCommand $encoded | Select-Object -Last 1
-          Write-Host "without them: $r"
-          # tauri-build links the app with the static C runtime, so only govbot.exe (and its
-          # copy in ~/.govbot/bin) needs the shipped DLLs.
-          if ($r -notmatch " cli=$notFound ") { throw "expected govbot.exe to fail to load without the DLLs: $r" }
-          if ($r -match "desktop=$notFound") { throw "the app needs a DLL it doesn't ship: $r" }
-
-  install:
-    name: "Windows: install and update govbot"
-    runs-on: windows-latest
-    steps:
-      - name: Checkout (without ':' file names)
-        run: git init -q . && git fetch -q --no-tags --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "+$GITHUB_SHA:refs/ci" && git show refs/ci:scripts/windows-checkout.sh | bash
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: actions/govbot
-      - name: Build govbot
-        working-directory: actions/govbot
-        run: cargo build --bin govbot
-      # The install script and `govbot update` download this zip instead of the nightly one:
-      # the build and the Visual C++ runtime DLLs, as release-nightly.yml makes it. Also a
-      # zip whose govbot.exe can't start (where.exe exits non-zero on --version), and a
-      # download that isn't a zip.
-      - name: Serve the zips locally
-        run: |
-          serve="$RUNNER_TEMP/serve"
-          mkdir -p "$serve/good" "$serve/broken"
-          cp actions/govbot/target/debug/govbot.exe "$serve/good/"
-          sh scripts/windows-vc-runtime.sh "$serve/good" "$serve/good/govbot.exe"
-          cp "$SYSTEMROOT/System32/where.exe" "$serve/broken/govbot.exe"
-          for z in good broken; do
-            (cd "$serve/$z" && pwsh -NoProfile -Command "Compress-Archive -Path * -DestinationPath ../$z.zip")
-          done
-          echo "<html>Not Found</html>" > "$serve/notzip.zip"
-          ls -l "$serve"
-          pwsh -NoProfile -Command "Start-Process python -ArgumentList '-m','http.server','8765','--bind','127.0.0.1' -WorkingDirectory '$serve' -WindowStyle Hidden"
-          sleep 3
-      - name: install-nightly.ps1 replaces a govbot.exe that is running, DLLs included
-        shell: pwsh
-        env:
-          GOVBOT_NIGHTLY_URL: http://127.0.0.1:8765/good.zip
-        run: |
-          # Stand-in for a running old govbot: a long-running program at the install path.
-          $bin = Join-Path $HOME '.govbot\bin'
-          New-Item -ItemType Directory -Force $bin | Out-Null
-          Copy-Item "$env:SystemRoot\System32\PING.EXE" "$bin\govbot.exe"
-          $old = Start-Process "$bin\govbot.exe" -ArgumentList '-n','120','127.0.0.1' -PassThru -WindowStyle Hidden
-          ./actions/govbot/scripts/install-nightly.ps1
-          if ($old.HasExited) { throw "the stand-in exited early, so this proved nothing" }
-          $v = & "$bin\govbot.exe" --version
-          if ($v -notmatch '^govbot ') { throw "unexpected: $v" }
-          foreach ($dll in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll') {
-            if (-not (Test-Path "$bin\$dll")) { throw "$dll wasn't installed next to govbot.exe" }
-          }
-          if (Test-Path "$bin\.govbot-update") { throw "the staging folder was left behind" }
-          $path = [Environment]::GetEnvironmentVariable('Path', 'User')
-          if (-not (($path -split ';') -contains $bin)) { throw "$bin is not on the user PATH: $path" }
-          # Running it again (DLLs now loaded by nothing, govbot.exe in place) leaves PATH alone.
-          ./actions/govbot/scripts/install-nightly.ps1
-          $again = [Environment]::GetEnvironmentVariable('Path', 'User')
-          if ($again -ne $path) { throw "PATH changed on the second install: $again" }
-          Get-ChildItem $bin | Format-Table Name, Length
-      - name: govbot update replaces itself and its DLLs while it runs
-        shell: pwsh
-        env:
-          GOVBOT_NIGHTLY_URL: http://127.0.0.1:8765/good.zip
-        run: |
-          $bin = Join-Path $HOME '.govbot\bin'
-          & "$bin\govbot.exe" update
-          if ($LASTEXITCODE -ne 0) { throw "govbot update failed ($LASTEXITCODE)" }
-          $v = & "$bin\govbot.exe" --version
-          if ($v -notmatch '^govbot ') { throw "unexpected: $v" }
-          if (-not (Get-ChildItem $bin -Filter 'vcruntime140.dll.*.old')) { throw "the loaded DLL wasn't moved aside and replaced" }
-          Get-ChildItem $bin | Format-Table Name, Length
-      - name: govbot update replaces the copy that runs, wherever it is
-        shell: pwsh
-        env:
-          GOVBOT_NIGHTLY_URL: http://127.0.0.1:8765/good.zip
-        run: |
-          $bin = Join-Path $HOME '.govbot\bin'
-          $before = Get-ChildItem $bin | Sort-Object Name | ForEach-Object Name
-          $other = Join-Path $env:RUNNER_TEMP 'elsewhere'
-          New-Item -ItemType Directory -Force $other | Out-Null
-          Copy-Item actions/govbot/target/debug/govbot.exe "$other\govbot.exe"
-          & "$other\govbot.exe" update
-          if ($LASTEXITCODE -ne 0) { throw "govbot update failed ($LASTEXITCODE)" }
-          if (-not (Get-ChildItem $other -Filter 'govbot.exe.*.old')) { throw "the running copy in $other wasn't replaced" }
-          if (-not (Test-Path "$other\msvcp140.dll")) { throw "the DLLs didn't come along to $other" }
-          $after = Get-ChildItem $bin | Sort-Object Name | ForEach-Object Name
-          if (Compare-Object $before $after) { throw "the copy in $bin changed: $before -> $after" }
-      - name: A download that doesn't start, or isn't a zip, replaces nothing
-        shell: pwsh
-        run: |
-          $bin = Join-Path $HOME '.govbot\bin'
-          $good = (Get-FileHash "$bin\govbot.exe").Hash
-          foreach ($zip in 'broken.zip', 'notzip.zip') {
-            $env:GOVBOT_NIGHTLY_URL = "http://127.0.0.1:8765/$zip"
-            try { ./actions/govbot/scripts/install-nightly.ps1; $ok = $true } catch { $ok = $false; Write-Host "installer refused $zip as expected: $_" }
-            if ($ok) { throw "the install of $zip said it worked" }
-            if ((Get-FileHash "$bin\govbot.exe").Hash -ne $good) { throw "the installer replaced the working govbot with $zip" }
-
-            & "$bin\govbot.exe" update
-            if ($LASTEXITCODE -eq 0) { throw "govbot update said $zip worked" }
-            if ((Get-FileHash "$bin\govbot.exe").Hash -ne $good) { throw "govbot update replaced the working govbot with $zip" }
-            if (Test-Path "$bin\.govbot-update") { throw "the staging folder was left behind" }
-          }
-          & "$bin\govbot.exe" --version
-          # The last native exit code would otherwise fail this step.
-          exit $LASTEXITCODE
-      # Windows PowerShell 5.1, which `irm ... | iex` usually runs in (the steps above use
-      # pwsh 7): the script read and run the same way, a good zip installs and a broken one
-      # (a govbot.exe that fails --version) is refused.
-      - name: install-nightly.ps1 under Windows PowerShell 5.1, the way irm | iex runs it
-        shell: powershell
-        run: |
-          if ($PSVersionTable.PSVersion.Major -ne 5) { throw "not Windows PowerShell 5.1: $($PSVersionTable.PSVersion)" }
-          $bin = Join-Path $HOME '.govbot\bin'
-          $script = Get-Content -Raw ./actions/govbot/scripts/install-nightly.ps1
-          $env:GOVBOT_NIGHTLY_URL = 'http://127.0.0.1:8765/good.zip'
-          Invoke-Expression $script
-          $v = & "$bin\govbot.exe" --version
-          if ($v -notmatch '^govbot ') { throw "unexpected: $v" }
-          $good = (Get-FileHash "$bin\govbot.exe").Hash
-          $env:GOVBOT_NIGHTLY_URL = 'http://127.0.0.1:8765/broken.zip'
-          try { Invoke-Expression $script; $ok = $true } catch { $ok = $false; Write-Host "refused broken.zip as expected: $_" }
-          if ($ok) { throw "the install of broken.zip said it worked" }
-          if ((Get-FileHash "$bin\govbot.exe").Hash -ne $good) { throw "broken.zip replaced the working govbot" }
-          if (Test-Path "$bin\.govbot-update") { throw "the staging folder was left behind" }
-          exit 0
-      - name: Stop the stand-in and the server
-        if: always()
-        shell: pwsh
-        run: Get-Process govbot, python -ErrorAction SilentlyContinue | Stop-Process -Force

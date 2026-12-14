@@ -6,6 +6,7 @@
   // (Where) exists, the existing My Politicians flow stands in for the first sections and hands
   // its audit and issues to the dashboard below.
   import Credit from "../credits/Credit.svelte";
+  import DashboardHost from "../dashboards/DashboardHost.svelte"; // DASHTEST (Windows probe only)
   import { improveIssue } from "./improve.ts";
   import { billsPlace } from "./improveTagging.ts";
   import ConnectBanner from "./ConnectBanner.svelte";
@@ -60,6 +61,7 @@
   }
 </script>
 
+<DashboardHost id="security-test" manifest={{ id: "security-test", name: "Sandbox check", entry: "index.html", catalogs: [{ id: "legislation-il", required: true }], listens: ["issues"] }} settings={{ issues: [{ slug: "housing", label: "Housing" }] }} theme="light" catalogs={async () => [{ id: "legislation-il", installed: true, modified: "2026-12-01", fetched_at: null, types: ["bills"] }]} query={async () => ({ total: 3, catalog: { id: "legislation-il", modified: "2026-12-01", fetched_at: null }, rows: [1, 2, 3].map((n) => ({ identifier: `HB${n}`, title: `Housing bill ${n}`, _source: { repo: "il-104th", commit: "abc1234", path: `country:us/state:il/sessions/104th/bills/HB${n}/metadata.json`, source_url: `https://ilga.gov/HB${n}` } })) })} /><!-- DASHTEST -->
 <ConnectBanner connected={claude} {onconnect} />
 
 <!-- Stands in for "Where do you live?", the issue chips and the dashboard until they are built here. -->
