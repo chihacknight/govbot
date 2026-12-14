@@ -394,3 +394,9 @@ test("the embedded guide, contract, registry and starter match the repo", () => 
   const run = spawnSync(process.execPath, [script, "--check"], { encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);
 });
+
+test("the tab-name rule holds to the shared cases (look-alikes of the built-in tabs are refused)", () => {
+  const cases = JSON.parse(readFileSync(new URL("../../../apps/desktop/dashboards/name-rule-cases.json", import.meta.url), "utf8"));
+  for (const n of cases.refused) assert.notEqual(nameProblem(n), null, JSON.stringify(n));
+  for (const n of cases.allowed) assert.equal(nameProblem(n), null, JSON.stringify(n));
+});

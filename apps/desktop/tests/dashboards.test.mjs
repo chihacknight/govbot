@@ -95,3 +95,11 @@ test("a dashboard's name is held to the host's rule before anything is made", as
   assert.match(nameProblem("+"), /already/);
   assert.match(nameProblem("Sett\u00ADings"), /already/, "cleaned as the app cleans it");
 });
+
+test("the tab-name rule holds to the shared cases (look-alikes of the built-in tabs are refused)", async () => {
+  const { nameProblem } = await import("../src/dashboards/create.ts");
+  const { readFileSync } = await import("node:fs");
+  const cases = JSON.parse(readFileSync(new URL("../dashboards/name-rule-cases.json", import.meta.url), "utf8"));
+  for (const n of cases.refused) assert.notEqual(nameProblem(n), "", JSON.stringify(n));
+  for (const n of cases.allowed) assert.equal(nameProblem(n), "", JSON.stringify(n));
+});

@@ -34,7 +34,28 @@ SDK = ROOT / "apps" / "desktop" / "dashboards" / "sdk"
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 RESERVED = {"for-you", "explore"}
-BUILT_IN_NAMES = {"for you", "explore", "settings", "add", "+"}
+BUILT_IN_KEYS = {"foryou", "explore", "settings", "add"}
+# Look-alikes folded to the Latin letter they pass for: the same fold as dash_frame.rs `name_key`,
+# create.ts and actions/mcp/src/dashboards.ts, all held to apps/desktop/dashboards/name-rule-cases.json.
+TWINS = {p[0]: p[1] for p in "\u0430a \u0435e \u043eo \u0440p \u0443y \u0445x \u0456i \u0455s \u0501d \u057du \u0578n \u04cfl \u0261g \u03bfo \u03c1p \u03c5u \u03b1a \u03b5e \u03b9i \u03c4t \u03c7x \u217cl".split(" ")}
+
+
+def name_key(name):
+    """What a name looks like at a glance: lower case, full-width and twin letters as Latin, only letters, digits and +."""
+    out = []
+    for c in name:
+        if 0xFF01 <= ord(c) <= 0xFF5E:
+            c = chr(ord(c) - 0xFEE0)
+        for l in c.lower():
+            l = TWINS.get(l, l)
+            if l.isalnum() or l == "+":
+                out.append(l)
+    return "".join(out)
+
+
+def is_built_in_name(name):
+    k = name_key(name)
+    return k in BUILT_IN_KEYS or (k != "" and set(k) == {"+"})
 ALLOWED_EXT = {".html", ".css", ".js", ".json", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".txt", ".md"}
 MAX_FILES, MAX_FILE, MAX_TOTAL = 200, 2 * 1024 * 1024, 10 * 1024 * 1024
 SDK_FILES = ["govbot.js", "govbot.css"]
@@ -91,7 +112,7 @@ def entry_for(folder, known_catalogs):
     if not isinstance(ident, str) or not ID_RE.match(ident) or ident in RESERVED:
         problems.append(f"{where}: id must match {ID_RE.pattern} and not be reserved")
     name = m.get("name") if isinstance(m.get("name"), str) else ""
-    if not name.strip() or len(name) > 40 or name.strip().lower() in BUILT_IN_NAMES:
+    if not name.strip() or len(name) > 40 or is_built_in_name(name):
         problems.append(f"{where}: name must be 1 to 40 characters and not a built-in tab name")
     cats = []
     for c in m.get("catalogs") or []:

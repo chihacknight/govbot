@@ -46,8 +46,13 @@ The header reads: **For You | Explore | one tab per installed dashboard | +**, a
   and returns `{ dashboards: [{ id, name, version, description, icon }], problems: [{ folder, message }] }`.
   A folder is a tab only if `id` equals the folder name exactly (no trimming) and matches the id
   rule, is not reserved, and `name` is present, at most 40 characters and not a built-in tab name
-  (For You, Explore, Settings, Add, +). The schema (so `dash check`), the host, Build with Claude
-  Code, the MCP server's `create_dashboard` and the registry hold the same rule. Anything
+  (For You, Explore, Settings, Add, +). "Not a built-in tab name" means it does not look like one:
+  case, spaces (no-break and ideographic too), punctuation and accents are ignored, and full-width
+  letters and common Cyrillic and Greek twins (`Fоr You` with a Cyrillic `о`) count as the Latin
+  letter. The fold (`name_key`) is in the host, Build with Claude Code, the MCP server's
+  `create_dashboard` and the registry builder, all held to `dashboards/name-rule-cases.json`; it is not
+  exhaustive, and the tab bar marking dashboard tabs is the real answer. The schema (so `dash check`)
+  holds only the plain-spelling version of it. Anything
   else goes to `problems`, which the **+** tab shows as
   "Dashboards that can't be used". Folders are untrusted: linked folders and a `dashboard.json`
   that is not a plain file of at most 64 KiB are refused, control and invisible formatting
@@ -312,7 +317,8 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
   - their members of Congress, from `fec-donors` rows (each FEC id spells out state and district);
   - which issues they have, by `tag` filters on votes and the topics on bill rows (only issues
     `settings` gave are accepted or shown; custom topics never);
-  - which places they follow, from the catalogs `hello` says are installed (state level);
+  - which places they follow, from the catalogs `hello` says are installed (the states, and Chicago if
+    `chi-council` is installed);
   - their IP address and when they use the app, from the connection itself.
 
   So on an engine not cleared the host withholds the first three from dashboards that aren't

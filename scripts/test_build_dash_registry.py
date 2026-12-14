@@ -97,6 +97,14 @@ class Registry(unittest.TestCase):
         starts = re.search(r'\[((?:"[a-z]+\.",? ?)+)\]\.iter\(\)\.any\(\|start\|', rs).group(1)
         self.assertEqual(tuple(re.findall(r'"([^"]+)"', starts)), b.TOOL_STARTS)
 
+    def test_the_tab_name_rule_matches_the_shared_cases(self):
+        """One list of names (name-rule-cases.json) is held to by the app, the MCP server, the npm tests and this builder."""
+        cases = json.loads((b.ROOT / "apps" / "desktop" / "dashboards" / "name-rule-cases.json").read_text(encoding="utf-8"))
+        for n in cases["refused"]:
+            self.assertTrue(b.is_built_in_name(n), n)
+        for n in cases["allowed"]:
+            self.assertFalse(b.is_built_in_name(n), n)
+
     def test_dot_names_are_not_listed(self):
         entry, problems = b.entry_for(self.folder(extra=[(".DS_Store", "x"), (".git/config", "x")]), KNOWN)
         self.assertEqual(problems, [])

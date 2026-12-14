@@ -1,0 +1,12 @@
+{
+  "about": "Names the tab-name rule must refuse or allow. One copy: read by the Rust tests (dash_frame.rs), the npm tests (create.ts), the MCP tests (actions/mcp) and scripts/test_build_dash_registry.py. The rule: compare only letters, digits and + after folding look-alikes (full-width letters, common Cyrillic and Greek twins), ignoring case, spaces and punctuation, against For You, Explore, Settings, Add and +.",
+  "refused": [
+    "For You", "for  you", "For You", "For　You", "FOR-YOU", "For_You!", "Fоr You", "Fοr Yοu",
+    "Explore", "ЕХРLORE", "Ｅｘｐｌｏｒｅ", "Explore ", "Ex plore",
+    "Settings", "Ѕettings", "Add", "A d d", "аdd", "+", "＋", "+ +", "++"
+  ],
+  "allowed": [
+    "My housing votes", "Explore Chicago", "Add-ons", "Address book", "Settings for tenants", "Tenant votes",
+    "Взгляд", "世界", "For You and me", "Plus +1"
+  ]
+}
