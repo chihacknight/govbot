@@ -34,7 +34,31 @@ SDK = ROOT / "apps" / "desktop" / "dashboards" / "sdk"
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 RESERVED = {"for-you", "explore"}
-BUILT_IN_NAMES = {"for you", "explore", "settings", "add", "+"}
+# Control and format characters the app removes from a name before it counts it (dash_frame::clean_text).
+INVISIBLE = re.compile("[\x00-\x1f\x7f-\x9f\u00ad\u0600-\u0605\u061c\u06dd\u070f\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\U000110bd\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]")
+MAX_NAME = 40
+BUILT_IN_KEYS = {"foryou", "explore", "settings", "add"}
+# Look-alikes folded to the Latin letter they pass for: the same fold as dash_frame.rs `name_key`,
+# create.ts and actions/mcp/src/dashboards.ts, all held to apps/desktop/dashboards/name-rule-cases.json.
+TWINS = {p[0]: p[1] for p in "\u0430a \u0435e \u043eo \u0440p \u0443y \u0445x \u0456i \u0455s \u0501d \u057du \u0578n \u04cfl \u0261g \u03bfo \u03c1p \u03c5u \u03b1a \u03b5e \u03b9i \u03c4t \u03c7x \u217cl".split(" ")}
+
+
+def name_key(name):
+    """What a name looks like at a glance: lower case, full-width and twin letters as Latin, only letters, digits and +."""
+    out = []
+    for c in name:
+        if 0xFF01 <= ord(c) <= 0xFF5E:
+            c = chr(ord(c) - 0xFEE0)
+        for l in c.lower():
+            l = TWINS.get(l, l)
+            if l.isalnum() or l == "+":
+                out.append(l)
+    return "".join(out)
+
+
+def is_built_in_name(name):
+    k = name_key(name)
+    return k in BUILT_IN_KEYS or (k != "" and set(k) == {"+"})
 ALLOWED_EXT = {".html", ".css", ".js", ".json", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".txt", ".md"}
 MAX_FILES, MAX_FILE, MAX_TOTAL = 200, 2 * 1024 * 1024, 10 * 1024 * 1024
 SDK_FILES = ["govbot.js", "govbot.css"]
@@ -90,8 +114,10 @@ def entry_for(folder, known_catalogs):
         problems.append(f"{where}: manifest id {ident!r} must equal the folder name")
     if not isinstance(ident, str) or not ID_RE.match(ident) or ident in RESERVED:
         problems.append(f"{where}: id must match {ID_RE.pattern} and not be reserved")
+    # The name as the app counts it: invisible characters removed, trimmed, characters (not UTF-16 units).
     name = m.get("name") if isinstance(m.get("name"), str) else ""
-    if not name.strip() or len(name) > 40 or name.strip().lower() in BUILT_IN_NAMES:
+    shown = INVISIBLE.sub("", name).strip()
+    if not shown or len(shown) > MAX_NAME or is_built_in_name(shown):
         problems.append(f"{where}: name must be 1 to 40 characters and not a built-in tab name")
     cats = []
     for c in m.get("catalogs") or []:

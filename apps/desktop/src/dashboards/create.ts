@@ -7,18 +7,42 @@
 /** The longest tab name, and the names of the built-in tabs: what the host, `govbot dash check` and
  *  the registry builder refuse, so a name that passes here is not refused later. */
 export const MAX_NAME = 40;
-const BUILT_IN_NAMES = ["for you", "explore", "settings", "add", "+"];
 
 /** Control and format characters the app's `dash_frame::clean_text` removes before its name rule
  *  (`dash_frame::name_problem`, which Build with Claude Code applies again). */
 const INVISIBLE = /[\p{Cc}\u00AD\u0600-\u0605\u061C\u06DD\u070F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB\u{110BD}\u{1D173}-\u{1D17A}\u{E0001}\u{E0020}-\u{E007F}]/gu;
+
+/** What a name looks like at a glance: lower case, full-width letters and twin letters (Cyrillic,
+ *  Greek) as Latin, only letters, digits and "+" kept. The same fold as dash_frame.rs `name_key`, held
+ *  to dashboards/name-rule-cases.json. */
+const TWINS: Record<string, string> = Object.fromEntries(
+  "\u0430a \u0435e \u043eo \u0440p \u0443y \u0445x \u0456i \u0455s \u0501d \u057du \u0578n \u04cfl \u0261g \u03bfo \u03c1p \u03c5u \u03b1a \u03b5e \u03b9i \u03c4t \u03c7x \u217cl".split(" ").map((p) => [...p]),
+);
+export function nameKey(name: string): string {
+  let out = "";
+  for (let c of name) {
+    const cp = c.codePointAt(0)!;
+    if (cp >= 0xff01 && cp <= 0xff5e) c = String.fromCodePoint(cp - 0xfee0);
+    for (let l of c.toLowerCase()) {
+      l = TWINS[l] ?? l;
+      if (/[\p{L}\p{N}+]/u.test(l)) out += l;
+    }
+  }
+  return out;
+}
+const BUILT_IN_KEYS = new Set(["foryou", "explore", "settings", "add"]);
+/** True when the name looks like a built-in tab's. */
+export function isBuiltInName(name: string): boolean {
+  const k = nameKey(name);
+  return BUILT_IN_KEYS.has(k) || /^\++$/.test(k);
+}
 
 /** Why this can't be a dashboard's name, in plain words, or "" when it can. */
 export function nameProblem(name: string): string {
   const n = name.replace(INVISIBLE, "").trim();
   if (!n) return "";
   if ([...n].length > MAX_NAME) return `Use ${MAX_NAME} characters or fewer.`;
-  if (BUILT_IN_NAMES.includes(n.toLowerCase())) return `"${n}" is the name of one of the tabs already. Pick another name.`;
+  if (isBuiltInName(n)) return `"${n}" is the name of one of the tabs already. Pick another name.`;
   return "";
 }
 

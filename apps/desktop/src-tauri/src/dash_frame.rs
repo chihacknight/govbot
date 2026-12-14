@@ -905,7 +905,41 @@ pub(crate) const MAX_MANIFEST: u64 = 64 * 1024;
 /// the tab bar refuses can't be opened here either.
 pub(crate) const MAX_NAME: usize = 40;
 pub(crate) const RESERVED: [&str; 2] = ["for-you", "explore"];
-pub(crate) const BUILT_IN_NAMES: [&str; 5] = ["for you", "explore", "settings", "add", "+"];
+/// The built-in tabs' names as `name_key` writes them (a name made only of `+` is the Add tab's too).
+pub(crate) const BUILT_IN_KEYS: [&str; 4] = ["foryou", "explore", "settings", "add"];
+
+/// Look-alikes folded to the Latin letter they pass for (the letters of the built-in names only).
+const TWINS: &str = "\u{430}a \u{435}e \u{43e}o \u{440}p \u{443}y \u{445}x \u{456}i \u{455}s \u{501}d \u{57d}u \u{578}n \u{4cf}l \u{261}g \u{3bf}o \u{3c1}p \u{3c5}u \u{3b1}a \u{3b5}e \u{3b9}i \u{3c4}t \u{3c7}x \u{217c}l";
+
+/// What a name looks like to a person at a glance: lower case, full-width letters and twin letters
+/// (Cyrillic, Greek) as Latin, and only letters, digits and `+` kept, so spaces, no-break and
+/// ideographic spaces, punctuation and marks don't change it. The built-in-tab rule compares this.
+/// The same fold is in create.ts, actions/mcp/src/dashboards.ts and scripts/build_dash_registry.py,
+/// all held to dashboards/name-rule-cases.json. It is not exhaustive (that list can't be); the
+/// tab bar marking dashboard tabs is the real answer to a name that passes for Govbot's.
+pub(crate) fn name_key(name: &str) -> String {
+    let twins: Vec<(char, char)> = TWINS.split(' ').map(|p| { let mut c = p.chars(); (c.next().unwrap(), c.next().unwrap()) }).collect();
+    let mut out = String::new();
+    for c in name.chars() {
+        let c = match c {
+            '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+            _ => c,
+        };
+        for l in c.to_lowercase() {
+            let l = twins.iter().find(|(from, _)| *from == l).map_or(l, |(_, to)| *to);
+            if l.is_alphanumeric() || l == '+' {
+                out.push(l);
+            }
+        }
+    }
+    out
+}
+
+/// True when `name` looks like a built-in tab's name.
+pub(crate) fn is_built_in_name(name: &str) -> bool {
+    let k = name_key(name);
+    BUILT_IN_KEYS.contains(&k.as_str()) || (!k.is_empty() && k.chars().all(|c| c == '+'))
+}
 
 /// Why a cleaned name (see [`clean_text`]) can't be a tab's, or None. The one name rule: the tab
 /// bar's listing, this host, Build with Claude Code and the registry use it; the MCP server's
@@ -915,7 +949,7 @@ pub(crate) fn name_problem(name: &str) -> Option<String> {
         Some("the name is missing".into())
     } else if name.chars().count() > MAX_NAME {
         Some(format!("the name is longer than {MAX_NAME} characters"))
-    } else if BUILT_IN_NAMES.contains(&name.to_lowercase().as_str()) {
+    } else if is_built_in_name(name) {
         Some(format!("{name:?} is the name of a built-in tab"))
     } else {
         None
@@ -1191,6 +1225,21 @@ mod tests {
         assert_eq!(get(&ws, "govbot-dash://localhost/housing/a.js", true).status(), 200);
         assert_eq!(get(&ws, "govbot-dash://housing/a.js", true).status(), 400);
         assert_eq!(get(&ws, "govbot-dash://localhost/housing/a.js", false).status(), 404);
+    }
+
+    #[test]
+    fn the_tab_name_rule_matches_the_shared_cases() {
+        let cases: serde_json::Value = serde_json::from_str(include_str!("../../dashboards/name-rule-cases.json")).unwrap();
+        for n in cases["refused"].as_array().unwrap() {
+            let n = n.as_str().unwrap();
+            assert!(is_built_in_name(n), "{n:?} should look like a built-in tab");
+            assert!(name_problem(&clean_text(n)).is_some(), "{n:?} should be refused");
+        }
+        for n in cases["allowed"].as_array().unwrap() {
+            let n = n.as_str().unwrap();
+            assert!(!is_built_in_name(n), "{n:?} should be allowed");
+            assert_eq!(name_problem(&clean_text(n)), None, "{n:?}");
+        }
     }
 
     #[test]

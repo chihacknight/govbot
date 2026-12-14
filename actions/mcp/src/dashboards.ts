@@ -32,7 +32,30 @@ export const RESERVED_IDS = new Set(["for-you", "explore"]);
 /** The tab bar's name rule (Desktop dashboards.rs `name_problem`, the manifest schema): at most 40
  * characters, and not a built-in tab's name in any case. */
 export const MAX_NAME = 40;
-const BUILT_IN_NAMES = new Set(["for you", "explore", "settings", "add", "+"]);
+/** What a name looks like at a glance: lower case, full-width letters and twin letters (Cyrillic,
+ *  Greek) as Latin, only letters, digits and "+" kept. The same fold as dash_frame.rs `name_key`, held
+ *  to dashboards/name-rule-cases.json. */
+const TWINS: Record<string, string> = Object.fromEntries(
+  "\u0430a \u0435e \u043eo \u0440p \u0443y \u0445x \u0456i \u0455s \u0501d \u057du \u0578n \u04cfl \u0261g \u03bfo \u03c1p \u03c5u \u03b1a \u03b5e \u03b9i \u03c4t \u03c7x \u217cl".split(" ").map((p) => [...p]),
+);
+function nameKey(name: string): string {
+  let out = "";
+  for (let c of name) {
+    const cp = c.codePointAt(0)!;
+    if (cp >= 0xff01 && cp <= 0xff5e) c = String.fromCodePoint(cp - 0xfee0);
+    for (let l of c.toLowerCase()) {
+      l = TWINS[l] ?? l;
+      if (/[\p{L}\p{N}+]/u.test(l)) out += l;
+    }
+  }
+  return out;
+}
+const BUILT_IN_KEYS = new Set(["foryou", "explore", "settings", "add"]);
+/** True when the name looks like a built-in tab's. */
+function isBuiltInName(name: string): boolean {
+  const k = nameKey(name);
+  return BUILT_IN_KEYS.has(k) || /^\++$/.test(k);
+}
 // Control and format characters, as the Desktop's clean_text drops them.
 const INVISIBLE = /[\p{Cc}\u00AD\u0600-\u0605\u061C\u06DD\u070F\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB\u{110BD}\u{1D173}-\u{1D17A}\u{E0001}\u{E0020}-\u{E007F}]/gu;
 
@@ -41,7 +64,7 @@ export function nameProblem(name: string): string | null {
   const shown = name.replace(INVISIBLE, "").trim();
   if (!shown) return "Give the dashboard a name.";
   if ([...shown].length > MAX_NAME) return `"${shown}" is longer than ${MAX_NAME} characters; pick a shorter name.`;
-  if (BUILT_IN_NAMES.has(shown.toLowerCase())) return `"${shown}" is the name of a built-in tab; pick another name.`;
+  if (isBuiltInName(shown)) return `"${shown}" is the name of a built-in tab; pick another name.`;
   return null;
 }
 
