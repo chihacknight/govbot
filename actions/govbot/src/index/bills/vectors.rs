@@ -69,12 +69,13 @@ impl OnnxEmbedder {
         Ok(OnnxEmbedder(EmbeddingService::with_threads(model, tokenizer, threads)?))
     }
 
-    /// Loads the model only if it is already downloaded (a search never downloads it).
+    /// Loads the model only if it is already downloaded and is the pinned one (a search never
+    /// downloads it).
     pub fn load_if_present(data_dir: &Path) -> Result<Option<Self>> {
-        let (model, tokenizer) = (data_dir.join("model.onnx"), data_dir.join("tokenizer.json"));
-        if !model.exists() || !tokenizer.exists() {
+        // Only the pinned files (ONNX Runtime runs them): a changed or replaced one is as good as absent.
+        let Some((model, tokenizer)) = crate::embeddings::pinned_model_files_present(data_dir) else {
             return Ok(None);
-        }
+        };
         Ok(Some(OnnxEmbedder(EmbeddingService::new(model, tokenizer)?)))
     }
 }
@@ -445,6 +446,15 @@ pub fn carry_over(old_dir: &Path, new_dir: &Path) -> Result<u32> {
 
 #[cfg(test)]
 mod tests {
+    /// A model file that is not the pinned one is never loaded for a search, as if absent.
+    #[test]
+    fn search_ignores_unpinned_model_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("model.onnx"), b"not the model").unwrap();
+        std::fs::write(dir.path().join("tokenizer.json"), b"{}").unwrap();
+        assert!(OnnxEmbedder::load_if_present(dir.path()).unwrap().is_none());
+    }
+
     use super::*;
     use crate::index::bills::bm25::{BillEntry, DocEntry, Meta, Writer};
 

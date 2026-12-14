@@ -576,13 +576,26 @@ fn official_source_url(repos_dir: &Path, repo: &str, path: &str) -> Option<Strin
 fn lost_redline(repos_dir: &Path, repo: &str, path: &str) -> bool {
     use std::io::Read;
     let repo_root = repos_dir.join(repo);
-    let full = repo_root.join(crate::layout::on_disk(path));
+    // The path is the index's, built from data: never read outside the repo or through a link.
+    let Some(full) = crate::index::bills::corpus::confined_in_repo(&repo_root, path) else { return false };
+    // A bill read from substance.jsonl cites its original (or that file); the line says whether
+    // it was a redline, whether or not the original is on `main` (older layouts have both).
+    if !path.ends_with("_extracted.txt") {
+        let bill_dir = path.split_once("/files/").map(|(d, _)| d).or_else(|| path.rsplit_once('/').map(|(d, _)| d));
+        if let Some(bill_dir) = bill_dir.map(|d| repo_root.join(crate::layout::on_disk(d))) {
+            let has_substance = std::fs::symlink_metadata(bill_dir.join("substance.jsonl")).is_ok_and(|m| m.is_file());
+            if has_substance {
+                let (versions, _) = substance_versions(&bill_dir, &repo_root);
+                let mut named = versions.iter().filter(|v| v.text_path == full).peekable();
+                if named.peek().is_some() {
+                    return named.any(|v| v.redline);
+                }
+            }
+        }
+    }
     // A real file only, never through a symbolic link (as the index reads them).
     if !std::fs::symlink_metadata(&full).is_ok_and(|m| m.is_file()) {
-        // Two_branch layout: the cited original isn't on `main`; its substance.jsonl line says.
-        let Some((bill_dir, _)) = path.split_once("/files/") else { return false };
-        let (versions, _) = substance_versions(&repo_root.join(crate::layout::on_disk(bill_dir)), &repo_root);
-        return versions.iter().any(|v| v.text_path == full && v.redline);
+        return false;
     }
     let Ok(file) = std::fs::File::open(full) else { return false };
     let mut head = Vec::with_capacity(HEADER_BYTES);

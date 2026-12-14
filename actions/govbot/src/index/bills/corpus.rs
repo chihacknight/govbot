@@ -181,6 +181,34 @@ struct Original {
     path: String,
 }
 
+/// `rel` (a repo-relative path, `:` names) joined onto `repo_root`, only if it stays inside:
+/// relative, plain folder and file names (no `..`, no root), and no symbolic link on the way.
+/// For paths that come from file content, which a data repo controls.
+pub fn confined_in_repo(repo_root: &Path, rel: &str) -> Option<PathBuf> {
+    use std::path::Component;
+    let rel = PathBuf::from(crate::layout::on_disk(rel));
+    if rel.as_os_str().is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+        return None;
+    }
+    let mut at = repo_root.to_path_buf();
+    for part in rel.components() {
+        at.push(part);
+        if std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+            return None;
+        }
+    }
+    Some(at)
+}
+
+/// The original document a `substance.jsonl` line names, if it is a file under that bill's own
+/// `files/` folder (see [`confined_in_repo`]); `None` for anything else, such as another bill's
+/// document or a path out of the repo.
+pub fn original_in_bill(repo_root: &Path, bill_dir: &Path, raw: &str) -> Option<PathBuf> {
+    let full = confined_in_repo(repo_root, raw)?;
+    let files = repo_root.join(bill_dir.strip_prefix(repo_root).ok()?).join("files");
+    (full.starts_with(&files) && full != files).then_some(full)
+}
+
 /// A bill's text versions from its `substance.jsonl`: every `state_text` and `pdf_text` line we
 /// have the words of, and `amendment_text` lines as amendments. Newest first (by the line's date,
 /// then its place in the file), the state's own HTML before a PDF of the same version, so the
@@ -212,7 +240,9 @@ pub fn substance_versions(bill_dir: &Path, repo_root: &Path) -> (Vec<Version>, V
         let note = l.version.or(l.label).unwrap_or_default();
         // The citation: the original document, else this file (a line with no original).
         let text_path = match &l.original {
-            Some(o) => repo_root.join(crate::layout::on_disk(&o.path)),
+            // The path is data from a cloned repo: only a file under this bill's own `files/`
+            // counts, else the citation is this file.
+            Some(o) => original_in_bill(repo_root, bill_dir, &o.path).unwrap_or_else(|| path.clone()),
             None => path.clone(),
         };
         let redline = l.caveats.iter().any(|c| c.get("code").and_then(|c| c.as_str()) == Some("deleted_words_unmarked"));
@@ -317,5 +347,39 @@ mod tests {
                 assert_eq!(version_rank(note), want, "{note}");
             }
         }
+    }
+
+    /// A path from the data repo's own file can't point outside the bill's `files/` folder.
+    #[test]
+    fn substance_original_stays_in_the_bill() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        let bill = repo.join(crate::layout::on_disk("country:us/state:wy/sessions/2025/bills/HB0001"));
+        std::fs::create_dir_all(bill.join("files")).unwrap();
+        let rel = |name: &str| format!("country:us/state:wy/sessions/2025/bills/{name}");
+        let good = rel("HB0001/files/a.html");
+        assert_eq!(original_in_bill(repo, &bill, &good), Some(repo.join(crate::layout::on_disk(&good))));
+        for bad in [
+            rel("HB0001/files/../../HB0002/files/a.html"),
+            rel("HB0002/files/a.html"),
+            rel("HB0001/files"),
+            rel("HB0001/substance.jsonl"),
+            "/etc/passwd".to_string(),
+            "../outside".to_string(),
+            String::new(),
+        ] {
+            assert_eq!(original_in_bill(repo, &bill, &bad), None, "{bad}");
+        }
+        // A symbolic link in the way (a folder or the file) is refused.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc/hostname", bill.join("files/link.html")).unwrap();
+            assert_eq!(original_in_bill(repo, &bill, &rel("HB0001/files/link.html")), None);
+        }
+        // The citation falls back to the file itself.
+        let line = serde_json::json!({ "source": "state_text", "status": "have", "version": "Introduced", "text": "words", "original": { "path": "/etc/passwd" }, "caveats": [] });
+        std::fs::write(bill.join("substance.jsonl"), line.to_string()).unwrap();
+        let (versions, _) = substance_versions(&bill, repo);
+        assert_eq!(versions[0].text_path, bill.join("substance.jsonl"));
     }
 }
