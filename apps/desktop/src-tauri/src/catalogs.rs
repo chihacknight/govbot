@@ -1466,8 +1466,15 @@ mod tests {
         assert_eq!(found[0].who.name, "For You");
         assert!(found[2].catalogs.is_empty() && found[2].wants.is_empty(), "only a built-in may name a family");
         let b = declared(&dirs, "housing-votes").unwrap();
-        assert_eq!(b.catalogs, ["legislation-il", "fec-donors"]);
-        assert!(b.listens_issues);
+        // Withheld where the engine isn't cleared (here: no proxy set in a unit test): no issue
+        // filter, no fec-donors.
+        if crate::dash_frame::settings_withheld(&ws, "housing-votes") {
+            assert_eq!(b.catalogs, ["legislation-il"]);
+            assert!(!b.listens_issues);
+        } else {
+            assert_eq!(b.catalogs, ["legislation-il", "fec-donors"]);
+            assert!(b.listens_issues);
+        }
         assert!(declared(&dirs, "../housing-votes").is_none());
         assert!(declared(&dirs, "other").is_none());
         // Read the host's way: a link or an oversized file is skipped, never read through.

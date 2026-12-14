@@ -278,8 +278,10 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
     CI wraps `dash_ipc` in a DNS packet capture that fails if a dashboard's `dns-prefetch` name
     is looked up.
 
-  - on macOS 14 and up WKWebView's data store gets the same dead proxy (`dash_frame::mac`), not
-    yet proven on a Mac (the `dash-frame-mac` CI job and `tests/dash_ipc_dns.sh` decide).
+  - on macOS 14 and up WKWebView's data store gets the same dead proxy before any window exists
+    (`dash_frame::engine_guard`), not yet proven on a Mac (the `dash-frame-mac` CI job and
+    `tests/dash_ipc_dns.sh` decide; `MAC_PROVEN` in `dash_frame.rs` records it). macOS 13 and
+    older have no WKWebView proxy and stay uncleared.
 
   Until the Mac is cleared (`dash_frame::engine_cleared`), a dashboard's preconnect there may
   open a connection and have its host name looked up. What a dashboard could send that way:
@@ -289,11 +291,11 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
   - which places they follow, from the catalogs `hello` says are installed (state level);
   - their IP address and when they use the app, from the connection itself.
 
-  The host can withhold the first three from dashboards that aren't Govbot's own on an engine
-  not yet cleared (`settings_withheld`: no `settings`, `fec-donors` answers `not-installed`, no
-  `tag` filter), with the `WITHHOLD_SETTINGS_FROM_UNTRUSTED` switch in `dash_frame.rs`, off until
-  decided. The last two stay. `src-tauri/tests/dash_ipc.rs` checks the engine side in a real
-  window.
+  So on an engine not cleared the host withholds the first three from dashboards that aren't
+  Govbot's own (`settings_withheld`: no `settings`, `fec-donors` answers `not-installed`, no `tag`
+  filter), and says so above the dashboard. This is on (`WITHHOLD_SETTINGS_FROM_UNTRUSTED`) until
+  Q55 is decided; on Linux and Windows it changes nothing. The last two stay.
+  `src-tauri/tests/dash_ipc.rs` checks the engine side in a real window.
 
 A dashboard has no same-origin access and no Tauri IPC. It talks to the host only with
 `postMessage`, through `govbot.js` (ship it in every dashboard; never hand-roll the messages).

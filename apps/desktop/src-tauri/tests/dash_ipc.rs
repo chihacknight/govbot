@@ -83,6 +83,8 @@ fn probe_done(nonce: String, frame: serde_json::Value) {
     let leaked: Vec<&&str> = net.iter().filter(|l| matches!(**l, "frame" | "child")).collect();
     let proxied = net.iter().filter(|l| **l == "proxy").count();
     let cleared = desktop_lib::dash_frame::engine_cleared();
+    // Linux and the Mac set the proxy in code; if that never happened the run proves nothing.
+    let unproxied = (cfg!(target_os = "linux") || cfg!(target_os = "macos")) && !desktop_lib::dash_frame::proxy_set();
     println!(
         "preconnect: the page's own {}; {proxied} connection(s) went to the proxy instead; straight from the dashboard: {} (engine counted as cleared: {cleared})",
         if control_net { "arrived straight" } else { "did not arrive straight" },
@@ -96,6 +98,8 @@ fn probe_done(nonce: String, frame: serde_json::Value) {
         "FAIL: a dashboard frame reached the app's commands"
     } else if !webrtc_gone {
         "FAIL: WebRTC constructors are still there in a dashboard frame or a child it made"
+    } else if unproxied {
+        "FAIL: the dead proxy was never set (dash_frame::engine_guard / engine_switches), so this engine isn't behind it"
     } else if cleared && !leaked.is_empty() {
         "FAIL: a dashboard opened a connection by preconnect on an engine counted as cleared (dash_frame::engine_cleared)"
     } else if cleared && srcdoc_ran {
@@ -164,6 +168,7 @@ addEventListener("message", (e) => {{ if (e.data && e.data.probe === "done") rep
             tauri::http::Response::builder().header("Content-Type", "text/html; charset=utf-8").body(page.clone().into_bytes()).unwrap()
         })
         .plugin(desktop_lib::dash_frame::frame_guard())
+        .plugin(desktop_lib::dash_frame::engine_guard(format!("http://127.0.0.1:{proxy_port}")))
         .invoke_handler(tauri::generate_handler![probe_ping, probe_done])
         .setup(move |app| {
             let url = if windows { "http://probe-host.localhost/" } else { "probe-host://localhost/" };
