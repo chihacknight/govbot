@@ -15,7 +15,7 @@
   import Credit from "../credits/Credit.svelte";
   import Home from "../home/Home.svelte";
   import JobsMenu from "../JobsMenu.svelte";
-  import OtherSources from "../OtherSources.svelte";
+  import SavedCatalogs from "../catalogs/SavedCatalogs.svelte";
   import { size, when } from "../format.ts";
   import FecKey from "../home/FecKey.svelte";
   import { aboutLines, type Versions } from "../aboutVersions";
@@ -799,6 +799,8 @@
         />
       </div>
 
+      <SavedCatalogs />
+
       {#if libraryError}
         <p class="note error" role="alert">{libraryError} <button class="ghost sm" onclick={() => refreshLibrary()}>Retry</button></p>
       {/if}
@@ -810,6 +812,7 @@
       {/if}
 
       {#if items}
+        <h3 class="states-h">Legislation by state</h3>
         <ul class="grid">
           {#each shown as j (j.code)}
             {@const main = j.parts.find((p) => p.part === "current") ?? j.parts[0]}
@@ -847,8 +850,6 @@
         {/if}
         <Credit kind="states" />
       {/if}
-
-      <OtherSources />
     </section>
 
     <section id="fec" aria-labelledby="fec-key-h"><FecKey /></section>
@@ -1337,6 +1338,9 @@
     border: 1px solid var(--gb-border-strong);
     white-space: pre-wrap;
     word-break: break-word;
+  }
+  .states-h {
+    margin: 0 0 10px;
   }
   .starter-acts {
     display: flex;

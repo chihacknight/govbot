@@ -25,19 +25,16 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 
-mod chi_data;
+mod catalogs;
 #[cfg(test)]
 mod cli_contract;
 mod connect;
 mod csv_export;
-mod exec_orders;
 mod improve_tagging;
-mod donors;
 mod folder;
 mod jobs;
 mod overview;
 mod politicians;
-mod sources;
 mod people;
 mod query_bill;
 
@@ -1076,9 +1073,9 @@ async fn download(app: AppHandle, code: String, part: String, journey_id: Option
 }
 
 pub(crate) fn download_job(app: &AppHandle, code: &str, part: &str, journey: Option<String>) -> Result<String, String> {
-    // Chicago's council is one release file, not a git repo (chi_data.rs).
+    // Chicago's council is one release file, not a git repo (catalogs/chi_data.rs).
     if code == "chi" && part == "current" {
-        return chi_data::download_job(app, journey);
+        return catalogs::chi_data::download_job(app, journey);
     }
     let spec = spec(code, part)?;
     let name = catalog_name(code);
@@ -1100,6 +1097,7 @@ pub(crate) fn download_job(app: &AppHandle, code: &str, part: &str, journey: Opt
             // The people list needs the roster; a failure here must not fail the download.
             people::fetch_quietly(code);
         }
+        catalogs::forget_all();
         done
     })
 }
@@ -1157,7 +1155,11 @@ pub(crate) fn remove_job(app: &AppHandle, code: &str, part: &str, journey: Optio
         steps: vec!["Deleting"],
         retry: Some(jobs::Retry::Remove { code: code.into(), part: part.into() }),
     };
-    jobs::run(app, job, |ctx| run_with_progress(app, &["delete"], &spec, &spec, Some(ctx)))
+    jobs::run(app, job, |ctx| {
+        let done = run_with_progress(app, &["delete"], &spec, &spec, Some(ctx));
+        catalogs::forget_all();
+        done
+    })
 }
 
 /// Makes govbot:// links open this copy of the app. The installers (.deb, .rpm, the Windows
@@ -1230,14 +1232,17 @@ pub fn run() {
             politicians::my_definitions,
             politicians::my_cancel,
             politicians::my_forget,
-            exec_orders::exec_orders,
-            sources::data_sources,
-            sources::remove_chicago,
+            catalogs::exec_orders::exec_orders,
+            catalogs::catalogs_list,
+            catalogs::catalog_install,
+            catalogs::catalog_update,
+            catalogs::catalog_remove,
+            catalogs::catalog_query,
             improve_tagging::issue_presets,
-            donors::donors,
-            donors::donors_all,
-            donors::fec_key_status,
-            donors::fec_key_set,
+            catalogs::donors::donors,
+            catalogs::donors::donors_all,
+            catalogs::donors::fec_key_status,
+            catalogs::donors::fec_key_set,
         ])
         .setup(|app| {
             register_link_scheme(app);

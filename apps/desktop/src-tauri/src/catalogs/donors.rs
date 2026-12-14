@@ -24,7 +24,7 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::{blocking, connect, home, workspace};
+use crate::{blocking, connect, home, workspace};
 use crate::jobs::{self, Spec};
 use tauri::AppHandle;
 
@@ -48,8 +48,119 @@ const LIMIT: &str = "FEC limit reached; try again later.";
 /// is fetched again at the next chance.
 const SHAPE: u64 = 3;
 
+/// The saved answers' folder in a Govbot folder.
+pub fn dir_in(workspace: &Path) -> PathBuf {
+    workspace.join("donors")
+}
+
 fn donors_dir() -> PathBuf {
-    workspace().join("donors")
+    dir_in(&workspace())
+}
+
+/// The file that says the person turned the `fec-donors` catalog on before anything was fetched.
+const TURNED_ON: &str = "catalog.json";
+
+pub fn turned_on(workspace: &Path) -> bool {
+    dir_in(workspace).join(TURNED_ON).is_file()
+}
+
+/// Installing the catalog fetches nothing by itself: there is no member to ask about yet. Home
+/// fetches the person's members (`donors_all`) and Update refetches every saved one.
+pub fn turn_on(workspace: &Path) -> Result<(), String> {
+    save(&dir_in(workspace).join(TURNED_ON), &json!({ "schema": 1, "turned_on": now_secs() }))
+}
+
+/// The saved members' answers in a donors folder.
+pub struct Saved {
+    /// `(bioguide, answer, file)`, by bioguide.
+    pub members: Vec<(String, Value, PathBuf)>,
+    pub bytes: u64,
+    /// The newest fetch (Unix seconds).
+    pub newest: Option<i64>,
+}
+
+/// A saved answer's file name: a bioguide id and `.json`.
+fn member_file(name: &str) -> Option<&str> {
+    name.strip_suffix(".json").filter(|id| bioguide_ok(id).is_ok())
+}
+
+/// Every saved member answer (links checked again on read, as `read_saved` does). An answer
+/// without a candidate id (an "unavailable" one) is not counted.
+pub fn saved_in(dir: &Path) -> Saved {
+    let mut out = Saved { members: Vec::new(), bytes: 0, newest: None };
+    let Ok(rd) = std::fs::read_dir(dir) else { return out };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(id) = member_file(&name) else { continue };
+        let Some(v) = read_saved(&e.path(), true).filter(|v| v["fec_candidate_id"].is_string()) else { continue };
+        out.bytes += e.metadata().map(|m| m.len()).unwrap_or(0);
+        out.newest = out.newest.max(v["fetched_at"].as_i64());
+        out.members.push((id.to_string(), v, e.path()));
+    }
+    out.members.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// What Remove deletes: the saved answers, the id map, the limit note and the turned-on file.
+/// Never the key, which lives in `~/.govbot`, not here.
+pub fn saved_files(workspace: &Path) -> Vec<PathBuf> {
+    let dir = dir_in(workspace);
+    let mut files: Vec<PathBuf> = saved_in(&dir).members.into_iter().map(|(_, _, f)| f).collect();
+    files.extend(["fec-ids.json", "limit.json", TURNED_ON].map(|f| dir.join(f)));
+    files
+}
+
+/// Catalog rows from the saved answers: `totals` (one per member), `pacs` (the committees that
+/// gave, the top five each) and `employers` (the FEC's sums by employer, the top five each).
+pub fn rows(saved: &Saved, kind: &str, catalog: &str, shown: impl Fn(&Path) -> String) -> Vec<super::Row> {
+    let mut out = Vec::new();
+    for (id, v, file) in &saved.members {
+        let path = shown(file);
+        let link = |k: &str| v["links"][k].as_str().map(String::from);
+        match kind {
+            "totals" => {
+                let t = &v["totals"];
+                out.push(super::Row {
+                    key: id.clone(),
+                    fields: json!({
+                        "bioguide": id, "fec_candidate_id": v["fec_candidate_id"], "cycle": v["cycle"], "cycle_reason": v["cycle_reason"],
+                        "committee_id": v["committee"]["id"], "committee_name": v["committee"]["name"],
+                        "receipts": t["receipts"], "individuals": t["individuals"], "pacs": t["pacs"], "parties": t["parties"], "candidate": t["candidate"],
+                        "coverage_start": t["coverage_start"], "coverage_end": t["coverage_end"], "last_report": t["last_report"], "fetched": v["fetched"],
+                    }),
+                    source: super::saved_source(catalog, &path, link("fec_candidate")),
+                });
+            }
+            "pacs" => {
+                for g in v["top_pacs"].as_array().into_iter().flatten() {
+                    let Some(cid) = g["committee_id"].as_str() else { continue };
+                    let url = g["filings"][0].as_str().or(g["fec_url"].as_str()).map(String::from);
+                    out.push(super::Row {
+                        key: format!("{id}/{cid}"),
+                        fields: json!({ "bioguide": id, "cycle": v["cycle"], "name": g["name"], "committee_id": cid, "total": g["total"], "count": g["count"], "pacs_at_top": v["pacs_at_top"], "pacs_read": v["pacs_read"] }),
+                        source: super::saved_source(catalog, &path, url),
+                    });
+                }
+            }
+            "employers" => {
+                for g in v["top_employers"].as_array().into_iter().flatten() {
+                    let Some(name) = g["name"].as_str() else { continue };
+                    out.push(super::Row {
+                        key: format!("{id}/{name}"),
+                        fields: json!({ "bioguide": id, "cycle": v["cycle"], "name": name, "total": g["total"], "count": g["count"], "no_employer": g["no_employer"], "employers_read": v["employers_read"] }),
+                        source: super::saved_source(catalog, &path, link("fec_employers")),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Whether a key of one's own is saved. The key itself never leaves this file.
+pub fn has_key() -> bool {
+    saved_key(&key_file()).is_some()
 }
 
 /// A bioguide id is one capital letter and six digits; anything else could be a path.
@@ -631,9 +742,42 @@ pub async fn donors_all(app: AppHandle, members: Vec<Member>) -> Result<Value, S
         return Ok(json!({ "fetched": 0, "failed": [], "limited_until": u }));
     }
     let key = blocking(|| saved_key(&key_file())).await.unwrap_or_else(|| "DEMO_KEY".into());
+    let text = blocking(move || members_job(&app, todo, key)).await?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+/// Every saved member fetched again, as the `fec-donors` catalog's Update: one `fec` job. The
+/// member's seat comes from their saved candidate id (`H`/`S`, then the state).
+pub(crate) fn refresh_saved_job(app: &AppHandle) -> Result<String, String> {
+    let members: Vec<Member> = saved_in(&donors_dir())
+        .members
+        .iter()
+        .filter_map(|(id, v, _)| {
+            let cand = v["fec_candidate_id"].as_str()?;
+            let chamber = match cand.get(..1)? { "S" => "upper", "H" => "lower", _ => return None };
+            Some(Member { bioguide: id.clone(), chamber: chamber.into(), state: cand.get(2..4)?.to_ascii_lowercase() })
+        })
+        .collect();
+    if members.is_empty() {
+        return Ok("Nothing saved to update yet. Home fetches your politicians' campaign money.".into());
+    }
+    if let Some(u) = limited_until(&limit_file()) {
+        return Err(format!("{LIMIT} (after {})", date_of(u)));
+    }
+    let key = saved_key(&key_file()).unwrap_or_else(|| "DEMO_KEY".into());
+    let text = members_job(app, members, key)?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    match v["limited_until"].as_u64() {
+        Some(_) => Err(format!("Updated {} before the FEC's limit. {LIMIT}", v["fetched"])),
+        None => Ok(format!("Updated {} {}", v["fetched"], if v["fetched"] == 1 { "member" } else { "members" })),
+    }
+}
+
+/// Fetch these members one after another as one `fec` job. Errors are logged and kept, with the
+/// key taken out; on the FEC's limit it stops. Answers `{fetched, failed, limited_until}` as text.
+fn members_job(app: &AppHandle, todo: Vec<Member>, key: String) -> Result<String, String> {
     let ids: Vec<String> = todo.iter().map(|m| m.bioguide.clone()).collect();
-    let text = blocking(move || {
-        jobs::run(&app, fec_job(format!("fec:{}", ids.join(",")), "Campaign money from the FEC"), |ctx| {
+    jobs::run(app, fec_job(format!("fec:{}", ids.join(",")), "Campaign money from the FEC"), |ctx| {
             let (mut fetched, mut failed, mut limited) = (0, Vec::new(), None);
             for (i, m) in todo.iter().enumerate() {
                 if ctx.cancelled() {
@@ -655,9 +799,7 @@ pub async fn donors_all(app: AppHandle, members: Vec<Member>) -> Result<Value, S
             }
             Ok(json!({ "fetched": fetched, "failed": failed, "limited_until": limited }).to_string())
         })
-    })
-    .await?;
-    serde_json::from_str(&text).map_err(|e| e.to_string())
+        .map_err(|e| redact(&e, &key))
 }
 
 #[cfg(test)]
@@ -914,6 +1056,53 @@ mod tests {
         assert_eq!(saved_key(&f), None);
         save_key(&f, "").unwrap();
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Even when the FEC's answer repeats the key (as an api_key in a link, say), the saved file
+    /// and the catalog's rows never hold it: only chosen fields are kept.
+    #[test]
+    fn the_key_never_reaches_a_saved_file_or_a_catalog_row() {
+        let key = "abcdEFGH1234abcdEFGH1234abcdEFGH1234abcd";
+        let echo = format!("https://api.open.fec.gov/v1/x/?api_key={key}");
+        let t = json!({"cycle": 2026, "receipts": 10.0, "committee_id": "C00575092", "api_key": key, "pdf_url": echo});
+        let employers = json!({"api_version": "1.0", "pagination": {"count": 1, "url": echo}, "results": [{"employer": "ACME", "total": 5.0, "count": 1, "link": echo}]});
+        let pacs = json!({"pagination": {"count": 1, "last_indexes": {"api_key": key}}, "results": [{"contributor_id": "C00000059", "contributor_name": "PAC", "contribution_receipt_amount": 5.0, "pdf_url": echo}]});
+        let v = summary("K000391", "H6IL08147", None, (2026, "current"), now_secs(), &t, ("C00575092", Some("FRIENDS")), &[], &employers, &pacs);
+        let ws = std::env::temp_dir().join(format!("govbot-donors-key-{}", std::process::id()));
+        let file = dir_in(&ws).join("K000391.json");
+        save(&file, &v).unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains(key), "the saved file holds the key");
+        let saved = saved_in(&dir_in(&ws));
+        assert_eq!(saved.members.len(), 1);
+        for kind in ["totals", "pacs", "employers"] {
+            let rows = rows(&saved, kind, "fec-donors", |p| p.display().to_string());
+            assert!(!rows.is_empty(), "{kind}");
+            for r in rows {
+                assert!(!r.fields.to_string().contains(key) && !r.source.to_string().contains(key), "{kind} row holds the key");
+            }
+        }
+        // An error from a member's fetch is shown with the key taken out.
+        assert!(!redact(&format!("couldn't reach the FEC: {echo}"), key).contains(key));
+        let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn saved_members_are_read_and_remove_leaves_the_key_alone() {
+        let ws = std::env::temp_dir().join(format!("govbot-donors-saved-{}", std::process::id()));
+        let dir = dir_in(&ws);
+        assert!(!turned_on(&ws));
+        turn_on(&ws).unwrap();
+        assert!(turned_on(&ws));
+        save(&dir.join("S000250.json"), &json!({"schema": 1, "shape": SHAPE, "fetched_at": 1000, "fec_candidate_id": "S6IL00151"})).unwrap();
+        save(&dir.join("Q000001.json"), &json!({"schema": 1, "fetched_at": 2000, "unavailable": "x"})).unwrap();
+        save(&dir.join("legislators.json"), &json!({"schema": 1, "fetched_at": 9})).unwrap();
+        let s = saved_in(&dir);
+        assert_eq!(s.members.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(), ["S000250"], "an unavailable answer and other files aren't members");
+        assert_eq!(s.newest, Some(1000));
+        let files = saved_files(&ws);
+        assert!(files.contains(&dir.join("S000250.json")) && files.contains(&dir.join(TURNED_ON)));
+        assert!(files.iter().all(|f| f.starts_with(&dir)), "only the donors folder; the key lives in ~/.govbot");
+        let _ = std::fs::remove_dir_all(&ws);
     }
 
     #[test]

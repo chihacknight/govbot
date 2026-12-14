@@ -11,12 +11,17 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::data_dir;
+use crate::data_dir;
 use crate::jobs::{self, Ctx, Spec};
 
 const URL: &str = "https://github.com/chihacknight/govbot/releases/download/chi-data/chi-data.zip";
 /// The sessions folder the zip's bills must sit in, whatever the country/state/place folders are called.
 const COUNCIL: &str = "chi-legislation";
+
+/// Where the council's bills live in a data folder (`govbot audit --ward` reads the same folder).
+pub fn council_dir(data: &Path) -> PathBuf {
+    data.join("repos").join(COUNCIL)
+}
 
 fn url() -> String {
     std::env::var("GOVBOT_CHI_DATA_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| URL.to_string())
@@ -224,6 +229,7 @@ fn work(ctx: &Arc<Ctx>) -> Result<String, String> {
         ctx.line("Checking the files");
         check(&staging, &u)?;
         install(&staging, &data)?;
+        super::forget_all();
         Ok(format!("Chicago City Council data: {} files, {}", u.files, mib(u.bytes)))
     })();
     clean();
@@ -241,6 +247,29 @@ pub(crate) fn download_job(app: &tauri::AppHandle, journey: Option<String>) -> R
         retry: Some(jobs::Retry::Download { code: "chi".into(), part: "current".into() }),
     };
     jobs::run(app, spec, work)
+}
+
+/// Delete the council copy, as a job (it can't be cancelled half way): only that one folder. A
+/// link there is only unlinked: what it points to is not ours to delete.
+pub(crate) fn remove_job(app: &tauri::AppHandle) -> Result<String, String> {
+    let spec = Spec {
+        kind: "remove",
+        key: "remove:chi:current".into(),
+        title: "Removing Chicago City Council data".into(),
+        tab: "settings",
+        journey_id: None,
+        steps: vec!["Deleting"],
+        retry: None,
+    };
+    jobs::run(app, spec, |_| {
+        let dir = council_dir(&data_dir());
+        super::forget_all();
+        match std::fs::symlink_metadata(&dir) {
+            Err(_) => Ok("Nothing to remove".into()),
+            Ok(m) if m.is_dir() => std::fs::remove_dir_all(&dir).map(|_| "Removed".into()).map_err(|e| format!("{}: {e}", dir.display())),
+            Ok(_) => std::fs::remove_file(&dir).map(|_| "Removed".into()).map_err(|e| format!("{}: {e}", dir.display())),
+        }
+    })
 }
 
 #[cfg(test)]

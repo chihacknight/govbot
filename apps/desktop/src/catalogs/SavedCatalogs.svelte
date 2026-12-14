@@ -1,0 +1,191 @@
+<script lang="ts">
+  // Settings > Data: "Saved data catalogs". Every catalog of the registry that is on this
+  // computer (size, freshness, which dashboards use it), then the ones that can be added here.
+  // State legislation is downloaded from the list of states below. Install, Update and Remove run
+  // as jobs, so they show in the jobs list; Remove says first which dashboards would lose it.
+  import { invoke } from "@tauri-apps/api/core";
+  import Credit from "../credits/Credit.svelte";
+  import { jobs } from "../jobs.svelte";
+  import { live } from "../jobs.ts";
+  import { busy, creditFor, keepSizes, keyNote, metaLine, removeWarning, sections, usedByLine, type Catalog } from "./catalogs.ts";
+
+  let list = $state<Catalog[] | null>(null);
+  let failed = $state("");
+  let error = $state("");
+  let confirming = $state<string | null>(null);
+
+  async function read() {
+    try {
+      list = keepSizes(await invoke<Catalog[]>("catalogs_list", { sizes: false }), list);
+      failed = "";
+      // Repo sizes take a walk over every file: ask for them after the list is up.
+      list = await invoke<Catalog[]>("catalogs_list", { sizes: true });
+    } catch (e) {
+      if (!list) failed = String(e);
+    }
+  }
+
+  const running = $derived(Object.values(jobs.byId).filter(live));
+  // Read again whenever a job ends, not on a timer.
+  const ended = $derived(
+    Object.values(jobs.byId)
+      .filter((j) => !live(j))
+      .map((j) => `${j.id}:${j.ended}`)
+      .join(","),
+  );
+  $effect(() => {
+    void ended;
+    void read();
+  });
+
+  const parts = $derived(list ? sections(list) : { saved: [], offered: [] });
+
+  async function act(c: Catalog, what: "install" | "update" | "remove") {
+    confirming = null;
+    error = "";
+    try {
+      await invoke(`catalog_${what}`, { id: c.id });
+    } catch (e) {
+      error = `${c.title}: ${e}`;
+    }
+    await read();
+  }
+</script>
+
+{#snippet row(c: Catalog)}
+  {@const doing = busy(c, running)}
+  {@const credit = creditFor(c)}
+  {@const note = keyNote(c)}
+  <li class="cat" class:have={c.status.installed}>
+    <div class="cat-body">
+      <div class="cat-name">{c.title}</div>
+      <div class="cat-meta">
+        {#if doing === "removing"}
+          Removing…
+        {:else if doing === "fetching"}
+          Getting the newest copy… (see the jobs list)
+        {:else}
+          {metaLine(c)}
+        {/if}
+      </div>
+      {#if c.status.installed}
+        <div class="cat-used">{usedByLine(c)}</div>
+      {/if}
+      {#if note}
+        <div class="cat-used">{note}</div>
+      {/if}
+      {#if credit}
+        <Credit kind={credit} badge />
+      {:else if c.publisher}
+        <div class="cat-used">From {c.publisher}</div>
+      {/if}
+      {#if confirming === c.id}
+        <p class="note warn" role="alert">{removeWarning(c)}</p>
+      {/if}
+    </div>
+    <div class="cat-actions">
+      {#if doing}
+        <span class="spin" aria-label="Working"></span>
+      {:else if !c.status.supported}
+        <!-- Nothing to do here until the app is updated. -->
+      {:else if confirming === c.id}
+        <button class="ghost sm danger" onclick={() => act(c, "remove")}>Remove</button>
+        <button class="ghost sm" onclick={() => (confirming = null)}>Keep</button>
+      {:else if c.status.installed}
+        <button class="ghost sm" onclick={() => act(c, "update")} aria-label={`Update ${c.title}`}>Update</button>
+        <button class="ghost sm danger" onclick={() => (confirming = c.id)} aria-label={`Remove ${c.title}`}>Remove</button>
+      {:else}
+        <button class="ghost sm" onclick={() => act(c, "install")} aria-label={`Add ${c.title}`}>Add</button>
+      {/if}
+    </div>
+  </li>
+{/snippet}
+
+<section class="saved-catalogs" aria-labelledby="saved-catalogs-h">
+  <h3 id="saved-catalogs-h">Saved data catalogs</h3>
+  <p class="small">The data your dashboards read, saved on this computer: how big each copy is, how fresh, and which dashboards use it.</p>
+
+  {#if failed}
+    <p class="note error" role="alert">Couldn't read the catalogs: {failed} <button class="ghost sm" onclick={read}>Retry</button></p>
+  {/if}
+  {#if error}
+    <p class="note error" role="alert">{error}</p>
+  {/if}
+
+  {#if list}
+    {#if parts.saved.length}
+      <ul class="cats">
+        {#each parts.saved as c (c.id)}{@render row(c)}{/each}
+      </ul>
+    {:else}
+      <p class="small">Nothing saved yet. Add a catalog below, or download a state.</p>
+    {/if}
+    {#if parts.offered.length}
+      <h4>More catalogs</h4>
+      <ul class="cats">
+        {#each parts.offered as c (c.id)}{@render row(c)}{/each}
+      </ul>
+    {/if}
+  {:else if !failed}
+    <p class="small">Reading what's on this computer…</p>
+  {/if}
+</section>
+
+<style>
+  .saved-catalogs {
+    margin: 10px 0 22px;
+  }
+  .saved-catalogs h3 {
+    margin: 0 0 2px;
+  }
+  .saved-catalogs h4 {
+    margin: 16px 0 0;
+    font-size: 14px;
+  }
+  .cats {
+    list-style: none;
+    padding: 0;
+    margin: 10px 0 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    gap: 10px;
+    align-items: start;
+  }
+  .cat {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--app-pane-border);
+    border-radius: var(--gb-radius);
+    background: var(--app-inset);
+  }
+  .cat.have {
+    border-color: var(--gb-primary);
+  }
+  .cat-body {
+    flex: 1;
+    min-width: 0;
+  }
+  .cat-name {
+    font-weight: 600;
+  }
+  .cat-meta {
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .cat-used {
+    font-size: 12px;
+    color: var(--gb-text-muted, inherit);
+    margin-top: 2px;
+  }
+  .cat-actions {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .note.warn {
+    margin: 8px 0 0;
+    font-size: 13px;
+  }
+</style>

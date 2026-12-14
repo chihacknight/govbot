@@ -52,6 +52,13 @@ version and whether it is the app's own. The app, the CLI and the Claude extensi
   starts a second copy for each link, and `tauri-plugin-single-instance` hands it to the running window.
   A link is read strictly (`src/explorer/deepLink.ts`), and if the state isn't downloaded the app asks
   before downloading it. Links don't work from `tauri dev` on macOS (needs an installed bundle).
+- **Saved data catalogs** (`src/catalogs/`, `src-tauri/src/catalogs.rs`): Settings > Data lists every catalog of the
+  dashboards' registry (`catalogs/data.json`, see `DASHBOARDS.md`) that is on this computer, with its size,
+  freshness and the dashboards that use it, then the ones that can be added. Install, Update and Remove are
+  jobs; Remove first names the dashboards that would lose it. `catalogs.rs` is the one module for both kinds
+  of data: git and zip copies (legislation through the CLI, Chicago's council zip in `catalogs/chi_data.rs`)
+  and live ones fetched only by Rust and saved with their fetch time and address (`catalogs/exec_orders.rs`,
+  `catalogs/donors.rs`, `catalogs/elections.rs`). Its `query` is the dashboards' read API (`catalog_query`).
 - **Data:** jurisdictions and their repos come from the repo's `catalog.json` (`history` repos are
   the archive; `session` and `live` repos are the current session). What's downloaded, and its
   size, comes from `govbot clone --list --json --govbot-dir ~/govbot-workspace/govbot_data`. The page
@@ -168,9 +175,9 @@ they care about, read from data on this computer.
 - **Jobs and journey** (`src/jobs.ts`, `jobs.svelte.ts`, `JobsMenu.svelte`, `JourneyPanel.svelte`):
   every long command runs as a job from `src-tauri/src/jobs.rs`; the header menu lists them with
   Cancel and Retry, and the journey panel shows the current step.
-- **Money** (`Money.svelte`, `donors.rs`): FEC donors, one fetch at a time (the demo key allows
+- **Money** (`Money.svelte`, `catalogs/donors.rs`): FEC donors, one fetch at a time (the demo key allows
   about 10 calls an hour).
-- **Chicago** (`sources.rs`): a Chicago ward's alderperson is audited from the City Council's own
+- **Chicago** (`catalogs/chi_data.rs`): a Chicago ward's alderperson is audited from the City Council's own
   records; its tags are written under `state:il/place:chicago`.
 
 ## Home: executive branch
@@ -194,7 +201,7 @@ Treasurer; roster in `govbot_data/roster/executive/`, fetched by `govbot roster`
 ## Home: executive orders
 
 `src/home/ExecOrders.svelte` lists the newest federal executive orders that touch the person's
-issues (`exec_orders`, `src-tauri/src/exec_orders.rs`).
+issues (`exec_orders`, `src-tauri/src/catalogs/exec_orders.rs`).
 
 - **Source**: the Federal Register API (public domain, no key), the 200 newest executive orders.
 - **Matching**: the built-in issue keywords from `govbot issues --list`, matched with `govbot tag`'s

@@ -2,7 +2,7 @@
   // The Money row on a member of Congress's scorecard: what their campaign raised, the share
   // from PACs and from individuals, the top five PACs, and the top five
   // employers of individual donors, each with its FEC sources. Home fetches it once in the
-  // background (fec.svelte.ts); the row shows the saved copy (donors.rs), so a look costs no
+  // background (fec.svelte.ts); the row shows the saved copy (catalogs/donors.rs), so a look costs no
   // FEC call. Donors' names stay on the FEC's site; "Open on OpenSecrets" is theirs to read.
   import Credit from "../credits/Credit.svelte";
   import { invoke } from "@tauri-apps/api/core";
