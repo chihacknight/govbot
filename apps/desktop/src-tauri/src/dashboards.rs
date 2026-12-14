@@ -156,6 +156,25 @@ pub fn dashboard_folder(id: String) -> Result<String, String> {
     Ok(p.to_string_lossy().to_string())
 }
 
+/// Deletes one installed dashboard's folder. The id is checked, the folder must be a real folder
+/// (not a link) directly under `root`, and links inside it are removed, never followed.
+pub fn remove_in(root: &Path, id: &str) -> Result<(), String> {
+    if !valid_id(id) {
+        return Err("not a dashboard id".into());
+    }
+    let p = root.join(id);
+    let meta = std::fs::symlink_metadata(&p).map_err(|_| "that dashboard is not installed".to_string())?;
+    if !meta.is_dir() {
+        return Err("that dashboard is not a plain folder, so it was left alone".into());
+    }
+    std::fs::remove_dir_all(&p).map_err(|e| format!("could not delete the folder: {e}"))
+}
+
+#[tauri::command]
+pub async fn dashboard_remove(id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || remove_in(&dir(), &id)).await.map_err(|e| e.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,6 +238,27 @@ mod tests {
         assert_eq!(bad, ["x", "dir", "pipe"]);
         let _ = fs::remove_dir_all(&r);
         let _ = fs::remove_dir_all(&real);
+    }
+
+    #[test]
+    fn remove_deletes_the_folder_only() {
+        let r = scratch("remove");
+        put(&r, "a", r#"{"id":"a","name":"A"}"#);
+        put(&r, "b", r#"{"id":"b","name":"B"}"#);
+        assert!(remove_in(&r, "../x").is_err());
+        assert!(remove_in(&r, "gone").is_err());
+        remove_in(&r, "a").unwrap();
+        assert!(!r.join("a").exists() && r.join("b").exists());
+        #[cfg(unix)]
+        {
+            let keep = scratch("remove-keep");
+            fs::write(keep.join("f"), "x").unwrap();
+            std::os::unix::fs::symlink(&keep, r.join("link")).unwrap();
+            assert!(remove_in(&r, "link").is_err(), "a linked folder is refused");
+            assert!(keep.join("f").exists());
+            let _ = fs::remove_dir_all(&keep);
+        }
+        let _ = fs::remove_dir_all(&r);
     }
 
     #[test]
