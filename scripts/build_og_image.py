@@ -24,7 +24,7 @@ SIZE = (1200, 630)
 
 NAME = "Govbot"
 TITLE = ["Audit your", "Government"]
-VALUES = "Data You Can Trust  ·  P2P Citizen Powered  ·  Ethical AI"
+VALUES = ["Data You Can Trust", "P2P Citizen Powered", "Ethical AI"]
 FOOT = "getgovbot.org  ·  An open civic data project from ChiHackNight"
 
 BG, BG2, TEXT, MUTED, BLUE = "#080B12", "#0F1A33", "#F4F5F7", "#A9B2C3", "#4C7DFF"
@@ -55,12 +55,12 @@ def build(out: Path = OUT) -> None:
     cmd = [convert,
            # Dark background with a soft blue glow, flattened so nothing is transparent.
            "-size", f"{w}x{h}", f"radial-gradient:{BG2}-{BG}", "-alpha", "off", "-gravity", "NorthWest",
-           # Left: Erin's Govbot with the name under it. Right: the slogan, the values, the address.
-           "(", str(ART), "-resize", "x400", ")", "-geometry", "+125+40", "-composite",
-           "-font", serif, "-fill", TEXT, "-pointsize", "80", "-annotate", "+150+452", NAME,
-           "-font", serif, "-fill", TEXT, "-pointsize", "88", "-interline-spacing", "-10", "-annotate", "+596+112", "\n".join(TITLE), "-interline-spacing", "0",
-           "-font", sans, "-fill", MUTED, "-pointsize", "22", "-annotate", "+600+318", VALUES,
-           "-font", sans_bold, "-fill", BLUE_HI, "-pointsize", "46", "-annotate", "+600+466", "getgovbot.org",
+           # Left: Erin's Govbot, the name and the address under it. Right: the slogan and the values.
+           "(", str(ART), "-resize", "x370", ")", "-geometry", "+130+40", "-composite",
+           "-font", serif, "-fill", TEXT, "-pointsize", "80", "-annotate", "+142+418", NAME,
+           "-font", sans_bold, "-fill", BLUE_HI, "-pointsize", "38", "-annotate", "+160+512", "getgovbot.org",
+           "-font", serif, "-fill", TEXT, "-pointsize", "88", "-interline-spacing", "-10", "-annotate", "+596+118", "\n".join(TITLE), "-interline-spacing", "0",
+           "-font", sans, "-fill", "#C9D1E0", "-pointsize", "32", "-interline-spacing", "8", "-annotate", "+600+340", "\n".join(VALUES), "-interline-spacing", "0",
            "-strip", "-colors", "256", "-define", "png:compression-level=9", f"PNG8:{out}"]
     subprocess.run(cmd, check=True)
 
