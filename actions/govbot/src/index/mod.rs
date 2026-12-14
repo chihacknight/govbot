@@ -17,6 +17,10 @@ use std::path::Path;
 /// for as long as HEAD stays. `None` then (and with no HEAD): read the files, save nothing.
 /// Callers check again after reading, so a write that starts meanwhile isn't saved either.
 pub fn files_commit(repo_dir: &Path) -> Option<String> {
+    // Any platform: a pull or clone is writing the files, or was stopped while it did.
+    if repo_dir.join(".git").join(crate::checkout::WRITING).exists() {
+        return None;
+    }
     let head = crate::query::scan::head_commit_id(repo_dir)?;
     match std::fs::read_to_string(repo_dir.join(".git").join(crate::checkout::MARKER)) {
         Ok(written) => (written.trim() == head).then_some(head),
@@ -87,6 +91,12 @@ mod files_commit_tests {
     fn a_checkout_is_its_head() {
         let dir = tempfile::tempdir().unwrap();
         let head = commit(&git2::Repository::init(dir.path()).unwrap());
+        assert_eq!(files_commit(dir.path()), Some(head.clone()));
+        // A pull or clone writing the files, or stopped while it did (`checkout::WRITING`).
+        let writing = dir.path().join(".git").join(crate::checkout::WRITING);
+        std::fs::write(&writing, "1").unwrap();
+        assert_eq!(files_commit(dir.path()), None);
+        std::fs::remove_file(&writing).unwrap();
         assert_eq!(files_commit(dir.path()), Some(head));
     }
 
