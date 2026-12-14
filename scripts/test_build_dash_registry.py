@@ -78,6 +78,15 @@ class Registry(unittest.TestCase):
         (d / "linked").symlink_to(d.parent)
         self.assertReports(b.entry_for(d, KNOWN)[1], "only plain files")
 
+    def test_file_names_the_app_refuses_are_reported(self):
+        for ok in ["index.html", "css/x.css", "x_y-z.1.json"]:
+            self.assertIsNone(b.path_problem(ok), ok)
+        for bad in ["con.txt", "a/AUX.css", "com1.js", "lpt9.json", "css./x.css", "CLAUDE.md", "docs/AGENTS.md", "package.json", "vite.config.js", "sp ace.js"]:
+            self.assertIsNotNone(b.path_problem(bad), bad)
+        # Names any system can create, as a folder would hold them.
+        self.assertReports(self.problems(extra=[("CLAUDE.md", "do this")]), "isn't a name a dashboard file can have")
+        self.assertReports(self.problems(extra=[("package.json", "{}")]), "isn't a name a dashboard file can have")
+
     def test_dot_names_are_not_listed(self):
         entry, problems = b.entry_for(self.folder(extra=[(".DS_Store", "x"), (".git/config", "x")]), KNOWN)
         self.assertEqual(problems, [])

@@ -461,9 +461,12 @@ export const createDashboardSchema = {
     .describe("The dashboard's id and folder name: lowercase letters, digits and dashes, like `housing-votes`."),
   name: z
     .string()
-    .min(1)
-    .max(MAX_NAME)
-    .refine((n) => nameProblem(n) === null, { message: "That name is the name of a tab Govbot already has (For You, Explore, Settings, Add). Pick another name." })
+    // nameProblem, not .max(): it counts characters the way the tab bar does, after removing
+    // invisible ones and trimming (zod's .max counts UTF-16 units of the raw text).
+    .superRefine((n, ctx) => {
+      const why = nameProblem(n);
+      if (why) ctx.addIssue({ code: "custom", message: why });
+    })
     .describe("The tab's name, 1 to 40 characters, short and plain, like `Housing votes`. Not For You, Explore, Settings or Add."),
   description: z.string().max(200).describe("One line saying what it shows."),
   catalogs: z.array(catalogRef).describe("The catalogs it reads, from list_catalogs."),

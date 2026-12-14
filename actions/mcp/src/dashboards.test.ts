@@ -21,10 +21,13 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { z } from "zod";
+
 import {
   catalogs,
   checkDashboard,
   createDashboard,
+  createDashboardSchema,
   dashboardDir,
   idProblem,
   MAX_ENTRIES,
@@ -275,6 +278,12 @@ test("create_dashboard makes the folder and manifest, and never touches an exist
   assert.equal(await named("Explore"), true, "a built-in tab's name");
   assert.equal(await named("x".repeat(41)), true, "over 40 characters");
   assert.equal(await named("   "), true);
+  // The input schema counts as the tab bar does: 40 characters after trimming, not UTF-16 units.
+  const nameOk = (name: string) => z.object(createDashboardSchema).shape.name.safeParse(name).success;
+  assert.equal(nameOk("🏠".repeat(40)), true, "40 characters that are 80 UTF-16 units");
+  assert.equal(nameOk(` ${"x".repeat(40)} `), true, "spaces around are trimmed");
+  assert.equal(nameOk("x".repeat(41)), false);
+  assert.equal(nameOk("Ex\u200Bplore"), false, "an invisible character doesn't hide a built-in name");
   assert.equal((await createDashboard({ ...args, id: "../up" })).isError, true);
   assert.equal(existsSync(join(ws, "up")), false);
 });

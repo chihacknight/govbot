@@ -13,6 +13,8 @@ Checks, beyond the schema (schemas/govbot.dashboards.registry.schema.json):
   * every catalog it names is in catalogs/data.json;
   * govbot.js and govbot.css are byte for byte the SDK's (apps/desktop/dashboards/sdk/);
   * the entry page exists; only plain files of the allowed kinds, no dot-names, no links;
+  * every file name is one the app takes (path_problem, as Desktop's dashboards::path_problem:
+    no Windows device names like con.txt, no trailing dot, no CLAUDE.md, AGENTS.md or build-tool files);
   * at most 200 files, 2 MiB a file and 10 MiB a dashboard (the app's download limits).
 `govbot dash check` on each folder runs in actions/govbot/tests/dash_check.rs.
 """
@@ -38,6 +40,27 @@ BUILT_IN_NAMES = {"for you", "explore", "settings", "add", "+"}
 ALLOWED_EXT = {".html", ".css", ".js", ".json", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".txt", ".md"}
 MAX_FILES, MAX_FILE, MAX_TOTAL = 200, 2 * 1024 * 1024, 10 * 1024 * 1024
 SDK_FILES = ["govbot.js", "govbot.css"]
+# As Desktop's dashboards.rs INSTRUCTION_NAMES and tool_file.
+INSTRUCTION_NAMES = {"claude.md", "claude.local.md", "agents.md", "gemini.md", "request.md", "govbot_way.md", "dashboards.md"}
+TOOL_FILES = {"package.json", "node_modules", "deno.json", "composer.json", "nodemon.json", "requirements.txt"}
+PART_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def path_problem(rel):
+    """Why a file can't be in a dashboard, or None: the rule Desktop's dashboards::path_problem
+    holds every dashboard file to (the app refuses the whole dashboard otherwise)."""
+    if not rel or len(rel) > 120:
+        return "the path is empty or longer than 120 characters"
+    for part in rel.split("/"):
+        lower = part.lower()
+        stem = lower.split(".")[0]
+        reserved = stem in {"con", "prn", "aux", "nul"} or (stem[:3] in {"com", "lpt"} and len(stem) == 4 and stem[3].isdigit())
+        tool = lower in TOOL_FILES or lower.startswith(("gulpfile.", "gruntfile.", "jakefile.")) or any(
+            lower.endswith(f"{sep}{word}.{ext}") for sep in ".-" for word in ("config", "conf") for ext in ("js", "mjs", "json")
+        )
+        if not PART_RE.match(part) or part.startswith(".") or part.endswith(".") or reserved or lower in INSTRUCTION_NAMES or tool:
+            return f"{part!r} isn't a name a dashboard file can have (Windows device names, a trailing dot, instruction and build-tool files are refused)"
+    return None
 
 
 def files_of(folder):
@@ -79,6 +102,10 @@ def entry_for(folder, known_catalogs):
     for rel, path in files_of(folder):
         if path.is_symlink() or not path.is_file():
             problems.append(f"{where}/{rel}: only plain files (no links or folders of links)")
+            continue
+        why = path_problem(rel)
+        if why:
+            problems.append(f"{where}/{rel}: {why}")
             continue
         if path.suffix.lower() not in ALLOWED_EXT:
             problems.append(f"{where}/{rel}: a {path.suffix or 'no'} extension is not allowed in a dashboard")

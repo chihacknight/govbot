@@ -82,17 +82,14 @@ pub struct Entry {
     pub size: u64,
 }
 
-/// A file's path as the registry may give it: `a/b.css`, no dot-names, no `..`, no backslash or
-/// `:`, only letters, digits, `_`, `-` and `.`, and an allowed extension.
+/// A file's path as the registry may give it: `a/b.css`, a name any dashboard file may have
+/// (`dashboards::path_problem`), and an allowed extension.
 pub fn path_ok(p: &str) -> bool {
-    if p.is_empty() || p.len() > 120 {
-        return false;
-    }
-    let segments_ok = p.split('/').all(|s| {
-        !s.is_empty() && !s.starts_with('.') && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
-    });
+    // The rule every dashboard file name follows (`dashboards::path_problem`: no dot names, no
+    // Windows device names like `con.txt`, no trailing dot, no instruction or build-tool files),
+    // plus the kinds of file Add takes.
     let ext = p.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    segments_ok && p.contains('.') && EXTENSIONS.contains(&ext.as_str())
+    dashboards::path_problem(p).is_none() && p.contains('.') && EXTENSIONS.contains(&ext.as_str())
 }
 
 fn text_of(v: &Value, key: &str, max: usize) -> Option<String> {
@@ -701,6 +698,11 @@ mod tests {
             assert!(path_ok(ok), "{ok}");
         }
         for bad in ["", "../x.js", "/etc/x.js", "a/../b.js", "a\\b.js", ".hidden.js", "a/.b.js", "c:evil.js", "run.exe", "noext", "a//b.js", "sp ace.js", &format!("{}.js", "a".repeat(120))] {
+            assert!(!path_ok(bad), "{bad}");
+        }
+        // What a dashboard folder may not hold anywhere (dashboards::path_problem): Windows device
+        // names, a trailing dot, files Claude Code or a build tool would act on.
+        for bad in ["con.txt", "a/AUX.css", "com1.js", "lpt9.json", "css./x.css", "CLAUDE.md", "docs/AGENTS.md", "package.json", "vite.config.js"] {
             assert!(!path_ok(bad), "{bad}");
         }
     }
