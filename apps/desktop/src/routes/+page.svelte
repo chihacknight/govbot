@@ -1189,12 +1189,16 @@
   /* For You | Explore | dashboards | +, a segmented switch in the header. */
   .views {
     display: flex;
-    flex-wrap: nowrap;
+    /* Sized to its tabs (no shrinking), so the header drops the whole row to its own line when it
+       doesn't fit; there, at most the header's width, the tabs wrap instead of running off. */
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    justify-content: center;
     min-width: 0;
     max-width: 100%;
     gap: 2px;
     padding: 3px;
-    border-radius: var(--gb-radius-pill);
+    border-radius: 22px; /* a pill when one row, still tidy when the tabs wrap */
     background: var(--app-inset);
     border: 1px solid var(--gb-border);
   }
