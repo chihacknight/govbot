@@ -1,9 +1,6 @@
-//! Bill text for the passage index behind `govbot index bills` (being built; see
-//! `actions/rag/docs/design.md` §3.1): read each version's extracted text, clean it, and
-//! (in later steps) chunk it and index it for `govbot query passages`.
-//!
-//! The Go code in `actions/rag/` is the reference: each file here names the Go file it ports,
-//! and the Go eval harness checks the two give the same results.
+//! Bill text for the passage index behind `govbot index bills`: read each bill's extracted
+//! text, clean it, chunk it into passages and index them (keywords, then vectors) for
+//! `govbot query passages`.
 
 pub mod bm25;
 pub mod build;

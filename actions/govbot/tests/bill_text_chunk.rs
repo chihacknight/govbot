@@ -1,9 +1,8 @@
-//! The Rust chunker must make exactly the passages the Go reference makes
-//! (`actions/rag/internal/chunk`). The goldens are Go's `chunk.Split` output, default options,
-//! for the two Wyoming HB0002 versions after cleaning; they were written once by a throwaway
-//! Go test that called `corpus.LoadCleanedText` then `chunk.Split` and saved the result as JSON.
-//! A difference here means the two have drifted: fix the code, don't regenerate the golden
-//! unless the Go chunker changed on purpose.
+//! The chunker on the real Wyoming HB0002 (2026), both versions, cleaned, default options,
+//! against golden files. A difference is a change in what gets indexed: fix the code, or, when
+//! the change is on purpose, rewrite the goldens with
+//! `UPDATE_GOLDENS=1 cargo test --test bill_text_chunk`, read their diff, and bump
+//! `chunk::CHUNKER_VERSION` so built indexes are rebuilt.
 
 use std::path::{Path, PathBuf};
 
@@ -23,9 +22,17 @@ fn check(version: &str) {
         session: "2026".into(),
     };
     let got = split(&text, &id, Options::default());
+    let path = fixture(&format!("{version}_chunks.golden.json"));
+    if std::env::var_os("UPDATE_GOLDENS").is_some() {
+        let rows: Vec<Value> = got
+            .iter()
+            .map(|c| serde_json::json!({"Text": c.text, "Body": c.body, "Section": c.section, "Index": c.index, "WordCount": c.word_count}))
+            .collect();
+        std::fs::write(&path, serde_json::to_string_pretty(&rows).unwrap() + "\n").unwrap();
+        return;
+    }
 
-    let golden: Value =
-        serde_json::from_str(&std::fs::read_to_string(fixture(&format!("{version}_chunks.golden.json"))).unwrap()).unwrap();
+    let golden: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let want = golden.as_array().unwrap();
     assert_eq!(got.len(), want.len(), "{version}: number of chunks");
     for (g, w) in got.iter().zip(want) {
@@ -39,11 +46,11 @@ fn check(version: &str) {
 }
 
 #[test]
-fn wy_hb0002_introduced_matches_go() {
+fn wy_hb0002_introduced() {
     check("wy_hb0002");
 }
 
 #[test]
-fn wy_hb0002_enrolled_matches_go() {
+fn wy_hb0002_enrolled() {
     check("wy_hb0002_enrolled");
 }

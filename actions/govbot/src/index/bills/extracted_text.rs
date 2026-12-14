@@ -1,9 +1,6 @@
 //! Reads one `*_extracted.txt` file: the header block govbot's extraction step writes, then the
 //! bill body.
 //!
-//! Ported from `actions/rag/internal/corpus/extractedtext.go`; behaviour must stay identical,
-//! because the Go eval harness is the accuracy yardstick for this index.
-//!
 //! Every extracted file seen (Wyoming/PDF, Illinois/HTML, Congress/XML) starts with the same
 //! header before a `====` rule:
 //!
@@ -49,8 +46,8 @@ enum Field {
     VisualMarkup,
 }
 
-/// Reads and parses one file. Invalid UTF-8 is replaced with U+FFFD (Go keeps the raw bytes;
-/// extracted files are UTF-8, so this never differs in practice).
+/// Reads and parses one file. Invalid UTF-8 is replaced with U+FFFD (extracted files are UTF-8,
+/// so in practice nothing is replaced).
 pub fn read(path: &Path) -> std::io::Result<ExtractedText> {
     let raw = std::fs::read(path)?;
     Ok(parse(&String::from_utf8_lossy(&raw)))
@@ -157,7 +154,7 @@ pub fn parse(raw: &str) -> ExtractedText {
     }
 }
 
-/// Lines as Go's `bufio.ScanLines` gives them: split on `\n`, one trailing `\r` dropped from
+/// Lines: split on `\n`, one trailing `\r` dropped from
 /// each, and no empty last line after a final `\n`. (Rust's `str::lines` differs on a last line
 /// ending in a lone `\r`, so it isn't used.)
 fn scan_lines(raw: &str) -> impl Iterator<Item = &str> {

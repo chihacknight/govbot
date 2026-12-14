@@ -17,8 +17,8 @@
 //!    The top [`DEPTH`] of each are fused by **Reciprocal Rank Fusion** (RRF): a passage at rank r
 //!    in a list earns weight/(60 + r) from it, the meaning list's weight being 2. The fusion is
 //!    done per bill (a bill's rank in a list is the rank of its best passage), so each bill comes
-//!    back once, as its passage fused highest. These are the settings the Go prototype measured
-//!    best overall (`actions/rag/docs/design.md`, Phase 6).
+//!    back once, as its passage fused highest. These settings measured best overall on question
+//!    sets over Illinois, California, Congress and Wyoming (Dec 2026).
 //!
 //!    Repos with no vectors yet are searched by BM25 alone inside the fusion (their passages
 //!    can only earn the BM25 share), and a caveat says so. With no vectors anywhere, or no
@@ -372,7 +372,7 @@ fn bill_of(s: &Source, doc: u32) -> u32 {
     bills.partition_point(|b| b.first_doc <= doc).saturating_sub(1) as u32
 }
 
-/// Reciprocal Rank Fusion of ranked lists of keys, as the Go prototype's `FuseRRFWeighted`:
+/// Weighted Reciprocal Rank Fusion of ranked lists of keys:
 /// a key at rank r (1-based, its first place in the list) earns weight/(k + r). Best first; a
 /// tie goes to the key ranked better in the first list, then the second (a missing rank is
 /// worst).
@@ -599,7 +599,7 @@ mod tests {
         rank_bm25(sources, &terms, &all).unwrap().into_iter().map(|h| (h.source, h.doc, h.bm25.unwrap())).collect()
     }
 
-    /// Go's hand-worked example: documents "rent", "rent rent", "other"; N = 3, average
+    /// A hand-worked example: documents "rent", "rent rent", "other"; N = 3, average
     /// length 4/3, "rent" in 2 of them. The expected numbers come from the formula written out.
     #[test]
     fn scores_match_the_formula_worked_by_hand() {
@@ -639,9 +639,9 @@ mod tests {
         (a - b).abs() < 1e-12
     }
 
-    /// The cases of the Go prototype's rrf_test.go, at k = 60.
+    /// Worked cases at k = 60.
     #[test]
-    fn rrf_matches_the_go_prototype() {
+    fn rrf_matches_worked_cases() {
         let one = [1.0, 1.0];
         // Being in both lists beats topping one.
         let got = rrf(&[vec!["x", "shared"], vec!["y", "shared"]], &one);

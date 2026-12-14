@@ -1,9 +1,7 @@
 //! Cleans a bill's extracted body: strips PDF line numbers and repeated page headers/footers,
 //! then rejoins hard-wrapped lines into paragraphs.
 //!
-//! Ported from `actions/rag/internal/corpus/clean.go` and checked against its golden files
-//! byte for byte (`tests/fixtures/bill_text/`). Change both together, or the Go eval stops
-//! measuring what this index does.
+//! Checked byte for byte against golden files of real Wyoming text (`tests/bill_text_clean.rs`).
 //!
 //! Detection is generic (it reads the text, not the state or media type). Verified on Wyoming
 //! (PDF: every line numbered, numbering restarts each page), Illinois (HTML) and Congress (XML),
@@ -99,9 +97,9 @@ fn is_bare_digits(s: &str) -> bool {
     (1..=3).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Go's `^(\d{1,3})(?:\s+(.*))?$` on a trimmed line: 1 to 3 ASCII digits, then either the end
-/// or ASCII whitespace and the rest. Returns the rest ("" for a bare number), or `None` when the
-/// line doesn't match. RE2's `\d` and `\s` are ASCII only, hence the hand-written match.
+/// `^(\d{1,3})(?:\s+(.*))?$` on a trimmed line, ASCII only: 1 to 3 ASCII digits, then either the
+/// end or ASCII whitespace and the rest. Returns the rest ("" for a bare number), or `None` when
+/// the line doesn't match. Hand-written because Rust's `\d` and `\s` are Unicode.
 fn line_number_prefix(s: &str) -> Option<&str> {
     let digits = s.bytes().take_while(u8::is_ascii_digit).count();
     if !(1..=3).contains(&digits) {

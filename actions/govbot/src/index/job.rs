@@ -32,7 +32,8 @@ use super::store::{self, IndexKind};
 use crate::contribute_daemon::append_event;
 
 const LOCK: &str = "index.lock";
-/// About the most memory one repo's build uses (measured: see design.md, Phase 10c).
+/// About the most memory one repo's build uses (measured Dec 2026: ~104 MB for one job, ~55 MB
+/// more per extra job).
 pub const JOB_BYTES: u64 = 128 << 20;
 /// More repos at once than this gains little: a big state's build is one long repo, and the
 /// rest wait on the disk.

@@ -4,7 +4,7 @@
 //! A vector is 384 numbers the embedding model (all-MiniLM-L6-v2, the one `govbot tag` uses)
 //! computes from a text, so that texts about the same thing get vectors pointing the same way.
 //! Every document of an index gets one: a passage from its identity line and its text, an
-//! identity document from itself ([`embed_text`], the same text the Go prototype embedded).
+//! identity document from itself ([`embed_text`]).
 //!
 //! They live in the index's own folder, beside the keyword files:
 //!
@@ -102,14 +102,10 @@ pub fn embedder_for_build(data_dir: &Path, threads: Option<usize>) -> Result<Box
 }
 
 /// The embedder for a search: as [`embedder_for_build`], but never downloads (`None` when the
-/// model isn't there). `GOVBOT_EMBEDDER=none` gives `None` too, so the answer is BM25 alone
-/// (the accuracy checks compare that with the Go prototype's BM25).
+/// model isn't there).
 pub fn embedder_for_search(data_dir: &Path) -> Result<Option<Box<dyn Embedder>>> {
     if fake_requested() {
         return Ok(Some(Box::new(FakeEmbedder)));
-    }
-    if std::env::var("GOVBOT_EMBEDDER").is_ok_and(|v| v == "none") {
-        return Ok(None);
     }
     Ok(OnnxEmbedder::load_if_present(data_dir)?.map(|e| Box::new(e) as Box<dyn Embedder>))
 }
@@ -165,7 +161,7 @@ pub struct VectorMeta {
 
 /// The text a document's vector is made from: an identity document's own line, or a passage's
 /// identity line (with its section) then its text, so a passage found alone still says what bill
-/// it is from. The same as the Go prototype's `Doc.EmbedText`.
+/// it is from.
 pub fn embed_text(index: &Bm25Index, doc: u32) -> Result<String> {
     let d = index.doc(doc)?;
     if d.kind == DocKind::Identity {
@@ -336,8 +332,8 @@ impl Ord for Worst {
     }
 }
 
-/// The dot product of `query` and a row of little-endian f32 bytes, summed in four lanes as the
-/// Go prototype did (so equal vectors give equal scores, to the last bit).
+/// The dot product of `query` and a row of little-endian f32 bytes, summed in four lanes (a
+/// fixed order, so equal vectors always give equal scores, to the last bit).
 fn dot(query: &[f32], row: &[u8]) -> f32 {
     let x = |i: usize| f32::from_le_bytes([row[i * 4], row[i * 4 + 1], row[i * 4 + 2], row[i * 4 + 3]]);
     let (mut s0, mut s1, mut s2, mut s3) = (0f32, 0f32, 0f32, 0f32);

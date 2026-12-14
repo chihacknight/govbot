@@ -1,11 +1,10 @@
 //! Finds each bill's text and picks the one version to index.
 //!
-//! Ported from `actions/rag/internal/corpus/{walk,classify,metadata}.go`, with one deliberate
-//! difference: bills are found with govbot's own scanner ([`scan::for_each_bill_in`]), not a
-//! walk of every `metadata.json`. That scanner already skips a session another repo also holds
-//! (the current-session repos `il-104th`, `ca-20252026` ... repeat sessions of
-//! `<state>-legislation`; the Go walker indexed those bills twice), reads the Windows folder
-//! names, and finds the commit for citations even in partial clones.
+//! Bills are found with govbot's own scanner ([`scan::for_each_bill_in`]), not a walk of every
+//! `metadata.json`: it skips a session another repo also holds (the current-session repos
+//! `il-104th`, `ca-20252026` ... repeat sessions of `<state>-legislation`, and a walk would index
+//! those bills twice), reads the Windows folder names, and finds the commit for citations even
+//! in partial clones.
 //!
 //! A bill folder holds every version the state published, amendments mixed in, named however
 //! that state's scraper names files:
@@ -22,7 +21,7 @@
 //! every state, so versions are classified by that note, never by file name.
 //!
 //! When the repos move to the lean layout (`substance.jsonl`, originals on a `files` branch),
-//! a second reader of bill text goes here (design.md §3.2).
+//! a second reader of bill text goes here.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -56,7 +55,7 @@ pub struct BillText {
 
 impl BillText {
     /// The session as `metadata.json` names it, else the folder's name (they agree in every repo
-    /// checked, Dec 2026; the Go index keys on the metadata field).
+    /// checked, Dec 2026).
     pub fn session(&self) -> String {
         self.record
             .metadata

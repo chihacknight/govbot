@@ -1,8 +1,5 @@
 //! The one rule for turning text into search terms, used both to build the BM25 index and to
 //! read a query, so the two sides can never disagree.
-//!
-//! Ported from `actions/rag/internal/tokenize/tokenize.go`; it must stay identical, or the Rust
-//! index would hold different terms from the Go one the eval measures.
 
 /// Lowercase terms split on every character that isn't an ASCII letter or digit.
 ///
@@ -10,9 +7,8 @@
 /// "APPOINT-Trenton TABER" (PR #122); here that is `appoint`, `trenton`, `taber`, none of
 /// which equals `rent`.
 ///
-/// Only ASCII letters and digits count, as in Go: an accented letter splits a word
-/// ("café" gives `caf`). Changing that changes the index, so it happens in Go and Rust together
-/// or not at all.
+/// Only ASCII letters and digits count: an accented letter splits a word ("café" gives `caf`).
+/// Changing that changes every index's terms, so bump `bm25::FORMAT` with it.
 pub fn tokenize(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|t| !t.is_empty())
@@ -32,7 +28,7 @@ mod tests {
             ("", &[]),
             ("   ", &[]),
             ("co-owner's rights", &["co", "owner", "s", "rights"]),
-            // Same as Go: only ASCII letters are word characters.
+            // Only ASCII letters are word characters.
             ("café über", &["caf", "ber"]),
             ("§16-13-101.", &["16", "13", "101"]),
         ];

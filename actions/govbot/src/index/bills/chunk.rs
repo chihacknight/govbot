@@ -1,8 +1,8 @@
 //! Splits a bill's cleaned text into overlapping passages small enough for the embedding
 //! model, each prefixed with enough identity to make sense when retrieved alone.
 //!
-//! Ported from `actions/rag/internal/chunk/chunk.go`; the Wyoming HB0002 chunks the Go code
-//! makes are checked exactly in `tests/bill_text_chunk.rs`. Change both together.
+//! The Wyoming HB0002 passages are checked exactly in `tests/bill_text_chunk.rs` (a deliberate
+//! change rewrites its goldens with `UPDATE_GOLDENS=1` and bumps [`CHUNKER_VERSION`]).
 
 use std::sync::LazyLock;
 
@@ -83,16 +83,15 @@ pub const DEFAULT_OVERLAP_WORDS: usize = 22;
 /// for unchanged passages are kept). 2: the overlap never carries more than `overlap_words`.
 pub const CHUNKER_VERSION: u32 = 2;
 
-/// The documented defaults, overlap included. (In Go the zero value meant "no overlap" and
-/// the index was built that way for a long time by mistake; here `default()` is the defaults.)
+/// The documented defaults, overlap included.
 impl Default for Options {
     fn default() -> Self {
         Options { target_words: DEFAULT_TARGET_WORDS, overlap_words: DEFAULT_OVERLAP_WORDS }
     }
 }
 
-// The three heading patterns. Go's RE2 treats \d, \s and \b as ASCII, so they are spelled out
-// as ASCII here (Rust's are Unicode by default).
+// The three heading patterns, spelled out as ASCII (Rust's \d, \s and \b are Unicode by
+// default).
 
 /// "Section 1.", "Section 2", and Illinois's "Section 805-575." (without the `-575` part the
 /// label lost what identifies the provision). Case-insensitive.
@@ -235,8 +234,7 @@ fn split_paragraphs(text: &str) -> Vec<&str> {
 /// `overlap_words`, so the overlap starts at a paragraph and keeps sentences whole. When even
 /// the last paragraph is longer than that, its last `overlap_words` words instead. Never more
 /// than `overlap_words`: carrying a whole long paragraph made windows of up to twice the
-/// target, past the embedding model's 256-token limit (design.md §4.3). Same as Go's
-/// `tailOverlap`.
+/// target, past the embedding model's 256-token limit.
 fn tail_overlap<'a>(pending: &[&'a str], overlap_words: usize) -> (Vec<&'a str>, usize) {
     if overlap_words == 0 || pending.is_empty() {
         return (Vec::new(), 0);
@@ -255,7 +253,7 @@ fn tail_overlap<'a>(pending: &[&'a str], overlap_words: usize) -> (Vec<&'a str>,
     (pending[start..].to_vec(), total)
 }
 
-/// `p` from the start of its `n`-th word from the end, spacing kept as it is (Go's `lastWords`).
+/// `p` from the start of its `n`-th word from the end, spacing kept as it is.
 fn last_words(p: &str, n: usize) -> &str {
     let words: Vec<&str> = p.split_whitespace().collect();
     if words.len() <= n {
@@ -417,7 +415,7 @@ mod tests {
     #[test]
     fn overlap_never_overfills_a_window() {
         // Paragraphs longer than the overlap but within the target: carrying a whole one over
-        // used to make windows of nearly twice the target (design.md §4.3). Go has the same test.
+        // used to make windows of nearly twice the target.
         let para = vec!["word"; 90].join(" ");
         let text = format!("Section 1. Test.\n\n{}", vec![para.as_str(); 4].join("\n\n"));
         let id = Identity { bill_id: "HB0001".into(), ..Default::default() };

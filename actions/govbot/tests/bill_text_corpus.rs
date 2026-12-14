@@ -1,7 +1,6 @@
 //! Finding each bill's text and picking its version, on a small data folder laid out like the
-//! real repos. Ported from `actions/rag/internal/corpus/walk_test.go`, plus the case the Go
-//! walker got wrong: a session held by both `il-legislation` and the session pair `il-104th`
-//! is read once, from the pair.
+//! real repos, including a session held by both `il-legislation` and the session pair
+//! `il-104th`, which is read once, from the pair.
 
 use std::path::Path;
 
