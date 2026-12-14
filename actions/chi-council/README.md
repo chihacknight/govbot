@@ -18,7 +18,9 @@ workflow in govbot.
   [Wards (2023 map)](https://data.cityofchicago.org/d/p293-wvbd) dataset. Each night the
   alderpersons are also checked against the city's
   [Ward Offices](https://data.cityofchicago.org/d/htai-wnw4) list, and any ward that differs is
-  reported in the workflow run (the roster itself still comes from DataMade).
+  reported in the workflow run (the roster itself still comes from DataMade). When a ward's term
+  has ended and DataMade doesn't have the next one yet (as when a new council is seated), the
+  roster keeps the last alderperson, with that term's end, and the run warns about each such ward.
 
 ## Layout
 

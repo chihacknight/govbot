@@ -117,6 +117,39 @@ insert into personvote values ('1','yes','Quinn, Marty','','ocd-vote/v1','ocd-pe
     assert m.round_coords([[1.123456789, 2.1], [3.0, 4.987654321]]) == [[1.12346, 2.1], [3.0, 4.98765]]
 
 
+
+def test_a_new_council_datamade_has_not_recorded_keeps_the_last_roster_and_warns(monkeypatch, tmp_path):
+    """2027-05-17: every 2023-2027 term has ended. A ward DataMade hasn't caught up on keeps its last
+    alderperson (as the last roster had), the build goes on, and the job summary says so."""
+    db = tmp_path / "c.db"
+    c = sqlite3.connect(db)
+    c.executescript(SCHEMA)
+    for w in range(1, 51):
+        c.execute("insert into post values (?,?,'Alderman','d')", (f"w{w}", f"Ward {w}"))
+        c.execute("insert into person values (?,?,'')", (f"p{w}", f"Alder{w}, Ann"))
+        c.execute("insert into membership values (?,?,?,'2023-05-15','2027-05-16')", (f"m{w}", f"p{w}", f"w{w}"))
+    c.execute("insert into person values ('old7','Older, Otto','')")
+    c.execute("insert into membership values ('o7','old7','w7','2019-05-20','2023-05-14')")
+    # DataMade has the new council's member for ward 7 only.
+    c.execute("insert into person values ('new7','Newer, Nia','')")
+    c.execute("insert into membership values ('n7','new7','w7','2027-05-17','2031-05-18')")
+    c.commit()
+    c.close()
+    assert not any(a["held_over"] for a in m.current_alders(db, "2027-05-16")), "the last day of the term: all current"
+    alders = {a["ward"]: a for a in m.current_alders(db, "2027-05-17")}
+    assert len(alders) == 50
+    assert alders[7]["name"] == "Nia Newer" and not alders[7]["held_over"], "a recorded new term wins"
+    assert alders[8]["name"] == "Ann Alder8" and alders[8]["held_over"] and alders[8]["term_end"] == "2027-05-16", "the last term, not an older one"
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    m.warn_held_over(list(alders.values()), "2027-05-17")
+    text = summary.read_text()
+    assert "49 ward(s) have no current alderperson" in text and "- Ward 8: Ann Alder8, term ended 2027-05-16" in text and "Ward 7:" not in text
+    r = m.roster_json([alders[8]], "t")["people"][0]
+    assert r["end"] == "2027-05-16" and "held_over" not in r, "readers see the ended term by its end date"
+
+
 if __name__ == "__main__":
     test_convert()
     print("ok")

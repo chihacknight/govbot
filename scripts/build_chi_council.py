@@ -30,6 +30,7 @@ import argparse
 import collections
 import datetime
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -233,22 +234,26 @@ def seated_since(terms: list[tuple[str, str]], start: str) -> str:
 
 
 def current_alders(db_path: Path, today: str) -> list[dict]:
-    """The seated ward aldermen: ward, name, photo and OCD ids (people.json style), ordered by ward."""
+    """The seated ward aldermen: ward, name, photo and OCD ids (people.json style), ordered by ward.
+
+    A ward whose last term has ended with no new one in DataMade's database yet (DataMade lagging
+    behind a new council, as on 2027-05-17) keeps that last alderperson, marked "held_over": the
+    roster stays as it was rather than the build failing. main() warns about each one."""
     db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
+    # A term counts through its end date, its last day (DataMade's 2027-05-16 for the 2023 council).
     rows = db.execute("select p.id pid, p.name, p.image, po.label, po.division_id, m.start_date, m.end_date from membership m "
                       "join person p on p.id=m.person_id join post po on po.id=m.post_id "
-                      "where po.role='Alderman' and coalesce(nullif(m.end_date,''),'9999')>? and coalesce(nullif(m.start_date,''),'0000')<=? "
+                      "where po.role='Alderman' and coalesce(nullif(m.end_date,''),'9999')>=? and coalesce(nullif(m.start_date,''),'0000')<=? "
                       "order by coalesce(m.start_date,''), p.id", (today, today)).fetchall()  # latest start last, so a mid-term replacement wins the ward
     out = {}
-    for r in rows:
-        digits = re.sub(r"\D", "", r["label"] or "")
-        if not digits:
-            raise SystemExit(f"error: post label {r['label']!r} has no ward number")
-        ward = int(digits)
-        out[ward] = {"ward": ward, "name": display_name(r["name"]), "sort_name": r["name"], "ocd_id": r["pid"], "photo": r["image"] or "",
-                     "division_id": r["division_id"], "term_start": r["start_date"], "term_end": r["end_date"], "chamber": "alderperson",
-                     "source": "Chicago City Council via DataMade chicago-council-scrapers (Councilmatic)"}
+    ended = db.execute("select p.id pid, p.name, p.image, po.label, po.division_id, m.start_date, m.end_date from membership m "
+                       "join person p on p.id=m.person_id join post po on po.id=m.post_id "
+                       "where po.role='Alderman' and nullif(m.end_date,'') is not null and m.end_date<? "
+                       "order by m.end_date, coalesce(m.start_date,''), p.id", (today,)).fetchall()  # the latest term last
+    for held_over, rs in ((True, ended), (False, rows)):  # a current term replaces an ended one
+        for r in rs:
+            add_alder(out, r, held_over)
     if sorted(out) != list(range(1, 51)):
         raise SystemExit(f"error: expected exactly wards 1-50, found {len(out)} (missing: {sorted(set(range(1, 51)) - set(out))})")
     for a in out.values():
@@ -256,6 +261,16 @@ def current_alders(db_path: Path, today: str) -> list[dict]:
                            "where po.role='Alderman' and m.person_id=?", (a["ocd_id"],)).fetchall()
         a["term_start"] = seated_since([(t[0], t[1]) for t in terms], a["term_start"] or "")
     return [out[w] for w in sorted(out)]
+
+
+def add_alder(out: dict, r, held_over: bool) -> None:
+    digits = re.sub(r"\D", "", r["label"] or "")
+    if not digits:
+        raise SystemExit(f"error: post label {r['label']!r} has no ward number")
+    ward = int(digits)
+    out[ward] = {"ward": ward, "name": display_name(r["name"]), "sort_name": r["name"], "ocd_id": r["pid"], "photo": r["image"] or "",
+                 "division_id": r["division_id"], "term_start": r["start_date"], "term_end": r["end_date"], "chamber": "alderperson",
+                 "source": "Chicago City Council via DataMade chicago-council-scrapers (Councilmatic)", "held_over": held_over}
 
 
 def split_name(name: str) -> tuple[str, str]:
@@ -298,6 +313,24 @@ def ward_geojson(src: Path, alders: list[dict]) -> dict:
     return {"type": "FeatureCollection", "name": "Chicago wards (2023 map, City of Chicago Data Portal)", "features": feats}
 
 
+def warn_held_over(alders: list[dict], today: str) -> None:
+    """Says, loudly, which wards kept an alderperson whose term DataMade records as ended: a GitHub
+    Actions warning per ward and a section in the job summary when run there, stderr otherwise."""
+    held = [a for a in alders if a.get("held_over")]
+    if not held:
+        return
+    head = (f"{len(held)} ward(s) have no current alderperson in DataMade's database on {today}: their last "
+            "term has ended and the next isn't recorded yet, so the roster keeps the last one (with that term's end).")
+    lines = [f"Ward {a['ward']}: {a['name']}, term ended {a['term_end']}" for a in held]
+    gh = os.environ.get("GITHUB_ACTIONS") == "true"
+    print(head, file=sys.stderr)
+    for line in lines:
+        print(f"::warning title=Chicago roster kept an ended term::{line}" if gh else f"warning: {line}", file=sys.stderr)
+    if gh and os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+            f.write("### :warning: Chicago roster: DataMade is behind\n\n" + head + "\n\n" + "".join(f"- {x}\n" for x in lines))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db", required=True, help="chicago_council.db (DataMade nightly)")
@@ -319,6 +352,7 @@ def main(argv=None) -> int:
     if args.wards:
         today = args.today or datetime.date.today().isoformat()
         alders = current_alders(Path(args.db), today)
+        warn_held_over(alders, today)
         wards_out = Path(args.wards_out) if args.wards_out else Path(args.out) / "lookup" / "chicago-wards.geojson"
         wards_out.parent.mkdir(parents=True, exist_ok=True)
         wards_out.write_text(json.dumps(ward_geojson(Path(args.wards), alders), separators=(",", ":")), encoding="utf-8")
