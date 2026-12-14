@@ -15,6 +15,7 @@ const CONTRACT: &[(&[&str], &[&str])] = &[
     (&["clone"], &["--list", "--json", "--no-sizes", "--govbot-dir"]),
     (&["delete"], &[]),
     (&["query", "catalog"], &["--jurisdiction", "--govbot-dir", "--tags-dir"]),
+    (&["query", "votes"], &["--jurisdiction", "--limit", "--session", "--identifier", "--person", "--chamber", "--motion", "--tag", "--govbot-dir", "--tags-dir"]),
     (&["query", "bill"], &["--jurisdiction", "--identifier", "--session", "--govbot-dir", "--tags-dir"]),
     (&["roster"], &["--state", "--govbot-dir"]),
     (&["audit"], &["--state", "--lower", "--upper", "--cd", "--ward", "--chamber", "--tags", "--govbot-dir"]),
@@ -31,7 +32,8 @@ const SOURCES: &[(&str, &str)] = &[
     ("query_bill.rs", include_str!("query_bill.rs")),
     ("politicians.rs", include_str!("politicians.rs")),
     ("overview.rs", include_str!("overview.rs")),
-    ("exec_orders.rs", include_str!("exec_orders.rs")),
+    ("catalogs.rs", include_str!("catalogs.rs")),
+    ("catalogs/exec_orders.rs", include_str!("catalogs/exec_orders.rs")),
     ("improve_tagging.rs", include_str!("improve_tagging.rs")),
 ];
 
@@ -114,6 +116,15 @@ fn audit_arguments_are_in_the_contract() {
     for a in &args[1..] {
         let f = a.split('=').next().unwrap();
         assert!(flags.contains(&f), "audit is called with {f}, which is not in CONTRACT");
+    }
+}
+
+/// The votes filters' flags are picked from a list, so the scan can't read them either.
+#[test]
+fn vote_filter_flags_are_in_the_contract() {
+    let (_, flags) = entry(&["query".to_string(), "votes".to_string()]).expect("query votes is in CONTRACT");
+    for (_, flag) in crate::catalogs::legislation::VOTE_FILTERS {
+        assert!(flags.contains(flag), "query votes is called with {flag}, which is not in CONTRACT");
     }
 }
 

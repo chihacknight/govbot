@@ -1,5 +1,5 @@
 // The Money row on a member of Congress's scorecard: campaign money this cycle from the FEC
-// (the `donors` command, src-tauri/src/donors.rs). Aggregates only: committees and employers,
+// (the `donors` command, src-tauri/src/catalogs/donors.rs). Aggregates only: committees and employers,
 // never a person. Plain totals and names, no tie to issues (pass 1: a name match reads as a
 // claim of influence, and names mislead).
 

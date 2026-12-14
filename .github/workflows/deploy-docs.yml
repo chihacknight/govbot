@@ -8,6 +8,8 @@ on:
       - "docs/**"
       - "scripts/**"
       - "catalog.json"
+      - "catalogs/**"
+      - "schemas/pod-v1.1/**"
       - "actions/pipeline-manager/jurisdictions.yml"
       - ".github/workflows/deploy-docs.yml"
   schedule:
@@ -54,6 +56,9 @@ jobs:
       - name: Check catalog.json is current
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         run: python3 scripts/build_catalog.py --check
+      - name: Check the data catalog registry
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        run: python3 scripts/check_catalogs.py
 
       # ---------------------------------------------------------------------
       # Fast path for frontend-only changes.
@@ -117,6 +122,10 @@ jobs:
           #   .github/** except this workflow (other workflows, templates)
           #   scripts/requirements.txt, scripts/test_*.py   CI-only (the checks above); the
           #                           pipeline does not read them
+          #   catalogs/**, schemas/pod-v1.1/**, scripts/check_catalogs.py,
+          #   scripts/legislatures.json   the Desktop's catalog registry and its check; the
+          #                           site never reads them (build_catalog.py rewrites
+          #                           catalogs/data.json with every catalog.json change)
           # The ~40-min refresh is skipped and mdbook rebuilds with the last full build's
           # data. Anything else (actions/**, scripts/**, schemas/**, this workflow, …) is a
           # data/machinery change and forces a full refresh.
@@ -127,7 +136,8 @@ jobs:
             | grep -vE '^tamara-notes/' \
             | grep -vE '^apps/' \
             | grep -vE '^\.github/' \
-            | grep -vE '^scripts/(requirements\.txt|test_[^/]*\.py|build_chi_council\.py)$' \
+            | grep -vE '^scripts/(requirements\.txt|test_[^/]*\.py|build_chi_council\.py|check_catalogs\.py|legislatures\.json)$' \
+            | grep -vE '^(catalogs|schemas/pod-v1\.1)/' \
             || true)"
           if printf '%s\n' "$CHANGED" | grep -qx '.github/workflows/deploy-docs.yml'; then
             REST="$REST .github/workflows/deploy-docs.yml"

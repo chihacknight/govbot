@@ -25,19 +25,16 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
 
-mod chi_data;
+mod catalogs;
 #[cfg(test)]
 mod cli_contract;
 mod connect;
 mod csv_export;
-mod exec_orders;
 mod improve_tagging;
-mod donors;
 mod folder;
 mod jobs;
 mod overview;
 mod politicians;
-mod sources;
 mod people;
 mod query_bill;
 
@@ -753,10 +750,29 @@ struct Part {
     /// "Earlier sessions".
     label: String,
     repos: Vec<String>,
+    /// Some of its repos are cloned.
     cloned: bool,
+    /// Which of them (a catalog is installed only with all it names: catalogs.rs).
+    #[serde(skip)]
+    cloned_repos: Vec<String>,
     size_bytes: u64,
     /// When it was last synced (Unix seconds), if downloaded.
     updated: Option<i64>,
+}
+
+#[cfg(test)]
+impl Part {
+    fn for_test(part: &str, repos: &[&str], cloned: &[&str]) -> Self {
+        let own = |l: &[&str]| l.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+        Part { part: part.into(), label: part.into(), repos: own(repos), cloned: !cloned.is_empty(), cloned_repos: own(cloned), size_bytes: 0, updated: None }
+    }
+}
+
+#[cfg(test)]
+impl Jurisdiction {
+    fn for_test(code: &str, parts: Vec<Part>) -> Self {
+        Jurisdiction { code: code.into(), name: code.into(), kind: "state".into(), parts }
+    }
 }
 
 #[derive(Serialize)]
@@ -858,6 +874,7 @@ fn library_inner(sizes: bool) -> Result<Vec<Jurisdiction>, String> {
                 part: part.into(),
                 label: part_label(part, &mine),
                 cloned: !here.is_empty(),
+                cloned_repos: here.iter().filter_map(|l| l["repo"].as_str()).map(String::from).collect(),
                 size_bytes: here.iter().filter_map(|l| l["size_bytes"].as_u64()).sum(),
                 updated: here
                     .iter()
@@ -1076,9 +1093,9 @@ async fn download(app: AppHandle, code: String, part: String, journey_id: Option
 }
 
 pub(crate) fn download_job(app: &AppHandle, code: &str, part: &str, journey: Option<String>) -> Result<String, String> {
-    // Chicago's council is one release file, not a git repo (chi_data.rs).
+    // Chicago's council is one release file, not a git repo (catalogs/chi_data.rs).
     if code == "chi" && part == "current" {
-        return chi_data::download_job(app, journey);
+        return catalogs::chi_data::download_job(app, journey);
     }
     let spec = spec(code, part)?;
     let name = catalog_name(code);
@@ -1100,6 +1117,7 @@ pub(crate) fn download_job(app: &AppHandle, code: &str, part: &str, journey: Opt
             // The people list needs the roster; a failure here must not fail the download.
             people::fetch_quietly(code);
         }
+        catalogs::forget_all();
         done
     })
 }
@@ -1157,7 +1175,11 @@ pub(crate) fn remove_job(app: &AppHandle, code: &str, part: &str, journey: Optio
         steps: vec!["Deleting"],
         retry: Some(jobs::Retry::Remove { code: code.into(), part: part.into() }),
     };
-    jobs::run(app, job, |ctx| run_with_progress(app, &["delete"], &spec, &spec, Some(ctx)))
+    jobs::run(app, job, |ctx| {
+        let done = run_with_progress(app, &["delete"], &spec, &spec, Some(ctx));
+        catalogs::forget_all();
+        done
+    })
 }
 
 /// Makes govbot:// links open this copy of the app. The installers (.deb, .rpm, the Windows
@@ -1230,14 +1252,17 @@ pub fn run() {
             politicians::my_definitions,
             politicians::my_cancel,
             politicians::my_forget,
-            exec_orders::exec_orders,
-            sources::data_sources,
-            sources::remove_chicago,
+            catalogs::exec_orders::exec_orders,
+            catalogs::catalogs_list,
+            catalogs::catalog_install,
+            catalogs::catalog_update,
+            catalogs::catalog_remove,
+            catalogs::catalog_query,
             improve_tagging::issue_presets,
-            donors::donors,
-            donors::donors_all,
-            donors::fec_key_status,
-            donors::fec_key_set,
+            catalogs::donors::donors,
+            catalogs::donors::donors_all,
+            catalogs::donors::fec_key_status,
+            catalogs::donors::fec_key_set,
         ])
         .setup(|app| {
             register_link_scheme(app);

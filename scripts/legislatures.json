@@ -1,0 +1,229 @@
+{
+  "$comment": "Each legislature's name and website, copied from Open States' published jurisdiction metadata (PyPI package openstates 7.0.1, openstates.metadata). scripts/build_catalog.py uses them for catalogs/data.json (publisher of the source and landingPage). Regenerate: pip install openstates==7.0.1, then print j.legislature_name and j.url for each of openstates.metadata.data.STATES_AND_TERRITORIES. Kept as published; Congress is not in that list.",
+  "legislatures": {
+    "ak": {
+      "name": "Alaska State Legislature",
+      "url": "http://w3.legis.state.ak.us/"
+    },
+    "al": {
+      "name": "Alabama Legislature",
+      "url": "http://www.legislature.state.al.us/"
+    },
+    "ar": {
+      "name": "Arkansas General Assembly",
+      "url": "http://www.arkleg.state.ar.us"
+    },
+    "as": {
+      "name": "American Samoa Fono",
+      "url": "https://www.americansamoa.gov"
+    },
+    "az": {
+      "name": "Arizona State Legislature",
+      "url": "http://www.azleg.gov/"
+    },
+    "ca": {
+      "name": "California State Legislature",
+      "url": "http://www.legislature.ca.gov/"
+    },
+    "co": {
+      "name": "Colorado General Assembly",
+      "url": "http://leg.colorado.gov/"
+    },
+    "ct": {
+      "name": "Connecticut General Assembly",
+      "url": "http://www.cga.ct.gov/"
+    },
+    "dc": {
+      "name": "Council of the District of Columbia",
+      "url": "https://dc.gov"
+    },
+    "de": {
+      "name": "Delaware General Assembly",
+      "url": "http://legis.delaware.gov/"
+    },
+    "fl": {
+      "name": "Florida Legislature",
+      "url": "http://myflorida.com"
+    },
+    "ga": {
+      "name": "Georgia General Assembly",
+      "url": "http://www.legis.ga.gov/"
+    },
+    "gu": {
+      "name": "Guam Legislature",
+      "url": "https://guam.gov"
+    },
+    "hi": {
+      "name": "Hawaii State Legislature",
+      "url": "http://capitol.hawaii.gov"
+    },
+    "ia": {
+      "name": "Iowa General Assembly",
+      "url": "https://www.legis.iowa.gov/"
+    },
+    "id": {
+      "name": "Idaho State Legislature",
+      "url": "http://www.legislature.idaho.gov"
+    },
+    "il": {
+      "name": "Illinois General Assembly",
+      "url": "http://www.ilga.gov/"
+    },
+    "in": {
+      "name": "Indiana General Assembly",
+      "url": "http://www.in.gov/"
+    },
+    "ks": {
+      "name": "Kansas State Legislature",
+      "url": "http://www.kslegislature.org/"
+    },
+    "ky": {
+      "name": "Kentucky General Assembly",
+      "url": "http://www.lrc.ky.gov/"
+    },
+    "la": {
+      "name": "Louisiana Legislature",
+      "url": "http://www.legis.la.gov/"
+    },
+    "ma": {
+      "name": "Massachusetts General Court",
+      "url": "http://mass.gov"
+    },
+    "md": {
+      "name": "Maryland General Assembly",
+      "url": "http://mgaleg.maryland.gov/"
+    },
+    "me": {
+      "name": "Maine Legislature",
+      "url": "http://legislature.maine.gov"
+    },
+    "mi": {
+      "name": "Michigan Legislature",
+      "url": "http://www.legislature.mi.gov"
+    },
+    "mn": {
+      "name": "Minnesota State Legislature",
+      "url": "http://state.mn.us/"
+    },
+    "mo": {
+      "name": "Missouri General Assembly",
+      "url": "http://www.moga.mo.gov/"
+    },
+    "mp": {
+      "name": "Northern Marianas Commonwealth Legislature",
+      "url": "https://gov.mp"
+    },
+    "ms": {
+      "name": "Mississippi Legislature",
+      "url": "http://www.legislature.ms.gov/"
+    },
+    "mt": {
+      "name": "Montana Legislature",
+      "url": "http://leg.mt.gov/"
+    },
+    "nc": {
+      "name": "North Carolina General Assembly",
+      "url": "http://www.ncleg.net/"
+    },
+    "nd": {
+      "name": "North Dakota Legislative Assembly",
+      "url": "http://www.legis.nd.gov/"
+    },
+    "ne": {
+      "name": "Nebraska Legislature",
+      "url": "http://nebraskalegislature.gov/"
+    },
+    "nh": {
+      "name": "New Hampshire General Court",
+      "url": "http://gencourt.state.nh.us"
+    },
+    "nj": {
+      "name": "New jersey Legislature",
+      "url": "http://www.njleg.state.nj.us/"
+    },
+    "nm": {
+      "name": "New Mexico Legislature",
+      "url": "https://www.nmlegis.gov"
+    },
+    "nv": {
+      "name": "Nevada Legislature",
+      "url": "http://www.leg.state.nv.us/"
+    },
+    "ny": {
+      "name": "New York Legislature",
+      "url": "http://public.leginfo.state.ny.us/"
+    },
+    "oh": {
+      "name": "Ohio General Assembly",
+      "url": "http://www.legislature.state.oh.us/"
+    },
+    "ok": {
+      "name": "Oklahoma Legislature",
+      "url": "http://www.oklegislature.gov/"
+    },
+    "or": {
+      "name": "Oregon Legislative Assembly",
+      "url": "https://olis.leg.state.or.us"
+    },
+    "pa": {
+      "name": "Pennsylvania General Assembly",
+      "url": "http://www.legis.state.pa.us/"
+    },
+    "pr": {
+      "name": "Legislative Assembly of Puerto Rico",
+      "url": "http://www.oslpr.org/"
+    },
+    "ri": {
+      "name": "Rhode Island General Assembly",
+      "url": "http://www.ri.gov/"
+    },
+    "sc": {
+      "name": "South Carolina Legislature",
+      "url": "http://www.scstatehouse.gov/"
+    },
+    "sd": {
+      "name": "South Dakota State Legislature",
+      "url": "http://www.sdlegislature.gov/"
+    },
+    "tn": {
+      "name": "Tennessee General Assembly",
+      "url": "http://www.capitol.tn.gov/"
+    },
+    "tx": {
+      "name": "Texas Legislature",
+      "url": "https://capitol.texas.gov/"
+    },
+    "ut": {
+      "name": "Utah State Legislature",
+      "url": "http://le.utah.gov/"
+    },
+    "va": {
+      "name": "Virginia General Assembly",
+      "url": "http://virginiageneralassembly.gov/"
+    },
+    "vi": {
+      "name": "Legislature of the Virgin Islands",
+      "url": "https://legvi.org"
+    },
+    "vt": {
+      "name": "Vermont General Assembly",
+      "url": "http://legislature.vermont.gov/"
+    },
+    "wa": {
+      "name": "Washington State Legislature",
+      "url": "http://www.leg.wa.gov"
+    },
+    "wi": {
+      "name": "Wisconsin State Legislature",
+      "url": "http://legis.wisconsin.gov/"
+    },
+    "wv": {
+      "name": "West Virginia Legislature",
+      "url": "http://www.legis.state.wv.us/"
+    },
+    "wy": {
+      "name": "Wyoming State Legislature",
+      "url": "http://legisweb.state.wy.us/"
+    }
+  }
+}

@@ -11,12 +11,17 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::data_dir;
+use crate::data_dir;
 use crate::jobs::{self, Ctx, Spec};
 
 const URL: &str = "https://github.com/chihacknight/govbot/releases/download/chi-data/chi-data.zip";
 /// The sessions folder the zip's bills must sit in, whatever the country/state/place folders are called.
 const COUNCIL: &str = "chi-legislation";
+
+/// Where the council's bills live in a data folder (`govbot audit --ward` reads the same folder).
+pub fn council_dir(data: &Path) -> PathBuf {
+    data.join("repos").join(COUNCIL)
+}
 
 fn url() -> String {
     std::env::var("GOVBOT_CHI_DATA_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| URL.to_string())
@@ -26,6 +31,17 @@ fn url() -> String {
 pub fn disk_name(name: &str, windows: bool) -> String {
     if windows { name.replace(':', "_") } else { name.to_string() }
 }
+
+/// How big a Chicago zip may be. The real one is about 110 MB packed, 250 MB and 26,000 files
+/// unpacked; these leave ten times that, and stop a swapped release from filling the disk.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub zip_bytes: u64,
+    pub bytes: u64,
+    pub files: u64,
+}
+
+pub const LIMITS: Limits = Limits { zip_bytes: 1 << 30, bytes: 4 << 30, files: 250_000 };
 
 /// What an unpack wrote, to check against what the zip listed.
 #[derive(Debug, PartialEq)]
@@ -38,8 +54,9 @@ fn mib(n: u64) -> String {
     format!("{:.1} MiB", n as f64 / 1_048_576.0)
 }
 
-/// Fetch the zip to `dest`, with progress lines. Fails if fewer bytes arrive than announced.
-async fn fetch(url: &str, dest: &Path, ctx: &Ctx) -> Result<(), String> {
+/// Fetch the zip to `dest`, with progress lines. Fails if fewer bytes arrive than announced, or
+/// more than `max`.
+async fn fetch(url: &str, dest: &Path, max: u64, ctx: &Ctx) -> Result<(), String> {
     // reqwest is built without a TLS provider of its own; an error just means one is installed.
     let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::Client::builder()
@@ -53,14 +70,21 @@ async fn fetch(url: &str, dest: &Path, ctx: &Ctx) -> Result<(), String> {
         return Err(format!("The Chicago data answered {} ({url})", r.status()));
     }
     let total = r.content_length();
+    let too_big = || format!("The Chicago data is bigger than {}, more than it should ever be. Nothing was saved.", mib(max));
+    if total.is_some_and(|t| t > max) {
+        return Err(too_big());
+    }
     let mut out = std::fs::File::create(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     let (mut got, mut shown) = (0u64, std::time::Instant::now());
     while let Some(chunk) = r.chunk().await.map_err(|e| format!("The download stopped: {e}"))? {
         if ctx.cancelled() {
             return Err("Cancelled".into());
         }
-        out.write_all(&chunk).map_err(|e| format!("{}: {e}", dest.display()))?;
         got += chunk.len() as u64;
+        if got > max {
+            return Err(too_big());
+        }
+        out.write_all(&chunk).map_err(|e| format!("{}: {e}", dest.display()))?;
         if shown.elapsed().as_millis() >= 300 {
             shown = std::time::Instant::now();
             ctx.line(&match total {
@@ -77,11 +101,21 @@ async fn fetch(url: &str, dest: &Path, ctx: &Ctx) -> Result<(), String> {
 }
 
 /// Unpack every entry under `dest`. A name that leaves `dest` (`..`, absolute) fails the whole
-/// unpack. Each file's size and checksum are checked as it is read.
-pub fn unpack(zip_path: &Path, dest: &Path, windows: bool, mut progress: impl FnMut(u64, u64) -> bool) -> Result<Unpacked, String> {
+/// unpack. A zip that lists more files or bytes than `limits` is refused before anything is
+/// written, and no file is written past the size the zip lists for it. Each file's size and
+/// checksum are checked as it is read.
+pub fn unpack(zip_path: &Path, dest: &Path, windows: bool, limits: Limits, mut progress: impl FnMut(u64, u64) -> bool) -> Result<Unpacked, String> {
+    use std::io::Read;
     let file = std::fs::File::open(zip_path).map_err(|e| format!("{}: {e}", zip_path.display()))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("This isn't a readable zip file: {e}"))?;
     let listed = zip.len() as u64;
+    if listed > limits.files {
+        return Err(format!("The zip lists {listed} files, more than the {} it should ever have", limits.files));
+    }
+    let listed_bytes = zip.decompressed_size().ok_or("The zip doesn't say how big its files are")?;
+    if listed_bytes > limits.bytes as u128 {
+        return Err(format!("The zip unpacks to {}, more than the {} it should ever be", mib(listed_bytes.min(u64::MAX as u128) as u64), mib(limits.bytes)));
+    }
     let (mut files, mut bytes) = (0u64, 0u64);
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| format!("Entry {i}: {e}"))?;
@@ -114,13 +148,17 @@ pub fn unpack(zip_path: &Path, dest: &Path, windows: bool, mut progress: impl Fn
         }
         let want = entry.size();
         let mut out = std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        // `copy` reads to the end, where the zip reader checks the crc.
-        let wrote = std::io::copy(&mut entry, &mut out).map_err(|e| format!("{label}: {e}"))?;
+        // At most one byte past what the zip lists: enough to tell it lied, not to fill the disk.
+        // Reading to the end is where the zip reader checks the crc.
+        let wrote = std::io::copy(&mut (&mut entry).take(want + 1), &mut out).map_err(|e| format!("{label}: {e}"))?;
         if wrote != want {
             return Err(format!("{label} came out {wrote} bytes, not {want}"));
         }
         files += 1;
         bytes += wrote;
+        if bytes > limits.bytes {
+            return Err(format!("The zip unpacks to more than {}", mib(limits.bytes)));
+        }
         if files % 250 == 0 && !progress(files, listed) {
             return Err("Cancelled".into());
         }
@@ -213,10 +251,10 @@ fn work(ctx: &Arc<Ctx>) -> Result<String, String> {
     let result = (|| {
         ctx.step(0);
         ctx.line("Downloading the Chicago City Council data");
-        tauri::async_runtime::block_on(fetch(&url(), &zip, ctx))?;
+        tauri::async_runtime::block_on(fetch(&url(), &zip, LIMITS.zip_bytes, ctx))?;
         ctx.step(1);
         ctx.line("Unpacking");
-        let u = unpack(&zip, &staging, cfg!(windows), |done, total| {
+        let u = unpack(&zip, &staging, cfg!(windows), LIMITS, |done, total| {
             ctx.line(&format!("Unpacking {done}/{total} files"));
             !ctx.cancelled()
         })?;
@@ -224,6 +262,7 @@ fn work(ctx: &Arc<Ctx>) -> Result<String, String> {
         ctx.line("Checking the files");
         check(&staging, &u)?;
         install(&staging, &data)?;
+        super::forget_all();
         Ok(format!("Chicago City Council data: {} files, {}", u.files, mib(u.bytes)))
     })();
     clean();
@@ -241,6 +280,28 @@ pub(crate) fn download_job(app: &tauri::AppHandle, journey: Option<String>) -> R
         retry: Some(jobs::Retry::Download { code: "chi".into(), part: "current".into() }),
     };
     jobs::run(app, spec, work)
+}
+
+/// Delete the council copy, as a job (it can't be cancelled half way): only that one folder. A
+/// link there is only unlinked: what it points to is not ours to delete.
+pub(crate) fn remove_job(app: &tauri::AppHandle) -> Result<String, String> {
+    let spec = Spec {
+        kind: "remove",
+        key: "remove:chi:current".into(),
+        title: "Removing Chicago City Council data".into(),
+        tab: "settings",
+        journey_id: None,
+        steps: vec!["Deleting"],
+        retry: None,
+    };
+    jobs::run(app, spec, |_| {
+        let dir = council_dir(&data_dir());
+        match std::fs::symlink_metadata(&dir) {
+            Err(_) => Ok("Nothing to remove".into()),
+            Ok(m) if m.is_dir() => std::fs::remove_dir_all(&dir).map(|_| "Removed".into()).map_err(|e| format!("{}: {e}", dir.display())),
+            Ok(_) => std::fs::remove_file(&dir).map(|_| "Removed".into()).map_err(|e| format!("{}: {e}", dir.display())),
+        }
+    })
 }
 
 #[cfg(test)]
@@ -279,7 +340,7 @@ mod tests {
     fn a_whole_zip_unpacks_checks_and_installs() {
         let d = tmp("whole");
         whole(&d.join("a.zip"));
-        let u = unpack(&d.join("a.zip"), &d.join("new"), cfg!(windows), |_, _| true).unwrap();
+        let u = unpack(&d.join("a.zip"), &d.join("new"), cfg!(windows), LIMITS, |_, _| true).unwrap();
         assert_eq!(u.files, 4);
         check(&d.join("new"), &u).unwrap();
         let data = d.join("data");
@@ -296,7 +357,7 @@ mod tests {
     fn windows_names_swap_the_colon() {
         let d = tmp("win");
         whole(&d.join("a.zip"));
-        unpack(&d.join("a.zip"), &d.join("new"), true, |_, _| true).unwrap();
+        unpack(&d.join("a.zip"), &d.join("new"), true, LIMITS, |_, _| true).unwrap();
         assert!(d.join("new/repos/chi-legislation/country_us/state_il/place_chicago/sessions/2023-2027/bills/O2024-1/metadata.json").is_file());
         assert_eq!(disk_name("country:us", false), "country:us");
     }
@@ -305,10 +366,10 @@ mod tests {
     fn a_zip_missing_a_part_fails_the_check() {
         let d = tmp("missing");
         make(&d.join("a.zip"), &[(BILL, "{}"), ("roster/chi.json", "{}")]);
-        let u = unpack(&d.join("a.zip"), &d.join("new"), cfg!(windows), |_, _| true).unwrap();
+        let u = unpack(&d.join("a.zip"), &d.join("new"), cfg!(windows), LIMITS, |_, _| true).unwrap();
         assert!(check(&d.join("new"), &u).unwrap_err().contains("chicago.geojson"));
         make(&d.join("b.zip"), &[("wards/chicago.geojson", WARDS), ("roster/chi.json", "{}")]);
-        let u = unpack(&d.join("b.zip"), &d.join("new2"), cfg!(windows), |_, _| true).unwrap();
+        let u = unpack(&d.join("b.zip"), &d.join("new2"), cfg!(windows), LIMITS, |_, _| true).unwrap();
         assert!(check(&d.join("new2"), &u).unwrap_err().contains("bills"));
     }
 
@@ -316,7 +377,7 @@ mod tests {
     fn a_file_gone_after_unpacking_fails_the_check() {
         let d = tmp("gone");
         whole(&d.join("a.zip"));
-        let u = unpack(&d.join("a.zip"), &d.join("new"), cfg!(windows), |_, _| true).unwrap();
+        let u = unpack(&d.join("a.zip"), &d.join("new"), cfg!(windows), LIMITS, |_, _| true).unwrap();
         std::fs::remove_file(d.join("new").join(bill_on_disk())).unwrap();
         assert!(check(&d.join("new"), &u).unwrap_err().contains("expected"));
     }
@@ -325,11 +386,23 @@ mod tests {
     fn a_name_that_leaves_the_folder_is_refused_and_a_cut_zip_fails() {
         let d = tmp("bad");
         make(&d.join("a.zip"), &[("../evil", "x")]);
-        assert!(unpack(&d.join("a.zip"), &d.join("new"), cfg!(windows), |_, _| true).is_err());
+        assert!(unpack(&d.join("a.zip"), &d.join("new"), cfg!(windows), LIMITS, |_, _| true).is_err());
         assert!(!d.join("evil").exists());
         whole(&d.join("b.zip"));
         let bytes = std::fs::read(d.join("b.zip")).unwrap();
         std::fs::write(d.join("cut.zip"), &bytes[..bytes.len() / 2]).unwrap();
-        assert!(unpack(&d.join("cut.zip"), &d.join("new2"), cfg!(windows), |_, _| true).is_err());
+        assert!(unpack(&d.join("cut.zip"), &d.join("new2"), cfg!(windows), LIMITS, |_, _| true).is_err());
+    }
+
+    #[test]
+    fn a_zip_bigger_than_the_limits_is_refused_before_anything_is_written() {
+        let d = tmp("big");
+        whole(&d.join("a.zip"));
+        let few = Limits { files: 3, ..LIMITS };
+        assert!(unpack(&d.join("a.zip"), &d.join("new"), cfg!(windows), few, |_, _| true).unwrap_err().contains("4 files"));
+        assert!(!d.join("new").exists(), "nothing written");
+        let small = Limits { bytes: 10, ..LIMITS };
+        assert!(unpack(&d.join("a.zip"), &d.join("new"), cfg!(windows), small, |_, _| true).unwrap_err().contains("unpacks to"));
+        assert!(!d.join("new").exists(), "nothing written");
     }
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Rebuild catalog.json's repo list from actions/pipeline-manager/jurisdictions.yml.
 
-    python3 scripts/build_catalog.py           # rewrite catalog.json
-    python3 scripts/build_catalog.py --check   # exit 1 if catalog.json is out of date
+    python3 scripts/build_catalog.py           # rewrite catalog.json and catalogs/data.json
+    python3 scripts/build_catalog.py --check   # exit 1 if either is out of date
 
 catalog.json is the machine-readable directory llms.txt points AI assistants to. Since
 the 2026-11 repo reorg a jurisdiction can have several data repos: its old repo (moved to
@@ -11,6 +11,11 @@ repo per session with its own pair. A finished session with its own archive repo
 (actions/pipeline-manager/archive-repos.json, read from the govbot-archive org) is listed
 there instead of in its pair or the old repo. The written fields (description, path pattern,
 bill fields) are kept as they are; only the repo fields are generated.
+
+It also writes catalogs/data.json, the data catalog registry Govbot Desktop's dashboards name
+(apps/desktop/DASHBOARDS.md section 2): a Project Open Data v1.1 catalog with one
+`legislation-<code>` dataset per jurisdiction, built from the catalog above, plus the datasets in
+REGISTRY below. scripts/check_catalogs.py validates it.
 """
 
 import argparse
@@ -24,6 +29,8 @@ from data_repos import ARCHIVE, JURISDICTIONS, archive_map, pair_key  # noqa: E4
 
 ROOT = Path(__file__).resolve().parent.parent
 CATALOG = ROOT / "catalog.json"
+REGISTRY_FILE = ROOT / "catalogs" / "data.json"
+LEGISLATURES = Path(__file__).resolve().parent / "legislatures.json"
 RAW = "https://raw.githubusercontent.com"
 
 
@@ -148,6 +155,209 @@ def build(catalog, config, archived):
     return out
 
 
+# ---- catalogs/data.json: the data catalog registry (apps/desktop/DASHBOARDS.md section 2) ----
+
+POD = "https://project-open-data.cio.gov/v1.1/schema"
+GOVBOT = {"@type": "org:Organization", "name": "Govbot",
+          "subOrganizationOf": {"@type": "org:Organization", "name": "Chi Hack Night"}}
+# The contact the repo's own data.json files already name.
+CONTACT = {"@type": "vcard:Contact", "fn": "Chi Hack Night", "hasEmail": "mailto:info@chihacknight.org"}
+# The license the data repos' own data.json declares (schemas/ocdfiles.data.json).
+CC0 = "https://creativecommons.org/publicdomain/zero/1.0/"
+PUBLIC_DOMAIN_US = "https://www.usa.gov/government-works"
+SOURCE = "https://github.com/chihacknight/govbot"
+
+
+def dataset_by_id(key):
+    return next(d for d in DATASETS if d["id"] == key)
+
+
+# The datasets that are not one jurisdiction's legislation. Only facts we can point to: a field
+# left out means we don't know it. Official sources come from DATASETS above, so they are written once.
+def other_datasets():
+    chi = dataset_by_id("chicago-city-council")
+    eo = dataset_by_id("federal-executive-orders")
+    fec = dataset_by_id("campaign-money-fec")
+    return [
+        {
+            "identifier": "chi-council",
+            "title": "Chicago City Council",
+            "description": "Chicago City Council matters, actions, roll-call votes and members for "
+                           f"{chi['covers']}, from the City Clerk's records, gathered by DataMade's "
+                           "chicago-council-scrapers and packed by Govbot as one zip every night.",
+            "keyword": ["chicago", "city council", "legislation", "votes", "aldermen"],
+            "modified": "R/P1D",
+            "accrualPeriodicity": "R/P1D",
+            "publisher": GOVBOT,
+            "landingPage": chi["official_source"]["url"],
+            "references": [chi["powered_by"]["project"], f"{SOURCE}/releases/tag/chi-data"],
+            "distribution": [{
+                "@type": "dcat:Distribution",
+                "title": "chi-data.zip",
+                "downloadURL": chi["download_url"],
+                "mediaType": "application/zip",
+            }],
+            "x-govbot": {
+                "kind": "zip",
+                "types": ["bills", "votes", "people"],
+                "x-filesystem-path": "repos/chi-legislation/" + chi["layout"].replace("{session_id}", "{session}"),
+            },
+        },
+        {
+            "identifier": "federal-executive-orders",
+            "title": "Federal executive orders",
+            "description": "The newest presidential executive orders (number, title, signing date, "
+                           "links to the official page and PDF), read live from the Federal Register "
+                           "API by Govbot Desktop and saved on your computer with the time and the "
+                           "query it came from. Govbot does not republish them.",
+            "keyword": ["executive orders", "president", "federal register"],
+            "modified": "R/P1D",
+            "accrualPeriodicity": "irregular",
+            "publisher": {"@type": "org:Organization", "name": "Office of the Federal Register",
+                          "subOrganizationOf": {"@type": "org:Organization",
+                                                "name": "National Archives and Records Administration"}},
+            "license": PUBLIC_DOMAIN_US,
+            "landingPage": "https://www.federalregister.gov/presidential-documents/executive-orders",
+            "distribution": [{
+                "@type": "dcat:Distribution",
+                "title": "Federal Register API: documents",
+                "accessURL": "https://www.federalregister.gov/api/v1/documents.json",
+                "format": "API",
+                "describedBy": eo["official_source"]["url"],
+            }],
+            "x-govbot": {"kind": "live", "types": ["orders"], "ttl_hours": 6},
+        },
+        {
+            "identifier": "fec-donors",
+            "title": "Campaign money for members of Congress",
+            "description": "Each member of Congress's campaign totals for the cycle, the political "
+                           "committees (PACs) that gave and the FEC's sums by employer, read live from "
+                           "the FEC's OpenFEC API with your own api.data.gov key and saved on your "
+                           "computer. Aggregates only: FEC rules bar using individual donors' names "
+                           "and addresses, so none are read or saved.",
+            "keyword": ["campaign finance", "fec", "donors", "pacs", "congress"],
+            "modified": "R/P1D",
+            "publisher": {"@type": "org:Organization", "name": "Federal Election Commission"},
+            "landingPage": "https://www.fec.gov/data/",
+            "distribution": [{
+                "@type": "dcat:Distribution",
+                "title": "OpenFEC API",
+                "accessURL": fec["api"],
+                "format": "API",
+                "describedBy": "https://api.open.fec.gov/developers/",
+            }],
+            "x-govbot": {"kind": "live", "types": ["totals", "pacs", "employers"],
+                         "needs_key": "fec", "ttl_hours": 168},
+        },
+        {
+            "identifier": "il-elections",
+            "title": "Illinois and Chicago elections",
+            "description": "Every office on upcoming Chicago and Illinois ballots with the candidates "
+                           "running for each, built by Govbot's scrape-elections action from the "
+                           "Illinois State Board of Elections, the Chicago Board of Elections and "
+                           "Wikipedia (which cites the State Board). A race with no confirmed "
+                           "candidate links its official list instead.",
+            "keyword": ["elections", "illinois", "chicago", "candidates", "ballot"],
+            "modified": "R/P1D",
+            "publisher": GOVBOT,
+            "landingPage": "https://www.elections.il.gov/",
+            "references": ["https://chicagoelections.gov/",
+                           f"{SOURCE}/tree/main/actions/scrape-elections"],
+            "distribution": [{
+                "@type": "dcat:Distribution",
+                "title": "elections.json",
+                "downloadURL": "https://getgovbot.org/dashboard/elections.json",
+                "mediaType": "application/json",
+                "describedBy": f"{RAW}/chihacknight/govbot/main/schemas/govbot.elections.schema.json",
+                "describedByType": "application/schema+json",
+            }],
+            "x-govbot": {"kind": "live", "types": ["races", "candidates"], "ttl_hours": 24},
+        },
+    ]
+
+
+def daily(config, code, current_ids):
+    """Whether every current repo of a jurisdiction is scraped on a schedule (all are daily crons)."""
+    st = config["states"][code]
+    if not current_ids:
+        return bool(st.get("scrape_cron")) and st["old_repos"]["status"] != "history"
+    by_id = {str(s["id"]): s for s in st.get("sessions") or []}
+    return all((by_id.get(i, {}).get("schedule") or st.get("scrape_cron")) not in (None, "manual")
+               for i in current_ids)
+
+
+def legislation_dataset(j, config, legislatures, updated, path_pattern):
+    code = j["code"]
+    # The current session's repos; a place with none yet has only its earlier sessions.
+    current = [r for r in j["repos"] if r["status"] in ("live", "session")] or j["repos"]
+    session_ids = [s for r in current if r["status"] == "session" for s in r["sessions"]]
+    only_earlier = all(r["status"] in ("history", "archive") for r in current)
+    leg = legislatures.get(code)
+    body = leg["name"] if leg else ("U.S. Congress" if code == "usa" else j["name"])
+    scheduled = not only_earlier and daily(config, code, session_ids)
+    d = {
+        "identifier": f"legislation-{code}",
+        "title": f"{j['name']} legislation" if code != "usa" else "U.S. Congress legislation",
+        "description": f"Bills, sponsors, actions and roll-call votes from the {body}, gathered by the "
+                       "Open States scrapers and published by Govbot as git repositories " + (
+                           "(earlier sessions; no session after them has its own repo yet)." if only_earlier else
+                           "(the current session only; earlier sessions are separate repositories, listed under "
+                           "distribution, and not part of this catalog)."),
+        "keyword": ["legislation", "bills", "votes", j["name"]],
+        "modified": "R/P1D" if scheduled else updated,
+        "accrualPeriodicity": "R/P1D" if scheduled else "irregular",
+        "publisher": GOVBOT,
+        "license": CC0,
+    }
+    if leg:
+        d["landingPage"] = leg["url"]
+    d["references"] = [r["browse"] for r in j["repos"]]
+    d["distribution"] = [{
+        "@type": "dcat:Distribution",
+        "title": r["repo"],
+        "description": f"git repository ({r['status']})",
+        "accessURL": r["browse"],
+        "format": "git",
+    } for r in j["repos"]]
+    d["x-govbot"] = {
+        "kind": "git",
+        "types": ["bills", "votes", "people"],
+        "repos": [r["repo"] for r in current],
+        "coverage": "earlier-sessions" if only_earlier else "current-session",
+        "x-filesystem-path": path_pattern.replace("{country_code}", "us").replace(
+            "{jurisdiction_code}", code).replace("{session_id}", "{session}"),
+    }
+    return d
+
+
+def build_registry(catalog, config, legislatures):
+    """catalogs/data.json from the (already rebuilt) catalog.json."""
+    updated = catalog["updated"]
+    datasets = [legislation_dataset(j, config, legislatures, updated, catalog["path_pattern"])
+                for j in catalog["jurisdictions"]]
+    datasets += other_datasets()
+    for d in datasets:
+        d.setdefault("contactPoint", CONTACT)
+        d.setdefault("accessLevel", "public")
+        # POD's field order, roughly, with x-govbot last.
+        order = ["identifier", "title", "description", "keyword", "modified", "accrualPeriodicity",
+                 "publisher", "contactPoint", "accessLevel", "license", "landingPage", "references",
+                 "distribution", "x-govbot"]
+        d_sorted = {k: d[k] for k in order if k in d}
+        d.clear()
+        d.update(d_sorted)
+    return {
+        "$comment": "The data catalog registry for Govbot Desktop's dashboards (apps/desktop/DASHBOARDS.md "
+                    "section 2). Generated by scripts/build_catalog.py; do not edit by hand. Checked by "
+                    "scripts/check_catalogs.py against the Project Open Data v1.1 schema in schemas/pod-v1.1.",
+        "@context": f"{POD}/catalog.jsonld",
+        "@type": "dcat:Catalog",
+        "conformsTo": POD,
+        "describedBy": f"{POD}/catalog.json",
+        "dataset": datasets,
+    }
+
+
 def render(doc):
     return json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
 
@@ -158,14 +368,21 @@ def main():
     args = ap.parse_args()
     current = json.loads(CATALOG.read_text())
     config = yaml.safe_load(JURISDICTIONS.read_text())
-    text = render(build(current, config, archive_map(ARCHIVE)))
+    built = build(current, config, archive_map(ARCHIVE))
+    text = render(built)
+    legislatures = json.loads(LEGISLATURES.read_text())["legislatures"]
+    registry = render(build_registry(built, config, legislatures))
     if args.check:
         if CATALOG.read_text() != text:
             sys.exit("catalog.json is out of date: run python3 scripts/build_catalog.py")
-        print("catalog.json matches jurisdictions.yml and archive-repos.json")
+        if not REGISTRY_FILE.exists() or REGISTRY_FILE.read_text() != registry:
+            sys.exit("catalogs/data.json is out of date: run python3 scripts/build_catalog.py")
+        print("catalog.json and catalogs/data.json match jurisdictions.yml and archive-repos.json")
         return
     CATALOG.write_text(text)
-    print("wrote catalog.json")
+    REGISTRY_FILE.parent.mkdir(exist_ok=True)
+    REGISTRY_FILE.write_text(registry)
+    print("wrote catalog.json and catalogs/data.json")
 
 
 if __name__ == "__main__":
