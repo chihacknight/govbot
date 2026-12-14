@@ -78,7 +78,9 @@
   let dashOpened = false;
   let nextOpen = 0;
   let lastClose = 0;
-  let backoff = 1000;
+  // After the drawer closes, a page that keeps the activation alive must wait this long to reopen it.
+  // Fixed, not growing: a person checking one source after another is never held up for seconds.
+  const COOLDOWN_MS = 1000;
   // resize: at most once a frame.
   let wanted = 0;
   let raf = 0;
@@ -124,9 +126,6 @@
     const fromFrame = lastEntry > lastAppInput || now - lastAppInput >= ACTIVATION_MS;
     const active = navigator.userActivation?.isActive ?? true;
     if (!inFrame || !fromFrame || !active || sources?.isOpen() || now < nextOpen) return false;
-    // The wait grows only when the drawer comes back soon after the person closed it; someone
-    // checking one source after another, each with a click, never meets it.
-    backoff = now - lastClose < 10_000 ? Math.min(backoff * 2, 30_000) : 1000;
     dashOpened = true;
     // The drawer gives focus back to whatever had it: make that the frame's box, so the next
     // click into the page counts as entering it again (and a returned focus is no click).
@@ -151,7 +150,7 @@
     if (!dashOpened) return;
     dashOpened = false;
     lastClose = Date.now();
-    nextOpen = lastClose + backoff;
+    nextOpen = lastClose + COOLDOWN_MS;
   }
 
   function post(msg: unknown) {
@@ -209,7 +208,6 @@
     dashOpened = false;
     nextOpen = 0;
     lastClose = 0;
-    backoff = 1000;
     try {
       const m = given ?? (await readManifest(id));
       if (my !== gen) return;
@@ -275,9 +273,12 @@
 </script>
 
 <div class="dash-host">
-  <div class="bar">
-    <Sources bind:this={sources} title={name} {sections} label="(sources)" onclosed={drawerClosed} />
-  </div>
+  <!-- Only with something sourced to show, and only while a page is running. -->
+  {#if sections.length && failed === null && !left}
+    <div class="bar">
+      <Sources bind:this={sources} title={name} {sections} label="(sources)" onclosed={drawerClosed} />
+    </div>
+  {/if}
   <p class="sr" role="status">{status}</p>
   {#if manifest?.settings_withheld && manifest.listens?.length}
     <p class="withheld">Govbot doesn't share your districts or issues with dashboards from outside Govbot on this computer yet.</p>
@@ -285,13 +286,13 @@
 
   {#if failed !== null}
     <div class="left" role="alert">
-      <p>Govbot couldn't open {name}.{failed ? ` ${failed}` : ""}</p>
-      <button type="button" bind:this={failButton} onclick={reload}>Reload {name}</button>
+      <p>{name} didn't open.{failed ? ` ${failed}` : ""}</p>
+      <button type="button" class="ghost" bind:this={failButton} onclick={reload}>Try again</button>
     </div>
   {:else if left}
     <div class="left" role="alert">
-      <p>This dashboard tried to leave its own page, so Govbot stopped it.</p>
-      <button type="button" onclick={reload}>Reload {name}</button>
+      <p>{name} tried to leave its own page, so Govbot stopped it.</p>
+      <button type="button" class="ghost" onclick={reload}>Try again</button>
     </div>
   {:else if src}
     <div class="frame" bind:this={wrap} tabindex="-1" role="group" aria-label={`Dashboard: ${name}`}>
