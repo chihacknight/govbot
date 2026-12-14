@@ -29,6 +29,8 @@ import {
   idProblem,
   MAX_ENTRIES,
   MAX_FILE_BYTES,
+  MAX_NAME,
+  nameProblem,
   pathProblem,
   writeDashboardFile,
   writeDashboardFileTool,
@@ -224,13 +226,23 @@ test("the entry cap counts the folders a write would make, and a refused write m
   assert.equal((await writeDashboardFileTool({ id: "nearly", path: "a/c.txt", content: "" })).isError, undefined);
 });
 
+test("a dashboard's name follows the tab bar's rule", () => {
+  assert.equal(nameProblem("Housing votes"), null);
+  assert.equal(nameProblem("é".repeat(MAX_NAME)), null);
+  for (const bad of ["", "  ", "x".repeat(MAX_NAME + 1), "Settings", "EXPLORE", "for you", "+", "Sett\u00ADings", "Explore\u200B"]) {
+    assert.notEqual(nameProblem(bad), null, JSON.stringify(bad));
+  }
+});
+
 test("dashboard.json must parse, name its folder and keep entry inside", async () => {
   makeDashboard("manifest");
   const write = (content: string) => writeDashboardFileTool({ id: "manifest", path: "dashboard.json", content });
   assert.equal((await write("{not json")).isError, true);
   assert.equal((await write('{"id": "other"}')).isError, true);
   assert.equal((await write('{"id": "manifest", "entry": "../index.html"}')).isError, true);
-  assert.equal((await write('{"id": "manifest", "entry": "index.html"}')).isError, undefined);
+  assert.equal((await write('{"id": "manifest", "name": "Settings", "entry": "index.html"}')).isError, true);
+  assert.equal((await write(`{"id": "manifest", "name": "${"x".repeat(41)}", "entry": "index.html"}`)).isError, true);
+  assert.equal((await write('{"id": "manifest", "name": "Manifest", "entry": "index.html"}')).isError, undefined);
   // Another spelling is the same file on macOS and Windows, so it is checked too.
   const shouted = await writeDashboardFileTool({ id: "manifest", path: "DASHBOARD.JSON", content: '{"id": "explore"}' });
   assert.equal(shouted.isError, true);
@@ -267,29 +279,44 @@ test("create_dashboard makes the folder and manifest, and never touches an exist
   assert.equal(existsSync(join(ws, "up")), false);
 });
 
-test("a catalog is installed when its repos are checked out, or its live copy is saved", () => {
-  const data = join(scratch, "data");
+test("a catalog is installed where the app keeps it", () => {
+  const ws = join(scratch, "catalog-ws");
+  const data = join(ws, "govbot_data");
   const registry = {
     dataset: [
       { identifier: "legislation-il", title: "Illinois", "x-govbot": { kind: "git", types: ["bills"], repos: ["govbot-data/il-104th", "govbot-data/il-history"] } },
       { identifier: "fec-donors", title: "FEC", "x-govbot": { kind: "live", types: ["totals"], needs_key: "fec" } },
-      { identifier: "chi-council", title: "Chicago", "x-govbot": { kind: "git", types: ["bills"], repos: ["govbot-data/chi-legislation"] } },
+      { identifier: "federal-executive-orders", title: "EOs", "x-govbot": { kind: "live" } },
+      { identifier: "il-elections", title: "Elections", "x-govbot": { kind: "live" } },
+      { identifier: "chi-council", title: "Chicago", "x-govbot": { kind: "zip", types: ["bills"] } },
       { identifier: "Bad Id", title: "skipped" },
     ],
   };
   mkdirSync(join(data, "repos", "il-104th", ".git"), { recursive: true });
-  const byId = () => Object.fromEntries(catalogs(data, registry).map((c) => [c.id, c]));
-  assert.equal(byId()["legislation-il"]!.installed, false, "one of two repos is not enough");
+  const byId = () => Object.fromEntries(catalogs(ws, registry).map((c) => [c.id, c]));
+  const before = byId();
+  assert.equal(before["legislation-il"]!.installed, false, "one of two repos is not enough");
+  for (const id of ["fec-donors", "federal-executive-orders", "il-elections", "chi-council"]) assert.equal(before[id]!.installed, false, id);
+
   mkdirSync(join(data, "repos", "il-history", ".git"), { recursive: true });
-  mkdirSync(join(data, "live"), { recursive: true });
-  writeFileSync(join(data, "live", "fec-donors.json"), "{}");
+  mkdirSync(join(data, "repos", "chi-legislation"), { recursive: true });
+  mkdirSync(join(data, "exec_orders"), { recursive: true });
+  writeFileSync(join(data, "exec_orders", "federal.json"), "{}");
+  mkdirSync(join(data, "catalogs"), { recursive: true });
+  writeFileSync(join(data, "catalogs", "il-elections.json"), "{}");
+  mkdirSync(join(ws, "donors"), { recursive: true });
+  writeFileSync(join(ws, "donors", "H123456.json"), "{}");
   const list = byId();
-  assert.equal(list["legislation-il"]!.installed, true);
-  assert.equal(list["fec-donors"]!.installed, true);
+  for (const id of ["legislation-il", "fec-donors", "federal-executive-orders", "il-elections", "chi-council"]) assert.equal(list[id]!.installed, true, id);
   assert.equal(list["fec-donors"]!.needsKey, "fec");
-  assert.equal(list["chi-council"]!.installed, false);
+  assert.deepEqual(list["federal-executive-orders"]!.lookedAt, [join(data, "exec_orders", "federal.json")]);
   assert.equal(list["Bad Id"], undefined);
-  assert.deepEqual(catalogs(data, null), []);
+
+  // Turned off in Settings: not installed, whatever is saved.
+  writeFileSync(join(data, "catalogs", "off.json"), JSON.stringify(["il-elections"]));
+  assert.equal(byId()["il-elections"]!.installed, false);
+  assert.equal(byId()["federal-executive-orders"]!.installed, true);
+  assert.deepEqual(catalogs(ws, null), []);
 });
 
 test("check_dashboard reports dash check's findings, and says when this govbot can't check", { skip: windows && "the stub CLI is an sh script" }, async () => {

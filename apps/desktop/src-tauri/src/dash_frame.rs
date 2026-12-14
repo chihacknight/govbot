@@ -465,22 +465,60 @@ pub const MAC_PROVEN: bool = false;
 /// dashboard's preconnect arrives or a srcdoc child runs, and on 2026-12-14 tcpdump saw no lookup
 /// of its dns-prefetch names. Windows: WebRTC removed in every frame by `FRAME_SCRIPT` (WebView2
 /// has no switch; dash_ipc checks the frame and a srcdoc child), the dead proxy through
-/// `webview2_args`, srcdoc children stopped; dash_ipc fails there the same way, and windows.yml
-/// wraps it in a DNS capture that fails on a lookup of its dns-prefetch names. Add an engine once
-/// the same holds on it (Mac needs a WKWebView proxy, macOS 14 and up).
+/// `webview2_args`, srcdoc children stopped; dash_ipc fails there the same way, and also unless a
+/// dashboard's preconnect to a real host name reached its proxy as a `CONNECT`, and windows.yml
+/// wraps it in a DNS capture that fails on a lookup of any of the dashboard's names. That is
+/// proved on each CI build against the runner's Evergreen WebView2 (it is not pinned; a person's
+/// updates itself). Add an engine once the same holds on it (Mac needs a WKWebView proxy, macOS
+/// 14 and up).
 ///
 /// Linux and the Mac count only once the proxy has actually been set (`proxy_set`): a webview
 /// without a data manager, macOS 13 or older (no WKWebView proxy), or any failure leaves the
-/// engine uncleared rather than silently open.
+/// engine uncleared rather than silently open. Windows counts only when nothing outside the app
+/// can replace its WebView2 switches or runtime ([`webview2_overrides`]).
 pub fn engine_cleared() -> bool {
     let proxied = proxy_set();
-    (cfg!(target_os = "linux") && proxied) || cfg!(windows) || (cfg!(target_os = "macos") && MAC_PROVEN && proxied)
+    (cfg!(target_os = "linux") && proxied) || (cfg!(windows) && webview2_overridden().is_empty()) || (cfg!(target_os = "macos") && MAC_PROVEN && proxied)
 }
 
 /// Whether the dead proxy is in place: Linux once `engine_switches` set it on the webview, the
 /// Mac once `engine_guard` set it on the data store before any window existed.
 pub fn proxy_set() -> bool {
     PROXY_SET.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// What, outside the app, replaces the WebView2 switches that hold the dead proxy, or the runtime
+/// they were tested on: an environment variable or a WebView2 policy (HKLM or HKCU
+/// `SOFTWARE\Policies\Microsoft\Edge\WebView2\<name>`, any value). `env` reads a variable.
+pub fn webview2_overrides(env: &dyn Fn(&str) -> bool, policy: &dyn Fn(&str) -> bool) -> Vec<&'static str> {
+    const ENV: [&str; 2] = ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"];
+    const POLICY: [&str; 2] = ["AdditionalBrowserArguments", "BrowserExecutableFolder"];
+    ENV.into_iter().filter(|v| env(v)).chain(POLICY.into_iter().filter(|p| policy(p))).collect()
+}
+
+/// This computer's [`webview2_overrides`], read once (WebView2 reads them once too, when the
+/// window's browser starts). Empty off Windows.
+pub fn webview2_overridden() -> &'static [&'static str] {
+    static FOUND: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    FOUND.get_or_init(|| {
+        #[cfg(windows)]
+        {
+            let env = |v: &str| std::env::var_os(v).is_some_and(|x| !x.is_empty());
+            let policy = |name: &str| {
+                [windows_registry::LOCAL_MACHINE, windows_registry::CURRENT_USER].iter().any(|root| {
+                    root.open(format!("SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\{name}"))
+                        .is_ok_and(|key| key.values().is_ok_and(|mut values| values.next().is_some()))
+                })
+            };
+            let found = webview2_overrides(&env, &policy);
+            if !found.is_empty() {
+                eprintln!("govbot: WebView2 settings from outside the app ({}): dashboards' network is not counted as fenced", found.join(", "));
+            }
+            found
+        }
+        #[cfg(not(windows))]
+        Vec::new()
+    })
 }
 
 static PROXY_SET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -747,6 +785,21 @@ pub(crate) const MAX_NAME: usize = 40;
 pub(crate) const RESERVED: [&str; 2] = ["for-you", "explore"];
 pub(crate) const BUILT_IN_NAMES: [&str; 5] = ["for you", "explore", "settings", "add", "+"];
 
+/// Why a cleaned name (see [`clean_text`]) can't be a tab's, or None. The one name rule: the tab
+/// bar's listing, this host, Build with Claude Code and the registry use it; the MCP server's
+/// `nameProblem` and the dashboard schema hold the same.
+pub(crate) fn name_problem(name: &str) -> Option<String> {
+    if name.is_empty() {
+        Some("the name is missing".into())
+    } else if name.chars().count() > MAX_NAME {
+        Some(format!("the name is longer than {MAX_NAME} characters"))
+    } else if BUILT_IN_NAMES.contains(&name.to_lowercase().as_str()) {
+        Some(format!("{name:?} is the name of a built-in tab"))
+    } else {
+        None
+    }
+}
+
 /// What the host needs from `dashboard.json`, checked: the id is the folder's, the entry is a page
 /// inside it, catalog ids follow the registry's rule, `listens` keeps only the two settings, and
 /// the name is short. Read here rather than from the tab list, so the host trusts no other reader.
@@ -772,7 +825,11 @@ pub struct ManifestCatalog {
 
 /// A text field, trimmed, without control or bidi-formatting characters.
 pub(crate) fn clean(v: &serde_json::Value, key: &str) -> String {
-    let t = v.get(key).and_then(|x| x.as_str()).unwrap_or_default();
+    clean_text(v.get(key).and_then(|x| x.as_str()).unwrap_or_default())
+}
+
+/// Text, trimmed, without control or bidi-formatting characters.
+pub(crate) fn clean_text(t: &str) -> String {
     // Control and format (Cf) characters: bidi marks, zero-width ones, invisible operators.
     let t: String = t
         .chars()
@@ -832,11 +889,8 @@ pub fn settings_withheld(workspace: &Path, id: &str) -> bool {
 fn read_manifest_from(workspace: &Path, id: &str, v: &serde_json::Value) -> Result<Manifest, String> {
     let v = v.clone();
     let name = clean(&v, "name");
-    if name.is_empty() || name.chars().count() > MAX_NAME {
-        return Err(format!("{id}/dashboard.json needs a name of 1 to {MAX_NAME} characters"));
-    }
-    if BUILT_IN_NAMES.contains(&name.to_lowercase().as_str()) {
-        return Err(format!("{id}/dashboard.json: {name:?} is the name of a built-in tab"));
+    if let Some(why) = name_problem(&name) {
+        return Err(format!("{id}/dashboard.json: {why}"));
     }
     let entry = match v.get("entry").and_then(|x| x.as_str()).unwrap_or_default() {
         "" => "index.html".to_string(),
@@ -1166,6 +1220,18 @@ mod tests {
     /// exactly `webview2_args(DEAD_PROXY, false)` (`dev` in the `tauri dev` config), and the
     /// Windows windows are the main one otherwise (a config replaces the whole window list, so
     /// they are kept in step here).
+    #[test]
+    fn something_outside_the_app_that_replaces_webview2s_switches_is_found() {
+        assert!(webview2_overrides(&|_| false, &|_| false).is_empty());
+        assert_eq!(webview2_overrides(&|v| v == "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", &|_| false), ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"]);
+        assert_eq!(webview2_overrides(&|_| false, &|p| p == "AdditionalBrowserArguments"), ["AdditionalBrowserArguments"]);
+        assert_eq!(webview2_overrides(&|v| v == "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &|p| p == "BrowserExecutableFolder").len(), 2);
+        // CI's runner has none, so there Windows counts as cleared.
+        if cfg!(windows) {
+            assert!(engine_cleared());
+        }
+    }
+
     #[test]
     fn the_windows_window_sends_its_network_to_the_dead_proxy() {
         let conf = |f: &str| -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(f)).unwrap()).unwrap() };

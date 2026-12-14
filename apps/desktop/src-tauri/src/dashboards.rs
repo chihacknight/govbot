@@ -40,7 +40,7 @@ mod embedded {
 
 /// `^[a-z0-9][a-z0-9-]{0,62}$`: one rule for dashboard and catalog ids.
 pub(crate) use crate::catalogs::id_ok as valid_id;
-use crate::dash_frame::{clean as text, BUILT_IN_NAMES, MAX_MANIFEST, MAX_NAME, RESERVED};
+use crate::dash_frame::{clean as text, clean_text, name_problem, MAX_MANIFEST, MAX_NAME, RESERVED};
 
 /// What the tab bar needs about one dashboard.
 #[derive(Serialize, Debug, PartialEq)]
@@ -102,14 +102,8 @@ pub(crate) fn read_one(dir: &Path, folder: &str) -> Result<Dashboard, String> {
         return Err(format!("\"{id}\" is a reserved name"));
     }
     let name = text(&v, "name");
-    if name.is_empty() {
-        return Err("name is missing".into());
-    }
-    if name.chars().count() > MAX_NAME {
-        return Err(format!("name is longer than {MAX_NAME} characters"));
-    }
-    if BUILT_IN_NAMES.contains(&name.to_lowercase().as_str()) {
-        return Err(format!("\"{name}\" is the name of a built-in tab"));
+    if let Some(why) = name_problem(&name) {
+        return Err(why);
     }
     Ok(Dashboard { id, name, version: text(&v, "version"), description: text(&v, "description"), icon: text(&v, "icon") })
 }
@@ -443,9 +437,9 @@ pub fn scaffold(workspace: &Path, id: &str, name: &str, session: &Session) -> Re
     if let Some(why) = id_problem(id) {
         return Err(why);
     }
-    let name = name.trim();
-    if name.is_empty() || name.chars().count() > 80 {
-        return Err("Give the dashboard a short name (at most 80 characters).".into());
+    let name = &clean_text(name);
+    if name_problem(name).is_some() {
+        return Err(format!("Give the dashboard a short name of your own (at most {MAX_NAME} characters, and not For You, Explore or Settings)."));
     }
     let parent = dashboards_dir(workspace);
     real_folder(&parent)?;
@@ -1109,6 +1103,11 @@ mod tests {
         assert!(scaffold(&ws, "explore", "x", &session("x")).is_err());
         assert!(scaffold(&ws, "../up", "x", &session("x")).is_err());
         assert!(scaffold(&ws, "blank", "  ", &session("x")).is_err());
+        // The tab bar's name rule: a folder it would never list is not made.
+        for bad in ["x".repeat(MAX_NAME + 1), "SETTINGS".into(), "Sett\u{AD}ings".into(), " Explore\u{200B}".into()] {
+            assert!(scaffold(&ws, "named", &bad, &session("x")).unwrap_err().contains("short name"), "{bad:?}");
+        }
+        assert!(!ws.join("dashboards/named").exists());
 
         // A leftover .build/<id>/ (its dashboard was deleted) is replaced, not reused.
         std::fs::remove_dir_all(&dir).unwrap();

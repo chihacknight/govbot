@@ -93,4 +93,5 @@ test("a dashboard's name is held to the host's rule before anything is made", as
   assert.match(nameProblem(" For You "), /already/);
   assert.match(nameProblem("EXPLORE"), /already/);
   assert.match(nameProblem("+"), /already/);
+  assert.match(nameProblem("Sett\u00ADings"), /already/, "cleaned as the app cleans it");
 });

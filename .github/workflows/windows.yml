@@ -240,8 +240,8 @@ jobs:
       # WebView2 puts Tauri's scripts, invoke included, into every frame. This opens the real
       # window and fails if a call from a dashboard frame reaches Rust, if WebRTC is there, or if
       # a dashboard's preconnect opens a connection past the dead proxy (src-tauri/tests/dash_ipc.rs).
-      # Around it, a packet capture of DNS: the dashboard's dns-prefetch names must never be
-      # looked up. A lookup made on purpose in the same capture proves it sees DNS at all.
+      # Around it, a packet capture of DNS: the dashboard's names (dns-prefetch from the frame, its
+      # srcdoc and javascript: children, and its preconnect to a real name) must never be looked up. A lookup made on purpose in the same capture proves it sees DNS at all.
       - name: A dashboard frame can't call the app, connect or look names up
         working-directory: apps/desktop/src-tauri
         timeout-minutes: 15
@@ -266,12 +266,12 @@ jobs:
           pktmon etl2pcap $etl --out $pcap | Out-Null
           $lines | Write-Output
           $seen = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($pcap)).ToLowerInvariant()
-          $names = ($lines | Select-String 'dns-prefetch names: (\S+), (\S+)').Matches[0].Groups[1..2] | ForEach-Object { $_.Value.Split('.')[0] }
+          $names = @(($lines | Select-String 'dns-prefetch names: (.+)').Matches[0].Groups[1].Value -split ', ' | ForEach-Object { $_.Trim().Split('.')[0] })
           "DNS capture: control $($control.Split('.')[0]) seen: $($seen.Contains($control.Split('.')[0]))"
           foreach ($n in $names) { "DNS capture: dashboard name $n looked up: $($seen.Contains($n))" }
           if ($code) { exit $code }
           if (-not $seen.Contains($control.Split('.')[0])) { "FAIL: the capture saw no DNS, so it proves nothing"; exit 1 }
-          if ($names.Count -ne 2) { "FAIL: dash_ipc printed no dns-prefetch names"; exit 1 }
+          if ($names.Count -ne 4) { "FAIL: dash_ipc printed no dns-prefetch names"; exit 1 }
           foreach ($n in $names) { if ($seen.Contains($n)) { "FAIL: a dashboard's dns-prefetch looked up $n"; exit 1 } }
           "pass: no dashboard name was looked up"
       - name: Build the installer (unsigned, not uploaded)

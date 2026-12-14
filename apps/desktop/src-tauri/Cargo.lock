@@ -1397,6 +1397,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "webkit2gtk",
+ "windows-registry",
  "zip",
 ]
 

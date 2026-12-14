@@ -46,7 +46,8 @@ The header reads: **For You | Explore | one tab per installed dashboard | +**, a
   and returns `{ dashboards: [{ id, name, version, description, icon }], problems: [{ folder, message }] }`.
   A folder is a tab only if `id` equals the folder name exactly (no trimming) and matches the id
   rule, is not reserved, and `name` is present, at most 40 characters and not a built-in tab name
-  (For You, Explore, Settings, Add, +; the schema says the same, so `dash check` agrees). Anything
+  (For You, Explore, Settings, Add, +). The schema (so `dash check`), the host, Build with Claude
+  Code, the MCP server's `create_dashboard` and the registry hold the same rule. Anything
   else goes to `problems`, which the **+** tab shows as
   "Dashboards that can't be used". Folders are untrusted: linked folders and a `dashboard.json`
   that is not a plain file of at most 64 KiB are refused, control and invisible formatting
@@ -278,9 +279,13 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
     answered inside the webview, before any proxy), with `<-loopback>` so a preconnect to
     127.0.0.1 or `localhost` goes there too. `tauri dev` on Windows takes
     `--config src-tauri/tauri.windows-dev.conf.json`, which lets `localhost` (its dev server)
-    through. Windows
-    CI wraps `dash_ipc` in a DNS packet capture that fails if a dashboard's `dns-prefetch` name
-    is looked up.
+    through. Windows CI requires a dashboard's preconnect to a real host name to reach the
+    proxy (`dash_ipc`), and wraps it in a DNS packet capture that fails if any of the
+    dashboard's names is looked up. That runs on every build against the runner's Evergreen
+    WebView2, which is not pinned. Windows counts as cleared only when nothing outside the app
+    replaces those switches or the runtime: the `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` or
+    `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` variable, or a WebView2 `AdditionalBrowserArguments` or
+    `BrowserExecutableFolder` policy (`dash_frame::webview2_overridden`).
 
   - on macOS 14 and up WKWebView's data store gets the same dead proxy before any window exists
     (`dash_frame::engine_guard`), not yet proven on a Mac (the `dash-frame-mac` CI job and
