@@ -908,9 +908,9 @@ pub(crate) const RESERVED: [&str; 2] = ["for-you", "explore"];
 /// The built-in tabs' names; a dashboard's name may not look like one (`is_built_in_name`).
 pub(crate) const BUILT_IN_NAMES: [&str; 4] = ["For You", "Explore", "Settings", "Add"];
 
-/// The one fold table (apps/desktop/dashboards/name-fold.json, made by scripts/gen_name_fold.py; the
-/// + panel, the MCP server and the registry builder read the same table): look-alike letters and
-/// digits, and the ranges that are dropped (spaces, punctuation, marks, invisible characters).
+/// The one fold table (apps/desktop/dashboards/name-fold.json, made by scripts/gen_name_fold.py;
+/// the Add panel, the MCP server and the registry builder read the same table): look-alike letters
+/// and digits, and the ranges that are dropped (spaces, punctuation, marks, invisible characters).
 struct Fold {
     twins: std::collections::HashMap<char, char>,
     ignore: Vec<(u32, u32)>,
