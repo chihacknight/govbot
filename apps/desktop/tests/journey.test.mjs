@@ -57,7 +57,10 @@ test("a step's state comes from its newest job per key", async () => {
   assert.deepEqual([run.done, run.total, run.unit], [4000, 12780, "bills"]);
   const failed = stepFromJobs(def, [job({ state: "failed", error: "govbot audit failed: disk full", ended: 2000 })]);
   assert.equal(failed.state, "failed");
-  assert.equal(failed.error, "govbot audit failed: disk full");
+  assert.equal(failed.error, "Check what your politicians did didn't finish. Try again.");
+  assert.equal(failed.detail, "govbot audit failed: disk full", "the tool's words are kept for the Details fold");
+  const dl = stepFromJobs({ ...def, label: "Downloading Illinois" }, [job({ state: "failed", error: "🔁 Syncing 1 repos", ended: 2000 })]);
+  assert.equal(dl.error, "Illinois didn't finish downloading. Try again.");
   assert.equal(failed.job.id, "j1");
   // A retry is a new job with the same key: the newest one decides.
   const retried = stepFromJobs(def, [job({ state: "failed", error: "x" }), job({ id: "j2", started: 3000, state: "done", ended: 4000 })]);

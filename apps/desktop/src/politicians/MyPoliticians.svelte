@@ -8,6 +8,7 @@
   //
   // Anything that runs for a while (audit, re-scoring, the Congress job) checks `gen` after it
   // awaits: Change and Forget me bump it, so work for an older setup never writes or shows.
+  import { plainFailure } from "../failure.ts";
   import { plainNotes } from "../home/notes.ts";
   import { coverageSections } from "../home/coverage.ts";
   import Sources from "../home/Sources.svelte";
@@ -226,6 +227,8 @@
   // for the issues. Congress follows on the dashboard (congress.svelte.ts), so the state's
   // cards show in a few minutes instead of waiting for both.
   let getError = $state("");
+  // The tool's own words for it, behind a "Details" fold.
+  let getDetail = $state("");
   let getting = $state(false);
   // Then each jurisdiction's bills are scored against the issues on this computer
   // (`govbot tag`, a few minutes each); its lines arrive as "govbot-progress" for "tag:<code>".
@@ -246,6 +249,7 @@
     if (getting) return;
     getting = true;
     getError = "";
+    getDetail = "";
     startedHere = true;
     const g = gen;
     const f = forgets;
@@ -253,7 +257,8 @@
     if (!haveCode(code)) {
       const problem = await download(code);
       if (problem) {
-        getError = `${nameOf(code)}: ${problem}`;
+        getError = plainFailure(`Downloading ${nameOf(code)}`);
+        getDetail = problem;
         getting = false;
         return;
       }
@@ -266,7 +271,10 @@
       draft.presets = presetsOf(answer);
       tagDone = { ...tagDone, [code]: true };
     } catch (e) {
-      if (g === gen) getError = `Finding ${nameOf(code)}'s bills on your issues: ${e}`;
+      if (g === gen) {
+        getError = plainFailure(`Finding ${nameOf(code)}'s bills on your issues`);
+        getDetail = String(e);
+      }
       getting = false;
       return;
     }
@@ -436,6 +444,7 @@
     // Opening the form stops nothing: a setup that ends up unchanged keeps what is running.
     draft = { ...mine! };
     getError = "";
+    getDetail = "";
     tagDone = {};
     tagLine = {};
     confirmForget = false; // a question about the old setup
@@ -505,6 +514,7 @@
     lookupError = "";
     lookupNote = "";
     getError = "";
+    getDetail = "";
     other = "";
     feedShown = 20;
     void go("where");
@@ -827,7 +837,7 @@
       Congress follows while you look at your state's politicians.
     </p>
     <JourneyPanel defs={journeyDefs} />
-    {#if getError && !getting}<p class="error" role="alert">Didn't finish: {getError}</p>{/if}
+    {#if getError && !getting}<p class="error" role="alert">{getError}</p>{#if getDetail}<details class="detail"><summary>Details</summary><p>{getDetail}</p></details>{/if}{/if}
     <div class="actions">
       <button class="ghost" onclick={() => go("where")} disabled={getting}>Back</button>
       {#if !getting && (getError || !startedHere)}<button class="primary" onclick={getData}>{getError ? "Try again" : "Continue getting the data"}</button>{/if}
@@ -930,6 +940,10 @@
 {/if}
 
 <style>
+  .detail { margin: 4px 0 0; font-size: 13px; color: var(--gb-text-2); }
+  .detail summary { cursor: pointer; }
+  .detail summary:focus-visible { outline: 2px solid var(--gb-primary); outline-offset: 2px; }
+  .detail p { margin: 4px 0 0; overflow-wrap: anywhere; }
   .intro {
     margin: 8px 0 18px;
   }

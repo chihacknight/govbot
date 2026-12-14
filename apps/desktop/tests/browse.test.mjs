@@ -170,7 +170,7 @@ test("two cards asking about one repository at once send one request", async () 
 test("a download is confirmed first: which catalog, its size, and that it covers only that", () => {
   const il = item();
   const line = confirmLine(il, { [il.catalogs[0].id]: 759 });
-  assert.match(line, /needs Illinois legislation \(about 759 MB\), which is not on this computer yet\./);
+  assert.match(line, /needs Illinois legislation, from Open States \(about 759 MB\), which is not on this computer yet\./);
   assert.match(line, /Adding it downloads that data now and keeps it on this computer\. The dashboard can read only Illinois legislation\./);
   assert.match(confirmLine(il, {}), /size not known, can be large/);
   const opt = item({ catalogs: [{ id: "il", title: "Illinois legislation", required: true, installed: false, live: false }, { id: "fec", title: "Campaign money", required: false, installed: false, live: true }] });

@@ -2,6 +2,7 @@
 // percent when known, time so far and a rough time left), what's next, and what failed (with
 // Retry). Each step is worked out from the app's jobs (jobs.ts); JourneyPanel.svelte shows them.
 
+import { plainFailure } from "../failure.ts";
 import { latestByKey, live, type Job } from "../jobs.ts";
 
 export type StepState = "done" | "current" | "next" | "failed" | "skipped";
@@ -24,6 +25,8 @@ export type Step = {
   countFrom?: number;
   finishedAt?: number;
   error?: string;
+  /** The tool's own words for it, for a "Details" fold; `error` is the plain sentence. */
+  detail?: string;
   /** A short note once done or skipped: "already on this computer". */
   note?: string;
   /** The store's smoothed time left, when it's steady. */
@@ -67,7 +70,7 @@ export function stepFromJobs(def: StepDef, all: Job[], left: Record<string, numb
   const ended = mine.filter((j) => j.state === "done").length;
   const part = parts > 1 ? `${ended} of ${parts} ${def.partUnit ?? "parts"}` : undefined;
   const failed = mine.find((j) => j.state === "failed");
-  if (failed) return { ...base, state: "failed", error: failed.error ?? "It stopped.", job: failed, part, startedAt: failed.started, finishedAt: failed.ended ?? undefined };
+  if (failed) return { ...base, state: "failed", error: plainFailure(def.label), detail: failed.error ?? undefined, job: failed, part, startedAt: failed.started, finishedAt: failed.ended ?? undefined };
   const running = mine.filter(live).sort((a, b) => a.started - b.started)[0];
   if (running) {
     const c = running.counts;
@@ -87,7 +90,7 @@ export function stepFromJobs(def: StepDef, all: Job[], left: Record<string, numb
   }
   const doneBase = { ...base, label: def.doneLabel ?? def.label };
   if (mine.length && (ended >= parts || def.complete)) return { ...doneBase, state: "done", part: undefined, finishedAt: Math.max(...mine.map((j) => j.ended ?? 0)) };
-  if (mine.some((j) => j.state === "cancelled")) return { ...base, state: "failed", error: "Stopped.", job: mine.find((j) => j.state === "cancelled"), part };
+  if (mine.some((j) => j.state === "cancelled")) return { ...base, state: "failed", error: plainFailure(def.label, true), job: mine.find((j) => j.state === "cancelled"), part };
   if (!mine.length && def.already) return { ...doneBase, state: "done", note: def.already };
   return { ...base, part, state: mine.length ? "current" : "next", doing: mine.length ? "Waiting for the next part" : undefined };
 }

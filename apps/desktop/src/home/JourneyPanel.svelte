@@ -72,6 +72,7 @@
               </p>
             {:else if s.state === "failed"}
               <p class="error" role="alert">{s.error}</p>
+              {#if s.detail}<details class="detail"><summary>Details</summary><p>{s.detail}</p></details>{/if}
               {#if s.job && canRetry(s.job)}<button type="button" class="retry" onclick={() => s.job && retryJob(s.job)}>Retry this step</button>{/if}
             {/if}
           </div>
@@ -83,6 +84,10 @@
 {/if}
 
 <style>
+  .detail { margin: 4px 0 0; font-size: 13px; color: var(--gb-text-2); }
+  .detail summary { cursor: pointer; }
+  .detail summary:focus-visible { outline: 2px solid var(--gb-primary); outline-offset: 2px; }
+  .detail p { margin: 4px 0 0; overflow-wrap: anywhere; }
   .journey {
     border: 1px solid var(--gb-border);
     border-radius: 14px;
