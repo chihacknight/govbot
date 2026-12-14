@@ -2,7 +2,7 @@
 language = "en"
 src = "src"
 title = "Govbot"
-description = "Govbot turns every U.S. legislature's activity into open, daily-updated git repositories that anyone can clone, query and build on. An open civic data project from ChiHackNight."
+description = "Audit Your Government. Govbot shows who represents you, how involved they have been on your issues and who funds them, with every vote and bill linked to the official record. Open, cited data for people and AI models. From ChiHackNight."
 
 [rust]
 edition = "2021"
