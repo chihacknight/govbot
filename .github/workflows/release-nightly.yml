@@ -302,8 +302,8 @@ jobs:
           for f in release_files/*; do cp "$f" "incoming/incoming-$(basename "$f")"; done
           gh release upload nightly incoming/*
           gh release edit nightly --prerelease
-          for f in release_files/*; do
-            name="$(basename "$f")"
+          swap() {
+            name="$1"
             # REST asset id (numeric); `gh release view` only gives the GraphQL node id.
             id="$(gh api "repos/$GH_REPO/releases/tags/nightly" \
               --jq ".assets[] | select(.name==\"incoming-$name\") | .id")"
@@ -312,7 +312,14 @@ jobs:
             esac
             gh release delete-asset nightly "$name" --yes 2>/dev/null || true
             gh api -X PATCH "repos/$GH_REPO/releases/assets/$id" -f name="$name" >/dev/null
+          }
+          # The version file goes live LAST, and only if every other swap worked (set -e
+          # stops the step on a failure), so it never advertises a bundle that is not there yet.
+          for f in release_files/*; do
+            name="$(basename "$f")"
+            [ "$name" = govbot-mcp-version.json ] || swap "$name"
           done
+          if [ -e release_files/govbot-mcp-version.json ]; then swap govbot-mcp-version.json; fi
           # Only now drop assets this run did not produce (e.g. a bundle that failed tonight).
           gh release view nightly --json assets --jq '.assets[].name' | while read -r name; do
             if [ ! -e "release_files/$name" ]; then
