@@ -686,7 +686,8 @@
       <button aria-current={screen === "explorer" ? "page" : undefined} onclick={() => { exploreRequest = null; screen = "explorer"; }}>Explore</button>
       {#each dashList.dashboards as d (d.id)}
         <span class="dtab">
-          <button title={d.name} aria-current={screen === dashScreen(d.id) ? "page" : undefined} onclick={() => (screen = dashScreen(d.id))}>{d.name}</button>
+          <!-- The grid mark and "dashboard" in the name tell it from Govbot's own tabs, whatever it is called. -->
+          <button title={`${d.name} (dashboard)`} aria-label={`${d.name} (dashboard)`} aria-current={screen === dashScreen(d.id) ? "page" : undefined} onclick={() => (screen = dashScreen(d.id))}><svg class="dmark" viewBox="0 0 12 12" width="11" height="11" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1" y="1" width="4" height="4" rx="1"/><rect x="7" y="1" width="4" height="4" rx="1"/><rect x="1" y="7" width="4" height="4" rx="1"/><rect x="7" y="7" width="4" height="4" rx="1"/></svg><span class="dname">{d.name}</span></button>
           <DraftBadge id={d.id} name={d.name} />
           <DashTabMenu name={d.name} onpick={(a) => dashAction(d, a)} />
         </span>
@@ -1238,7 +1239,9 @@
     outline: none;
   }
   .dtab { display: inline-flex; align-items: center; min-width: 0; }
-  .dtab > button { min-width: 0; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dtab > button { min-width: 0; max-width: 18ch; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .dtab .dname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .dtab .dmark { flex: none; opacity: 0.7; }
   .views button:focus-visible, .gear:focus-visible { outline: 2px solid var(--gb-primary); outline-offset: 1px; }
   .views .plus { font-size: 18px; line-height: 1; padding: 4px 12px; }
   .gear {
