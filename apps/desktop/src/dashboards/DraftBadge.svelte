@@ -1,3 +1,8 @@
+<script module lang="ts">
+  // Only one reason is open at a time, across every badge.
+  const shown = $state({ id: "" });
+</script>
+
 <script lang="ts">
   // "Draft" beside a dashboard's tab name until `govbot dash check` passes (no errors; warnings
   // don't count). Checks on mount and again each time the folder watch says the dashboard's
@@ -8,14 +13,18 @@
   import { checkDashboard, onDashboardChanged, type Check } from "./watch.ts";
   import { draftReason } from "./create.ts";
 
-  let { id }: { id: string } = $props();
+  let { id, name = "" }: { id: string; name?: string } = $props();
 
   let check = $state<Check | null>(null);
-  let open = $state(false);
+  const open = $derived(shown.id === id);
+  function setOpen(on: boolean) {
+    if (on) shown.id = id;
+    else if (shown.id === id) shown.id = "";
+  }
   let root = $state<HTMLSpanElement | null>(null);
   // A click anywhere else closes the reason, so it never sits over another menu.
   function outside(e: PointerEvent) {
-    if (open && root && !root.contains(e.target as Node)) open = false;
+    if (open && root && !root.contains(e.target as Node)) setOpen(false);
   }
   // Only the newest check's answer is shown when saves come quickly.
   let latest = 0;
@@ -46,13 +55,23 @@
 
 {#if check !== null && why}
   <!-- svelte-ignore a11y_no_static_element_interactions (Escape from the badge button bubbles here) -->
-  <span class="draft-badge" bind:this={root} onkeydown={(e) => { if (e.key === "Escape" && open) { open = false; e.stopPropagation(); } }}>
-    <button type="button" class="draft" aria-expanded={open} aria-controls={reasonId} onclick={() => (open = !open)}>Draft</button>
+  <span class="draft-badge" bind:this={root} onkeydown={(e) => { if (e.key === "Escape" && open) { setOpen(false); e.stopPropagation(); } }} onfocusout={(e) => { if (open && root && !root.contains(e.relatedTarget as Node | null)) setOpen(false); }}>
+    <button type="button" class="draft" aria-expanded={open} aria-controls={reasonId} aria-label={name ? `${name}: draft. Why?` : undefined} onclick={() => setOpen(!open)}>Draft</button>
     <span id={reasonId} class="why" hidden={!open}>{why}</span>
+    <!-- Always in the page, so the reason is read out when it opens. -->
+    <span class="sr" role="status">{open ? why : ""}</span>
   </span>
 {/if}
 
 <style>
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
   .draft-badge {
     position: relative;
     display: inline-flex;

@@ -14,7 +14,8 @@
   import { installKey, needsLine, requestCatalogUrl, type Need } from "./needs.ts";
 
   type Props = {
-    dashboard: "for-you" | "explore";
+    /** A dashboard id: "for-you", "explore" or an installed dashboard's folder. */
+    dashboard: string;
     /** The tab's name, for the request ("For You"). */
     tab: string;
     /** Whether the tab is on screen: it is read again each time it comes back. */
@@ -105,7 +106,8 @@
         <li>
           <span class="name">{n.title}</span>
           {#if installing(n)}
-            <span class="small" role="status">Installing… (see the jobs list)</span>
+            <!-- Stays a button, so focus is not lost when Install is pressed. -->
+            <button class="primary sm" aria-disabled="true" aria-label={`Installing ${n.title}`}>Installing…</button>
           {:else if n.install}
             <button class="primary sm" onclick={() => install(n)} aria-label={`Install ${n.title}`}>Install</button>
           {:else}
@@ -115,11 +117,15 @@
       {/each}
     </ul>
     {#if error}<p class="note error" role="alert">{error}</p>{/if}
+    <p class="small" role="status">{running.some((j) => needs?.some((n) => n.install && installKey(n.install)(j.key))) ? "Installing. Progress is in the jobs list at the top." : ""}</p>
     <p class="small">Looking for data Govbot doesn't have? {@render requestLink()}</p>
   </section>
 {/if}
-{#if !needs?.length || !blocks}
-  {@render children()}
+<!-- A blocking tab waits for the list instead of flashing and then going away. -->
+{#if needs !== null || !blocks}
+  {#if !needs?.length || !blocks}
+    {@render children()}
+  {/if}
 {/if}
 
 <style>
