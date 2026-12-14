@@ -58,8 +58,8 @@ pub fn rows(s: &Saved, kind: &str, catalog: &str, path: &str) -> Vec<super::Row>
             "races" => {
                 let mut f = r.clone();
                 if let Some(o) = f.as_object_mut() {
-                    o.remove("candidates");
-                    o.remove("potential_candidates");
+                    o.shift_remove("candidates");
+                    o.shift_remove("potential_candidates");
                     o.insert("candidate_count".into(), json!(named.len()));
                 }
                 out.push(super::Row { key: id.to_string(), fields: f, source: super::saved_source(catalog, path, official.clone()) });

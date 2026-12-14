@@ -286,7 +286,10 @@ fn only_given_tags(rows: &Arc<Vec<Value>>, issues: &[String]) -> Arc<Vec<Value>>
                         if let Some(Value::Array(a)) = o.get_mut(f) {
                             a.retain(ok);
                             if a.is_empty() {
-                                o.remove(f);
+                                // shift_remove keeps the other keys in order (serde_json's
+                                // `preserve_order`: `remove` swaps the last key into this
+                                // slot, so the order would tell a topic had been here).
+                                o.shift_remove(f);
                             }
                         }
                     }
@@ -1144,7 +1147,7 @@ pub(crate) mod legislation {
         let rows = results
             .into_iter()
             .filter_map(|mut r| {
-                let source = r.as_object_mut()?.remove("citation")?;
+                let source = r.as_object_mut()?.shift_remove("citation")?;
                 let key = format!("{}/{}", text(&source["repo"])?, text(&source["path"])?);
                 let mut s = json!({ "repo": source["repo"], "path": source["path"] });
                 if let Some(c) = text(&source["commit"]) {
@@ -1428,6 +1431,16 @@ mod tests {
             let (hits, _) = select(&seen, &req(json!({"type": "bills", "filter": {"tags": tag}}))).unwrap();
             assert_eq!(hits.len(), n, "{tag}");
         }
+        // A cleaned row reads exactly like one that never had topics: same keys, same order
+        // (with `preserve_order`, a swap-remove would move the last key up and give it away).
+        let tagged = Arc::new(vec![
+            json!({"bill": "HB1", "tags": ["renter-protections"], "title": "Rent", "tags_below_threshold": ["my-block"], "url": "u", "path": "p"}),
+            json!({"bill": "HB2", "tags": ["housing", "my-block"], "title": "Rent", "tags_below_threshold": ["my-block"], "url": "u", "path": "p"}),
+        ]);
+        let cleaned = only_given_tags(&tagged, &given);
+        let text = |v: &Value| serde_json::to_string(v).unwrap();
+        assert_eq!(text(&cleaned[0]), text(&json!({"bill": "HB1", "title": "Rent", "url": "u", "path": "p"})));
+        assert_eq!(text(&cleaned[1]), text(&json!({"bill": "HB2", "tags": ["housing"], "title": "Rent", "url": "u", "path": "p"})));
         // Rows whose topics are all given are passed through as they are, not copied; a cleaned
         // copy is made once per list and issue set.
         let plain = Arc::new(vec![json!({"tags": ["housing"]}), json!({"title": "x"})]);
