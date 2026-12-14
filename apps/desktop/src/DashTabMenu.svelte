@@ -89,4 +89,5 @@
     background: none; border: none; border-radius: 6px; padding: 7px 10px; cursor: pointer;
   }
   .menu button:hover, .menu button:focus-visible { background: var(--app-inset); }
+  .menu button:focus-visible { outline: 2px solid var(--gb-primary); outline-offset: -2px; }
 </style>

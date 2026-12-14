@@ -31,6 +31,16 @@ export function readListing(raw: unknown): Listing {
   return { dashboards, problems };
 }
 
+/** Next tab for Left/Right (wrapping), Home or End in the header's tab row; null for other keys. */
+export function tabMove(key: string, at: number, n: number): number | null {
+  if (n <= 0) return null;
+  if (key === "ArrowRight") return (at + 1) % n;
+  if (key === "ArrowLeft") return at <= 0 ? n - 1 : at - 1;
+  if (key === "Home") return 0;
+  if (key === "End") return n - 1;
+  return null;
+}
+
 /** Next index in a menu of `n` items for an arrow, Home or End key; null for any other key. */
 export function menuMove(key: string, at: number, n: number): number | null {
   if (n <= 0) return null;

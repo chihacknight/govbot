@@ -2,7 +2,7 @@
 // (src/dashboards/create.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dashIdOf, dashScreen, menuMove, readListing, screenAfterList } from "../src/dashboards.ts";
+import { dashIdOf, dashScreen, menuMove, tabMove, readListing, screenAfterList } from "../src/dashboards.ts";
 import { builtLine, claudeDesktopPrompt, copiedLine, draftReason, idFor } from "../src/dashboards/create.ts";
 
 const d = (id) => ({ id, name: id, version: "", description: "", icon: "" });
@@ -72,4 +72,14 @@ test("a dashboard is a Draft until the check runs and finds no errors; warnings 
   assert.match(draftReason({ ran: true, ok: false, errors: 1, message: "" }), /found 1 error\./);
   assert.match(draftReason({ ran: true, ok: false, errors: 3, message: "" }), /found 3 errors/);
   assert.match(draftReason({ ran: false, ok: false, errors: 0, message: "This govbot can't check dashboards yet." }), /didn't run: This govbot/);
+});
+
+test("tab row keys: Left and Right wrap, Home and End jump, others are left alone", () => {
+  assert.equal(tabMove("ArrowRight", 3, 4), 0);
+  assert.equal(tabMove("ArrowLeft", 0, 4), 3);
+  assert.equal(tabMove("ArrowLeft", 2, 4), 1);
+  assert.equal(tabMove("Home", 2, 4), 0);
+  assert.equal(tabMove("End", 0, 4), 3);
+  assert.equal(tabMove("ArrowDown", 0, 4), null);
+  assert.equal(tabMove("ArrowRight", 0, 0), null);
 });
