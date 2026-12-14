@@ -290,6 +290,11 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
     proxy (`dash_frame::DEAD_PROXY`) for every host but `api.github.com` (`localhost` too, only
     under `tauri dev`: `dash_frame::net_direct`), so a preconnect goes nowhere, `localhost`
     included, and the engine looks no name up for it;
+  - the app's own calls to other hosts are not exceptions to that proxy. The Census geocoder (the
+    address lookup) and data.cityofchicago.org (the Chicago ward map and, planned with the alderperson
+    cards, the city's whole alderperson list, with no ward or address sent) are called by Rust or by
+    `govbot`, never from the web view, so a dashboard cannot reach those hosts and nothing needs adding
+    to the proxy's exceptions;
   - on Windows the main window's WebView2 switches (`tauri.windows.conf.json`, tested to be
     `dash_frame::webview2_args(DEAD_PROXY, false)`) send its network through the same dead proxy,
     for every host but `api.github.com` (the app's own pages and `govbot-dash.localhost` are

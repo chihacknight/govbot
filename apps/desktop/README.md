@@ -153,6 +153,16 @@ they care about, read from data on this computer.
     what is new or changed, so the app never passes `--overwrite`;
     `src-tauri/src/politicians.rs`);
   - the dashboard opens. Congress follows in the background (`congress.svelte.ts`).
+
+What setup sends over the network, so it is all in one place (everything else is read on this computer):
+- **The address, once**, to the Census geocoder (by `govbot locate`), only if the person types one; the
+  district numbers are kept and the address is not.
+- **Chicago's ward** is found on this computer from the City's ward map (`p293-wvbd`, data.cityofchicago.org),
+  so the ward is not sent anywhere.
+- **PLANNED, ships with the Chicago alderperson cards:** the City's whole alderperson list, the "Ward Offices"
+  dataset (`htai-wnw4`, data.cityofchicago.org), downloaded as one list. No ward, address or place goes
+  with the request. Like the two above it is made by the app's Rust side (or `govbot`), never from the web
+  view, so data.cityofchicago.org is not an exception to the dead proxy and a dashboard still cannot reach it.
 - **Dashboard**: `govbot audit` (`my_audit`) gives a card per politician and a feed, each item
   with its citation; a bill opens in the Explorer's panel. Each visit first runs
   `govbot issues --add` (`my_issues`): when the built-in definitions changed (`presets`), the
