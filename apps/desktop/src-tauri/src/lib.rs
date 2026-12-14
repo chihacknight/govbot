@@ -585,6 +585,13 @@ fn log_app_event(event: String, detail: Value) {
     connect::log("app", &event, detail);
 }
 
+/// `mcpServers.govbot`: Claude Desktop's config entry, and Build with Claude Code's
+/// `--mcp-config` (dashboards.rs).
+fn mcp_server_entry() -> Value {
+    let env: Map<String, Value> = server_env().into_iter().map(|(k, v)| (k, Value::String(v))).collect();
+    json!({ "command": installed_mcp(), "args": [], "env": env })
+}
+
 fn server_env() -> [(String, String); 2] {
     [
         ("GOVBOT_WORKSPACE".into(), workspace().display().to_string()),
@@ -680,14 +687,7 @@ fn edit_desktop_config(add: bool) -> Result<String, String> {
         return Err("Claude Desktop's mcpServers setting isn't an object, so it was left alone.".into());
     };
     if add {
-        let env: Map<String, Value> = server_env()
-            .into_iter()
-            .map(|(k, v)| (k, Value::String(v)))
-            .collect();
-        servers.insert(
-            SERVER_NAME.into(),
-            json!({ "command": installed_mcp(), "args": [], "env": env }),
-        );
+        servers.insert(SERVER_NAME.into(), mcp_server_entry());
     } else {
         servers.remove(SERVER_NAME);
     }
@@ -1277,11 +1277,14 @@ pub fn run() {
             catalogs::donors::donors_all,
             catalogs::donors::fec_key_status,
             catalogs::donors::fec_key_set,
+            dashboards::dashboard_build_with_claude_code,
+            dashboards::dashboard_check,
         ])
         .setup(|app| {
             dash_frame::engine_switches(app);
             register_link_scheme(app);
             fit_to_screen(app);
+            dashboards::watch(app.handle().clone());
             Ok(())
         })
         .run(tauri::generate_context!())

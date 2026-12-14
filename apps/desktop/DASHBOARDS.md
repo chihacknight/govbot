@@ -50,12 +50,12 @@ The header reads: **For You | Explore | one tab per installed dashboard | +**, a
   "Dashboards that can't be used". Folders are untrusted: linked folders and a `dashboard.json`
   that is not a plain file of at most 64 KiB are refused, control and bidi characters are removed
   from text, and the read runs off the main thread. The listing only reads those text fields; `entry`,
-  `bridge` and `catalogs` are checked by `govbot dash check`, which the host runs before it shows a
-  dashboard. `icon` is passed along but not drawn yet.
+  `bridge` and `catalogs` are checked by `govbot dash check` (the Draft label, section 5) and by
+  the host (section 3). `icon` is passed along but not drawn yet.
 - **Tab menu.** Each installed tab has a small menu: Reload (re-reads the list), Open folder
   (`dashboard_folder`, id-checked), Check sources (the section 3 toggle) and Remove. Arrow keys,
   Home, End and Escape work. Remove is not built yet and deletes nothing.
-- **+ tab.** "Create your own" (a text box and Create) and "Browse" (the registry's dashboards).
+- **+ tab.** "Create your own" (section 5) and "Browse" (the registry's dashboards).
 
 ## 2. The catalog registry: `catalogs/data.json`
 
@@ -365,3 +365,63 @@ The full guide Claude follows is `apps/desktop/dashboards/GOVBOT_WAY.md`. In sho
 from declared catalogs, every number shown with its source, involvement never pro or con, plain
 words, say what the data does not cover, location and issues only from settings, the site's
 look in light and dark, accessible.
+
+## 5. Building with Claude
+
+The + tab's "Create your own" has two ways in.
+
+- **Claude Desktop** uses the govbot MCP server's tools (`actions/mcp/src/dashboards.ts`):
+  `dashboard_guide` (GOVBOT_WAY.md and this file), `list_catalogs` (the registry, with whether each
+  catalog is installed), `create_dashboard` (the folder from the starter, with `dashboard.json`),
+  `write_dashboard_file` (one file in one dashboard's folder) and `check_dashboard` (`govbot dash
+  check --json`, as the tool's answer).
+- **Claude Code**: the Desktop command `dashboard_build_with_claude_code { id, name, request }`
+  (`src-tauri/src/dashboards.rs`) makes the folder from the starter, and beside it
+  `dashboards/.build/<id>/` with `REQUEST.md` (the person's words), `GOVBOT_WAY.md`,
+  `DASHBOARDS.md` and `mcp.json` (the govbot server only). The dashboard folder holds only the
+  dashboard, so `govbot dash check` never reads the guides as its code; `.build` is hidden (no
+  tab, no watch, no MCP writes) and git-ignored. Then it opens a terminal in the dashboard folder
+  running `claude` with a fixed prompt pointing at `../.build/<id>/`. The person's words are only
+  ever in `REQUEST.md`, never on a command line.
+  - Before anything is made, it refuses to start if `dashboards/.build/`, `dashboards/` or a
+    folder above it (up to the home folder) has a `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
+    `.claude/` or `.mcp.json`, in any case: a workspace cloned from someone else's repo could
+    carry them. Folders are compared by their real paths and a linked workspace is walked up
+    both ways; each name is also looked up as written, so the filesystem's own case folding
+    decides; and a folder Govbot can't list
+    refuses the start too.
+  - Claude Code starts with `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, `--setting-sources user`,
+    `--strict-mcp-config --mcp-config ../.build/<id>/mcp.json`, `--add-dir ../.build/<id>`,
+    `--disable-slash-commands` and `--permission-mode default`: no project settings or hooks, no
+    other MCP servers, no project skills, and Claude Code asks before edits and commands unless the
+    person's own allow rules say otherwise. The env var is only known to
+    newer Claude Code versions; the check above is what holds on every version.
+  - The launch script deletes itself as it starts, so running an old one can't skip the checks.
+    When `claude` exits the window waits for Enter and closes; no shell is left at a prompt.
+
+**File names.** What `write_dashboard_file` may write, and what the starter may hold:
+- a forward-slash path inside the folder, at most 120 characters; each name only `A-Z a-z 0-9 . - _`,
+  at most 64 characters, not starting or ending with `.`, and not a Windows device name (`con`,
+  `nul`, `com1`, ...);
+- `.html .css .js .mjs .json .svg .txt .csv` only. No Markdown: `CLAUDE.md`, `AGENTS.md`, `REQUEST.md`,
+  `GOVBOT_WAY.md` and the like are instructions to a coding agent that has a shell, and they are
+  also refused by name, in any case and at any depth;
+- no file build tools run code from: `package.json`, `node_modules`, `deno.json`,
+  `composer.json`, `nodemon.json`, `requirements.txt`, gulp/grunt/jake files, and names
+  ending `.config` or `-config` (or `.conf`, `-conf`) then `.js`/`.mjs`/`.json`;
+- no links or hard links on the way; at most 1 MB a file, 10 MB and 500 files and folders a
+  dashboard;
+- `dashboard.json`, in any spelling, must parse, have the folder's `id`, and an `entry` that follows
+  these rules.
+
+**The Draft label.** A dashboard's tab shows "Draft" until `govbot dash check <folder> --json`
+answers `ok: true` (no errors; warnings don't count). A govbot without `dash check`, or an answer in
+another shape, is a Draft too. The check reads the catalog registry built into govbot, so the Desktop and
+the MCP server pass no `--catalogs`. The Desktop command `dashboard_check { id }` returns `{ ran, ok, errors,
+warnings, findings, message }`; `ran` is false when the check didn't answer, and `message` says why.
+
+**The folder watch.** Desktop polls `<workspace>/dashboards/` twice a second and emits the Tauri
+event `dashboard-changed { id }` once a dashboard's folder has changed (a file added, changed or
+removed, or the folder made or deleted) and then stayed the same for one more poll, so a save of
+several files is one event. The tab for `id` reloads its frame and runs the check again. Hidden
+names and links are not followed.

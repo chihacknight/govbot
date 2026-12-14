@@ -18,6 +18,7 @@ import { GovbotError } from "./govbot.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import type { SendProgress } from "./progress.js";
 import * as audit from "./audit.js";
+import * as dashboards from "./dashboards.js";
 import * as tools from "./tools.js";
 import * as tune from "./tune.js";
 import { withTrace } from "./trace.js";
@@ -341,6 +342,106 @@ server.registerTool(
   withTrace("query", async (args) => {
     try {
       return respond(await tools.query(args));
+    } catch (error) {
+      return failure(error);
+    }
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// Dashboards: Claude builds one in <workspace>/dashboards/<id>/ (apps/desktop/DASHBOARDS.md)
+// ---------------------------------------------------------------------------
+
+server.registerTool(
+  "list_catalogs",
+  {
+    title: "List the data catalogs a dashboard can use",
+    description:
+      "Lists the data catalogs Govbot knows (legislation, council records, campaign money and more), " +
+      "which of them are on this computer, and what each can be asked for. Reads only.",
+    inputSchema: dashboards.listCatalogsSchema,
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  withTrace("list_catalogs", async () => {
+    try {
+      return respond(await dashboards.listCatalogs());
+    } catch (error) {
+      return failure(error);
+    }
+  }),
+);
+
+server.registerTool(
+  "dashboard_guide",
+  {
+    title: "Read how to build a Govbot dashboard",
+    description:
+      "Returns the rules every Govbot dashboard follows (every number with its source, no network, " +
+      "involvement never pro or con) and the exact format. Read it before building or changing a dashboard.",
+    inputSchema: dashboards.dashboardGuideSchema,
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  withTrace("dashboard_guide", async () => {
+    try {
+      return respond(await dashboards.dashboardGuide());
+    } catch (error) {
+      return failure(error);
+    }
+  }),
+);
+
+server.registerTool(
+  "create_dashboard",
+  {
+    title: "Start a new dashboard",
+    description:
+      "Creates a new dashboard folder in your govbot workspace (dashboards/<id>) from the starter " +
+      "files, with its name, description and the catalogs it reads. Never changes an existing dashboard.",
+    inputSchema: dashboards.createDashboardSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  withTrace("create_dashboard", async (args) => {
+    try {
+      return respond(await dashboards.createDashboard(args));
+    } catch (error) {
+      return failure(error);
+    }
+  }),
+);
+
+server.registerTool(
+  "write_dashboard_file",
+  {
+    title: "Write a file in a dashboard",
+    description:
+      "Creates or replaces one text file (HTML, CSS, JavaScript, JSON and the like, up to 1 MB) inside " +
+      "one dashboard's folder in your govbot workspace. It can't write anywhere else.",
+    inputSchema: dashboards.writeDashboardFileSchema,
+    // Replaces the file's previous text.
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  withTrace("write_dashboard_file", async (args) => {
+    try {
+      return respond(await dashboards.writeDashboardFileTool(args));
+    } catch (error) {
+      return failure(error);
+    }
+  }),
+);
+
+server.registerTool(
+  "check_dashboard",
+  {
+    title: "Check a dashboard",
+    description:
+      "Runs govbot's dashboard check on one dashboard: a valid manifest, catalogs that exist, no network " +
+      "use, and every number shown with its source. Reads only.",
+    inputSchema: dashboards.checkDashboardSchema,
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  withTrace("check_dashboard", async (args) => {
+    try {
+      return respond(await dashboards.checkDashboard(args));
     } catch (error) {
       return failure(error);
     }
