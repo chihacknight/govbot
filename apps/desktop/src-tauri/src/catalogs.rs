@@ -570,7 +570,9 @@ fn stale(fetched_secs: Option<i64>, ttl_hours: Option<u64>) -> bool {
 }
 
 /// What a live or zip catalog holds here. Legislation comes from the CLI (`legislation_status`).
-fn local_status(dirs: &Dirs, e: &Entry, b: &Backend) -> Status {
+/// `sizes`: also measure the council folder (tens of thousands of files: every dashboard tab
+/// opening lists the catalogs, so only the Data list, which shows sizes, walks it).
+fn local_status(dirs: &Dirs, e: &Entry, b: &Backend, sizes: bool) -> Status {
     let mut s = Status { supported: true, ..Default::default() };
     if e.kind == Kind::Live && is_off_in(&dirs.data(), &e.id) {
         return s;
@@ -580,10 +582,15 @@ fn local_status(dirs: &Dirs, e: &Entry, b: &Backend) -> Status {
         Backend::Chicago => {
             let dir = chi_data::council_dir(&dirs.data());
             if dir.is_dir() {
-                let (bytes, _, newest) = walk(&dir);
                 s.installed = true;
-                s.size_bytes = Some(bytes);
-                s.updated = newest;
+                if sizes {
+                    let (bytes, _, newest) = walk(&dir);
+                    s.size_bytes = Some(bytes);
+                    s.updated = newest;
+                } else {
+                    // Unpacked whole by each install, so the folder is as new as its files.
+                    s.updated = std::fs::metadata(&dir).and_then(|m| m.modified()).ok().and_then(secs);
+                }
                 s.holds = Some("This term's bills, votes and members".into());
             }
         }
@@ -670,7 +677,7 @@ pub fn list(dirs: &Dirs, sizes: bool) -> Result<Vec<Value>, String> {
         .map(|e| {
             let mut s = match backend(e) {
                 Some(Backend::Legislation(code)) => legislation_status(e, &code, &library),
-                Some(b) => local_status(dirs, e, &b),
+                Some(b) => local_status(dirs, e, &b, sizes),
                 None => Status::default(),
             };
             s.used_by = boards
@@ -691,7 +698,7 @@ fn here(dirs: &Dirs, e: &Entry, b: &Backend) -> Result<Status, String> {
     Ok(match b {
         Backend::Legislation(code) => legislation_status(e, code, &crate::library_inner(false)?),
         Backend::Chicago => Status { installed: chi_data::council_dir(&dirs.data()).is_dir(), supported: true, ..Default::default() },
-        _ => local_status(dirs, e, b),
+        _ => local_status(dirs, e, b, false),
     })
 }
 
@@ -1419,6 +1426,20 @@ mod tests {
     }
 
     #[test]
+    fn the_council_folder_is_measured_only_when_sizes_are_asked_for() {
+        let dirs = Dirs { workspace: tmp("council") };
+        let dir = chi_data::council_dir(&dirs.data()).join("bills");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.json"), "12345").unwrap();
+        let e = find("chi-council").unwrap();
+        let quick = local_status(&dirs, e, &Backend::Chicago, false);
+        assert!(quick.installed && quick.updated.is_some());
+        assert_eq!(quick.size_bytes, None, "no walk: opening a tab lists the catalogs");
+        let measured = local_status(&dirs, e, &Backend::Chicago, true);
+        assert_eq!(measured.size_bytes, Some(5));
+    }
+
+    #[test]
     fn votes_carry_the_roll_calls_date_and_whether_the_person_matched() {
         let cite = json!({"repo": "il-104th", "commit": "abc1234", "path": "country:us/state:il/sessions/104th/bills/SB1/vote_event_logs.jsonl#L1", "source_url": "https://ilga.gov/x.pdf"});
         let found = legislation::votes_from(json!({
@@ -1513,14 +1534,14 @@ mod tests {
         let file = exec_orders::cache_file(&dirs.data());
         exec_orders::write_cache(&file, &exec_orders::Cache { fetched_at: "2026-12-14T08:00:00Z".into(), source_url: exec_orders::query_url(), total_on_record: Some(0), orders: vec![] }).unwrap();
         let e = find(EXEC_ORDERS).unwrap();
-        assert!(local_status(&dirs, e, &Backend::ExecOrders).installed);
+        assert!(local_status(&dirs, e, &Backend::ExecOrders, false).installed);
         set_off(&dirs.data(), EXEC_ORDERS, true).unwrap();
         assert!(is_off_in(&dirs.data(), EXEC_ORDERS) && !is_off_in(&dirs.data(), DONORS));
-        assert!(!local_status(&dirs, e, &Backend::ExecOrders).installed, "a copy Home saved meanwhile doesn't bring it back");
+        assert!(!local_status(&dirs, e, &Backend::ExecOrders, false).installed, "a copy Home saved meanwhile doesn't bring it back");
         set_off(&dirs.data(), EXEC_ORDERS, true).unwrap();
         assert_eq!(off_in(&dirs.data()), [EXEC_ORDERS]);
         set_off(&dirs.data(), EXEC_ORDERS, false).unwrap();
-        assert!(local_status(&dirs, e, &Backend::ExecOrders).installed);
+        assert!(local_status(&dirs, e, &Backend::ExecOrders, false).installed);
         let _ = std::fs::remove_dir_all(&ws);
     }
 
@@ -1572,7 +1593,7 @@ mod tests {
         assert_eq!(row["_source"]["path"], "govbot_data/exec_orders/federal.json");
         assert_eq!(row["_source"]["source_url"], "https://www.federalregister.gov/d/2026-25444");
         assert!(v["rows"][1]["_source"]["source_url"].as_str().unwrap().starts_with("https://www.federalregister.gov/api/"), "no page of its own: the query it came from");
-        let s = local_status(&dirs, find("federal-executive-orders").unwrap(), &Backend::ExecOrders);
+        let s = local_status(&dirs, find("federal-executive-orders").unwrap(), &Backend::ExecOrders, false);
         assert!(s.installed && s.holds.as_deref() == Some("2 recent orders"));
         let _ = std::fs::remove_dir_all(&ws);
     }
