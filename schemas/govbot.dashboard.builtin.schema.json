@@ -1,0 +1,35 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "govbot built-in dashboard manifest",
+  "description": "The manifests of Govbot Desktop's two built-in tabs (apps/desktop/dashboards/builtin/), compiled into the app. The same fields as govbot.dashboard.schema.json, with what only a built-in may say: its id and name are For You or Explore, its entry is \"built-in\" (the app draws it), and a catalog line may name a family (`legislation-*`, every legislation catalog) with `of: location` (the one for the person's own state). DASHBOARDS.md section 1b. Uses the same draft-07 subset `govbot dash check` evaluates; actions/govbot/tests/dash_check.rs checks both files against it.",
+  "type": "object",
+  "required": ["id", "name", "version", "description", "entry", "bridge", "catalogs"],
+  "additionalProperties": false,
+  "x-message": "a built-in manifest must be a JSON object",
+  "properties": {
+    "id": { "enum": ["for-you", "explore"], "x-message": "a built-in's id is for-you or explore" },
+    "name": { "enum": ["For You", "Explore"], "x-message": "a built-in's name is For You or Explore" },
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$", "x-message": "version must look like 1.0.0" },
+    "author": { "const": "Govbot", "x-message": "a built-in's author is Govbot" },
+    "description": { "type": "string", "pattern": "\\S", "maxLength": 200, "x-message": "description must be one line of 1 to 200 characters" },
+    "icon": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,30}$", "x-message": "icon must be the name of a built-in icon" },
+    "entry": { "const": "built-in", "x-message": "a built-in's entry is \"built-in\": the app draws it" },
+    "bridge": { "const": 1, "x-message": "bridge must be 1" },
+    "catalogs": {
+      "type": "array",
+      "x-message": "catalogs must be a list",
+      "items": {
+        "type": "object",
+        "required": ["id", "required"],
+        "additionalProperties": false,
+        "x-message": "each catalog is { \"id\": \"...\", \"required\": true or false }, with \"of\": \"location\" only on a family",
+        "properties": {
+          "id": { "type": "string", "pattern": "^([a-z0-9][a-z0-9-]{0,62}|legislation-\\*)$", "x-message": "catalog id must be an identifier, or legislation-* for every legislation catalog" },
+          "required": { "type": "boolean", "x-message": "\"required\" must be true or false" },
+          "of": { "const": "location", "x-message": "\"of\" may only be \"location\": the catalog of the person's own state" }
+        }
+      }
+    },
+    "listens": { "type": "array", "uniqueItems": true, "items": { "enum": ["location", "issues"] }, "x-message": "listens may hold only \"location\" and \"issues\", each once" }
+  }
+}

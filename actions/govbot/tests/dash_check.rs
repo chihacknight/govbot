@@ -2,7 +2,7 @@
 //! the network, one that names a catalog that does not exist) plus the manifest and SDK rules.
 //! Each fixture holds only dashboard.json and index.html; the test adds the shipped govbot.js.
 
-use govbot::dash_check::{check, registry_from_file, Level, Registry, Report, MANIFEST_SCHEMA, RULES, SHIPPED_SDK, SUPPORTED_KEYWORDS};
+use govbot::dash_check::{check, problems_against, registry_from_file, Level, Registry, Report, MANIFEST_SCHEMA, RULES, SHIPPED_SDK, SUPPORTED_KEYWORDS};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -301,6 +301,55 @@ fn the_checker_understands_every_keyword_the_schema_uses() {
     assert!(unknown.is_empty(), "the schema uses {unknown:?}, which govbot dash check does not evaluate: add it to validate() or drop it");
     // the checked-in file is the one the binary embeds
     assert_eq!(fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/govbot.dashboard.schema.json")).unwrap(), MANIFEST_SCHEMA);
+}
+
+/// The two built-in tabs' manifests (compiled into the desktop app) follow their own schema,
+/// which says what only a built-in may: a fixed id and name, entry "built-in", and a family
+/// catalog line (`legislation-*`, `of: location`). Same keyword subset as the folder schema.
+#[test]
+fn built_in_manifests_follow_their_schema() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let schema: serde_json::Value = serde_json::from_str(&fs::read_to_string(root.join("schemas/govbot.dashboard.builtin.schema.json")).unwrap()).unwrap();
+    let mut keys = Vec::new();
+    fn walk(s: &serde_json::Value, found: &mut Vec<String>) {
+        let Some(obj) = s.as_object() else { return };
+        for (k, v) in obj {
+            found.push(k.clone());
+            match k.as_str() {
+                "properties" => v.as_object().unwrap().values().for_each(|s| walk(s, found)),
+                "items" | "not" => walk(v, found),
+                _ => {}
+            }
+        }
+    }
+    walk(&schema, &mut keys);
+    assert!(keys.iter().all(|k| SUPPORTED_KEYWORDS.contains(&k.as_str())), "{keys:?}");
+    let dir = root.join("apps/desktop/dashboards/builtin");
+    let mut seen = Vec::new();
+    for e in fs::read_dir(&dir).unwrap() {
+        let path = e.unwrap().path();
+        let m: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(problems_against(&schema, &m), Vec::<String>::new(), "{}", path.display());
+        // The file is named for its id; and a folder dashboard could never say what it does.
+        assert_eq!(path.file_stem().unwrap().to_str().unwrap(), m["id"].as_str().unwrap());
+        assert!(!govbot::dash_check::manifest_problems(&m).is_empty());
+        seen.push(m["id"].as_str().unwrap().to_string());
+    }
+    seen.sort();
+    assert_eq!(seen, ["explore", "for-you"]);
+    // What it refuses.
+    let base: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir.join("for-you.json")).unwrap()).unwrap();
+    for (key, bad, says) in [
+        ("id", serde_json::json!("housing"), "for-you or explore"),
+        ("entry", serde_json::json!("index.html"), "built-in"),
+        ("catalogs", serde_json::json!([{ "id": "legislation-*", "required": true, "of": "ward" }]), "\"of\" may only be"),
+        ("catalogs", serde_json::json!([{ "id": "*", "required": true }]), "legislation-*"),
+    ] {
+        let mut m = base.clone();
+        m[key] = bad;
+        let p = problems_against(&schema, &m);
+        assert!(p.iter().any(|x| x.contains(says)), "{key}: {p:?}");
+    }
 }
 
 #[test]

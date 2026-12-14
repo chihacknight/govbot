@@ -256,8 +256,14 @@ fn validate(schema: &Value, v: &Value, path: &str, out: &mut Vec<String>) {
 /// Problems with a manifest, as plain sentences (empty when it follows the schema).
 pub fn manifest_problems(manifest: &Value) -> Vec<String> {
     let schema: Value = serde_json::from_str(MANIFEST_SCHEMA).expect("the manifest schema is valid JSON");
+    problems_against(&schema, manifest)
+}
+
+/// Problems with `v` against another schema written in the same subset (the built-in
+/// manifests' schema, in a test).
+pub fn problems_against(schema: &Value, v: &Value) -> Vec<String> {
     let mut out = Vec::new();
-    validate(&schema, manifest, "", &mut out);
+    validate(schema, v, "", &mut out);
     out
 }
 

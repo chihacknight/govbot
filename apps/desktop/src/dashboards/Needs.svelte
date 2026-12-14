@@ -1,9 +1,10 @@
 <script lang="ts">
-  // "Needs: ...": the required catalogs a built-in tab (For You, Explore) is missing, each with
-  // Install, and "Request a catalog". Their manifests are apps/desktop/dashboards/builtin/; the
-  // list comes from `dashboard_needs` (src-tauri/src/catalogs.rs). With nothing missing it shows
-  // the tab (`children`); with something missing, `blocks` decides: Explore has nothing to show
-  // without a state, For You still asks where you live.
+  // "Needs: ...": the required catalogs a tab is missing, each with Install, and "Request a
+  // catalog". Every tab: For You and Explore (manifests in apps/desktop/dashboards/builtin/) and
+  // each dashboard folder. The list comes from `dashboard_needs` (src-tauri/src/catalogs.rs).
+  // With nothing missing it shows the tab (`children`); with something missing, `blocks`
+  // decides: Explore and a dashboard have nothing to show without it, For You still asks where
+  // you live. A blocking tab waits for the list, so it doesn't start and then vanish.
   import type { Snippet } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { getVersion } from "@tauri-apps/api/app";
@@ -14,7 +15,8 @@
   import { installKey, needsLine, requestCatalogUrl, type Need } from "./needs.ts";
 
   type Props = {
-    dashboard: "for-you" | "explore";
+    /** The dashboard's id: for-you, explore, or a folder's. */
+    dashboard: string;
     /** The tab's name, for the request ("For You"). */
     tab: string;
     /** Whether the tab is on screen: it is read again each time it comes back. */
@@ -118,7 +120,7 @@
     <p class="small">Looking for data Govbot doesn't have? {@render requestLink()}</p>
   </section>
 {/if}
-{#if !needs?.length || !blocks}
+{#if blocks ? needs?.length === 0 : !needs?.length}
   {@render children()}
 {/if}
 

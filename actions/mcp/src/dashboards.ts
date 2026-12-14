@@ -16,8 +16,8 @@
 
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { existsSync, statSync } from "node:fs";
-import { basename, join, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, dirname, join, sep } from "node:path";
 
 import { z } from "zod";
 
@@ -281,27 +281,50 @@ export function registryDatasets(registry: unknown = REGISTRY): Dataset[] | null
 }
 
 /**
- * Is a catalog on this computer? `git`: every repo it lists is a checkout under
- * `<data>/repos/<name>`. `live`: the host's saved copy `<data>/live/<id>.json` exists.
+ * Is a catalog on this computer? Read where Govbot Desktop keeps each one (catalogs.rs
+ * `local_status`, `legislation_status`); a live catalog removed in Settings is listed in
+ * `<data>/catalogs/off.json` and isn't.
+ * - legislation (`git`): every repo it names is a checkout under `<data>/repos/<name>`, or every
+ *   earlier-session repo is (bills and votes are read from any cloned part of a place);
+ * - `chi-council`: `<data>/repos/chi-legislation/`;
+ * - `federal-executive-orders`: `<data>/exec_orders/federal.json`;
+ * - `il-elections`: `<data>/catalogs/il-elections.json`;
+ * - `fec-donors`: `<workspace>/donors/`, turned on (`catalog.json`) or holding a member's answer.
  */
 export function catalogs(dataDir = workspace.dataPath(), registry: unknown = REGISTRY): CatalogEntry[] {
   const datasets = registryDatasets(registry) ?? [];
   const out: CatalogEntry[] = [];
+  const off = offList(dataDir);
+  const donors = join(dirname(dataDir), "donors");
   for (const d of datasets) {
     if (typeof d.identifier !== "string" || !ID_PATTERN.test(d.identifier)) continue;
     const x = d["x-govbot"] ?? {};
     const kind = typeof x.kind === "string" ? x.kind : "unknown";
+    const checkout = (repo: string) => join(dataDir, "repos", repo.slice(repo.lastIndexOf("/") + 1));
     let lookedAt: string[];
+    let installed: boolean;
     if (kind === "git") {
-      lookedAt = strings(x.repos).map((repo) => join(dataDir, "repos", repo.slice(repo.lastIndexOf("/") + 1)));
-    } else if (kind === "live") {
-      lookedAt = [join(dataDir, "live", `${d.identifier}.json`)];
+      lookedAt = strings(x.repos).map(checkout);
+      const earlier = archiveRepos(d).map(checkout);
+      installed =
+        (lookedAt.length > 0 && lookedAt.every(isCheckout)) || (earlier.length > 0 && earlier.every(isCheckout));
+      lookedAt = [...lookedAt, ...earlier];
+    } else if (d.identifier === "chi-council") {
+      lookedAt = [join(dataDir, "repos", "chi-legislation")];
+      installed = isDir(lookedAt[0]!);
+    } else if (d.identifier === "federal-executive-orders") {
+      lookedAt = [join(dataDir, "exec_orders", "federal.json")];
+      installed = !off.has(d.identifier) && existsSync(lookedAt[0]!);
+    } else if (d.identifier === "il-elections") {
+      lookedAt = [join(dataDir, "catalogs", "il-elections.json")];
+      installed = !off.has(d.identifier) && existsSync(lookedAt[0]!);
+    } else if (d.identifier === "fec-donors") {
+      lookedAt = [donors];
+      installed = !off.has(d.identifier) && (existsSync(join(donors, "catalog.json")) || memberAnswers(donors));
     } else {
       lookedAt = [];
+      installed = false;
     }
-    const installed =
-      lookedAt.length > 0 &&
-      lookedAt.every((path) => (kind === "git" ? isCheckout(path) : existsSync(path)));
     out.push({
       id: d.identifier,
       title: typeof d.title === "string" ? d.title : d.identifier,
@@ -315,6 +338,41 @@ export function catalogs(dataDir = workspace.dataPath(), registry: unknown = REG
     });
   }
   return out.sort((a, b) => Number(b.installed) - Number(a.installed) || a.id.localeCompare(b.id));
+}
+
+/** The earlier-session repos a legislation catalog lists under `distribution`. */
+function archiveRepos(d: Dataset): string[] {
+  const dist = (d as { distribution?: unknown }).distribution;
+  if (!Array.isArray(dist)) return [];
+  return dist
+    .filter((x) => x && typeof x.title === "string" && typeof x.description === "string" && x.description.includes("(archive)"))
+    .map((x) => x.title as string);
+}
+
+function offList(dataDir: string): Set<string> {
+  try {
+    const v = JSON.parse(readFileSync(join(dataDir, "catalogs", "off.json"), "utf8"));
+    return new Set(Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** A saved answer for one member of Congress: `<bioguide id>.json`, as donors.rs names them. */
+function memberAnswers(dir: string): boolean {
+  try {
+    return readdirSync(dir).some((n) => /^[A-Z][0-9]{6}\.json$/.test(n));
+  } catch {
+    return false;
+  }
+}
+
+function isDir(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 function isCheckout(path: string): boolean {

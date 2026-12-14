@@ -263,27 +263,47 @@ test("create_dashboard makes the folder and manifest, and never touches an exist
   assert.equal(existsSync(join(ws, "up")), false);
 });
 
-test("a catalog is installed when its repos are checked out, or its live copy is saved", () => {
-  const data = join(scratch, "data");
+test("a catalog is installed where Govbot Desktop keeps it", () => {
+  const ws = join(scratch, "cat-ws");
+  const data = join(ws, "govbot_data");
+  const archive = (repo: string) => ({ title: repo, description: "git repository (archive)", format: "git" });
   const registry = {
     dataset: [
       { identifier: "legislation-il", title: "Illinois", "x-govbot": { kind: "git", types: ["bills"], repos: ["govbot-data/il-104th", "govbot-data/il-history"] } },
+      { identifier: "legislation-tx", title: "Texas", "x-govbot": { kind: "git", types: ["bills"], repos: ["govbot-data/tx-90r"] }, distribution: [archive("govbot-archive/tx-891")] },
       { identifier: "fec-donors", title: "FEC", "x-govbot": { kind: "live", types: ["totals"], needs_key: "fec" } },
-      { identifier: "chi-council", title: "Chicago", "x-govbot": { kind: "git", types: ["bills"], repos: ["govbot-data/chi-legislation"] } },
+      { identifier: "federal-executive-orders", title: "EOs", "x-govbot": { kind: "live", types: ["orders"] } },
+      { identifier: "il-elections", title: "Elections", "x-govbot": { kind: "live", types: ["races"] } },
+      { identifier: "chi-council", title: "Chicago", "x-govbot": { kind: "zip", types: ["bills"] } },
       { identifier: "Bad Id", title: "skipped" },
     ],
   };
+  const put = (path: string, text = "{}") => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  };
   mkdirSync(join(data, "repos", "il-104th", ".git"), { recursive: true });
   const byId = () => Object.fromEntries(catalogs(data, registry).map((c) => [c.id, c]));
-  assert.equal(byId()["legislation-il"]!.installed, false, "one of two repos is not enough");
+  let list = byId();
+  assert.equal(list["legislation-il"]!.installed, false, "one of two repos is not enough");
+  for (const id of ["legislation-tx", "fec-donors", "federal-executive-orders", "il-elections", "chi-council"]) assert.equal(list[id]!.installed, false, id);
   mkdirSync(join(data, "repos", "il-history", ".git"), { recursive: true });
-  mkdirSync(join(data, "live"), { recursive: true });
-  writeFileSync(join(data, "live", "fec-donors.json"), "{}");
-  const list = byId();
-  assert.equal(list["legislation-il"]!.installed, true);
-  assert.equal(list["fec-donors"]!.installed, true);
+  // Only earlier sessions of Texas: read as Texas all the same.
+  mkdirSync(join(data, "repos", "tx-891", ".git"), { recursive: true });
+  put(join(data, "exec_orders", "federal.json"));
+  put(join(data, "catalogs", "il-elections.json"));
+  mkdirSync(join(data, "repos", "chi-legislation"), { recursive: true });
+  put(join(ws, "donors", "D000096.json"));
+  list = byId();
+  for (const id of ["legislation-il", "legislation-tx", "fec-donors", "federal-executive-orders", "il-elections", "chi-council"]) assert.equal(list[id]!.installed, true, id);
+  assert.deepEqual(list["federal-executive-orders"]!.lookedAt, [join(data, "exec_orders", "federal.json")]);
   assert.equal(list["fec-donors"]!.needsKey, "fec");
-  assert.equal(list["chi-council"]!.installed, false);
+  // Removed in Settings: off.
+  put(join(data, "catalogs", "off.json"), JSON.stringify(["federal-executive-orders", "fec-donors"]));
+  list = byId();
+  assert.equal(list["federal-executive-orders"]!.installed, false);
+  assert.equal(list["fec-donors"]!.installed, false);
+  assert.equal(list["il-elections"]!.installed, true);
   assert.equal(list["Bad Id"], undefined);
   assert.deepEqual(catalogs(data, null), []);
 });
