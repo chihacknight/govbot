@@ -17,7 +17,7 @@
         "location",
         "issues"
       ],
-      "size_bytes": 24582,
+      "size_bytes": 26813,
       "files": [
         {
           "path": "dashboard.json",
@@ -26,13 +26,13 @@
         },
         {
           "path": "govbot.css",
-          "size": 4865,
-          "sha256": "a62ced560f0adabb917e4a82cebe4f43b34d41d25659aa9e4891c4f8b22721ed"
+          "size": 5225,
+          "sha256": "8ce1b891bff5fe0d691e84854399167524bfff67ff82c5f1cc4855e7a1658398"
         },
         {
           "path": "govbot.js",
-          "size": 7048,
-          "sha256": "e7b674f16bdeffff5c2be7332946007e2b9c69eba24e9a39a799f0fea868bbcd"
+          "size": 8919,
+          "sha256": "7cc7d2e25accae1ed96ad56fef01d19e4755424cac50df801715217cb63c2ad6"
         },
         {
           "path": "index.html",

@@ -433,8 +433,10 @@ dashboards that listen), `theme` (`"light"`/`"dark"`), `check` (`{ on: boolean }
 `govbot.js` (version 1) gives a dashboard `query(catalog, request)`, `settings()`, `show(el, value,
 rows, label?)`, `openSources(ref)`, `resize(height?)`, `hello()`, `on(event, fn)` and `info` (the
 `hello` result). Each call returns a promise that rejects with an `Error` whose `code` is the
-host's error code, or `timeout` (no answer in 10 s), `no-host` (not inside Govbot) or
-`bad-request`. `show` writes `value` into `el` as text, adds a "Source" button after it, picks the
+host's error code, or `timeout` (no answer in 30 s: a busy computer can be slow the first time a
+dashboard opens), `no-host` (not inside Govbot) or `bad-request`. While a `hello` or `query` has gone
+unanswered for 5 s the page shows "Still loading..." at the top (`.gb-loading` in `govbot.css`, a
+`role=status` added empty and filled 50 ms later, removed when the last slow answer arrives), so it is never silent. `show` writes `value` into `el` as text, adds a "Source" button after it, picks the
 `ref` itself and uses `label`, else the element's `data-label`, else the value, as the label.
 
 ### The source checker
