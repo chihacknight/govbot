@@ -16,10 +16,7 @@ pub fn run_pipeline(config_path: &Path) -> Result<()> {
         .unwrap_or_else(|| Path::new("."));
 
     let repos_dir = cwd.join("govbot_data").join("repos");
-    let has_repos = repos_dir.exists()
-        && std::fs::read_dir(&repos_dir)
-            .map(|mut d| d.next().is_some())
-            .unwrap_or(false);
+    let has_repos = has_repos(&repos_dir);
 
     // Step 1: Clone or update repos
     eprintln!();
@@ -134,4 +131,30 @@ fn run_logs_pipe_tag(govbot_bin: &Path, cwd: &Path) -> Result<bool> {
     let logs_status = logs_child.wait().context("Failed to wait for govbot logs")?;
 
     Ok(logs_status.success() && tag_output.status.success())
+}
+
+/// Whether `repos_dir` holds a repo to update. Hidden entries don't count: a first clone that
+/// was stopped leaves only `.govbot-cloning` (`git::CLONING`), and the next run must clone
+/// again, not update nothing.
+fn has_repos(repos_dir: &Path) -> bool {
+    std::fs::read_dir(repos_dir)
+        .map(|d| d.flatten().any(|e| !e.file_name().to_string_lossy().starts_with('.')))
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stopped_first_clone_leaves_nothing_to_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let repos = dir.path().join("repos");
+        assert!(!has_repos(&repos), "no folder");
+        std::fs::create_dir_all(repos.join(crate::git::CLONING).join("il-legislation")).unwrap();
+        std::fs::write(repos.join(".DS_Store"), "").unwrap();
+        assert!(!has_repos(&repos), "only a stopped clone and hidden files: clone again");
+        std::fs::create_dir_all(repos.join("il-legislation")).unwrap();
+        assert!(has_repos(&repos));
+    }
 }
