@@ -21,6 +21,18 @@
 </div>
 </section>
 
+<section class="gl-powered" aria-labelledby="powered-h">
+<div class="gl-wrap">
+<h2 id="powered-h" class="gl-powered-h">Powered by</h2>
+<ul class="gl-powered-list">
+<li><a href="https://openstates.org" target="_blank" rel="noopener"><b>Open States</b></a><span>States and Congress</span></li>
+<li><a href="https://datamade.us" target="_blank" rel="noopener"><b>DataMade</b></a><span>Chicago City Council, with <a href="https://chicago.councilmatic.org" target="_blank" rel="noopener">Councilmatic</a></span></li>
+<li><a href="https://www.federalregister.gov" target="_blank" rel="noopener"><b>Federal Register</b></a><span>Executive orders</span></li>
+<li><a href="https://www.fec.gov" target="_blank" rel="noopener"><b>FEC.gov</b></a><span>Campaign money</span></li>
+</ul>
+</div>
+</section>
+
 <section class="gl-proof" aria-label="About Govbot in brief">
 <div class="gl-wrap gl-proof-grid">
 <div class="gl-proof-cell"><span class="gl-num is-word">56 Jurisdictions</span><span class="gl-num-label">Every state, Congress, DC and the territories.</span></div>
