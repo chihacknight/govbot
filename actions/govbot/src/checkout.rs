@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 /// In `.git`: the commit the files on disk match, written after they all are.
-const MARKER: &str = "govbot-written";
+pub(crate) const MARKER: &str = "govbot-written";
 
 /// The folder the files go in: the one holding `.git`.
 fn workdir(repo: &Repository) -> Result<PathBuf> {

@@ -102,7 +102,8 @@ where
     for (repo, root) in scan::cloned_roots(repos_dir, jurisdiction) {
         let repo_dir = repos_dir.join(&repo);
         let commit = scan::head_commit(&repo_dir);
-        let Some(commit_id) = scan::head_commit_id(&repo_dir) else {
+        // Not cached unless the files are all HEAD's (`files_commit`).
+        let Some(commit_id) = super::files_commit(&repo_dir) else {
             let mut direct = |bill: BillRecord| {
                 let events = scan::vote_events(&bill, repos_dir);
                 visit(bill, events)
@@ -128,8 +129,11 @@ where
                     Ok(ControlFlow::Continue)
                 })?;
                 let saved = SessionVotes { schema: VOTES_SCHEMA, key, session: session_id.to_string(), bills };
-                if let Err(error) = write(&path, &saved) {
-                    eprintln!("Could not save the votes index to {}: {error}", path.display());
+                // Not saved if a pull began while these files were read.
+                if super::files_commit(&repo_dir).as_deref() == Some(commit_id.as_str()) {
+                    if let Err(error) = write(&path, &saved) {
+                        eprintln!("Could not save the votes index to {}: {error}", path.display());
+                    }
                 }
                 saved.bills
             }
