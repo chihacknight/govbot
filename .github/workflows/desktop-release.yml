@@ -183,16 +183,13 @@ jobs:
         run: cargo test
 
       # A dashboard frame must never reach the app's commands, keep WebRTC, run a srcdoc child or
-      # (on an engine counted as cleared) preconnect anywhere: src-tauri/tests/dash_ipc.rs, in a
-      # real window. Linux on every pull request, macOS on main and manual runs; windows.yml runs
-      # it on Windows.
+      # (on an engine counted as cleared) preconnect or look a name up: src-tauri/tests/dash_ipc.rs
+      # in a real window, with tcpdump watching DNS. Linux here; macOS in dash-frame-mac below
+      # until it has passed, then here; windows.yml runs it on Windows.
       - name: Dashboard frame check
-        if: runner.os != 'Windows'
+        if: runner.os == 'Linux'
         working-directory: apps/desktop/src-tauri
-        env:
-          GOVBOT_DASH_IPC_TEST: "1"
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a cargo test --test dash_ipc; else cargo test --test dash_ipc; fi
+        run: bash tests/dash_ipc_dns.sh
 
       - name: Build the app
         working-directory: apps/desktop
@@ -249,6 +246,32 @@ jobs:
   # Linux are all first-class, and the download page links releases/latest/download/<name>
   # for each, so a latest release without one of them would break that link. A failure on
   # any platform holds the whole release until a later merge builds all three.
+  # The same check on macOS for pull requests (the build job builds macOS only on main). It may
+  # fail until WKWebView's proxy is proven (dash_frame::mac); then it moves into the build job
+  # and this job goes. Run twice: listeners on loopback, and on the runner's own address, in
+  # case WKWebView sends loopback around its proxy.
+  dash-frame-mac:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Stand-in bundled programs (the check doesn't run them)
+        working-directory: apps/desktop/src-tauri
+        run: |
+          mkdir -p binaries ../build
+          t=$(rustc -vV | sed -n 's/^host: //p')
+          touch "binaries/govbot-$t" "binaries/govbot-mcp-$t"
+          sw_vers
+      - name: Dashboard frame check (loopback)
+        working-directory: apps/desktop/src-tauri
+        run: bash tests/dash_ipc_dns.sh
+      - name: Dashboard frame check (the runner's address)
+        if: always()
+        working-directory: apps/desktop/src-tauri
+        run: GOVBOT_DASH_IPC_HOST="$(ipconfig getifaddr en0 || ipconfig getifaddr en1)" bash tests/dash_ipc_dns.sh
+
   release:
     if: needs.version.outputs.release == 'true'
     needs: [version, build]

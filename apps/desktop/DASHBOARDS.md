@@ -250,12 +250,22 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
     CI wraps `dash_ipc` in a DNS packet capture that fails if a dashboard's `dns-prefetch` name
     is looked up.
 
-  The Mac has no WebRTC switch, and its webview has no proxy set yet, so a dashboard's
-  preconnect there opens a connection, and its host name is looked up. The only private things a
-  dashboard gets are districts and preset issues; the host can withhold those from dashboards that
-  aren't Govbot's own on an engine not yet cleared (`settings_withheld`, the
-  `WITHHOLD_SETTINGS_FROM_UNTRUSTED` switch in `dash_frame.rs`, off until decided).
-  `src-tauri/tests/dash_ipc.rs` checks all of this in a real window.
+  - on macOS 14 and up WKWebView's data store gets the same dead proxy (`dash_frame::mac`), not
+    yet proven on a Mac (the `dash-frame-mac` CI job and `tests/dash_ipc_dns.sh` decide).
+
+  Until the Mac is cleared (`dash_frame::engine_cleared`), a dashboard's preconnect there may
+  open a connection and have its host name looked up. What a dashboard could send that way:
+  - the person's districts and preset issues, from `settings`;
+  - their members of Congress, from `fec-donors` rows (each FEC id spells out state and district);
+  - which issues they have, by `tag` filters on votes (only issues `settings` gave are accepted);
+  - which places they follow, from the catalogs `hello` says are installed (state level);
+  - their IP address and when they use the app, from the connection itself.
+
+  The host can withhold the first three from dashboards that aren't Govbot's own on an engine
+  not yet cleared (`settings_withheld`: no `settings`, `fec-donors` answers `not-installed`, no
+  `tag` filter), with the `WITHHOLD_SETTINGS_FROM_UNTRUSTED` switch in `dash_frame.rs`, off until
+  decided. The last two stay. `src-tauri/tests/dash_ipc.rs` checks the engine side in a real
+  window.
 
 A dashboard has no same-origin access and no Tauri IPC. It talks to the host only with
 `postMessage`, through `govbot.js` (ship it in every dashboard; never hand-roll the messages).
@@ -312,9 +322,9 @@ Requests:
   empty values sort last. `limit` defaults to 100 and is capped at 1000; `total` is how many rows
   matched before `offset` and `limit`. Legislation `votes` come from `govbot query votes`, which
   filters them itself: only `session`, `bill`, `person`, `chamber`, `motion` and `tag` can be
-  filtered, and they come in govbot's order (no `sort`). `tag` is an issue slug, and only a
-  dashboard whose manifest `listens` to `issues` may use it (otherwise guessing tags would reveal
-  the person's issues). Numbers sort before text; `fec-donors` rows carry their own `fetched_at`,
+  filtered, and they come in govbot's order (no `sort`). `tag` is an issue slug, and only one of
+  the issues `settings` gives this dashboard (so only when its manifest `listens` to `issues`):
+  any other is `bad-request`, otherwise guessing tags would reveal the person's own topics. Numbers sort before text; `fec-donors` rows carry their own `fetched_at`,
   and the catalog's is its oldest member's. Every row carries `_id`
   (`<catalog>/<type>/<key>`, stable across sessions) and `_source` (a `Citation`:
   `{ repo, commit, path, source_url }`, as in `politicians/audit.ts`). A row that isn't from a git
