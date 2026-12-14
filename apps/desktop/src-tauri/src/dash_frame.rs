@@ -590,6 +590,12 @@ pub fn engine_switches_through(app: &tauri::App, proxy: &str) {
                 PROXY_SET.store(false, std::sync::atomic::Ordering::SeqCst);
                 eprintln!("dashboard proxy not in place: a webview has its own data store");
             }
+            // WKWebView looks up a dashboard's `<link rel=dns-prefetch>` name itself, past the
+            // proxy and despite `X-DNS-Prefetch-Control: off` (macOS CI, 2026-12-14). Its only
+            // switch is WebKit's private DNS-prefetching preference.
+            if !mac::dns_prefetch_off(wv.inner()) {
+                eprintln!("dashboard DNS prefetch not turned off: this WebKit has no switch for it");
+            }
         });
     }
     #[cfg(not(target_os = "linux"))]
@@ -652,6 +658,26 @@ mod mac {
     fn default_store() -> *mut AnyObject {
         // SAFETY: a class method on WebKit's WKWebsiteDataStore (linked by wry), main thread.
         unsafe { msg_send![class!(WKWebsiteDataStore), defaultDataStore] }
+    }
+
+    /// Turns off WebKit's DNS prefetching for this WKWebView (`-[WKPreferences
+    /// _setDNSPrefetchingEnabled:]`, private: WKWebView has no public switch). False when this
+    /// WebKit has no such preference.
+    pub fn dns_prefetch_off(webview: *mut c_void) -> bool {
+        // SAFETY: `webview` is the live WKWebView wry hands `with_webview`, on the main thread; the
+        // private selector is called only if the preferences object answers to it.
+        unsafe {
+            let config: *mut AnyObject = msg_send![webview as *mut AnyObject, configuration];
+            let prefs: *mut AnyObject = msg_send![config, preferences];
+            if prefs.is_null() {
+                return false;
+            }
+            let can: bool = msg_send![prefs, respondsToSelector: sel!(_setDNSPrefetchingEnabled:)];
+            if can {
+                let _: () = msg_send![prefs, _setDNSPrefetchingEnabled: false];
+            }
+            can
+        }
     }
 
     /// Whether this WKWebView uses the default data store (the one `engine_guard` set).
@@ -1308,7 +1334,8 @@ mod tests {
     #[test]
     fn the_mac_ci_job_reads_mac_proven() {
         let wf = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.github/workflows/desktop-release.yml")).unwrap();
-        assert!(wf.contains("grep -q 'pub const MAC_PROVEN: bool = true' src/dash_frame.rs"));
+        // `-x`: the whole line, so this test's own copy of the text doesn't count.
+        assert!(wf.contains("grep -qx 'pub const MAC_PROVEN: bool = true;' src/dash_frame.rs"));
         assert!(include_str!("dash_frame.rs").contains(&format!("pub const MAC_PROVEN: bool = {MAC_PROVEN};")));
     }
 
