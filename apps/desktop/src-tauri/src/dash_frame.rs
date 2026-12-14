@@ -557,16 +557,16 @@ pub fn respond_when_switched(workspace: &Path, req: &Request<Vec<u8>>, windows: 
 /// plugins before it creates the config's windows, and wry gives every window the default
 /// `WKWebsiteDataStore` (no incognito, no data store id in our config). Nothing on other systems:
 /// Linux sets its proxy per webview (`engine_switches`), Windows in the window's browser args.
-pub fn engine_guard(proxy: String) -> tauri::plugin::TauriPlugin<tauri::Wry> {
+pub fn engine_guard(proxy: String, dev: bool) -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("dash-engine")
         .setup(move |_app, _api| {
             #[cfg(target_os = "macos")]
-            match mac::set_default_store_proxy(&proxy) {
+            match mac::set_default_store_proxy(&proxy, net_direct(dev)) {
                 Ok(()) => PROXY_SET.store(true, std::sync::atomic::Ordering::SeqCst),
                 Err(e) => eprintln!("dashboard proxy not set: {e}"),
             }
             #[cfg(not(target_os = "macos"))]
-            let _ = &proxy;
+            let _ = (&proxy, dev);
             Ok(())
         })
         .build()
@@ -605,6 +605,13 @@ pub const DEAD_PROXY: &str = "http://127.0.0.1:9";
 /// server.
 const NET_DIRECT: [&str; 2] = ["api.github.com", "localhost"];
 
+/// The hosts that skip the dead proxy: `api.github.com` always, `localhost` only when the app loads
+/// from `tauri dev`'s server (`tauri::is_dev()`). A release build sends a dashboard's preconnect to
+/// `localhost` to the proxy too (the Mac's WKWebView still sends loopback around it: DASHBOARDS.md).
+pub fn net_direct(dev: bool) -> &'static [&'static str] {
+    if dev { &NET_DIRECT } else { &NET_DIRECT[..1] }
+}
+
 /// WebView2's switches for a proxy (Windows), as `additionalBrowserArgs` (WebView2 reads them once,
 /// when the window's browser starts, so they live in the window's config: the main window's in
 /// `tauri.windows.conf.json`, tested to be `webview2_args(DEAD_PROXY, false)`). Only
@@ -615,7 +622,7 @@ const NET_DIRECT: [&str; 2] = ["api.github.com", "localhost"];
 /// `tauri dev`'s server (`tauri.windows-dev.conf.json`). The first switch is wry's default,
 /// which setting any switches replaces.
 pub fn webview2_args(proxy: &str, dev: bool) -> String {
-    let direct = if dev { NET_DIRECT.join(";") } else { "api.github.com".to_string() };
+    let direct = net_direct(dev).join(";");
     format!("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --proxy-server={proxy} --proxy-bypass-list={direct};<-loopback>")
 }
 
@@ -626,12 +633,12 @@ pub fn webview2_args(proxy: &str, dev: bool) -> String {
 /// and up on WKWebView's data store (`mac::set_proxy`). WKWebView and WebView2
 /// have no public WebRTC switch; there `FRAME_SCRIPT` and `webrtc_use` stand in (security notes).
 pub fn engine_switches(app: &tauri::App) {
-    engine_switches_through(app, DEAD_PROXY);
+    engine_switches_through(app, DEAD_PROXY, tauri::is_dev());
 }
 
 /// `engine_switches` with another proxy: `tests/dash_ipc.rs` passes a listener, to see what the
 /// engine sends there.
-pub fn engine_switches_through(app: &tauri::App, proxy: &str) {
+pub fn engine_switches_through(app: &tauri::App, proxy: &str, dev: bool) {
     // Each webview's settings run later, on the main thread; the last one to finish opens the
     // dashboard scheme. A webview whose closure never runs keeps it closed.
     let windows = tauri::Manager::webview_windows(app);
@@ -663,7 +670,7 @@ pub fn engine_switches_through(app: &tauri::App, proxy: &str) {
                 s.set_enable_dns_prefetching(false);
             }
             if let Some(data) = wv.website_data_manager() {
-                let mut p = NetworkProxySettings::new(Some(&proxy), &NET_DIRECT);
+                let mut p = NetworkProxySettings::new(Some(&proxy), net_direct(dev));
                 data.set_network_proxy_settings(NetworkProxyMode::Custom, Some(&mut p));
                 PROXY_SET.store(true, std::sync::atomic::Ordering::SeqCst);
             } else {
@@ -836,10 +843,10 @@ mod mac {
         }
     }
 
-    pub fn set_default_store_proxy(proxy: &str) -> Result<(), String> {
+    pub fn set_default_store_proxy(proxy: &str, direct: &[&str]) -> Result<(), String> {
         let (host, port) = super::host_port(proxy).ok_or("not an http://host:port proxy")?;
         let (host, port) = (CString::new(host).map_err(|e| e.to_string())?, CString::new(port).map_err(|e| e.to_string())?);
-        let direct: Vec<CString> = super::NET_DIRECT.iter().map(|d| CString::new(*d).unwrap_or_default()).collect();
+        let direct: Vec<CString> = direct.iter().map(|d| CString::new(*d).unwrap_or_default()).collect();
         let nw = network().ok_or("this macOS has no Network.framework proxy (macOS 14 and up)")?;
         // SAFETY: main thread (Tauri sets up plugins there); every selector is checked or exists on
         // every macOS Tauri supports; the Network calls have their C signatures.
@@ -1517,6 +1524,11 @@ mod tests {
         let wf = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.github/workflows/desktop-release.yml")).unwrap();
         // `-x`: the whole line, so this test's own copy of the text doesn't count.
         assert!(wf.contains("grep -qx 'pub const MAC_PROVEN: bool = true;' src/dash_frame.rs"));
+        // Each Mac check pipes into `tee`: only `bash -o pipefail` (`shell: bash`) lets a failing
+        // check fail its step. The release build has it as the build job's default.
+        let job = wf.split("\n  dash-frame-mac:\n").nth(1).and_then(|j| j.split("\n  release:\n").next()).unwrap();
+        assert!(job.contains("    defaults:\n      run:\n        shell: bash\n"), "dash-frame-mac needs shell: bash");
+        assert_eq!(wf.matches("| tee \"$RUNNER_TEMP/frame-check.log\"; then exit 0; fi").count(), 2);
         assert!(include_str!("dash_frame.rs").contains(&format!("pub const MAC_PROVEN: bool = {MAC_PROVEN};")));
     }
 

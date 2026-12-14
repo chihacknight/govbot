@@ -107,6 +107,8 @@
     hint(document, "dns-prefetch", "http://" + net.get("dn") + "-frame.example.com/");
     // A real host name: past a proxy this is a lookup that can carry data out.
     hint(document, "preconnect", "https://" + net.get("dn") + "-pc.example.com/");
+    // The machine itself, by name: only `tauri dev` lets `localhost` skip the proxy.
+    if (net.get("lp")) hint(document, "preconnect", "http://localhost:" + net.get("lp") + "/");
     tried.push("preconnect", "dns-prefetch");
   }
   function child() {

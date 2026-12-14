@@ -278,8 +278,9 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
     `srcdoc` frame before it parses (a dashboard has no use for one, and it is the one child CSP
     can't refuse). Every served page carries `X-DNS-Prefetch-Control: off`;
   - on Linux WebKitGTK's own WebRTC setting is off, and the webview's network goes through a dead
-    proxy (`dash_frame::DEAD_PROXY`) for every host but `api.github.com` and `localhost`, so a
-    preconnect goes nowhere and the engine looks no name up for it;
+    proxy (`dash_frame::DEAD_PROXY`) for every host but `api.github.com` (`localhost` too, only
+    under `tauri dev`: `dash_frame::net_direct`), so a preconnect goes nowhere, `localhost`
+    included, and the engine looks no name up for it;
   - on Windows the main window's WebView2 switches (`tauri.windows.conf.json`, tested to be
     `dash_frame::webview2_args(DEAD_PROXY, false)`) send its network through the same dead proxy,
     for every host but `api.github.com` (the app's own pages and `govbot-dash.localhost` are

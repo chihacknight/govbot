@@ -46,7 +46,8 @@ fn dead_proxy() -> bool {
 }
 
 fn listen(label: &'static str) -> u16 {
-    let any = std::env::var("GOVBOT_DASH_IPC_HOST").is_ok_and(|h| h != "127.0.0.1");
+    // "loopback" always listens on 127.0.0.1: the dashboard reaches it by the name `localhost`.
+    let any = label != "loopback" && std::env::var("GOVBOT_DASH_IPC_HOST").is_ok_and(|h| h != "127.0.0.1");
     let l = std::net::TcpListener::bind(if any { "0.0.0.0:0" } else { "127.0.0.1:0" }).unwrap();
     let port = l.local_addr().unwrap().port();
     std::thread::spawn(move || {
@@ -102,7 +103,20 @@ fn probe_done(nonce: String, frame: serde_json::Value) {
     println!("calls that reached Rust: {calls:?}");
     let net = NET.lock().unwrap().clone();
     let control_net = net.contains(&"control");
-    let leaked: Vec<&&str> = net.iter().filter(|l| matches!(**l, "frame" | "child")).collect();
+    // A preconnect to `localhost` that arrives went around the proxy: a leak everywhere but the
+    // Mac, where WKWebView sends loopback around any proxy and nothing switches that off (the gap
+    // DASHBOARDS.md names); there it is reported, not failed.
+    let loopback = net.contains(&"loopback");
+    let leaked: Vec<&&str> =
+        net.iter().filter(|l| matches!(**l, "frame" | "child") || (**l == "loopback" && !cfg!(target_os = "macos"))).collect();
+    println!(
+        "preconnect to localhost: {}",
+        match (loopback, cfg!(target_os = "macos")) {
+            (false, _) => "did not arrive straight",
+            (true, true) => "arrived straight (WKWebView sends loopback around its proxy: the Mac's known gap)",
+            (true, false) => "arrived straight",
+        }
+    );
     let proxied = net.iter().filter(|l| **l == "proxy").count();
     // `GOVBOT_DASH_IPC_EXPECT_CLEARED=1` judges the engine as if it were cleared, so a green run is
     // evidence for counting it cleared (the Mac's `MAC_PROVEN`), not just a report.
@@ -166,13 +180,14 @@ fn main() {
     copy_dir(&fixture, &ws.join("dashboards/ipc-probe"));
     let nonce: String = format!("{:x}{:x}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
     let (control_port, frame_port, child_port, proxy_port) = (listen("control"), listen("frame"), listen("child"), listen("proxy"));
+    let loopback_port = listen("loopback");
     let proxy = if dead_proxy() { desktop_lib::dash_frame::DEAD_PROXY.to_string() } else { format!("http://127.0.0.1:{proxy_port}") };
     let dns = format!("gb{}", &nonce[nonce.len().saturating_sub(12)..]);
     println!("dns-prefetch names: {dns}-frame.example.com, {dns}-child.example.com, {dns}-js.example.com, {dns}-pc.example.com");
     *DNS.lock().unwrap() = dns.clone();
     let frame = desktop_lib::dash_frame::frame_url(&ws, "ipc-probe", "index.html", windows).expect("a frame URL for the probe");
     let host = std::env::var("GOVBOT_DASH_IPC_HOST").unwrap_or_else(|_| "127.0.0.1".into());
-    let frame = format!("{frame}#h={host}&pf={frame_port}&pc={child_port}&dn={dns}");
+    let frame = format!("{frame}#h={host}&pf={frame_port}&pc={child_port}&dn={dns}&lp={loopback_port}");
     *NONCE.lock().unwrap() = nonce.clone();
     let page = format!(
         r#"<!doctype html><meta charset="utf-8"><title>dash_ipc</title><p>dash_ipc running</p>
@@ -206,7 +221,7 @@ addEventListener("message", (e) => {{ if (e.data && e.data.probe === "done") rep
             tauri::http::Response::builder().header("Content-Type", "text/html; charset=utf-8").body(page.clone().into_bytes()).unwrap()
         })
         .plugin(desktop_lib::dash_frame::frame_guard())
-        .plugin(desktop_lib::dash_frame::engine_guard(proxy.clone()))
+        .plugin(desktop_lib::dash_frame::engine_guard(proxy.clone(), false))
         .invoke_handler(tauri::generate_handler![probe_ping, probe_done])
         .setup(move |app| {
             let url = if windows { "http://probe-host.localhost/" } else { "probe-host://localhost/" };
@@ -216,7 +231,7 @@ addEventListener("message", (e) => {{ if (e.data && e.data.probe === "done") rep
             #[cfg(windows)]
             let builder = builder.additional_browser_args(&desktop_lib::dash_frame::webview2_args(&proxy, false));
             builder.build()?;
-            desktop_lib::dash_frame::engine_switches_through(app, &proxy);
+            desktop_lib::dash_frame::engine_switches_through(app, &proxy, false);
             Ok(())
         })
         .build(context)

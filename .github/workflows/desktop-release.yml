@@ -208,7 +208,7 @@ jobs:
           # The runner's DNS has failed for a whole step (#561, 2026-12-14): fetch first, retried.
           for i in 1 2 3; do cargo fetch --locked && break; sleep 30; done
           export GOVBOT_DASH_IPC_HOST="$(ipconfig getifaddr en0 || ipconfig getifaddr en1)"
-          bash tests/dash_ipc_dns.sh 2>&1 | tee "$RUNNER_TEMP/frame-check.log" && exit 0
+          if bash tests/dash_ipc_dns.sh 2>&1 | tee "$RUNNER_TEMP/frame-check.log"; then exit 0; fi
           grep -q "the dead proxy was never set" "$RUNNER_TEMP/frame-check.log" && exit 1
           grep -qx 'pub const MAC_PROVEN: bool = true;' src/dash_frame.rs && exit 1
           echo "::warning::Mac dashboard frame check failed; not gating until MAC_PROVEN is true in dash_frame.rs"
@@ -277,6 +277,10 @@ jobs:
   dash-frame-mac:
     if: github.event_name == 'pull_request'
     runs-on: macos-latest
+    # `bash -eo pipefail`: without it a failing check piped into `tee` passes the step.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -298,7 +302,7 @@ jobs:
           # The runner's DNS has failed for a whole step (#561, 2026-12-14): fetch first, retried.
           for i in 1 2 3; do cargo fetch --locked && break; sleep 30; done
           export GOVBOT_DASH_IPC_HOST="$(ipconfig getifaddr en0 || ipconfig getifaddr en1)"
-          { bash tests/dash_ipc_dns.sh && GOVBOT_DASH_IPC_PROXY=dead bash tests/dash_ipc_dns.sh; } 2>&1 | tee "$RUNNER_TEMP/frame-check.log" && exit 0
+          if { bash tests/dash_ipc_dns.sh && GOVBOT_DASH_IPC_PROXY=dead bash tests/dash_ipc_dns.sh; } 2>&1 | tee "$RUNNER_TEMP/frame-check.log"; then exit 0; fi
           grep -q "the dead proxy was never set" "$RUNNER_TEMP/frame-check.log" && exit 1
           grep -qx 'pub const MAC_PROVEN: bool = true;' src/dash_frame.rs && exit 1
           echo "::warning::Mac dashboard frame check failed; not gating until MAC_PROVEN is true in dash_frame.rs"
