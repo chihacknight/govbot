@@ -54,6 +54,9 @@
       await invoke("dash_add", { id: i.id });
       await load();
       await onadded(i.id);
+      // The new tab opened: focus its heading rather than leaving focus on a button that is gone.
+      await tick();
+      document.getElementById("dash-h")?.focus();
     } catch (e) {
       failed = { ...failed, [i.id]: String(e) };
       // The dashboard may be in place even though a catalog was not: show its tab either way.

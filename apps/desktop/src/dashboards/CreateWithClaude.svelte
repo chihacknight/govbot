@@ -57,14 +57,14 @@
   <h2 id="create-own-h">Create your own</h2>
   <p>Say what you want to see. Claude builds it from the data on this computer, with a source for every number.</p>
   <label for="create-own-name">Name</label>
-  <input id="create-own-name" type="text" maxlength={MAX_NAME} placeholder="Housing votes" aria-describedby={problem ? "create-own-name-problem" : undefined} aria-invalid={problem ? "true" : undefined} bind:value={name} disabled={busy} />
+  <input id="create-own-name" type="text" maxlength={MAX_NAME} placeholder="Housing votes" aria-describedby={problem ? "create-own-name-problem" : undefined} aria-invalid={problem ? "true" : undefined} bind:value={name} readonly={busy} />
   {#if problem}<p id="create-own-name-problem" class="hint" role="alert">{problem}</p>{/if}
   <label for="create-own-request">What do you want to see?</label>
-  <textarea id="create-own-request" rows="4" aria-describedby="create-own-private" placeholder="How my state representative voted on housing bills this session." bind:value={request} disabled={busy}></textarea>
+  <textarea id="create-own-request" rows="4" aria-describedby="create-own-private" placeholder="How my state representative voted on housing bills this session." bind:value={request} readonly={busy}></textarea>
   <p id="create-own-private" class="hint">Your words are saved on this computer, in a hidden folder beside the dashboard, for Claude to read. Leave out anything private, like your address.</p>
   <div class="actions">
-    <button type="button" disabled={busy || !ready} aria-describedby={!ready && !busy && !problem ? "create-own-why-off" : undefined} class="primary" onclick={() => void buildWithClaudeCode()}>Build with Claude Code</button>
-    <button type="button" disabled={busy || !ready} aria-describedby={!ready && !busy && !problem ? "create-own-why-off" : undefined} class="ghost" onclick={() => void copyPrompt()}>Copy prompt for Claude Desktop</button>
+    <button type="button" aria-disabled={busy || !ready} aria-describedby={!ready && !busy && !problem ? "create-own-why-off" : undefined} class="primary" onclick={() => { if (!busy && ready) void buildWithClaudeCode(); }}>Build with Claude Code</button>
+    <button type="button" aria-disabled={busy || !ready} aria-describedby={!ready && !busy && !problem ? "create-own-why-off" : undefined} class="ghost" onclick={() => { if (!busy && ready) void copyPrompt(); }}>Copy prompt for Claude Desktop</button>
   </div>
   {#if !ready && !busy && !problem}<p id="create-own-why-off" class="hint">Give it a name and say what you want to see, then pick one.</p>{/if}
   <p class="message" role="status">{message}</p>
@@ -109,6 +109,10 @@
   }
   .hint {
     margin-top: 10px;
+  }
+  .actions button[aria-disabled="true"] {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
   .visually-hidden {
     position: absolute;

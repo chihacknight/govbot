@@ -8,7 +8,7 @@
   import { checkDashboard, onDashboardChanged, type Check } from "./watch.ts";
   import { draftReason } from "./create.ts";
 
-  let { id }: { id: string } = $props();
+  let { id, name = "" }: { id: string; name?: string } = $props();
 
   let check = $state<Check | null>(null);
   let open = $state(false);
@@ -47,7 +47,7 @@
 {#if check !== null && why}
   <!-- svelte-ignore a11y_no_static_element_interactions (Escape from the badge button bubbles here) -->
   <span class="draft-badge" bind:this={root} onkeydown={(e) => { if (e.key === "Escape" && open) { open = false; e.stopPropagation(); } }}>
-    <button type="button" class="draft" aria-expanded={open} aria-controls={reasonId} onclick={() => (open = !open)}>Draft</button>
+    <button type="button" class="draft" aria-expanded={open} aria-controls={reasonId} aria-label={name ? `${name}: draft. Why?` : undefined} onclick={() => (open = !open)}>Draft</button>
     <span id={reasonId} class="why" hidden={!open}>{why}</span>
   </span>
 {/if}

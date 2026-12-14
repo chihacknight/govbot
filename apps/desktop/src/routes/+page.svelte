@@ -181,6 +181,8 @@
         await readDashboards();
         await tick();
         dashNote = `Removed ${d.name}.`;
+        // The open tab is gone: focus the first tab instead of dropping to the page.
+        document.querySelector<HTMLButtonElement>(".views > button")?.focus();
       } catch (e) {
         dashNote = `Couldn't remove ${d.name}: ${String(e)}`;
       }
@@ -688,7 +690,7 @@
       {#each dashList.dashboards as d (d.id)}
         <span class="dtab">
           <button title={d.name} aria-current={screen === dashScreen(d.id) ? "page" : undefined} onclick={() => (screen = dashScreen(d.id))}>{d.name}</button>
-          <DraftBadge id={d.id} />
+          <DraftBadge id={d.id} name={d.name} />
           <DashTabMenu name={d.name} onpick={(a) => dashAction(d, a)} />
         </span>
       {/each}
@@ -783,7 +785,9 @@
       <AddDashboard first={dashList.dashboards.length === 0 && dashList.problems.length === 0} problems={dashList.problems} taken={[...dashList.dashboards.map((d) => d.id), ...dashList.problems.map((p) => p.folder)]} onadded={addedDash} onopen={(id) => (screen = dashScreen(id))} />
     {:else if shownDash}
       {#key shownDash.id + (dashReloads[shownDash.id] ?? 0)}
-        <DashboardTab dash={shownDash} reloads={dashReloads[shownDash.id] ?? 0} checking={!!dashChecking[shownDash.id]} {theme} />
+        <Needs dashboard={shownDash.id} tab={shownDash.name} shown blocks {goToData}>
+          <DashboardTab dash={shownDash} reloads={dashReloads[shownDash.id] ?? 0} checking={!!dashChecking[shownDash.id]} {theme} />
+        </Needs>
       {/key}
     {:else if screen === "settings"}
     <div class="hero">
