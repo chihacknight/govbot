@@ -4,7 +4,7 @@
 <div class="gl-wrap">
 <div class="cl-hero">
 <div>
-<div class="cl-app"><div><h1 class="cl-app-name">Audit your Government</h1><div class="cl-app-by">By volunteers at ChiHackNight</div></div></div>
+<div class="cl-app"><div><h1 class="cl-app-name">Audit Your Government</h1><div class="cl-app-by">By volunteers at ChiHackNight</div></div></div>
 <p class="cl-tag">See how the people who represent you voted on the issues you care about.</p>
 <ol class="gl-paths">
 <li><b>Get Govbot Desktop.</b> Download and analyze government data from every state and Congress.</li>
@@ -18,6 +18,18 @@
 <img class="cl-mac-dark" src="dashboard/assets/desktop/app-mp-dark.webp" width="1488" height="1152" decoding="async" alt="Govbot Desktop on a Mac in the dark theme, on the My Politicians tab: Illinois House 12 and Senate 6 with housing, schools, transit and immigration, and cards for Margaret Croke and Sara Feigenholtz listing the bills each sponsored and how they voted.">
 </figure>
 </div>
+</div>
+</section>
+
+<section class="gl-powered" aria-labelledby="powered-h">
+<div class="gl-wrap">
+<h2 id="powered-h" class="gl-powered-h">Powered by</h2>
+<ul class="gl-powered-list">
+<li><a href="https://openstates.org" target="_blank" rel="noopener"><b>Open States</b></a><span>States and Congress</span></li>
+<li><a href="https://datamade.us" target="_blank" rel="noopener"><b>DataMade</b></a><span>Chicago City Council, with <a href="https://chicago.councilmatic.org" target="_blank" rel="noopener">Councilmatic</a></span></li>
+<li><a href="https://www.federalregister.gov" target="_blank" rel="noopener"><b>Federal Register</b></a><span>Executive orders</span></li>
+<li><a href="https://www.fec.gov" target="_blank" rel="noopener"><b>FEC.gov</b></a><span>Campaign money</span></li>
+</ul>
 </div>
 </section>
 

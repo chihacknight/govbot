@@ -221,6 +221,18 @@ jobs:
               --output docs/src/dashboard/people.json \
               --by-district docs/src/roster \
               || echo "::warning::roster build failed; keeping committed people.json"
+            # Who holds the executive offices (President, Governor, Mayor, ...) for Home's
+            # Executive branch section: Open States plus congress-legislators' executive.json
+            # and scripts/executive_extra.yml. Fail-soft like the rest of this step.
+            curl -fsSL --max-time 60 -o ${{ runner.temp }}/executive.json \
+                 https://unitedstates.github.io/congress-legislators/executive.json \
+              || echo "::warning::could not fetch congress-legislators executive.json; no President/VP this run"
+            exe_arg=""
+            [ -s ${{ runner.temp }}/executive.json ] && exe_arg="--congress-executive ${{ runner.temp }}/executive.json"
+            python3 scripts/build_executive_roster.py \
+              --people-dir ${{ runner.temp }}/openstates-people $exe_arg \
+              --outdir docs/src/roster/executive \
+              || echo "::warning::executive roster: not fully built, or a checked-in entry in scripts/executive_extra.yml has ended or ends soon (see the warnings above)"
           else
             echo "::warning::could not clone openstates/people; keeping committed people.json"
           fi

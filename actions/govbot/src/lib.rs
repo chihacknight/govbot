@@ -34,6 +34,7 @@ pub mod summarize;
 pub mod summary;
 pub mod tagcache;
 pub mod types;
+pub mod ward;
 pub mod wizard;
 
 pub use config::{Config, ConfigBuilder, JoinOption, SortOrder};

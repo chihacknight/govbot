@@ -2,13 +2,13 @@
 """Chicago City Council, current term, in govbot's bill layout.
 
 Reads DataMade's nightly SQLite of the Chicago City Council (Open Civic Data tables, scraped from
-Chicago Legistar) and writes one folder per bill, like the state data repos:
+the City Clerk's eLMS) and writes one folder per bill, like the state data repos:
 
     <out>/country:us/state:il/place:chicago/sessions/2023/bills/<ID>/
         metadata.json  action_logs.jsonl  vote_event_logs.jsonl
 
 Credit: the data is gathered by DataMade's chicago-council-scrapers (the data behind Councilmatic,
-https://chicago.councilmatic.org/) from the City Clerk's Legistar. This script only reshapes it.
+https://chicago.councilmatic.org/) from the City Clerk's eLMS records. This script only reshapes it.
 
     python3 scripts/build_chi_council.py --db chicago_council.db --out ./chicago-legislation [--limit 50]
 
@@ -34,11 +34,11 @@ import sqlite3
 import sys
 from pathlib import Path
 
-CREDIT = "Data: DataMade chicago-council-scrapers (Councilmatic) from Chicago Legistar"
+CREDIT = "Data: DataMade chicago-council-scrapers (Councilmatic) from the Chicago City Clerk's eLMS records"
 JURISDICTION = {"id": "ocd-jurisdiction/country:us/state:il/place:chicago/government", "name": "Chicago",
                 "classification": "city", "division_id": "ocd-division/country:us/state:il/place:chicago"}
 LAYOUT = Path("country:us") / "state:il" / "place:chicago" / "sessions"
-LEGISTAR_NOTE = "Chicago City Clerk (Legistar)"
+CLERK_NOTE = "Chicago City Clerk"
 MATTER_PAGE = "https://chicityclerkelms.chicago.gov/Matter/?matterId="  # same page build_chicago_matters.py links
 SESSION = "2023-2027"  # the site's name for the term; DataMade's legislative session identifier is "2023"
 DB_SESSION = "2023"
@@ -77,12 +77,12 @@ def when(date: str) -> str:
 
 
 def bill_sources(db, bill, bid):
-    """The Clerk's matter page first (when DataMade knows the matter id), then DataMade's own source links (Legistar)."""
+    """The Clerk's matter page first (when DataMade knows the matter id), then DataMade's own source links to the Clerk's pages."""
     out = []
     matter = jl(bill["extras"], {}).get("matter_id")
     if matter:
         out.append({"url": MATTER_PAGE + matter, "note": "Chicago City Clerk (eLMS)"})
-    out += [{"url": s["url"], "note": s["note"] or LEGISTAR_NOTE} for s in db.execute("select * from billsource where bill_id=? order by url", (bid,))]
+    out += [{"url": s["url"], "note": s["note"] or CLERK_NOTE} for s in db.execute("select * from billsource where bill_id=? order by url", (bid,))]
     return out
 
 
@@ -133,7 +133,7 @@ def build_bill(db: sqlite3.Connection, bill: sqlite3.Row, session: str, resolve)
         if not counts:  # no tally from DataMade: count the roll call itself
             tally = collections.Counter(x["option"] for x in votes)
             counts = [{"option": o, "value": n} for o, n in sorted(tally.items())]
-        vsrc = ([srcs[0]] if extras.get("matter_id") else []) + [{"url": s["url"], "note": s["note"] or LEGISTAR_NOTE}
+        vsrc = ([srcs[0]] if extras.get("matter_id") else []) + [{"url": s["url"], "note": s["note"] or CLERK_NOTE}
                                                                    for s in db.execute("select * from votesource where vote_event_id=? order by url", (v["id"],))]
         vsrc = vsrc or srcs
         vlog.append({"id": f'{stamp(v["start_date"])}_{slug(v["motion_text"])}_{v["id"][-8:]}', "first_seen": None, "chamber": "legislature",
@@ -232,6 +232,26 @@ def current_alders(db_path: Path, today: str) -> list[dict]:
     return [out[w] for w in sorted(out)]
 
 
+def split_name(name: str) -> tuple[str, str]:
+    """"Moreno, Proco Joe" -> ("Proco Joe", "Moreno"); "Burnett, Jr., Walter" -> ("Walter", "Burnett Jr.")."""
+    parts = [x.strip() for x in (name or "").split(",")]
+    if len(parts) == 2:
+        return parts[1], parts[0]
+    if len(parts) == 3:
+        return parts[2], f"{parts[0]} {parts[1]}"
+    return "", name or ""
+
+
+def roster_json(alders: list[dict], generated_at: str) -> dict:
+    """The seated alderpersons in govbot's roster schema (roster/chi.json): chamber "legislature", district = ward number."""
+    people = []
+    for a in alders:
+        given, family = split_name(a["sort_name"])
+        people.append({"ocd_person": a["ocd_id"], "name": a["name"], "given": given, "family": family, "other_names": [a["sort_name"]],
+                       "party": "", "chamber": "legislature", "district": str(a["ward"]), "start": a["term_start"] or ""})
+    return {"schema": 1, "state": "chi", "generated_at": generated_at, "people": people}
+
+
 def round_coords(c):
     return [round(c[0], 5), round(c[1], 5)] if isinstance(c[0], (int, float)) else [round_coords(x) for x in c]
 
@@ -258,7 +278,9 @@ def main(argv=None) -> int:
     ap.add_argument("--db-session", default=DB_SESSION, help="DataMade's legislative session identifier (default 2023, the current term)")
     ap.add_argument("--force", action="store_true", help="write into a bills folder that already has bills")
     ap.add_argument("--limit", type=int, default=0, help="only the first N bills (testing)")
-    ap.add_argument("--wards", help="ward boundaries GeoJSON from the Chicago Data Portal (dataset p293-wvbd, GeoJSON export): also write lookup/chicago-wards.geojson and lookup/chicago-alders.json")
+    ap.add_argument("--wards", help="ward boundaries GeoJSON from the Chicago Data Portal (dataset p293-wvbd, GeoJSON export): also write the ward map with each alderperson on it (see --wards-out, --roster)")
+    ap.add_argument("--wards-out", help="where to write the ward map with each alderperson on it (default <out>/lookup/chicago-wards.geojson; the app reads <data>/wards/chicago.geojson)")
+    ap.add_argument("--roster", help="where to write the alderperson roster in govbot's roster schema (the app reads <data>/roster/chi.json)")
     ap.add_argument("--today", default="", help="date for 'currently seated' (default: today)")
     args = ap.parse_args(argv)
     if not Path(args.db).exists():
@@ -270,11 +292,13 @@ def main(argv=None) -> int:
         import datetime
         today = args.today or datetime.date.today().isoformat()
         alders = current_alders(Path(args.db), today)
-        look = Path(args.out) / "lookup"
-        look.mkdir(parents=True, exist_ok=True)
-        (look / "chicago-alders.json").write_text(json.dumps(alders, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        (look / "chicago-wards.geojson").write_text(json.dumps(ward_geojson(Path(args.wards), alders), separators=(",", ":")), encoding="utf-8")
-        print(f"lookup: {len(alders)} alderpersons, wards geojson")
+        wards_out = Path(args.wards_out) if args.wards_out else Path(args.out) / "lookup" / "chicago-wards.geojson"
+        wards_out.parent.mkdir(parents=True, exist_ok=True)
+        wards_out.write_text(json.dumps(ward_geojson(Path(args.wards), alders), separators=(",", ":")), encoding="utf-8")
+        if args.roster:
+            Path(args.roster).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.roster).write_text(json.dumps(roster_json(alders, datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"{len(alders)} alderpersons, wards geojson" + (", roster" if args.roster else ""))
     return 0
 
 

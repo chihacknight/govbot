@@ -3,6 +3,7 @@
   // with party, seat and the bills each person sponsors in the downloaded data. A bill
   // opens in the bill panel (`onopen`). The roster is downloaded with the state's data; if
   // that didn't happen (offline at the time) the list says so and offers to try again.
+  import Credit from "../credits/Credit.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { tick, untrack } from "svelte";
   import { chamberLabel, formatDay, thousands } from "./explorer.ts";
@@ -252,6 +253,7 @@
         shared by two legislators, or one whose first name or initial disagrees, is left unmatched, so counts can be low; a
         sponsor listed by surname alone in an earlier session can be counted for today's namesake.
       </p>
+      <Credit kind="states" />
     {/if}
   {/if}
 </div>

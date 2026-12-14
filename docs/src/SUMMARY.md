@@ -2,6 +2,7 @@
 
 - [Download](./download/index.md)
 - [Catalog](./catalog/index.md)
+  - [More than legislatures](./catalog/more.md)
 - [Made With Govbot](./made-with/index.md)
 - [How It Works](./how-it-works/index.md)
 - [About](./about/index.md)

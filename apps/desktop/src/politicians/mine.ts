@@ -12,6 +12,8 @@ export type Mine = {
   lower: string;
   upper: string;
   cd: string;
+  /** Chicago ward number, found on this computer from the address's point (never the address). */
+  ward?: string;
   issues: string[];
   /** When the dashboard was last opened (ISO), for "new since you last looked". */
   lastViewed?: string;
@@ -41,7 +43,22 @@ export const ISSUES = [
   "immigration",
   "labor",
   "voting",
+  "lgbtq",
+  "government",
+  "technology",
 ] as const;
+
+/** What a chip says where the slug alone reads badly (the labels `govbot issues --list` gives them);
+ *  the others read fine as their slug. */
+const ISSUE_LABELS: Record<string, string> = { lgbtq: "LGBTQ", government: "Government operations", technology: "Technology & AI" };
+export const issueLabel = (slug: string): string => ISSUE_LABELS[slug] ?? slug;
+
+/** A chip's words: the preset's label, else the slug as a sentence start ("renter-protections" reads
+ *  "Renter protections"). Not CSS title case, which would turn "Technology & AI" into "And". */
+export const chipText = (slug: string): string => {
+  const l = issueLabel(slug);
+  return l !== slug ? l : slug.charAt(0).toUpperCase() + slug.slice(1).replace(/-/g, " ");
+};
 
 /** A free-text issue as a tag name: lower case, words joined by "-", nothing else. */
 export function issueTag(text: string): string {
@@ -74,6 +91,48 @@ export function sameIssues(a: Pick<Mine, "state" | "issues">, b: Pick<Mine, "sta
   return a.state === b.state && [...a.issues].sort().join() === [...b.issues].sort().join();
 }
 
+/** Whether two setups are the same place too: the state, its districts and the ward. */
+export function sameWhere(a: Pick<Mine, "state" | "lower" | "upper" | "cd" | "ward">, b: Pick<Mine, "state" | "lower" | "upper" | "cd" | "ward">): boolean {
+  return a.state === b.state && a.lower === b.lower && a.upper === b.upper && a.cd === b.cd && (a.ward ?? "") === (b.ward ?? "");
+}
+
+/** What saving the setup again has to do: nothing (same place and issues), only look again (same issues,
+ *  other districts: the bills are already scored), or get the data and score it. */
+export function whatChanged(prev: Mine | null, next: Mine, haveData: boolean): "nothing" | "districts" | "everything" {
+  if (!prev?.scored || !haveData || !sameIssues(prev, next)) return "everything";
+  return sameWhere(prev, next) ? "nothing" : "districts";
+}
+
+/** Why the save button is off, in plain words, or "" when it can be pressed. One reason, the
+ *  first that applies: nothing changed (editing), no state, the seat list loading or failed, a
+ *  district still to pick, no issue. `seats`: how many seats each chamber has in the list. */
+export function saveBlocker(a: {
+  stateName: string;
+  state: string;
+  editing: boolean;
+  /** Editing, and the place is the saved one: its districts are known to be valid. */
+  placeSaved?: boolean;
+  changed: boolean;
+  rosterBusy: boolean;
+  rosterReady: boolean;
+  rosterError: boolean;
+  seats: { lower: number; upper: number; cd: number };
+  picked: { lower: boolean; upper: boolean; cd: boolean };
+  issues: number;
+}): string {
+  if (a.editing && !a.changed) return "No changes yet.";
+  if (!a.state) return "Choose where you live.";
+  // An issue-only change doesn't need the seat list: the saved districts stand.
+  if (a.editing && a.placeSaved) return a.issues ? "" : "Choose at least one issue.";
+  if (a.rosterBusy || (!a.rosterReady && !a.rosterError)) return `Loading the list of ${a.stateName}'s seats…`;
+  if (a.rosterError || !a.rosterReady) return `Couldn't load ${a.stateName}'s seats. Try again, or choose a different state.`;
+  if (a.seats.lower && !a.picked.lower) return "Pick your State House district.";
+  if (a.seats.upper && !a.picked.upper) return "Pick your State Senate district.";
+  if (a.seats.cd && !a.picked.cd) return "Pick your U.S. House district.";
+  if (!a.issues) return "Choose at least one issue.";
+  return "";
+}
+
 /** The `presets` fingerprint in an answer from `govbot issues --add` (via my_tag / my_issues). */
 export function presetsOf(answer: unknown): string | undefined {
   const p = (answer as { presets?: unknown } | null)?.presets;
@@ -104,6 +163,7 @@ export function readMine(text: string | null): Mine | null {
       lower: s(v.lower),
       upper: s(v.upper),
       cd: s(v.cd),
+      ...(s(v.ward) ? { ward: s(v.ward) } : {}),
       issues,
       lastViewed: typeof v.lastViewed === "string" ? v.lastViewed : undefined,
       scored: typeof v.scored === "string" ? v.scored : undefined,
@@ -143,7 +203,7 @@ export function seats(people: Person[], chamber: "lower" | "upper", state?: stri
 
 /** An address lookup's answer (`govbot locate --dry-run`) as district numbers: "" for a district
  *  it didn't find. Only the numbers are kept, never the address. */
-export function fromLocate(text: string): Pick<Mine, "state" | "lower" | "upper" | "cd"> | null {
+export function fromLocate(text: string): (Pick<Mine, "state" | "lower" | "upper" | "cd"> & { point?: { lat: number; lon: number } }) | null {
   try {
     const v = JSON.parse(text);
     if (typeof v?.state !== "string" || !Array.isArray(v.divisions)) return null;
@@ -156,7 +216,8 @@ export function fromLocate(text: string): Pick<Mine, "state" | "lower" | "upper"
       const n = ocd.slice(ocd.lastIndexOf(":") + 1).replace(/^0+(?=\w)/, "");
       if (n) out[field[kind as keyof typeof field]] = n;
     }
-    return out;
+    const { lat, lon } = v.point ?? {};
+    return typeof lat === "number" && typeof lon === "number" ? { ...out, point: { lat, lon } } : out;
   } catch {
     return null;
   }

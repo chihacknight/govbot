@@ -17,11 +17,12 @@ const CONTRACT: &[(&[&str], &[&str])] = &[
     (&["query", "catalog"], &["--jurisdiction", "--govbot-dir", "--tags-dir"]),
     (&["query", "bill"], &["--jurisdiction", "--identifier", "--session", "--govbot-dir", "--tags-dir"]),
     (&["roster"], &["--state", "--govbot-dir"]),
-    (&["audit"], &["--state", "--lower", "--upper", "--cd", "--tags", "--govbot-dir"]),
-    (&["issues"], &["--define", "--description", "--keywords", "--add", "--remove"]),
+    (&["audit"], &["--state", "--lower", "--upper", "--cd", "--ward", "--chamber", "--tags", "--govbot-dir"]),
+    (&["issues"], &["--define", "--description", "--keywords", "--add", "--remove", "--list", "--show"]),
     (&["logs"], &["--join", "--filter", "--limit", "--repos", "--govbot-dir"]),
-    (&["tag"], &["--overwrite"]),
+    (&["tag"], &[]),
     (&["locate"], &["--dry-run"]),
+    (&["reps"], &["--state", "--lower", "--upper", "--cd", "--point-stdin", "--govbot-dir"]),
     (&["index", "bills"], &["--govbot-dir"]),
     (&["index", "status"], &["--govbot-dir"]),
 ];
@@ -32,6 +33,8 @@ const SOURCES: &[(&str, &str)] = &[
     ("query_bill.rs", include_str!("query_bill.rs")),
     ("politicians.rs", include_str!("politicians.rs")),
     ("overview.rs", include_str!("overview.rs")),
+    ("exec_orders.rs", include_str!("exec_orders.rs")),
+    ("improve_tagging.rs", include_str!("improve_tagging.rs")),
     ("index_job.rs", include_str!("index_job.rs")),
 ];
 
@@ -88,7 +91,12 @@ fn contract_matches_the_code() {
             };
             seen += 1;
             for l in &lits {
-                if let Some(f) = l.strip_prefix("--") {
+                // A flag built in a loop ("--{flag}=...") can't be read here; its values are
+                // listed in the loop and checked by the bundled-binary test below.
+                if let Some(f) = l.strip_prefix("--").filter(|f| !f.contains('{') || f.contains('=')) {
+                    if f.starts_with('{') {
+                        continue;
+                    }
                     let f = format!("--{}", f.split('=').next().unwrap_or(""));
                     assert!(flags.contains(&f.as_str()), "{at}: `govbot {}` is called with {f}, which is not in CONTRACT", cmd.join(" "));
                 }
@@ -103,7 +111,8 @@ fn contract_matches_the_code() {
 #[test]
 fn audit_arguments_are_in_the_contract() {
     let tags = vec!["housing".to_string()];
-    let args = crate::politicians::audit_args("il", "12", "6", "7", &tags).unwrap();
+    let mut args = crate::politicians::audit_args("il", "12", "6", "7", "42", &tags).unwrap();
+    args.extend(crate::politicians::chamber_audit_args("il", "lower", &tags).unwrap().into_iter().skip(1));
     let (_, flags) = entry(&[args[0].clone()]).expect("audit is in CONTRACT");
     for a in &args[1..] {
         let f = a.split('=').next().unwrap();

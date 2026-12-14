@@ -24,6 +24,8 @@
           "properties": { "lat": { "type": "number" }, "lon": { "type": "number" } },
           "required": ["lat", "lon"]
         },
+        "ward": { "type": "string", "description": "Chicago ward number, present only when --point (or an address) fell inside a ward of the boundary file on this computer." },
+        "ward_near_line": { "type": "boolean", "description": "Present (true) when the point is within about 50 m of the ward's boundary, so the ward may be the one next door." },
         "sent_to_census": { "type": "boolean", "description": "True only when an address was sent to the Census geocoder this run." }
       }
     },
@@ -48,7 +50,7 @@
     "notes": { "type": "array", "items": { "type": "string" }, "description": "Plain-language caveats, e.g. a roster that is not downloaded." }
   },
   "definitions": {
-    "office": { "enum": ["state_house", "state_senate", "us_house", "us_senate"] },
+    "office": { "enum": ["state_house", "state_senate", "us_house", "us_senate", "alderperson"] },
     "politician": {
       "type": "object",
       "required": ["id", "name", "party", "office", "office_label", "chamber", "district", "state"],
@@ -59,7 +61,7 @@
         "party": { "type": "string" },
         "office": { "$ref": "#/definitions/office" },
         "office_label": { "type": "string", "description": "Plain label: \"State House\", \"State Senate\", \"U.S. House\", \"U.S. Senate\"." },
-        "chamber": { "enum": ["lower", "upper"] },
+        "chamber": { "enum": ["lower", "upper", "legislature"] },
         "district": { "type": ["string", "null"], "description": "null for a U.S. senator." },
         "state": { "type": "string", "pattern": "^[a-z]{2}$" },
         "start": { "type": "string" },

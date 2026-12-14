@@ -8,11 +8,12 @@
 //!   (schemas/govbot.audit.schema.json).
 //! - `my_tag`: finds a jurisdiction's bills on the person's issues, all on this computer:
 //!   `govbot issues --add` writes the built-in definitions of the chosen chips into the
-//!   workspace's govbot.yml (idempotent), then `govbot logs ... | govbot tag --overwrite`
+//!   workspace's govbot.yml (idempotent), then `govbot logs ... | govbot tag` (the CLI skips what it has scored)
 //!   scores every bill with the local model. Its lines stream as "govbot-progress" events
 //!   for `tag:<code>`. A few minutes for a big state. Issues of the person's own are
 //!   defined first from their words (`govbot issues --define`).
-//! - `my_cancel`: stops running `my_tag` work (Change, Forget me), which then answers "stopped".
+//! - `my_cancel`: stops running `my_tag` work and any chamber audit (Change, Forget me), which then answer "stopped".
+//! - `my_chamber_audit` / `my_chamber_cancel`: one chamber's members on the person's issues, for ranking; and stopping it.
 //! - `my_issues`: only the definitions step, for a visit to check whether the built-in
 //!   definitions changed (`presets`) and the bills need scoring again.
 //! - `my_forget`: Forget me's part in govbot.yml: `govbot issues --remove` for the topics this
@@ -26,10 +27,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 
 use super::{app_cli, blocking, command, data_dir, run_output, valid_code, workspace, Progress};
+use crate::jobs::{self, Retry, Spec};
 
 /// A district as the roster writes it: "12", "12A", "at-large", "14th Suffolk". It goes to the
 /// CLI as `--lower=<d>`, one argument, so only a leading "-" or a control character is refused.
@@ -50,7 +52,7 @@ fn valid_tag(t: &str) -> Result<(), String> {
     }
 }
 
-pub(crate) fn audit_args(state: &str, lower: &str, upper: &str, cd: &str, tags: &[String]) -> Result<Vec<String>, String> {
+pub(crate) fn audit_args(state: &str, lower: &str, upper: &str, cd: &str, ward: &str, tags: &[String]) -> Result<Vec<String>, String> {
     if state.len() != 2 {
         return Err(format!("{state:?} isn't a state"));
     }
@@ -69,21 +71,187 @@ pub(crate) fn audit_args(state: &str, lower: &str, upper: &str, cd: &str, tags: 
             args.push(format!("--{flag}={d}"));
         }
     }
+    // A Chicago ward: its alderperson is audited from the City Council's own records.
+    if !ward.is_empty() {
+        if ward.len() > 2 || !ward.bytes().all(|b| b.is_ascii_digit()) || ward == "0" {
+            return Err(format!("{ward:?} isn't a ward number"));
+        }
+        args.push(format!("--ward={ward}"));
+    }
     args.push(format!("--tags={}", tags.join(",")));
     args.push(format!("--govbot-dir={}", data_dir().display()));
     Ok(args)
 }
 
-/// What the person's politicians did on their issues: `govbot audit`'s JSON.
+/// The chambers `govbot audit --chamber` can read whole.
+const CHAMBERS: &[&str] = &["lower", "upper", "us_house", "us_senate"];
+
+/// `govbot audit` for every seated member of one chamber (the scorecard ranks the person's
+/// politicians against them).
+pub(crate) fn chamber_audit_args(state: &str, chamber: &str, tags: &[String]) -> Result<Vec<String>, String> {
+    if state.len() != 2 {
+        return Err(format!("{state:?} isn't a state"));
+    }
+    valid_code(state)?;
+    if !CHAMBERS.contains(&chamber) {
+        return Err(format!("{chamber:?} isn't a chamber"));
+    }
+    if tags.is_empty() {
+        return Err("choose at least one issue".into());
+    }
+    for t in tags {
+        valid_tag(t)?;
+    }
+    Ok(vec![
+        "audit".to_string(),
+        format!("--state={state}"),
+        format!("--chamber={chamber}"),
+        format!("--tags={}", tags.join(",")),
+        format!("--govbot-dir={}", data_dir().display()),
+    ])
+}
+
+/// Every member of a chamber on the person's issues: `govbot audit --chamber`'s JSON, for
+/// ranking. Slow on a big chamber (a minute or so), so Home shows the cards first.
 #[tauri::command]
-pub async fn my_audit(state: String, lower: String, upper: String, cd: String, tags: Vec<String>) -> Result<String, String> {
-    blocking(move || {
-        let args = audit_args(&state, &lower, &upper, &cd, &tags)?;
-        let mut c = command(app_cli()); // govbot-contract: audit
-        c.args(&args).current_dir(workspace());
-        run_output(c, "govbot audit")
+pub async fn my_chamber_audit(app: AppHandle, state: String, chamber: String, tags: Vec<String>, journey_id: Option<String>) -> Result<String, String> {
+    blocking(move || chamber_job(&app, &state, &chamber, &tags, journey_id)).await
+}
+
+pub(crate) fn chamber_job(app: &AppHandle, state: &str, chamber: &str, tags: &[String], journey: Option<String>) -> Result<String, String> {
+    let args = chamber_audit_args(state, chamber, tags)?;
+    let spec = Spec {
+        kind: "chamber_audit",
+        key: format!("chamber:{state}:{chamber}|{}", tags.join(",")),
+        title: format!("Ranking the {}", chamber_name(state, chamber)),
+        tab: "home",
+        journey_id: journey,
+        steps: vec!["Reading bills on your issues", "Counting roll calls"],
+        retry: None,
+    };
+    jobs::run(app, spec, |ctx| {
+        let text = run_audit(ctx, &args, "govbot audit --chamber")?;
+        let full: Value = serde_json::from_str(&text).map_err(|e| format!("reading govbot audit: {e}"))?;
+        Ok(for_ranking(full).to_string())
     })
-    .await
+}
+
+fn chamber_name(state: &str, chamber: &str) -> String {
+    match chamber {
+        "us_house" => "U.S. House".into(),
+        "us_senate" => "U.S. Senate".into(),
+        "lower" => format!("{} House", super::catalog_name(state)),
+        _ => format!("{} Senate", super::catalog_name(state)),
+    }
+}
+
+/// Stops a running `my_chamber_audit` (the issues or the data changed, or Forget me); it
+/// answers "stopped".
+#[tauri::command]
+pub fn my_chamber_cancel() {
+    jobs::cancel_kinds(&["chamber_audit"]);
+}
+
+/// A chamber's look trimmed to what ranking reads: each member, their attendance counts, and
+/// for each vote and bill only the answer or role and the issues it is on. The full look is
+/// tens of megabytes (every cited item); this is a small part of it.
+fn for_ranking(mut v: Value) -> Value {
+    let item = |x: &Value, keep: &str| {
+        serde_json::json!({ keep: x[keep], "bill": { "identifier": x["bill"]["identifier"], "title": "", "tags": x["bill"]["tags"] } })
+    };
+    if let Some(people) = v.get_mut("politicians").and_then(Value::as_array_mut) {
+        for p in people.iter_mut() {
+            let votes: Vec<Value> = p["votes"].as_array().map(|a| a.iter().map(|x| item(x, "vote")).collect()).unwrap_or_default();
+            let sponsored: Vec<Value> = p["sponsored"].as_array().map(|a| a.iter().map(|x| item(x, "role")).collect()).unwrap_or_default();
+            let mut attendance = p["attendance"].clone();
+            if let Some(o) = attendance.as_object_mut() {
+                o.remove("missed_votes");
+            }
+            *p = serde_json::json!({
+                "politician": p["politician"], "votes": votes, "sponsored": sponsored, "attendance": attendance,
+                "missed": p["missed"], "by_tag": {}, "notes": [],
+            });
+        }
+    }
+    v["feed"] = serde_json::json!([]);
+    v
+}
+
+/// What the person's politicians did on their issues: `govbot audit`'s JSON. A job: the same
+/// look asked for twice at once is one run.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn my_audit(app: AppHandle, state: String, lower: String, upper: String, cd: String, ward: Option<String>, tags: Vec<String>, journey_id: Option<String>) -> Result<String, String> {
+    blocking(move || audit_job(&app, &state, &lower, &upper, &cd, ward.as_deref().unwrap_or(""), &tags, journey_id)).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn audit_job(app: &AppHandle, state: &str, lower: &str, upper: &str, cd: &str, ward: &str, tags: &[String], journey: Option<String>) -> Result<String, String> {
+    let args = audit_args(state, lower, upper, cd, ward, tags)?;
+    let spec = Spec {
+        kind: "audit",
+        key: format!("audit:{state}|{lower}|{upper}|{cd}|{ward}|{}", tags.join(",")),
+        title: "Auditing your politicians".into(),
+        tab: "home",
+        journey_id: journey,
+        steps: vec!["Reading bills on your issues", "Counting roll calls"],
+        retry: None, // its answer goes back to the caller: the window re-asks and attaches by key
+    };
+    jobs::run(app, spec, |ctx| run_audit(ctx, &args, "govbot audit"))
+}
+
+/// `govbot audit`'s stdout, while its stderr lines (its progress) go to the job. Killed when the
+/// job is cancelled, which answers "stopped".
+fn run_audit(ctx: &Arc<jobs::Ctx>, args: &[String], what: &str) -> Result<String, String> {
+    let mut c = command(app_cli()); // govbot-contract: audit
+    c.args(args).current_dir(workspace()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = c.spawn().map_err(|e| format!("{what}: {e}"))?;
+    let (Some(mut out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("{what} gave no output"));
+    };
+    // Read both while it runs (a chamber's answer is tens of megabytes).
+    let out = std::thread::spawn(move || {
+        let mut v = Vec::new();
+        std::io::Read::read_to_end(&mut out, &mut v).map(|_| v)
+    });
+    let ctx2 = ctx.clone();
+    let err = std::thread::spawn(move || {
+        let mut all = String::new();
+        for piece in super::progress_pieces(BufReader::new(err)) {
+            ctx2.line(&piece);
+            all.push_str(&piece);
+            all.push('\n');
+        }
+        all
+    });
+    let held = jobs::hold(child);
+    ctx.adopt(&held);
+    let status = jobs::wait_held(&held);
+    ctx.release(&held);
+    let (out, err) = (out.join().unwrap_or_else(|_| Ok(Vec::new())), err.join().unwrap_or_default());
+    if ctx.cancelled() {
+        return Err("cancelled".into());
+    }
+    if !status.map_err(|e| format!("{what}: {e}"))?.success() {
+        return Err(format!("{what} failed: {}", super::explain_cli_error(&error_lines(&err))));
+    }
+    String::from_utf8(out.map_err(|e| format!("{what}: {e}"))?).map_err(|e| format!("{what}: {e}"))
+}
+
+/// A progress line from the CLI ("Counting roll calls: 4000/12809 bills (31%)"): what it says
+/// went on, not what went wrong.
+fn is_progress(line: &str) -> bool {
+    let Some((_, rest)) = line.trim().rsplit_once(": ") else { return false };
+    let count = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == ',');
+    rest.ends_with("%)") && rest.split_whitespace().next().and_then(|nm| nm.split_once('/')).is_some_and(|(n, m)| count(n) && count(m))
+}
+
+/// What went wrong, from a failed run's stderr: its last lines, without the progress lines.
+fn error_lines(err: &str) -> String {
+    let lines: Vec<&str> = err.lines().map(str::trim).filter(|l| !l.is_empty() && !is_progress(l)).collect();
+    lines[lines.len().saturating_sub(12)..].join("\n")
 }
 
 /// Keywords from someone's own words when the CLI can't derive any: the words of three
@@ -123,7 +291,7 @@ fn define_issues(tags: &[String], own: &HashMap<String, String>, started: u64) -
     // would add after the removal would stay behind.
     let _defining = DEFINING.lock().unwrap_or_else(|e| e.into_inner());
     if CANCELS.load(Ordering::SeqCst) != started {
-        return Err("stopped".into());
+        return Err("cancelled".into());
     }
     let mut ours = Vec::new();
     let result = define_into(tags, own, &mut ours);
@@ -229,12 +397,12 @@ pub async fn my_forget(saved: Vec<String>) -> Result<String, String> {
 }
 
 /// `started`: CANCELS when the command was called, so a cancel at any point stops it.
-fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String, String>, started: u64) -> Result<Value, String> {
+fn tag_inner(ctx: &Arc<jobs::Ctx>, code: &str, tags: &[String], own: &HashMap<String, String>, started: u64) -> Result<Value, String> {
     valid_code(code)?;
-    let stopped = || CANCELS.load(Ordering::SeqCst) != started;
+    let stopped = || CANCELS.load(Ordering::SeqCst) != started || ctx.cancelled();
     let added = define_issues(tags, own, started)?;
     if stopped() {
-        return Err("stopped".into());
+        return Err("cancelled".into());
     }
 
     let mut logs = command(app_cli());
@@ -251,7 +419,7 @@ fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String,
         return Err("govbot logs gave no output".into());
     };
     let mut tag = command(app_cli());
-    tag.args(["tag", "--overwrite"])
+    tag.args(["tag"])
         .current_dir(workspace())
         .stdin(Stdio::from(bills))
         .stdout(Stdio::null())
@@ -266,6 +434,8 @@ fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String,
     };
     let err = tag.stderr.take();
     let (logs, tag) = (hold(logs), hold(tag));
+    ctx.adopt(&logs);
+    ctx.adopt(&tag);
     // A cancel between the check above and `hold` found nothing to kill.
     if stopped() {
         for h in [&tag, &logs] {
@@ -275,7 +445,10 @@ fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String,
     let mut last = Vec::new();
     if let Some(err) = err {
         for line in BufReader::new(err).lines().map_while(Result::ok) {
-            let _ = app.emit("govbot-progress", Progress { code: format!("tag:{code}"), line: line.clone() });
+            if let Some(app) = ctx.app() {
+                let _ = app.emit("govbot-progress", Progress { code: format!("tag:{code}"), line: line.clone() });
+            }
+            ctx.line(&line);
             last.push(line);
             if last.len() > 20 {
                 last.remove(0);
@@ -286,8 +459,10 @@ fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String,
     let listed = wait_held(&logs);
     release(&tag);
     release(&logs);
+    ctx.release(&tag);
+    ctx.release(&logs);
     if stopped() {
-        return Err("stopped".into());
+        return Err("cancelled".into());
     }
     // tag first: when it stops early, logs fails only because nothing reads its output.
     if !tagged.map_err(|e| format!("govbot tag: {e}"))?.success() {
@@ -297,6 +472,26 @@ fn tag_inner(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String,
         return Err("reading the downloaded bills failed (govbot logs)".into());
     }
     Ok(added)
+}
+
+/// The fingerprint of each chosen issue's definition as it is in govbot.yml now (`govbot issues
+/// --show`): a topic Claude tuned changes it, which the built-in `presets` fingerprint can't see.
+/// Chamber rankings are kept per these, so a re-scored topic never reuses an older ranking.
+#[tauri::command]
+pub async fn my_definitions(tags: Vec<String>) -> Result<String, String> {
+    blocking(move || {
+        let mut out = serde_json::Map::new();
+        for t in &tags {
+            valid_tag(t)?;
+            let mut c = command(app_cli());
+            c.args(["issues", "--show", t]).current_dir(workspace()); // govbot-contract: issues
+            // A topic not defined here yet has no fingerprint (the ranking waits for its scoring anyway).
+            let fp = run_output(c, "govbot issues --show").ok().and_then(|o| serde_json::from_str::<Value>(&o).ok()).and_then(|v| v["fingerprint"].as_str().map(String::from));
+            out.insert(t.clone(), fp.map_or(Value::Null, Value::String));
+        }
+        Ok(Value::Object(out).to_string())
+    })
+    .await
 }
 
 /// Bring the workspace's definitions of the person's issues up to date, without scoring
@@ -311,9 +506,31 @@ pub async fn my_issues(tags: Vec<String>, own: HashMap<String, String>) -> Resul
 /// Find a jurisdiction's bills on the person's issues (see the module notes). Returns
 /// `govbot issues --add`'s answer: `{added, existing, unknown}`.
 #[tauri::command]
-pub async fn my_tag(app: AppHandle, code: String, tags: Vec<String>, own: HashMap<String, String>) -> Result<String, String> {
+pub async fn my_tag(app: AppHandle, code: String, tags: Vec<String>, own: HashMap<String, String>, journey_id: Option<String>) -> Result<String, String> {
+    blocking(move || tag_job(&app, &code, &tags, &own, journey_id)).await
+}
+
+pub(crate) fn tag_job(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String, String>, journey: Option<String>) -> Result<String, String> {
     let started = CANCELS.load(Ordering::SeqCst);
-    blocking(move || tag_inner(&app, &code, &tags, &own, started).map(|v| v.to_string())).await
+    let spec = Spec {
+        kind: "tag",
+        key: format!("tag:{code}|{}|{}", tags.join(","), {
+            // Two different issues of their own words are different work.
+            let mut o: Vec<_> = own.iter().filter(|(k, _)| tags.contains(k)).map(|(k, v)| format!("{k}={v}")).collect();
+            o.sort();
+            o.join(";")
+        }),
+        title: match code {
+            "chi" => "Finding Chicago council matters on your issues".into(),
+            "usa" => "Finding your bills in Congress".into(),
+            _ => format!("Finding your bills in {}", super::catalog_name(code)),
+        },
+        tab: "home",
+        journey_id: journey,
+        steps: vec!["Finding your bills"],
+        retry: Some(Retry::Tag { code: code.into(), tags: tags.to_vec(), own: own.clone() }),
+    };
+    jobs::run(app, spec, |ctx| tag_inner(ctx, code, tags, own, started).map(|v| v.to_string()))
 }
 
 // The `logs | tag` children of running `my_tag` calls, so `my_cancel` can stop them when the
@@ -346,6 +563,7 @@ fn wait_held(h: &Held) -> std::io::Result<ExitStatus> {
 /// Stops every running `my_tag` (its `logs` and `tag`); they answer "stopped".
 #[tauri::command]
 pub fn my_cancel() {
+    jobs::cancel_kinds(&["tag", "audit", "chamber_audit"]);
     CANCELS.fetch_add(1, Ordering::SeqCst);
     for h in running().iter() {
         let _ = h.lock().unwrap_or_else(|e| e.into_inner()).kill();
@@ -390,9 +608,75 @@ pub async fn locate_address(address: String) -> Result<String, String> {
     blocking(move || locate_inner(&address)).await
 }
 
+/// The Chicago ward for a point (from `locate_address`), looked up on this computer from the
+/// ward boundaries in the data folder: `govbot reps --point-stdin` (the point goes in on
+/// stdin, not on the command line). Answers `{ward, near_line, note}`: ward "" when there is
+/// none; `note` says when the ward map isn't on this computer. The point is not kept.
+#[tauri::command]
+pub async fn locate_ward(state: String, lower: String, upper: String, cd: String, lat: f64, lon: f64) -> Result<String, String> {
+    blocking(move || {
+        if state != "il" {
+            return Ok(r#"{"ward":"","near_line":false,"note":""}"#.to_string());
+        }
+        if !lat.is_finite() || !lon.is_finite() || lat.abs() > 90.0 || lon.abs() > 180.0 {
+            return Err("That point is not on the map.".into());
+        }
+        for d in [&lower, &upper, &cd] {
+            if !d.is_empty() {
+                valid_district(d)?;
+            }
+        }
+        let mut c = command(app_cli());
+        c.args(["reps", "--state=il", "--point-stdin", &format!("--govbot-dir={}", data_dir().display())])
+            .current_dir(workspace())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (flag, d) in [("lower", &lower), ("upper", &upper), ("cd", &cd)] {
+            if !d.is_empty() {
+                c.arg(format!("--{flag}={d}"));
+            }
+        }
+        let mut child = c.spawn().map_err(|e| format!("govbot reps: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            writeln!(stdin, "{lat},{lon}").map_err(|e| format!("govbot reps: {e}"))?;
+        }
+        let out = child.wait_with_output().map_err(|e| format!("govbot reps: {e}"))?;
+        if !out.status.success() {
+            return Err(crate::explain_cli_error(String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        let answer: Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("reading govbot reps: {e}"))?;
+        Ok(ward_answer(&answer))
+    })
+    .await
+}
+
+/// `{ward, near_line, note}` from `govbot reps`'s JSON: the ward's number, whether the point
+/// is close to its boundary, and the CLI's note about a missing ward map (the one mentioning
+/// "ward map").
+fn ward_answer(reps: &Value) -> String {
+    let note = reps["notes"].as_array().into_iter().flatten().filter_map(Value::as_str).find(|n| n.contains("ward map")).unwrap_or_default();
+    json!({
+        "ward": reps["location"]["ward"].as_str().unwrap_or_default(),
+        "near_line": reps["location"]["ward_near_line"].as_bool().unwrap_or(false),
+        "note": note,
+    })
+    .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ward_answer_carries_the_caveats() {
+        let near = json!({"location": {"ward": "42", "ward_near_line": true}, "notes": []});
+        assert_eq!(serde_json::from_str::<Value>(&ward_answer(&near)).unwrap(), json!({"ward": "42", "near_line": true, "note": ""}));
+        let none = json!({"location": {}, "notes": ["The Chicago ward map is not on this computer (x), so no ward was looked up."]});
+        let v: Value = serde_json::from_str(&ward_answer(&none)).unwrap();
+        assert_eq!(v["ward"], "");
+        assert!(v["note"].as_str().unwrap().contains("ward map"));
+    }
 
     #[test]
     fn an_address_is_one_short_line() {
@@ -404,19 +688,64 @@ mod tests {
     #[test]
     fn audit_arguments_are_checked_before_they_reach_the_cli() {
         let tags = vec!["housing".to_string(), "renter-protections".to_string()];
-        let a = audit_args("il", "12", "6", "7", &tags).unwrap();
+        let a = audit_args("il", "12", "6", "7", "", &tags).unwrap();
         assert_eq!(&a[..6], ["audit", "--state=il", "--lower=12", "--upper=6", "--cd=7", "--tags=housing,renter-protections"]);
         assert!(a[6].starts_with("--govbot-dir="));
-        assert!(audit_args("il", "at-large", "6", "12A", &tags).is_ok());
+        assert!(audit_args("il", "at-large", "6", "12A", "", &tags).is_ok());
         // Massachusetts names its districts; Nebraska has no lower house, DC no state houses.
-        assert_eq!(audit_args("ma", "14th Suffolk", "1st Middlesex", "8", &tags).unwrap()[2], "--lower=14th Suffolk");
-        assert_eq!(&audit_args("ne", "", "12", "2", &tags).unwrap()[..4], ["audit", "--state=ne", "--upper=12", "--cd=2"]);
+        assert_eq!(audit_args("ma", "14th Suffolk", "1st Middlesex", "8", "", &tags).unwrap()[2], "--lower=14th Suffolk");
+        assert_eq!(&audit_args("ne", "", "12", "2", "", &tags).unwrap()[..4], ["audit", "--state=ne", "--upper=12", "--cd=2"]);
         for (s, l, u, c) in [("usa", "1", "1", "1"), ("IL", "1", "1", "1"), ("il", "--yes", "1", "1"), ("il", "1", "a\nb", "1"), ("il", "1", "1", &"9".repeat(41))] {
-            assert!(audit_args(s, l, u, c, &tags).is_err(), "{s} {l} {u} {c}");
+            assert!(audit_args(s, l, u, c, "", &tags).is_err(), "{s} {l} {u} {c}");
         }
-        assert!(audit_args("il", "1", "1", "1", &[]).is_err());
-        assert!(audit_args("il", "1", "1", "1", &["Housing".into()]).is_err());
-        assert!(audit_args("il", "1", "1", "1", &["-x".into()]).is_err());
+        assert!(audit_args("il", "1", "1", "1", "", &[]).is_err());
+        let w = audit_args("il", "12", "6", "7", "42", &tags).unwrap();
+        assert!(w.contains(&"--ward=42".to_string()), "{w:?}");
+        for bad in ["0", "420", "4x", "-1", "42 "] {
+            assert!(audit_args("il", "12", "6", "7", bad, &tags).is_err(), "{bad}");
+        }
+        assert!(audit_args("il", "1", "1", "1", "", &["Housing".into()]).is_err());
+        assert!(audit_args("il", "1", "1", "1", "", &["-x".into()]).is_err());
+    }
+
+    #[test]
+    fn a_chamber_look_keeps_only_what_ranking_reads() {
+        let bill = serde_json::json!({"identifier": "HB1", "title": "A LONG TITLE", "tags": [{"tag": "housing", "score": 0.8}], "deep_link": "x"});
+        let full = serde_json::json!({"schema": 1, "state": "il", "tags": ["housing"], "coverage": {"bills_scanned": 3}, "feed": [{"text": "x"}],
+            "politicians": [{"politician": {"id": "p", "name": "Pat"}, "missed": {"roll_calls": 1},
+                "votes": [{"vote": "yes", "bill": bill, "motion": "Third Reading", "citation": {"path": "a"}}],
+                "sponsored": [{"role": "primary", "bill": bill, "citation": {"path": "b"}}],
+                "attendance": {"roll_calls": 9, "not_voting": 1, "missed_votes": [{"bill": bill}]}, "notes": ["n"]}]});
+        let s = for_ranking(full);
+        let p = &s["politicians"][0];
+        assert_eq!(p["votes"][0], serde_json::json!({"vote": "yes", "bill": {"identifier": "HB1", "title": "", "tags": [{"tag": "housing", "score": 0.8}]}}));
+        assert_eq!(p["sponsored"][0]["role"], "primary");
+        assert_eq!(p["attendance"], serde_json::json!({"roll_calls": 9, "not_voting": 1}));
+        assert_eq!(p["politician"]["name"], "Pat");
+        assert_eq!(s["feed"], serde_json::json!([]));
+        assert_eq!(s["coverage"]["bills_scanned"], 3);
+    }
+
+    #[test]
+    fn a_failed_audit_says_what_went_wrong_without_its_progress_lines() {
+        let err = "Reading bills on your issues: 1/682 (0%)\nReading bills on your issues: 682/682 (100%)\nCounting roll calls: 4,000/12,809 bills (31%)\nError: No space left on device (os error 28)\n";
+        assert_eq!(error_lines(err), "Error: No space left on device (os error 28)");
+        assert!(is_progress("Counting roll calls: 12809/12809 bills (100%)"));
+        assert!(!is_progress("Error: reading HB1: 3/4 fields (bad)"));
+        assert!(!is_progress("Note: 50% of bills scored"));
+        let many: String = (0..30).map(|i| format!("line {i}\n")).collect();
+        assert_eq!(error_lines(&many).lines().count(), 12, "only the last lines");
+    }
+
+    #[test]
+    fn chamber_audit_takes_only_known_chambers() {
+        let tags = vec!["housing".to_string()];
+        let a = chamber_audit_args("il", "lower", &tags).unwrap();
+        assert_eq!(a[..4], ["audit", "--state=il", "--chamber=lower", "--tags=housing"]);
+        assert!(chamber_audit_args("il", "--all", &tags).is_err());
+        assert!(chamber_audit_args("il", "senate", &tags).is_err());
+        assert!(chamber_audit_args("il", "upper", &[]).is_err());
+        assert!(chamber_audit_args("illinois", "upper", &tags).is_err());
     }
 
     #[test]

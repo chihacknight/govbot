@@ -39,8 +39,20 @@ pub fn country_us() -> String {
 
 /// `country:us/state:<state>`: a state's folder inside a data repo or tags folder.
 pub fn state_dir(state: &str) -> PathBuf {
-    PathBuf::from(country_us()).join(folder("state", state))
+    PathBuf::from(country_us()).join(state_folders(state))
 }
+
+/// What sits under `country:us`: `state:<state>`; Chicago's council is a place inside
+/// Illinois, `state:il/place:chicago`.
+pub fn state_folders(state: &str) -> PathBuf {
+    if state == CHICAGO {
+        return PathBuf::from(folder("state", "il")).join(folder("place", "chicago"));
+    }
+    PathBuf::from(folder("state", state))
+}
+
+/// govbot's code for the Chicago City Council (the place `chicago` in Illinois).
+pub const CHICAGO: &str = "chi";
 
 /// A path inside a data repo as the repo itself names it: `/` between folders and the
 /// layout folders as `country:us/state:wy`, whatever this computer's disk uses. For
@@ -72,7 +84,11 @@ pub fn repo_path(disk_path: &str) -> String {
 pub fn path_info(path: &str) -> Option<(String, String, String)> {
     let parts: Vec<&str> = path.split(['/', '\\']).collect();
     let country = parts.iter().find_map(|p| value(p, "country"))?;
-    let state = parts.iter().find_map(|p| value(p, "state"))?;
+    let mut state = parts.iter().find_map(|p| value(p, "state"))?;
+    // A place folder under the state is its own jurisdiction.
+    if parts.iter().any(|p| value(p, "place") == Some("chicago")) {
+        state = CHICAGO;
+    }
     let session = parts.iter().position(|p| *p == "sessions").and_then(|i| parts.get(i + 1))?;
     if session.is_empty() || *session == "." || *session == ".." || session.contains(':') {
         return None;

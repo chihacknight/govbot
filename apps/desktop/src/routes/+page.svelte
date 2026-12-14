@@ -12,7 +12,12 @@
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
-  import MyPoliticians from "../politicians/MyPoliticians.svelte";
+  import Credit from "../credits/Credit.svelte";
+  import Home from "../home/Home.svelte";
+  import JobsMenu from "../JobsMenu.svelte";
+  import OtherSources from "../OtherSources.svelte";
+  import { size, when } from "../format.ts";
+  import FecKey from "../home/FecKey.svelte";
   import { aboutLines, type Versions } from "../aboutVersions";
   import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
   import { flagFor } from "../explorer/flags.ts";
@@ -88,27 +93,55 @@
   let message = $state<{ kind: "ok" | "error"; text: string } | null>(null);
 
   let items = $state<Jurisdiction[] | null>(null);
-  // Home (Connect Claude, Data) or the Explorer. A tile's Explore button opens the Explorer
-  // on that jurisdiction; a finished download offers it.
-  let screen = $state<"home" | "explorer" | "politicians">("home");
-  let politiciansOpened = $state(false);
-  $effect(() => {
-    if (screen === "politicians") politiciansOpened = true;
+  // Home (audit your politicians), the Explorer, or Settings (Connect Claude, Data, the old
+  // Home). A tile's Explore button opens the Explorer on that jurisdiction; a finished
+  // download offers it.
+  let screen = $state<"home" | "explorer" | "settings">("home");
+  // Each tab keeps its own scroll place: a tab opens where it was left, a new one at the top
+  // (the page is one scroll, so Settings used to open halfway down the Home list).
+  const scrollOf: Record<string, number> = {};
+  let leftTab = "home";
+  // A switch can carry a place to land on (an element id) instead of the saved scroll: Connect
+  // lands on #claude, the map's Download on #data, "top" is the top. Set it just before changing `screen`.
+  let scrollTarget: string | null = null;
+  // $effect.pre: runs before the DOM switches, while the old tab still has its height (afterwards
+  // Home is hidden and the browser has already clamped the scroll).
+  $effect.pre(() => {
+    const now = screen;
+    if (now === leftTab) return;
+    scrollOf[leftTab] = window.scrollY;
+    leftTab = now;
+    const target = scrollTarget;
+    scrollTarget = null;
+    void tick().then(() => {
+      const el = target && target !== "top" ? document.getElementById(target) : null;
+      if (target === "top") window.scrollTo(0, 0);
+      else if (el) el.scrollIntoView();
+      else window.scrollTo(0, scrollOf[now] ?? 0);
+    });
   });
+  /** Open Settings at an element; on Settings already, just scroll there. */
+  async function settingsAt(id: string) {
+    if (screen === "settings") {
+      document.getElementById(id)?.scrollIntoView();
+      return;
+    }
+    scrollTarget = id;
+    screen = "settings";
+    await tick();
+  }
   let exploreRequest = $state<{ code: string; n: number } | null>(null);
   let justDownloaded = $state<{ code: string; name: string } | null>(null);
   function explore(code: string) {
     exploreRequest = { code, n: (exploreRequest?.n ?? 0) + 1 };
+    scrollTarget = "top"; // the restore would override a plain scrollTo
     screen = "explorer";
-    window.scrollTo(0, 0);
   }
-  /** Home's Data list. From the Explorer's map, filtered to the jurisdiction that was
+  /** Settings' Data list. From the Explorer's map, filtered to the jurisdiction that was
    *  clicked, so its Download button is the first thing there. */
   async function goToData(j?: { code: string; name: string }) {
     if (j) filter = j.name;
-    screen = "home";
-    await tick();
-    document.getElementById("data")?.scrollIntoView();
+    await settingsAt("data");
     // The map's button is gone: focus goes to the filter that now names the jurisdiction.
     if (j) filterBox?.focus();
   }
@@ -483,20 +516,6 @@
     if (k in confirming) confirming[k] = kb * 1024;
   }
 
-  function size(bytes: number) {
-    if (bytes < 1e6) return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
-    if (bytes < 1e9) return `${Math.round(bytes / 1e6)} MB`;
-    return `${(bytes / 1e9).toFixed(1)} GB`;
-  }
-
-  function when(secs: number | null) {
-    if (!secs) return "";
-    const days = Math.floor((Date.now() / 1000 - secs) / 86400);
-    if (days <= 0) return "today";
-    if (days === 1) return "yesterday";
-    return `${days} days ago`;
-  }
-
   // What was already in the folder when the list loaded comes first (the rest is in the
   // catalog's order). Fixed at load, so a row doesn't jump while you use it.
   const shown = $derived(
@@ -615,10 +634,11 @@
     </div>
     <nav class="views" aria-label="Views">
       <button aria-current={screen === "home" ? "page" : undefined} onclick={() => (screen = "home")}>Home</button>
-      <button aria-current={screen === "explorer" ? "page" : undefined} onclick={() => { exploreRequest = null; screen = "explorer"; }}>Explorer</button>
-      <button aria-current={screen === "politicians" ? "page" : undefined} onclick={() => (screen = "politicians")}>My Politicians</button>
+      <button aria-current={screen === "explorer" ? "page" : undefined} onclick={() => { exploreRequest = null; screen = "explorer"; }}>Explore</button>
+      <button aria-current={screen === "settings" ? "page" : undefined} onclick={() => (screen = "settings")}>Settings</button>
     </nav>
     <div class="glass">
+      <JobsMenu go={(tab) => (screen = tab === "explore" ? "explorer" : tab)} />
       <button
         class="version"
         class:ready={isReady}
@@ -664,7 +684,7 @@
       </div>
     {:else if starter}
       <div class="note ok explore-next" role="status">
-        <span>{starter.failed.length ? `Downloaded ${starter.ok} of ${starter.names.length} places. ${starter.failed.join(", ")} didn't download; try again from Data on Home.` : starter.ok ? `Downloaded ${starter.ok} ${starter.ok === 1 ? "place" : "places"} to explore.` : "Stopped. Download any place from Data on Home."}</span>
+        <span>{starter.failed.length ? `Downloaded ${starter.ok} of ${starter.names.length} places. ${starter.failed.join(", ")} didn't download; try again from Data in Settings.` : starter.ok ? `Downloaded ${starter.ok} ${starter.ok === 1 ? "place" : "places"} to explore.` : "Stopped. Download any place from Data in Settings."}</span>
         <span class="starter-acts">
           {#if starter.ok}<button class="primary sm" onclick={() => { starter = null; exploreRequest = null; screen = "explorer"; }}>Open the Explorer</button>{/if}
           <button class="ghost sm" onclick={() => (starter = null)}>Dismiss</button>
@@ -672,26 +692,29 @@
       </div>
     {/if}
 
-    {#if politiciansOpened}
-      <!-- Kept mounted once opened, so a setup or its downloads survive a look at another tab. -->
-      <div hidden={screen !== "politicians"}>
-        <MyPoliticians
-          jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name, have: j.parts.some((p) => p.part === "current" && p.cloned) }))}
-          download={downloadCurrent}
-          progress={(code) => {
-            const line = working[`${code}:current`];
-            return line && (downloadProgress(line)?.label ?? line);
-          }}
-          claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
-        />
-      </div>
-    {/if}
+    <!-- Always mounted, so a setup or its downloads survive a look at another tab. -->
+    <div hidden={screen !== "home"}>
+      <Home
+        jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name, have: j.parts.some((p) => p.part === "current" && p.cloned) }))}
+        download={downloadCurrent}
+        progress={(code) => {
+          const line = working[`${code}:current`];
+          return line && (downloadProgress(line)?.label ?? line);
+        }}
+        claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
+        onconnect={async () => {
+          await settingsAt("claude");
+          // Focus goes where the eye goes: the Connect Claude heading, not the page body.
+          document.getElementById("claude-h")?.focus({ preventScroll: true });
+        }}
+      />
+    </div>
     {#if screen === "explorer"}
       <Explorer {places} reading={items === null && !libraryError} folder={folder?.path ?? ""} request={exploreRequest}
         {goToData}
         jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
       />
-    {:else if screen === "home"}
+    {:else if screen === "settings"}
     <div class="hero">
       <div>
         <h1>Government data on your computer</h1>
@@ -731,7 +754,7 @@
     <section id="claude">
       <div class="section-head">
         <div>
-          <h2><span class="step" aria-hidden="true">1</span>Connect Claude</h2>
+          <h2 id="claude-h" tabindex="-1"><span class="step" aria-hidden="true">1</span>Connect Claude</h2>
           <p>Connect once, then ask Claude about the data you download below.</p>
         </div>
       </div>
@@ -802,6 +825,8 @@
               {:else}
                 Nothing downloaded in this folder yet. Download a state below.
               {/if}
+            {:else if libraryError}
+              Couldn't read the folder.
             {:else}
               Reading what's in the folder…
             {/if}
@@ -827,7 +852,7 @@
         </div>
       {/if}
       {#if libraryError}
-        <p class="note error" role="alert">{libraryError}</p>
+        <p class="note error" role="alert">{libraryError} <button class="ghost sm" onclick={() => refreshLibrary()}>Retry</button></p>
       {/if}
       {#if justDownloaded}
         <div class="note ok explore-next" role="status">
@@ -856,6 +881,7 @@
                 </div>
                 <div class="tile-actions">{@render partActions(j, main, true)}</div>
               </div>
+              <Credit kind="states" badge />
               {#if others.length}
                 <details class="other" open={others.some((p) => p.cloned || key(j, p) in working || key(j, p) in confirming)}>
                   <summary>Other versions</summary>
@@ -875,9 +901,13 @@
         {#if !shown.length}
           <p class="small">No jurisdiction matches “{filter}”.</p>
         {/if}
+        <Credit kind="states" />
       {/if}
 
+      <OtherSources />
     </section>
+
+    <section id="fec" aria-labelledby="fec-key-h"><FecKey /></section>
 
     <section id="contribute">
       <div class="section-head">
