@@ -89,6 +89,53 @@ jobs:
           test "$(grep -c '1 file(s) of vi-36' note.txt)" = 1
           if grep -q 'file(s) of' logs.txt; then echo 'the note reached stdout'; exit 1; fi
           rm $repo/.git/govbot-skipped
+      # A new clone is made in repos/.govbot-cloning/<folder> and renamed into place once its
+      # files are written (git::CLONING). On Windows that rename fails if anything still holds a
+      # file of the new clone open. Here: a whole clone, a clone stopped partway (no repo folder,
+      # not listed as cloned), and the next clone of it replacing what was left and moving in.
+      - name: A clone moves into place; a stopped clone leaves no repo folder; the next one replaces it
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $govbot = "$env:GITHUB_WORKSPACE\actions\govbot\target\debug\govbot.exe"
+          $d = Join-Path $env:RUNNER_TEMP 'cloning'
+          $repos = Join-Path $d 'repos'
+          $staging = Join-Path $repos '.govbot-cloning'
+          function Cloned($repo) {
+            $l = & $govbot clone --list --json --no-sizes --govbot-dir $d | ConvertFrom-Json
+            @($l.locales | ForEach-Object { $_.repos } | Where-Object { $_.repo -eq $repo -and $_.cloned }).Count -gt 0
+          }
+
+          & $govbot clone vi --govbot-dir $d
+          if ($LASTEXITCODE) { throw 'clone vi failed' }
+          if (-not (Test-Path "$repos\vi-36\country_us")) { throw 'vi-36 is not in place' }
+          if (Test-Path $staging) { throw ".govbot-cloning is left after a whole clone: $(Get-ChildItem $staging -Name)" }
+          'ok: a whole clone moved into place, nothing left in .govbot-cloning'
+
+          $p = Start-Process $govbot -ArgumentList 'clone', 'il:current', '--govbot-dir', $d -PassThru -NoNewWindow
+          $t = [Diagnostics.Stopwatch]::StartNew()
+          while (-not (Test-Path "$staging\il-104th") -and $t.Elapsed.TotalSeconds -lt 120 -and -not $p.HasExited) { Start-Sleep -Milliseconds 200 }
+          Start-Sleep 5
+          if ($p.HasExited) { throw "the il clone ended before it could be stopped (exit $($p.ExitCode))" }
+          Stop-Process -Id $p.Id -Force
+          $p.WaitForExit()
+          if (Test-Path "$repos\il-104th") { throw 'a stopped clone left a repo folder' }
+          if (-not (Test-Path "$staging\il-104th")) { throw 'the stopped clone left nothing in .govbot-cloning (stopped too late?)' }
+          "stopped after $([int]$t.Elapsed.TotalSeconds) s; left: $((Get-ChildItem "$staging\il-104th" -Recurse -File | Measure-Object Length -Sum).Sum) bytes"
+          if (Cloned 'govbot-data/il-104th') { throw 'the stopped clone is listed as cloned' }
+          if (-not (Cloned 'govbot-data/vi-36')) { throw 'vi-36 is not listed as cloned' }
+          'ok: a stopped clone leaves no repo folder and is not listed'
+
+          & $govbot clone il:current --govbot-dir $d
+          if ($LASTEXITCODE) { throw 'the next clone of il failed' }
+          if (-not (Test-Path "$repos\il-104th\country_us")) { throw 'il-104th is not in place' }
+          if (Test-Path $staging) { throw ".govbot-cloning is left: $(Get-ChildItem $staging -Name)" }
+          $head = git --git-dir="$repos\il-104th\.git" rev-parse HEAD
+          if ((Get-Content "$repos\il-104th\.git\govbot-written") -ne $head) { throw 'the marker is not at HEAD' }
+          if (-not (Cloned 'govbot-data/il-104th')) { throw 'il-104th is not listed as cloned' }
+          & $govbot query bills --jurisdiction il --limit 1 | Out-Null
+          if ($LASTEXITCODE) { throw 'query on the new clone failed' }
+          'ok: the next clone replaced what was left and moved into place'
       # The runner is logged on (console session), so the task runs here as it would for a
       # volunteer. The work list is a stand-in: the daemon logs that it can't read it and goes on.
       - name: contribute service install makes a scheduled task that runs the daemon and restarts it; uninstall removes it
