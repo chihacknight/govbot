@@ -290,9 +290,9 @@ homepage (`index.hbs` loader skips `.gb-landing`).
 
 **Chicago City Council, the first city (Nov 2026).** `scripts/build_chicago_matters.py` (deploy-docs.yml "Add
 Chicago City Council legislation", full path only, right after the bill data build; ~45 s, ~53 requests) adds every
-matter of the current council term (since May 15, 2023; ~26,200: ordinances, orders, resolutions, appointments,
+matter introduced since the 2023 council term began (May 15, 2023; ~26,200: ordinances, orders, resolutions, appointments,
 executive orders, claims) from the City Clerk's keyless eLMS API (`api.chicityclerkelms.chicago.gov/matter`) to
-`data.json` as jurisdiction **`chi`** ("Chicago City Council", session `2023-2027`, chamber `council`). The Clerk's
+`data.json` as jurisdiction **`chi`** ("Chicago City Council", session `2023-2027` for now, chamber `council`; the nightly chi-council data covers every session from 2023, one per term). The Clerk's
 **routine** matters (parking permits, vehicle-damage claims, commendations; ~20,200) carry `"aux": true`:
 `build_site_slices.py` writes them to **`bills/chi_aux.json`** (index `aux_counts`), out of `counts`, `recent` and
 the search index, and legislation's Chicago catalog shows them under an **"Auxiliary" tab** beside "Legislation"

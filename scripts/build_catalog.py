@@ -36,7 +36,7 @@ DATASETS = [
         "id": "chicago-city-council",
         "name": "Chicago City Council",
         "kind": "city legislation (matters, actions, roll-call votes, people)",
-        "covers": "the 2023-2027 council term",
+        "covers": "every session from 2023, one per council term (2023-2027, and each later term once DataMade has its bills)",
         "official_source": {"name": "Chicago City Clerk (eLMS)",
                             "url": "https://chicityclerkelms.chicago.gov"},
         "powered_by": {"name": "DataMade (Councilmatic)",

@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Chicago City Council, current term, in govbot's bill layout.
+"""Chicago City Council, the 2023-2027 term and every later one, in govbot's bill layout.
 
 Reads DataMade's nightly SQLite of the Chicago City Council (Open Civic Data tables, scraped from
 the City Clerk's eLMS) and writes one folder per bill, like the state data repos:
 
-    <out>/country:us/state:il/place:chicago/sessions/2023/bills/<ID>/
+    <out>/country:us/state:il/place:chicago/sessions/<term>/bills/<ID>/
         metadata.json  action_logs.jsonl  vote_event_logs.jsonl
+
+One folder per council term: DataMade's legislative session "2023" is the term "2023-2027", "2027"
+(the council seated in May 2027, once DataMade has its bills) is "2027-2031". Every term from 2023 on
+that has bills is built, so a new council's bills appear with no change here; --db-session builds one.
 
 Credit: the data is gathered by DataMade's chicago-council-scrapers (the data behind Councilmatic,
 https://chicago.councilmatic.org/) from the City Clerk's eLMS records. This script only reshapes it.
@@ -19,7 +23,7 @@ Source of truth: DataMade's database is canonical for the council's bills, votes
 one with the roll calls). To agree with the site's scripts/build_chicago_matters.py, a bill is keyed by
 its record number (DataMade's identifier, e.g. O2026-0030567), carries the Clerk's eLMS matter id
 (extras.matter_id) in other_identifiers, and links first to the Clerk's matter page; the session is the
-site's "2023-2027" (the term, 2023-05-15 to 2027-05-15; DataMade calls it "2023").
+site's "2023-2027" (the term, 2023-05-15 to 2027-05-15; DataMade calls it "2023"), and so on.
 Roll-call voter names are DataMade's ("Moreno, Proco Joe") with the OCD person id as voter_id. A row
 with no id is matched by exact name to the one alderperson of that name seated on the vote date; names
 that match nobody or two people are left empty and counted in the summary. Stdlib only.
@@ -42,6 +46,34 @@ CLERK_NOTE = "Chicago City Clerk"
 MATTER_PAGE = "https://chicityclerkelms.chicago.gov/Matter/?matterId="  # same page build_chicago_matters.py links
 SESSION = "2023-2027"  # the site's name for the term; DataMade's legislative session identifier is "2023"
 DB_SESSION = "2023"
+FIRST_SESSION = "2023"  # the earliest term built by default (DataMade also has 2007-2019)
+
+
+def session_folder(db_session: str) -> str:
+    """DataMade's session identifier, a term's first year ("2027"), as the term's folder ("2027-2031")."""
+    return f"{db_session}-{int(db_session) + 4}" if re.fullmatch(r"\d{4}", db_session) else db_session
+
+
+def sessions_from(db_path: Path, first: str = FIRST_SESSION) -> list[str]:
+    """DataMade's session identifiers from `first` on that have bills, oldest first."""
+    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    rows = db.execute("select s.identifier from legislativesession s where exists (select 1 from bill b where b.legislative_session_id=s.id)").fetchall()
+    return sorted(r[0] for r in rows if re.fullmatch(r"\d{4}", r[0] or "") and r[0] >= first)
+
+
+def convert_all(db_path: Path, out: Path, first: str = FIRST_SESSION, limit: int = 0, force: bool = False) -> tuple[list[tuple[str, int]], collections.Counter]:
+    """Every term from `first` on, each into its own folder: [(term, bills)] and the voter-id stats."""
+    sessions = sessions_from(db_path, first)
+    if not sessions:
+        raise SystemExit(f"error: no legislative session from {first} on has bills in {db_path}")
+    built, stats = [], collections.Counter()
+    for s in sessions:
+        n, st = convert(db_path, out, session_folder(s), limit, force, s)
+        built.append((session_folder(s), n))
+        stats.update(st)
+    terms = [t for t, _ in built]
+    (out / "README.md").write_text(f"# Chicago City Council, {' and '.join(terms)} {'terms' if len(terms) > 1 else 'term'}\n\n{CREDIT}. Reshaped into govbot's bill layout by scripts/build_chi_council.py.\n", encoding="utf-8")
+    return built, stats
 OPTIONS = {"yes", "no", "abstain", "absent", "excused", "not voting", "paired", "other"}  # the vote schema's enum
 
 
@@ -274,8 +306,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db", required=True, help="chicago_council.db (DataMade nightly)")
     ap.add_argument("--out", required=True, help="folder to write (a data repo root)")
-    ap.add_argument("--session", default=SESSION, help="session folder name (default 2023-2027, as on the site)")
-    ap.add_argument("--db-session", default=DB_SESSION, help="DataMade's legislative session identifier (default 2023, the current term)")
+    ap.add_argument("--db-session", help="build only this DataMade legislative session (its identifier, the term's first year, e.g. 2027); default: every term from --from-session on")
+    ap.add_argument("--session", help="with --db-session: its folder name (default the term, e.g. 2027-2031)")
+    ap.add_argument("--from-session", default=FIRST_SESSION, help=f"the earliest DataMade session built by default (default {FIRST_SESSION}, the 2023-2027 term)")
     ap.add_argument("--force", action="store_true", help="write into a bills folder that already has bills")
     ap.add_argument("--limit", type=int, default=0, help="only the first N bills (testing)")
     ap.add_argument("--wards", help="ward boundaries GeoJSON from the Chicago Data Portal (dataset p293-wvbd, GeoJSON export): also write the ward map with each alderperson on it (see --wards-out, --roster)")
@@ -286,7 +319,16 @@ def main(argv=None) -> int:
     if not Path(args.db).exists():
         print(f"error: {args.db} not found", file=sys.stderr)
         return 1
-    n, stats = convert(Path(args.db), Path(args.out), args.session, args.limit, args.force, args.db_session)
+    if args.session and not args.db_session:
+        ap.error("--session goes with --db-session")
+    if args.db_session:
+        term = args.session or session_folder(args.db_session)
+        n, stats = convert(Path(args.db), Path(args.out), term, args.limit, args.force, args.db_session)
+        built = [(term, n)]
+    else:
+        built, stats = convert_all(Path(args.db), Path(args.out), args.from_session, args.limit, args.force)
+    n = sum(k for _, k in built)
+    print(", ".join(f"{t}: {k} bills" for t, k in built))
     print(f"{n} bills written to {args.out}; voter ids filled by name: {stats['matched']}, ambiguous (left empty): {stats['ambiguous']}, unmatched (left empty): {stats['unmatched']}")
     if args.wards:
         import datetime
