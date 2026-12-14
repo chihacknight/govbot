@@ -190,6 +190,9 @@
         document.querySelector<HTMLButtonElement>(".views > button")?.focus();
       } catch (e) {
         dashNote = `Couldn't remove ${d.name}: ${String(e)}`;
+        // The dialog is gone: focus goes back to the tab's menu button, not to the page.
+        await tick();
+        document.querySelector<HTMLButtonElement>(`.dtab [aria-label="${CSS.escape(`${d.name} options`)}"]`)?.focus();
       }
     }
   }
@@ -1216,7 +1219,8 @@
     box-shadow: var(--app-lift);
   }
   .skip {
-    position: absolute;
+    /* Fixed, not absolute: showing it must not scroll the page. */
+    position: fixed;
     left: 12px;
     top: -60px;
     z-index: 50;

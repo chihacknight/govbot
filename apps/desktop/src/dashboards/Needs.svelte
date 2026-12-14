@@ -85,18 +85,23 @@
   // Read when the tab comes on screen and whenever a job ends (an install, a removal).
   $effect(() => {
     void ended;
+    said = "";
     if (shown) void read();
   });
 
   const installing = (n: Need) => !!n.install && running.some((j) => installKey(n.install!)(j.key));
 
+  // Said the moment Install is pressed, before the job shows in the list.
+  let said = $state("");
   async function install(n: Need) {
     if (!n.install) return;
     error = "";
+    said = `Installing ${n.title}. Progress is in the jobs list at the top.`;
     try {
       await invoke("catalog_install", { id: n.install });
     } catch (e) {
       error = `${n.title}: ${e}`;
+      said = "";
     }
     await read();
   }
@@ -137,7 +142,7 @@
       {/each}
     </ul>
     {#if error}<p class="note error" role="alert">{error}</p>{/if}
-    <p class="small" role="status">{running.some((j) => needs?.some((n) => n.install && installKey(n.install)(j.key))) ? "Installing. Progress is in the jobs list at the top." : ""}</p>
+    <p class="small" role="status">{said && (running.some((j) => needs?.some((n) => n.install && installKey(n.install)(j.key))) || !error) ? said : ""}</p>
     <p class="small">Looking for data Govbot doesn't have? {@render requestLink()}</p>
   </section>
 {/if}

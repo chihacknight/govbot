@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { keepInView } from "./keepInView";
   // The small menu on an installed dashboard's tab: Reload, Open folder, Check sources, Remove.
   // A button that opens a list; arrows move, Escape closes and gives focus back, a click outside closes.
   import { tick } from "svelte";
@@ -62,7 +63,7 @@
     <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="3" cy="8" r="1.4" fill="currentColor"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="13" cy="8" r="1.4" fill="currentColor"/></svg>
   </button>
   {#if open}
-    <div class="menu" role="menu" aria-label={`${name} options`} tabindex="-1" onkeydown={onkey}>
+    <div use:keepInView class="menu" role="menu" aria-label={`${name} options`} tabindex="-1" onkeydown={onkey}>
       {#each items as it, i}
         <button role="menuitem" bind:this={els[i]} onclick={() => { close(true); onpick(it.action); }}>{it.label}</button>
       {/each}
