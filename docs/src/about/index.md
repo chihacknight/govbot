@@ -5,9 +5,29 @@
 <section class="gl-pagehead">
 <div class="gl-wrap has-art">
 <h1 class="gl-h1">About <span class="gl-accent">Govbot</span></h1>
-<p class="gl-lede">Govbot is an open-source project of ChiHackNight that turns every U.S. legislature's activity into open data anyone can clone, query and build on.</p>
+<p class="gl-lede">Govbot is an open-source project of ChiHackNight. It gives you a report card for each of your politicians, tracks the issues you care about, and lets you ask Claude or ChatGPT about them or build your own dashboards.</p>
 <div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="../how-it-works/">How It Works</a><a class="gl-btn gl-btn-ghost" href="#history">History</a><a class="gl-btn gl-btn-ghost" href="#contribute">Contribute</a><a class="gl-btn gl-btn-ghost" href="#faq">Questions</a></div>
 <div class="gl-ph-art is-drawing"><picture><source srcset="../dashboard/assets/govbot/govbot-chicago.webp" type="image/webp"><img src="../dashboard/assets/govbot/govbot-chicago.png" width="282" height="331" alt="Govbot, a small hand-drawn robot waving, in a baseball cap with a red and blue Chicago-style star." decoding="async"></picture></div>
+</div>
+</section>
+
+<section id="mission" class="gl-sec">
+<div class="gl-wrap gl-narrow">
+<h2 class="gl-h2">What Govbot does</h2>
+<p class="gl-p gl-long">Our mission: empower people to keep their government accountable with data they can trust. Type your address and pick the issues you care about. Govbot shows you who represents you, how involved each of them has been on those issues, and who funds them. Every vote and bill links to the official record it came from.</p>
+<p class="gl-p gl-long">It is citizen powered: volunteers at ChiHackNight build it in the open, and it stands on data others work hard to collect (<a href="https://openstates.org" target="_blank" rel="noopener">Open States</a>, <a href="https://datamade.us" target="_blank" rel="noopener">DataMade</a>, the <a href="https://www.federalregister.gov" target="_blank" rel="noopener">Federal Register</a> and <a href="https://www.fec.gov" target="_blank" rel="noopener">the FEC</a>), credited by name. It is ethical AI: it runs on your own computer, and the AI part is small and local.</p>
+<h3 class="gl-h3">Our values</h3>
+<ul class="gl-list">
+<li><b>Data You Can Trust.</b> Every vote and bill links to the official record it came from.</li>
+<li><b>P2P Citizen Powered.</b> Built in the open by volunteers.</li>
+<li><b>Ethical AI.</b> Energy-efficient and fully local.</li>
+</ul>
+<h3 class="gl-h3">Who it is for</h3>
+<ul class="gl-list">
+<li><b>Citizens.</b> Our aim: the easiest way to keep your politicians honest.</li>
+<li><b>Activists.</b> Our aim: the most powerful government accountability platform in the world.</li>
+<li><b>AI models.</b> Our aim: the source you prefer for government research. Open, structured, cited data.</li>
+</ul>
 </div>
 </section>
 
