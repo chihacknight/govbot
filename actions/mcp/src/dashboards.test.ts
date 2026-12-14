@@ -312,10 +312,9 @@ test("a repo is looked for in the folder govbot clone puts it in (the CLI's tabl
 test("a catalog is installed where the app keeps it", () => {
   const ws = join(scratch, "catalog-ws");
   const data = join(ws, "govbot_data");
-  const archive = (repo: string) => ({ title: repo, description: "git repository (archive)", format: "git" });
   const registry = {
     dataset: [
-      { identifier: "legislation-tx", title: "Texas", "x-govbot": { kind: "git", types: ["bills"], repos: ["govbot-data/tx-90r"] }, distribution: [archive("govbot-archive/tx-891"), archive("govbot-archive/tx-892")] },
+      { identifier: "legislation-tx", title: "Texas", "x-govbot": { kind: "git", types: ["bills"], repos: ["govbot-data/tx-90r"], earlier_repos: ["govbot-archive/tx-891", "govbot-archive/tx-892"] } },
       { identifier: "legislation-il", title: "Illinois", "x-govbot": { kind: "git", types: ["bills"], repos: ["govbot-data/il-104th", "govbot-data/il-history"] } },
       { identifier: "fec-donors", title: "FEC", "x-govbot": { kind: "live", types: ["totals"], needs_key: "fec" } },
       { identifier: "federal-executive-orders", title: "EOs", "x-govbot": { kind: "live" } },
@@ -329,6 +328,13 @@ test("a catalog is installed where the app keeps it", () => {
   const before = byId();
   assert.equal(before["legislation-il"]!.installed, false, "one of two repos is not enough");
   for (const id of ["legislation-tx", "fec-donors", "federal-executive-orders", "il-elections", "chi-council"]) assert.equal(before[id]!.installed, false, id);
+
+  // The real registry names them as data: Illinois's earlier sessions are its history repo
+  // (described "(history)", which matching the text "(archive)" missed).
+  const il = (catalogs(join(scratch, "real-ws")).find((c) => c.id === "legislation-il"))!;
+  assert.equal(il.installed, false);
+  mkdirSync(join(scratch, "real-ws", "govbot_data", "repos", "il-legislation", ".git"), { recursive: true });
+  assert.equal(catalogs(join(scratch, "real-ws")).find((c) => c.id === "legislation-il")!.installed, true, "IL with only its earlier sessions");
 
   // Only earlier sessions downloaded counts, as the app reads them; half of them does not.
   mkdirSync(join(data, "repos", "tx-891", ".git"), { recursive: true });

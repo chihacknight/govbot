@@ -285,8 +285,7 @@ interface Dataset {
   title?: unknown;
   description?: unknown;
   modified?: unknown;
-  "x-govbot"?: { kind?: unknown; types?: unknown; repos?: unknown; needs_key?: unknown };
-  distribution?: unknown;
+  "x-govbot"?: { kind?: unknown; types?: unknown; repos?: unknown; earlier_repos?: unknown; needs_key?: unknown };
 }
 
 const strings = (value: unknown): string[] =>
@@ -302,8 +301,8 @@ export function registryDatasets(registry: unknown = REGISTRY): Dataset[] | null
 /**
  * Is a catalog on this computer? Read where the app keeps it (`catalogs.rs` `local_status`):
  * `git`: every repo it lists is a checkout under `<data>/repos/<name>`, or else every earlier
- * session's repo (`distribution` entries marked "(archive)"; the app reads those as the catalog
- * with only earlier sessions downloaded, `legislation_status`); Chicago's council is
+ * session's repo (`x-govbot.earlier_repos`; the app reads those as the catalog with only earlier
+ * sessions downloaded, `legislation_status`); Chicago's council is
  * `<data>/repos/chi-legislation`; executive orders `<data>/exec_orders/federal.json`; Illinois
  * elections `<data>/catalogs/il-elections.json`; donors `<workspace>/donors/` (turned on, or a
  * saved member). A live catalog the person turned off (`<data>/catalogs/off.json`) is not installed.
@@ -320,7 +319,7 @@ export function catalogs(workspaceDir = workspace.workspacePath(), registry: unk
     const { lookedAt, installed } =
       kind === "live" && off.includes(d.identifier)
         ? { lookedAt: [], installed: false }
-        : localCopy(d.identifier, kind, strings(x.repos), data, workspaceDir, archiveRepos(d));
+        : localCopy(d.identifier, kind, strings(x.repos), data, workspaceDir, strings(x.earlier_repos));
     out.push({
       id: d.identifier,
       title: typeof d.title === "string" ? d.title : d.identifier,
@@ -377,14 +376,6 @@ function localCopy(id: string, kind: string, repos: string[], data: string, ws: 
     default:
       return { lookedAt: [], installed: false };
   }
-}
-
-/** The repos of a catalog's earlier sessions: `distribution` entries marked "(archive)". */
-function archiveRepos(d: Dataset): string[] {
-  if (!Array.isArray(d.distribution)) return [];
-  return d.distribution
-    .filter((x) => x && typeof x.title === "string" && typeof x.description === "string" && x.description.includes("(archive)"))
-    .map((x) => x.title as string);
 }
 
 function isKind(path: string, kind: "file" | "dir"): boolean {
