@@ -1184,7 +1184,7 @@ mod part_tests {
         let folders = repo_folders("wy");
         // The first folder cloned and indexed; the second gone, but its index left by an older
         // govbot; another state's index and the index folder's own files.
-        std::fs::create_dir_all(repos.join(&folders[0]).join("country:us")).unwrap();
+        std::fs::create_dir_all(repos.join(&folders[0]).join("files")).unwrap(); // no `:`: Windows can't hold it
         for f in &folders[..2] {
             std::fs::create_dir_all(index.join(f).join("bills/bm25-k")).unwrap();
         }
