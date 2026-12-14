@@ -65,16 +65,12 @@
     <div class="first">
       <p><b>You have no dashboards of your own yet.</b> For You and Explore come with Govbot. A dashboard is a page of numbers from the data on this computer, and every number links to its source.</p>
       <ol>
-        <li>Add a ready-made one from Browse, or name your own and say what you want to see.</li>
+        <li>Add a ready-made one from Browse, or name your own below and say what you want to see.</li>
         <li>A dashboard of your own is built by Claude. It shows up as a tab next to Explore, marked Draft until it passes the source check.</li>
         <li>Use the tab's <b>…</b> menu to reload, open its folder or remove it.</li>
       </ol>
     </div>
   {/if}
-
-  <section aria-labelledby="create-own-h" class="part">
-    <CreateWithClaude {taken} />
-  </section>
 
   <section aria-labelledby="browse-h" class="part">
     <h2 id="browse-h">Browse</h2>
@@ -110,6 +106,10 @@
         {/each}
       </ul>
     {/if}
+  </section>
+
+  <section aria-labelledby="create-own-h" class="part">
+    <CreateWithClaude {taken} />
   </section>
 
   {#if problems.length}

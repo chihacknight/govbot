@@ -1087,6 +1087,8 @@
   }
   .top {
     display: flex;
+    flex-wrap: wrap; /* a long tab row drops to its own line instead of squeezing the header */
+    row-gap: 8px;
     align-items: center;
     justify-content: space-between;
     padding: 14px 28px;
@@ -1138,6 +1140,7 @@
     margin: 0.15rem 0;
   }
   .version {
+    white-space: nowrap;
     font: inherit;
     font-size: 13px;
     border: 0;
@@ -1182,7 +1185,7 @@
   /* For You | Explore | dashboards | +, a segmented switch in the header. */
   .views {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     min-width: 0;
     max-width: 100%;
     gap: 2px;
@@ -1207,8 +1210,8 @@
     background: var(--app-pane);
     box-shadow: var(--app-lift);
   }
-  .dtab { display: inline-flex; align-items: center; }
-  .dtab > button { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dtab { display: inline-flex; align-items: center; min-width: 0; }
+  .dtab > button { min-width: 0; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .views button:focus-visible, .gear:focus-visible { outline: 2px solid var(--gb-primary); outline-offset: 1px; }
   .views .plus { font-size: 18px; line-height: 1; padding: 4px 12px; }
   .gear {
