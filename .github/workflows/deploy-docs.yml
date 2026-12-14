@@ -8,6 +8,8 @@ on:
       - "docs/**"
       - "scripts/**"
       - "catalog.json"
+      - "catalogs/**"
+      - "schemas/pod-v1.1/**"
       - "actions/pipeline-manager/jurisdictions.yml"
       - ".github/workflows/deploy-docs.yml"
   schedule:
@@ -54,6 +56,9 @@ jobs:
       - name: Check catalog.json is current
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         run: python3 scripts/build_catalog.py --check
+      - name: Check the data catalog registry
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        run: python3 scripts/check_catalogs.py
 
       # ---------------------------------------------------------------------
       # Fast path for frontend-only changes.
