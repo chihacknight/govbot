@@ -4,7 +4,7 @@
   // list comes from `dashboard_needs` (src-tauri/src/catalogs.rs). With nothing missing it shows
   // the tab (`children`); with something missing, `blocks` decides: Explore has nothing to show
   // without a state, For You still asks where you live.
-  import type { Snippet } from "svelte";
+  import { tick, type Snippet } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { getVersion } from "@tauri-apps/api/app";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -31,9 +31,29 @@
   let { dashboard, tab, shown, blocks, afterPlace = false, goToData, children }: Props = $props();
 
   let needs = $state<Need[] | null>(null);
+  let section = $state<HTMLElement | null>(null);
+  let after = $state<HTMLElement | null>(null);
   let error = $state("");
   let version = $state<string | null>(null);
   getVersion().then((v) => (version = v)).catch(() => {});
+
+  // The list changes under the person's finger: the Install they pressed becomes "Installing…" and
+  // then goes when the catalog is in, and the whole list goes when the last one is. If focus was in
+  // the list, it goes to the next Install still there, else to the tab's own heading, instead of to
+  // the page body.
+  async function apply(got: Need[]) {
+    const had = !!section && section.contains(document.activeElement);
+    needs = got;
+    if (!had) return;
+    await tick();
+    const a = document.activeElement;
+    if (a && a !== document.body) return;
+    const next = section?.querySelector<HTMLElement>("button:not([aria-disabled='true'])");
+    const heading = after?.querySelector<HTMLElement>("h1, h2");
+    const to = next ?? heading;
+    if (to && !to.hasAttribute("tabindex") && !(to instanceof HTMLButtonElement)) to.setAttribute("tabindex", "-1");
+    to?.focus({ preventScroll: true });
+  }
 
   // Only the newest read lands.
   let reads = 0;
@@ -42,15 +62,15 @@
     // Where the person lives, as For You saved it: only its state, and only to name the catalog.
     const state = readMine(localStorage.getItem(MINE_KEY))?.state ?? null;
     if (afterPlace && !state) {
-      needs = [];
+      void apply([]);
       return;
     }
     try {
       const got = await invoke<Need[]>("dashboard_needs", { dashboard, state });
-      if (mine === reads) needs = got;
+      if (mine === reads) await apply(got);
     } catch (e) {
       // The tab still works without the list: log it, don't block the tab.
-      if (mine === reads) needs = [];
+      if (mine === reads) await apply([]);
       console.warn("dashboard_needs", e);
     }
   }
@@ -98,7 +118,7 @@
 {/snippet}
 
 {#if needs?.length}
-  <section class="needs" aria-labelledby={`needs-${dashboard}`}>
+  <section class="needs" aria-labelledby={`needs-${dashboard}`} bind:this={section}>
     <h2 id={`needs-${dashboard}`}>{needsLine(needs)}</h2>
     <p class="small">{explain(needs)}</p>
     <ul>
@@ -124,11 +144,14 @@
 <!-- A blocking tab waits for the list instead of flashing and then going away. -->
 {#if needs !== null || !blocks}
   {#if !needs?.length || !blocks}
-    {@render children()}
+    <div class="after" bind:this={after}>{@render children()}</div>
   {/if}
 {/if}
 
 <style>
+  .after {
+    display: contents;
+  }
   .needs {
     margin: 0 0 20px;
     padding: 16px 18px;
