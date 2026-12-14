@@ -87,14 +87,15 @@ export function addLine(i: Item, mb: Record<string, number | null> = {}): string
 }
 
 /** The question asked before a download Add would start: which catalog, how big, and that the
- *  dashboard reads only that data. Empty when Add would download nothing (a live catalog is only
+ *  dashboard can read only what it lists. Empty when Add would download nothing (a live catalog is only
  *  turned on). */
 export function confirmLine(i: Item, mb: Record<string, number | null> = {}): string {
   const get = missing(i).filter((c) => !c.live);
   if (!get.length) return "";
-  const what = names(get.map((c) => (mb[c.id] ? `${c.title} (about ${mb[c.id]} MB)` : `${c.title} (size not known yet; it can be large)`)));
-  const only = names(get.map((c) => c.title));
-  return `${i.name} needs ${what}, which ${get.length === 1 ? "is" : "are"} not on this computer. Add downloads ${get.length === 1 ? "it" : "them"} now. The dashboard covers only ${only}, nothing else.`;
+  const what = names(get.map((c) => (mb[c.id] ? `${c.title} (about ${mb[c.id]} MB)` : `${c.title} (size not known, can be large)`)));
+  // Everything it can read, from its full list: an optional catalog is read too, if the person has it.
+  const reads = names(i.catalogs.map((c) => (c.required || c.installed ? c.title : `${c.title} if you have it`)));
+  return `${i.name} needs ${what}, which ${get.length === 1 ? "is" : "are"} not on this computer yet. Adding it downloads that data now and keeps it on this computer. The dashboard can read only ${reads}.`;
 }
 
 /** What the dashboard can see of the person, said on the card. It can always tell which data
