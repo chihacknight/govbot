@@ -85,13 +85,35 @@ already publish (`schemas/*.data.json`). Every dataset uses the standard fields 
 ## 3. The bridge
 
 A dashboard runs in `<iframe sandbox="allow-scripts">` served from `govbot-dash://<id>/` (on
-Windows, where WebView2 serves custom schemes as `*.localhost`: `http://govbot-dash.localhost/<id>/`;
-`dashUrl` in `src/dashboards/bridge.ts` picks). Every response, errors too, carries a CSP that names
-only that dashboard (`<me>` below), so one dashboard can't load another's files:
-`default-src <me>; script-src <me> 'unsafe-inline'; style-src <me> 'unsafe-inline'; img-src <me> data:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'`.
-The app window's own CSP has `frame-src govbot-dash: http://govbot-dash.localhost`, which also stops
-a dashboard from navigating its frame to any other site. `src-tauri/src/dash_frame.rs` serves the
-files (only from the dashboard's folder: no `..`, hidden names, backslashes, `:` or symlinks out).
+Windows, where WebView2 serves custom schemes as `*.localhost`: `http://govbot-dash.localhost/<id>/`).
+`src-tauri/src/dash_frame.rs` serves the files, only from the dashboard's folder (no `..`, hidden
+names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard_frame_url`).
+
+- **One page.** A dashboard is one HTML page (`entry`, default `index.html`) and its assets. The
+  page loads only by the URL the host asks Rust for, which carries a one-time `?load=` token (good
+  for one request, for that page, for 60 seconds). Any later page load in the frame, including a
+  link to `details.html` in the same folder, `?tab=2` or `location.reload()`, is treated as the
+  dashboard trying to leave: the host removes the frame and offers Reload. Use tabs or sections
+  inside the one page instead.
+- **The page's CSP** names only that dashboard (`<me>` below), so one dashboard can't load
+  another's files:
+  `default-src <me>; script-src <me> 'unsafe-inline'; style-src <me> 'unsafe-inline'; img-src <me> data:; connect-src 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'`.
+  Every other response (scripts, styles, pictures, refusals) gets
+  `default-src 'none'; style-src 'unsafe-inline'; img-src data:`, so an `.svg` opened on its own
+  runs nothing. Every response also has `X-DNS-Prefetch-Control: off`, `nosniff`, `no-store` and
+  `Access-Control-Allow-Origin: *` (the frame's origin is opaque, and `<script type="module">` is
+  fetched in CORS mode: without it a module never runs).
+- **The window's CSP** has `frame-src govbot-dash:` (`tauri.conf.json`), and on Windows
+  `frame-src http://govbot-dash.localhost` (`tauri.windows.conf.json`), so a frame can't navigate
+  to any other site. The window's navigation hook (`dash_frame::allow_navigation`) allows only the
+  app, `about:blank` and dashboard pages, and the `.localhost` names only on Windows.
+- **No Tauri IPC.** Tauri counts `govbot-dash` as one of the app's own origins on every platform.
+  On Mac and Linux a frame never gets Tauri's invoke key; on Windows WebView2 injects `invoke`
+  into every frame, and no call from a dashboard frame runs only because no capability names a
+  remote URL. **Never add a capability with `remote` URLs that could match `govbot-dash` or any
+  `localhost` host**: the test `no_capability_lets_a_dashboard_frame_call_the_app` fails if one is
+  added.
+
 It has no network, no same-origin access and no Tauri IPC. It talks to the host only with
 `postMessage`, through `govbot.js` (ship it in every dashboard; never hand-roll the messages).
 
@@ -108,8 +130,8 @@ Requests:
 
 | type | fields | result |
 |---|---|---|
-| `hello` | `bridge: 1` | `{ dashboard: id, catalogs: [{ id, installed, modified, fetched_at }], theme: "light"\|"dark", listens }` |
-| `query` | `catalog`, `request: { type, filter?, sort?, limit?, offset? }` | `{ rows, total, catalog: { id, modified, fetched_at } }` |
+| `hello` | `bridge: 1` | `{ dashboard: id, catalogs: [{ id, installed, updated, fetched_at, coverage }], theme: "light"\|"dark", listens }` |
+| `query` | `catalog`, `request: { type, filter?, sort?, limit?, offset? }` | `{ rows, total, catalog: { id, modified, fetched_at, coverage } }` |
 | `settings` | none | `{ location?: { state, districts: [{ ocd, kind, name }] }, issues?: [{ slug, label }] }` |
 | `show` | `ref`, `rows: [_id]`, `label` | `{}` |
 | `open-sources` | `ref` | `{}` (the host opens its Sources drawer) |
@@ -131,18 +153,32 @@ Requests:
   Rust: `catalogs::query` (`src-tauri/src/catalogs.rs`), command `catalog_query`. The host's bridge
   (`src/dashboards/bridge.ts`) checks the shape first (at most 20 filter fields) and always passes
   its dashboard's id, so the catalog layer checks the manifest too.
-- `settings`: only the keys the manifest `listens` to. Location is districts only. **The address
-  is never sent, stored or logged.**
+- Dates and coverage. `hello`'s `updated` is when the copy on this computer last changed (ISO).
+  A query's `modified` is the data's own date, `null` when the data has none (executive orders);
+  `fetched_at` is when a live copy was fetched. `coverage` is `{ part, holds, stale }` from the
+  catalog layer: `part` is legislation's `current` (this term) or `archive`, `holds` says what the
+  copy holds in words, `stale` is a live copy past its refresh time. Show it ("This term's bills
+  only"); the Sources drawer does.
+- `settings`: only the keys the manifest `listens` to. Location is districts only. Issues are
+  Govbot's own issue chips only: an issue the person defined is named by their own words, so it
+  is never sent. **The address is never sent, stored or logged.**
 - `show`: marks a data point on screen. `ref` is a dashboard-chosen string, `rows` are the `_id`s
   the point was computed from, `label` says what it is ("Votes on housing: 41"). The host builds
   the Sources section from its own copy of those rows, so a dashboard cannot invent a source or
   an "Official record" label.
 
-- `show` refuses an `_id` the host never handed this dashboard (`unknown-row`); `open-sources`
-  refuses a `ref` that was never shown (`unknown-ref`). Other error codes: `bad-request` (wrong
-  shape), `bad-bridge`, `busy` (more than 8 queries at once, or the session's row cap), `failed`
-  (the catalog layer failed; its own message never reaches the dashboard). A message that isn't
-  `{ govbot: 1, id, ... }` from the dashboard's own frame gets no answer at all.
+- `show` limits: `ref` 1 to 200 characters, `label` 1 to 300, `rows` a list of at most 5000
+  `_id` strings, at most 5000 refs per page load. It refuses an `_id` the host never handed this
+  page (`unknown-row`).
+- `open-sources` refuses a `ref` that was never shown (`unknown-ref`), and opens the drawer only
+  right after a click in the dashboard, never over an open drawer, and less often each time the
+  person closes one the dashboard opened (`not-now`). `govbot.js`'s Source button is a click.
+- `resize`: at most 10000 pixels, applied once per animation frame.
+- Other error codes: `bad-request` (wrong shape), `bad-bridge`, `busy` (more than 8 queries at
+  once: try again), `too-many-rows` (the page has read 200000 distinct records: reload it),
+  `failed` (the catalog layer failed; its own message never reaches the dashboard). A message that
+  isn't `{ govbot: 1, id, ... }` from the dashboard's own frame gets no answer at all. An answer
+  to a page that has since been reloaded or replaced is dropped.
 
 Events: `settings` (when location or issues change, same shape as the `settings` result, only to
 dashboards that listen), `theme` (`"light"`/`"dark"`), `check` (`{ on: boolean }`, when the tab's
@@ -150,9 +186,14 @@ dashboards that listen), `theme` (`"light"`/`"dark"`), `check` (`{ on: boolean }
 
 ### The source checker
 
-The host keeps a ledger per dashboard: every row it handed over and every `show`. The tab's
-"Check sources" toggle outlines each shown point and lists rows that were received but never
-shown with a source. `govbot dash check <folder>` checks a dashboard before it is listed: a valid
+The host keeps a ledger per page load: every row it handed over and every `show` (a Reload starts
+a new one, so the drawer describes what is on screen). The tab's "Check sources" toggle outlines
+each shown point and lists rows that were received but never shown with a source, and shown rows
+whose `_source` can't be read. `govbot dash check` is advisory, never a fence: it reads text, so a
+name built at run time (`globalThis["RTC" + "PeerConnection"]`) gets past it. The sandbox, the
+CSPs, the token and the navigation hook are what hold.
+
+`govbot dash check <folder>` checks a dashboard before it is listed: a valid
 manifest, declared catalogs exist, `govbot.js` is the shipped version, no `fetch`/`XMLHttpRequest`/
 `WebSocket`/`EventSource`/remote URLs, and every rendered number goes through `govbot.show`.
 

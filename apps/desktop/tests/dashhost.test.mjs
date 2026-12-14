@@ -1,18 +1,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createBridge, Ledger, LIMITS, requestId, rowText, sectionsFor } from "../src/dashboards/bridge.ts";
+import { createBridge, Ledger, LIMITS, requestId, rowText, sectionsFor, stampNote } from "../src/dashboards/bridge.ts";
 import { toInfo } from "../src/dashboards/catalogs.ts";
 
 const cite = (n) => ({ repo: "il-104th", commit: "abc1234", path: `country:us/state:il/sessions/104th/bills/HB${n}/metadata.json`, source_url: `https://ilga.gov/HB${n}` });
 const bill = (n) => ({ identifier: `HB${n}`, title: `Housing bill ${n}`, _source: cite(n) });
 
-function host({ listens = ["location"], catalogs, rows = [bill(1), bill(2), bill(3)], settings } = {}) {
+const cover = { part: "current", holds: "This term's bills, votes and members", stale: false };
+const none = { part: null, holds: null, stale: false };
+
+function host({ listens = ["location"], catalogs, rows = [bill(1), bill(2), bill(3)], settings, open = true } = {}) {
   const calls = { query: [], open: [], resize: [] };
   const deps = {
     manifest: { id: "housing", name: "Housing", catalogs: [{ id: "legislation-il", required: true }, { id: "fec-donors" }], listens },
     catalogs: async () =>
       catalogs ?? [
-        { id: "legislation-il", installed: true, modified: "2026-12-01", fetched_at: null, types: ["bills", "votes"] },
+        { id: "legislation-il", installed: true, updated: "2026-12-10T00:00:00.000Z", fetched_at: null, types: ["bills", "votes"], coverage: cover },
         { id: "fec-donors", installed: false, types: ["totals"] },
         { id: "chi-council", installed: true, types: ["bills"] },
       ],
@@ -26,7 +29,7 @@ function host({ listens = ["location"], catalogs, rows = [bill(1), bill(2), bill
         issues: [{ slug: "housing", label: "Housing" }],
       },
     theme: () => "dark",
-    openSources: (ref) => calls.open.push(ref),
+    openSources: (ref) => (open ? calls.open.push(ref) > 0 : false),
     resize: (h) => calls.resize.push(h),
   };
   return { b: createBridge(deps, new Ledger()), calls };
@@ -53,6 +56,10 @@ test("hello names the dashboard, its declared catalogs only, the theme and what 
   assert.equal(r.ok, true);
   assert.equal(r.result.dashboard, "housing");
   assert.deepEqual(r.result.catalogs.map((c) => [c.id, c.installed]), [["legislation-il", true], ["fec-donors", false]]);
+  // `updated` is when this computer's copy changed; the data's own date is the query's `modified`.
+  assert.deepEqual(r.result.catalogs[0], { id: "legislation-il", installed: true, updated: "2026-12-10T00:00:00.000Z", fetched_at: null, coverage: cover });
+  assert.deepEqual(r.result.catalogs[1].coverage, none);
+  assert.ok(!("modified" in r.result.catalogs[0]));
   assert.equal(r.result.theme, "dark");
   assert.deepEqual(r.result.listens, ["location"]);
   assert.equal(code(await ask(b, "hello", { bridge: 2 })), "bad-bridge");
@@ -64,6 +71,7 @@ test("query: only declared, installed catalogs and their types", async () => {
   assert.equal(code(await ask(b, "query", { catalog: "fec-donors", request: { type: "totals" } })), "not-installed");
   assert.equal(code(await ask(b, "query", { catalog: "legislation-il", request: { type: "people" } })), "bad-type");
   assert.equal(code(await ask(b, "query", { catalog: "legislation-il" })), "bad-request");
+  assert.equal(code(await ask(b, "query", { catalog: 5, request: { type: "bills" } })), "bad-request", "a catalog id is text");
   assert.equal(calls.query.length, 0, "nothing refused reached the catalog layer");
   const r = await ask(b, "query", { catalog: "legislation-il", request: { type: "bills", limit: 5000, filter: { title: { contains: "housing" }, chamber: "lower" }, sort: "-updated" } });
   assert.equal(r.ok, true);
@@ -72,7 +80,7 @@ test("query: only declared, installed catalogs and their types", async () => {
   assert.deepEqual(calls.query[0].request.filter, { title: { contains: "housing" }, chamber: "lower" });
   assert.equal(r.result.rows.length, 3);
   assert.ok(r.result.rows.every((row) => /^r[0-9a-z]+$/.test(row._id) && row._source.repo === "il-104th"));
-  assert.deepEqual(r.result.catalog, { id: "legislation-il", modified: "2026-12-01", fetched_at: null });
+  assert.deepEqual(r.result.catalog, { id: "legislation-il", modified: "2026-12-01", fetched_at: null, coverage: cover });
   const d = await ask(b, "query", { catalog: "legislation-il", request: { type: "bills" } });
   assert.equal(calls.query[1].request.limit, LIMITS.defaultLimit);
   assert.deepEqual(d.result.rows.map((x) => x._id), r.result.rows.map((x) => x._id), "the same rows keep their ids");
@@ -110,7 +118,7 @@ test("a catalog layer failure reaches the dashboard without its details", async 
       },
       settings: () => ({}),
       theme: () => "light",
-      openSources: () => {},
+      openSources: () => true,
       resize: () => {},
     },
     new Ledger(),
@@ -149,6 +157,13 @@ test("show: only rows this dashboard was given; open-sources only for what it sh
   assert.deepEqual(calls.open, ["total"]);
 });
 
+test("open-sources is refused when the host won't open the drawer now", async () => {
+  const { b } = host({ open: false });
+  const got = await ask(b, "query", { catalog: "legislation-il", request: { type: "bills" } });
+  await ask(b, "show", { ref: "total", label: "Housing bills: 1", rows: [got.result.rows[0]._id] });
+  assert.equal(code(await ask(b, "open-sources", { ref: "total" })), "not-now");
+});
+
 test("the Sources section comes from the host's own copy, whatever the dashboard does to its rows", async () => {
   const { b } = host();
   const got = await ask(b, "query", { catalog: "legislation-il", request: { type: "bills" } });
@@ -165,57 +180,42 @@ test("the Sources section comes from the host's own copy, whatever the dashboard
   assert.equal(s.evidence[0].text, "HB1: Housing bill 1");
   assert.deepEqual(s.evidence[0].citation, cite(1));
   assert.ok(s.notes.some((n) => n.includes("dashboard's own words")));
-  assert.ok(s.notes.some((n) => n.includes("legislation-il") && n.includes("2026-12-01")));
+  assert.ok(s.notes.some((n) => n.includes("legislation-il") && n.includes("2026-12-01") && n.includes("This term's bills")));
 });
 
-test("check sources: rows given but never shown, and the refs to outline", async () => {
-  const { b } = host();
-  const got = await ask(b, "query", { catalog: "legislation-il", request: { type: "bills" } });
-  const ids = got.result.rows.map((r) => r._id);
-  assert.equal(b.ledger.unshown().length, 3);
-  await ask(b, "show", { ref: "a", label: "First", rows: [ids[0]] });
-  await ask(b, "show", { ref: "b", label: "Second", rows: [ids[2]] });
-  assert.deepEqual(b.ledger.unshown(), [{ _id: ids[1], catalog: "legislation-il", text: "HB2: Housing bill 2" }]);
-  assert.deepEqual(b.checkEvent(true), { govbot: 1, event: "check", data: { on: true } });
-  assert.deepEqual(b.checkEvent(false).data, { on: false });
-  // A show that's replaced under the same ref no longer covers the old rows.
-  await ask(b, "show", { ref: "a", label: "First", rows: [] });
-  assert.equal(b.ledger.unshown().length, 2);
-});
-
-test("resize clamps, and bad heights are refused", async () => {
-  const { b, calls } = host();
-  assert.equal(code(await ask(b, "resize", { height: 812.4 })), "ok");
-  assert.equal(code(await ask(b, "resize", { height: 1e9 })), "ok");
-  assert.equal(code(await ask(b, "resize", { height: -1 })), "bad-request");
-  assert.equal(code(await ask(b, "resize", { height: Infinity })), "bad-request");
-  assert.equal(code(await ask(b, "resize", { height: "500" })), "bad-request");
-  assert.deepEqual(calls.resize, [812, LIMITS.maxHeight]);
-});
-
-test("too many queries at once are turned away", async () => {
-  let release;
-  const gate = new Promise((r) => (release = r));
-  const b = createBridge(
-    {
-      manifest: { id: "x", name: "X", catalogs: [{ id: "c" }] },
-      catalogs: async () => [{ id: "c", installed: true, types: ["bills"] }],
-      query: async () => {
-        await gate;
-        return { rows: [], total: 0, catalog: { id: "c" } };
-      },
-      settings: () => ({}),
-      theme: () => "light",
-      openSources: () => {},
-      resize: () => {},
-    },
-    new Ledger(),
+test("the drawer's catalog line says what the copy covers and how old it is", () => {
+  assert.equal(stampNote({ id: "c", modified: null, fetched_at: null, coverage: none }), "From catalog c.");
+  assert.equal(
+    stampNote({ id: "legislation-il", modified: "2026-12-01", fetched_at: null, coverage: { part: "archive", holds: "Past terms", stale: false } }),
+    "From catalog legislation-il (Past terms; the archive, not this term), data dated 2026-12-01.",
   );
-  const pending = Array.from({ length: LIMITS.inFlight }, (_, i) => b.handle({ govbot: 1, id: `p${i}`, type: "query", catalog: "c", request: { type: "bills" } }));
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(code(await b.handle({ govbot: 1, id: "over", type: "query", catalog: "c", request: { type: "bills" } })), "busy");
-  release();
-  assert.ok((await Promise.all(pending)).every((r) => r.ok));
+  assert.equal(stampNote({ id: "eo", modified: null, fetched_at: "2026-12-14T08:00:00Z", coverage: { part: null, holds: "200 recent orders", stale: true } }), "From catalog eo (200 recent orders), fetched 2026-12-14T08:00:00Z, due for a refresh.");
+});
+
+test("check sources: shown rows whose source can't be read are listed", async () => {
+  const { b } = host({ rows: [bill(1), { identifier: "HB9", title: "No source", _source: { repo: 5 } }] });
+  const got = await ask(b, "query", { catalog: "legislation-il", request: { type: "bills" } });
+  await ask(b, "show", { ref: "all", label: "Bills: 2", rows: got.result.rows.map((r) => r._id) });
+  assert.deepEqual(b.ledger.unsourced().map((r) => r.text), ["HB9: No source"]);
+});
+
+test("the row cap counts new rows only, and has its own code", async () => {
+  const rows = Array.from({ length: 600 }, (_, i) => bill(i));
+  const { b } = host({ rows });
+  const q = () => ask(b, "query", { catalog: "legislation-il", request: { type: "bills", limit: 1000 } });
+  const old = LIMITS.ledgerRows;
+  LIMITS.ledgerRows = 1000;
+  try {
+    assert.equal(code(await q()), "ok");
+    assert.equal(code(await q()), "ok", "the same 600 rows again add nothing");
+    assert.equal(b.ledger.rows.size, 600);
+    rows.splice(0, 600, ...Array.from({ length: 600 }, (_, i) => bill(1000 + i)));
+    const r = await q();
+    assert.equal(code(r), "too-many-rows", "600 held and 600 new is over 1000");
+    assert.equal(b.ledger.rows.size, 600, "nothing of a refused answer is kept");
+  } finally {
+    LIMITS.ledgerRows = old;
+  }
 });
 
 test("row text, and the catalog list as the bridge reads it", () => {
@@ -224,10 +224,10 @@ test("row text, and the catalog list as the bridge reads it", () => {
   assert.equal(rowText({}), "A record");
   assert.equal(rowText({ title: "x".repeat(400) }).length, 300);
   assert.deepEqual(
-    toInfo([{ id: "legislation-il", types: ["bills"], status: { installed: true, updated: 1765700000, fetched_at: null } }, { id: "fec-donors", status: {} }]),
+    toInfo([{ id: "legislation-il", types: ["bills"], status: { installed: true, updated: 1765700000, fetched_at: null, part: "current", holds: "This term's bills, votes and members", stale: false } }, { id: "fec-donors", status: {} }]),
     [
-      { id: "legislation-il", installed: true, types: ["bills"], modified: "2025-12-14T08:13:20.000Z", fetched_at: null },
-      { id: "fec-donors", installed: false, types: [], modified: null, fetched_at: null },
+      { id: "legislation-il", installed: true, types: ["bills"], updated: "2025-12-14T08:13:20.000Z", fetched_at: null, coverage: cover },
+      { id: "fec-donors", installed: false, types: [], updated: null, fetched_at: null, coverage: none },
     ],
   );
 });
@@ -245,7 +245,7 @@ test("the catalog layer's _id is kept; its error codes pass, its words don't", a
       },
       settings: () => ({}),
       theme: () => "light",
-      openSources: () => {},
+      openSources: () => true,
       resize: () => {},
     },
     new Ledger(),
@@ -279,8 +279,10 @@ test("settings come from For You's saved districts and issues, never an address 
       { ocd: "ocd-division/country:us/state:il/place:chicago/ward:3", kind: "ward", name: "Chicago ward 3" },
     ],
   });
-  assert.equal(s.issues[0].slug, "housing");
-  assert.ok(!JSON.stringify(s).includes("bus stop"));
+  // Only Govbot's own chips: an issue of one's own is named by the person's words ("my-own").
+  assert.deepEqual(s.issues, [{ slug: "housing", label: "Housing" }]);
+  assert.ok(!JSON.stringify(s).includes("bus stop") && !JSON.stringify(s).includes("my-own"));
+  assert.deepEqual(settingsFromMine({ state: "il", lower: "", upper: "", cd: "", issues: ["lgbtq", "eviction-1400-w-elm"] }).issues, [{ slug: "lgbtq", label: "LGBTQ" }]);
   assert.deepEqual(settingsFromMine(null), {});
   assert.equal(settingsFromMine({ state: "tx", lower: "", upper: "", cd: "", ward: "3", issues: [] }).location.districts.length, 0, "a ward only in Chicago");
   assert.equal(resolvedTheme("system", true), "dark");

@@ -15,11 +15,19 @@ export type Manifest = {
   listens?: string[];
 };
 
-/** One catalog as the catalog layer (src-tauri/src/catalogs.rs) reports it. */
-export type CatalogInfo = { id: string; installed: boolean; modified?: string | null; fetched_at?: string | null; types: string[] };
-export type CatalogStamp = { id: string; modified?: string | null; fetched_at?: string | null };
+/** What a catalog's copy on this computer covers, in the catalog layer's words: `part` is
+ *  legislation's `current` (this term) or `archive`, `holds` says what is in it ("This term's
+ *  bills, votes and members"), `stale` is a live copy past its refresh time. */
+export type Coverage = { part: string | null; holds: string | null; stale: boolean };
+/** One catalog as the catalog layer (src-tauri/src/catalogs.rs) reports it. `updated` is when
+ *  the copy on this computer last changed (ISO), not the data's own date. */
+export type CatalogInfo = { id: string; installed: boolean; types: string[]; updated?: string | null; fetched_at?: string | null; coverage?: Coverage };
+/** A query's stamp: `modified` is the data's own date (null when it has none), `fetched_at` when
+ *  this computer got it from a live source. */
+export type CatalogStamp = { id: string; modified: string | null; fetched_at: string | null; coverage: Coverage };
 export type QueryRequest = { type: string; filter?: Record<string, unknown>; sort?: unknown; limit: number; offset: number };
-export type QueryResult = { rows: Record<string, unknown>[]; total: number; catalog: CatalogStamp };
+/** What the catalog layer answers; the bridge adds the coverage to the stamp it passes on. */
+export type QueryResult = { rows: Record<string, unknown>[]; total: number; catalog?: { id?: string; modified?: string | null; fetched_at?: string | null } };
 export type Settings = {
   location?: { state: string; districts: { ocd: string; kind: string; name: string }[] };
   issues?: { slug: string; label: string }[];
@@ -33,7 +41,9 @@ export type HostDeps = {
   query: (catalog: string, request: QueryRequest) => Promise<QueryResult>;
   settings: () => Settings;
   theme: () => Theme;
-  openSources: (ref: string) => void;
+  /** Opens the drawer at `ref`; false when the host won't now (no click in the frame just before,
+   *  the drawer already open, or backing off after the person closed it). */
+  openSources: (ref: string) => boolean;
   resize: (height: number) => void;
 };
 
@@ -49,7 +59,7 @@ export const LIMITS = {
   defaultLimit: 100,
   maxLimit: 1000,
   inFlight: 8,
-  maxHeight: 20000,
+  maxHeight: 10000,
   ledgerRows: 200_000,
   shows: 5000,
 };
@@ -122,7 +132,8 @@ type Held = { catalog: CatalogStamp; row: Record<string, unknown> };
 /** One point the dashboard put on screen. */
 export type Shown = { ref: string; label: string; rows: string[] };
 
-/** Everything one dashboard was given and showed, for this app session. */
+/** Everything one dashboard was given and showed, for one load of its page: the host starts a
+ *  new ledger on every load, so the drawer and "Check sources" describe what is on screen now. */
 export class Ledger {
   rows = new Map<string, Held>();
   shown = new Map<string, Shown>();
@@ -130,7 +141,7 @@ export class Ledger {
   private next = 0;
 
   /** An `_id` for a row the catalog layer gave none: the same row (same catalog, file and
-   *  record) keeps one id all session. */
+   *  record) keeps one id for the load. */
   idFor(catalog: string, row: Record<string, unknown>): string {
     const src = isPlain(row._source) ? row._source : {};
     const recordId = row.id ?? row.identifier ?? null;
@@ -148,6 +159,16 @@ export class Ledger {
     const seen = new Set<string>();
     for (const s of this.shown.values()) for (const r of s.rows) seen.add(r);
     return [...this.rows].filter(([id]) => !seen.has(id)).map(([id, h]) => ({ _id: id, catalog: h.catalog.id, text: rowText(h.row) }));
+  }
+
+  /** Rows a `show` pointed at whose `_source` Govbot can't read: shown, but with no record to go to. */
+  unsourced(): { _id: string; catalog: string; text: string }[] {
+    const ids = new Set<string>();
+    for (const s of this.shown.values()) for (const r of s.rows) ids.add(r);
+    return [...ids].flatMap((id) => {
+      const h = this.rows.get(id);
+      return h && !citationOf(h.row) ? [{ _id: id, catalog: h.catalog.id, text: rowText(h.row) }] : [];
+    });
   }
 }
 
@@ -192,13 +213,27 @@ export function sectionsFor(ledger: Ledger, refs: Iterable<string>): SourceSecti
       evidence,
       notes: [
         "The heading is the dashboard's own words. The list is what Govbot handed it for this point, with each record's source.",
-        ...[...stamps.values()].map((c) => `From catalog ${c.id}${c.modified ? `, updated ${c.modified}` : ""}${c.fetched_at ? `, fetched ${c.fetched_at}` : ""}.`),
+        ...[...stamps.values()].map(stampNote),
       ],
       empty: "The dashboard pointed at no records for this.",
     });
   }
   return out;
 }
+
+/** One catalog's line in the drawer: which catalog, what its copy covers, and its dates. */
+export function stampNote(c: CatalogStamp): string {
+  const cover = [c.coverage.holds, c.coverage.part === "archive" ? "the archive, not this term" : null].filter(Boolean).join("; ");
+  return [
+    `From catalog ${c.id}${cover ? ` (${cover})` : ""}`,
+    c.modified ? `, data dated ${c.modified}` : "",
+    c.fetched_at ? `, fetched ${c.fetched_at}` : "",
+    c.coverage.stale ? ", due for a refresh" : "",
+    ".",
+  ].join("");
+}
+
+const NO_COVERAGE: Coverage = { part: null, holds: null, stale: false };
 
 /** The host for one dashboard. `handle` takes a message that already passed the frame and
  *  origin checks, and returns the reply to post back (null: not a bridge request, no answer). */
@@ -220,7 +255,8 @@ export function createBridge(deps: HostDeps, ledger = new Ledger()) {
 
   async function query(msg: Record<string, unknown>) {
     const catalog = msg.catalog;
-    if (typeof catalog !== "string" || !declared.has(catalog)) return fail("not-declared", `${String(catalog).slice(0, 64)} is not in this dashboard's catalogs`);
+    if (!shortText(catalog, LIMITS.id)) return fail("bad-request", "catalog is a catalog id");
+    if (!declared.has(catalog)) return fail("not-declared", `${catalog} is not in this dashboard's catalogs`);
     const r = msg.request;
     if (!isPlain(r) || !shortText(r.type, 64)) return fail("bad-request", "request needs a type");
     const known = (await deps.catalogs()).find((c) => c.id === catalog);
@@ -250,11 +286,14 @@ export function createBridge(deps: HostDeps, ledger = new Ledger()) {
     } finally {
       inFlight--;
     }
-    if (ledger.rows.size + res.rows.length > LIMITS.ledgerRows) return fail("busy", "This dashboard has read too many records this session");
-    const stamp: CatalogStamp = { id: catalog, modified: res.catalog?.modified ?? null, fetched_at: res.catalog?.fetched_at ?? null };
-    const rows = res.rows.map((row) => {
-      // The catalog layer's `<catalog>/<type>/<key>` when it gives one, else one of our own.
-      const _id = typeof row._id === "string" && row._id.length > 0 && row._id.length <= 300 ? row._id : ledger.idFor(catalog, row);
+    const stamp: CatalogStamp = { id: catalog, modified: res.catalog?.modified ?? null, fetched_at: res.catalog?.fetched_at ?? null, coverage: known.coverage ?? NO_COVERAGE };
+    // The catalog layer's `<catalog>/<type>/<key>` when it gives one, else one of our own.
+    const ids = res.rows.map((row) => (typeof row._id === "string" && row._id.length > 0 && row._id.length <= 300 ? row._id : ledger.idFor(catalog, row)));
+    // Only rows the ledger doesn't hold yet count toward the cap: reading the same rows again is free.
+    const fresh = new Set(ids.filter((id) => !ledger.rows.has(id))).size;
+    if (ledger.rows.size + fresh > LIMITS.ledgerRows) return fail("too-many-rows", `This page has read ${LIMITS.ledgerRows} records; reload it to start again`);
+    const rows = res.rows.map((row, i) => {
+      const _id = ids[i];
       // The ledger keeps its own copy; the dashboard gets a structured clone through postMessage.
       const held = { ...row, _id };
       ledger.rows.set(_id, { catalog: stamp, row: held });
@@ -284,7 +323,7 @@ export function createBridge(deps: HostDeps, ledger = new Ledger()) {
         const all = await deps.catalogs();
         const catalogs = deps.manifest.catalogs.map(({ id }) => {
           const c = all.find((x) => x.id === id);
-          return { id, installed: !!c?.installed, modified: c?.modified ?? null, fetched_at: c?.fetched_at ?? null };
+          return { id, installed: !!c?.installed, updated: c?.updated ?? null, fetched_at: c?.fetched_at ?? null, coverage: c?.coverage ?? NO_COVERAGE };
         });
         return { dashboard: deps.manifest.id, catalogs, theme: deps.theme(), listens: [...listens].filter((l) => l === "location" || l === "issues") };
       }
@@ -297,7 +336,7 @@ export function createBridge(deps: HostDeps, ledger = new Ledger()) {
       case "open-sources": {
         if (!shortText(msg.ref, LIMITS.ref)) return fail("bad-request", `ref is 1 to ${LIMITS.ref} characters`);
         if (!ledger.shown.has(msg.ref)) return fail("unknown-ref", "Nothing was shown with that ref");
-        deps.openSources(msg.ref);
+        if (!deps.openSources(msg.ref)) return fail("not-now", "Sources open from a click in the dashboard");
         return {};
       }
       case "resize": {
@@ -342,14 +381,6 @@ export function createBridge(deps: HostDeps, ledger = new Ledger()) {
       return { govbot: 1, event: "check", data: { on } };
     },
   };
-}
-
-/** Ledgers live for the app session, so a dashboard keeps its row ids across tab switches. */
-const ledgers = new Map<string, Ledger>();
-export function ledgerFor(dashboard: string): Ledger {
-  let l = ledgers.get(dashboard);
-  if (!l) ledgers.set(dashboard, (l = new Ledger()));
-  return l;
 }
 
 /** The frame's `event.origin`: a sandboxed frame without allow-same-origin is an opaque origin. */

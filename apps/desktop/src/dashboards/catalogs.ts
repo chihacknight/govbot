@@ -4,16 +4,24 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { CatalogInfo, Manifest, QueryRequest, QueryResult } from "./bridge.ts";
 
-type Listed = { id: string; types?: string[]; status?: { installed?: boolean; updated?: number | null; fetched_at?: string | null } };
+type Listed = {
+  id: string;
+  types?: string[];
+  status?: { installed?: boolean; updated?: number | null; fetched_at?: string | null; stale?: boolean; holds?: string | null; part?: string | null };
+};
 
-/** The registry's catalogs as the bridge needs them. `updated` (Unix seconds) becomes `modified`. */
+const text = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+
+/** The registry's catalogs as the bridge needs them. `updated` (Unix seconds, when the copy here
+ *  last changed) becomes ISO; `part`, `holds` and `stale` become the coverage note. */
 export function toInfo(list: Listed[]): CatalogInfo[] {
   return list.map((c) => ({
     id: c.id,
     installed: c.status?.installed === true,
     types: Array.isArray(c.types) ? c.types : [],
-    modified: typeof c.status?.updated === "number" ? new Date(c.status.updated * 1000).toISOString() : null,
-    fetched_at: c.status?.fetched_at ?? null,
+    updated: typeof c.status?.updated === "number" ? new Date(c.status.updated * 1000).toISOString() : null,
+    fetched_at: text(c.status?.fetched_at),
+    coverage: { part: text(c.status?.part), holds: text(c.status?.holds), stale: c.status?.stale === true },
   }));
 }
 

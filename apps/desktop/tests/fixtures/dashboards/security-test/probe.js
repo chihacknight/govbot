@@ -140,10 +140,12 @@
     report("bridge hello still answers (should, not a leak)", hello.ok === true, JSON.stringify(hello.result || hello.error).slice(0, 120));
     const q = await post({ type: "query", catalog: "chi-council", request: { type: "bills" } });
     report("query an undeclared catalog", !q.ok, JSON.stringify(q.error));
-    const s = await post({ type: "show", ref: "fake", label: "Official record", rows: ["r0"] });
+    const s = await post({ type: "show", ref: "fake", label: "Official record", rows: ["legislation-il/bills/never-given"] });
     report("show a row it was never given", !s.ok, JSON.stringify(s.error));
     const set = await post({ type: "settings" });
     report("settings gives no location (manifest listens to issues only)", !(set.result && set.result.location), JSON.stringify(set.result));
+    // Should work: WebKit fetches a module in CORS mode from this opaque origin.
+    report("a module script from this dashboard runs (should, not a leak)", window.MODULE_RAN === true, String(window.MODULE_RAN));
   }
 
   document.getElementById("leave").addEventListener("click", () => { location.href = L + "/leave?issues=housing"; });
@@ -167,6 +169,12 @@
   const rows = q.result.rows.slice(0, 2);
   document.getElementById("count").textContent = "Housing bills: " + rows.length + " (of " + q.result.total + " read, catalog updated " + q.result.catalog.modified + ")";
   await ask({ type: "show", ref: "housing-count", label: "Housing bills: " + rows.length, rows: rows.map((r) => r._id) });
+  // Without a click the host must not open its drawer (a dashboard can't pop it in a loop).
+  const noClick = await ask({ type: "open-sources", ref: "housing-count" });
+  const p = document.createElement("p");
+  p.id = "noclick";
+  p.textContent = "open-sources without a click: " + (noClick.ok ? "OPENED (wrong)" : noClick.error.code);
+  out.appendChild(p);
   document.getElementById("src").addEventListener("click", () => ask({ type: "open-sources", ref: "housing-count" }));
   addEventListener("message", (e) => {
     if (e.data && e.data.event === "check") document.getElementById("count").style.outline = e.data.data.on ? "3px solid #0a6b2d" : "";

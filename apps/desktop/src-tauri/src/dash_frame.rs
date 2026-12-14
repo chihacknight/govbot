@@ -42,13 +42,10 @@ static TOKENS: Mutex<Option<Tokens>> = Mutex::new(None);
 /// The biggest file a dashboard can hold. A dashboard is a page and its assets, not data.
 const MAX_FILE: u64 = 32 * 1024 * 1024;
 
-/// `^[a-z0-9][a-z0-9-]{0,62}$`: the manifest's `id`, equal to its folder name.
-pub fn valid_id(id: &str) -> bool {
-    let b = id.as_bytes();
-    !b.is_empty()
-        && b.len() <= 63
-        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
-        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+/// `^[a-z0-9][a-z0-9-]{0,62}$`: the manifest's `id`, equal to its folder name. The same rule as a
+/// catalog id, so one function holds it.
+fn valid_id(id: &str) -> bool {
+    crate::catalogs::id_ok(id)
 }
 
 /// Where a dashboard's files come from, as a CSP source: only this dashboard.
@@ -56,8 +53,9 @@ pub fn origin(id: &str, windows: bool) -> String {
     if windows { format!("http://{SCHEME}.localhost/{id}/") } else { format!("{SCHEME}://{id}") }
 }
 
-/// The CSP of DASHBOARDS.md section 3, with `govbot-dash:` narrowed to this dashboard.
-/// `webrtc 'block'` is ignored by engines that don't know it yet (see the security notes).
+/// The CSP of DASHBOARDS.md section 3, with `govbot-dash:` narrowed to this dashboard: what a
+/// dashboard's page gets. `webrtc 'block'` is ignored by engines that don't know it yet (see the
+/// security notes).
 pub fn csp(id: &str, windows: bool) -> String {
     let me = origin(id, windows);
     format!(
@@ -67,6 +65,10 @@ pub fn csp(id: &str, windows: bool) -> String {
          webrtc 'block'"
     )
 }
+
+/// What every other response gets (scripts, styles, pictures, refusals): if one is ever opened as
+/// a document (an `.svg` on its own), it can run nothing and load nothing.
+const ASSET_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:";
 
 /// Why a request was refused, and the status it gets.
 #[derive(Debug, PartialEq)]
@@ -271,23 +273,32 @@ fn take_token(query: Option<&str>, id: &str, path: &str) -> bool {
 
 /// The window's navigation rule (a Tauri `on_navigation` hook): the app's own page, a blank
 /// frame and dashboard pages; nothing else, in the window or in any frame WebKit asks about.
-pub fn allow_navigation(url: &tauri::Url) -> bool {
+/// `http://tauri.localhost` and `http://govbot-dash.localhost` are the app and its dashboards only
+/// on Windows, where WebView2 serves custom schemes there. Anywhere else they are a real web
+/// address (loopback port 80, or whatever DNS says), so they are refused.
+pub fn allow_navigation(url: &tauri::Url, windows: bool) -> bool {
     let host = url.host_str().unwrap_or_default();
     match url.scheme() {
-        "tauri" => host == "localhost",
+        "tauri" => !windows && host == "localhost",
         "about" => url.path() == "blank",
-        SCHEME => true,
-        "http" | "https" => {
-            host == "tauri.localhost"
-                || host == "govbot-dash.localhost"
-                || (cfg!(debug_assertions) && host == "localhost" && url.port() == Some(1420))
-        }
+        SCHEME => !windows,
+        "http" => (windows && url.port().is_none() && (host == "tauri.localhost" || host == "govbot-dash.localhost")) || dev_server(url),
         _ => false,
     }
 }
 
+/// `npm run tauri dev`'s page, in a debug build only.
+fn dev_server(url: &tauri::Url) -> bool {
+    cfg!(debug_assertions) && url.host_str() == Some("localhost") && url.port() == Some(1420)
+}
+
 /// The biggest `dashboard.json` the host reads. The folder is untrusted, whatever listed it.
 const MAX_MANIFEST: u64 = 64 * 1024;
+/// The rules the tab bar's listing (`dashboards.rs` on dash/tab-shell) holds a manifest to, so a
+/// dashboard the tab bar refuses can't be opened here either.
+const MAX_NAME: usize = 40;
+const RESERVED: [&str; 2] = ["for-you", "explore"];
+const BUILT_IN_NAMES: [&str; 5] = ["for you", "explore", "settings", "add", "+"];
 
 /// What the host needs from `dashboard.json`, checked: the id is the folder's, the entry is a page
 /// inside it, catalog ids follow the registry's rule, `listens` keeps only the two settings, and
@@ -307,27 +318,53 @@ pub struct ManifestCatalog {
     pub required: bool,
 }
 
+/// A text field, trimmed, without control or bidi-formatting characters.
+fn clean(v: &serde_json::Value, key: &str) -> String {
+    let t = v.get(key).and_then(|x| x.as_str()).unwrap_or_default();
+    let t: String = t.chars().filter(|c| !c.is_control() && !matches!(*c as u32, 0x200B..=0x200F | 0x202A..=0x202E | 0x2066..=0x2069 | 0xFEFF)).collect();
+    t.trim().to_string()
+}
+
 pub fn read_manifest(workspace: &Path, id: &str) -> Result<Manifest, String> {
+    use std::io::Read;
     if !valid_id(id) {
         return Err(format!("{id:?} isn't a dashboard id"));
     }
+    if RESERVED.contains(&id) {
+        return Err(format!("{id:?} is a reserved name"));
+    }
+    // Neither the folder nor dashboard.json may be a link (as in the tab bar's listing); resolve()
+    // then checks the folder sits in dashboards/.
+    let dir = workspace.join("dashboards").join(id);
+    let file = dir.join("dashboard.json");
+    let plain_dir = std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
+    let meta = std::fs::symlink_metadata(&file).map_err(|_| format!("{id} has no readable dashboard.json"))?;
+    if !plain_dir || !meta.is_file() {
+        return Err(format!("{id}/dashboard.json must be a plain file in a plain folder"));
+    }
     let path = resolve(workspace, id, &["dashboard.json".to_string()]).map_err(|e| format!("{id}/dashboard.json: {e:?}"))?;
-    if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(u64::MAX) > MAX_MANIFEST {
+    let mut text = String::new();
+    std::fs::File::open(&path)
+        .and_then(|f| f.take(MAX_MANIFEST + 1).read_to_string(&mut text))
+        .map_err(|_| format!("{id}/dashboard.json isn't readable text"))?;
+    if text.len() as u64 > MAX_MANIFEST {
         return Err(format!("{id}/dashboard.json is bigger than {MAX_MANIFEST} bytes"));
     }
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{id}/dashboard.json: {e}"))?;
     let v: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{FEFF}')).map_err(|e| format!("{id}/dashboard.json: {e}"))?;
-    let text_of = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().trim().to_string();
-    if text_of("id") != id {
+    // Not trimmed or cleaned: the id must be exactly the folder name.
+    if v.get("id").and_then(|x| x.as_str()) != Some(id) {
         return Err(format!("{id}/dashboard.json names another id"));
     }
-    let name = text_of("name");
-    if name.is_empty() || name.chars().count() > 100 {
-        return Err(format!("{id}/dashboard.json needs a name of 1 to 100 characters"));
+    let name = clean(&v, "name");
+    if name.is_empty() || name.chars().count() > MAX_NAME {
+        return Err(format!("{id}/dashboard.json needs a name of 1 to {MAX_NAME} characters"));
     }
-    let entry = match text_of("entry") {
-        e if e.is_empty() => "index.html".to_string(),
-        e => e,
+    if BUILT_IN_NAMES.contains(&name.to_lowercase().as_str()) {
+        return Err(format!("{id}/dashboard.json: {name:?} is the name of a built-in tab"));
+    }
+    let entry = match v.get("entry").and_then(|x| x.as_str()).unwrap_or_default() {
+        "" => "index.html".to_string(),
+        e => e.to_string(),
     };
     if !entry.split('/').all(plain) || !is_page(&entry) {
         return Err(format!("{id}/dashboard.json: entry {entry:?} isn't a page inside the folder"));
@@ -365,7 +402,7 @@ pub fn dashboard_frame_url(id: String, entry: String) -> Result<String, String> 
 pub fn navigation_guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("dash-navigation")
         .on_navigation(|_webview, url| {
-            let ok = allow_navigation(url);
+            let ok = allow_navigation(url, cfg!(windows));
             if !ok {
                 eprintln!("navigation refused: {}://{}", url.scheme(), url.host_str().unwrap_or(""));
             }
@@ -374,12 +411,18 @@ pub fn navigation_guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
         .build()
 }
 
+/// One response. `Access-Control-Allow-Origin: *` because the frame's origin is opaque and
+/// WebKit fetches `<script type="module">` in CORS mode: without it a module never runs. It lets
+/// no one else read a dashboard: the scheme exists only inside this app's webview, and every
+/// dashboard page's CSP has `connect-src 'none'` and names only its own dashboard.
 fn reply(status: StatusCode, csp: &str, kind: &str, body: Vec<u8>) -> Response<Vec<u8>> {
     Response::builder()
         .status(status)
         .header("Content-Type", kind)
         .header("Content-Security-Policy", csp)
         .header("X-Content-Type-Options", "nosniff")
+        .header("X-DNS-Prefetch-Control", "off")
+        .header("Access-Control-Allow-Origin", "*")
         .header("Cache-Control", "no-store")
         .body(body)
         .expect("static headers are valid")
@@ -393,8 +436,7 @@ pub fn respond(workspace: &Path, req: &Request<Vec<u8>>, windows: bool) -> Respo
         Ok(t) => t,
         Err(e) => return reply(e.status(), "default-src 'none'", "text/plain; charset=utf-8", Vec::new()),
     };
-    let csp = csp(&id, windows);
-    let refuse = |e: Refused| reply(e.status(), &csp, "text/plain; charset=utf-8", Vec::new());
+    let refuse = |e: Refused| reply(e.status(), ASSET_CSP, "text/plain; charset=utf-8", Vec::new());
     let head = req.method() == Method::HEAD;
     if req.method() != Method::GET && !head {
         return refuse(Refused::Method);
@@ -413,11 +455,10 @@ pub fn respond(workspace: &Path, req: &Request<Vec<u8>>, windows: bool) -> Respo
     if is_page(parts.last().map(String::as_str).unwrap_or_default()) && !take_token(req.uri().query(), &id, &parts.join("/")) {
         return refuse(Refused::NoToken);
     }
+    let name = parts.last().map(String::as_str).unwrap_or_default();
+    let csp = if is_page(name) { csp(&id, windows) } else { ASSET_CSP.to_string() };
     match std::fs::read(&path) {
-        Ok(body) => {
-            let kind = mime(parts.last().map(String::as_str).unwrap_or_default());
-            reply(StatusCode::OK, &csp, kind, if head { Vec::new() } else { body })
-        }
+        Ok(body) => reply(StatusCode::OK, &csp, mime(name), if head { Vec::new() } else { body }),
         Err(_) => refuse(Refused::NotFound),
     }
 }
@@ -468,8 +509,15 @@ mod tests {
         assert!(csp.starts_with("default-src govbot-dash://housing;"), "{csp}");
         assert!(csp.contains("connect-src 'none'") && csp.contains("frame-src 'none'") && csp.contains("form-action 'none'"));
         assert!(!csp.contains("govbot-dash:;") && !csp.contains("govbot-dash: "), "never the whole scheme: {csp}");
+        assert_eq!(header(&r, "X-DNS-Prefetch-Control"), "off");
         let r = get(&ws, "govbot-dash://housing/js/app.js", false);
         assert_eq!((r.status().as_u16(), header(&r, "Content-Type")), (200, "text/javascript; charset=utf-8"));
+        // A module script is fetched in CORS mode from the frame's opaque origin.
+        assert_eq!(header(&r, "Access-Control-Allow-Origin"), "*");
+        // Anything but a page, opened on its own, can run and load nothing.
+        assert_eq!(header(&r, "Content-Security-Policy"), ASSET_CSP);
+        put(&ws, "housing/pic.svg", "<svg xmlns='http://www.w3.org/2000/svg'><script>1</script></svg>");
+        assert_eq!(header(&get(&ws, "govbot-dash://housing/pic.svg", false), "Content-Security-Policy"), ASSET_CSP);
     }
 
     #[test]
@@ -600,12 +648,75 @@ mod tests {
 
     #[test]
     fn the_window_navigates_only_to_the_app_and_dashboards() {
-        let ok = |u: &str| allow_navigation(&u.parse().unwrap());
-        for u in ["tauri://localhost/", "http://tauri.localhost/index.html", "about:blank", "govbot-dash://housing/index.html?load=1", "http://govbot-dash.localhost/housing/index.html"] {
-            assert!(ok(u), "{u}");
+        let mac = |u: &str| allow_navigation(&u.parse().unwrap(), false);
+        let win = |u: &str| allow_navigation(&u.parse().unwrap(), true);
+        for u in ["tauri://localhost/", "about:blank", "govbot-dash://housing/index.html?load=1"] {
+            assert!(mac(u), "{u}");
+        }
+        for u in ["http://tauri.localhost/index.html", "about:blank", "http://govbot-dash.localhost/housing/index.html"] {
+            assert!(win(u), "{u}");
+        }
+        // Off Windows the `.localhost` names are an outside web address, not the app.
+        for u in ["http://govbot-dash.localhost/?d=il-12", "http://tauri.localhost/", "https://govbot-dash.localhost/x"] {
+            assert!(!mac(u), "{u}");
+        }
+        // On Windows, no other port or https, and not the Mac/Linux forms.
+        for u in ["http://govbot-dash.localhost:8080/housing/index.html", "https://govbot-dash.localhost/housing/", "govbot-dash://housing/index.html", "tauri://localhost/"] {
+            assert!(!win(u), "{u}");
         }
         for u in ["https://example.com/?districts=il-12", "http://127.0.0.1:8799/leave", "about:srcdoc", "data:text/html,x", "file:///etc/passwd", "javascript:alert(1)", "http://govbot-dash.localhost.evil.com/", "tauri://evil/", "blob:govbot-dash://x/1"] {
-            assert!(!ok(u), "{u}");
+            assert!(!mac(u) && !win(u), "{u}");
+        }
+    }
+
+    /// The Windows window CSP is the main one with Windows' address for dashboard frames, and
+    /// only there: elsewhere `http://govbot-dash.localhost` is not this app.
+    #[test]
+    fn the_window_csp_names_dashboards_by_platform() {
+        let conf = |f: &str| -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(f)).unwrap()).unwrap() };
+        let main = conf("tauri.conf.json")["app"]["security"]["csp"].as_str().unwrap().to_string();
+        let win = conf("tauri.windows.conf.json")["app"]["security"]["csp"].as_str().unwrap().to_string();
+        assert!(main.ends_with("; frame-src govbot-dash:"), "{main}");
+        assert!(!main.contains("localhost/") && !main.contains("govbot-dash.localhost"), "{main}");
+        assert_eq!(win, main.replace("frame-src govbot-dash:", "frame-src http://govbot-dash.localhost"));
+    }
+
+    /// The Tauri IPC rule for dashboards (security notes, "Tauri IPC"). On Windows, WebView2 puts
+    /// Tauri's `invoke` and key into every frame, dashboards included, and Tauri counts
+    /// `http://govbot-dash.localhost` as the app's own origin. Today no command from a dashboard
+    /// frame runs, because no capability names a remote URL. A capability with `remote` URLs that
+    /// could match a dashboard (`govbot-dash`, any `localhost`, or a wildcard host) would hand
+    /// every dashboard the app's commands. This test fails if one is ever added.
+    #[test]
+    fn no_capability_lets_a_dashboard_frame_call_the_app() {
+        fn remotes(v: &serde_json::Value, out: &mut Vec<String>) {
+            match v {
+                serde_json::Value::Object(m) => {
+                    if let Some(urls) = m.get("remote").and_then(|r| r.get("urls")).and_then(|u| u.as_array()) {
+                        out.extend(urls.iter().map(|u| u.as_str().unwrap_or("<not text>").to_string()));
+                    }
+                    m.values().for_each(|x| remotes(x, out));
+                }
+                serde_json::Value::Array(a) => a.iter().for_each(|x| remotes(x, out)),
+                _ => {}
+            }
+        }
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("capabilities")).unwrap().flatten().map(|e| e.path()).collect();
+        files.extend(std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("tauri") && n.ends_with(".conf.json"))));
+        assert!(files.len() >= 3, "{files:?}");
+        for f in files {
+            assert_eq!(f.extension().and_then(|e| e.to_str()), Some("json"), "{f:?}: only JSON capability files are checked here; teach this test to read it");
+            let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
+            let mut urls = Vec::new();
+            remotes(&v, &mut urls);
+            for u in urls {
+                let host = u.split("://").nth(1).unwrap_or(&u).split(['/', ':']).next().unwrap_or_default().to_ascii_lowercase();
+                assert!(
+                    !host.contains('*') && !host.contains("localhost") && !host.contains(SCHEME) && !host.is_empty(),
+                    "{f:?} grants remote IPC to {u:?}, which could reach dashboard frames"
+                );
+            }
         }
     }
 
@@ -629,8 +740,27 @@ mod tests {
         assert!(bad(r#"{"id":"bad","name":"x","entry":"app.js"}"#).contains("entry"));
         assert!(bad(r#"{"id":"bad","name":"x","catalogs":[{"id":"../x"}]}"#).contains("catalog"));
         assert!(bad(&format!(r#"{{"id":"bad","name":"x","pad":"{}"}}"#, "x".repeat(70_000))).contains("bigger"));
+        assert!(bad(r#"{"id":" bad","name":"x"}"#).contains("another id"));
+        assert!(bad(&format!(r#"{{"id":"bad","name":"{}"}}"#, "x".repeat(41))).contains("name"));
+        assert!(bad(r#"{"id":"bad","name":"Settings"}"#).contains("built-in"));
+        put(&ws, "bad/dashboard.json", r#"{"id":"bad","name":"\u202eVotes\u0007"}"#);
+        assert_eq!(read_manifest(&ws, "bad").unwrap().name, "Votes", "control and bidi characters are dropped");
+        put(&ws, "explore/dashboard.json", r#"{"id":"explore","name":"x"}"#);
+        assert!(read_manifest(&ws, "explore").unwrap_err().contains("reserved"));
         assert!(read_manifest(&ws, "nobody").is_err());
         assert!(read_manifest(&ws, "../x").is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let d = ws.join("dashboards");
+            put(&ws, "real/dashboard.json", r#"{"id":"linkedjson","name":"x"}"#);
+            std::fs::create_dir_all(d.join("linkedjson")).unwrap();
+            symlink(d.join("real/dashboard.json"), d.join("linkedjson/dashboard.json")).unwrap();
+            assert!(read_manifest(&ws, "linkedjson").unwrap_err().contains("plain file"));
+            put(&ws, "twin/dashboard.json", r#"{"id":"alias","name":"x"}"#);
+            symlink(d.join("twin"), d.join("alias")).unwrap();
+            assert!(read_manifest(&ws, "alias").unwrap_err().contains("plain folder"));
+        }
     }
 
     #[test]
@@ -640,11 +770,5 @@ mod tests {
         assert_eq!(mime("a.json"), "application/json");
         assert_eq!(mime("Makefile"), "application/octet-stream");
         assert_eq!(mime("a.exe"), "application/octet-stream");
-    }
-
-    #[test]
-    fn ids_follow_the_manifest_rule() {
-        assert!(valid_id("housing-votes") && valid_id("a") && valid_id("0x"));
-        assert!(!valid_id("") && !valid_id("-a") && !valid_id("A") && !valid_id("a_b") && !valid_id(&"a".repeat(64)));
     }
 }

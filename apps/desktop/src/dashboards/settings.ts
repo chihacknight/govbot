@@ -1,8 +1,9 @@
 // What the bridge's `settings` carries, from what For You saved on this computer (`Mine`): the
 // state and its districts as OCD ids, and the chosen issues by slug and label. Never the address
-// (it isn't saved) and never the words a person typed to define an issue of their own.
+// (it isn't saved), and only Govbot's own issue chips: an issue of one's own is named by what the
+// person typed (its slug is their words), so it stays on this computer.
 
-import { issueLabel, type Mine } from "../politicians/mine.ts";
+import { chipText, ISSUES, type Mine } from "../politicians/mine.ts";
 import type { Settings, Theme } from "./bridge.ts";
 
 export function settingsFromMine(m: Mine | null): Settings {
@@ -16,7 +17,7 @@ export function settingsFromMine(m: Mine | null): Settings {
   if (m.ward && st === "il") districts.push({ ocd: `${base}/place:chicago/ward:${m.ward}`, kind: "ward", name: `Chicago ward ${m.ward}` });
   return {
     location: { state: st, districts },
-    issues: (m.issues ?? []).map((slug) => ({ slug, label: issueLabel(slug) })),
+    issues: (m.issues ?? []).filter((slug) => (ISSUES as readonly string[]).includes(slug)).map((slug) => ({ slug, label: chipText(slug) })),
   };
 }
 
