@@ -12,7 +12,7 @@ const { create } = module.exports;
 const HOST = { name: "host" };
 
 // A page with just enough DOM for govbot.show, and a host the test drives by hand.
-function setup({ timeoutMs = 50 } = {}) {
+function setup({ timeoutMs = 50, slowMs, body = true } = {}) {
   const sent = [];
   let onMessage;
   const attrs = (o) => ({
@@ -29,7 +29,14 @@ function setup({ timeoutMs = 50 } = {}) {
     Object.defineProperty(e, "nextElementSibling", { get() { return children[children.indexOf(e) + 1] || null; } });
     return e;
   };
+  const bodyKids = [];
+  const bodyEl = {
+    get firstChild() { return bodyKids[0] || null; },
+    insertBefore(node, ref) { bodyKids.splice(ref ? bodyKids.indexOf(ref) : bodyKids.length, 0, node); node.parentNode = bodyEl; },
+    removeChild(node) { bodyKids.splice(bodyKids.indexOf(node), 1); node.parentNode = null; },
+  };
   const doc = {
+    ...(body ? { body: bodyEl } : {}),
     documentElement: Object.assign(root, { scrollHeight: 321.4 }),
     createElement() {
       const el = attrs({ textContent: "", className: "", listeners: {}, addEventListener(t, f) { this.listeners[t] = f; } });
@@ -43,6 +50,7 @@ function setup({ timeoutMs = 50 } = {}) {
   const g = create({
     document: doc,
     timeoutMs,
+    slowMs,
     post: (m) => sent.push(m),
     listen: (fn) => { onMessage = fn; },
     isHost: (s) => s === HOST,
@@ -50,7 +58,7 @@ function setup({ timeoutMs = 50 } = {}) {
     clearTimeout: (t) => clearTimeout(t),
   });
   const reply = (id, result) => onMessage(HOST, { govbot: 1, id, ok: true, result });
-  return { g, sent, reply, send: (src, msg) => onMessage(src, msg), el, children, classes, root };
+  return { g, sent, reply, send: (src, msg) => onMessage(src, msg), el, children, classes, root, notes: bodyKids };
 }
 
 test("hello sends the bridge version and keeps the answer; the theme is applied", async () => {
@@ -186,4 +194,69 @@ test("resize sends the given height, or the page's own, rounded up", async () =>
 test("with no host the call rejects with no-host", async () => {
   const g = create({ document: null, post() { throw new Error("none"); }, listen() {}, isHost: () => false, setTimeout, clearTimeout });
   await assert.rejects(g.settings(), (e) => e.code === "no-host");
+});
+
+test("a request waits 30 seconds by default, and only data requests watch for slowness at 5", () => {
+  const timers = [];
+  const g = create({
+    document: { documentElement: { setAttribute() {}, scrollHeight: 10 }, body: {}, createElement() { return {}; } },
+    post() {},
+    listen() {},
+    isHost: () => false,
+    setTimeout: (f, ms) => (timers.push(ms), timers.length),
+    clearTimeout() {},
+  });
+  g.query("legislation-il", { type: "people" }).catch(() => {});
+  assert.deepEqual(timers, [5000, 30000], "a query: the 5 s notice, then the 30 s timeout");
+  timers.length = 0;
+  g.settings().catch(() => {});
+  g.resize(100).catch(() => {});
+  assert.deepEqual(timers, [30000, 30000], "settings and resize have no notice");
+});
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test("a slow answer shows \"Still loading...\" after 5 seconds, once, and takes it away when the data arrives", async () => {
+  const t = setup({ timeoutMs: 400, slowMs: 30 });
+  const a = t.g.query("legislation-il", { type: "people" });
+  const b = t.g.query("legislation-il", { type: "votes" });
+  assert.equal(t.notes.length, 0, "nothing at first");
+  await wait(60);
+  assert.equal(t.notes.length, 1, "one notice for two slow requests");
+  assert.equal(t.notes[0].className, "gb-loading");
+  assert.equal(t.notes[0].getAttribute("role"), "status");
+  assert.equal(t.notes[0].textContent, "", "added empty so a screen reader notices the words that follow");
+  await wait(80);
+  assert.match(t.notes[0].textContent, /^Still loading\u2026 Govbot is busy/);
+  t.reply(t.sent[0].id, { rows: [] });
+  await a;
+  assert.equal(t.notes.length, 1, "still waiting for the second");
+  t.reply(t.sent[1].id, { rows: [] });
+  await b;
+  assert.equal(t.notes.length, 0, "gone when the last answer is in");
+});
+
+test("a fast answer never shows the notice, and a timeout takes it away", async () => {
+  const fast = setup({ timeoutMs: 400, slowMs: 50 });
+  const p = fast.g.query("legislation-il", { type: "people" });
+  fast.reply(fast.sent[0].id, { rows: [] });
+  await p;
+  await wait(90);
+  assert.equal(fast.notes.length, 0, "answered before the notice was due");
+  const slow = setup({ timeoutMs: 120, slowMs: 20 });
+  const q = slow.g.query("legislation-il", { type: "people" });
+  await wait(70);
+  assert.equal(slow.notes.length, 1);
+  await assert.rejects(q, (e) => e.code === "timeout");
+  assert.equal(slow.notes.length, 0, "a request that gave up no longer holds the notice up");
+  // a late answer after the timeout changes nothing
+  slow.reply(slow.sent[0].id, { rows: [] });
+  assert.equal(slow.notes.length, 0);
+});
+
+test("a page with no body (or a host that is away) is never broken by the notice", async () => {
+  const t = setup({ timeoutMs: 100, slowMs: 20, body: false });
+  const q = t.g.query("legislation-il", { type: "people" });
+  await wait(50);
+  await assert.rejects(q, (e) => e.code === "timeout");
 });

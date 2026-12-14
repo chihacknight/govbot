@@ -87,6 +87,9 @@ a { color: var(--gb-link); text-decoration: underline; text-underline-offset: 2p
 .gb-number .gb-label { flex-basis: 100%; order: 3; }
 
 /* the source button next to every shown point */
+/* "Still loading..." (govbot.js adds it when the data is slow, and removes it when it arrives). */
+.gb-loading { margin: 0 0 12px; padding: 8px 12px; border-left: 3px solid var(--gb-primary); background: var(--gb-inset); color: var(--gb-text); border-radius: 0 6px 6px 0; }
+.gb-loading:empty { margin: 0; padding: 0; border: 0; height: 0; overflow: hidden; }
 .gb-source {
   font: inherit;
   font-size: 0.875rem;

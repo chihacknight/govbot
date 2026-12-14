@@ -4,14 +4,20 @@
 
    Every call returns a promise. A failed call rejects with an Error that has `.code`
    ("timeout", "no-host", "bad-request", or the host's own: "not-declared", "not-installed",
-   "bad-type", ...). No network, no dependencies. */
+   "bad-type", ...). No network, no dependencies.
+
+   A busy computer can be slow to answer the first time a dashboard opens, so a request waits 30
+   seconds before it gives up ("timeout"). If the data (`hello` or `query`) takes longer than 5
+   seconds, the page shows "Still loading..." at the top, so it is never silent; it goes when the
+   answers arrive. Style: `.gb-loading` in govbot.css. */
 (function (root) {
   "use strict";
 
   var BRIDGE = 1;
 
   function create(env) {
-    var timeoutMs = env.timeoutMs || 10000;
+    var timeoutMs = env.timeoutMs || 30000;
+    var slowMs = env.slowMs || 5000;
     var pending = {};
     var listeners = {};
     var nextId = 0;
@@ -24,22 +30,56 @@
       return e;
     }
 
+    // "Still loading..." while a data request is slow. One notice for any number of slow requests.
+    var slow = 0;
+    var note = null;
+    function slowOn() {
+      var doc = env.document;
+      if (!doc || !doc.body || !doc.createElement) return;
+      slow++;
+      if (note) return;
+      // Made empty and filled a moment later: a status that appears with its words already in it is not read out.
+      note = doc.createElement("div");
+      note.className = "gb-loading";
+      note.setAttribute("role", "status");
+      doc.body.insertBefore(note, doc.body.firstChild);
+      var mine = note;
+      env.setTimeout(function () { if (note === mine) mine.textContent = "Still loading\u2026 Govbot is busy getting your data."; }, 50);
+    }
+    function slowOff() {
+      slow--;
+      if (slow > 0 || !note) return;
+      if (note.parentNode && note.parentNode.removeChild) note.parentNode.removeChild(note);
+      note = null;
+      slow = 0;
+    }
+
     // Send one request, resolve with the host's result.
     function request(type, fields, ms) {
       return new Promise(function (resolve, reject) {
         var id = "r" + ++nextId;
         var msg = { govbot: BRIDGE, id: id, type: type };
         for (var k in fields) msg[k] = fields[k];
+        var counted = false;
+        var slowTimer = null;
+        // Only the data requests: show, resize and open-sources are quick, and say nothing when they are not.
+        if (type === "hello" || type === "query") slowTimer = env.setTimeout(function () { counted = true; slowOn(); }, slowMs);
+        function settle() {
+          if (slowTimer !== null) env.clearTimeout(slowTimer);
+          if (counted) { counted = false; slowOff(); }
+        }
         var timer = env.setTimeout(function () {
           delete pending[id];
+          settle();
           reject(fail("timeout", "Govbot did not answer '" + type + "' in time."));
         }, ms || timeoutMs);
-        pending[id] = { resolve: resolve, reject: reject, timer: timer };
+        pending[id] = { resolve: resolve, reject: reject, timer: timer, settle: settle };
         try {
           env.post(msg);
         } catch (e) {
           env.clearTimeout(timer);
           delete pending[id];
+          settle();
           reject(fail("no-host", "This page is not running inside Govbot."));
         }
       });
@@ -63,6 +103,7 @@
       if (!p) return; // unknown or already timed out
       env.clearTimeout(p.timer);
       delete pending[msg.id];
+      p.settle();
       if (msg.ok === true) p.resolve(msg.result);
       else {
         var er = msg.error || {};
