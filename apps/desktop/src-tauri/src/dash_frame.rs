@@ -457,8 +457,11 @@ pub const WITHHOLD_SETTINGS_FROM_UNTRUSTED: bool = true;
 /// Whether WKWebView behind the dead proxy has passed the frame check on a real Mac
 /// (`dash-frame-mac` in desktop-release.yml, or `tests/dash_ipc_dns.sh` on Sartaj's Mac). This one
 /// line both counts the Mac as cleared and makes that CI job fail the build instead of warning:
-/// the job reads it from this file.
-pub const MAC_PROVEN: bool = false;
+/// the job reads it from this file. Proven by #561's run 49385329269 (macOS 26, 2026-12-14): on the
+/// runner's address, with a listening proxy and with the dead one, nothing went direct and no
+/// dashboard name was looked up. Loopback is the exception: WKWebView sends 127.0.0.1 around its
+/// proxy, so a dashboard's preconnect can still open a connection to this machine (DASHBOARDS.md).
+pub const MAC_PROVEN: bool = true;
 
 /// Engines where nothing we know of gets past the CSP. Linux: WebKitGTK's WebRTC off, the dead
 /// proxy for preconnect, srcdoc children stopped; `tests/dash_ipc.rs` fails there if a

@@ -295,9 +295,14 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
     `BrowserExecutableFolder` policy (`dash_frame::webview2_overridden`).
 
   - on macOS 14 and up WKWebView's data store gets the same dead proxy before any window exists
-    (`dash_frame::engine_guard`), not yet proven on a Mac (the `dash-frame-mac` CI job and
-    `tests/dash_ipc_dns.sh` decide; `MAC_PROVEN` in `dash_frame.rs` records it). macOS 13 and
-    older have no WKWebView proxy and stay uncleared.
+    (`dash_frame::engine_guard`), with failover to direct connections off, and WebKit's DNS
+    prefetching off (its preference and its `LinkDNSPrefetchEnabled` feature, both private API:
+    Govbot Desktop is downloaded directly, not from the App Store). Proven on macOS CI
+    (`dash-frame-mac`, which now fails the build if it stops passing; `MAC_PROVEN` in
+    `dash_frame.rs`). One gap: WKWebView sends loopback (127.0.0.1, localhost) around its proxy,
+    so a dashboard's preconnect can still open a connection to a port on the person's own
+    machine; that tells nothing to the outside. macOS 13 and older have no WKWebView proxy, and
+    a WebKit without those DNS switches is not trusted either: both stay uncleared.
 
   Until the Mac is cleared (`dash_frame::engine_cleared`), a dashboard's preconnect there may
   open a connection and have its host name looked up. What a dashboard could send that way:
