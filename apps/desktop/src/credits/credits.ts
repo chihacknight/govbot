@@ -57,3 +57,17 @@ export function badgeText(k: CreditKind): string {
   const names = c.links.map((l, i) => (i === 0 && c.badge.text ? c.badge.text : l.text));
   return `${c.badge.lead} ${names[0]}${names.length > 1 ? ` (${names.slice(1).join(", ")})` : ""}`;
 }
+
+/** Which credit a catalog gets, by its id: a state's legislation (and Congress) is Open States',
+ *  and the other catalogs are each credited to who they come from. One place, so Settings and
+ *  the Add confirmation never differ. */
+export function creditKindOfCatalog(id: string): CreditKind | null {
+  if (id.startsWith("legislation-")) return "states";
+  return ({ "chi-council": "chicago", "federal-executive-orders": "execOrders", "fec-donors": "money" } as Record<string, CreditKind>)[id] ?? null;
+}
+
+/** Who gathered it, as a phrase after "from": "Open States", "the Federal Register", "FEC.gov". */
+export function creditSource(k: CreditKind): string {
+  const c = CREDITS[k];
+  return `${/ the$/.test(c.badge.lead) ? "the " : ""}${c.badge.text ?? c.links[0].text}`;
+}

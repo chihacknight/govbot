@@ -183,3 +183,13 @@ test("a download is confirmed first: which catalog, its size, and that it covers
   const live = item({ catalogs: [{ id: "f", title: "Campaign money", required: true, installed: false, live: true }] });
   assert.equal(confirmLine(live), "");
 });
+
+test("the Add confirmation credits catalogs in Settings' own words", async () => {
+  const { creditName } = await import("../src/dashboards/browse.ts");
+  const h = (id) => ({ id, title: id, required: true, installed: false, live: false, large: false, repos: [] });
+  assert.equal(creditName(h("legislation-il")), "Open States");
+  assert.equal(creditName(h("chi-council")), "DataMade");
+  assert.equal(creditName(h("federal-executive-orders")), "the Federal Register");
+  assert.equal(creditName(h("fec-donors")), "FEC.gov");
+  assert.equal(creditName(h("something-else")), null);
+});
