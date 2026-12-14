@@ -23,7 +23,7 @@ ART = ROOT / "docs/src/dashboard/assets/govbot/govbot-chicago.webp"
 SIZE = (1200, 630)
 
 NAME = "Govbot"
-TITLE = ["Audit your", "Government"]
+TITLE = ["Audit Your", "Government"]
 VALUES = ["Data You Can Trust", "P2P Citizen Powered", "Ethical AI"]
 FOOT = "getgovbot.org  ·  An open civic data project from ChiHackNight"
 
