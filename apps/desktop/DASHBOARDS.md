@@ -205,6 +205,8 @@ already publish (`schemas/*.data.json`). Every dataset uses the standard fields 
   when every one of them is cloned. `coverage` says which repos it names: `current-session` (the
   current session's; earlier sessions are other repos, listed under `distribution`) or
   `earlier-sessions` (a place with no current-session repo yet lists its earlier-session repos).
+  `earlier_repos` (with `current-session`, when there are any) names the earlier sessions' repos;
+  with all of them cloned the catalog counts as installed, as those (section 3).
   Bills and votes are read from every cloned repo of the place, so once earlier sessions are
   downloaded too, a query returns them as well, and the copy's `holds` says so ("104th and
   earlier sessions"; section 3). `kind: zip`: one archive at

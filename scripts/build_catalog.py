@@ -324,6 +324,9 @@ def legislation_dataset(j, config, legislatures, updated, path_pattern):
         "types": ["bills", "votes", "people"],
         "repos": [r["repo"] for r in current],
         "coverage": "earlier-sessions" if only_earlier else "current-session",
+        # The earlier sessions' repos, as data (Govbot Desktop's `legislation_status` and the MCP
+        # count the catalog installed when all of these are cloned, as those sessions).
+        **({"earlier_repos": earlier} if (earlier := [r["repo"] for r in j["repos"] if r["status"] in ("history", "archive")]) and not only_earlier else {}),
         "x-filesystem-path": path_pattern.replace("{country_code}", "us").replace(
             "{jurisdiction_code}", code).replace("{session_id}", "{session}"),
     }

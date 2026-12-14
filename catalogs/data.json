@@ -64,6 +64,9 @@
           "govbot-data/ak-34"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/ak-legislation-data"
+        ],
         "x-filesystem-path": "country:us/state:ak/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -222,6 +225,12 @@
           "govbot-data/ar-2027"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/ar-legislation-data",
+          "govbot-archive/ar-2025",
+          "govbot-archive/ar-2026f",
+          "govbot-archive/ar-2026s1"
+        ],
         "x-filesystem-path": "country:us/state:ar/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -300,6 +309,11 @@
           "govbot-data/az-58th-1st-regular"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/az-legislation-data",
+          "govbot-archive/az-57th-1st-regular",
+          "govbot-archive/az-57th-2nd-regular"
+        ],
         "x-filesystem-path": "country:us/state:az/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -379,6 +393,10 @@
           "govbot-data/ca-20272028"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/ca-legislation-data",
+          "govbot-archive/ca-20252026-special-session-1"
+        ],
         "x-filesystem-path": "country:us/state:ca/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -594,6 +612,9 @@
           "govbot-data/dc-26"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/dc-legislation-pre-fresh-2026-12-12"
+        ],
         "x-filesystem-path": "country:us/state:dc/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -743,6 +764,12 @@
           "govbot-data/fl-2027"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/fl-legislation-data",
+          "govbot-archive/fl-2026",
+          "govbot-archive/fl-2026d",
+          "govbot-archive/fl-2026f"
+        ],
         "x-filesystem-path": "country:us/state:fl/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -868,6 +895,9 @@
           "govbot-data/gu-38th"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/gu-legislation-pre-fresh-2026-12-12"
+        ],
         "x-filesystem-path": "country:us/state:gu/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -1002,6 +1032,9 @@
           "govbot-data/ia-2025-2026"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/ia-legislation-data"
+        ],
         "x-filesystem-path": "country:us/state:ia/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -1136,6 +1169,9 @@
           "govbot-data/il-104th"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/il-legislation-data"
+        ],
         "x-filesystem-path": "country:us/state:il/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -1214,6 +1250,11 @@
           "govbot-data/in-2027"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/in-legislation-data",
+          "govbot-archive/in-2025",
+          "govbot-archive/in-2026"
+        ],
         "x-filesystem-path": "country:us/state:in/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -1483,6 +1524,9 @@
           "govbot-data/ma-194th"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/ma-legislation-data"
+        ],
         "x-filesystem-path": "country:us/state:ma/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -1617,6 +1661,9 @@
           "govbot-data/me-133"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/me-legislation-data"
+        ],
         "x-filesystem-path": "country:us/state:me/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -1679,6 +1726,9 @@
           "govbot-data/mi-2025-2026"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/mi-legislation-pre-fresh-2026-12-12"
+        ],
         "x-filesystem-path": "country:us/state:mi/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -1894,6 +1944,9 @@
           "govbot-data/mp-24"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/mp-legislation-pre-fresh-2026-12-12"
+        ],
         "x-filesystem-path": "country:us/state:mp/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -1988,6 +2041,13 @@
           "govbot-data/ms-20262e"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/ms-legislation-data",
+          "govbot-archive/ms-2025",
+          "govbot-archive/ms-20251e",
+          "govbot-archive/ms-2026",
+          "govbot-archive/ms-20261e"
+        ],
         "x-filesystem-path": "country:us/state:ms/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -2058,6 +2118,10 @@
           "govbot-data/mt-2027"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/mt-legislation-data",
+          "govbot-archive/mt-2025"
+        ],
         "x-filesystem-path": "country:us/state:mt/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -2128,6 +2192,10 @@
           "govbot-data/nc-2025"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/nc-legislation-data",
+          "govbot-archive/nc-2025e1"
+        ],
         "x-filesystem-path": "country:us/state:nc/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -2244,6 +2312,9 @@
           "govbot-data/ne-109"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/ne-legislation-data"
+        ],
         "x-filesystem-path": "country:us/state:ne/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -2387,6 +2458,9 @@
           "govbot-data/nj-222"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/nj-legislation-pre-fresh-2026-12-12"
+        ],
         "x-filesystem-path": "country:us/state:nj/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -2547,6 +2621,10 @@
           "govbot-data/nv-84"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/nv-legislation-data",
+          "govbot-archive/nv-2025special36"
+        ],
         "x-filesystem-path": "country:us/state:nv/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -2609,6 +2687,9 @@
           "govbot-data/ny-2025-2026"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/ny-legislation-data"
+        ],
         "x-filesystem-path": "country:us/state:ny/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -2671,6 +2752,9 @@
           "govbot-data/oh-136"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/oh-legislation-pre-fresh-2026-12-12"
+        ],
         "x-filesystem-path": "country:us/state:oh/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -2749,6 +2833,11 @@
           "govbot-data/ok-2027"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/ok-legislation-data",
+          "govbot-archive/ok-2025",
+          "govbot-archive/ok-2026"
+        ],
         "x-filesystem-path": "country:us/state:ok/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -2892,6 +2981,9 @@
           "govbot-data/pa-2025-2026"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/pa-legislation-pre-fresh-2026-12-12"
+        ],
         "x-filesystem-path": "country:us/state:pa/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -2954,6 +3046,9 @@
           "govbot-data/pr-2025-2028"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/pr-legislation-data"
+        ],
         "x-filesystem-path": "country:us/state:pr/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -3248,6 +3343,11 @@
           "govbot-data/tn-115"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/tn-legislation-data",
+          "govbot-archive/tn-114s1",
+          "govbot-archive/tn-114s2"
+        ],
         "x-filesystem-path": "country:us/state:tn/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -3334,6 +3434,12 @@
           "govbot-data/tx-90r"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/tx-legislation-data",
+          "govbot-archive/tx-891",
+          "govbot-archive/tx-892",
+          "govbot-archive/tx-89r"
+        ],
         "x-filesystem-path": "country:us/state:tx/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -3395,6 +3501,9 @@
           "govbot-data/usa-119"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/usa-legislation-pre-fresh-2026-12-12"
+        ],
         "x-filesystem-path": "country:us/state:usa/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -3572,6 +3681,11 @@
           "govbot-data/va-2027"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/va-legislation-data",
+          "govbot-archive/va-2025",
+          "govbot-archive/va-2026"
+        ],
         "x-filesystem-path": "country:us/state:va/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -3634,6 +3748,9 @@
           "govbot-data/vi-36"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/vi-legislation-pre-fresh-2026-12-12"
+        ],
         "x-filesystem-path": "country:us/state:vi/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -3812,6 +3929,10 @@
           "govbot-data/wi-2025"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/wi-legislation-data",
+          "govbot-archive/wi-2026s1"
+        ],
         "x-filesystem-path": "country:us/state:wi/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -3962,6 +4083,11 @@
           "govbot-data/wy-2027"
         ],
         "coverage": "current-session",
+        "earlier_repos": [
+          "govbot-history/wy-legislation-data",
+          "govbot-archive/wy-2025",
+          "govbot-archive/wy-2026"
+        ],
         "x-filesystem-path": "country:us/state:wy/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },

@@ -27,7 +27,7 @@ TYPE_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 REPO_RE = re.compile(r"^[^/\s]+/[^/\s]+$")
 KINDS = ["git", "zip", "live"]
 KEYS = ["fec"]
-ALLOWED = {"kind", "types", "repos", "coverage", "x-filesystem-path", "size_bytes", "needs_key", "ttl_hours"}
+ALLOWED = {"kind", "types", "repos", "earlier_repos", "coverage", "x-filesystem-path", "size_bytes", "needs_key", "ttl_hours"}
 COVERAGES = ["current-session", "earlier-sessions"]
 REQUIRED_IDS = ["chi-council", "federal-executive-orders", "fec-donors", "il-elections"]
 # The schema lists these as required, but the POD v1.1 spec (DCAT-US) requires them of US federal
@@ -129,6 +129,14 @@ def govbot_problems(ds, where):
             out.append(f"{where}: kind git needs a non-empty x-govbot.repos list of 'owner/name' strings")
     elif "repos" in x:
         out.append(f"{where}: x-govbot.repos only belongs on kind git")
+    earlier = x.get("earlier_repos")
+    if earlier is not None:
+        if kind != "git":
+            out.append(f"{where}: x-govbot.earlier_repos only belongs on kind git")
+        elif not isinstance(earlier, list) or not earlier or not all(isinstance(r, str) and REPO_RE.match(r) for r in earlier):
+            out.append(f"{where}: x-govbot.earlier_repos must be a non-empty list of 'owner/name' strings")
+        elif set(earlier) & set(repos or []):
+            out.append(f"{where}: x-govbot.earlier_repos can't repeat a repo from repos")
     if "coverage" in x:
         if x["coverage"] not in COVERAGES:
             out.append(f"{where}: x-govbot.coverage must be one of {COVERAGES}")
