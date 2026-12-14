@@ -1091,7 +1091,7 @@ with federal seat labels from `_federal_area` — "U.S. House · NY-7", "U.S. Ho
 "ND-AL"), "U.S. Senate · Indiana" — so federal sponsors show party + seat too. Offline-tested in
 `scripts/test_build_people_roster.py`. The same script's `--by-district docs/src/roster` also writes a
 **per-seat roster** — `roster/<state>.json` and `us.json`, current roles only, `{schema, state, generated_at,
-people:[{ocd_person, name, given, family, other_names, party, chamber, district, start, bioguide?}]}`
+people:[{ocd_person, name, given, family, other_names, party, chamber, district, start, end?, bioguide?}]}`
 (Congress adds `state`, and `district` is the House number / "at-large" / null for a senator) — a
 `.gitignore`d build artifact published at `…/govbot/roster/<state>.json`, restored on the fast path by the
 built-data cache, and downloaded by `govbot roster --state <code>` (ETag-cached, `actions/govbot/src/roster.rs`). **Executive roster**: `roster/executive/<code>.json` (`us` = President and Vice President; a state's file also holds its cities' officers with `place` "chi"), `{schema, state, generated_at, officials:[{office, label, level, place, name, given, family, party, start, end, source_url, source_note, checked?}]}`, built by `scripts/build_executive_roster.py` from Open States `data/<state>/executive` and `municipalities`, congress-legislators `executive.json` and the checked-in `scripts/executive_extra.yml` (offices no open roster has; each entry links the office's own page and a `checked` date, and drops out when its `end` passes, so recheck it then), fetched by the same `govbot roster` (404 = "none published yet", not an error). `govbot audit` adds `executives` (no grade: only `did` items the records show for the office, each cited).

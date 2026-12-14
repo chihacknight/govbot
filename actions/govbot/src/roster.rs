@@ -43,6 +43,10 @@ pub struct Person {
     pub state: Option<String>,
     #[serde(default)]
     pub start: String,
+    /// The last day of the term, when the roster gives it (Chicago's does: past today when the
+    /// source hasn't recorded the next term yet and the build kept the last one).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub end: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bioguide: Option<String>,
 }

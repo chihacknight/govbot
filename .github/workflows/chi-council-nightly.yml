@@ -111,13 +111,20 @@ jobs:
       # Every night, built or not: the city's list can change when DataMade's file doesn't (an
       # appointment; the new council seated in May 2027). Reports differences only (a warning and
       # the job summary); it never edits the roster or fails the job over a difference.
+      # A check that can't run (the Data Portal down, no published roster) is a warning too: the
+      # data was built and published all the same, so it doesn't turn the run red.
       - name: Compare the alderpersons with the city's list (Data Portal htai-wnw4)
         if: ${{ !cancelled() }}
         run: |
           roster="$RUNNER_TEMP/pack/roster/chi.json"
           if [ ! -f "$roster" ]; then
-            gh release download "$RELEASE_TAG" -p chi-data.zip -D "$RUNNER_TEMP/published" --clobber
-            unzip -o -q "$RUNNER_TEMP/published/chi-data.zip" roster/chi.json -d "$RUNNER_TEMP/published"
             roster="$RUNNER_TEMP/published/roster/chi.json"
+            gh release download "$RELEASE_TAG" -p chi-data.zip -D "$RUNNER_TEMP/published" --clobber \
+              && unzip -o -q "$RUNNER_TEMP/published/chi-data.zip" roster/chi.json -d "$RUNNER_TEMP/published" \
+              || echo "::warning title=Chicago roster check skipped::could not read the published roster/chi.json"
           fi
-          python3 scripts/check_chi_alders.py --roster "$roster"
+          status=0
+          [ -f "$roster" ] && { python3 scripts/check_chi_alders.py --roster "$roster" || status=$?; }
+          if [ "$status" != 0 ]; then
+            echo "::warning title=Chicago roster check skipped::the comparison with the city's Ward Offices list did not run (exit $status); see the log above"
+          fi

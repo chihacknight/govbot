@@ -65,6 +65,7 @@
         "district": { "type": ["string", "null"], "description": "null for a U.S. senator." },
         "state": { "type": "string", "pattern": "^[a-z]{2}$" },
         "start": { "type": "string" },
+        "end": { "type": "string", "description": "Last day of the term, when the roster gives it (Chicago's alderpersons). Absent otherwise. Past today when the source hasn't recorded the next term yet." },
         "bioguide": { "type": ["string", "null"] },
         "photo_url": { "type": ["string", "null"], "description": "Official photo if known (bioguide for Congress); null otherwise. Never fetched by govbot." }
       }

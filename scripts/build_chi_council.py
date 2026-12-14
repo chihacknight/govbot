@@ -325,7 +325,9 @@ def warn_held_over(alders: list[dict], today: str) -> None:
     gh = os.environ.get("GITHUB_ACTIONS") == "true"
     print(head, file=sys.stderr)
     for line in lines:
-        print(f"::warning title=Chicago roster kept an ended term::{line}" if gh else f"warning: {line}", file=sys.stderr)
+        # Escaped as GitHub's workflow commands need (%, CR, LF), so a name can't end the command.
+        msg = line.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::warning title=Chicago roster kept an ended term::{msg}" if gh else f"warning: {line}", file=sys.stderr)
     if gh and os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
             f.write("### :warning: Chicago roster: DataMade is behind\n\n" + head + "\n\n" + "".join(f"- {x}\n" for x in lines))

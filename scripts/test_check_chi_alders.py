@@ -41,6 +41,10 @@ def test_a_new_alderperson_or_a_missing_ward_is_reported():
     assert m.compare({"people": [person(27, "Ann Burnett", "Ann", "Burnett")]}, [{"ward": "27", "alderman": "Burnett, Walter R."}]) != []
 
 
+def test_a_name_cannot_end_the_warning_or_start_another():
+    assert m.gh_escape("Ward 1: Ann%\r\n::error::x") == "Ward 1: Ann%25%0D%0A::error::x"
+
+
 def test_the_command_reports_and_never_fails_on_a_difference():
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)

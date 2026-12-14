@@ -26,6 +26,12 @@ PORTAL_URL = "https://data.cityofchicago.org/resource/htai-wnw4.json?$select=war
 SUFFIXES = {"jr", "sr", "ii", "iii", "iv"}
 
 
+def gh_escape(text: str) -> str:
+    """A GitHub Actions workflow command's message: %, CR and LF escaped, so a name can't end the
+    command early or start another."""
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
 def words(text: str) -> list[str]:
     text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
     text = re.sub(r"['’`]", "", text)  # O'Shea -> oshea
@@ -82,7 +88,7 @@ def main() -> int:
     diffs = compare(roster, portal)
     gh = os.environ.get("GITHUB_ACTIONS") == "true"
     for d in diffs:
-        print(f"::warning title=Chicago roster differs from the city's list::{d}" if gh else d)
+        print(f"::warning title=Chicago roster differs from the city's list::{gh_escape(d)}" if gh else d)
     summary = (f"{len(diffs)} ward(s) differ from the city's Ward Offices list (Data Portal htai-wnw4)." if diffs
                else "All 50 wards match the city's Ward Offices list (Data Portal htai-wnw4).")
     print(summary)

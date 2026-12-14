@@ -32,8 +32,9 @@ repos/chi-legislation/country:us/state:il/place:chicago/sessions/2023-2027/bills
     action_logs.jsonl      one line per action
     vote_event_logs.jsonl  one line per vote, with each alderperson's vote
 wards/chicago.geojson      the 50 wards, each with its alderperson
-roster/chi.json           the alderpersons, in Govbot's roster format, with the
-                           start and end of each one's term
+roster/chi.json           the alderpersons, in Govbot's roster format, with when
+                           each took the seat (empty when the records can't say) and
+                           the end of the term
 ```
 
 Files follow govbot's `vote_event_log` and `action_log` schemas. Votes name the
