@@ -62,9 +62,9 @@ def build(out: Path = OUT) -> None:
            "-font", serif, "-fill", TEXT, "-pointsize", "72", "-annotate", "-310+410", NAME,
            "-font", sans_bold, "-fill", BLUE_HI, "-pointsize", "32", "-annotate", "-310+505", "getgovbot.org",
            "-gravity", "NorthWest",
-           "-font", serif, "-fill", TEXT, "-pointsize", "80", "-interline-spacing", "-8", "-annotate", "+620+112", "\n".join(TITLE), "-interline-spacing", "0",
-           "-fill", "#2A3A5C", "-draw", "rectangle 622,335 1080,336",
-           "-font", sans, "-fill", "#C9D1E0", "-pointsize", "28", "-interline-spacing", "14", "-annotate", "+622+365", "\n".join(VALUES), "-interline-spacing", "0",
+           "-font", serif, "-fill", TEXT, "-pointsize", "80", "-interline-spacing", "-8", "-annotate", "+620+104", "\n".join(TITLE), "-interline-spacing", "0",
+           "-fill", "#2A3A5C", "-draw", "rectangle 622,332 1080,333",
+           "-font", sans, "-fill", "#C9D1E0", "-pointsize", "34", "-interline-spacing", "12", "-annotate", "+622+360", "\n".join(VALUES), "-interline-spacing", "0",
            "-strip", "-colors", "256", "-define", "png:compression-level=9", f"PNG8:{out}"]
     subprocess.run(cmd, check=True)
 
