@@ -34,6 +34,9 @@ SDK = ROOT / "apps" / "desktop" / "dashboards" / "sdk"
 
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 RESERVED = {"for-you", "explore"}
+# Control and format characters the app removes from a name before it counts it (dash_frame::clean_text).
+INVISIBLE = re.compile("[\x00-\x1f\x7f-\x9f\u00ad\u0600-\u0605\u061c\u06dd\u070f\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\U000110bd\U0001d173-\U0001d17a\U000e0001\U000e0020-\U000e007f]")
+MAX_NAME = 40
 BUILT_IN_KEYS = {"foryou", "explore", "settings", "add"}
 # Look-alikes folded to the Latin letter they pass for: the same fold as dash_frame.rs `name_key`,
 # create.ts and actions/mcp/src/dashboards.ts, all held to apps/desktop/dashboards/name-rule-cases.json.
@@ -111,8 +114,10 @@ def entry_for(folder, known_catalogs):
         problems.append(f"{where}: manifest id {ident!r} must equal the folder name")
     if not isinstance(ident, str) or not ID_RE.match(ident) or ident in RESERVED:
         problems.append(f"{where}: id must match {ID_RE.pattern} and not be reserved")
+    # The name as the app counts it: invisible characters removed, trimmed, characters (not UTF-16 units).
     name = m.get("name") if isinstance(m.get("name"), str) else ""
-    if not name.strip() or len(name) > 40 or is_built_in_name(name):
+    shown = INVISIBLE.sub("", name).strip()
+    if not shown or len(shown) > MAX_NAME or is_built_in_name(shown):
         problems.append(f"{where}: name must be 1 to 40 characters and not a built-in tab name")
     cats = []
     for c in m.get("catalogs") or []:

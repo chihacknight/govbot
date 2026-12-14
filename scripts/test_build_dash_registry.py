@@ -105,6 +105,18 @@ class Registry(unittest.TestCase):
         for n in cases["allowed"]:
             self.assertFalse(b.is_built_in_name(n), n)
 
+    def test_a_name_is_counted_as_the_app_counts_it(self):
+        """Invisible characters and trimming don't count toward the 40; look-alikes of a built-in tab are refused."""
+        for name, ok in [("x" * 40, True), ("x" * 40 + "\u200b\u00ad ", True), ("x" * 41, False), ("\u200b ", False), ("For\u00a0You", False), ("\u00e9" * 40, True)]:
+            d = Path(tempfile.mkdtemp())
+            self.addCleanup(shutil.rmtree, d, True)
+            f = d / "housing"
+            f.mkdir()
+            (f / "index.html").write_text("<p>x</p>")
+            (f / "dashboard.json").write_text(json.dumps({"id": "housing", "name": name, "version": "0.1.0", "description": "d", "entry": "index.html", "bridge": 1, "catalogs": []}))
+            _, problems = b.entry_for(f, set())
+            self.assertEqual(not any("name must be" in p for p in problems), ok, (name, problems))
+
     def test_dot_names_are_not_listed(self):
         entry, problems = b.entry_for(self.folder(extra=[(".DS_Store", "x"), (".git/config", "x")]), KNOWN)
         self.assertEqual(problems, [])
