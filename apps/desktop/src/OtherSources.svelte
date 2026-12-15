@@ -108,7 +108,7 @@
               Not on this computer.
             {/if}
           </div>
-          <Credit kind="chicago" badge />
+          <Credit kind="chicago" badge logo />
         </div>
         <div class="src-actions">
           {#if removing || downloading}
@@ -137,7 +137,7 @@
               Not fetched yet.
             {/if}
           </div>
-          <Credit kind="execOrders" badge />
+          <Credit kind="execOrders" badge logo />
         </div>
         <div class="src-actions">
           {#if refreshing}
@@ -158,7 +158,7 @@
               Nothing saved yet. It is fetched when you open a politician's Money.
             {/if}
           </div>
-          <Credit kind="money" badge />
+          <Credit kind="money" badge logo />
           <div class="src-credit">Each answer is kept a week.</div>
         </div>
       </li>
