@@ -512,10 +512,11 @@ pub fn proxy_set() -> bool {
 /// one isn't counted as cleared. Raise it, never lower it, when a check passes on a newer one only.
 pub const WEBVIEW2_PROVEN: &str = "158.0.4370.61";
 
-/// Whether a WebView2 version (`158.0.4370.61`, as WebView2 reports it, maybe with a channel name
-/// after a space) is at least [`WEBVIEW2_PROVEN`]. Unknown or unreadable is not.
+/// Whether a WebView2 version (`158.0.4370.61`, as WebView2 reports it) is at least
+/// [`WEBVIEW2_PROVEN`]. Unknown or unreadable is not, and neither is a preview channel's (WebView2
+/// adds its name, `160.0.1.0 canary`): CI proves only the stable Evergreen runtime.
 pub fn webview2_new_enough(version: Option<&str>) -> bool {
-    let parts = |v: &str| -> Option<Vec<u32>> { v.split_whitespace().next()?.split('.').map(|n| n.parse().ok()).collect() };
+    let parts = |v: &str| -> Option<Vec<u32>> { v.split('.').map(|n| n.parse().ok()).collect() };
     match (version.and_then(parts), parts(WEBVIEW2_PROVEN)) {
         (Some(v), Some(min)) if v.len() == min.len() => v >= min,
         _ => false,
@@ -536,8 +537,8 @@ pub fn webview2_version() -> Option<String> {
 /// were tested on, or the channel it comes from: an environment variable that is set at all (an
 /// empty value too: WebView2 reads it) or a WebView2 policy (HKLM or HKCU
 /// `SOFTWARE\Policies\Microsoft\Edge\WebView2\<name>`, any value). The switches themselves
-/// held against the browser-arguments variable and the per-user policy on the CI runner
-/// (`reports/windows/q55-notes.md`); they are counted anyway until each is shown to hold.
+/// held against the browser-arguments variable and the per-user policy on the CI runner (#561,
+/// runs 49398349666 and 49404664337); they are counted anyway until each is shown to hold.
 pub fn webview2_overrides(env: &dyn Fn(&str) -> bool, policy: &dyn Fn(&str) -> bool) -> Vec<&'static str> {
     const ENV: [&str; 5] = [
         "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
@@ -710,7 +711,9 @@ pub fn engine_switches_through(app: &tauri::App, proxy: &str, dev: bool) {
         }
     };
     if cfg!(not(any(target_os = "linux", target_os = "macos"))) || windows.is_empty() {
-        // Windows: the switches are the window's launch arguments, in place before it loaded.
+        // Windows: the switches are the window's launch arguments, in place before it loaded. Read
+        // what could replace them, and the runtime's version, now, as WebView2 does at its start.
+        let _ = webview2_overridden();
         mark_switched();
     }
     #[cfg(target_os = "linux")]
@@ -1459,21 +1462,22 @@ mod tests {
         }
         // CI's runner has none and a runtime at least the proven one, so there Windows counts as
         // cleared: this fails the build if the runner's WebView2 is older than WEBVIEW2_PROVEN.
+        // (A WebView2 older than WEBVIEW2_PROVEN, or any WEBVIEW2_* variable, fails it on a dev machine too.)
         if cfg!(windows) {
-            assert!(engine_cleared());
+            assert!(engine_cleared(), "WebView2 {:?}, proven {WEBVIEW2_PROVEN}; outside the app: {:?}", webview2_version(), webview2_overridden());
         }
     }
 
     #[test]
     fn only_a_webview2_at_least_the_proven_one_counts() {
         assert!(webview2_new_enough(Some(WEBVIEW2_PROVEN)));
-        for newer in ["158.0.4370.62", "158.1.0.0", "159.0.0.0", "200.0.1.2 beta"] {
+        for newer in ["158.0.4370.62", "158.1.0.0", "159.0.0.0"] {
             assert!(webview2_new_enough(Some(newer)), "{newer}");
         }
         for older in ["158.0.4370.60", "157.9.9999.99", "99.0.1150.38"] {
             assert!(!webview2_new_enough(Some(older)), "{older}");
         }
-        for unreadable in [None, Some(""), Some("158.0.4370"), Some("158.x.0.0"), Some("canary")] {
+        for unreadable in [None, Some(""), Some("158.0.4370"), Some("158.x.0.0"), Some("canary"), Some("200.0.1.2 beta"), Some("160.0.1.0 canary")] {
             assert!(!webview2_new_enough(unreadable), "{unreadable:?}");
         }
     }
