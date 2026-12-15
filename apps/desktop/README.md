@@ -12,7 +12,12 @@ you choose (the bar under the header: **Change…**, **Show in Finder**).
 2. **Explore**: search and browse the bills you downloaded (map, list, bills, topics, people).
 3. **Settings**: **Connect Claude** (one click for Claude Code or Claude Desktop) and **Data**
    (what Govbot has in the folder, one Download per state; the archive sits behind **Other
-   versions**), plus a coming-soon "Contribute your computer".
+   versions**), plus a coming-soon "Contribute your computer". **Your issues**
+   (`src/settings/YourIssues.svelte`) lists each issue the person signed up for, what it means in
+   words (its description and keywords, or their own words, and the version changed on this
+   computer when there is one), and an **Improve tagging** button per issue: the same hand-off to
+   Claude as Home's (see "Home: improve tagging quality"). It says what an issue is about, never a
+   side.
 
 There is nothing else to install: no Node, no Rust, no terminal.
 
