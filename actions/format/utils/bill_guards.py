@@ -18,6 +18,15 @@ return a bill with a field empty that was filled the night before. Two guards:
     actions/openstates-scrape-audits/ to read. The file is removed on a night
     nothing fires. The run goes on: guard (a) has already kept the data.
 
+(d) vote keys: signs that a state's vote dedupe_key stopped meaning one roll call
+    (log_jsonl.vote_key_finding: keys renamed on the same website, or a key that now
+    names another vote) print a ::warning:: and go to
+    .windycivi/errors/vote_key_changes.json, kept 7 days so the daily audit
+    (daily-scraper-error-digest.py) sees them whenever it runs. At most 50 per kind
+    per night, plus one {"kind", "more": n} entry for the rest (a state-wide rename
+    would otherwise commit thousands). Readers count votes
+    by dedupe_key, so either one miscounts until the rule learns the new keys.
+
 Guard (b), whitespace-only description changes, is in merge_actions
 (processing_tracker.py), which matches actions the way the action log does.
 """
@@ -26,6 +35,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -60,6 +70,9 @@ FIELD_REGRESSION_THRESHOLD = (0.5, 20)  # (share of the bills that had it, minim
 
 KEPT_FILE = "kept_empty_fields.json"
 REGRESSION_FILE = "field_regressions.json"
+VOTE_KEY_FILE = "vote_key_changes.json"
+VOTE_KEY_NIGHTS = 7  # how long a vote key finding stays in the file
+VOTE_KEY_CAP = 50  # findings kept per kind per night; the rest are counted in one "more" entry
 
 
 def is_empty(value: Any) -> bool:
@@ -93,6 +106,8 @@ class BillGuards:
         self.state = state
         self.kept_path = Path(errors_folder) / KEPT_FILE
         self.regression_path = Path(errors_folder) / REGRESSION_FILE
+        self.vote_key_path = Path(errors_folder) / VOTE_KEY_FILE
+        self.vote_keys: list[dict[str, Any]] = []  # filled by append_votes
         # The scrape's commit time names the night, so a re-run of the same
         # scrape writes the same files.
         self.night = first_seen
@@ -157,4 +172,30 @@ class BillGuards:
                 f"{r['bills_had']} {r['state'].upper()} bills that had it. Last night's values were kept."
             )
         _write_or_remove(self.regression_path, found)
-        return {"kept": dict(self.lost), "regressions": found}
+
+        for kind, n in sorted(Counter(f["kind"] for f in self.vote_keys).items()):
+            print(
+                f"::warning::Vote keys: {n} {self.state.upper()} vote(s) tonight show {kind} "
+                f"(see .windycivi/errors/{VOTE_KEY_FILE}). Votes may be counted twice or merged."
+            )
+        _write_or_remove(self.vote_key_path, self._vote_key_entries())
+        return {"kept": dict(self.lost), "regressions": found, "vote_keys": list(self.vote_keys)}
+
+    def _vote_key_entries(self) -> list[dict[str, Any]]:
+        """This run's vote key findings plus every other run's from the last
+        VOTE_KEY_NIGHTS days. A re-run of the same scrape (the same `night`) replaces its own;
+        another run the same day, or a re-format of an older scrape, keeps the rest."""
+        night = self.night or datetime.now(timezone.utc).isoformat()
+        oldest = (datetime.now(timezone.utc).date() - timedelta(days=VOTE_KEY_NIGHTS)).isoformat()
+        try:
+            earlier = json.loads(self.vote_key_path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            earlier = []
+        kept = [e for e in earlier if isinstance(e, dict) and e.get("night") != night and str(e.get("night", ""))[:10] > oldest]
+        new: list[dict[str, Any]] = []
+        for kind, n in sorted(Counter(f["kind"] for f in self.vote_keys).items()):
+            found = [f for f in self.vote_keys if f["kind"] == kind]
+            new += [{**f, "state": self.state, "night": night} for f in found[:VOTE_KEY_CAP]]
+            if n > VOTE_KEY_CAP:
+                new.append({"kind": kind, "more": n - VOTE_KEY_CAP, "state": self.state, "night": night})
+        return sorted(kept + new, key=lambda e: json.dumps(e, sort_keys=True))
