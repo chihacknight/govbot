@@ -250,7 +250,8 @@ def main():
             runner_findings[code] = runner_issue
 
     lines = [f"# Daily scraper-error digest -- {today_str}", ""]
-    lines.append(f"Checked {len(active_states)} active states: {', '.join(active_states)}")
+    labels = [code for code, _ in active_scrapers]
+    lines.append(f"Checked {len(labels)} active scrapers: {', '.join(labels)}")
     lines.append("")
 
     lines.append(f"## Scrape failures today ({len(failure_findings)})")
