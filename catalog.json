@@ -1893,5 +1893,5 @@
       "download_url": null
     }
   ],
-  "credits": "State and federal legislation is gathered by the Open States scrapers (https://openstates.org, Plural); Chicago City Council by DataMade's chicago-council-scrapers, the engine behind Councilmatic (https://datamade.us). Please credit them when you reuse the data."
+  "credits": "State and federal legislation is gathered by the Open States scrapers (https://openstates.org, Plural); Chicago City Council by DataMade's chicago-council-scrapers, the engine behind Councilmatic (https://datamade.us), with its ward boundaries from the City of Chicago Data Portal (https://data.cityofchicago.org); executive orders by the Federal Register (https://www.federalregister.gov); campaign money by the FEC (https://www.fec.gov). Please credit them when you reuse the data."
 }
