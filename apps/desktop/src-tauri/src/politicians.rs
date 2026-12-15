@@ -613,7 +613,7 @@ pub async fn locate_address(address: String) -> Result<String, String> {
 /// stdin, not on the command line). Answers `{ward, near_line, note}`: ward "" when there is
 /// none; `note` says when the ward map isn't on this computer. The point is not kept.
 #[tauri::command]
-pub async fn locate_ward(app: AppHandle, state: String, lower: String, upper: String, cd: String, lat: f64, lon: f64) -> Result<String, String> {
+pub async fn locate_ward(state: String, lower: String, upper: String, cd: String, lat: f64, lon: f64) -> Result<String, String> {
     blocking(move || {
         if state != "il" {
             return Ok(r#"{"ward":"","near_line":false,"note":""}"#.to_string());
@@ -626,21 +626,10 @@ pub async fn locate_ward(app: AppHandle, state: String, lower: String, upper: St
                 valid_district(d)?;
             }
         }
-        let mut answer = reps_at(&lower, &upper, &cd, lat, lon)?;
-        // The ward map ships in the Chicago data file. Missing: fetch it (a job, shown as
-        // "Downloading Chicago City Council data") and look again, so the person never sees
-        // "the ward map is not on this computer".
-        let (mut fetched, mut failure) = (false, None);
-        if ward_map_missing(&answer) {
-            match crate::chi_data::download_job(&app, None) {
-                Ok(_) => {
-                    fetched = true;
-                    answer = reps_at(&lower, &upper, &cd, lat, lon)?;
-                }
-                Err(e) => failure = Some(e),
-            }
-        }
-        Ok(ward_result(&answer, fetched, failure.as_deref()))
+        // The ward map ships in the Chicago data file and isn't fetched here: the setup downloads
+        // that as its own step and asks again (`map_missing` says it should).
+        let answer = reps_at(&lower, &upper, &cd, lat, lon)?;
+        Ok(ward_result(&answer))
     })
     .await
 }
@@ -678,16 +667,15 @@ fn ward_note(reps: &Value) -> &str {
     reps["notes"].as_array().into_iter().flatten().filter_map(Value::as_str).find(|n| n.contains("ward map")).unwrap_or_default()
 }
 
-/// `ward_answer`, plus what the fetch did: `downloaded` when this lookup fetched the Chicago data,
-/// and a plain note (never the CLI's file-path one) when it couldn't.
-fn ward_result(reps: &Value, fetched: bool, failure: Option<&str>) -> String {
+/// `ward_answer`, plus `map_missing` when the ward map isn't here yet (then the note is empty:
+/// the person is never shown "not on this computer", the setup downloads the data and asks again).
+fn ward_result(reps: &Value) -> String {
     let mut v: Value = serde_json::from_str(&ward_answer(reps)).unwrap_or(Value::Null);
-    if let Some(e) = failure {
-        v["note"] = json!(format!("Couldn't download the Chicago ward map ({e}), so no ward was looked up. Look the address up again to try once more."));
-    } else if fetched && !v["ward"].as_str().unwrap_or_default().is_empty() {
+    let missing = ward_map_missing(reps);
+    if missing {
         v["note"] = json!("");
     }
-    v["downloaded"] = json!(fetched);
+    v["map_missing"] = json!(missing);
     v.to_string()
 }
 
@@ -719,20 +707,16 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_ward_map_is_fetched_and_never_shown_as_an_error() {
+    fn a_missing_ward_map_is_asked_for_not_shown_as_an_error() {
         let missing = json!({"location": {}, "notes": ["The Chicago ward map is not on this computer (/x/wards/chicago.geojson), so no ward was looked up."]});
         assert!(ward_map_missing(&missing));
-        // Found a ward, or no ward for another reason (outside Chicago): nothing to fetch.
+        let v: Value = serde_json::from_str(&ward_result(&missing)).unwrap();
+        assert_eq!((v["ward"].as_str(), v["note"].as_str(), v["map_missing"].as_bool()), (Some(""), Some(""), Some(true)));
+        // A ward found, or no ward for another reason (outside Chicago): nothing missing.
         assert!(!ward_map_missing(&json!({"location": {"ward": "42"}, "notes": []})));
         assert!(!ward_map_missing(&json!({"location": {}, "notes": []})));
-        // After the fetch: the ward, no note, and `downloaded`.
-        let after: Value = serde_json::from_str(&ward_result(&json!({"location": {"ward": "44", "ward_near_line": false}, "notes": []}), true, None)).unwrap();
-        assert_eq!((after["ward"].as_str(), after["note"].as_str(), after["downloaded"].as_bool()), (Some("44"), Some(""), Some(true)));
-        // A failed fetch says so plainly, without the file path.
-        let bad: Value = serde_json::from_str(&ward_result(&missing, false, Some("Couldn't reach the Chicago data"))).unwrap();
-        assert_eq!(bad["ward"], "");
-        let note = bad["note"].as_str().unwrap();
-        assert!(note.starts_with("Couldn't download the Chicago ward map (Couldn't reach the Chicago data)") && !note.contains("/x/wards"));
+        let ok: Value = serde_json::from_str(&ward_result(&json!({"location": {"ward": "44"}, "notes": []}))).unwrap();
+        assert_eq!((ok["ward"].as_str(), ok["map_missing"].as_bool()), (Some("44"), Some(false)));
     }
 
     #[test]

@@ -8,15 +8,16 @@ import type { StepDef } from "../home/journey.ts";
 export const CHICAGO_DATA = "Chicago City Council data";
 
 /** `have`: the council's data is already here (no download will run). `journey`: this setup's
- *  jobs; `sorting`: what the sorting step says while it runs ("Finding Chicago council matters on Housing"). */
-export function chicagoSteps(o: { have: boolean; journey: string; sorting: string }): StepDef[] {
+ *  jobs; `pending`: the ward isn't found yet (the data is still to come); `sorting`: what the sorting step says while it runs ("Finding Chicago council matters on Housing"). */
+export function chicagoSteps(o: { have: boolean; journey: string; sorting: string; pending?: boolean }): StepDef[] {
   return [
     {
       id: "chicago-get",
       label: `Downloading ${CHICAGO_DATA}`,
       doneLabel: `Downloaded ${CHICAGO_DATA}`,
       match: (k) => k === "download:chi:current",
-      already: o.have ? "already downloaded" : undefined,
+      // Only done once it really is: while the ward is still to be found, nothing is assumed done.
+      already: o.have && !o.pending ? "already downloaded" : undefined,
     },
     {
       id: "chicago",
@@ -25,7 +26,7 @@ export function chicagoSteps(o: { have: boolean; journey: string; sorting: strin
       match: (k) => k.startsWith("tag:chi|"),
       journey: o.journey,
       doing: o.sorting,
-      already: "read with your politicians",
+      already: o.pending ? undefined : "read with your politicians",
     },
   ];
 }
