@@ -183,6 +183,31 @@ EOF
 
 echo "📊 CA scrape summary written" | tee -a "$SCRAPE_LOG"
 
+# The durable per-day history scrape.sh keeps (see its WARNING_HISTORY_FILE comment), so the
+# daily digest (actions/openstates-scrape-audits/daily-scraper-error-digest.py) sees CA's
+# runs too: it reads failure_type from this committed file, and CA had none until 2026-12-15.
+# This script doesn't count warnings; error_summary is the log's last error line.
+WARNING_HISTORY_FILE="${OUTPUT_DIR}/.windycivi/warning_history.json"
+mkdir -p "$(dirname "$WARNING_HISTORY_FILE")"
+EXISTING_HISTORY="{}"
+if [ -f "$WARNING_HISTORY_FILE" ]; then
+  EXISTING_HISTORY="$(cat "$WARNING_HISTORY_FILE")"
+fi
+ERROR_SUMMARY="$({ grep -E 'ERROR|Traceback|Error:' "$SCRAPE_LOG" 2>/dev/null || true; } | tail -1 | cut -c1-200)"
+echo "$EXISTING_HISTORY" | jq \
+  --arg today "$(date -u +%Y-%m-%d)" \
+  --arg failure_type "${FAILURE_TYPE}" \
+  --arg error_summary "${ERROR_SUMMARY}" \
+  '.[$today] = {
+     warning_count: 0,
+     error_count: (if $failure_type == "NONE" then 0 else 1 end),
+     skipped_count: 0,
+     sample_warnings: [],
+     failure_type: $failure_type,
+     error_summary: $error_summary
+   }' > "${WARNING_HISTORY_FILE}.tmp" && mv "${WARNING_HISTORY_FILE}.tmp" "$WARNING_HISTORY_FILE"
+echo "📈 Warning history updated: $WARNING_HISTORY_FILE" | tee -a "$SCRAPE_LOG"
+
 # The same contract as scrape.sh: the summary and check steps in action.yml read these from GITHUB_ENV.
 if [ -n "${GITHUB_ENV:-}" ]; then
   echo "SCRAPE_FAILURE_TYPE=${FAILURE_TYPE}" >> "$GITHUB_ENV"

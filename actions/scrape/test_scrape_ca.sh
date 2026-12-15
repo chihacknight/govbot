@@ -82,6 +82,7 @@ run_case() {  # <name> <mode> <session> -> sets RC, ARGS, OUT
   ENV_TYPE="$(sed -n 's/^SCRAPE_FAILURE_TYPE=//p' "$d/github_env")"
   ENV_EXIT="$(sed -n 's/^SCRAPE_EXIT_CODE=//p' "$d/github_env")"
   JSON_TYPE="$(jq -r '.failure_type' "$OUT/scrape-summary.json" 2>/dev/null || echo "no summary")"
+  HISTORY_TYPE="$(jq -r '.[].failure_type' "$OUT/.windycivi/warning_history.json" 2>/dev/null || echo "no history")"
 }
 
 expect() {  # <description> <actual> <expected>
@@ -100,6 +101,7 @@ expect "_data/ca synced (--delete drops the old bill)" "$(old_bill) $(bills_out)
 expect "SCRAPE_FAILURE_TYPE" "$ENV_TYPE" NONE
 expect "SCRAPE_EXIT_CODE" "$ENV_EXIT" 0
 expect "summary failure_type" "$JSON_TYPE" NONE
+expect "warning history (the daily digest reads it)" "$HISTORY_TYPE" NONE
 
 echo "2. no objects returned for a named session (CA 20252026 since 12-08)"
 run_case named noobjects 20252026
@@ -109,6 +111,7 @@ expect "_data/ca untouched" "$(old_bill) $(bills_out)" "kept 1"
 expect "SCRAPE_FAILURE_TYPE (warned, not benign)" "$ENV_TYPE" S3_SESSION_CONFIG
 expect "SCRAPE_EXIT_CODE" "$ENV_EXIT" 1
 expect "summary failure_type" "$JSON_TYPE" S3_SESSION_CONFIG
+expect "warning history" "$HISTORY_TYPE" S3_SESSION_CONFIG
 
 echo "3. no objects returned with no session named (OpenStates' active sessions)"
 run_case unnamed noobjects ""
