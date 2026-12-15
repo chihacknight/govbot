@@ -14,6 +14,10 @@
   import { forgetRanks, ranking } from "../home/chambers.svelte.ts";
   import JourneyPanel from "../home/JourneyPanel.svelte";
   import type { StepDef } from "../home/journey.ts";
+  import { chicagoSteps } from "./chicagoSteps.ts";
+  import { fecStep } from "../home/fecStep.ts";
+  import { clock, fecKey, fecRun } from "../home/fec.svelte.ts";
+  import { hasFec } from "../home/money.ts";
   import { allJobs, onRetry, setJourney } from "../jobs.svelte.ts";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
@@ -283,6 +287,10 @@
     // The setup being worked on (the saved one when refreshing), never an edit still in the form.
     if (!setup.ward || g !== gen) return;
     try {
+      // The council's data first, as a job on this setup's progress list (named, with bytes);
+      // already here, it is left alone and the list says so.
+      if (!haveCode("chi")) await invoke("download", { code: "chi", part: "current", journeyId: journeyOf(setup) });
+      if (g !== gen) return;
       noteOurs(forgets, JSON.parse(await invoke<string>("my_tag", { code: "chi", tags: setup.issues, own: ownOf(setup), journeyId: journeyOf(setup) })));
     } catch {
       // Not downloaded, or stopped: the card explains.
@@ -618,7 +626,9 @@
         skip: congressAsk ? "waiting for you to ask" : undefined,
       },
     ];
-    if (m.ward) defs.push({ id: "chicago", label: "Chicago City Council", match: (k) => k.startsWith("download:chi:") || k.startsWith("tag:chi|"), journey, doing: (k) => (k.startsWith("tag:chi|") ? `Finding Chicago council matters on ${issueWords(m.issues)}` : undefined), already: "read with your politicians" });
+    if (m.ward) defs.push(...chicagoSteps({ have: haveCode("chi"), journey, sorting: `Finding Chicago council matters on ${issueWords(m.issues)}` }));
+    const money = fecStep({ congress: audit ? audit.politicians.some((q) => hasFec(q.politician)) : null, keySaved: fecKey.saved, limitedUntil: fecRun.limitedUntil, settled: fecRun.gen > 0 && !fecRun.busy }, clock);
+    if (money) defs.push(money);
     return defs;
   });
   /** Is that place's bills being sorted right now (the journey panel shows it)? Then its "Sort them now" waits. */
