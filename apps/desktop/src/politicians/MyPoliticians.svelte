@@ -8,6 +8,7 @@
   //
   // Anything that runs for a while (audit, re-scoring, the Congress job) checks `gen` after it
   // awaits: Change and Forget me bump it, so work for an older setup never writes or shows.
+  import { CITY_CHECK, checkCityNow, maybeCheckCity } from "./cityCheck.ts";
   import { cityListLine, termEndedLine, todayLocal } from "../home/scorecard.ts";
   import { plainNotes } from "../home/notes.ts";
   import { coverageSections } from "../home/coverage.ts";
@@ -520,6 +521,18 @@
   const AUDIT_KEY = "govbot-my-politicians-audit";
   const auditKey = (m: Mine) => JSON.stringify([m.state, m.lower, m.upper, m.cd, m.ward ?? "", m.issues]);
   let auditRun = 0;
+  // The "Check the city's list" button (off unless CITY_CHECK.button): check now, then look again.
+  let cityMsg = $state("");
+  let cityBusy = $state(false);
+  async function checkCity() {
+    if (!mine || cityBusy) return;
+    cityBusy = true;
+    cityMsg = "";
+    const ok = await checkCityNow();
+    cityMsg = ok ? "Checked the City of Chicago's list." : "Couldn't reach the City of Chicago's list. The last check stays.";
+    cityBusy = false;
+    if (ok) void runAudit(mine);
+  }
   async function runAudit(m: Mine) {
     const run = ++auditRun;
     auditing = true;
@@ -532,9 +545,9 @@
       localStorage.removeItem(AUDIT_KEY);
     }
     try {
-      // Chicago: the city's own list of alderpersons, asked at most once a day by the sidecar (never by this window);
-      // a failed or slow read is ignored and the last saved check stays.
-      if (m.ward) await invoke("city_check_if_due").catch(() => {});
+      // Chicago: the city's own list of alderpersons, asked at most once a day by the sidecar (never by this window), and only when
+      // the switch in cityCheck.ts is on (off for now); a failed or slow read leaves the last saved check.
+      await maybeCheckCity(!!m.ward);
       const text = await invoke<string>("my_audit", { state: m.state, lower: m.lower, upper: m.upper, cd: m.cd, ward: m.ward ?? "", tags: m.issues, journeyId: journeyOf(m) });
       if (run !== auditRun) return; // a newer look, or a newer setup (Change, Forget me), replaces this one
       audit = readAudit(text);
@@ -847,10 +860,12 @@
       {[nameOf(mine.state), mine.lower && `House ${mine.lower}`, mine.upper && `Senate ${mine.upper}`, mine.cd && `U.S. House ${mine.cd}`, mine.ward && `Ward ${mine.ward}`, mine.issues.map(chipText).join(", ")].filter(Boolean).join(" · ")}
     </p>
     <div class="row">
+      {#if CITY_CHECK.button && mine.ward}<button class="ghost sm" onclick={checkCity} aria-disabled={cityBusy ? "true" : undefined}>{cityBusy ? "Checking…" : "Check the city's list"}</button>{/if}
       <button class="ghost sm" onclick={change}>Change</button>
       <button class="ghost sm" onclick={() => (confirmForget = true)} aria-expanded={confirmForget}>Forget me</button>
     </div>
   </div>
+  {#if cityMsg}<p class="small" role="status">{cityMsg}</p>{/if}
   {#each endedNotes() as note (note)}<p class="note" role="note">{note}</p>{/each}
   {#each cityNotes() as note (note)}<p class="note" role="note">{note}</p>{/each}
   {#if confirmForget}

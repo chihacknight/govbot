@@ -616,35 +616,51 @@ fn city_check_due(saved_age: Option<Duration>, since_try: Option<Duration>) -> b
 
 static CITY_TRIED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 
-/// Chicago: compare the roster's alderpersons with the city's own list (`govbot roster --check-city`),
-/// at most once a day, before an audit that has a ward. Only the CLI reads the web, never the window.
-/// It never edits the roster; a failed or slow read is ignored (the last saved check stays).
+/// Run `govbot roster --check-city` now, once, with a 20 s cap. True when the check ran and saved
+/// its result; false for any failure (offline, slow, a short list): the last saved check stays.
+fn run_city_check() -> bool {
+    let mut c = command(app_cli());
+    c.args(["roster", "--check-city", &format!("--govbot-dir={}", data_dir().display())]) // govbot-contract: roster
+        .current_dir(workspace())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let Ok(mut child) = c.spawn() else { return false };
+    for _ in 0..80 {
+        if let Ok(Some(st)) = child.try_wait() {
+            return st.success();
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
+}
+
+/// Chicago: compare the roster's alderpersons with the city's own list now (a button's work). Only
+/// the CLI reads the web, never the window. It never edits the roster. Answers whether it saved.
+#[tauri::command]
+pub async fn city_check_now() -> Result<bool, String> {
+    blocking(|| {
+        *CITY_TRIED.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+        Ok(run_city_check())
+    })
+    .await
+}
+
+/// The same, only when due: a day since the last saved check (or none) and over an hour since the
+/// last try. The window calls this on its own only when the automatic switch is on
+/// (src/politicians/cityCheck.ts, default off).
 #[tauri::command]
 pub async fn city_check_if_due() -> Result<(), String> {
     blocking(|| {
         let file = data_dir().join("roster").join("chi-city-check.json");
         let saved_age = std::fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
         let since_try = CITY_TRIED.lock().unwrap_or_else(|e| e.into_inner()).map(|t| t.elapsed());
-        if !city_check_due(saved_age, since_try) {
-            return Ok(());
+        if city_check_due(saved_age, since_try) {
+            *CITY_TRIED.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+            let _ = run_city_check();
         }
-        *CITY_TRIED.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
-        let mut c = command(app_cli());
-        c.args(["roster", "--check-city", &format!("--govbot-dir={}", data_dir().display())]) // govbot-contract: roster
-            .current_dir(workspace())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let Ok(mut child) = c.spawn() else { return Ok(()) };
-        // A slow read is not waited for past 20 s.
-        for _ in 0..80 {
-            if matches!(child.try_wait(), Ok(Some(_))) {
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(250));
-        }
-        let _ = child.kill();
-        let _ = child.wait();
         Ok(())
     })
     .await
