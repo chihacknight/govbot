@@ -29,6 +29,9 @@
   let rowsFor = $state("");
   const key = $derived(readKey(places, folder));
   let error = $state("");
+  // The read `error` came from: like the rows, an error is shown only for the jurisdiction it was
+  // read for (a failure for Illinois never sits under "Recent in United States").
+  let errorFor = $state("");
   let expanded = $state<Record<string, boolean>>({});
   // States that could not be read (the others are still listed).
   let skipped = $state("");
@@ -54,7 +57,10 @@
       rowsFor = k;
       skipped = notIncluded(got.failed);
     } catch (e) {
-      if (mine === call) error = String(e);
+      if (mine === call) {
+        error = String(e);
+        errorFor = k;
+      }
     }
   }
 
@@ -67,10 +73,12 @@
   const today = localToday();
   $effect(() => localStorage.setItem(DAYS_KEY, String(days)));
   const result = $derived<Recent | null>(rows && rowsFor === key ? recent(rows, today, days, MORE) : null);
+  const shownError = $derived(errorFor === key ? error : "");
+  const shownSkipped = $derived(rowsFor === key ? skipped : "");
   const names = $derived(new Map(places.map((p) => [p.code, p.name])));
   // One line that stays in the page, so a change of window or data is announced.
   const status = $derived.by(() => {
-    if (error) return "";
+    if (shownError) return "";
     if (!result) return "Reading recent activity…";
     const n = (k: string) => thousands(result.groups.find((g) => g.kind === k)?.total ?? 0);
     return `Last ${days} days: ${n("law")} became law, ${n("passed")} passed a chamber, ${n("new")} new bills.`;
@@ -100,10 +108,10 @@
 
   {#if !hidden}
     <p class="sr" role="status">{status}</p>
-    {#if error}
-      <p class="note error" role="alert">{error}</p>
+    {#if shownError}
+      <p class="note error" role="alert">{shownError}</p>
     {:else}
-      {#if skipped && !quiet}<p class="note error" role="alert">{skipped}</p>{/if}
+      {#if shownSkipped && !quiet}<p class="note error" role="alert">{shownSkipped}</p>{/if}
       <!-- The height is held while reading, so the controls below don't jump when it arrives. -->
       <div class="body">
         {#if !result}
