@@ -124,6 +124,9 @@ fn probe_done(nonce: String, frame: serde_json::Value) {
     // The Mac is judged as cleared too: it is behind the dead proxy by design, so a leak there is a
     // bug to see now, not only once MAC_PROVEN is set.
     let cleared = desktop_lib::dash_frame::engine_cleared() || expect_cleared || cfg!(target_os = "macos");
+    if cfg!(windows) {
+        println!("WebView2 {} (proven: {})", desktop_lib::dash_frame::webview2_version().unwrap_or_else(|| "version unknown".into()), desktop_lib::dash_frame::WEBVIEW2_PROVEN);
+    }
     // Linux and the Mac set the proxy in code; if that never happened the run proves nothing.
     let unproxied = (cfg!(target_os = "linux") || cfg!(target_os = "macos")) && !desktop_lib::dash_frame::proxy_set();
     // The attack the engine is cleared against: a preconnect to a real host name, whose lookup

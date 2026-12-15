@@ -61,10 +61,12 @@ webkit2gtk = { version = "3", features = ["v2_38"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 
-# WebView2 policies that would replace the dashboard proxy (dash_frame::webview2_overridden).
+# WebView2 policies that would replace the dashboard proxy or runtime (dash_frame::webview2_overridden).
 # Already in the tree through tauri-plugin-deep-link.
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.6"
+# The WebView2 runtime's version (dash_frame::webview2_new_enough). Already in the tree through Tauri.
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-deep-link = "2"

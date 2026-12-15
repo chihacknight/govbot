@@ -184,8 +184,7 @@ jobs:
 
       # A dashboard frame must never reach the app's commands, keep WebRTC, run a srcdoc child or
       # (on an engine counted as cleared) preconnect or look a name up: src-tauri/tests/dash_ipc.rs
-      # in a real window, with tcpdump watching DNS. Linux here; macOS in dash-frame-mac below
-      # until it has passed, then here; windows.yml runs it on Windows.
+      # in a real window, with tcpdump watching DNS. Linux here; macOS and Windows below.
       - name: Dashboard frame check
         if: runner.os == 'Linux'
         working-directory: apps/desktop/src-tauri
@@ -194,6 +193,15 @@ jobs:
         run: |
           bash tests/dash_ipc_dns.sh
           GOVBOT_DASH_IPC_PROXY=dead bash tests/dash_ipc_dns.sh
+
+      # The Windows build (main and manual runs) checks WebView2 the same way, both proxies, inside
+      # a DNS packet capture (tests/dash_ipc_dns.ps1, as windows.yml does on every pull request).
+      - name: Dashboard frame check (Windows)
+        if: runner.os == 'Windows'
+        working-directory: apps/desktop/src-tauri
+        timeout-minutes: 20
+        shell: pwsh
+        run: ./tests/dash_ipc_dns.ps1
 
       # The Mac build (main and manual runs) checks its own engine the same way, with the app's
       # dead proxy, judged as cleared. A proxy that was never set fails the build at once; other

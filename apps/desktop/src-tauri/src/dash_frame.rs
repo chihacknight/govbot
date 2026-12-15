@@ -494,7 +494,8 @@ pub const MAC_PROVEN: bool = true;
 /// Linux and the Mac count only once the proxy has actually been set (`proxy_set`): a webview
 /// without a data manager, macOS 13 or older (no WKWebView proxy), or any failure leaves the
 /// engine uncleared rather than silently open. Windows counts only when nothing outside the app
-/// can replace its WebView2 switches or runtime ([`webview2_overrides`]).
+/// can replace its WebView2 switches, runtime or channel ([`webview2_overrides`]) and the runtime
+/// is at least the one CI proved ([`WEBVIEW2_PROVEN`]).
 pub fn engine_cleared() -> bool {
     let proxied = proxy_set();
     (cfg!(target_os = "linux") && proxied) || (cfg!(windows) && webview2_overridden().is_empty()) || (cfg!(target_os = "macos") && MAC_PROVEN && proxied)
@@ -506,30 +507,70 @@ pub fn proxy_set() -> bool {
     PROXY_SET.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-/// What, outside the app, replaces the WebView2 switches that hold the dead proxy, or the runtime
-/// they were tested on: an environment variable or a WebView2 policy (HKLM or HKCU
-/// `SOFTWARE\Policies\Microsoft\Edge\WebView2\<name>`, any value). `env` reads a variable.
+/// The oldest WebView2 runtime the Windows frame check (`windows.yml`, `tests/dash_ipc_dns.ps1`)
+/// has passed on: the runner's Evergreen runtime on 2026-12-14 (#561, run 49364784333). An older
+/// one isn't counted as cleared. Raise it, never lower it, when a check passes on a newer one only.
+pub const WEBVIEW2_PROVEN: &str = "158.0.4370.61";
+
+/// Whether a WebView2 version (`158.0.4370.61`, as WebView2 reports it) is at least
+/// [`WEBVIEW2_PROVEN`]. Unknown or unreadable is not, and neither is a preview channel's (WebView2
+/// adds its name, `160.0.1.0 canary`): CI proves only the stable Evergreen runtime.
+pub fn webview2_new_enough(version: Option<&str>) -> bool {
+    let parts = |v: &str| -> Option<Vec<u32>> { v.split('.').map(|n| n.parse().ok()).collect() };
+    match (version.and_then(parts), parts(WEBVIEW2_PROVEN)) {
+        (Some(v), Some(min)) if v.len() == min.len() => v >= min,
+        _ => false,
+    }
+}
+
+/// The WebView2 runtime's version, as it reports it; None off Windows or when it can't be read.
+pub fn webview2_version() -> Option<String> {
+    #[cfg(windows)]
+    {
+        wry::webview_version().ok()
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+/// What, outside the app, replaces the WebView2 switches that hold the dead proxy, the runtime they
+/// were tested on, or the channel it comes from: an environment variable that is set at all (an
+/// empty value too: WebView2 reads it) or a WebView2 policy (HKLM or HKCU
+/// `SOFTWARE\Policies\Microsoft\Edge\WebView2\<name>`, any value). The switches themselves
+/// held against the browser-arguments variable and the per-user policy on the CI runner (#561,
+/// runs 49398349666 and 49404664337); they are counted anyway until each is shown to hold.
 pub fn webview2_overrides(env: &dyn Fn(&str) -> bool, policy: &dyn Fn(&str) -> bool) -> Vec<&'static str> {
-    const ENV: [&str; 2] = ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"];
-    const POLICY: [&str; 2] = ["AdditionalBrowserArguments", "BrowserExecutableFolder"];
+    const ENV: [&str; 5] = [
+        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+        "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
+        "WEBVIEW2_RELEASE_CHANNEL_PREFERENCE",
+        "WEBVIEW2_CHANNEL_SEARCH_KIND",
+        "WEBVIEW2_RELEASE_CHANNELS",
+    ];
+    const POLICY: [&str; 5] = ["AdditionalBrowserArguments", "BrowserExecutableFolder", "ReleaseChannelPreference", "ChannelSearchKind", "ReleaseChannels"];
     ENV.into_iter().filter(|v| env(v)).chain(POLICY.into_iter().filter(|p| policy(p))).collect()
 }
 
-/// This computer's [`webview2_overrides`], read once (WebView2 reads them once too, when the
-/// window's browser starts). Empty off Windows.
+/// This computer's [`webview2_overrides`], and a runtime older than [`WEBVIEW2_PROVEN`], read once
+/// (WebView2 reads them once too, when the window's browser starts). Empty off Windows.
 pub fn webview2_overridden() -> &'static [&'static str] {
     static FOUND: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
     FOUND.get_or_init(|| {
         #[cfg(windows)]
         {
-            let env = |v: &str| std::env::var_os(v).is_some_and(|x| !x.is_empty());
+            let env = |v: &str| std::env::var_os(v).is_some();
             let policy = |name: &str| {
                 [windows_registry::LOCAL_MACHINE, windows_registry::CURRENT_USER].iter().any(|root| {
                     root.open(format!("SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\{name}"))
                         .is_ok_and(|key| key.values().is_ok_and(|mut values| values.next().is_some()))
                 })
             };
-            let found = webview2_overrides(&env, &policy);
+            let mut found = webview2_overrides(&env, &policy);
+            let version = webview2_version();
+            if !webview2_new_enough(version.as_deref()) {
+                eprintln!("govbot: WebView2 {} is older than {WEBVIEW2_PROVEN}, the one the dashboard check passed on", version.as_deref().unwrap_or("(version unknown)"));
+                found.push("WebView2 older than the proven one");
+            }
             if !found.is_empty() {
                 eprintln!("govbot: WebView2 settings from outside the app ({}): dashboards' network is not counted as fenced", found.join(", "));
             }
@@ -670,7 +711,9 @@ pub fn engine_switches_through(app: &tauri::App, proxy: &str, dev: bool) {
         }
     };
     if cfg!(not(any(target_os = "linux", target_os = "macos"))) || windows.is_empty() {
-        // Windows: the switches are the window's launch arguments, in place before it loaded.
+        // Windows: the switches are the window's launch arguments, in place before it loaded. Read
+        // what could replace them, and the runtime's version, now, as WebView2 does at its start.
+        let _ = webview2_overridden();
         mark_switched();
     }
     #[cfg(target_os = "linux")]
@@ -1410,9 +1453,32 @@ mod tests {
         assert_eq!(webview2_overrides(&|v| v == "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", &|_| false), ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"]);
         assert_eq!(webview2_overrides(&|_| false, &|p| p == "AdditionalBrowserArguments"), ["AdditionalBrowserArguments"]);
         assert_eq!(webview2_overrides(&|v| v == "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", &|p| p == "BrowserExecutableFolder").len(), 2);
-        // CI's runner has none, so there Windows counts as cleared.
+        // The channel a runtime comes from, by variable or policy (#564).
+        for v in ["WEBVIEW2_RELEASE_CHANNEL_PREFERENCE", "WEBVIEW2_CHANNEL_SEARCH_KIND", "WEBVIEW2_RELEASE_CHANNELS"] {
+            assert_eq!(webview2_overrides(&|x| x == v, &|_| false), [v]);
+        }
+        for p in ["ReleaseChannelPreference", "ChannelSearchKind", "ReleaseChannels"] {
+            assert_eq!(webview2_overrides(&|_| false, &|x| x == p), [p]);
+        }
+        // CI's runner has none and a runtime at least the proven one, so there Windows counts as
+        // cleared: this fails the build if the runner's WebView2 is older than WEBVIEW2_PROVEN.
+        // (A WebView2 older than WEBVIEW2_PROVEN, or any WEBVIEW2_* variable, fails it on a dev machine too.)
         if cfg!(windows) {
-            assert!(engine_cleared());
+            assert!(engine_cleared(), "WebView2 {:?}, proven {WEBVIEW2_PROVEN}; outside the app: {:?}", webview2_version(), webview2_overridden());
+        }
+    }
+
+    #[test]
+    fn only_a_webview2_at_least_the_proven_one_counts() {
+        assert!(webview2_new_enough(Some(WEBVIEW2_PROVEN)));
+        for newer in ["158.0.4370.62", "158.1.0.0", "159.0.0.0"] {
+            assert!(webview2_new_enough(Some(newer)), "{newer}");
+        }
+        for older in ["158.0.4370.60", "157.9.9999.99", "99.0.1150.38"] {
+            assert!(!webview2_new_enough(Some(older)), "{older}");
+        }
+        for unreadable in [None, Some(""), Some("158.0.4370"), Some("158.x.0.0"), Some("canary"), Some("200.0.1.2 beta"), Some("160.0.1.0 canary")] {
+            assert!(!webview2_new_enough(unreadable), "{unreadable:?}");
         }
     }
 
