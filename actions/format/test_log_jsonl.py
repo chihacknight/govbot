@@ -322,6 +322,29 @@ class VoteLogTests(Tmp):
         got = lines(self.bill / L.VOTE_EVENT_LOG_FILE)
         self.assertEqual(got[0]["id"], got[1]["id"])
 
+    def test_read_votes_reads_each_roll_call_once_as_its_newest_version(self):
+        il = "https://ilga.gov/Documents/legislation/votehistory/104/senate/committeevotes/10400HB4340_47142.pdf"
+        il_2 = "https://ilga.gov/Documents/legislation/votehistory/104/senate/committeevotes/10400HB4340SCA5_47141.pdf"
+        ca = "http://leginfo.legislature.ca.gov/faces/billVotesClient.xhtml?bill_id=202520260AB1685#6"
+        line = lambda id_, **v: {"id": id_, "first_seen": SEEN_1, "chamber": "upper", "vote_event": {"motion_text": "m", "start_date": "2026-05-20", **v}}
+        path = self.bill / L.VOTE_EVENT_LOG_FILE
+        path.write_text("".join(json.dumps(l) + "\n" for l in [
+            line("a", motion_text="Executive", dedupe_key=il),                   # IL: renamed under a new id
+            line("b", motion_text="Executive", dedupe_key=il_2),                 # HB4340: same id as c, other PDF
+            line("b", motion_text="Executive", dedupe_key=il),                   # ...two roll calls under "b"
+            line("a~1", motion_text="Do Pass", dedupe_key=il),
+            line("n", motion_text="Second", dedupe_key="[H]-285"),               # NC: renamed key, same id
+            line("n", motion_text="Second", dedupe_key="https://www.ncleg.gov/Legislation/Votes/RollCallVoteTranscript/2025/H/285"),
+            line("c1", motion_text="Set For Hearing", dedupe_key=ca),            # CA: a moving position
+            line("c2", motion_text="Placed on suspense file", start_date="2026-08-03", dedupe_key=ca),
+            line("s1", identifier="us-2026-upper-182", start_date="2026-06-22T09:40:00+00:00"),  # Congress: time fix
+            line("s2", identifier="us-2026-upper-182", start_date="2026-06-22T21:40:00+00:00"),
+        ]), encoding="utf-8")
+        got = L.read_votes(path)
+        self.assertEqual([v["motion_text"] for v in got], ["Do Pass", "Executive", "Second", "Set For Hearing", "Placed on suspense file", "m"])
+        self.assertEqual(got[1]["dedupe_key"], il_2)
+        self.assertEqual(got[5]["start_date"], "2026-06-22T21:40:00+00:00")
+
     def test_two_roll_calls_on_one_motion_are_two_votes(self):
         # PA HB 1549: roll calls 649 and 650 on the same tabling motion, same time.
         self.add_votes([vote(counts=(("yes", 15), ("no", 8))), vote(counts=(("yes", 11), ("no", 14)), result="fail")])

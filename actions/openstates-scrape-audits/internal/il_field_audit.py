@@ -39,6 +39,9 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "format"))
+from utils.log_jsonl import read_votes  # noqa: E402  the formatter's vote reader
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "scripts"))
 import fetch_sponsor_photos as fsp  # noqa: E402  (verified TLS with the missing-intermediate fix)
@@ -231,16 +234,16 @@ def stratified_sample(bills, n, seed):
 
 
 def vote_counts(repo):
-    """Distinct vote events per bill. Reads bills/<id>/vote_event_logs.jsonl (one line per
-    vote, a correction repeats its id); falls back to the old one-file-per-vote layout
+    """Distinct vote events per bill. Reads bills/<id>/vote_event_logs.jsonl with the
+    formatter's own reader (one per roll call: IL's 2026-12-05 re-scrape logged 7,085
+    corrections under second ids, so distinct ids counted 40% too many); falls back to the old one-file-per-vote layout
     (bills/<id>/logs/*vote_event*.json) from the git tree, so a metadata-only sparse
     checkout of an unconverted repo still works."""
     c = collections.Counter()
     jsonl = sorted((Path(repo) / SESSION_DIR).glob("*/vote_event_logs.jsonl"))
     if jsonl:
         for f in jsonl:
-            ids = {json.loads(l).get("id") for l in f.read_text(encoding="utf-8").splitlines() if l.strip()}
-            c[f.parent.name] = len(ids)
+            c[f.parent.name] = len(read_votes(f))
         return c
     try:
         names = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "--name-only", "HEAD", SESSION_DIR],
