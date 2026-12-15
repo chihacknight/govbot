@@ -1,5 +1,5 @@
 <script lang="ts">
-  // "Recent": the newest movement across every downloaded state, in three short lists
+  // "Recent": the newest movement in the picked jurisdiction (or every downloaded one), in three short lists
   // (became law, passed a chamber, new bills). Read from the catalogs through the shared
   // catalogStore (the same read SearchAll uses, kept while the window is open), a moment
   // after the Explorer opens so the table comes first. Each bill opens the bill panel.
@@ -9,9 +9,11 @@
   import type { BillRef, Place, Row } from "./explorer.ts";
   import { KINDS, recent, type Recent } from "./recent.ts";
 
-  // `quiet`: the all-states search is on screen and already says which states could not be read.
-  type Props = { places: Place[]; folder: string; onopen: (b: BillRef, from: HTMLElement | null) => void; quiet?: boolean };
-  let { places, folder, onopen, quiet = false }: Props = $props();
+  // `places`: only those the Jurisdiction box picked (`placesFor`). `where`: them in words, for
+  // the heading. `quiet`: the all-states search is on screen and already says which states could
+  // not be read.
+  type Props = { places: Place[]; where: string; folder: string; onopen: (b: BillRef, from: HTMLElement | null) => void; quiet?: boolean };
+  let { places, where, folder, onopen, quiet = false }: Props = $props();
 
   const HIDE_KEY = "govbot-explorer-recent-hidden";
   const SHOWN = 3;
@@ -79,7 +81,7 @@
   <div class="head">
     <h2 id="recent-h">
       <button class="toggle" onclick={toggle} aria-expanded={!hidden}>
-        <span class="chev" aria-hidden="true">{hidden ? "▸" : "▾"}</span> Recent
+        <span class="chev" aria-hidden="true">{hidden ? "▸" : "▾"}</span> Recent in {where}
       </button>
     </h2>
     {#if !hidden}
@@ -103,7 +105,7 @@
         {#if !result}
           <p class="note" aria-hidden="true">Reading recent activity…</p>
         {:else if result.total === 0}
-          <p class="note">Nothing moved in the last {days} days in the states you downloaded. Try a longer time, or update your data.</p>
+          <p class="note">Nothing moved in the last {days} days in {where}. Try a longer time, or update your data.</p>
         {:else}
           <div class="cols">
             {#each result.groups as g (g.kind)}

@@ -6,7 +6,7 @@
 
 import { becameLaw, passedChamber } from "./billPanel.ts";
 import { daysBefore } from "./explorer.ts";
-import type { Row } from "./explorer.ts";
+import type { Place, Row } from "./explorer.ts";
 
 export type Kind = "law" | "passed" | "new";
 export const KINDS: { kind: Kind; title: string; empty: string }[] = [
@@ -23,6 +23,13 @@ export function kindOf(r: Row, from: string, today: string): Kind | null {
   if (acted && passedChamber(r.latest_action_desc, r.latest_action_class)) return "passed";
   if (r.introduced && r.introduced >= from && r.introduced <= today) return "new";
   return null;
+}
+
+/** The places Recent reads: the one picked in the Jurisdiction box, or every downloaded one
+ *  when it is `all`. A code that names no downloaded place gives none, never every place (a
+ *  box titled Illinois must not list Congress's bills). */
+export function placesFor(places: Place[], code: string, all: string): Place[] {
+  return code === all ? places : places.filter((p) => p.code === code);
 }
 
 export type Group = { kind: Kind; total: number; rows: Row[] };
