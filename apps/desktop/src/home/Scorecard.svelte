@@ -8,7 +8,7 @@
   import { initials } from "../politicians/audit.ts";
   import Sources from "./Sources.svelte";
   import head from "../../assets/govbot-head-32.png";
-  import { CUTOFFS_LINE, DOTS, NO_LEVEL, NO_RATING, OVERALL, RULES, legendLine, levelFor, rowText, sections, termEndedLine, type Grades } from "./scorecard.ts";
+  import { CUTOFFS_LINE, DOTS, NO_LEVEL, NO_RATING, OVERALL, RULES, legendLine, levelFor, rowText, sections, termEndedLine, todayLocal, type Grades } from "./scorecard.ts";
 
   let {
     politician,
@@ -39,10 +39,6 @@
     !g ? "" : rankError ? `Couldn't compare with the ${g.basis.chamber}: ${rankError}. ${CUTOFFS_LINE}` : ranking ? `Comparing with every ${g.basis.chamber} member… until then, levels by fixed cutoffs.` : "",
   );
   const overall = $derived(g ? levelFor(g.impact) : null);
-  // The roster's term end, when it is already past: said on the card, so nobody reads an old
-  // alderperson as the current one.
-  const today = new Date().toLocaleDateString("en-CA");
-  const ended = $derived(termEndedLine(politician.end, today));
   const where = $derived(
     [politician.party, politician.office_label + (politician.district ? `, district ${politician.district}` : "")].filter(Boolean).join(" · "),
   );
@@ -61,7 +57,8 @@
     <div class="who">
       <h3 id={`sc-${politician.id}`}>{politician.name}</h3>
       <p>{where}</p>
-      {#if ended}<p class="ended" role="note">{ended}</p>{/if}
+      <!-- The roster's term end, when already past, so nobody reads an old alderperson as the current one. -->
+      {#if termEndedLine(politician.end, todayLocal())}<p class="ended" role="note">{termEndedLine(politician.end, todayLocal())}</p>{/if}
     </div>
     <div class="impact">
       <span class="cap">{OVERALL}</span>
@@ -237,7 +234,7 @@
     margin: 4px 0 0;
     font-size: 13px;
     font-weight: 600;
-    color: var(--gb-warn-text, var(--gb-text));
+    color: var(--gb-text);
   }
   .why {
     margin: 12px 0 4px;

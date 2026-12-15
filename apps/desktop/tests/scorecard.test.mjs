@@ -533,3 +533,8 @@ test("a term that already ended is said on the card, with the date", async () =>
   assert.equal(termEndedLine("soon", "2026-12-14"), "");
   assert.equal(termEndedLine("2026-12-05T00:00:00Z", "2026-12-14"), "Term ended Dec 5, 2026; the records haven't caught up yet.");
 });
+
+test("today is the person's own day, read when asked", async () => {
+  const { todayLocal } = await import("../src/home/scorecard.ts");
+  assert.match(todayLocal(), /^\d{4}-\d{2}-\d{2}$/);
+});
