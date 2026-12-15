@@ -195,7 +195,8 @@ impl Ctx {
                 j.counts = Some(Counts { done, total: Some(total), unit: unit_in(&line) });
             }
             if let Some(done) = bytes_in(&line) {
-                j.bytes = Some(Bytes { done, total: None });
+                // "Downloading 12.3 MiB of 40.1 MiB" (the Chicago zip) also says the total.
+                j.bytes = Some(Bytes { done, total: bytes_total_in(&line) });
             }
         });
     }
@@ -275,6 +276,12 @@ pub fn bytes_in(line: &str) -> Option<u64> {
         return Some((n * mul) as u64);
     }
     None
+}
+
+/// The total in "12.3 MiB of 40.1 MiB": the size after "of", when there is one.
+pub fn bytes_total_in(line: &str) -> Option<u64> {
+    let (_, after) = line.split_once(" of ")?;
+    bytes_in(after)
 }
 
 fn unit_in(line: &str) -> String {
@@ -559,6 +566,9 @@ mod tests {
         assert_eq!(bytes_in("Receiving objects:  12% (48/400), 1.2 MiB | 3.0 MiB/s"), Some(1_258_291));
         assert_eq!(bytes_in("Receiving objects: 100% (400/400), 900 bytes, done."), Some(900));
         assert_eq!(bytes_in("Counting roll calls: 90/1200 bills"), None);
+        assert_eq!(bytes_total_in("Downloading 12.0 MiB of 40.0 MiB"), Some(41_943_040));
+        assert_eq!(bytes_total_in("Downloading 12.0 MiB"), None);
+        assert_eq!(bytes_total_in("Receiving objects: 12% (48/400), 1.2 MiB | 3.0 MiB/s"), None);
         assert_eq!(counts_in("Reading bills on your issues: 340/1200 (28%)"), Some((340, 1200)));
         assert_eq!(counts_in("Counting roll calls: 90/1200 bills (7%)"), Some((90, 1200)));
         assert_eq!(counts_in("Receiving objects:  12% (48/400), 1.2 MiB"), Some((48, 400)));
