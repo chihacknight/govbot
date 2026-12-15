@@ -202,7 +202,11 @@ OpenStates fixes it; details in Tamara's private notes). An action the scraper r
 "(H) 1st Reading") is appended under the paired action's `id` when the previous scrape
 (`metadata.json`) and tonight's have the same count on that date + chamber with unchanged
 actions in the same order (`find_rewordings`). Readers take the last line per `id`; an action
-keeps its first line's `first_seen`, a vote its correction's. **Every bill is processed every
+keeps its first line's `first_seen`, a vote its correction's. A vote is also one vote with an
+earlier line under another id when both carry the same `dedupe_key`, or the same identifier,
+day and motion (writer `_find_vote` and reader `logs_jsonl.rs` `vote_identity` share the rule;
+IL's 2026-12-05 re-scrape had logged 7,082 renamed committee motions as second votes, which
+the audit counted twice). **Every bill is processed every
 night** (the old "same action count → skip the bill" shortcut is gone: it lost GA's new
 cosponsors, versions and title fixes): every scraped action is checked against the log, not
 `metadata.json` (so the other chamber's identically worded action is logged), and

@@ -23,8 +23,10 @@ def action(desc, date="2025-01-14T21:05:15+00:00", cls=None, org='~{"classificat
 
 
 def vote(motion="SF0001S2001: Amendment adopted", counts=((("yes", 20), ("no", 11))), identifier="",
-         start="2026-02-17T18:10:05+00:00", result="pass", rows=None, url="https://lso.wyoleg.gov/x"):
+         start="2026-02-17T18:10:05+00:00", result="pass", rows=None, url="https://lso.wyoleg.gov/x", dedupe_key=None):
+    extra = {"dedupe_key": dedupe_key} if dedupe_key else {}
     return {
+        **extra,
         "identifier": identifier,
         "motion_text": motion,
         "motion_classification": [],
@@ -278,6 +280,30 @@ class VoteLogTests(Tmp):
         # Every later night: nothing, not a "correction" per entry.
         self.assertEqual(self.add_votes(va + mt, seen=SEEN_2), 0)
         self.assertEqual(len({l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}), 4)
+
+    def test_a_renamed_motion_is_a_correction_when_the_roll_call_document_matches(self):
+        # IL HB 2146: the 2026-12-05 re-scrape named the committee motion "Do Pass", not "Executive".
+        pdf = "https://ilga.gov/Documents/legislation/votehistory/104/house/committeevotes/10400HB2146_42108.pdf"
+        self.add_votes([vote(motion="Executive", dedupe_key=pdf)])
+        self.assertEqual(self.add_votes([vote(motion="Do Pass", dedupe_key=pdf)], seen=SEEN_2), 1)
+        got = lines(self.bill / L.VOTE_EVENT_LOG_FILE)
+        self.assertEqual(got[0]["id"], got[1]["id"])  # a correction, not a second vote
+        self.assertEqual(self.last_vote()["motion_text"], "Do Pass")
+
+    def test_two_roll_call_documents_are_two_votes_whatever_else_matches(self):
+        # IL HB 4340: two committee roll calls on one day with the same counts.
+        a = "https://ilga.gov/Documents/legislation/votehistory/104/senate/committeevotes/10400HB4340SCA5_47141.pdf"
+        b = "https://ilga.gov/Documents/legislation/votehistory/104/senate/committeevotes/10400HB4340_47142.pdf"
+        self.assertEqual(self.add_votes([vote(dedupe_key=a), vote(dedupe_key=b)]), 2)
+        self.assertEqual(len({l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}), 2)
+        self.assertEqual(self.add_votes([vote(dedupe_key=a), vote(dedupe_key=b)], seen=SEEN_2), 0)
+
+    def test_a_corrected_time_on_the_same_day_is_a_correction(self):
+        # Congress: Senate roll call 119-2 #182 moved from 09:40 to 21:40.
+        self.add_votes([vote(identifier="us-2026-upper-182", start="2026-06-22T09:40:00+00:00")])
+        self.assertEqual(self.add_votes([vote(identifier="us-2026-upper-182", start="2026-06-22T21:40:00+00:00")], seen=SEEN_2), 1)
+        got = lines(self.bill / L.VOTE_EVENT_LOG_FILE)
+        self.assertEqual(got[0]["id"], got[1]["id"])
 
     def test_two_roll_calls_on_one_motion_are_two_votes(self):
         # PA HB 1549: roll calls 649 and 650 on the same tabling motion, same time.

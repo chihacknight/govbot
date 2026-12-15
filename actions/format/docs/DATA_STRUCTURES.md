@@ -377,11 +377,18 @@ three guards (`utils/bill_guards.py`, `merge_actions` in `utils/processing_track
 `vote_event` is the OpenStates vote event as published (minus the scraper's `_id`
 and `scraped_at`).
 
-**Same vote:** same roll-call `identifier`, `start_date` and motion when both have an
-identifier (the identifier alone isn't enough: VA puts the bill's document number on
-every procedural entry, MT gives a committee vote and the floor vote one id); otherwise same
-`start_date`, motion, chamber and counts (date + motion + chamber alone is not
-unique: PA HB 1549 had two roll calls on one motion at the same moment).
+**Same vote:** when both carry the scraper's `dedupe_key` (Open States' own identity for
+a roll call; IL's is the roll call's PDF), the same key, and never two different keys (IL
+HB 4340: two committee roll calls on one day with equal counts). Otherwise the same
+roll-call `identifier`, day and motion when both have an identifier (the identifier alone
+isn't enough: VA puts the bill's document number on every procedural entry, MT gives a
+committee vote and the floor vote one id; the day, not the time, since Congress corrected a
+Senate vote from 09:40 to 21:40); otherwise same `start_date`, motion, chamber and counts
+(date + motion + chamber alone is not unique: PA HB 1549 had two roll calls on one motion
+at the same moment). Readers apply the same rule (`vote_identity` in
+`actions/govbot/src/logs_jsonl.rs`), so a correction an older writer logged under a second
+id (IL's 2026-12-05 re-scrape renamed committee motions, "Executive" to "Do Pass", 7,082
+roll calls) is still read once, as its newest version.
 
 **Corrections:** when a later scrape changes a vote's substance (result, counts,
 member votes), the corrected vote is appended as a new line with the
