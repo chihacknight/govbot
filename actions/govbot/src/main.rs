@@ -591,12 +591,22 @@ enum Command {
         /// Where the rosters are published
         #[arg(long = "url-base", default_value = govbot::roster::DEFAULT_URL_BASE)]
         url_base: String,
+
+        /// Compare the Chicago alderperson roster (roster/chi.json) with the City of Chicago's own
+        /// Ward Offices list and save the result in roster/chi-city-check.json (reps and audit show a
+        /// ward that differs). Reads the city's whole list; downloads nothing else; never edits the roster.
+        #[arg(long = "check-city", conflicts_with_all = ["states", "from_file"])]
+        check_city: bool,
+
+        /// Where --check-city reads the city's list
+        #[arg(long = "city-url", default_value = govbot::city_check::CITY_URL, hide = true)]
+        city_url: String,
     },
 }
 
 /// `govbot roster`: fetch (with ETag caching) or install a roster, print one line each.
 fn run_roster_command(cmd: Command) -> anyhow::Result<()> {
-    let Command::Roster { states, govbot_dir, from_file, url_base } = cmd else {
+    let Command::Roster { states, govbot_dir, from_file, url_base, check_city, city_url } = cmd else {
         unreachable!()
     };
     use govbot::roster;
@@ -604,6 +614,16 @@ fn run_roster_command(cmd: Command) -> anyhow::Result<()> {
         .parent()
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("govbot_data"));
+
+    if check_city {
+        // reqwest::blocking must not run on the async runtime's thread (see download_file).
+        let dir = data_dir.clone();
+        let c = std::thread::spawn(move || govbot::city_check::check(&dir, &city_url))
+            .join()
+            .map_err(|_| anyhow::anyhow!("city list thread panicked"))??;
+        println!("{}", govbot::city_check::summary(&c));
+        return Ok(());
+    }
 
     if let Some(file) = from_file {
         // An executive roster (scripts/build_executive_roster.py) has officials, not people.

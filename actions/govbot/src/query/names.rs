@@ -266,7 +266,7 @@ pub struct SurnameLink {
 /// table keeps this dependency-free and obvious. Characters outside the table
 /// pass through unchanged, so a name we don't fold simply fails to match rather
 /// than matching something wrong.
-fn fold_accents(input: &str) -> String {
+pub(crate) fn fold_accents(input: &str) -> String {
     input
         .chars()
         .map(|c| match c {

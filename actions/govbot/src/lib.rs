@@ -4,6 +4,7 @@
 //! sorting, and processing JSON log files from pipeline repositories.
 
 pub mod checkout;
+pub mod city_check;
 pub mod config;
 pub mod contribute;
 pub mod contribute_daemon;

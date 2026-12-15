@@ -41,6 +41,14 @@ def test_a_new_alderperson_or_a_missing_ward_is_reported():
     assert m.compare({"people": [person(27, "Ann Burnett", "Ann", "Burnett")]}, [{"ward": "27", "alderman": "Burnett, Walter R."}]) != []
 
 
+def test_the_shared_name_cases_hold():
+    """The same cases as govbot's `roster --check-city` (actions/govbot/src/city_check.rs), so the two can't drift."""
+    cases = json.loads((Path(__file__).parent.parent / "actions/govbot/tests/fixtures/chi-name-cases.json").read_text(encoding="utf-8"))
+    assert len(cases) >= 8
+    for c in cases:
+        assert (m.key(c["roster_family"], c["roster_given"]) == m.portal_key(c["city"])) == c["same"], c["why"]
+
+
 def test_a_name_cannot_end_the_warning_or_start_another():
     assert m.gh_escape("Ward 1: Ann%\r\n::error::x") == "Ward 1: Ann%25%0D%0A::error::x"
 

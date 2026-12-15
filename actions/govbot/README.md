@@ -158,6 +158,13 @@ checked. Every official carries `source_url`. Build them offline with `python3 s
 --people-dir <openstates/people checkout> --congress-executive executive.json --outdir /tmp/executive`, then
 `govbot roster --from-file /tmp/executive/il.json`. A jurisdiction with none published yet prints "none published yet".
 
+`govbot roster --check-city` compares Chicago's alderperson roster (`roster/chi.json`, from DataMade, in the
+Chicago council download) with the City of Chicago's own list (Data Portal, Ward Offices), which can be ahead of
+it after an appointment or a new council. It reads the city's whole list (never one ward), saves the result
+with when and where it came from in `roster/chi-city-check.json`, and never edits the roster; `govbot reps`
+and `govbot audit` then give an alderperson whose ward the city lists for someone else a `city_list` with the
+city's name. If the city's site can't be read, it fails and the last check stays.
+
 ### Audit your politicians: `govbot reps` and `govbot audit`
 
 ```bash

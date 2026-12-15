@@ -47,6 +47,20 @@ pub struct Politician {
     pub end: String,
     pub bioguide: Option<String>,
     pub photo_url: Option<String>,
+    /// An alderperson whose ward the City of Chicago's own list gives to someone else (the council
+    /// data lags; `govbot roster --check-city`). Left out otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub city_list: Option<CityList>,
+}
+
+/// What the city's list says about a ward, as of `checked_at`, and where it says it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct CityList {
+    /// The city's name for the ward's alderperson, as it writes it ("Ward, Wanda"); "" if it lists no one.
+    pub name: String,
+    pub checked_at: String,
+    pub source_name: String,
+    pub source_url: String,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -98,6 +112,7 @@ fn politician(p: &Person, office: &'static str, label: &'static str, state: &str
             .bioguide
             .as_ref()
             .map(|b| format!("https://unitedstates.github.io/images/congress/225x275/{b}.jpg")),
+        city_list: None,
     }
 }
 
@@ -204,8 +219,16 @@ pub fn lookup(data_dir: &Path, state: &str, location: Location) -> anyhow::Resul
                 if found.is_empty() {
                     out.missing.push(Missing { office: "alderperson", district: Some(ward.into()), reason: format!("The council roster has no alderperson for ward {ward}.") });
                 }
+                // The last check against the city's list, for a ward it gives to someone else. Only
+                // while the roster still has the person it flagged: a newer roster may have caught up.
+                let check = crate::city_check::load(data_dir);
                 for p in found {
-                    out.politicians.push(politician(p, "alderperson", "Alderperson", state));
+                    let mut pol = politician(p, "alderperson", "Alderperson", state);
+                    pol.city_list = check.as_ref().and_then(|c| {
+                        let d = c.differences.iter().find(|d| same_district(&d.ward, ward) && d.roster_name == p.name)?;
+                        Some(CityList { name: d.city_name.clone(), checked_at: c.fetched_at.clone(), source_name: c.source_name.clone(), source_url: c.source_page.clone() })
+                    });
+                    out.politicians.push(pol);
                 }
             }
         }

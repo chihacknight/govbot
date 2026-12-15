@@ -67,7 +67,19 @@
         "start": { "type": "string" },
         "end": { "type": "string", "description": "Last day of the term, when the roster gives it (Chicago's alderpersons). Absent otherwise. Past today when the source hasn't recorded the next term yet." },
         "bioguide": { "type": ["string", "null"] },
-        "photo_url": { "type": ["string", "null"], "description": "Official photo if known (bioguide for Congress); null otherwise. Never fetched by govbot." }
+        "photo_url": { "type": ["string", "null"], "description": "Official photo if known (bioguide for Congress); null otherwise. Never fetched by govbot." },
+        "city_list": {
+          "type": "object",
+          "description": "Chicago only: the City of Chicago's own list (Data Portal, Ward Offices) gives this alderperson's ward to someone else, as of checked_at (govbot roster --check-city). Absent when they agree or no check was made.",
+          "required": ["name", "checked_at", "source_name", "source_url"],
+          "additionalProperties": false,
+          "properties": {
+            "name": { "type": "string", "description": "The city's name, as it writes it (\"Ward, Wanda\"); empty if it lists no one." },
+            "checked_at": { "type": "string" },
+            "source_name": { "type": "string" },
+            "source_url": { "type": "string" }
+          }
+        }
       }
     }
   }

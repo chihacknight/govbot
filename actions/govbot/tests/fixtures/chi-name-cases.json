@@ -1,0 +1,12 @@
+[
+  {"roster_given": "Daniel", "roster_family": "La Spata", "city": "La Spata, Daniel", "same": true, "why": "a two-word family name"},
+  {"roster_given": "Matthew J.", "roster_family": "O’Shea", "city": "O'Shea, Matthew J.", "same": true, "why": "a curly and a straight apostrophe"},
+  {"roster_given": "Felix", "roster_family": "Cardona Jr.", "city": "Cardona, Jr., Felix", "same": true, "why": "Jr. written in two places"},
+  {"roster_given": "Andre", "roster_family": "Vasquez Jr.", "city": "Vasquez, Jr., Andre", "same": true, "why": "Jr. again"},
+  {"roster_given": "Rossana", "roster_family": "Rodriguez Sanchez", "city": "Rodriguez Sánchez, Rossana", "same": true, "why": "an accent on one side only"},
+  {"roster_given": "Walter R.", "roster_family": "Burnett", "city": "Burnett, Walter Redmond", "same": true, "why": "a middle initial and the full middle name"},
+  {"roster_given": "Byron", "roster_family": "Sigcho-Lopez", "city": "Sigcho-Lopez, Byron", "same": true, "why": "a hyphen"},
+  {"roster_given": "Brendan", "roster_family": "Reilly", "city": "Ward, Wanda", "same": false, "why": "another person"},
+  {"roster_given": "Ann", "roster_family": "Burnett", "city": "Burnett, Walter R.", "same": false, "why": "the same family name, another first name"},
+  {"roster_given": "Michael D.", "roster_family": "Rodriguez", "city": "Rodriguez Sanchez, Rossana", "same": false, "why": "one family name inside another"}
+]

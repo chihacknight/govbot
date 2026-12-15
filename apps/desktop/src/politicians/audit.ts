@@ -26,6 +26,10 @@ export type Politician = {
   state: string;
   bioguide?: string | null;
   photo_url?: string | null;
+  /** The term's last day, when the roster gives it (Chicago's alderpersons). */
+  end?: string;
+  /** Chicago: the city's own list names someone else for this ward (`govbot roster --check-city`). */
+  city_list?: { name: string; checked_at: string; source_name: string; source_url: string };
 };
 export type Sponsorship = { bill: BillRefOut; role: "primary" | "cosponsor"; date?: string | null; match: Match; citation: Citation };
 export type VoteValue = "yes" | "no" | "not_voting" | "other";
