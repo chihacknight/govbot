@@ -423,17 +423,33 @@ def _append_actions_at(
     return len(to_add)
 
 
+# `dedupe_key`s that are a vote's place in a list, not an identity: CA's is the bill's vote
+# page plus `#0`, `#1`... and the numbers move when a vote is added or dropped (AB 1685 `#6`
+# was "Set For Hearing" on 06-30, later "Placed on suspense file" on 08-03). Readers skip the
+# same keys (POSITIONAL_DEDUPE_KEYS in actions/govbot/src/logs_jsonl.rs).
+POSITIONAL_DEDUPE_KEYS = ("leginfo.legislature.ca.gov/faces/billVotesClient.xhtml",)
+
+
 def _dedupe_key(vote: dict[str, Any]) -> str:
-    return str(vote.get("dedupe_key") or "").strip()
+    key = str(vote.get("dedupe_key") or "").strip()
+    return "" if any(p in key for p in POSITIONAL_DEDUPE_KEYS) else key
+
+
+def _key_form(key: str) -> str:
+    """A dedupe_key's form: its website for a URL, else "" (NC's "[H]-285")."""
+    _, sep, rest = key.partition("://")
+    return re.split(r"[/?#]", rest, maxsplit=1)[0].lower() if sep else ""
 
 
 def _find_vote(existing: list[dict[str, Any]], vote: dict[str, Any]) -> Optional[dict[str, Any]]:
     """The last line recording the same vote, or None. Two votes that both carry a
     `dedupe_key` are the same exactly when it matches: IL's 2026-12-05 re-scrape
     renamed committee motions ("Executive" -> "Do Pass"), and matched on the motion
-    7,082 corrections were logged as second votes; and two committee roll calls of a
-    day with equal counts (IL HB 4340) are not one vote. Readers apply the same rule
-    (actions/govbot/src/logs_jsonl.rs, vote_identity)."""
+    7,082 corrections were logged as second votes. Two different keys of one form are
+    two votes (IL HB 4340: two committee roll call PDFs of a day with equal counts); a
+    key that changed form is the scraper renaming its keys (NC moved from `[H]-285` to
+    the transcript's URL), and the vote is matched as before. Readers apply the same
+    rule (actions/govbot/src/logs_jsonl.rs, vote_identity)."""
     key = _dedupe_key(vote)
     identifier, fallback = vote_keys(vote)
     for line in reversed(existing):
@@ -442,7 +458,8 @@ def _find_vote(existing: list[dict[str, Any]], vote: dict[str, Any]) -> Optional
         if key and other_key:
             if key == other_key:
                 return line
-            continue
+            if _key_form(key) == _key_form(other_key):
+                continue
         other_id, other_fallback = vote_keys(other)
         if (identifier and other_id and identifier == other_id) or fallback == other_fallback:
             return line

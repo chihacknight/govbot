@@ -378,8 +378,11 @@ three guards (`utils/bill_guards.py`, `merge_actions` in `utils/processing_track
 and `scraped_at`).
 
 **Same vote:** when both carry the scraper's `dedupe_key` (Open States' own identity for
-a roll call; IL's is the roll call's PDF), the same key, and never two different keys (IL
-HB 4340: two committee roll calls on one day with equal counts). Otherwise the same
+a roll call; IL's is the roll call's PDF), the same key; two different keys of one form (the same website,
+or neither a URL) are two votes (IL HB 4340: two committee roll call PDFs on one day with
+equal counts), while a key that changed form is a rename (NC moved `[H]-285` to the
+transcript's URL) and the other rules decide. CA's key is the vote's
+place on the bill's page (`#0`, `#1`...), which moves, so it is not used. Otherwise the same
 roll-call `identifier`, day and motion when both have an identifier (the identifier alone
 isn't enough: VA puts the bill's document number on every procedural entry, MT gives a
 committee vote and the floor vote one id; the day, not the time, since Congress corrected a

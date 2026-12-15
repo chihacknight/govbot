@@ -203,8 +203,10 @@ OpenStates fixes it; details in Tamara's private notes). An action the scraper r
 (`metadata.json`) and tonight's have the same count on that date + chamber with unchanged
 actions in the same order (`find_rewordings`). Readers take the last line per `id`; an action
 keeps its first line's `first_seen`, a vote its correction's. A vote is also one vote with an
-earlier line under another id when both carry the same `dedupe_key`, or the same identifier,
-day and motion (writer `_find_vote` and reader `logs_jsonl.rs` `vote_identity` share the rule;
+earlier line under another id when both carry the same `dedupe_key` (not CA's, a list
+position), or the same identifier, day and motion; different keys of one form (same website,
+or neither a URL) are two votes even under one id; a key that changed form (NC `[H]-285` to a
+URL) is a rename (writer `_find_vote` and reader `logs_jsonl.rs` `vote_identity` share the rule;
 IL's 2026-12-05 re-scrape had logged 7,082 renamed committee motions as second votes, which
 the audit counted twice). **Every bill is processed every
 night** (the old "same action count → skip the bill" shortcut is gone: it lost GA's new

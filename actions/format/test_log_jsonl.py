@@ -294,9 +294,26 @@ class VoteLogTests(Tmp):
         # IL HB 4340: two committee roll calls on one day with the same counts.
         a = "https://ilga.gov/Documents/legislation/votehistory/104/senate/committeevotes/10400HB4340SCA5_47141.pdf"
         b = "https://ilga.gov/Documents/legislation/votehistory/104/senate/committeevotes/10400HB4340_47142.pdf"
-        self.assertEqual(self.add_votes([vote(dedupe_key=a), vote(dedupe_key=b)]), 2)
+        both = [vote(dedupe_key=a), vote(dedupe_key=b)]
+        self.assertEqual(self.add_votes(both), 2)
         self.assertEqual(len({l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}), 2)
-        self.assertEqual(self.add_votes([vote(dedupe_key=a), vote(dedupe_key=b)], seen=SEEN_2), 0)
+        self.assertEqual(self.add_votes(both, seen=SEEN_2), 0)
+
+    def test_a_re_keyed_copy_of_the_same_vote_is_the_same_vote(self):
+        # NC moved its keys from "[H]-285" to the roll call transcript's URL, with a
+        # correction (abstain became not voting).
+        abstain = [{"option": "abstain", "voter_name": "Cairns", "voter_id": '~{"name": "Cairns"}', "note": ""}]
+        self.add_votes([vote(dedupe_key="[H]-285", rows=abstain)])
+        url = "https://www.ncleg.gov/Legislation/Votes/RollCallVoteTranscript/2025/H/285"
+        self.assertEqual(self.add_votes([vote(dedupe_key=url)], seen=SEEN_2), 1)
+        self.assertEqual(len({l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}), 1)
+
+    def test_a_key_that_is_a_place_in_a_list_is_not_an_identity(self):
+        # CA AB 1685: "#6" was one vote on 06-30 and another on 08-03, after the list moved.
+        ca = "http://leginfo.legislature.ca.gov/faces/billVotesClient.xhtml?bill_id=202520260AB1685#6"
+        self.add_votes([vote(motion="Set For Hearing [06-30-2026]", start="2026-06-30T07:00:00+00:00", dedupe_key=ca)])
+        self.add_votes([vote(motion="Placed on suspense file", start="2026-08-03T07:00:00+00:00", dedupe_key=ca)], seen=SEEN_2)
+        self.assertEqual(len({l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}), 2)
 
     def test_a_corrected_time_on_the_same_day_is_a_correction(self):
         # Congress: Senate roll call 119-2 #182 moved from 09:40 to 21:40.

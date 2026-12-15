@@ -222,11 +222,13 @@ fn read_jsonl(path: &Path, kind: LogKind) -> Vec<LogRecord> {
         // - An action correction is the scraper rewording an action it already
         //   published (MT "(H) First Reading" -> "(H) 1st Reading"); that isn't news,
         //   so it keeps the first line's first_seen.
-        // A vote is also matched by its identity (see vote_identity), and two votes the
-        // roll call's own document tells apart are never merged under one id.
+        // A vote is also matched by its identity (see vote_identity). Two different keys of
+        // one form under one id are two votes (IL HB 4340: two committee roll call PDFs, one
+        // day, equal counts); a key that changed form is the scraper renaming its keys, and
+        // the id decides (NC moved from `[H]-285` to the roll call transcript's URL).
         let identity = if kind == LogKind::VoteEvent { vote_identity(&record.value) } else { None };
         let by_id = id.as_ref().and_then(|id| index_of.get(id)).copied().filter(|&at| {
-            !matches!((&identities[at], &identity), (Some(VoteIdentity::Document(a)), Some(VoteIdentity::Document(b))) if a != b)
+            !matches!((&identities[at], &identity), (Some(VoteIdentity::Document(a)), Some(VoteIdentity::Document(b))) if a != b && key_form(a) == key_form(b))
         });
         if let Some(at) = by_id.or_else(|| identity.as_ref().and_then(|i| identity_of.get(i)).copied()) {
             let first_seen = records[at].first_seen.clone();
@@ -268,11 +270,24 @@ enum VoteIdentity {
     Identifier(String, String, String),
 }
 
+/// `dedupe_key`s that are a vote's place in a list, not an identity: CA's is the bill's
+/// vote page plus `#0`, `#1`... (0 to 13 in 2025-26), and the numbers move when a vote is
+/// added or dropped (AB 1685 `#6` was "Set For Hearing" on 06-30, later "Placed on suspense
+/// file" on 08-03). The writer skips the same keys (`POSITIONAL_DEDUPE_KEYS` in
+/// `actions/format/utils/log_jsonl.py`).
+const POSITIONAL_DEDUPE_KEYS: &[&str] = &["leginfo.legislature.ca.gov/faces/billVotesClient.xhtml"];
+
+/// A `dedupe_key`'s form: its website for a URL, else "" (NC's `[H]-285`).
+fn key_form(key: &str) -> String {
+    key.split_once("://").map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase()).unwrap_or_default()
+}
+
 /// A vote's identity, if it has one; a vote with neither a `dedupe_key` nor an
 /// identifier is matched by its id alone.
 fn vote_identity(vote: &Value) -> Option<VoteIdentity> {
     let text = |k: &str| vote.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
-    if let Some(key) = text("dedupe_key") {
+    let document = text("dedupe_key").filter(|k| !POSITIONAL_DEDUPE_KEYS.iter().any(|p| k.contains(p)));
+    if let Some(key) = document {
         return Some(VoteIdentity::Document(key.to_string()));
     }
     let identifier = text("identifier")?;
@@ -441,12 +456,21 @@ mod tests {
         assert_eq!(read[1]["motion_text"], "Third Reading");
 
         // Two roll calls their own documents tell apart stay two, even under one id (IL HB4340:
-        // two committee votes the same day with the same counts).
+        // two committee votes the same day, same motion and counts).
         let read = votes_read(&bill, &[
-            vote_line("20260520T000000Z.vote_event.pass.upper", "2026-12-05T18:35:20Z", il("Do Pass", pdf, 9)),
-            vote_line("20260520T000000Z.vote_event.pass.upper", "2026-12-05T18:35:20Z", il("Do Pass, Amendment 1", other_pdf, 9)),
+            vote_line("20260520T000000Z.vote_event.pass.upper", "2026-07-13T17:55:28-05:00", il("Executive", pdf, 11)),
+            vote_line("20260520T000000Z.vote_event.pass.upper", "2026-07-13T17:55:28-05:00", il("Executive", other_pdf, 11)),
         ]);
         assert_eq!(read.len(), 2, "{read:?}");
+        // NC renamed its keys (`[H]-285` became the transcript's URL) under the same ids,
+        // with a correction (abstain became not voting): the same vote, read once.
+        let nc = |key: &str, option: &str| serde_json::json!({ "identifier": "", "motion_text": "Second Reading", "start_date": "2025-03-11T16:22:00-04:00", "dedupe_key": key, "counts": [{ "option": "yes", "value": 115 }], "votes": [{ "option": option, "voter_name": "Cairns" }] });
+        let read = votes_read(&bill, &[
+            vote_line("20250311T162200Z.vote_event.pass.lower", "2025-11-27T09:18:39+00:00", nc("[H]-285", "abstain")),
+            vote_line("20250311T162200Z.vote_event.pass.lower", "2026-11-28T09:00:00Z", nc("https://www.ncleg.gov/Legislation/Votes/RollCallVoteTranscript/2025/H/285", "not voting")),
+        ]);
+        assert_eq!(read.len(), 1, "{read:?}");
+        assert_eq!(read[0]["dedupe_key"], "https://www.ncleg.gov/Legislation/Votes/RollCallVoteTranscript/2025/H/285");
         // ...and a later correction of either still lands on it, by id or by document.
         let read = votes_read(&bill, &[
             vote_line("x", "2026-01-01T00:00:00Z", il("Do Pass", pdf, 9)),
@@ -455,6 +479,14 @@ mod tests {
         ]);
         assert_eq!(read.len(), 2, "{read:?}");
         assert_eq!(read[1]["counts"][0]["value"], 10);
+
+        // CA's key is the vote's place on the bill's page, and places move: not one vote.
+        let ca = "http://leginfo.legislature.ca.gov/faces/billVotesClient.xhtml?bill_id=202520260AB1685#6";
+        let read = votes_read(&bill, &[
+            vote_line("20260630T070000Z.vote_event.pass.lower", "2026-07-01T00:00:00Z", serde_json::json!({ "identifier": "", "motion_text": "Set For Hearing [06-30-2026]", "start_date": "2026-06-30T07:00:00+00:00", "dedupe_key": ca, "votes": [] })),
+            vote_line("20260803T070000Z.vote_event.pass.lower", "2026-08-04T00:00:00Z", serde_json::json!({ "identifier": "", "motion_text": "Placed on suspense file", "start_date": "2026-08-03T07:00:00+00:00", "dedupe_key": ca, "votes": [] })),
+        ]);
+        assert_eq!(read.len(), 2, "{read:?}");
     }
 
     #[test]
