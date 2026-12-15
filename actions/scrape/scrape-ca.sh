@@ -22,6 +22,15 @@ if ! [[ "$SESSION" =~ ^[A-Za-z0-9._-]*$ ]]; then
 fi
 SESSION_ARG="${SESSION:+ session=${SESSION}}"
 
+# The download module loads only the newest daily file (a day's changes) unless it is given
+# --year, which loads that year's full dump (pubinfo_<year>.zip). A two-year session such as
+# 20252026 is in the full dump of its first year (pubinfo_2025.zip, 1.2 GB), not in a daily file:
+# without --year the scrape finds "no objects" (CA 20252026, every run since 2026-12-08).
+YEAR_ARG=""
+if [[ "$SESSION" =~ ^([0-9]{4})[0-9]{4}$ ]]; then
+  YEAR_ARG=" --year ${BASH_REMATCH[1]}"
+fi
+
 cd "$WORKING_DIR"
 mkdir -p _working/_data _working/_cache mysql_data
 
@@ -54,7 +63,7 @@ echo "📥 Pulling scraper image..." | tee -a "$SCRAPE_LOG"
 docker pull openstates/scrapers:${DOCKER_IMAGE_TAG} 2>&1 | tee -a "$SCRAPE_LOG" || true
 
 # Step 1: Download CA MySQL data using the download module
-echo "📥 Downloading California MySQL dumps (installing dependencies first)..." | tee -a "$SCRAPE_LOG"
+echo "📥 Downloading California MySQL dumps${YEAR_ARG:+ (full dump for${YEAR_ARG#--year})} (installing dependencies first)..." | tee -a "$SCRAPE_LOG"
 if docker run --rm \
   --link "$MYSQL_CONTAINER":mysql \
   -e MYSQL_HOST=mysql \
@@ -63,7 +72,7 @@ if docker run --rm \
   -e MYSQL_DATABASE=capublic \
   --entrypoint /bin/bash \
   openstates/scrapers:${DOCKER_IMAGE_TAG} \
-  -c "apt-get update -qq && apt-get install -y -qq pkg-config default-libmysqlclient-dev build-essential && uv pip install --quiet --python /opt/venv/bin/python 'sqlalchemy<2.0' pymysql mysqlclient && /opt/venv/bin/python -m scrapers.ca.download" 2>&1 | tee -a "$SCRAPE_LOG"
+  -c "apt-get update -qq && apt-get install -y -qq pkg-config default-libmysqlclient-dev build-essential && uv pip install --quiet --python /opt/venv/bin/python 'sqlalchemy<2.0' pymysql mysqlclient && /opt/venv/bin/python -m scrapers.ca.download${YEAR_ARG}" 2>&1 | tee -a "$SCRAPE_LOG"
 then
   echo "✅ CA data downloaded and loaded into MySQL" | tee -a "$SCRAPE_LOG"
 else
