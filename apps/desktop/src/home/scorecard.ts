@@ -204,7 +204,7 @@ export function involvement(c: { votes: number; missed: number; votedBills: numb
   const detail = [...parts, missed].filter(Boolean).join(", ");
   if (t === 0) return { counts: "No bills found on this issue", total: t };
   const head = t === null ? (c.involved ? `Involved in ${plural(c.involved, "bill")}` : "None found") : c.involved ? `Involved in ${c.involved} of ${plural(t, "bill")} (both chambers)` : `None of ${plural(t, "bill")} (both chambers)`;
-  const counts = c.involved ? `${head}: ${detail}` : `${head}${missed ? ` (${missed})` : ""}`;
+  const counts = c.involved ? `${head}: ${detail}` : `${head}${missed ? `; ${missed}` : ""}`;
   return { counts: t === null ? `${counts} (total on this issue not available)` : counts, share: c.votes + c.missed ? `Voted on ${pct(c.votes / (c.votes + c.missed))} of roll calls on this issue (${c.votes} of ${c.votes + c.missed})` : undefined, total: t };
 }
 

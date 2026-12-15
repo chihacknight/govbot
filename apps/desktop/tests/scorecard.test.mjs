@@ -487,7 +487,7 @@ test("a row shows its counts, not a blended percent", () => {
   assert.equal(six(7).counts, "Involved in 4 of 7 bills (both chambers): 2 votes, 1 sponsored, 1 co-sponsored, 1 vote missed");
   assert.equal(six(7).share, "Voted on 67% of roll calls on this issue (2 of 3)");
   assert.equal(issueArea(person([], []), "housing", false, 7).counts, "None of 7 bills (both chambers)");
-  assert.equal(issueArea(person([vote(8, "not_voting")], []), "housing", false, 7).counts, "None of 7 bills (both chambers) (1 vote missed)");
+  assert.equal(issueArea(person([vote(8, "not_voting")], []), "housing", false, 7).counts, "None of 7 bills (both chambers); 1 vote missed");
   assert.equal(six(3).share, "Voted on 67% of roll calls on this issue (2 of 3)", "the share doesn't depend on the total");
   assert.equal(issueArea(person([], []), "housing", false, 7).share, undefined);
   assert.match(sections(grade({ ...il, politicians: [person([vote(1, "yes")], [])] }, ["housing"]).p1)[0].formula, /never got a vote in their chamber/);
