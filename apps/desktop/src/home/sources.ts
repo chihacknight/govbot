@@ -60,6 +60,11 @@ export function linkLabel(l: { host: string; official: boolean }): string {
   return `${l.official ? "Official record" : "Source page"} (${l.host})`;
 }
 
+/** A data repository at the commit that was read: where the counts in Explore came from. */
+export function repoUrl(repo: string, commit?: string): string {
+  return `https://github.com/${orgOf(repo)}/${encodeURIComponent(repo)}${commit ? `/tree/${encodeURIComponent(commit)}` : ""}`;
+}
+
 const orgOf = (repo: string) => (repo.endsWith("-legislation-data") ? "govbot-history" : "govbot-data");
 
 // repo@commit -> whether GitHub still has that commit (a data repo's history can be rewritten).

@@ -13,3 +13,12 @@ export function when(secs: number | null | undefined) {
   if (days === 1) return "yesterday";
   return `${days} days ago`;
 }
+
+/** "84" -> "84th", "1" -> "1st", "112" -> "112th"; anything that isn't a whole number is left as it is. */
+export function ordinal(label: string): string {
+  if (!/^\d+$/.test(label)) return label;
+  const n = Number(label);
+  const r = n % 100;
+  const sfx = r >= 11 && r <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
+  return `${n}${sfx}`;
+}

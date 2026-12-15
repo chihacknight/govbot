@@ -6,6 +6,7 @@
   // the same scoring My Politicians runs (a few minutes for a big state; the first time also
   // downloads the matching model, about 90 MB).
   import { untrack } from "svelte";
+  import ExploreSources from "./ExploreSources.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { loadRows, notIncluded } from "./catalogStore.ts";
   import { thousands } from "./explorer.ts";
@@ -93,6 +94,7 @@
       How topics are decided: Govbot compares each bill's text with a short description of the topic, on this computer, and keeps the
       bills that score high enough. It can miss bills and include a wrong one.
       <a href={TOPICS_DOC} target="_blank" rel="noopener noreferrer" onclick={(e) => { e.preventDefault(); openUrl(TOPICS_DOC).catch(() => {}); }}>How topics work<span class="sr"> (opens in your browser)</span></a>
+      <ExploreSources {places} {folder} what="topics" title="the topic counts" />
     </p>
     <ul class="grid">
       {#each topics as t (t.topic)}

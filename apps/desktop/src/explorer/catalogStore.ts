@@ -7,11 +7,12 @@
 // asked for on its own, the ones that work are kept, and the ones that don't are named.
 
 import { invoke } from "@tauri-apps/api/core";
-import type { Catalog, Place, Row } from "./explorer.ts";
+import type { Catalog, CatalogJurisdiction, Place, Row } from "./explorer.ts";
 
 export type Loaded = { rows: Row[]; byCode: Map<string, Row[]>; failed: { name: string; message: string }[] };
 
 const rowsOf = new Map<string, Row[]>();
+const metaOf = new Map<string, CatalogJurisdiction>();
 const pending = new Map<string, Promise<Row[] | Error>>();
 const keyOf = (dir: string, p: Place) => `${dir}|${p.code}|${p.stamp}`;
 
@@ -25,9 +26,10 @@ function forget(dir: string, p: Place) {
 
 /** Start reading `list` (the ones not kept yet) as one call; a failed batch retries each code. */
 function fetch(dir: string, list: Place[]) {
-  const done = (p: Place, rows: Row[]) => {
+  const done = (p: Place, rows: Row[], meta?: CatalogJurisdiction) => {
     forget(dir, p);
     rowsOf.set(keyOf(dir, p), rows);
+    if (meta) metaOf.set(keyOf(dir, p), meta);
     pending.delete(keyOf(dir, p));
     return rows;
   };
@@ -40,9 +42,9 @@ function fetch(dir: string, list: Place[]) {
     pending.set(
       keyOf(dir, p),
       batch.then(
-        (all) => done(p, all.bills.filter((r) => r.state === p.code)),
+        (all) => done(p, all.bills.filter((r) => r.state === p.code), all.jurisdictions.find((j) => j.locale === p.code)),
         // Only this code, so a corrupt folder elsewhere doesn't take the others with it.
-        () => ask([p.code]).then((one) => done(p, one.bills.filter((r) => r.state === p.code)), (e) => failed(p, e)),
+        () => ask([p.code]).then((one) => done(p, one.bills.filter((r) => r.state === p.code), one.jurisdictions.find((j) => j.locale === p.code)), (e) => failed(p, e)),
       ),
     );
   }
@@ -62,6 +64,12 @@ export async function loadRows(dir: string, list: Place[]): Promise<Loaded> {
   return { rows: list.flatMap((p) => byCode.get(p.code) ?? []), byCode, failed };
 }
 
+/** What the catalog said about a place the last time it was read (its repositories at their
+ *  commits, and how many bills were checked for each topic); undefined before `loadRows`. */
+export function metaFor(dir: string, p: Place): CatalogJurisdiction | undefined {
+  return metaOf.get(keyOf(dir, p));
+}
+
 /** What to tell the person about states that could not be read ("" when all were). */
 export function notIncluded(failed: Loaded["failed"]): string {
   if (!failed.length) return "";
@@ -73,4 +81,5 @@ export function notIncluded(failed: Loaded["failed"]): string {
  *  though the data's stamp didn't. */
 export function resetCatalogs() {
   rowsOf.clear();
+  metaOf.clear();
 }

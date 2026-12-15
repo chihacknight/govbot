@@ -141,6 +141,7 @@
               </section>
             {/each}
           </div>
+          <p class="muted small rule">"Became law" and "Passed a chamber" are judged from each bill's latest action only, by its wording, which differs by state. A bill whose latest action says something else is not counted here. "New bills" go by the date a bill was introduced.</p>
         {/if}
       </div>
     {/if}

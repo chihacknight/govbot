@@ -1,0 +1,31 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { countSections, topicSections } from "../src/explorer/sourcing.ts";
+import { ordinal } from "../src/format.ts";
+
+const il = { locale: "il", id: "x", sessions: ["104th"], repos: [{ repo: "il-104th", commit: "61bc7fb", cache: "hit", bills: 13252 }], topics: [{ topic: "housing", sessions: [{ session: "104th", bills: 13252, scored: 13000 }] }, { topic: "voting", sessions: [{ session: "104th", bills: 13252, scored: null }] }] };
+const meta = (c) => (c === "il" ? il : undefined);
+const places = [{ code: "il", name: "Illinois", stamp: "s" }, { code: "wy", name: "Wyoming", stamp: "s" }];
+
+test("a place's count lists its repositories at their commits, with a link", () => {
+  const [a, b] = countSections(places, meta);
+  assert.equal(a.value, "13,252 bills");
+  assert.equal(a.evidence[0].text, "il-104th @ 61bc7fb: 13,252 bills");
+  assert.equal(a.evidence[0].url, "https://github.com/govbot-data/il-104th/tree/61bc7fb");
+  assert.equal(b.evidence.length, 0, "unread place: nothing listed");
+  assert.equal(b.empty, "Not read yet.");
+});
+
+test("topics: the rule first, then each place and session with how many were checked", () => {
+  const s = topicSections(places, meta, (t) => t.toUpperCase());
+  assert.equal(s[0].heading, "How topics are decided");
+  assert.match(s[0].formula, /counted under each/);
+  assert.match(s[0].formula, /Only bills that were checked/);
+  assert.equal(s[1].heading, "HOUSING");
+  assert.equal(s[1].evidence[0].text, "Illinois, 104th: 13,252 bills, 13,000 checked");
+  assert.equal(s[2].evidence[0].text, "Illinois, 104th: 13,252 bills, not checked for this topic");
+});
+
+test("a session number reads as an ordinal", () => {
+  assert.deepEqual(["84", "1", "2", "3", "11", "12", "13", "21", "104", "112", "2025-2026", "current"].map(ordinal), ["84th", "1st", "2nd", "3rd", "11th", "12th", "13th", "21st", "104th", "112th", "2025-2026", "current"]);
+});

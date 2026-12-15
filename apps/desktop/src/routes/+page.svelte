@@ -17,7 +17,7 @@
   import Home from "../home/Home.svelte";
   import JobsMenu from "../JobsMenu.svelte";
   import SavedCatalogs from "../catalogs/SavedCatalogs.svelte";
-  import { size, when } from "../format.ts";
+  import { ordinal, size, when } from "../format.ts";
   import FecKey from "../home/FecKey.svelte";
   import { aboutLines, type Versions } from "../aboutVersions";
   import { dashIdOf, dashScreen, readListing, screenAfterList, tabMove, type Dashboard, type Listing, type Screen } from "../dashboards";
@@ -1006,7 +1006,7 @@
 
 {#snippet partStatus(j: Jurisdiction, p: Part, isMain: boolean)}
   {@const k = key(j, p)}
-  {@const what = p.part === "archive" ? "Earlier sessions" : p.label === "All sessions, kept up to date" ? "All sessions" : `${p.label} session`}
+  {@const what = p.part === "archive" ? "Earlier sessions" : p.label === "All sessions, kept up to date" ? "All sessions" : `${ordinal(p.label)} session`}
   {#if working[k]}
     {@const bar = downloadProgress(working[k])}
     {#if bar}

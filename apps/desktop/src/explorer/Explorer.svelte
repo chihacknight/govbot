@@ -14,6 +14,7 @@
   import type { Jurisdiction } from "./map.ts";
   import { resetRosters } from "./rosterStore.ts";
   import RecentStrip from "./RecentStrip.svelte";
+  import ExploreSources from "./ExploreSources.svelte";
   import ExportButton from "./ExportButton.svelte";
   import {
     index,
@@ -409,6 +410,7 @@
               {loaded.catalog.total === 1 ? "bill" : "bills"}
             {/if}
           </p>
+          <ExploreSources places={code === ALL ? places : place ? [place] : []} {folder} what="counts" title={code === ALL ? "the bill counts" : `${place?.name ?? ""}'s bill count`} />
           {#if loaded && (anyFilter(filters) || q)}
             <button class="link" onclick={resetFilters}>Clear filters</button>
           {/if}
