@@ -13,9 +13,10 @@ import build_chi_council as m  # noqa: E402
 from test_build_chi_council import SCHEMA  # noqa: E402
 
 
-def test_every_term_from_2023_on_gets_its_own_folder():
+def test_every_term_from_2023_on_gets_its_own_folder(monkeypatch):
     """DataMade's "2027" (the council seated in May 2027) is built next to "2023" as soon as it has
     bills; earlier terms and a session with no bills yet are not."""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)  # the plain form here; the Actions form below
     with tempfile.TemporaryDirectory() as t:
         t = Path(t)
         db = sqlite3.connect(t / "c.db")
@@ -43,6 +44,12 @@ insert into billsource values ('x1','web','https://chicago.legistar.com/1','b23'
         assert (out / "README.md").read_text().startswith("# Chicago City Council, 2023-2027 and 2027-2031 terms")
         # Per term, each with its own voter-id counts.
         assert "2023-2027: 1 bills; voter ids filled by name: 0" in printed and "2027-2031: 1 bills; voter ids" in printed, printed
+        # In GitHub Actions the same warning is a workflow command the run shows.
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as se:
+            assert m.main(["--db", str(t / "c.db"), "--out", str(t / "out-actions")]) == 0
+        assert "::warning title=Chicago council build::DataMade's legislative session 'special-2025' has bills" in se.getvalue(), se.getvalue()
+        monkeypatch.delenv("GITHUB_ACTIONS")
         # One session alone, as before.
         one = t / "one"
         assert m.main(["--db", str(t / "c.db"), "--out", str(one), "--db-session", "2023"]) == 0
