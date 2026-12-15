@@ -38,3 +38,12 @@ test("a roll call whose totals and listed names disagree says so", async () => {
   assert.equal(tallyDisagreement({ counts: { yes: 2 } }), "", "no names listed: nothing to compare");
   assert.equal(tallyDisagreement({ counts: { yes: 3, no: 1 }, votes: [...names("yes", 2), ...names("no", 1)] }), "The recorded totals and the names listed differ: 3 yes recorded, 2 named.");
 });
+
+test("Chicago is credited to DataMade and has no repository link", () => {
+  const chi = { locale: "chi", id: "y", sessions: [], topics: [], repos: [{ repo: "chi-legislation", commit: "abc1234", cache: "hit", bills: 40 }] };
+  const [c] = countSections([{ code: "chi", name: "Chicago City Council", stamp: "s" }], () => chi);
+  assert.equal(c.evidence[0].text, "chi-legislation @ abc1234: 40 bills");
+  assert.equal(c.evidence[0].url, undefined);
+  assert.match(c.notes[0], /DataMade/);
+  assert.doesNotMatch(c.notes[0], /Open States/);
+});

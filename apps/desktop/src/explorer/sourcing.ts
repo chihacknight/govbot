@@ -7,6 +7,9 @@ import type { CatalogJurisdiction, Place } from "./explorer.ts";
 
 const n = (x: number) => x.toLocaleString("en-US");
 const credit = "The bills come from Open States, which gathers them from each legislature's own site and Congress.gov.";
+const chiCredit = "The bills come from DataMade's Councilmatic, which gathers Chicago City Council data from the City Clerk's eLMS.";
+/** Chicago's data is not an Open States repository, and its repository has no page to link to. */
+const isChi = (code: string) => code === "chi";
 
 /** One section per place: its bill count, and each data repository (at the commit that was read)
  *  the count was added up from. */
@@ -18,9 +21,9 @@ export function countSections(places: Place[], meta: (code: string) => CatalogJu
       heading: p.name,
       value: repos.length ? `${n(repos.reduce((a, r) => a + r.bills, 0))} bills` : undefined,
       formula: "Every bill in the data repositories below, read from this computer.",
-      evidence: repos.map((r) => ({ text: `${r.repo}${r.commit ? ` @ ${r.commit}` : ""}: ${n(r.bills)} bills`, url: repoUrl(r.repo, r.commit) })),
+      evidence: repos.map((r) => ({ text: `${r.repo}${r.commit ? ` @ ${r.commit}` : ""}: ${n(r.bills)} bills`, url: isChi(p.code) ? undefined : repoUrl(r.repo, r.commit) })),
       empty: "Not read yet.",
-      notes: [credit],
+      notes: [isChi(p.code) ? chiCredit : credit],
     };
   });
 }
