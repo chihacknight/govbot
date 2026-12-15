@@ -187,3 +187,15 @@ export function parties(people: Person[]): string[] {
   for (const p of people) if (p.party) n.set(p.party, (n.get(p.party) ?? 0) + 1);
   return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k]) => k);
 }
+
+/** Where a seat holder is listed, for a "Source" link: a member of Congress on Congress.gov's
+ *  biographical directory (by bioguide id), anyone else on Open States' page for the state's
+ *  legislators (the roster comes from Open States). Null when there is nowhere sure to send. */
+export function personSource(p: Pick<Person, "bioguide">, code: string): { label: string; url: string } | null {
+  if (code === "usa") {
+    return p.bioguide && /^[A-Z]\d{6}$/.test(p.bioguide)
+      ? { label: "Congress.gov", url: `https://bioguide.congress.gov/search/bio/${p.bioguide}` }
+      : null;
+  }
+  return /^[a-z]{2}$/.test(code) ? { label: "Open States", url: `https://openstates.org/${code}/legislators/` } : null;
+}

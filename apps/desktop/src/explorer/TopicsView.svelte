@@ -6,6 +6,7 @@
   // the same scoring My Politicians runs (a few minutes for a big state; the first time also
   // downloads the matching model, about 90 MB).
   import { untrack } from "svelte";
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import { loadRows, notIncluded } from "./catalogStore.ts";
   import { thousands } from "./explorer.ts";
   import type { Place } from "./explorer.ts";
@@ -21,6 +22,7 @@
   };
   let { places, folder, onopen }: Props = $props();
 
+  const TOPICS_DOC = "https://github.com/chihacknight/govbot/blob/main/actions/govbot/README.md#built-in-issue-topics-govbot-issues";
   let topics = $state.raw<TopicCount[] | null>(null);
   let untagged = $state<string[]>([]);
   let error = $state("");
@@ -87,6 +89,11 @@
     </div>
   {/if}
   {#if topics.length}
+    <p class="how">
+      How topics are decided: Govbot compares each bill's text with a short description of the topic, on this computer, and keeps the
+      bills that score high enough. It can miss bills and include a wrong one.
+      <a href={TOPICS_DOC} target="_blank" rel="noopener noreferrer" onclick={(e) => { e.preventDefault(); openUrl(TOPICS_DOC).catch(() => {}); }}>How topics work<span class="sr"> (opens in your browser)</span></a>
+    </p>
     <ul class="grid">
       {#each topics as t (t.topic)}
         <li class="card">
@@ -110,6 +117,15 @@
 {/if}
 
 <style>
+  .how {
+    margin: 0 0 12px;
+    font-size: 14px;
+    line-height: 1.5;
+    max-width: 70ch;
+  }
+  .how a {
+    color: var(--gb-link, var(--gb-primary));
+  }
   .waiting {
     display: flex;
     gap: 12px;

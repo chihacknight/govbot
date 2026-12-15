@@ -4,6 +4,7 @@
   // opens in the bill panel (`onopen`). The roster is downloaded with the state's data; if
   // that didn't happen (offline at the time) the list says so and offers to try again.
   import Credit from "../credits/Credit.svelte";
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import { invoke } from "@tauri-apps/api/core";
   import { tick, untrack } from "svelte";
   import { chamberLabel, formatDay, thousands } from "./explorer.ts";
@@ -12,6 +13,7 @@
     filterPeople,
     parties,
     partyShort,
+    personSource,
     rosterCode,
     seatLabel,
     sponsoredBills,
@@ -203,7 +205,7 @@
       <table>
         <caption class="sr">Legislators of {place?.name}</caption>
         <thead>
-          <tr><th scope="col">Name</th><th scope="col">Party</th><th scope="col">Seat</th><th scope="col" class="num">Bills</th></tr>
+          <tr><th scope="col">Name</th><th scope="col">Party</th><th scope="col">Seat</th><th scope="col" class="num">Bills</th><th scope="col">Source</th></tr>
         </thead>
         <tbody>
           {#each shown as p (p.ocd_person)}
@@ -224,10 +226,16 @@
               <td>{p.party || "—"} {#if partyShort(p.party)}<span class="party" aria-hidden="true">{partyShort(p.party)}</span>{/if}</td>
               <td>{seatLabel(p)}</td>
               <td class="num">{#if billsLoading}<span aria-hidden="true">…</span><span class="sr">Counting</span>{:else}{thousands(countFor(p))}{/if}</td>
+              <td>
+                {#if personSource(p, code)}
+                  {@const src = personSource(p, code)!}
+                  <a href={src.url} target="_blank" rel="noopener noreferrer" aria-label={`${p.name} on ${src.label} (opens in your browser)`} onclick={(e) => { e.preventDefault(); openUrl(src.url).catch(() => {}); }}>{src.label}</a>
+                {/if}
+              </td>
             </tr>
             {#if open === p.ocd_person}
               <tr class="bills" id={`bills-${p.ocd_person}`}>
-                <td colspan="4">
+                <td colspan="5">
                   <ul bind:this={billList}>
                     {#each mine.slice(0, shownBills) as r (`${r.session}/${r.bill}`)}
                       <li>

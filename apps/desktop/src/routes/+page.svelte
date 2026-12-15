@@ -241,6 +241,10 @@
   async function goToData(j?: { code: string; name: string }) {
     if (j) filter = j.name;
     await settingsAt("data");
+    // From the map: the size is looked up at once, so the row says how big it is before anything is downloaded.
+    const row = j ? items?.find((x) => x.code === j.code) : undefined;
+    const cur = row?.parts.find((p) => p.part === "current");
+    if (row && cur && !cur.cloned && !(key(row, cur) in working)) void askArchive(row, cur);
     // The map's button is gone: focus goes to the filter that now names the jurisdiction.
     if (j) filterBox?.focus();
   }
@@ -1038,7 +1042,7 @@
     <button class={isMain ? "ghost sm" : "link"} onclick={() => data(j, p, "download")}>Update</button>
     <button class={isMain ? "ghost sm danger" : "link"} onclick={() => data(j, p, "remove")}>Delete</button>
   {:else if isMain && p.part === "current"}
-    <button class="primary sm" onclick={() => data(j, p, "download")}>Download</button>
+    <button class="primary sm" onclick={() => askArchive(j, p)}>Download</button>
   {:else}
     <button class={isMain ? "primary sm" : "link"} onclick={() => askArchive(j, p)}>Download</button>
   {/if}

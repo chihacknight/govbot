@@ -136,3 +136,12 @@ test("people filters: search, party, chamber, sorted by surname", () => {
   assert.deepEqual(filterPeople(people, { q: "23", party: "", chamber: "" }).map((p) => p.family), ["Ochoa Bogh"], "district");
   assert.deepEqual(parties(people), ["Republican", "Democratic"]);
 });
+
+test("a person's source link: Congress.gov by bioguide, Open States for a state", async () => {
+  const { personSource } = await import("../src/explorer/people.ts");
+  assert.deepEqual(personSource({ bioguide: "D000096" }, "usa"), { label: "Congress.gov", url: "https://bioguide.congress.gov/search/bio/D000096" });
+  assert.equal(personSource({}, "usa"), null);
+  assert.equal(personSource({ bioguide: "x/../y" }, "usa"), null);
+  assert.deepEqual(personSource({}, "il"), { label: "Open States", url: "https://openstates.org/il/legislators/" });
+  assert.equal(personSource({}, "chi"), null);
+});
