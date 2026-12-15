@@ -18,6 +18,11 @@ export type Area = { key: "attendance" | string; label: string; letter: Letter |
   /** The row's counts in words, shown on the card in place of the blended percent:
    *  "7 votes, 2 bills", "Voted on 97% of roll calls". */
   counts?: string;
+  /** The share of the issue's bills they voted on, always with both numbers:
+   *  "Voted on 71% (5 of 7 bills)". Not set when the total isn't known. */
+  share?: string;
+  /** Exact counts behind `counts`: the bills they were part of, of the bills found on the issue. */
+  tally?: { involved: number; votedBills: number; total: number | null };
   /** Money linked to this issue by name, once donor data feeds the row: "$12k linked". Sits
    *  beside the counts and never changes the level (see rowText). Not set yet. */
   money?: string;
@@ -75,6 +80,13 @@ export const RULES = {
 // How a letter shows on screen. Every level word and label is here, so a different display
 // (owner queue Q52) is a change to this block only. The letters and the math stay as they are.
 
+/** What the card's counts are, for the drawer and the card's one-line footer. */
+export const COUNT_RULE = "Each number is a count of bills and votes in the data on this computer. An issue's total is the bills Govbot found on that issue in the sessions it read, in both chambers. They were \"involved\" in a bill when they cast a vote on it or sponsored or co-sponsored it; a missed vote doesn't count as involved.";
+export const COUNT_NOTE = "A yes and a no count the same. These counts say nothing about whether they voted well or got results.";
+export function countsLine(): string {
+  return "Counts of the bills Govbot found on each issue in the downloaded sessions. A yes and a no count the same.";
+}
+
 /** A letter as a level of involvement: dots out of 5 and a word. */
 export const LEVELS: Record<Letter, { dots: number; word: string }> = {
   A: { dots: 5, word: "Very involved" },
@@ -109,7 +121,9 @@ export function levelFor(letter: Letter | null, area?: Pick<Area, "key" | "value
 /** A row's text on the card: its counts, and the money linked to the issue beside them
  *  ("18 votes, 0 bills · $12k linked"). Without a number: why not. */
 export function rowText(a: Pick<Area, "value" | "instead" | "counts" | "money">): string {
-  if (a.value === null) return a.instead ?? NO_LEVEL;
+  // Exact counts show whether or not there is enough to rate: zero is an answer too.
+  if (a.instead) return a.instead;
+  if (a.value === null && !a.counts) return NO_LEVEL;
   return [a.counts, a.money].filter(Boolean).join(" · ");
 }
 
@@ -164,6 +178,31 @@ export function ordinal(n: number): string {
 /** Where a value places among a chamber's (ties share the better place): 1 is the top. */
 export function place(value: number, values: number[]): { pos: number; of: number } {
   return { pos: 1 + values.filter((v) => v > value + 1e-9).length, of: values.length };
+}
+
+/** Bills found on each issue in the sessions read (govbot audit's coverage.read), summed over
+ *  sessions. null for an issue when this govbot didn't say. */
+export function issueTotals(audit: Pick<Audit, "coverage">, issues: string[]): Record<string, number | null> {
+  const read = audit.coverage?.read;
+  return Object.fromEntries(issues.map((i) => [i, read ? read.filter((r) => r.tag === i).reduce((n, r) => n + (r.on_issue ?? 0), 0) : null]));
+}
+
+/** An issue row's exact counts: "Involved in 5 of 7 bills: 5 votes, 2 sponsored", "None of 7
+ *  bills", and the voting share beside both numbers. `total`: bills found on the issue. */
+export function involvement(c: { votes: number; missed: number; votedBills: number; led: number; joined: number; involved: number }, total: number | null): { counts: string; share?: string; total: number | null } {
+  // More involved bills than the issue has: the total is wrong or partial, so don't print it.
+  const t = total !== null && total >= c.involved ? total : null;
+  const parts = [
+    c.votes ? `${plural(c.votes, "vote")}${c.votedBills !== c.votes ? ` on ${plural(c.votedBills, "bill")}` : ""}` : "",
+    c.led ? `${c.led} sponsored` : "",
+    c.joined ? `${c.joined} co-sponsored` : "",
+  ].filter(Boolean);
+  const missed = c.missed ? `${plural(c.missed, "vote")} missed` : "";
+  const detail = [...parts, missed].filter(Boolean).join(", ");
+  if (t === 0) return { counts: "No bills found on this issue", total: t };
+  const head = t === null ? (c.involved ? `Involved in ${plural(c.involved, "bill")}` : "None found") : c.involved ? `Involved in ${c.involved} of ${plural(t, "bill")}` : `None of ${plural(t, "bill")}`;
+  const counts = c.involved ? `${head}: ${detail}` : `${head}${missed ? ` (${missed})` : ""}`;
+  return { counts: t === null ? `${counts} (total on this issue not available)` : counts, share: t === null ? undefined : `Voted on ${pct(c.votedBills / t)} (${c.votedBills} of ${t})`, total: t };
 }
 
 const onIssue = (tags: { tag: string }[] | undefined, issue: string) => (tags ?? []).some((t) => t.tag === issue);
@@ -268,14 +307,14 @@ export function attendance(p: Audited, place = ""): Area {
   const notes = all && all.missed_votes && all.missed_votes.length < missedN ? [`${missed.length} of the ${missedN} missed votes are listed.`] : undefined;
   const base = { key: "attendance", label: "Attendance", evidence: missed, empty: "They missed none.", notes };
   if (total < RULES.min) {
-    return { ...base, letter: null, value: null, formula: `Not enough data: ${plural(total, "recorded vote")} ${scope}, fewer than ${RULES.min}.` };
+    return { ...base, letter: null, value: null, counts: `Voted on ${total - missedN} of ${plural(total, "roll call")}`, formula: `Not enough data: ${plural(total, "recorded vote")} ${scope}, fewer than ${RULES.min}.` };
   }
   const value = (total - missedN) / total;
   return {
     ...base,
     letter: letterFor(value),
     value,
-    counts: `Voted on ${pct(value)} of roll calls`,
+    counts: `Voted on ${pct(value)} (${(total - missedN).toLocaleString("en-US")} of ${total.toLocaleString("en-US")} roll calls)`,
     formula: `Voted on ${(total - missedN).toLocaleString("en-US")} of ${plural(total, "roll call")} ${scope} (${pct(value)}). Listed below: the ${plural(missedN, "vote")} they missed.`,
   };
 }
@@ -283,7 +322,7 @@ export function attendance(p: Audited, place = ""): Area {
 /** One issue: 60% voting on its roll calls, 40% writing its bills (sponsored 3 points,
  *  co-sponsored 2, counted up to 6). No roll calls on it, or fewer than RULES.min votes and
  *  bills together: not enough data for a letter. */
-export function issueArea(p: Audited, issue: string, sponsorshipOnly = false): Area {
+export function issueArea(p: Audited, issue: string, sponsorshipOnly = false, total: number | null = null): Area {
   const r = RULES.issue;
   const words = issue.replace(/-/g, " ");
   const votes = p.votes.filter((v) => onIssue(v.bill.tags, issue));
@@ -296,8 +335,12 @@ export function issueArea(p: Audited, issue: string, sponsorshipOnly = false): A
   const authoring = Math.min(1, points / r.fullMarks);
   const evidence = [...bills.map(sponsorEvidence), ...votes.map((v) => voteEvidence(v, v.vote === "not_voting"))];
   const wrote = `${plural(led, "bill")} sponsored and ${co(joined)} on ${words}: ${points > r.fullMarks ? `${points} points (counted up to ${r.fullMarks})` : `${points} of ${r.fullMarks} points`}`;
-  const counts = votes.length ? `${plural(votes.length, "vote")}${missed ? ` (${missed} missed)` : ""}, ${plural(bills.length, "bill")}` : `${plural(bills.length, "bill")}, no votes in data`;
-  const base = { key: issue, label: issueLabel(issue), evidence, counts };
+  const key = (b: { jurisdiction: string; session: string; identifier: string }) => `${b.jurisdiction}/${b.session}/${b.identifier}`;
+  const castBills = new Set(votes.filter((v) => v.vote !== "not_voting").map((v) => key(v.bill)));
+  const involvedBills = new Set([...castBills, ...bills.map((s) => key(s.bill))]);
+  const tally = { votes: voted, missed, votedBills: castBills.size, led, joined, involved: involvedBills.size };
+  const inv = involvement(tally, total);
+  const base = { key: issue, label: issueLabel(issue), evidence, counts: inv.counts, share: inv.share, tally: { involved: tally.involved, votedBills: tally.votedBills, total: inv.total } };
   if (sponsorshipOnly) {
     // No roll calls in the chamber's data: the bills they wrote are all there is to go on.
     if (bills.length < RULES.min) {
@@ -341,9 +384,9 @@ type Card = Grades[string];
 
 /** One politician's numbers with the fixed-cutoff letters. Overall involvement needs rated
  *  attendance and at least one rated issue. */
-function card(p: Audited, issues: string[], chamber: string, place = ""): Card {
+function card(p: Audited, issues: string[], chamber: string, place = "", totals: Record<string, number | null> = {}): Card {
   const att = attendance(p, place);
-  const areas = [att, ...issues.map((i) => issueArea(p, i, !!att.billsOnly))];
+  const areas = [att, ...issues.map((i) => issueArea(p, i, !!att.billsOnly, totals[i] ?? null))];
   // Issues rated on bills alone stay out of Overall involvement: it ranks against members
   // whose issues come from votes and bills, and a bills-only number isn't comparable.
   const graded = areas.slice(1).filter((a) => a.value !== null) as (Area & { value: number })[];
@@ -387,7 +430,8 @@ export type PeerTable = { members: number; keys: string[]; rows: (number | null)
  *  same way as the person's own cards. */
 export function peerTable(audit: Audit, issues: string[]): PeerTable {
   const keys = ["impact", "attendance", ...issues];
-  const cards = audit.politicians.map((q) => card(q, issues, q.politician.office_label));
+  const totals = issueTotals(audit, issues);
+  const cards = audit.politicians.map((q) => card(q, issues, q.politician.office_label, "", totals));
   const rows = cards.map((c) => [c.value, ...c.areas.map((a) => a.value)]);
   const bills = cards.map((c) => [false, ...c.areas.map((a) => !!a.billsOnly)]);
   // Who has no Overall involvement (too few records), by name, for the drawer.
@@ -416,10 +460,11 @@ export function peerTable(audit: Audit, issues: string[]): PeerTable {
 export function grade(audit: Audit, issues: string[], chambers: Record<string, PeerTable | undefined> = {}, stateName = audit.state.toUpperCase()): Grades {
   const out: Grades = {};
   const tables = new Map<string, PeerTable>();
+  const totals = issueTotals(audit, issues);
   for (const p of audit.politicians) {
     const office = p.politician.office;
     const chamber = p.politician.office_label;
-    const g = card(p, issues, chamber, placeOf(office, stateName));
+    const g = card(p, issues, chamber, placeOf(office, stateName), totals);
     out[p.politician.id] = g;
     let table = chambers[office] ?? tables.get(office);
     if (!table) {
@@ -439,16 +484,7 @@ export function grade(audit: Audit, issues: string[], chambers: Record<string, P
     for (const a of g.areas) {
       const only = !!a.billsOnly && a.value !== null && a.key !== "attendance";
       const col = column(a.key, only);
-      if (only && (!table.bills || col.length < RULES.peers.min)) {
-        // Too few rated on bills alone to rank: the fixed cutoffs, said so.
-        a.notes = [
-          ...(a.notes ?? []),
-          table.bills
-            ? `Only ${col.length} ${chamber} ${col.length === 1 ? "member is" : "members are"} rated on ${a.label} by bills alone, fewer than ${RULES.peers.min}, so this level uses the fixed cutoffs, not a ranking. ${CUTOFFS_LINE}`
-            : `Bills-only rows are ranked among each other from the next chamber ranking; until then this level uses the fixed cutoffs. ${CUTOFFS_LINE}`,
-        ];
-        continue;
-      }
+      if (only && (!table.bills || col.length < RULES.peers.min)) continue;
       a.letter = peerLetter(a.value, col);
       if (a.value !== null && col.length) {
         a.rank = place(a.value, col);
@@ -537,22 +573,17 @@ function placeSection(g: Grades[string], a: Area): SourceSection {
 
 /** `act`: what an area's section offers to do about it (issue rows: improve their tagging). */
 export function sections(g: Grades[string], act?: (a: Area) => SourceSection["action"]): SourceSection[] {
-  const word = (letter: Letter | null, why: unknown, area?: Area) => levelFor(letter, area)?.word ?? (why ? NO_RATING : NO_LEVEL);
-  const among = g.basis.kind === "peers" ? rankedAmong(g.basis) : `the ${g.basis.chamber}`;
-  const what = `Counts how much they voted on, sponsored and co-sponsored on your issues and showed up for roll calls, compared with ${among}. A "yes" and a "no" count the same. It does not judge their position.`;
   return [
-    { id: "impact", heading: OVERALL, letter: word(g.impact, g.why), value: g.value === null ? null : pct(g.value), formula: g.formula, evidence: [], notes: [what, basisLine(g), MIN_LINE] },
+    { id: "impact", heading: "How these counts work", value: null, formula: COUNT_RULE, evidence: [], notes: [COUNT_NOTE] },
     ...rankedSection(g),
     ...g.areas.map((a) => {
-      const note = levelFor(a.letter, a)?.note;
       return {
         id: `area:${a.key}`,
         heading: a.label,
-        letter: word(a.letter, a.why, a),
-        value: a.value === null ? null : pct(a.value),
+        value: a.tally ? (a.tally.total === null ? `${a.tally.involved}` : `${a.tally.involved} of ${a.tally.total}`) : a.value === null ? null : pct(a.value),
         formula: a.formula,
         evidence: a.evidence,
-        notes: note ? [...(a.notes ?? []), note] : a.notes,
+        notes: a.notes,
         empty: a.empty,
         action: act?.(a),
       };
