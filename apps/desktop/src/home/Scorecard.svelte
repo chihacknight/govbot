@@ -33,6 +33,8 @@
   } = $props();
 
   const g = $derived(grades[politician.id]);
+  // What "Improve tagging" said after it ran, by issue.
+  let said: Record<string, string> = $state({});
   let drawer: { showAt: (id: string) => void } | null = $state(null);
   const where = $derived(
     [politician.party, politician.office_label + (politician.district ? `, district ${politician.district}` : "")].filter(Boolean).join(" · "),
@@ -61,7 +63,7 @@
         {#if !(a.key === "attendance" && a.billsOnly)}
         <li>
           <span class="label">{a.label}</span>
-          <span class="raw">{rowText(a)}{#if a.share}<span class="share">{a.share}</span>{/if}</span>
+          <span class="raw">{rowText(a)}{#if a.share}<span class="share">{a.share}</span>{/if}{#if improve && a.key !== "attendance"}<button class="improve" type="button" aria-label={`Improve tagging for ${a.label}: the counts depend on which bills are tagged`} title="If this issue misses bills or counts unrelated ones, Claude can check a sample and suggest better keywords. Nothing changes unless you say yes." onclick={async () => (said = { ...said, [a.key]: await improve(a.key) })}>Improve tagging</button>{#if said[a.key]}<span class="said" role="status">{said[a.key]}</span>{/if}{/if}</span>
           <button class="row-src" type="button" onclick={() => drawer?.showAt(`area:${a.key}`)} aria-label={`Sources for ${politician.name}'s ${a.label} involvement`} title="Sources">
             <img src={head} alt="" width="16" height="16" />
           </button>
@@ -152,6 +154,23 @@
     color: var(--gb-text-2);
     font-size: 13px;
     line-height: 1.4;
+  }
+  .improve {
+    display: inline;
+    margin-top: 2px;
+    padding: 0;
+    background: none;
+    border: 0;
+    font: inherit;
+    font-size: 12px;
+    color: var(--gb-link, var(--gb-primary));
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .said {
+    display: block;
+    margin-top: 2px;
+    font-size: 12px;
   }
   .share {
     display: block;
