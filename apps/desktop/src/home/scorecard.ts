@@ -499,7 +499,7 @@ function rankedSection(g: Grades[string]): SourceSection[] {
   ];
 }
 
-/** The person's own day, YYYY-MM-DD (read each time it is wanted, so a window left open overnight is right). */
+/** The person's own day, YYYY-MM-DD, read each time it is asked for. A card shows the new day the next time it draws, not at midnight by itself. */
 export const todayLocal = (): string => new Date().toLocaleDateString("en-CA");
 
 /** When the roster says a term already ended: "Term ended Dec 5, 2026; the records haven't caught up
