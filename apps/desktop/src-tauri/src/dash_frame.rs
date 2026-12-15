@@ -702,7 +702,7 @@ pub fn engine_switches_through(app: &tauri::App, proxy: &str, dev: bool) {
         });
     }
     #[cfg(not(target_os = "linux"))]
-    let _ = proxy;
+    let _ = (proxy, dev);
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let _ = (left, finished);
 }
