@@ -33,6 +33,7 @@ Tested offline by test_build_chi_council.py.
 import argparse
 import collections
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -54,26 +55,49 @@ def session_folder(db_session: str) -> str:
     return f"{db_session}-{int(db_session) + 4}" if re.fullmatch(r"\d{4}", db_session) else db_session
 
 
-def sessions_from(db_path: Path, first: str = FIRST_SESSION) -> list[str]:
-    """DataMade's session identifiers from `first` on that have bills, oldest first."""
+def sessions_with_bills(db_path: Path) -> list[str]:
+    """Every DataMade session identifier that has bills, as DataMade writes it."""
     db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     rows = db.execute("select s.identifier from legislativesession s where exists (select 1 from bill b where b.legislative_session_id=s.id)").fetchall()
-    return sorted(r[0] for r in rows if re.fullmatch(r"\d{4}", r[0] or "") and r[0] >= first)
+    return sorted(r[0] or "" for r in rows)
 
 
-def convert_all(db_path: Path, out: Path, first: str = FIRST_SESSION, limit: int = 0, force: bool = False) -> tuple[list[tuple[str, int]], collections.Counter]:
-    """Every term from `first` on, each into its own folder: [(term, bills)] and the voter-id stats."""
+def sessions_from(db_path: Path, first: str = FIRST_SESSION) -> list[str]:
+    """DataMade's session identifiers from `first` on that have bills, oldest first. A term is named
+    by its first year; one that isn't (see not_years) is never built."""
+    return [s for s in sessions_with_bills(db_path) if re.fullmatch(r"\d{4}", s) and s >= first]
+
+
+def not_years(db_path: Path) -> list[str]:
+    """Sessions with bills whose identifier isn't a year (DataMade's are "2023", "2027"): skipped, and
+    said so, since their bills would otherwise go missing without a word."""
+    return [s for s in sessions_with_bills(db_path) if not re.fullmatch(r"\d{4}", s)]
+
+
+def warn(message: str) -> None:
+    """A warning on stderr; in GitHub Actions a ::warning:: (%, CR, LF escaped) the run shows."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::warning title=Chicago council build::{message}", file=sys.stderr)
+    else:
+        print(f"warning: {message}", file=sys.stderr)
+
+
+def convert_all(db_path: Path, out: Path, first: str = FIRST_SESSION, limit: int = 0, force: bool = False) -> list[tuple[str, int, collections.Counter]]:
+    """Every term from `first` on, each into its own folder: [(term, bills, voter-id stats)]."""
+    for s in not_years(db_path):
+        warn(f"DataMade's legislative session {s!r} has bills but isn't named by a year, so it is not built; "
+             "build it with --db-session and --session if it should be")
     sessions = sessions_from(db_path, first)
     if not sessions:
         raise SystemExit(f"error: no legislative session from {first} on has bills in {db_path}")
-    built, stats = [], collections.Counter()
+    built = []
     for s in sessions:
         n, st = convert(db_path, out, session_folder(s), limit, force, s)
-        built.append((session_folder(s), n))
-        stats.update(st)
-    terms = [t for t, _ in built]
+        built.append((session_folder(s), n, st))
+    terms = [t for t, _, _ in built]
     (out / "README.md").write_text(f"# Chicago City Council, {' and '.join(terms)} {'terms' if len(terms) > 1 else 'term'}\n\n{CREDIT}. Reshaped into govbot's bill layout by scripts/build_chi_council.py.\n", encoding="utf-8")
-    return built, stats
+    return built
 OPTIONS = {"yes", "no", "abstain", "absent", "excused", "not voting", "paired", "other"}  # the vote schema's enum
 
 
@@ -324,12 +348,13 @@ def main(argv=None) -> int:
     if args.db_session:
         term = args.session or session_folder(args.db_session)
         n, stats = convert(Path(args.db), Path(args.out), term, args.limit, args.force, args.db_session)
-        built = [(term, n)]
+        built = [(term, n, stats)]
     else:
-        built, stats = convert_all(Path(args.db), Path(args.out), args.from_session, args.limit, args.force)
-    n = sum(k for _, k in built)
-    print(", ".join(f"{t}: {k} bills" for t, k in built))
-    print(f"{n} bills written to {args.out}; voter ids filled by name: {stats['matched']}, ambiguous (left empty): {stats['ambiguous']}, unmatched (left empty): {stats['unmatched']}")
+        built = convert_all(Path(args.db), Path(args.out), args.from_session, args.limit, args.force)
+    # Per term: a new term's names are matched against its own members, so its counts are its own.
+    for t, k, st in built:
+        print(f"{t}: {k} bills; voter ids filled by name: {st['matched']}, ambiguous (left empty): {st['ambiguous']}, unmatched (left empty): {st['unmatched']}")
+    print(f"{sum(k for _, k, _ in built)} bills written to {args.out}")
     if args.wards:
         import datetime
         today = args.today or datetime.date.today().isoformat()
