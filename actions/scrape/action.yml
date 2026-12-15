@@ -644,10 +644,16 @@ runs:
           fi
           echo "::endgroup::"
 
-          # Merge what was pushed during the run, keeping this run's _data exactly (it is the
-          # whole scrape); never commits conflict markers. See merge_keep_scrape.sh.
-          echo "📥 Pulling latest changes..."
-          if ! bash "${{ github.action_path }}/merge_keep_scrape.sh" "${{ inputs.state }}" "$BRANCH" exact; then
+          # Merge what was pushed during the run; never commits conflict markers. exact (keep
+          # this run's _data/<state> as is) only when scrape.sh replaced the folder with the
+          # whole scrape; otherwise only a conflict there resolves to this run's files, so a
+          # load pushed during a run that saved nothing survives. See merge_keep_scrape.sh.
+          MERGE_MODE=""
+          if [ "${SCRAPE_REPLACED_DATA:-}" = "true" ]; then
+            MERGE_MODE="exact"
+          fi
+          echo "📥 Pulling latest changes (mode: ${MERGE_MODE:-conflicts only})..."
+          if ! bash "${{ github.action_path }}/merge_keep_scrape.sh" "${{ inputs.state }}" "$BRANCH" "$MERGE_MODE"; then
             echo "❌ Could not merge origin/$BRANCH into this run's scrape; not pushing" >&2
             exit 1
           fi
@@ -671,7 +677,7 @@ runs:
 
             if [ $i -lt 3 ]; then
               echo "⚠️ Push failed (attempt $i), pulling and retrying..."
-              bash "${{ github.action_path }}/merge_keep_scrape.sh" "${{ inputs.state }}" "$BRANCH" exact || true
+              bash "${{ github.action_path }}/merge_keep_scrape.sh" "${{ inputs.state }}" "$BRANCH" "$MERGE_MODE" || true
               sleep 2
             fi
           done

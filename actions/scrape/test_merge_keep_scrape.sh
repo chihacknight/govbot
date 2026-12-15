@@ -90,6 +90,29 @@ expect "one copy, the run's" "$(git -C "$R" ls-tree --name-only HEAD _data/oh/ |
 expect "the template change still merged" "$(git -C "$R" show HEAD:.github/scrape.yml)" "on: [push, schedule]"
 expect "a merge commit" "$(git -C "$R" rev-list --parents -n1 HEAD | wc -w | tr -d ' ')" 3
 
+echo "a run that saved nothing (shrink, quiet session, failure): a load pushed meanwhile survives"
+# action.yml passes exact only when scrape.sh replaced _data (SCRAPE_REPLACED_DATA); here the
+# run's commit is only its warning history, as on such a night.
+setup quiet
+echo '{"identifier": "SR 500", "title": "manual load"}' > "$O/_data/oh/bill_m.json"
+git -C "$O" add -A && git -C "$O" commit -qm "manual load" && git -C "$O" push -q origin HEAD:main 2>/dev/null
+echo '{"2026-12-15": {}}' > "$R/.windycivi/warning_history.json"; git -C "$R" commit -qam "history only"
+(cd "$R" && bash "$HERE/merge_keep_scrape.sh" oh main "" >/dev/null 2>&1); rc=$?
+expect "exit 0" "$rc" 0
+expect "the manual load is kept" "$(git -C "$R" show HEAD:_data/oh/bill_m.json 2>/dev/null)" '{"identifier": "SR 500", "title": "manual load"}'
+
+echo "an old file with markers already on the branch doesn't stop every merge"
+setup oldmarks
+printf '<<<<<<<< HEAD:_data/oh/x.json\n{}\n========\n{}\n>>>>>>>> abc:_data/oh/y.json\n' > "$O/_data/oh/bill_old.json"
+git -C "$O" add -A && git -C "$O" commit -qm "old damage" && git -C "$O" push -q origin HEAD:main 2>/dev/null
+git -C "$R" pull -q --no-rebase --no-edit origin main >/dev/null 2>&1
+git -C "$O" pull -q --no-rebase origin main >/dev/null 2>&1
+echo 'on: [push, schedule]' > "$O/.github/scrape.yml"; git -C "$O" commit -qam template && git -C "$O" push -q origin HEAD:main 2>/dev/null
+echo '{"identifier": "SR 400"}' > "$R/_data/oh/bill_c.json"; git -C "$R" add -A && git -C "$R" commit -qm run
+(cd "$R" && bash "$HERE/merge_keep_scrape.sh" oh main >/dev/null 2>&1); rc=$?
+expect "exit 0" "$rc" 0
+expect "merged" "$(git -C "$R" show HEAD:.github/scrape.yml)" "on: [push, schedule]"
+
 echo "nothing new on origin"
 setup none; echo x > "$R/_data/oh/bill_c.json"; git -C "$R" add -A && git -C "$R" commit -qm run
 before=$(git -C "$R" rev-parse HEAD)

@@ -27,7 +27,7 @@ done
 echo "${args[*]:1}" >> "$FAKE_DOCKER_LOG"
 st="${args[1]}"
 mkdir -p "$host_data/$st"
-for i in 1 2 3; do echo "{\"identifier\": \"HB $i\"}" > "$host_data/$st/bill_$i.json"; done
+for ((i = 1; i <= ${FAKE_BILLS:-3}; i++)); do echo "{\"identifier\": \"HB $i\"}" > "$host_data/$st/bill_$i.json"; done
 # A stale block first (an earlier attempt's report), then the real one.
 cat <<REPORT
 $st (scrape)
@@ -58,12 +58,14 @@ chmod +x "$TMP/bin/docker"
 run_case() {  # <name> <state> <session> <scrapers> -> sets RC, ARGS, SUMMARY
   local d="$TMP/$1"; mkdir -p "$d/work" "$d/out"
   export FAKE_DOCKER_LOG="$d/docker.log"; : > "$FAKE_DOCKER_LOG"
-  PATH="$TMP/bin:$PATH" SCRAPE_AUTOSAVE_INTERVAL=100000 \
+  : > "$d/github_env"
+  PATH="$TMP/bin:$PATH" SCRAPE_AUTOSAVE_INTERVAL=100000 GITHUB_ENV="$d/github_env" \
     bash "$HERE/scrape.sh" "$2" openstates/scrapers:latest "$d/work" "$d/out" '{}' main "$3" "$4" \
     > "$d/stdout.log" 2>&1
   RC=$?
   ARGS="$(cat "$FAKE_DOCKER_LOG")"
   SUMMARY="$d/out/scrape-summary.json"
+  REPLACED="$(sed -n 's/^SCRAPE_REPLACED_DATA=//p' "$d/github_env")"
 }
 
 expect() {  # <description> <actual> <expected>
@@ -78,8 +80,15 @@ expect "summary session" "$(jq -r .session "$SUMMARY")" ""
 expect "summary scrapers" "$(jq -r .scrapers "$SUMMARY")" "bills"
 expect "bill count from the last report block" "$(jq .objects.bill "$SUMMARY")" 3
 expect "vote_event count" "$(jq .objects.vote_event "$SUMMARY")" 2
+expect "SCRAPE_REPLACED_DATA (the commit step merges exact)" "$REPLACED" true
 expect "warning history written (a clean log used to end the script first)" \
   "$(jq -r 'keys|length' "$TMP/default/out/.windycivi/warning_history.json" 2>/dev/null)" 1
+
+echo "a scrape that saved nothing leaves _data as checked out, and says so"
+export FAKE_BILLS=0
+run_case empty wy "" ""
+unset FAKE_BILLS
+expect "no SCRAPE_REPLACED_DATA (exact would undo pushes made during the run)" "$REPLACED" ""
 
 echo "session + bills votes (TX 90R)"
 run_case tx tx 90R "bills votes"

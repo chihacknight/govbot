@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Bring origin's branch into this run's scrape commit, keeping this run's data.
 # Usage, in the scraper repo after committing: merge_keep_scrape.sh <state> <branch> [exact]
+# exact only when this run replaced _data/<state> with its whole scrape (scrape.sh sets
+# SCRAPE_REPLACED_DATA); otherwise a clean merge keeps what others pushed there.
 #
 # Something else may push to the branch during a run: a manual load or cleanup, a template
 # update, or (before #86's concurrency guard, 2026-07-21) a second run. The old fallback,
@@ -13,10 +15,12 @@
 #
 # Here:
 # - A conflict inside _data/<state> resolves to this run's files, exactly (its whole tree).
-# - exact (the final commit, whose _data is the complete scrape): _data/<state> is this run's
+# - exact (a final commit whose _data is the complete scrape): _data/<state> is this run's
 #   tree after any merge, clean or not, so no other copy of a bill comes along.
 # - A conflict anywhere else aborts the merge and fails: nothing says which side is right.
-# - Nothing holding a conflict marker is committed.
+# - Nothing this merge produced holds a conflict marker. (Only the files that differ from
+#   both sides are checked: a marker file already on either side isn't this merge's doing,
+#   and checking it would stop every merge until someone removed it.)
 # Exit 0: merged (or nothing to merge). Exit 1: not merged; the branch is as it was.
 set -uo pipefail
 STATE="$1"
@@ -50,8 +54,13 @@ if [ -n "$(unmerged)" ] || [ "$MODE" = exact ]; then
 fi
 
 [ -z "$(unmerged)" ] || abort "Still unresolved: $(unmerged | head -5 | tr '\n' ' ')"
-if git grep --cached -q -E '^(<{7,}|>{7,}) ' -- "$DATA" 2>/dev/null; then
-  abort "Conflict markers in ${DATA}; not committing them"
-fi
+# Files this merge wrote: staged content that matches neither side.
+MERGED="$(comm -12 <(git diff --cached --name-only "$RUN" -- "$DATA" | sort) \
+                   <(git diff --cached --name-only MERGE_HEAD -- "$DATA" | sort))"
+# git grep -l, not -q: xargs may split the list, and one batch without a match would
+# make the whole xargs exit non-zero.
+WITH_MARKERS="$(printf '%s\n' "$MERGED" | grep -v '^$' | tr '\n' '\0' | \
+  xargs -0 -r git grep --cached -l -E '^(<{7,}|>{7,}) ' -- 2>/dev/null || true)"
+[ -z "$WITH_MARKERS" ] || abort "Conflict markers in files this merge wrote: $(echo "$WITH_MARKERS" | head -5 | tr '\n' ' ')"
 git commit -q --no-edit -m "🔄 Auto-merge: kept scraped data" || abort "git commit failed"
 echo "✅ Merged origin/${BRANCH}, keeping this run's ${DATA}"

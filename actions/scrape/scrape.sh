@@ -358,6 +358,13 @@ elif [ "$exit_code" -eq 0 ] && [ "$COUNT_JSON" -gt 0 ]; then
     # Verify files were copied
     COPIED_COUNT=$(find "${OUTPUT_DIR}/_data/${STATE}" -type f -name '*.json' 2>/dev/null | wc -l | tr -d ' ')
     echo "✅ ${COPIED_COUNT} scraped files in ${OUTPUT_DIR}/_data/${STATE}/"
+    # _data/<state> is now this whole scrape, so the commit step merges with
+    # merge_keep_scrape.sh's exact mode. Set only here: on a shrink, a failure or a
+    # quiet session the folder is still the checkout's, and exact would undo whatever
+    # was pushed to it during the run.
+    if [ -n "${GITHUB_ENV:-}" ]; then
+      echo "SCRAPE_REPLACED_DATA=true" >> "$GITHUB_ENV"
+    fi
   fi
 
   # Also create tarball for artifacts/releases, built from the already-copied
