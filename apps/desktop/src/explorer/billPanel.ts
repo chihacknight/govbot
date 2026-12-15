@@ -229,11 +229,20 @@ export function countSummary(counts: Record<string, number> | undefined): string
  *  names, or the names over the count, without being told. */
 export function tallyDisagreement(v: Pick<Vote, "counts" | "votes">): string {
   if (!v.counts || !v.votes?.length) return "";
+  // Only yes, no, and everyone else together: sources word the others differently (a count of
+  // "absent" with names listed "not voting"), and that is not a disagreement.
+  const split = (get: (k: string) => number, keys: string[]) => {
+    const rest = keys.filter((k) => k !== "yes" && k !== "no").reduce((n, k) => n + get(k), 0);
+    return { yes: get("yes"), no: get("no"), other: rest };
+  };
   const listed: Record<string, number> = {};
   for (const m of v.votes) listed[m.option || "other"] = (listed[m.option || "other"] ?? 0) + 1;
-  const diffs = Object.keys({ ...v.counts, ...listed })
-    .filter((k) => (v.counts?.[k] ?? 0) !== (listed[k] ?? 0))
-    .map((k) => `${v.counts?.[k] ?? 0} ${k} recorded, ${listed[k] ?? 0} named`);
+  const keys = [...new Set([...Object.keys(v.counts), ...Object.keys(listed)])];
+  const a = split((k) => v.counts?.[k] ?? 0, keys);
+  const b = split((k) => listed[k] ?? 0, keys);
+  const diffs = (["yes", "no", "other"] as const)
+    .filter((k) => a[k] !== b[k])
+    .map((k) => `${a[k]} ${k === "other" ? "other" : k} recorded, ${b[k]} named`);
   return diffs.length ? `The recorded totals and the names listed differ: ${diffs.join("; ")}.` : "";
 }
 

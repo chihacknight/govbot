@@ -28,7 +28,7 @@
     version?: string;
     label?: string;
     /** Who gathered the data behind these numbers: a quiet "Powered by" line at the foot. */
-    credit?: CreditKind;
+    credit?: CreditKind | CreditKind[];
     /** Called when the drawer closes (the dashboard host backs off on it). */
     onclosed?: () => void;
   } = $props();
@@ -155,7 +155,7 @@
         {/if}
       </section>
     {/each}
-    {#if credit}<footer class="credit-foot"><Credit kind={credit} /></footer>{/if}
+    {#if credit}<footer class="credit-foot">{#each [credit].flat() as k (k)}<Credit kind={k} />{/each}</footer>{/if}
   {/if}
 </dialog>
 

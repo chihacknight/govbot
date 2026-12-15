@@ -241,6 +241,19 @@ export function topicCoverage(
   return { checked, bills, unknown };
 }
 
+/** The bills in scope that were not checked for a chosen topic: a topic in a bill's `tags` (it
+ *  cleared the threshold) or `tags_below_threshold` (checked, did not) means it was checked; a
+ *  topic in neither means it was not. A bill missing any chosen topic is listed once. Only
+ *  meaningful for tag files that record what was checked (`topicCoverage(...).unknown` is false). */
+export function notChecked(rows: Row[], chosen: string[], session: string): Row[] {
+  if (!chosen.length) return [];
+  return rows.filter(
+    (r) =>
+      (!session || r.session === session) &&
+      chosen.some((t) => !(r.tags ?? []).includes(t) && !(r.tags_below_threshold ?? []).includes(t)),
+  );
+}
+
 export const thousands = (n: number) => n.toLocaleString("en-US");
 
 /** One bill, as the bill panel is asked to open it: `state`, `session` and `bill` (the

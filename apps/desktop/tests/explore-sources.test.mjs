@@ -37,6 +37,10 @@ test("a roll call whose totals and listed names disagree says so", async () => {
   assert.equal(tallyDisagreement({ counts: { yes: 2, no: 1 }, votes: [...names("yes", 2), ...names("no", 1)] }), "");
   assert.equal(tallyDisagreement({ counts: { yes: 2 } }), "", "no names listed: nothing to compare");
   assert.equal(tallyDisagreement({ counts: { yes: 3, no: 1 }, votes: [...names("yes", 2), ...names("no", 1)] }), "The recorded totals and the names listed differ: 3 yes recorded, 2 named.");
+  // Congress counts "absent", the names say "not voting": the same people, not a disagreement.
+  assert.equal(tallyDisagreement({ counts: { yes: 2, no: 1, absent: 4 }, votes: [...names("yes", 2), ...names("no", 1), ...names("not voting", 4)] }), "");
+  assert.equal(tallyDisagreement({ counts: { yes: 2, "not voting": 3 }, votes: [...names("yes", 2), ...names("abstain", 1), ...names("absent", 2)] }), "");
+  assert.equal(tallyDisagreement({ counts: { yes: 2, absent: 4 }, votes: [...names("yes", 2), ...names("not voting", 3)] }), "The recorded totals and the names listed differ: 4 other recorded, 3 named.");
 });
 
 test("Chicago is credited to DataMade and has no repository link", () => {
@@ -46,4 +50,14 @@ test("Chicago is credited to DataMade and has no repository link", () => {
   assert.equal(c.evidence[0].url, undefined);
   assert.match(c.notes[0], /DataMade/);
   assert.doesNotMatch(c.notes[0], /Open States/);
+});
+
+test("bills not checked for a chosen topic are those in neither tags nor tags_below_threshold", async () => {
+  const { notChecked } = await import("../src/explorer/explorer.ts");
+  const r = (id, session, tags, below) => ({ state: "usa", session, id, bill: id, title: id, sponsors: [], path: "p", tags, tags_below_threshold: below });
+  const rows = [r("A", "119", ["housing"], []), r("B", "119", [], ["housing"]), r("C", "119", [], []), r("D", "119", ["voting"], []), r("E", "118", [], [])];
+  assert.deepEqual(notChecked(rows, ["housing"], "").map((x) => x.id), ["C", "D", "E"]);
+  assert.deepEqual(notChecked(rows, ["housing"], "119").map((x) => x.id), ["C", "D"]);
+  assert.deepEqual(notChecked(rows, ["housing", "voting"], "119").map((x) => x.id), ["A", "B", "C", "D"], "missing any chosen topic");
+  assert.deepEqual(notChecked(rows, [], ""), []);
 });

@@ -25,6 +25,7 @@
     nextSort,
     anyFilter,
     topicCoverage,
+    notChecked,
     chamberLabel,
     formatDay,
     isWebUrl,
@@ -256,6 +257,13 @@
   // The Topics column only when `govbot tag` has scored this jurisdiction.
   const columns = $derived(ALL_COLUMNS.filter((c) => c.key || topicNames.length));
   const coverage = $derived(topicCoverage(juris?.topics ?? [], filters.topics, filters.session));
+  // The bills the note counts as "not checked", listed on request (never for tag files that did not record what was checked).
+  let showUnchecked = $state(false);
+  const unchecked = $derived(loaded && coverage && !coverage.unknown ? notChecked(loaded.ix.rows, filters.topics, filters.session) : []);
+  $effect(() => {
+    void filters.topics;
+    showUnchecked = false;
+  });
 
   // A new filter or sort starts again at the top.
   $effect(() => {
@@ -427,6 +435,22 @@
               {filters.topics.length === 1 ? "this topic" : "these topics"}. The rest are unknown, not "no".
             {/if}
           </p>
+          {#if !coverage.unknown && unchecked.length}
+            <button class="link" aria-expanded={showUnchecked} onclick={() => (showUnchecked = !showUnchecked)}>
+              {showUnchecked ? "Hide" : "Show"} the {thousands(unchecked.length)} not checked
+            </button>
+          {/if}
+          {#if showUnchecked && !coverage.unknown && unchecked.length}
+            <ul class="unchecked">
+              {#each unchecked.slice(0, 100) as r (`${r.session}/${r.bill}`)}
+                <li>
+                  <button class="bill-id" aria-label={`Open ${r.id}, ${r.session}`} onclick={(e) => openBill({ state: r.state, session: r.session, bill: r.bill, id: r.id, latest_action: r.latest_action, latest_action_desc: r.latest_action_desc }, e.currentTarget)}>{r.id}</button>
+                  <span>{r.title}</span>
+                </li>
+              {/each}
+            </ul>
+            {#if unchecked.length > 100}<p class="muted small">The first 100 of {thousands(unchecked.length)}.</p>{/if}
+          {/if}
         {/if}
       {/if}
     </section>
@@ -754,5 +778,16 @@
   }
   .note {
     margin: 12px 0 0;
+  }
+  .unchecked {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+    display: grid;
+    gap: 4px;
+  }
+  .unchecked li {
+    display: flex;
+    gap: 10px;
   }
 </style>

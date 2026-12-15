@@ -33,5 +33,5 @@
 </script>
 
 {#if sections.length}
-  <Sources {title} {sections} credit={places.every((p) => p.code === "chi") ? "chicago" : "states"} />
+  <Sources {title} {sections} credit={[...(places.some((p) => p.code !== "chi") ? ["states" as const] : []), ...(places.some((p) => p.code === "chi") ? ["chicago" as const] : [])]} />
 {/if}
