@@ -84,6 +84,18 @@ country:us/state:{code}/sessions/{session}/bills/{bill_id}/metadata.json
   - In both files the last line for an `id` is current (its wording or version);
     earlier lines are the history. A reworded action isn't new: use the first
     line's `first_seen` for it. A corrected vote is: use the correction's.
+  - **Count a roll call once.** The same roll call can sit under more than one `id`
+    (an id ending in `~` and eight hex characters, e.g. `…pass.lower~77326a2d`, is a
+    later scrape of a roll call whose first id already exists), so "the last line per
+    id" over-counts votes in some states (Illinois had about 40% extra). Group
+    `vote_event_logs.jsonl` lines by the scraper's `vote_event.dedupe_key` when both
+    lines have one and take the newest line of each group. Two different keys are two
+    roll calls, even on one bill and one day. Exception: a key that changed form (say
+    from a short code to a web address) is a rename of the same roll call, and
+    California's key (the vote's place on the bill's page, `#0`, `#1`) is not an identity
+    at all; with no usable key, group by `vote_event.identifier`, the day of
+    `start_date` and `motion_text`. `govbot` and the Desktop app already do this, so
+    their numbers are right; only reading the raw files needs the rule.
   - Repositories not yet moved to this layout instead have a `logs/` folder with
     one JSON file per action or vote, named by date
     (`20250114T210515Z_…json`). If `action_logs.jsonl` is missing, look there.
