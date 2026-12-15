@@ -446,14 +446,18 @@ fn write_cache(path: &Path, catalog: &Catalog) -> Result<()> {
 
 /// `jurisdictions[].topics`: per topic, every session's coverage. A session with no tag
 /// file for a topic that another session has is listed with `scored: 0` and no `file`.
-/// `file` is the tag file relative to the tags folder (`/` between parts on every system), so
-/// a screen can name where a topic count came from without any path of this computer.
+/// `file` is the tag file relative to the tags folder, as the repos name paths (`repo_path`:
+/// `/` between parts and `country:us/state:wy` on every system, though Windows keeps those
+/// folders as `country_us/state_wy`), so a screen can name where a topic count came from
+/// without any path of this computer, and every system names it the same.
 fn topics_json(jurisdiction: &Jurisdiction, rows: &[CatalogRow], coverage: &[TopicCoverage]) -> Vec<Value> {
     let state: Vec<String> = crate::layout::state_dir(jurisdiction.path_segment())
         .iter()
         .map(|part| part.to_string_lossy().into_owned())
         .collect();
-    let file = |session: &str, topic: &str| format!("{}/sessions/{session}/tags/{topic}.tag.json", state.join("/"));
+    let file = |session: &str, topic: &str| {
+        crate::layout::repo_path(&format!("{}/sessions/{session}/tags/{topic}.tag.json", state.join("/")))
+    };
     let mut bills_per_session: BTreeMap<&str, usize> = BTreeMap::new();
     for row in rows {
         *bills_per_session.entry(row.session.as_str()).or_default() += 1;

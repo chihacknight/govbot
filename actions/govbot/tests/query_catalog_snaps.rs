@@ -399,7 +399,9 @@ fn topics_say_what_was_scored() {
     let tags_path = tags.path().to_string_lossy().replace('\\', "/");
     assert!(!out.to_string().replace("\\\\", "/").contains(&tags_path), "no absolute path");
     assert!(!out.to_string().contains("model.onnx"), "the tagger's model path never appears");
-    assert!(tags.path().join("country:us/state:wy/sessions/2025/tags/public budgets.tag.json").is_file(), "the file named is the one read");
+    // Named as the repos name it on every system; on disk here (Windows: `country_us/state_wy`).
+    let file = out["jurisdictions"][0]["topics"][0]["sessions"][0]["file"].as_str().unwrap();
+    assert!(tags.path().join(govbot::layout::on_disk(file)).is_file(), "the file named is the one read");
     let caveats = out["caveats"].as_array().unwrap();
     assert!(
         caveats[0]
