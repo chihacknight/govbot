@@ -446,6 +446,31 @@ jobs:
           # copy in ~/.govbot/bin) needs the shipped DLLs.
           if ($r -notmatch " cli=$notFound ") { throw "expected govbot.exe to fail to load without the DLLs: $r" }
           if ($r -match "desktop=$notFound") { throw "the app needs a DLL it doesn't ship: $r" }
+      # The installed app, as a person uses it (scripts/windows-smoke.ps1, through UI Automation,
+      # the names a screen reader reads): the + tab, Add the example dashboard (its files from this
+      # build's commit, then the Illinois catalog it needs), its tab and folder, then Remove, which
+      # deletes the folder. Illinois is cloned first with the installed govbot.exe, so the
+      # first-launch download has nothing to do.
+      - name: The installed app adds the example dashboard and removes it
+        shell: pwsh
+        timeout-minutes: 25
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA 'Govbot'
+          $ws = Join-Path $env:USERPROFILE 'govbot-workspace'
+          & "$app\govbot.exe" clone il:current --govbot-dir (Join-Path $ws 'govbot_data')
+          if ($LASTEXITCODE) { throw 'govbot clone il:current failed' }
+          Get-Process govbot-desktop -ErrorAction SilentlyContinue | Stop-Process -Force
+          pwsh -NoProfile -File apps/desktop/scripts/windows-smoke.ps1 "$app\govbot-desktop.exe" $ws "$env:RUNNER_TEMP\smoke"
+          $code = $LASTEXITCODE
+          Get-Content "$env:USERPROFILE\.govbot\logs\desktop.log" -Tail 20 -ErrorAction SilentlyContinue
+          exit $code
+      - name: Upload the smoke test's screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: govbot-desktop-smoke
+          path: ${{ runner.temp }}/smoke/
+          if-no-files-found: ignore
 
   install:
     name: "Windows: install and update govbot"
