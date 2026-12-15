@@ -450,7 +450,7 @@ impl EmbeddingService {
 
 /// Return all keywords from the list that appear in the text (case-insensitive).
 ///
-/// - A phrase (has a space) matches as written.
+/// - A phrase (has a space) matches as written, starting at a word start.
 /// - A single word matches whole, with an optional plural ending: `tenant` finds "tenants",
 ///   `bus` finds "buses", `lgbtq` finds "lgbtq+".
 /// - A word ending in `*` is a prefix: `immigra*` finds "immigration" and "immigrants".
@@ -461,7 +461,13 @@ pub(crate) fn find_matching_keywords(text: &str, keywords: &[String]) -> Vec<Str
     for keyword in keywords {
         let keyword_lower = keyword.to_lowercase();
         let is_match = if keyword_lower.contains(' ') {
-            text_lower.contains(&keyword_lower)
+            // A phrase starts at a word start ("tribute to" is not in "contribute to").
+            let starts_word = keyword_lower.chars().next().is_some_and(|c| c.is_alphanumeric());
+            if starts_word {
+                Regex::new(&format!(r"\b{}", regex::escape(&keyword_lower))).map(|re| re.is_match(&text_lower)).unwrap_or_else(|_| text_lower.contains(&keyword_lower))
+            } else {
+                text_lower.contains(&keyword_lower)
+            }
         } else if let Some(stem) = keyword_lower.strip_suffix('*') {
             Regex::new(&format!(r"\b{}", regex::escape(stem)))
                 .map(|re| re.is_match(&text_lower))
