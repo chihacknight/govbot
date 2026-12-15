@@ -25,7 +25,8 @@ export type Row = {
 
 export type TopicCoverage = {
   topic: string;
-  /** `file`: the tag file the counts come from, relative to the workspace (absent: no tag file). */
+  /** `file`: the tag file the counts come from, relative to the tags folder (`--tags-dir`, which
+   *  Desktop sets to the workspace); absent when the session has no tag file for the topic. */
   sessions: { session: string; bills: number; scored: number | null; file?: string }[];
 };
 
