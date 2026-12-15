@@ -151,7 +151,7 @@
         <div class="cat-used">{note}</div>
       {/if}
       {#if credit}
-        <Credit kind={credit} badge />
+        <Credit kind={credit} badge logo />
       {:else if c.publisher}
         <div class="cat-used">From {c.publisher}</div>
       {/if}

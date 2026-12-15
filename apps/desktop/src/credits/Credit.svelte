@@ -15,12 +15,13 @@
   };
 
   /** `badge`: the short, visible "Powered by X" tag; otherwise the full quiet line. */
-  let { kind, badge = false }: { kind: CreditKind; badge?: boolean } = $props();
+  /** `logo`: show each source's own logo (only the Settings data list asks for it). */
+  let { kind, badge = false, logo: withLogo = false }: { kind: CreditKind; badge?: boolean; logo?: boolean } = $props();
   const c = $derived(CREDITS[kind]);
 </script>
 
 {#snippet named(l: { url: string }, text: string)}
-  {@const logo = LOGOS[l.url]}
+  {@const logo = withLogo ? LOGOS[l.url] : undefined}
   {#if logo?.wordmark}<img class="logo wordmark" src={logo.src} alt={text} />{:else}{#if logo}<img class="logo" src={logo.src} alt="" />{/if}{text}{/if}
 {/snippet}
 
