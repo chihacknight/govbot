@@ -1,4 +1,5 @@
 <script lang="ts" module>
+  import Credit from "../credits/Credit.svelte";
   import type { Overview } from "./map.ts";
   // Overviews already read, by folder + every place's stamp, so switching tabs doesn't ask
   // the CLI again until a download changes something.
@@ -170,6 +171,7 @@
     </svg>
   </div>
   <p class="hint" aria-hidden="true">{hoverLine}</p>
+  <Credit kind="census" />
   {#if chips.length}
     <!-- Too small (or not on the map at all) to click there, so each is a full button with
          what it does on it: Explore when it's here, Download when it isn't. -->

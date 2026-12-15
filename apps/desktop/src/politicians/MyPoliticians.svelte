@@ -705,7 +705,7 @@
 
 {#snippet wardBox()}
   {#if draft.ward}
-    <p class="note ward">Chicago ward {draft.ward}, from the City of Chicago's ward map (<a href="https://data.cityofchicago.org/d/p293-wvbd" target="_blank" rel="noopener">source</a>), matched on this computer.{#if wardNearLine} Your address is close to a ward line, so check the ward on <a href="https://www.chicago.gov/city/en/depts/dgs/provdrs/ward_boundaries.html" target="_blank" rel="noopener">chicago.gov</a>.{/if}</p>
+    <p class="note ward">Chicago ward {draft.ward}, from the <a href="https://data.cityofchicago.org/d/p293-wvbd" target="_blank" rel="noopener">City of Chicago Data Portal's ward map</a>, matched on this computer.{#if wardNearLine} Your address is close to a ward line, so check the ward on <a href="https://www.chicago.gov/city/en/depts/dgs/provdrs/ward_boundaries.html" target="_blank" rel="noopener">chicago.gov</a>.{/if}</p>
   {:else if wardNote}<p class="note ward">{wardNote}</p>{/if}
 {/snippet}
 
@@ -733,7 +733,7 @@
             <button type="button" class="primary sm" disabled={looking || !address.trim()} onclick={() => void lookUp()}>{looking ? "Looking up…" : "Send to the Census and find my districts"}</button>
             {#if looking}<span class="small" role="status">{lookupStatus}</span>{/if}
           </div>
-          <p class="notice" id="address-notice">Govbot asks the U.S. Census which districts this address is in. The address is sent once and not saved. Only your districts are kept.</p>
+          <p class="notice" id="address-notice">Govbot asks the <a href="https://geocoding.geo.census.gov/" target="_blank" rel="noopener">U.S. Census Bureau</a> which districts this address is in. The address is sent once and not saved. Only your districts are kept.</p>
           {#if lookupError}<p class="error" role="alert">{lookupError}</p>{/if}
         </form>
         <div class="by-hand">

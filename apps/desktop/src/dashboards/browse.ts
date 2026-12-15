@@ -4,7 +4,7 @@
 import { size } from "../format.ts";
 import type { Job } from "../jobs.ts";
 import { live } from "../jobs.ts";
-import { creditKindOfCatalog, creditSource } from "../credits/credits.ts";
+import { creditKindsOfCatalog, creditSource } from "../credits/credits.ts";
 
 export type Have = { id: string; title: string; required: boolean; installed: boolean; live: boolean; large: boolean; repos: string[] };
 export type Item = {
@@ -67,8 +67,8 @@ export const missing = (i: Item): Have[] => i.catalogs.filter((c) => c.required 
 
 /** Who gathered a catalog's data, in the words Settings credits (src/credits/credits.ts). */
 export function creditName(c: Have): string | null {
-  const k = creditKindOfCatalog(c.id);
-  return k ? creditSource(k) : null;
+  const ks = creditKindsOfCatalog(c.id);
+  return ks.length ? ks.map(creditSource).join(" and ") : null;
 }
 
 function names(list: string[]): string {
