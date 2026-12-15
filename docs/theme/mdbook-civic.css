@@ -816,6 +816,9 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 .gb-catalog .cat-sec { padding-top: 56px; padding-bottom: 56px; }
 .gb-catalog p.gl-p, .gb-catalog .cat-body > p { margin: 0 0 12px; }
 .gb-catalog .cat-intro { max-width: 46em; color: var(--gb-text); }
+/* "Rules we build by": heading and list in the page head (same spacing the first version set inline). */
+.gb-catalog .cat-rules-h { margin-bottom: .25em; }
+.gb-catalog .cat-rules { margin-top: 0; padding-left: 1.25em; }
 .gb-catalog .cat-asof { font-size: 16px; line-height: 1.55; }
 .gb-catalog .cat-note { font-size: 15px; line-height: 1.55; padding: 12px 16px; border-left: 4px solid var(--gb-amber);
   background: var(--gb-surface-2); border-radius: 0 10px 10px 0; max-width: 46em; }
