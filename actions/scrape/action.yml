@@ -644,14 +644,12 @@ runs:
           fi
           echo "::endgroup::"
 
-          # Pull latest changes before pushing
+          # Merge what was pushed during the run, keeping this run's _data exactly (it is the
+          # whole scrape); never commits conflict markers. See merge_keep_scrape.sh.
           echo "📥 Pulling latest changes..."
-          if ! git pull --no-rebase origin "$BRANCH" 2>&1; then
-            echo "⚠️ Merge conflict detected, resolving..."
-            # In case of conflicts, keep our scraped files
-            git checkout --ours "_data/${{ inputs.state }}/" 2>/dev/null || true
-            git add "_data/${{ inputs.state }}/"
-            git commit --no-edit -m "🔄 Auto-merge: kept scraped data" || true
+          if ! bash "${{ github.action_path }}/merge_keep_scrape.sh" "${{ inputs.state }}" "$BRANCH" exact; then
+            echo "❌ Could not merge origin/$BRANCH into this run's scrape; not pushing" >&2
+            exit 1
           fi
 
           # Push with retries
@@ -673,7 +671,7 @@ runs:
 
             if [ $i -lt 3 ]; then
               echo "⚠️ Push failed (attempt $i), pulling and retrying..."
-              git pull --no-rebase origin "$BRANCH" || true
+              bash "${{ github.action_path }}/merge_keep_scrape.sh" "${{ inputs.state }}" "$BRANCH" exact || true
               sleep 2
             fi
           done

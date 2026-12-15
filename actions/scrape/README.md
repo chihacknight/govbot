@@ -14,3 +14,18 @@ We purposely don't run the snapshots as a test because we don't want live data h
 
 Both are recorded in `scrape-summary.json` and the release manifest. Offline test (fake docker):
 `bash test_scrape_args.sh`.
+
+## When something else pushed during the run
+
+The auto-save (every 30 minutes) and the final commit merge origin's branch with
+`merge_keep_scrape.sh`, never with a bare `git pull` and `git add`:
+
+- A conflict inside `_data/<state>` resolves to this run's files. A conflict anywhere else
+  aborts the merge, and the step fails rather than guess.
+- The final commit (`exact`) also sets `_data/<state>` to this run's files after a clean merge.
+  Its `_data` is the whole scrape, so a bill another push saved under another UUID doesn't
+  stay as a second copy.
+- Nothing holding a conflict marker is committed. OH's 446 marker files (2026-07-21) came from
+  the old `git checkout --ours ... || true`, which resolves nothing when both sides renamed a file.
+
+Offline test (real git repos): `bash test_merge_keep_scrape.sh`.

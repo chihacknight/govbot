@@ -125,7 +125,8 @@ touch "$AUTOSAVE_FLAG"
       if ! git diff --staged --quiet; then
         git commit -m "🔄 Auto-save in-progress scrape for ${STATE} - $(date -u +%Y-%m-%dT%H:%M:%SZ)" || true
         for i in 1 2 3; do
-          if git pull --no-rebase origin "${BRANCH}" 2>&1 && \
+          # Conflicts in _data resolve to this run's files; never commits conflict markers.
+          if bash "${SCRIPT_DIR}/merge_keep_scrape.sh" "${STATE}" "${BRANCH}" 2>&1 && \
              git push origin "${BRANCH}" 2>&1; then
             echo "✅ Auto-saved progress (attempt $i)"
             break
