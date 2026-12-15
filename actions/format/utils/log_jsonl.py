@@ -466,6 +466,50 @@ def _find_vote(existing: list[dict[str, Any]], vote: dict[str, Any]) -> Optional
     return None
 
 
+def _vote_identity(vote: dict[str, Any]) -> Optional[tuple]:
+    key = _dedupe_key(vote)
+    if key:
+        return ("document", key)
+    identifier = str(vote.get("identifier") or "").strip()
+    day = str(vote.get("start_date") or "").strip()[:10]
+    if identifier and len(day) == 10:
+        return ("identifier", identifier, day, _squash(vote.get("motion_text")))
+    return None
+
+
+def read_votes(path: Union[str, Path]) -> list[dict[str, Any]]:
+    """Each roll call in a vote_event_logs.jsonl once, as its newest version, in the order
+    the roll calls first appeared. The newest line per id, and also one roll call when two
+    ids share a dedupe_key, or an identifier, day and motion (see _find_vote); two keys of
+    one form under one id stay two. The same reading as the govbot CLI
+    (actions/govbot/src/logs_jsonl.rs, read_jsonl): use it, not "distinct ids", to count votes."""
+    votes: list[dict[str, Any]] = []
+    identities: list[Optional[tuple]] = []
+    index_of: dict[str, int] = {}
+    identity_of: dict[tuple, int] = {}
+    for line in read_lines(path):
+        vote = line.get("vote_event") or {}
+        line_id = line.get("id")
+        identity = _vote_identity(vote)
+        at = index_of.get(line_id) if line_id is not None else None
+        if at is not None and identities[at] and identity and identities[at][0] == identity[0] == "document" \
+                and identities[at] != identity and _key_form(identities[at][1]) == _key_form(identity[1]):
+            at = None  # two documents of one form: two roll calls (IL HB 4340)
+        if at is None and identity is not None:
+            at = identity_of.get(identity)
+        if at is None:
+            at = len(votes)
+            votes.append(vote)
+            identities.append(identity)
+        votes[at] = vote
+        if line_id is not None:
+            index_of[line_id] = at
+        if identity is not None:
+            identity_of[identity] = at
+            identities[at] = identity
+    return votes
+
+
 def append_votes(bill_dir: Union[str, Path], new_lines: Iterable[dict[str, Any]], state: Optional[str] = None) -> int:
     """Append new votes and corrections to the bill's vote_event_logs.jsonl.
 
