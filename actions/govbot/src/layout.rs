@@ -62,10 +62,17 @@ pub fn repo_path(disk_path: &str) -> String {
     if !cfg!(windows) {
         return disk_path.to_string();
     }
+    repo_names(disk_path)
+}
+
+/// [`repo_path`]'s renaming, on every system (so it is tested everywhere): either separator
+/// becomes `/` and each layout folder, `country`, `state` and Chicago's `place`, is
+/// spelled with `:`.
+fn repo_names(disk_path: &str) -> String {
     disk_path
         .split(['/', '\\'])
         .map(|part| {
-            for key in ["country", "state"] {
+            for key in ["country", "state", "place"] {
                 if let Some(v) = value(part, key) {
                     return format!("{key}:{v}");
                 }
@@ -133,6 +140,17 @@ mod tests {
             repo_path(&disk.to_string_lossy().replace('\\', "/")),
             "wy-legislation/country:us/state:wy/sessions/2025/bills/HB1/action_logs.jsonl"
         );
+    }
+
+    #[test]
+    fn windows_folder_names_become_the_repos_own_including_chicagos_place() {
+        assert_eq!(
+            repo_names(r"chi-legislation\country_us\state_il\place_chicago\sessions\2023-2027\bills\O2026-1\metadata.json"),
+            "chi-legislation/country:us/state:il/place:chicago/sessions/2023-2027/bills/O2026-1/metadata.json"
+        );
+        assert_eq!(repo_names("country_us/state_wy/sessions/2025/tags/public budgets.tag.json"), "country:us/state:wy/sessions/2025/tags/public budgets.tag.json");
+        // A name that only begins with a key's letters (no `_` or `:` right after) stays.
+        assert_eq!(repo_names("country_us/state_il/sessions/104th/bills/placeholder_1/statement_x.json"), "country:us/state:il/sessions/104th/bills/placeholder_1/statement_x.json");
     }
 
     #[test]
