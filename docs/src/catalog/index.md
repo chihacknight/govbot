@@ -2,15 +2,14 @@
 <div class="gb-landing gb-catalog" data-up="../" id="top">
 <section class="gl-pagehead"><div class="gl-wrap has-art">
 <h1 class="gl-h1">Govbot <span class="gl-accent">Catalog</span></h1>
-<p class="gl-p cat-intro">Today govbot collects legislative data (bills, their actions, roll-call votes and bill text) for the 50 states and 6 more jurisdictions: Washington, DC, Puerto Rico, Guam, the U.S. Virgin Islands, the Northern Mariana Islands and the U.S. Congress. We call all 56 "states" for short.</p>
-<p class="gl-p cat-intro">This page lists every legislative session we hold from 2025 on, one section per state: what's being collected now, what's over and archived, and what's missing. Each section says what we know is missing or incomplete, and why. If something is missing and isn't listed here, we don't know about it yet.</p>
-<p class="cat-asof"><strong>Last updated 2026-12-15</strong>, from the audit of 2026-12-14, with bill counts as of 2026-12-15 01:42 UTC. Refreshed every Monday. 145 sessions: 26 upcoming · 14 active · 5 failing · 16 adjourned · 76 archived · 8 missing (<a href="#glossary">glossary</a>).</p>
-<p class="cat-note"><strong>What we can't check:</strong> our counts are compared with <a href="https://openstates.org" target="_blank" rel="noopener">OpenStates</a>, whose scrapers we also run, so a gap in both doesn't show here. The state's own site is the final word.</p>
+<p class="gl-p cat-intro">Govbot collects bills, their actions, roll-call votes and bill text for 56 jurisdictions: the 50 states, Washington, DC, Puerto Rico, Guam, the U.S. Virgin Islands, the Northern Mariana Islands and the U.S. Congress. This catalog lists all 145 legislative sessions we hold from 2025 on.</p>
+<p class="gl-p cat-intro">Each jurisdiction has its own section, showing what we're collecting now and what's over and archived. Where something is missing or incomplete, the section says what and why. A gap that isn't listed is one we don't know about yet.</p>
+<p class="cat-asof"><strong>Last updated 2026-12-15</strong>, from the audit of 2026-12-14, with bill counts as of 2026-12-15 01:42 UTC. Refreshed every Monday.</p>
 <div class="gl-ph-art is-drawing"><picture><source srcset="../dashboard/assets/govbot/govbot-chicago.webp" type="image/webp"><img src="../dashboard/assets/govbot/govbot-chicago.png" width="282" height="331" alt="Govbot, a small hand-drawn robot waving, in a baseball cap with a red and blue Chicago-style star." decoding="async"></picture></div>
 </div></section>
 <section class="gl-sec cat-sec gl-band"><div class="gl-wrap">
 <h2 id="overview" class="gl-h2">At a glance</h2>
-<p class="gl-sub">One tile per state, one marker per session. Click a state to go to its section.</p>
+<p class="gl-sub">One tile per jurisdiction, one marker per session. Click a jurisdiction to go to its section.</p>
 <ul class="cat-legend"><li><span class="cat-st"><i class="cat-mk cat-mk-active" aria-hidden="true"></i>active</span> <span class="cat-legend-n">14</span></li><li><span class="cat-st"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i>adjourned</span> <span class="cat-legend-n">16</span></li><li><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span> <span class="cat-legend-n">76</span></li><li><span class="cat-st"><i class="cat-mk cat-mk-upcoming" aria-hidden="true"></i>upcoming</span> <span class="cat-legend-n">26</span></li><li><span class="cat-st"><i class="cat-mk cat-mk-failing" aria-hidden="true"></i>failing</span> <span class="cat-legend-n">5</span></li><li><span class="cat-st"><i class="cat-mk cat-mk-missing" aria-hidden="true"></i>missing</span> <span class="cat-legend-n">8</span></li></ul>
 <p class="cat-legend-note"><span class="cat-legend-box" aria-hidden="true"></span>Green edge: a session is active.</p>
 <ul class="cat-grid">
@@ -73,10 +72,10 @@
 </ul></div></section>
 <section class="gl-sec cat-sec"><div class="gl-wrap gl-narrow">
 <h2 id="recent" class="gl-h2">Recent changes</h2>
-<p class="gl-p">What changed in the last 30 days: gaps we found, gaps we fixed, and sessions whose status changed. Each line links to its state's section, where it stays after it leaves this list.</p>
+<p class="gl-p">What changed in the last 30 days: gaps we found, gaps we fixed, and sessions whose status changed. Each line links to its jurisdiction's section, where it stays after it leaves this list.</p>
 <ul class="cat-recent">
 <li>2026-12-10 · <strong>WI</strong>: 2025 session: a run from our own machine met the same rate limits; the scraper now sends its requests more slowly. → <a href="#wi">Wisconsin</a></li>
-<li>2026-12-10 · <strong>All states</strong> <strong>(fixed)</strong>: Every state's bills are on getgovbot.org again; each update of the site from 2026-12-06 to 12-09 left out 3 to 5 states, Massachusetts every time.</li>
+<li>2026-12-10 · <strong>All jurisdictions</strong> <strong>(fixed)</strong>: Every jurisdiction's bills are on getgovbot.org again; each update of the site from 2026-12-06 to 12-09 left out 3 to 5 jurisdictions, Massachusetts every time.</li>
 <li>2026-12-09 · <strong>MS</strong> <strong>(fixed)</strong>: 2026 Second Extraordinary Session: scraped (first run 2026-12-09). → <a href="#ms">Mississippi</a></li>
 <li>2026-12-09 · <strong>ME</strong> <strong>(fixed)</strong>: 133rd Legislature: its daily scraper is running (first run 2026-12-09). → <a href="#me">Maine</a></li>
 <li>2026-12-08 · <strong>WI</strong>: 2025 session: every daily run since 2026-12-07 has failed (rate limits, HTTP 429). → <a href="#wi">Wisconsin</a></li>
@@ -111,7 +110,7 @@
 <li>2026-12-06 · <strong>AL</strong>: 2026 First Special Session (redistricting, May 2026) found missing: OpenStates doesn't list it, so nobody collects it. → <a href="#al">Alabama</a></li>
 </ul></details></div></section>
 <section class="gl-sec cat-sec gl-band"><div class="gl-wrap gl-narrow">
-<div class="cat-states-head"><h2 id="states" class="gl-h2">States</h2><div class="cat-toggles"><button type="button" class="gl-btn gl-btn-ghost" data-cat-all="open">Open all</button><button type="button" class="gl-btn gl-btn-ghost" data-cat-all="close">Close all</button></div></div>
+<div class="cat-states-head"><h2 id="states" class="gl-h2">Jurisdictions</h2><div class="cat-toggles"><button type="button" class="gl-btn gl-btn-ghost" data-cat-all="open">Open all</button><button type="button" class="gl-btn gl-btn-ghost" data-cat-all="close">Close all</button></div></div>
 <details class="cat-state">
 <summary><h3 id="ak" class="cat-h"><span class="cat-h-name">Alaska (AK)</span> <span class="cat-h-counts">· 1 session: 1 adjourned</span></h3><span class="cat-h-mk" aria-hidden="true"><i class="cat-mk cat-mk-adjourned" aria-hidden="true"></i></span></summary>
 <div class="cat-body">
@@ -896,7 +895,7 @@
 <tr><td><span class="cat-st"><i class="cat-mk cat-mk-archived" aria-hidden="true"></i>archived</span></td><td>Over. A frozen copy is in <span class="gl-mono">govbot-archive</span>.</td></tr>
 <tr><td><span class="cat-st"><i class="cat-mk cat-mk-missing" aria-hidden="true"></i>missing</span></td><td>Over, and no copy exists.</td></tr>
 </tbody></table>
-<p class="gl-p">A special session the state files under its regular session has no status of its own: it's a note on that session.</p>
+<p class="gl-p">A special session a jurisdiction files under its regular session has no status of its own: it's a note on that session.</p>
 <p class="gl-p"><strong>Dates:</strong> every action and vote keeps the date it happened. Our data also records a <em>first-seen</em> date: when our scrapes first held it. Where we started collecting a session late, or rebuilt it from a later scrape, that date is later than the day things happened. This is expected, so it isn't repeated under each session; a session's gaps say when it matters.</p>
 <p class="gl-p"><strong>Health:</strong> one or more of these, in this order. How a session's health is judged will grow; the words stay fixed.</p>
 <table class="cat-table cat-gloss"><thead><tr><th>Word</th><th>Meaning</th></tr></thead><tbody>
@@ -905,7 +904,11 @@
 <tr><td><strong>upstream</strong></td><td>The fix is in OpenStates (its scraper, or a session it doesn't list), not in govbot.</td></tr>
 <tr><td><strong>no known issues</strong></td><td>We don't know of anything missing. It isn't proof that nothing is.</td></tr>
 </tbody></table>
-<p class="gl-p cat-footer"><em>Generated from the audit of 2026-12-14 and bill counts as of 2026-12-15 01:42 UTC; repo links checked 2026-12-15 01:53 UTC.</em></p>
+</div></section>
+<section class="gl-sec cat-sec"><div class="gl-wrap gl-narrow">
+<h2 id="cant-check" class="gl-h2">What we can&#x27;t check</h2>
+<p class="gl-p">We compare our bill counts with <a href="https://openstates.org" target="_blank" rel="noopener">OpenStates</a>, whose scrapers we also run, so a gap in both copies doesn't show here. Each jurisdiction's own legislature site is the final word.</p>
+<p class="gl-p cat-footer"><em>Generated from the audit of 2026-12-14 and bill counts as of 2026-12-15 01:42 UTC; repo links checked 2026-12-15 02:12 UTC.</em></p>
 </div></section>
 </div>
 <script>(function(){function openTo(h){if(!h||h.length<2)return;var el=document.getElementById(decodeURIComponent(h.slice(1)));for(var d=el&&el.closest('details');d;d=d.parentElement&&d.parentElement.closest('details'))d.open=true;}document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href^="#"]');if(a)openTo(a.getAttribute('href'));},true);window.addEventListener('hashchange',function(){openTo(location.hash);});if(location.hash){openTo(location.hash);var t=document.getElementById(decodeURIComponent(location.hash.slice(1)));if(t)setTimeout(function(){t.scrollIntoView();},0);}document.querySelectorAll('[data-cat-all]').forEach(function(b){b.addEventListener('click',function(){var open=b.getAttribute('data-cat-all')==='open';document.querySelectorAll('.cat-state').forEach(function(d){d.open=open;});});});})();</script>
