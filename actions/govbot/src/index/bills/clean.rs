@@ -78,7 +78,10 @@ pub fn clean(body: &str) -> (String, CleaningReport) {
         }
     }
 
-    let text = remove_furniture_and_join(&tagged, &mut report.furniture_lines);
+    // Text whose page codes came out has no page furniture left, and its repeated short lines are
+    // real: three amended sections' headings "(230 ILCS 40/5)", "(230 ILCS 40/20)"... share one
+    // digit-blind template and would all be removed.
+    let text = remove_furniture_and_join(&tagged, unmelted.is_none(), &mut report.furniture_lines);
     (text, report)
 }
 
@@ -209,7 +212,7 @@ fn digit_density(s: &str) -> f64 {
 /// "HB0002- 2 -LRB104 03384 SPS 13406 b"), so a line also counts as furniture when its
 /// digit-blind template repeats, but only for digit-dense lines, so "Section 1 of this Act",
 /// "Section 2 of this Act" ... survive.
-fn remove_furniture_and_join(tagged: &[Tagged], removed: &mut BTreeMap<String, usize>) -> String {
+fn remove_furniture_and_join(tagged: &[Tagged], furniture: bool, removed: &mut BTreeMap<String, usize>) -> String {
     let mut counts: HashMap<&str, usize> = HashMap::new();
     let mut template_counts: HashMap<String, usize> = HashMap::new();
     for tl in tagged {
@@ -222,6 +225,9 @@ fn remove_furniture_and_join(tagged: &[Tagged], removed: &mut BTreeMap<String, u
         }
     }
     let is_furniture = |text: &str| {
+        if !furniture {
+            return false;
+        }
         if counts.get(text).copied().unwrap_or(0) >= FURNITURE_MIN_OCCURRENCE {
             return true;
         }
@@ -385,6 +391,16 @@ mod tests {
         assert!(!cleaned.contains("LRB104") && !cleaned.contains("HB0002"), "{cleaned}");
         assert_eq!(report.page_codes_removed, 2);
         assert!(cleaned.contains("Section 3-5 of this Act."));
+    }
+
+    #[test]
+    fn statute_headings_in_unmelted_text_are_not_furniture() {
+        let body = "LRB104 00001 ABC 00001 b1    (230 ILCS 40/5)2    Sec. 5. Definitions. Text of five here and more words 3here.4    (230 ILCS 40/20)5    Sec. 20. Direct dispensing. Text of twenty and 6more.7    (230 ILCS 40/25)8    Sec. 25. Restriction. Text of twenty five and 9more words.";
+        let (text, report) = clean(body);
+        assert!(report.furniture_lines.is_empty(), "{:?}", report.furniture_lines);
+        for h in ["(230 ILCS 40/5)", "(230 ILCS 40/20)", "(230 ILCS 40/25)"] {
+            assert!(text.contains(h), "{h} missing: {text}");
+        }
     }
 
     #[test]

@@ -115,7 +115,10 @@ fn strip_page(page: &[char], out: &mut String) -> usize {
     out.push_str(separator(page, pos));
     let (mut n, mut found, mut misses) = (2, 1, 0);
     while misses < MAX_MISSES && pos < page.len() {
-        let hit = match find(page, pos, n, true) {
+        // Only the number expected right after the last one found may be stuck to digits: once
+        // one is missing, `n` is a guess, and a guess stuck to digits would cut a real number
+        // ("due within 60 days" read as line 6 and "0 days").
+        let hit = match find(page, pos, n, misses == 0) {
             Some(hit) => Some(hit),
             // A missing number (a line with no number left in the text): look for the next one,
             // but only a clean one, so a guess never builds on a guess.
@@ -148,7 +151,7 @@ fn separator(page: &[char], at: usize) -> &'static str {
 /// Where line number `n` is, looking from `pos`: a clean match first, else (when `glued`) one
 /// stuck to digits of the text.
 fn find(page: &[char], pos: usize, n: usize, glued: bool) -> Option<(usize, usize)> {
-    if let Some(hit) = exact(page, pos, n) {
+    if let Some(hit) = placed(page, pos, n) {
         return Some(hit);
     }
     if !glued {
@@ -158,6 +161,16 @@ fn find(page: &[char], pos: usize, n: usize, glued: bool) -> Option<(usize, usiz
     let limit = (1..=MAX_LINE).filter_map(|m| exact(page, pos, m)).map(|(start, _)| start).min();
     stuck(page, pos, n)
         .filter(|&(_, end)| limit.is_none_or(|l| end <= l))
+        .min_by_key(|&(start, end)| (!indent_at(page, end), (start - pos).abs_diff(LINE_LENGTH)))
+}
+
+/// The clean `n` that sits where a printed line starts: before the next clean `n + 1`, after
+/// an indent if one is, else nearest a full line on. The first one may be a number in the
+/// text: "Section 2(a) of this Act applies 2to every licensee".
+fn placed(page: &[char], pos: usize, n: usize) -> Option<(usize, usize)> {
+    let next = exact(page, pos, n + 1).map(|(start, _)| start);
+    clean_runs(page, pos, n)
+        .filter(|&(start, _)| next.is_none_or(|l| start < l))
         .min_by_key(|&(start, end)| (!indent_at(page, end), (start - pos).abs_diff(LINE_LENGTH)))
 }
 
@@ -176,29 +189,43 @@ fn digits_equal(page: &[char], start: usize, end: usize, n: &str) -> bool {
 
 /// `n` on its own, after `pos`, followed by text the way a printed line starts.
 fn exact(page: &[char], pos: usize, n: usize) -> Option<(usize, usize)> {
+    clean_runs(page, pos, n).next()
+}
+
+/// Every `n` on its own after `pos` that a printed line could start with, in order.
+fn clean_runs(page: &[char], pos: usize, n: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
     let n = n.to_string();
-    runs(page, pos).find(|&(start, end)| start > pos && digits_equal(page, start, end, &n) && line_starts(page, end))
+    runs(page, pos).filter(move |&(start, end)| start > pos && digits_equal(page, start, end, &n) && line_starts(page, end))
 }
 
 /// What follows a line number: a word stuck to it, or an indent; never one space (a real
-/// number: "25 cents"), and never punctuation that ends or continues a number ("Section 5.",
-/// "2-year", "1/2").
+/// number: "25 cents"), never punctuation that ends or continues a number ("Section 5.",
+/// "2-year", "1/2"), and never an ordinal's ending ("the 15th day"; "15the"
+/// is line 15 then "the").
 fn line_starts(page: &[char], at: usize) -> bool {
     match page.get(at) {
         None => false,
         Some(&c) if is_space(c) => indent_at(page, at),
-        Some(&c) => !matches!(c, '.' | ',' | ';' | ':' | '%' | ')' | '-' | '/'),
+        Some('.' | ',' | ';' | ':' | '%' | ')' | '-' | '/') => false,
+        Some(_) => !ordinal_at(page, at),
     }
 }
 
+/// "st", "nd", "rd" or "th" at `at`, not followed by a letter.
+fn ordinal_at(page: &[char], at: usize) -> bool {
+    let two: String = page[at..].iter().take(2).collect();
+    matches!(two.as_str(), "st" | "nd" | "rd" | "th") && !page.get(at + 2).is_some_and(|c| c.is_alphabetic())
+}
+
 /// `n` at either end of a longer digit run, at least [`GLUED_MIN`] characters on, and not
-/// continuing a word or a number ("HB4200", "8.49", "2,500", "102-244").
+/// continuing a word or a number ("HB4200", "8.49", "2,500", "102-244") or after a dollar
+/// sign: a printed line never starts inside "$250,000".
 fn stuck(page: &[char], pos: usize, n: usize) -> impl Iterator<Item = (usize, usize)> + '_ {
     let n = n.to_string();
     let len = n.len();
     runs(page, pos)
         .filter(move |&(start, end)| start >= pos + GLUED_MIN && end - start > len)
-        .filter(move |&(start, _)| !page[start - 1].is_alphabetic() && !matches!(page[start - 1], '.' | ',' | '-'))
+        .filter(move |&(start, _)| !page[start - 1].is_alphabetic() && !matches!(page[start - 1], '.' | ',' | '-' | '$'))
         .flat_map(move |(start, end)| {
             let prefix = digits_equal(page, start, start + len, &n).then_some((start, start + len));
             // At the end of a run only when the next printed line clearly follows.
@@ -257,11 +284,39 @@ mod tests {
 
     #[test]
     fn a_number_stuck_to_digits_is_found_and_the_real_number_kept() {
-        // Line 2 is "500,000 inhabitants": the "2" is the line number.
+        // Line 2 is "500,000 inhabitants": the "2" is the line number, as line 3 confirms.
         let body = format!(
-            "LRB104 00001 ABC 00001 b1{NB}\"Board\" means, for a school district having less than 2500,000 inhabitants, the board."
+            "LRB104 00001 ABC 00001 b1{NB}\"Board\" means, for a school district having less than 2500,000 inhabitants, the board of education of that 3district."
         );
-        assert_eq!(cleaned(&body), "\"Board\" means, for a school district having less than 500,000 inhabitants, the board.");
+        assert_eq!(
+            cleaned(&body),
+            "\"Board\" means, for a school district having less than 500,000 inhabitants, the board of education of that district."
+        );
+    }
+
+    #[test]
+    fn an_amount_or_a_number_after_a_missing_line_is_kept_whole() {
+        // A printed line never starts after "$".
+        let body = "LRB104 00001 ABC 00001 b1The Department shall pay to each county a grant equal to the sum of $250,000.";
+        assert_eq!(cleaned(body), "The Department shall pay to each county a grant equal to the sum of $250,000.");
+        // A 3-line page: after line 3 the numbers 4 and 5 are missing, so 6 is a guess, and a
+        // guess never takes the "6" of "60".
+        let body = "LRB104 00001 ABC 00001 b1The licensee must file the report with the Board within 2the first month of each quarter, and the payment is due 3each quarter, with interest paid within 60 days of the due date.";
+        assert_eq!(
+            cleaned(body),
+            "The licensee must file the report with the Board within the first month of each quarter, and the payment is due each quarter, with interest paid within 60 days of the due date."
+        );
+    }
+
+    #[test]
+    fn a_subsection_or_an_ordinal_is_not_a_line_number() {
+        let body = "LRB104 00001 ABC 00001 b1Notwithstanding any other provision of law, Section 2(a) of this Act applies 2to every licensee in the State.";
+        assert_eq!(cleaned(body), "Notwithstanding any other provision of law, Section 2(a) of this Act applies to every licensee in the State.");
+        let body = "LRB104 00001 ABC 00001 b1The report is due on the 2nd day of each month, and the Board shall 2then publish it.";
+        assert_eq!(cleaned(body), "The report is due on the 2nd day of each month, and the Board shall then publish it.");
+        // "2the" is still line 2 then "the".
+        let body = "LRB104 00001 ABC 00001 b1The report is due on the first day of each month, and 2the Board shall publish it.";
+        assert_eq!(cleaned(body), "The report is due on the first day of each month, and the Board shall publish it.");
     }
 
     #[test]
