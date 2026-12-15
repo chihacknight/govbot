@@ -143,6 +143,8 @@
   let address = $state("");
   let wardNearLine = $state(false);
   let wardNote = $state("");
+  /** The ward lookup fetched the Chicago data (jurisdictions may not say so yet). */
+  let chiFetched = false;
   let looking = $state(false);
   let lookupError = $state("");
   let lookupNote = $state("");
@@ -184,10 +186,11 @@
       wardNote = "";
       if (got.point && got.state === "il") {
         try {
-          const w = JSON.parse(await invoke<string>("locate_ward", { state: got.state, lower: draft.lower, upper: draft.upper, cd: draft.cd, lat: got.point.lat, lon: got.point.lon })) as { ward: string; near_line: boolean; note: string };
+          const w = JSON.parse(await invoke<string>("locate_ward", { state: got.state, lower: draft.lower, upper: draft.upper, cd: draft.cd, lat: got.point.lat, lon: got.point.lon })) as { ward: string; near_line: boolean; note: string; downloaded?: boolean };
           draft.ward = w.ward || undefined;
           wardNearLine = w.near_line;
           wardNote = w.note;
+          if (w.downloaded) chiFetched = true; // the Chicago data came with the ward map
         } catch {
           // A ward is a bonus; the districts above stand without it.
         }
@@ -289,7 +292,7 @@
     try {
       // The council's data first, as a job on this setup's progress list (named, with bytes);
       // already here, it is left alone and the list says so.
-      if (!haveCode("chi")) await invoke("download", { code: "chi", part: "current", journeyId: journeyOf(setup) });
+      if (!haveCode("chi") && !chiFetched) await invoke("download", { code: "chi", part: "current", journeyId: journeyOf(setup) });
       if (g !== gen) return;
       noteOurs(forgets, JSON.parse(await invoke<string>("my_tag", { code: "chi", tags: setup.issues, own: ownOf(setup), journeyId: journeyOf(setup) })));
     } catch {
