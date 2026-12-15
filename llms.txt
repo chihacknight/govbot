@@ -23,8 +23,11 @@ Everything is plain JSON that you can fetch over HTTPS. There is nothing to down
 
 Who did the hard work: state and federal legislation is gathered by the Open States scrapers
 (https://openstates.org); Chicago City Council by DataMade's chicago-council-scrapers, the engine
-behind Councilmatic (https://datamade.us); executive orders come from the Federal Register and
-campaign money straight from the FEC (https://www.fec.gov). When you use this data, credit them.
+behind Councilmatic (https://datamade.us); Chicago ward, police-district and neighborhood maps from the
+City of Chicago Data Portal (https://data.cityofchicago.org); Chicago school board subdistricts from
+Chalkbeat's 2026 map (https://www.chalkbeat.org); county shapes and address-to-district
+lookups from the U.S. Census Bureau (https://www.census.gov); executive orders come from the Federal
+Register and campaign money straight from the FEC (https://www.fec.gov). When you use this data, credit them.
 `catalog.json` also lists these non-legislature datasets in `datasets[]` (each has one
 `download_url`, null where Govbot publishes no copy).
 
