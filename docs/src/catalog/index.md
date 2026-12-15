@@ -3,7 +3,9 @@
 <section class="gl-pagehead"><div class="gl-wrap has-art">
 <h1 class="gl-h1">Govbot <span class="gl-accent">Catalog</span></h1>
 <p class="gl-p cat-intro">Govbot collects bills, their actions, roll-call votes and bill text for 56 jurisdictions: the 50 states, Washington, DC, Puerto Rico, Guam, the U.S. Virgin Islands, the Northern Mariana Islands and the U.S. Congress. This catalog lists all 145 legislative sessions we hold from 2025 on.</p>
-<p class="gl-p cat-intro">Each jurisdiction has its own section, showing what we're collecting now and what's over and archived. Where something is missing or incomplete, the section says what and why. A gap that isn't listed is one we don't know about yet.</p>
+<p class="gl-p cat-intro">Below, each jurisdiction has its own section listing its sessions: the ones meeting now, the ones coming up, and the ones that have ended, including those we no longer scrape and have moved to <a href="https://github.com/govbot-archive" target="_blank" rel="noopener">govbot-archive</a>. We care a lot about transparency and about being a trusted source for legislative data. If anything in a session is missing or incomplete, we say explicitly what and why. If a problem isn't listed, we haven't found it yet.</p>
+<p class="gl-p cat-intro" style="margin-bottom:.25em"><strong>Rules we build by</strong></p>
+<ul class="cat-rules" style="margin-top:0;padding-left:1.25em"><li>The legislature's own record is the only source.</li><li>Never delete; keep every original.</li><li>Name every gap, in public.</li><li>Silence never means "nothing's wrong": an audit checks every scraper every day, and if we don't have something, we say so, and why.</li><li>One list of sessions feeds everything: this page, our data repos and the daily audit.</li></ul>
 <p class="cat-asof"><strong>Last updated 2026-12-15</strong>, from the audit of 2026-12-14, with bill counts as of 2026-12-15 01:42 UTC. Refreshed every Monday.</p>
 <div class="gl-ph-art is-drawing"><picture><source srcset="../dashboard/assets/govbot/govbot-chicago.webp" type="image/webp"><img src="../dashboard/assets/govbot/govbot-chicago.png" width="282" height="331" alt="Govbot, a small hand-drawn robot waving, in a baseball cap with a red and blue Chicago-style star." decoding="async"></picture></div>
 </div></section>
@@ -908,7 +910,7 @@
 <section class="gl-sec cat-sec"><div class="gl-wrap gl-narrow">
 <h2 id="cant-check" class="gl-h2">What we can&#x27;t check</h2>
 <p class="gl-p">We compare our bill counts with <a href="https://openstates.org" target="_blank" rel="noopener">OpenStates</a>, whose scrapers we also run, so a gap in both copies doesn't show here. Each jurisdiction's own legislature site is the final word.</p>
-<p class="gl-p cat-footer"><em>Generated from the audit of 2026-12-14 and bill counts as of 2026-12-15 01:42 UTC; repo links checked 2026-12-15 02:12 UTC.</em></p>
+<p class="gl-p cat-footer"><em>Generated from the audit of 2026-12-14 and bill counts as of 2026-12-15 01:42 UTC; repo links checked 2026-12-15 02:44 UTC.</em></p>
 </div></section>
 </div>
 <script>(function(){function openTo(h){if(!h||h.length<2)return;var el=document.getElementById(decodeURIComponent(h.slice(1)));for(var d=el&&el.closest('details');d;d=d.parentElement&&d.parentElement.closest('details'))d.open=true;}document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href^="#"]');if(a)openTo(a.getAttribute('href'));},true);window.addEventListener('hashchange',function(){openTo(location.hash);});if(location.hash){openTo(location.hash);var t=document.getElementById(decodeURIComponent(location.hash.slice(1)));if(t)setTimeout(function(){t.scrollIntoView();},0);}document.querySelectorAll('[data-cat-all]').forEach(function(b){b.addEventListener('click',function(){var open=b.getAttribute('data-cat-all')==='open';document.querySelectorAll('.cat-state').forEach(function(d){d.open=open;});});});})();</script>
