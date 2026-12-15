@@ -14,7 +14,7 @@
 <a class="cl-dl" href="download/"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Download / Get Started</span></a>
 </div>
 <figure class="cl-mac">
-<img class="cl-mac-light" src="dashboard/assets/desktop/app-mp-light.webp" width="1488" height="1152" decoding="async" alt="Govbot Desktop on a Mac, on the My Politicians tab: Illinois House 12 and Senate 6 with housing, schools, transit and immigration, and cards for Margaret Croke and Sara Feigenholtz listing the bills each sponsored and how they voted.">
+<img class="cl-mac-light" src="dashboard/assets/desktop/app-mp-light.webp" width="1488" height="1152" decoding="async" alt="Govbot Desktop on a Mac, on the For You tab: Illinois House 26, Senate 13, U.S. House 7 and Ward 42, with the issues voting, LGBTQ and technology and AI, and cards for Kam Buckner and Robert Peters showing how involved each has been, with a sources link on each line.">
 <img class="cl-mac-dark" src="dashboard/assets/desktop/app-mp-dark.webp" width="1488" height="1152" decoding="async" alt="Govbot Desktop on a Mac in the dark theme, on the My Politicians tab: Illinois House 12 and Senate 6 with housing, schools, transit and immigration, and cards for Margaret Croke and Sara Feigenholtz listing the bills each sponsored and how they voted.">
 </figure>
 </div>
