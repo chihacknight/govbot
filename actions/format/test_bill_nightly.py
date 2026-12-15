@@ -56,13 +56,14 @@ class Nights(unittest.TestCase):
         self._tmp.cleanup()
 
     def night(self, *bills):
-        """One night's scrape: write the bill files, run the formatter on them."""
+        """One night's scrape: write the bill files, run the formatter on them. A str is
+        written as is (a file that isn't JSON)."""
         first_seen = NIGHTS[self.night_no]
         self.night_no += 1
         scrape = self.root / f"scrape{self.night_no}"
         scrape.mkdir()
         for n, b in enumerate(bills):
-            (scrape / f"bill_{n}.json").write_text(json.dumps(b))
+            (scrape / f"bill_{n}.json").write_text(b if isinstance(b, str) else json.dumps(b))
         with contextlib.redirect_stdout(io.StringIO()) as out:
             ts = read_latest_timestamps(self.repo)
             files = load_json_files(scrape, self.errors / "event_archive", self.errors, ts)
@@ -86,6 +87,36 @@ class Nights(unittest.TestCase):
     def snapshot(self):
         """Every file in the repo -> its bytes."""
         return {str(p.relative_to(self.repo)): p.read_bytes() for p in sorted(self.repo.rglob("*")) if p.is_file()}
+
+
+class InvalidJson(Nights):
+    """invalid_json holds tonight's unreadable files, not every one ever seen."""
+
+    CONFLICT = '<<<<<<<< HEAD:_data/oh/bill_a.json\n{"identifier": "SR 309"}\n========\n' \
+               '{"identifier": "SR 309"}\n>>>>>>>> 2caa52d:_data/oh/bill_b.json\n'
+
+    def invalid(self):
+        return sorted(p.name for p in (self.errors / "invalid_json").glob("*.json"))
+
+    def test_an_unreadable_file_is_filed_while_it_lasts(self):
+        self.night(self.CONFLICT, bill())
+        self.assertEqual(self.invalid(), ["bill_0.json"])
+        raw = json.loads((self.errors / "invalid_json" / "bill_0.json").read_text())["raw"]
+        self.assertTrue(raw.startswith("<<<<<<<< HEAD"))
+        self.night(self.CONFLICT, bill())
+        self.assertEqual(self.invalid(), ["bill_0.json"])
+
+    def test_gone_once_the_scrape_reads_cleanly(self):
+        self.night(self.CONFLICT, bill())
+        self.night(bill())
+        self.assertEqual(self.invalid(), [])
+        self.assertEqual(self.meta()["identifier"], "HB69")
+
+    def test_other_error_folders_are_kept(self):
+        (self.errors / "wrong_session").mkdir()
+        (self.errors / "wrong_session" / "bill_x.json").write_text("{}")
+        self.night(bill())
+        self.assertTrue((self.errors / "wrong_session" / "bill_x.json").exists())
 
 
 class EveryBillEveryNight(Nights):
