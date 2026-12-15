@@ -43,6 +43,7 @@ try {
 pktmon etl2pcap $etl --out $pcap | Out-Null
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $pcap)) { Fail 'no DNS capture was written, so nothing is proved' }
 $seen = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($pcap)).ToLowerInvariant()
+if (-not $seen) { Fail 'the DNS capture could not be read or is empty, so nothing is proved' }
 $names = @($lines | Select-String 'dns-prefetch names: (.+)' | ForEach-Object { $_.Matches[0].Groups[1].Value -split ', ' } | ForEach-Object { $_.Trim().Split('.')[0] })
 $label = $control.Split('.')[0]
 "DNS capture: control $label seen: $($seen.Contains($label))"
