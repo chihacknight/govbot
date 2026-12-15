@@ -68,10 +68,25 @@ def sessions_from(db_path: Path, first: str = FIRST_SESSION) -> list[str]:
     return [s for s in sessions_with_bills(db_path) if re.fullmatch(r"\d{4}", s) and s >= first]
 
 
-def not_years(db_path: Path) -> list[str]:
-    """Sessions with bills whose identifier isn't a year (DataMade's are "2023", "2027"): skipped, and
-    said so, since their bills would otherwise go missing without a word."""
-    return [s for s in sessions_with_bills(db_path) if not re.fullmatch(r"\d{4}", s)]
+def not_years(db_path: Path, first: str = FIRST_SESSION) -> list[str]:
+    """Sessions with bills whose identifier isn't a year (DataMade's are "2023", "2027") and that start
+    in `first` or later: skipped, and said so, since their bills would otherwise go missing without a
+    word. The start is the session's start_date, else a year in its identifier; one with neither is
+    kept, since it may be new."""
+    db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    rows = db.execute("select s.identifier, s.start_date from legislativesession s where exists (select 1 from bill b where b.legislative_session_id=s.id)").fetchall()
+    out = []
+    for ident, start in rows:
+        ident = ident or ""
+        if re.fullmatch(r"\d{4}", ident):
+            continue
+        year = (start or "")[:4] if re.match(r"\d{4}", start or "") else None
+        if year is None:
+            found = re.search(r"(?<!\d)(\d{4})(?!\d)", ident)
+            year = found.group(1) if found else None
+        if year is None or year >= first:
+            out.append(ident)
+    return sorted(out)
 
 
 def warn(message: str) -> None:
@@ -85,7 +100,7 @@ def warn(message: str) -> None:
 
 def convert_all(db_path: Path, out: Path, first: str = FIRST_SESSION, limit: int = 0, force: bool = False) -> list[tuple[str, int, collections.Counter]]:
     """Every term from `first` on, each into its own folder: [(term, bills, voter-id stats)]."""
-    for s in not_years(db_path):
+    for s in not_years(db_path, first):
         warn(f"DataMade's legislative session {s!r} has bills but isn't named by a year, so it is not built; "
              "build it with --db-session and --session if it should be")
     sessions = sessions_from(db_path, first)
