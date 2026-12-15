@@ -17,17 +17,22 @@ fn govbot(data: &Path, args: &[&str]) -> (i32, String, String) {
 
 /// Answers one request per (status, body), returning the request lines it was sent.
 fn serve(answers: Vec<(u16, String)>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    serve_with(answers.into_iter().map(|(s, b)| (s, String::new(), b)).collect())
+}
+
+/// The same, each answer with extra header lines ("Location: ...\r\n").
+fn serve_with(answers: Vec<(u16, String, String)>) -> (String, std::thread::JoinHandle<Vec<String>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://127.0.0.1:{}/resource/htai-wnw4.json?$select=ward,alderman&$limit=100", listener.local_addr().unwrap().port());
     let server = std::thread::spawn(move || {
         let mut seen = Vec::new();
-        for (status, body) in answers {
+        for (status, headers, body) in answers {
             let (mut s, _) = listener.accept().unwrap();
             let mut buf = [0u8; 8192];
             let n = s.read(&mut buf).unwrap();
             seen.push(String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("").to_string());
             let reason = if status == 200 { "OK" } else { "Error" };
-            write!(s, "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            let _ = write!(s, "HTTP/1.1 {status} {reason}\r\n{headers}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         }
         seen
     });
@@ -146,4 +151,49 @@ fn the_check_needs_a_chicago_roster_and_a_whole_list() {
     let (code, _, err) = govbot(&data, &["roster", "--check-city", "--state", "il"]);
     assert_ne!(code, 0);
     assert!(err.contains("cannot be used with"), "{err}");
+}
+
+#[test]
+fn only_https_a_short_answer_and_one_redirect_are_accepted() {
+    let d = tempfile::tempdir().unwrap();
+    let data = d.path().join("govbot_data");
+    std::fs::create_dir_all(data.join("roster")).unwrap();
+    std::fs::write(data.join("roster/chi.json"), roster(("Brendan", "Reilly"))).unwrap();
+    let saved = data.join("roster/chi-city-check.json");
+
+    // Plain http anywhere but this computer is refused before anything is sent.
+    let (code, _, err) = govbot(&data, &["roster", "--check-city", "--city-url=http://data.cityofchicago.org/resource/htai-wnw4.json"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("https only"), "{err}");
+
+    // An answer over 1 MiB is refused (said by its length, or found while reading).
+    let (url, server) = serve(vec![(200, "x".repeat(2 << 20))]);
+    let (code, _, err) = govbot(&data, &["roster", "--check-city", &format!("--city-url={url}")]);
+    assert_ne!(code, 0);
+    assert!(err.contains("over 1 MiB"), "{err}");
+    server.join().unwrap();
+
+    // Redirects that go on are given up (the stand-in answers whatever comes, so it isn't waited for).
+    let (url, _server) = serve_with((0..3).map(|_| (302, "Location: /again\r\n".to_string(), String::new())).collect());
+    let (code, _, err) = govbot(&data, &["roster", "--check-city", &format!("--city-url={url}")]);
+    assert_ne!(code, 0, "{err}");
+    assert!(err.to_lowercase().contains("redirect"), "{err}");
+    assert!(!saved.exists(), "nothing saved from any of these");
+
+    // One redirect (as a moved address would add) is followed.
+    let list = city_list("Reilly, Brendan");
+    let (url, server) = serve_with(vec![(302, "Location: /moved\r\n".into(), String::new()), (200, String::new(), list)]);
+    let (code, out, err) = govbot(&data, &["roster", "--check-city", &format!("--city-url={url}")]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("all 50 wards match"), "{out}");
+    server.join().unwrap();
+    std::fs::remove_file(&saved).unwrap();
+
+    // A name with control and direction characters is saved without them.
+    let (url, server) = serve(vec![(200, city_list("Ward,\u{202e} Wanda\u{0007}"))]);
+    let (code, _, err) = govbot(&data, &["roster", "--check-city", &format!("--city-url={url}")]);
+    assert_eq!(code, 0, "{err}");
+    let check: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&saved).unwrap()).unwrap();
+    assert_eq!(check["differences"][0]["city_name"], "Ward, Wanda");
+    server.join().unwrap();
 }

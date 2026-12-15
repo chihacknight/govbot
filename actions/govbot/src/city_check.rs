@@ -32,6 +32,20 @@ pub const SOURCE_NAME: &str = "City of Chicago Data Portal, Ward Offices";
 pub const FILE: &str = "chi-city-check.json";
 
 const SUFFIXES: &[&str] = &["jr", "sr", "ii", "iii", "iv"];
+/// The most the city's answer may be (the list is about 5 KB): anything bigger is refused unread.
+const MAX_BYTES: u64 = 1 << 20;
+/// The longest name kept from the city's list; a real one is under 40 characters.
+const MAX_NAME: usize = 100;
+
+/// A name from the city's list as it is saved and shown: no control or direction-changing
+/// characters (they could hide or reorder text on a screen), trimmed, at most [`MAX_NAME`] characters.
+pub fn clean_name(name: &str) -> String {
+    let kept: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'))
+        .collect();
+    kept.trim().chars().take(MAX_NAME).collect()
+}
 
 /// One ward the roster and the city disagree on.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -95,7 +109,7 @@ pub fn city_wards(rows: &[CityRow]) -> Result<std::collections::BTreeMap<u32, St
     let mut out = std::collections::BTreeMap::new();
     for r in rows {
         let Ok(w) = r.ward.trim().parse::<u32>() else { continue };
-        out.insert(w, r.alderman.trim().to_string());
+        out.insert(w, clean_name(&r.alderman));
     }
     if out.keys().copied().ne(1..=50) {
         bail!("the city's Ward Offices list has {} wards, not wards 1-50", out.len());
@@ -161,12 +175,34 @@ pub fn record(govbot_data: &Path, rows: &[CityRow], source_url: &str, fetched_at
 /// Reads the city's list from `url` and records the comparison. Blocking: call it from a plain thread
 /// inside an async context. On any failure nothing is saved, so the last check stays with its date.
 pub fn check(govbot_data: &Path, url: &str) -> Result<CityCheck> {
-    let client = reqwest::blocking::Client::builder().user_agent("govbot").timeout(std::time::Duration::from_secs(30)).build()?;
-    let resp = client.get(url).send().with_context(|| format!("could not reach {url}"))?;
+    use std::io::Read;
+    let parsed = reqwest::Url::parse(url).with_context(|| format!("not an address: {url}"))?;
+    // https only (redirects too); plain http only to this computer, for the tests' stand-in server.
+    let host = parsed.host_str().unwrap_or("").trim_matches(['[', ']']);
+    let loopback = host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    if parsed.scheme() != "https" && !loopback {
+        bail!("the city's list is read over https only, not from {url}");
+    }
+    let client = reqwest::blocking::Client::builder()
+        .user_agent("govbot")
+        .timeout(std::time::Duration::from_secs(30))
+        .https_only(!loopback)
+        // reqwest counts the first request: at most two requests, so one redirect is followed.
+        .redirect(reqwest::redirect::Policy::limited(2))
+        .build()?;
+    let resp = client.get(parsed).send().with_context(|| format!("could not reach {url}"))?;
     if !resp.status().is_success() {
         bail!("{url}: HTTP {}", resp.status().as_u16());
     }
-    let body = resp.bytes()?;
+    let too_big = || anyhow::anyhow!("{url}: the answer is over 1 MiB, so it is not the Ward Offices list");
+    if resp.content_length().is_some_and(|n| n > MAX_BYTES) {
+        return Err(too_big());
+    }
+    let mut body = Vec::new();
+    resp.take(MAX_BYTES + 1).read_to_end(&mut body).with_context(|| format!("reading {url}"))?;
+    if body.len() as u64 > MAX_BYTES {
+        return Err(too_big());
+    }
     let rows: Vec<CityRow> = serde_json::from_slice(&body).with_context(|| format!("{url}: not the Ward Offices list"))?;
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     record(govbot_data, &rows, url, &now)
@@ -219,6 +255,14 @@ mod tests {
 
     fn rows(names: &[(u32, &str)]) -> Vec<CityRow> {
         names.iter().map(|(w, n)| CityRow { ward: w.to_string(), alderman: n.to_string() }).collect()
+    }
+
+    #[test]
+    fn a_name_from_the_city_is_saved_without_control_or_direction_characters_and_capped() {
+        assert_eq!(clean_name("  Ward,\u{0007} Wanda\r\n"), "Ward, Wanda");
+        assert_eq!(clean_name("Ward, \u{202e}adnaW\u{2066}"), "Ward, adnaW");
+        assert_eq!(clean_name(&"x".repeat(500)).chars().count(), MAX_NAME);
+        assert_eq!(clean_name("Rodr\u{ed}guez S\u{e1}nchez, Rossana"), "Rodr\u{ed}guez S\u{e1}nchez, Rossana", "accents stay");
     }
 
     #[test]
