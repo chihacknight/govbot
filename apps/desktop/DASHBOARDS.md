@@ -299,10 +299,14 @@ names, backslashes, `:` or symlinks out), and builds the frame's URL (`dashboard
     through. Windows CI requires a dashboard's preconnect to a real host name to reach the
     proxy (`dash_ipc`), and wraps it in a DNS packet capture that fails if any of the
     dashboard's names is looked up. That runs on every build against the runner's Evergreen
-    WebView2, which is not pinned. Windows counts as cleared only when nothing outside the app
-    replaces those switches or the runtime: the `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` or
-    `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` variable, or a WebView2 `AdditionalBrowserArguments` or
-    `BrowserExecutableFolder` policy (`dash_frame::webview2_overridden`).
+    WebView2, which is not pinned, with both a listening stand-in proxy and the app's dead one
+    (`tests/dash_ipc_dns.ps1`, also in the release build). Windows counts as cleared only when its
+    WebView2 is at least the one that check passed on (`dash_frame::WEBVIEW2_PROVEN`) and nothing
+    outside the app replaces those switches, the runtime or its channel: a
+    `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`,
+    `WEBVIEW2_RELEASE_CHANNEL_PREFERENCE`, `WEBVIEW2_CHANNEL_SEARCH_KIND` or
+    `WEBVIEW2_RELEASE_CHANNELS` variable (set at all, even empty), or a WebView2 policy of those
+    names (`dash_frame::webview2_overridden`).
 
   - on macOS 14 and up WKWebView's data store gets the same dead proxy before any window exists
     (`dash_frame::engine_guard`), with failover to direct connections off, and WebKit's DNS
