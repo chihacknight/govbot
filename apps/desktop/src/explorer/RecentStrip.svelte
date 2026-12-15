@@ -16,6 +16,7 @@
   const HIDE_KEY = "govbot-explorer-recent-hidden";
   const SHOWN = 3;
   const MORE = 25;
+  const PAGE = 100;
   const RANGES = [7, 30, 90];
   const DAYS_KEY = "govbot-explorer-recent-days";
 
@@ -24,7 +25,8 @@
   let days = $state(RANGES.includes(saved) ? saved : 7);
   let rows = $state.raw<Row[] | null>(null);
   let error = $state("");
-  let expanded = $state<Record<string, boolean>>({});
+  // How many of each list are showing: 3, then 25, then 100 more at a time until all of them are.
+  let count = $state<Record<string, number>>({});
   // States that could not be read (the others are still listed).
   let skipped = $state("");
   let call = 0;
@@ -60,7 +62,7 @@
   // The user's day, as in the table and the bill panel.
   const today = localToday();
   $effect(() => localStorage.setItem(DAYS_KEY, String(days)));
-  const result = $derived<Recent | null>(rows ? recent(rows, today, days, MORE) : null);
+  const result = $derived<Recent | null>(rows ? recent(rows, today, days, Infinity) : null);
   const names = $derived(new Map(places.map((p) => [p.code, p.name])));
   // One line that stays in the page, so a change of window or data is announced.
   const status = $derived.by(() => {
@@ -108,14 +110,18 @@
           <div class="cols">
             {#each result.groups as g (g.kind)}
               {@const meta = KINDS.find((k) => k.kind === g.kind)!}
-              {@const isOpen = expanded[g.kind]}
+              {@const n = Math.min(count[g.kind] ?? SHOWN, g.total)}
               <section class="col" aria-labelledby={`recent-${g.kind}`}>
                 <h3 id={`recent-${g.kind}`}>{meta.title} <span class="n">({thousands(g.total)})</span></h3>
                 {#if g.total === 0}
                   <p class="muted small">{meta.empty}</p>
                 {:else}
+                  <!-- Past the first few the list scrolls inside its column, so the page does not grow by hundreds of rows. -->
+                  <!-- A scrolling region must take the keyboard to be reachable without a mouse. -->
+                  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+                  <div class:scroll={n > SHOWN} tabindex={n > SHOWN ? 0 : undefined} role={n > SHOWN ? "region" : undefined} aria-label={n > SHOWN ? `${meta.title}, ${thousands(n)} showing` : undefined}>
                   <ul>
-                    {#each g.rows.slice(0, isOpen ? MORE : SHOWN) as r (`${r.state}/${r.session}/${r.bill}`)}
+                    {#each g.rows.slice(0, n) as r (`${r.state}/${r.session}/${r.bill}`)}
                       <li>
                         <button
                           class="bill-id"
@@ -129,13 +135,15 @@
                       </li>
                     {/each}
                   </ul>
-                  {#if g.total > SHOWN}
-                    <button class="link more" onclick={() => (expanded[g.kind] = !isOpen)} aria-expanded={!!isOpen}>
-                      {isOpen ? `Show fewer ${meta.title.toLowerCase()}` : `Show ${Math.min(g.total, MORE) - SHOWN} more ${meta.title.toLowerCase()}`}
+                  </div>
+                  {#if n < g.total}
+                    {@const next = Math.min(g.total, n < MORE ? MORE : n + PAGE)}
+                    <button class="link more" onclick={() => (count[g.kind] = next)}>
+                      Show {thousands(next - n)} more {meta.title.toLowerCase()}{n >= MORE ? ` (${thousands(g.total - n)} not showing)` : ""}
                     </button>
                   {/if}
-                  {#if isOpen && g.total > MORE}
-                    <p class="muted small">The newest {MORE} of {thousands(g.total)}. Search for the rest.</p>
+                  {#if n > SHOWN}
+                    <button class="link more" onclick={() => (count[g.kind] = SHOWN)}>Show fewer {meta.title.toLowerCase()}</button>
                   {/if}
                 {/if}
               </section>
@@ -254,6 +262,10 @@
   }
   .error {
     color: var(--gb-red);
+  }
+  div.scroll {
+    max-height: 26rem;
+    overflow-y: auto;
   }
   .more {
     margin-top: 4px;

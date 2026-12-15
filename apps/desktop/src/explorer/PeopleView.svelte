@@ -225,7 +225,7 @@
               </th>
               <td>{p.party || "—"} {#if partyShort(p.party)}<span class="party" aria-hidden="true">{partyShort(p.party)}</span>{/if}</td>
               <td>{seatLabel(p)}</td>
-              <td class="num">{#if billsLoading}<span aria-hidden="true">…</span><span class="sr">Counting</span>{:else}{thousands(countFor(p))}{/if}</td>
+              <td class="num">{#if billsLoading}<span aria-hidden="true">…</span><span class="sr">Counting</span>{:else}{#if countFor(p) === 0}<span title="No bill was matched to this name. A sponsor written differently in the bills is not counted.">0<span class="sr"> (none matched by name)</span></span>{:else}{thousands(countFor(p))}{/if}{/if}</td>
               <td>
                 {#if personSource(p, code)}
                   {@const src = personSource(p, code)!}
@@ -259,7 +259,7 @@
       <p class="small">
         Seat holders from the Open States roster (as of {rosterState.loaded.roster.generated_at.slice(0, 10)}). Bills are matched to people by sponsor name: a name
         shared by two legislators, or one whose first name or initial disagrees, is left unmatched, so counts can be low; a
-        sponsor listed by surname alone in an earlier session can be counted for today's namesake.
+        sponsor listed by surname alone in an earlier session can be counted for today's namesake. A 0 can mean no bill matched this name, not that they sponsored none. The roster file is roster/{rosterCode(code)}.json in your data folder.
       </p>
       <Credit kind="states" />
     {/if}

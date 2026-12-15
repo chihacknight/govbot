@@ -57,6 +57,17 @@
     return () => clearTimeout(t);
   });
 
+  // States opened past the newest few: how many of their matches are showing (100 more a time).
+  let more = $state<Record<string, number>>({});
+  $effect(() => {
+    void term;
+    more = {};
+  });
+  const STEP = 100;
+  // Every match, built only once a state is opened past the newest few.
+  const everything = $derived(ix && term.trim() && Object.keys(more).length ? searchAll(ix, term, Infinity).rows : null);
+  const rowsOf = (g: { code: string; rows: Row[] }): Row[] =>
+    more[g.code] !== undefined && everything ? everything.filter((r) => r.state === g.code).slice(0, more[g.code]) : g.rows;
   const found = $derived<Found | null>(ix && term.trim() ? searchAll(ix, term) : null);
   const names = $derived(new Map(places.map((p) => [p.code, p.name])));
   // Results grouped by state, in the order of the (newest first) list.
@@ -75,7 +86,7 @@
     const states = `${n} ${n === 1 ? "state" : "states"}`;
     if (found.total === 0) return `No bill matches “${term.trim()}”.`;
     if (found.total > found.rows.length)
-      return `Showing ${found.rows.length} of ${thousands(found.total)} bills in ${states}, the newest of each. Add a word to narrow it.`;
+      return `Showing ${groups.reduce((n, g) => n + rowsOf(g).length, 0)} of ${thousands(found.total)} bills in ${states}, the newest of each. Open a state for more, or add a word to narrow it.`;
     return `${thousands(found.total)} ${found.total === 1 ? "bill" : "bills"} in ${states}.`;
   });
   const open = (r: Row, from: HTMLElement) => {
@@ -114,7 +125,7 @@
         <h2 id={`sa-${g.code}`}>
           {#if flagFor(g.code)}<img class="flag" src={flagFor(g.code)} alt="" />{/if}{names.get(g.code) ?? g.code.toUpperCase()} <span class="n">{thousands(found.byState[g.code] ?? 0)}<span class="sr"> {found.byState[g.code] === 1 ? "bill" : "bills"}</span></span></h2>
         <ul>
-          {#each g.rows as r (`${r.session}/${r.bill}`)}
+          {#each rowsOf(g) as r (`${r.session}/${r.bill}`)}
             <li>
               <button class="bill-id" aria-label={`Open ${r.id}, ${names.get(r.state) ?? r.state}, ${r.session}`} onclick={(e) => open(r, e.currentTarget)}>{r.id}</button>
               <span class="what">
@@ -126,12 +137,22 @@
             </li>
           {/each}
         </ul>
+        {#if (found.byState[g.code] ?? 0) > rowsOf(g).length}
+          {@const have = rowsOf(g).length}
+          {@const left = (found.byState[g.code] ?? 0) - have}
+          <button class="link more" onclick={() => (more[g.code] = have + STEP)}>
+            Show {thousands(Math.min(STEP, left))} more in {names.get(g.code) ?? g.code.toUpperCase()} ({thousands(left)} not showing)
+          </button>
+        {/if}
       </section>
     {/each}
   {/if}
 </div>
 
 <style>
+  .more {
+    margin: 6px 0 0;
+  }
   .search {
     padding-bottom: 40px;
   }

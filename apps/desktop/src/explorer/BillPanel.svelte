@@ -27,6 +27,7 @@
     votesNewestFirst,
     citationLine,
     hostOf,
+    tallyDisagreement,
     summaryDetails,
     type BillDetail,
   } from "./billPanel.ts";
@@ -85,7 +86,7 @@
   const text = $derived([...docLinks(b?.versions), ...docLinks(b?.documents)]);
   const sources = $derived(sourceLinks(b?.sources, b?.citation?.source_url));
   const votes = $derived(votesNewestFirst(detail?.votes));
-  const cite = $derived(citationLine(b?.citation));
+  const cite = $derived(citationLine(b?.citation, b?.citation?.commit));
 
   const placed = (name: string) => (roster ? matchSponsor(roster.index, name) : null);
   const open = (e: Event, url: string) => {
@@ -243,6 +244,10 @@
                   {formatDay(v.start_date?.slice(0, 10))}{v.chamber ? ` · ${chamberLabel(v.chamber)}` : ""}{v.result ? ` · ${v.result}` : ""}
                 </p>
                 {#if v.counts}<p class="counts">{countSummary(v.counts)}</p>{/if}
+                {#if tallyDisagreement(v)}<p class="note" role="note">{tallyDisagreement(v)}</p>{/if}
+                {#if v.citation?.source_url && /^https?:\/\//.test(v.citation.source_url)}
+                  <p class="small"><a href={v.citation.source_url} target="_blank" rel="noopener noreferrer" onclick={(e) => open(e, v.citation!.source_url!)}>This vote on {hostOf(v.citation.source_url).replace(/^www\./, "")}</a></p>
+                {/if}
                 {#if v.votes?.length}
                   <details>
                     <summary>How each member voted</summary>

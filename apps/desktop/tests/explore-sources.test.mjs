@@ -30,3 +30,11 @@ test("topics: the rule first, then each place and session with how many were che
 test("a session number reads as an ordinal", () => {
   assert.deepEqual(["84", "1", "2", "3", "11", "12", "13", "21", "104", "112", "2025-2026", "current"].map(ordinal), ["84th", "1st", "2nd", "3rd", "11th", "12th", "13th", "21st", "104th", "112th", "2025-2026", "current"]);
 });
+
+test("a roll call whose totals and listed names disagree says so", async () => {
+  const { tallyDisagreement } = await import("../src/explorer/billPanel.ts");
+  const names = (o, n) => Array.from({ length: n }, () => ({ option: o, voter_name: "x" }));
+  assert.equal(tallyDisagreement({ counts: { yes: 2, no: 1 }, votes: [...names("yes", 2), ...names("no", 1)] }), "");
+  assert.equal(tallyDisagreement({ counts: { yes: 2 } }), "", "no names listed: nothing to compare");
+  assert.equal(tallyDisagreement({ counts: { yes: 3, no: 1 }, votes: [...names("yes", 2), ...names("no", 1)] }), "The recorded totals and the names listed differ: 3 yes recorded, 2 named.");
+});

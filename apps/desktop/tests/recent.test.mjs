@@ -57,3 +57,11 @@ test("classifications decide passage when the row has them", () => {
   const r = row("wy", "SF 1", { introduced: "2026-01-01", latest_action: "2026-12-01", latest_action_desc: "Assigned Chapter Number 41", latest_action_class: ["became-law"] });
   assert.equal(kindOf(r, "2026-11-27", TODAY), "law", "enacted bill introduced before the window");
 });
+
+test("recent() with no limit lists every bill in the window, newest first", async () => {
+  const { recent } = await import("../src/explorer/recent.ts");
+  const rows = Array.from({ length: 60 }, (_, i) => ({ state: "il", session: "1", id: `HB${i}`, bill: `HB${i}`, title: "t", sponsors: [], path: "p", introduced: `2026-12-${String(1 + (i % 9)).padStart(2, "0")}` }));
+  const r = recent(rows, "2026-12-10", 30, Infinity);
+  assert.equal(r.groups.find((g) => g.kind === "new").total, 60);
+  assert.equal(r.groups.find((g) => g.kind === "new").rows.length, 60);
+});

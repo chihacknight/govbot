@@ -9,7 +9,7 @@ export type Link = { url?: string; media_type?: string; note?: string };
 export type Doc = { note?: string; date?: string; classification?: string; links?: Link[] };
 export type Action = { date?: string; description?: string; chamber?: string; classification?: string[] };
 export type Sponsor = { name?: string; classification?: string; primary?: boolean; entity_type?: string };
-export type Citation = { repo?: string; path?: string; source_url?: string };
+export type Citation = { repo?: string; commit?: string; path?: string; source_url?: string };
 export type MemberVote = { option?: string; voter_name?: string };
 export type Vote = {
   chamber?: string;
@@ -222,6 +222,19 @@ export function countSummary(counts: Record<string, number> | undefined): string
     .filter(([k, n]) => n > 0 || k === "yes" || k === "no")
     .map(([k, n]) => `${n} ${k}`)
     .join(", ");
+}
+
+/** "" when a roll call's recorded totals and the members listed agree (or one of them is
+ *  missing); else a plain line saying where they differ, so a count is never trusted over the
+ *  names, or the names over the count, without being told. */
+export function tallyDisagreement(v: Pick<Vote, "counts" | "votes">): string {
+  if (!v.counts || !v.votes?.length) return "";
+  const listed: Record<string, number> = {};
+  for (const m of v.votes) listed[m.option || "other"] = (listed[m.option || "other"] ?? 0) + 1;
+  const diffs = Object.keys({ ...v.counts, ...listed })
+    .filter((k) => (v.counts?.[k] ?? 0) !== (listed[k] ?? 0))
+    .map((k) => `${v.counts?.[k] ?? 0} ${k} recorded, ${listed[k] ?? 0} named`);
+  return diffs.length ? `The recorded totals and the names listed differ: ${diffs.join("; ")}.` : "";
 }
 
 /** Member votes grouped by option, in the same order as countList; names sorted. */
