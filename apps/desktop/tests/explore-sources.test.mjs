@@ -19,6 +19,7 @@ test("a place's count lists its repositories at their commits, with a link", () 
 test("topics: the rule first, then each place and session with how many were checked", () => {
   const s = topicSections(places, meta, (t) => t.toUpperCase());
   assert.equal(s[0].heading, "How topics are decided");
+  assert.match(s[0].formula, /title, subjects and summary against the topic's keywords/);
   assert.match(s[0].formula, /counted under each/);
   assert.match(s[0].formula, /Only bills that were checked/);
   assert.equal(s[1].heading, "HOUSING");

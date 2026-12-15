@@ -44,9 +44,9 @@ export function topicSections(places: Place[], meta: (code: string) => CatalogJu
     {
       heading: "How topics are decided",
       formula:
-        "Govbot compares each bill's text with a short description of the topic, on this computer, and puts the bill under the topic when it scores high enough. A bill can be under more than one topic, so it is counted under each. Only bills that were checked for a topic are counted.",
+        "Govbot checks each bill's title, subjects and summary against the topic's keywords and a short description, on this computer, and keeps the bills that score high enough. A bill can be under more than one topic, so it is counted under each. Only bills that were checked for a topic are counted.",
       evidence: [],
-      notes: ["It can miss a bill or include a wrong one."],
+      notes: ["It can miss bills and include a wrong one."],
     },
     ...[...per].map(([topic, evidence]) => ({ heading: label(topic), evidence })),
   ];

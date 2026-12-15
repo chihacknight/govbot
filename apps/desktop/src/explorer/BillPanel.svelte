@@ -26,6 +26,7 @@
     votersByOption,
     votesNewestFirst,
     citationLine,
+    hostOf,
     summaryDetails,
     type BillDetail,
   } from "./billPanel.ts";
@@ -304,7 +305,7 @@
       <section aria-labelledby="h-cite">
         <h3 id="h-cite">Where this came from</h3>
         {#if sources.length}
-          <p class="official">The official record is on <a href={sources[0].url} target="_blank" rel="noopener noreferrer" onclick={(e) => open(e, sources[0].url)}>{sources[0].label}</a>.</p>
+          <p class="official">The official record is on <a href={sources[0].url} target="_blank" rel="noopener noreferrer" onclick={(e) => open(e, sources[0].url)}>{hostOf(sources[0].url).replace(/^www\./, "")}</a>.</p>
         {/if}
         <Credit kind={bill.state === "chi" ? "chicago" : "states"} />
         {#if detail.folder_on_disk}

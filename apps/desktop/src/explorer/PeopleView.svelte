@@ -229,7 +229,7 @@
               <td>
                 {#if personSource(p, code)}
                   {@const src = personSource(p, code)!}
-                  <a href={src.url} target="_blank" rel="noopener noreferrer" aria-label={`${p.name} on ${src.label} (opens in your browser)`} onclick={(e) => { e.preventDefault(); openUrl(src.url).catch(() => {}); }}>{src.label}</a>
+                  <a href={src.url} target="_blank" rel="noopener noreferrer" aria-label={code === "usa" ? `${p.name} on Congress.gov (opens in your browser)` : `${src.label} legislators for ${place?.name ?? code.toUpperCase()} (opens in your browser)`} onclick={(e) => { e.preventDefault(); openUrl(src.url).catch(() => {}); }}>{src.label}</a>
                 {/if}
               </td>
             </tr>

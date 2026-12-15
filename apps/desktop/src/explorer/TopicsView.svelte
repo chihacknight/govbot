@@ -91,8 +91,7 @@
   {/if}
   {#if topics.length}
     <p class="how">
-      How topics are decided: Govbot compares each bill's text with a short description of the topic, on this computer, and keeps the
-      bills that score high enough. It can miss bills and include a wrong one.
+      How topics are decided: Govbot checks each bill's title, subjects and summary against the topic's keywords and a short description, on this computer, and keeps the bills that score high enough. It can miss bills and include a wrong one.
       <a href={TOPICS_DOC} target="_blank" rel="noopener noreferrer" onclick={(e) => { e.preventDefault(); openUrl(TOPICS_DOC).catch(() => {}); }}>How topics work<span class="sr"> (opens in your browser)</span></a>
       <ExploreSources {places} {folder} what="topics" title="the topic counts" />
     </p>

@@ -193,7 +193,7 @@ export function sourceLinks(sources: Link[] | undefined, citationUrl?: string): 
   return out;
 }
 
-function hostOf(url: string): string {
+export function hostOf(url: string): string {
   try {
     return new URL(url).host;
   } catch {
