@@ -31,7 +31,7 @@
 <h3 class="cl-h2" id="steps">How it works</h3>
 <ol class="cl-steps">
 <li class="cl-step"><div><h4 class="cl-h4">Connect Claude</h4><p>One click connects govbot to Claude Code and to Claude Desktop. Then ask Claude about bills, votes and legislators. Answers come from the data on your own computer, with a citation for every claim. Restart Claude Desktop after you connect it.</p><figure class="cl-shot"><img src="../dashboard/assets/claude/cited-answer.webp" srcset="../dashboard/assets/claude/cited-answer-700.webp 700w, ../dashboard/assets/claude/cited-answer.webp 1400w" sizes="(min-width: 800px) 760px, 92vw" loading="lazy" width="1400" height="1179" decoding="async" alt="Claude answering “Find one Illinois bill about rent or tenants”. It used Govbot, names HB5528, and lists the repository, commit, file path and a link to the official ILGA bill status page."></figure></div></li>
-<li class="cl-step"><div><h4 class="cl-h4" id="step-data">Data</h4><p>Pick a state and click <b>Download</b> to get its current session. Earlier sessions are under <b>Other versions</b>, and the app asks before it downloads them.</p></div></li>
+<li class="cl-step"><div><h4 class="cl-h4" id="step-data">Data</h4><p>Pick a jurisdiction and click <b>Download</b> to get its current session. Earlier sessions are under <b>Other versions</b>, and the app asks before it downloads them.</p></div></li>
 <li class="cl-step"><div><h4 class="cl-h4">Contribute your computer <span class="cl-soon">Coming soon</span></h4><p>Lend your home connection to scrapers that cloud servers can't reach.</p></div></li>
 </ol>
 <h3 class="cl-h2">Things to ask</h3>
@@ -54,13 +54,13 @@
 <div class="gl-card">
 <h3 class="gl-h3">For spreadsheets</h3>
 <p class="gl-p">Opens in Excel, Google Sheets or Numbers. No coding needed.</p>
-<div class="gl-data-row"><a class="gl-data-btn is-primary" id="dl-all" href="../dashboard/downloads/govbot-bills-all.csv.zip" download><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>All bills, every state</a><span class="gl-data-meta" id="dl-all-meta">CSV in a zip file</span></div>
+<div class="gl-data-row"><a class="gl-data-btn is-primary" id="dl-all" href="../dashboard/downloads/govbot-bills-all.csv.zip" download><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>All bills, every jurisdiction</a><span class="gl-data-meta" id="dl-all-meta">CSV in a zip file</span></div>
 <div class="gl-data-multi">
-<div class="gl-data-multi-head"><span class="gl-data-multi-t" id="dl-multi-t">Pick states</span><input type="search" id="dl-st-filter" class="gl-data-filter" placeholder="Filter states…" aria-label="Filter states"></div>
-<div class="gl-data-list" id="dl-st-list" role="group" aria-labelledby="dl-multi-t"><p class="gl-data-none">Loading the list of states…</p></div>
-<div class="gl-data-row gl-data-foot"><button type="button" class="gl-data-btn" id="dl-states-go" disabled>Download selected (CSV)</button><button type="button" class="gl-data-clear" id="dl-st-clear" hidden>Clear</button><span class="gl-data-meta" id="dl-st-meta" aria-live="polite">Pick one or more states.</span></div>
+<div class="gl-data-multi-head"><span class="gl-data-multi-t" id="dl-multi-t">Pick jurisdictions</span><input type="search" id="dl-st-filter" class="gl-data-filter" placeholder="Filter jurisdictions…" aria-label="Filter jurisdictions"></div>
+<div class="gl-data-list" id="dl-st-list" role="group" aria-labelledby="dl-multi-t"><p class="gl-data-none">Loading the list of jurisdictions…</p></div>
+<div class="gl-data-row gl-data-foot"><button type="button" class="gl-data-btn" id="dl-states-go" disabled>Download selected (CSV)</button><button type="button" class="gl-data-clear" id="dl-st-clear" hidden>Clear</button><span class="gl-data-meta" id="dl-st-meta" aria-live="polite">Pick one or more jurisdictions.</span></div>
 </div>
-<p class="gl-data-tip">Tip: unzip the file first, then open the <b>.csv</b>. In Google Sheets use <b>File → Import</b>. Each state's bills list on <a href="https://explorebills.getgovbot.org/" target="_blank" rel="noopener">Explore Legislation ↗</a> also has a button to download just the bills you've searched or filtered.</p>
+<p class="gl-data-tip">Tip: unzip the file first, then open the <b>.csv</b>. In Google Sheets use <b>File → Import</b>. Each jurisdiction's bills list on <a href="https://explorebills.getgovbot.org/" target="_blank" rel="noopener">Explore Legislation ↗</a> also has a button to download just the bills you've searched or filtered.</p>
 </div>
 <div class="gl-card">
 <h3 class="gl-h3">For developers</h3>
@@ -71,7 +71,7 @@
 <li><a href="https://github.com/govbot-data" target="_blank" rel="noopener">govbot-data repos ↗</a>: the full record for each bill (every action, vote and version). Use <span class="gl-mono">govbot clone all</span>, then <span class="gl-mono">govbot load</span> for DuckDB; see <a href="#cli">Command line</a>.</li>
 <li><a href="https://github.com/chihacknight/govbot/blob/main/catalog.json" target="_blank" rel="noopener">catalog.json ↗</a> and <a href="#ai">llms.txt</a>: read the catalogs from code or an AI assistant</li>
 </ul>
-<div class="gl-code"><span class="gl-code-t"># Every bill as JSON<br>curl -L https://getgovbot.org/dashboard/data.json -o govbot-bills.json<br><br># One state in Python (pandas)<br>import pandas as pd<br>bills = pd.read_csv("https://getgovbot.org/dashboard/downloads/bills-il.csv")</span><button type="button" class="gl-copy" aria-label="Copy download commands">Copy</button></div>
+<div class="gl-code"><span class="gl-code-t"># Every bill as JSON<br>curl -L https://getgovbot.org/dashboard/data.json -o govbot-bills.json<br><br># One jurisdiction in Python (pandas)<br>import pandas as pd<br>bills = pd.read_csv("https://getgovbot.org/dashboard/downloads/bills-il.csv")</span><button type="button" class="gl-copy" aria-label="Copy download commands">Copy</button></div>
 </div>
 </div>
 <details class="gl-data-dict"><summary>What each column means</summary><dl>
@@ -140,7 +140,7 @@
 <ol class="gl-steps">
 <li class="gl-step"><span class="gl-step-n">1</span><div class="gl-step-b"><span class="gl-step-t">Install</span><p class="gl-p">Use the one-line installer under <a href="#cli">Command line</a>.</p></div></li>
 <li class="gl-step"><span class="gl-step-n">2</span><div class="gl-step-b"><span class="gl-step-t">Run <span class="gl-mono">govbot</span></span><p class="gl-p">A short wizard picks your jurisdictions and topics, then sets up a GitHub Actions workflow.</p></div></li>
-<li class="gl-step"><span class="gl-step-n">3</span><div class="gl-step-b"><span class="gl-step-t">Run it again, or grab one state</span><p class="gl-p">Clones the data, tags bills, publishes RSS. Just want the data?</p><div class="gl-code"><span class="gl-code-t">govbot clone il<br>govbot load</span><button type="button" class="gl-copy" aria-label="Copy clone commands">Copy</button></div></div></li>
+<li class="gl-step"><span class="gl-step-n">3</span><div class="gl-step-b"><span class="gl-step-t">Run it again, or grab one jurisdiction</span><p class="gl-p">Clones the data, tags bills, publishes RSS. Just want the data?</p><div class="gl-code"><span class="gl-code-t">govbot clone il<br>govbot load</span><button type="button" class="gl-copy" aria-label="Copy clone commands">Copy</button></div></div></li>
 </ol>
 <div class="gl-build-side">
 <div id="ai" class="gl-card">
