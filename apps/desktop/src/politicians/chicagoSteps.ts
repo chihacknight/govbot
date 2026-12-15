@@ -16,7 +16,7 @@ export function chicagoSteps(o: { have: boolean; journey: string; sorting: strin
       label: `Downloading ${CHICAGO_DATA}`,
       doneLabel: `Downloaded ${CHICAGO_DATA}`,
       match: (k) => k === "download:chi:current",
-      already: o.have ? "already on this computer, up to date" : undefined,
+      already: o.have ? "already downloaded" : undefined,
     },
     {
       id: "chicago",
