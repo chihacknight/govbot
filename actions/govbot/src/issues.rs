@@ -177,7 +177,7 @@ pub const THRESHOLD: f64 = 0.72;
 
 /// Procedural House rules are titled with the bills they schedule ("Providing for consideration of the bill ... to amend the Education ..."), so they would carry every topic of those bills.
 /// Chicago City Council honorary items ("Congratulations extended to ... on retirement from Chicago Police Department", "Recognition of ... School", "Tribute to ...", honorary street names) name a topic word but are not votes on that topic. So are the routine street items (traffic signs, parking meters and permit zones, tow zones, alley driveway exemptions) and the budget lines (transfers within a committee or a ward expense account, multi-department fund lists), which are titled with the committee's name ("Committee on Police and Fire").
-const EXCLUDE_EVERY_TOPIC: &[&str] = &["providing for consideration of", "congratulations extended", "congratulations to", "tribute to", "honorary street designation", "funds within committee", "within fund no", "wage allowance", "aldermanic expense", "permit parking", "traffic sign", "parking meter", "tow zone", "physical barrier requirement"];
+const EXCLUDE_EVERY_TOPIC: &[&str] = &["providing for consideration of", "congratulations extended", "congratulations to", "tribute to", "honorary street designation", "funds within committee", "within fund no", "wage allowance", "aldermanic expense", "permit parking", "traffic sign(s)", "parking meter", "tow zone", "physical barrier requirement"];
 
 /// Foreign aid and overseas programs are not these issues, even when a word fits ("Bicycles for Rural
 /// African Transport"). Topics where the world is the point (immigration, climate, health, taxes and
@@ -260,6 +260,21 @@ const OLDER_BUILTINS: &[(&str, &str)] = &[
     ("labor", "18f67ec602f8ae2b"), // 2d01814
     ("voting", "9b587e88dd9e5cd4"), // 2d01814
     ("technology", "10c030521852344a"), // label "Technology and AI"
+    ("housing", "41b34c743a53a985"), // tag-sources head ee469931
+    ("schools", "495bc3a0c054f79b"), // tag-sources head ee469931
+    ("policing", "1f6686ae3ba3d477"), // tag-sources head ee469931
+    ("climate", "14f40db4c24d8887"), // tag-sources head ee469931
+    ("taxes", "850aa0c64181ad06"), // tag-sources head ee469931
+    ("health", "2e5ef8bc90e46e78"), // tag-sources head ee469931
+    ("transit", "5514593cf40d623c"), // tag-sources head ee469931
+    ("guns", "5328ea4bd82128a6"), // tag-sources head ee469931
+    ("abortion", "514d0a7d67812cfc"), // tag-sources head ee469931
+    ("immigration", "76897d45b78544c6"), // tag-sources head ee469931
+    ("labor", "dd6637fddd2fd485"), // tag-sources head ee469931
+    ("voting", "957712bbae11aaa4"), // tag-sources head ee469931
+    ("lgbtq", "020ce6a913da3960"), // tag-sources head ee469931
+    ("government", "1d8dda46b9fc2386"), // tag-sources head ee469931
+    ("technology", "891a25c13cfaa196"), // tag-sources head ee469931
     ("housing", "464c4a3dd6a4da1f"), // before chicago tuning
     ("schools", "4d4f7cd524b9beea"), // before chicago tuning
     ("policing", "62a784c14794c539"), // before chicago tuning
@@ -312,7 +327,7 @@ pub const PRESETS: &[Preset] = &[
     Preset { slug: "taxes", label: "Taxes", description: "Taxes: income, sales and property taxes, tax credits and exemptions, tariffs.", example: "A bill that changes a tax or a tax credit", keywords: &["tax", "income tax", "property tax", "sales tax", "tax credit", "tax exemption", "tariff"], exclude: &["securitization", "revenue bond"] },
     Preset { slug: "health", label: "Health", description: "Health care: hospitals and clinics, health insurance, Medicaid and Medicare, mental health, prescription drugs, public health.", example: "A bill about hospitals, insurance coverage or prescription drugs", keywords: &["health care", "healthcare", "health insurance", "health plan", "medicaid", "medicare", "hospital", "mental health", "prescription", "public health", "nursing home", "patient", "behavioral health", "overdose", "opioid*", "vaccin*"], exclude: &[] },
     Preset { slug: "transit", label: "Transit", description: "Transit and transportation: buses, trains and rail, roads and highways, bike and pedestrian safety, transportation funding.", example: "A bill about buses, trains, roads or transit funding", keywords: &["transit", "bus", "passenger train", "commuter train", "rail", "railroad", "highway funding", "highway safety", "highway construction", "highway improvement", "highway program", "public transportation", "transportation funding", "bicycle lane", "bicycle safety", "bicycle path", "bike lane", "bike path", "bike share", "pedestrian", "road", "work zone", "motor fuel tax", "bicycle", "bike", "e-bike", "state highway", "interstate highway", "cta", "metra", "divvy", "speed limit", "speed limitation", "speed camera"], exclude: &["school bus", "sch bus", "sm bus", "memorial highway", "off-highway", "non-highway", "post office", "designating the", "designates the", "highway naming", "road to housing", "commend*"] },
-    Preset { slug: "guns", label: "Guns", description: "Firearms: gun ownership and carrying, gun violence, firearm licensing and sales, ammunition, weapons.", example: "A bill about firearm ownership, carrying or sales", keywords: &["firearm", "gun", "assault weapon", "concealed carry", "ammunition", "second amendment", "gun owner", "foid", "weapon"], exclude: &[] },
+    Preset { slug: "guns", label: "Guns", description: "Firearms: gun ownership and carrying, gun violence, firearm licensing and sales, ammunition, weapons.", example: "A bill about firearm ownership, carrying or sales", keywords: &["firearm", "gun", "assault weapon", "concealed carry", "ammunition", "second amendment", "gun owner", "foid", "weapon"], exclude: &["nuclear weapon", "weapons of mass destruction", "weapon of mass", "autonomous weapon", "weapons-capable", "chemical weapon", "biological weapon"] },
     Preset { slug: "abortion", label: "Abortion", description: "Abortion and reproductive policy: abortion access and limits, contraception, pregnancy centers, fetal and parental-notice laws.", example: "A bill about abortion, contraception or pregnancy centers", keywords: &["abortion", "reproductive health", "reproductive rights", "contraception", "birth control", "pregnancy center", "unborn", "fetal heartbeat", "fetal tissue", "fetal pain", "heartbeat", "parental notice of abortion", "parental notification of abortion"], exclude: &[] },
     Preset { slug: "immigration", label: "Immigration", description: "Immigration: immigrants and refugees, visas, asylum, citizenship, the border, deportation, sanctuary policies, E-Verify.", example: "A bill about immigrants, visas, asylum or the border", keywords: &["immigra*", "refugee", "visa", "citizenship", "deportation", "asylum", "illegal alien", "alien registration", "border security", "southern border", "border wall", "sanctuary city", "sanctuary cities", "sanctuary state", "e-verify", "naturalization", "welcoming city", "migrant*", "department of homeland security"], exclude: &[] },
     Preset { slug: "labor", label: "Labor", description: "Labor and work: wages and minimum wage, unions and collective bargaining, overtime, paid leave, unemployment, workplace safety.", example: "A bill about wages, unions or workplace rules", keywords: &["minimum wage", "wage", "labor union", "trade union", "union organizing", "union membership", "collective bargaining", "overtime", "paid leave", "unemployment insurance", "workplace safety", "workers compensation", "workers' compensation", "workers rights", "workers' rights", "worker protect", "warehouse worker", "gig worker", "paid sick"], exclude: &["credit union", "social worker"] },
@@ -597,7 +612,7 @@ mod tests {
         let got: Vec<String> = PRESETS.iter().map(|p| format!("{}:{}", p.slug, fingerprint(&definition(p)))).collect();
         assert_eq!(got.join(" "), PINNED, "pin the new fingerprints, and list the old ones in OLDER_BUILTINS");
     }
-    const PINNED: &str = "housing:41b34c743a53a985 schools:495bc3a0c054f79b policing:1f6686ae3ba3d477 climate:14f40db4c24d8887 taxes:850aa0c64181ad06 health:2e5ef8bc90e46e78 transit:5514593cf40d623c guns:5328ea4bd82128a6 abortion:514d0a7d67812cfc immigration:76897d45b78544c6 labor:dd6637fddd2fd485 voting:957712bbae11aaa4 lgbtq:020ce6a913da3960 government:1d8dda46b9fc2386 technology:891a25c13cfaa196";
+    const PINNED: &str = "housing:5fbebdc3739895c3 schools:2d3a1f4de5c8b49f policing:1a7ee6361bde7421 climate:7c119314a27b4ddd taxes:7469442635835758 health:8e85dd83754db220 transit:3c59f28146524cad guns:020019d0ed05e9aa abortion:114bc28f4a2754cb immigration:89eed2b37036439c labor:1dd4c6f81e75a1d5 voting:8001e71c09bbdaf8 lgbtq:bb4f58ec3a6e8762 government:26389cb0e3282815 technology:53b9d792b3c46bd2";
 
     use super::*;
 
@@ -664,6 +679,10 @@ mod tests {
             ("immigration", "Amendment of Municipal Code Chapter 2-173 entitled \"Welcoming City Ordinance\" by repealing it in its entirety"),
             ("climate", "Call for hearing(s) on proposed Environmental Protection Agency action on air quality in Chicago"),
             ("health", "Call for hearing(s) on expansion of access to mental health services"),
+            ("guns", "Ban on assault weapons and ghost guns"),
+            ("transit", "Traffic signal timing for bus lanes on Western Ave"),
+            ("policing", "Police body camera policy"),
+            ("policing", "Authorizing police to contribute to the community"),
             ("lgbtq", "Recognition of November 20 as Transgender Day of Remembrance"),
         ] {
             assert!(tagged(slug, title), "{slug} should tag {title:?}");
@@ -679,6 +698,8 @@ mod tests {
             ("schools", "Expenditure of Open Space Impact Fee funds for improvements to Kilmer Elementary School"),
             ("schools", "Traffic sign(s)/signal(s) at 1200 W Adams St - Official School Personnel Parking"),
             ("policing", "Transfer of Funds within Committee on Police and Fire for Year 2024"),
+            ("guns", "A bill to prohibit funds for nuclear weapons testing"),
+            ("guns", "Weapons of Mass Destruction Prevention Act"),
             ("health", "Annual Appropriation Ordinance Year 2025 amendment within Fund No. 925 for Department of Public Health, Department of Police"),
             ("taxes", "Notification of sale of Sales Tax Securitization Bonds, Refunding Series 2025A"),
             ("transit", "Honorary street designation as \"Mamie and E. L. Till Road\""),
