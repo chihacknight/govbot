@@ -4,6 +4,7 @@
   // opens in the bill panel (`onopen`). The roster is downloaded with the state's data; if
   // that didn't happen (offline at the time) the list says so and offers to try again.
   import Credit from "../credits/Credit.svelte";
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import { invoke } from "@tauri-apps/api/core";
   import { tick, untrack } from "svelte";
   import { chamberLabel, formatDay, thousands } from "./explorer.ts";
@@ -12,6 +13,7 @@
     filterPeople,
     parties,
     partyShort,
+    personSource,
     rosterCode,
     seatLabel,
     sponsoredBills,
@@ -203,7 +205,7 @@
       <table>
         <caption class="sr">Legislators of {place?.name}</caption>
         <thead>
-          <tr><th scope="col">Name</th><th scope="col">Party</th><th scope="col">Seat</th><th scope="col" class="num">Bills</th></tr>
+          <tr><th scope="col">Name</th><th scope="col">Party</th><th scope="col">Seat</th><th scope="col" class="num">Bills</th><th scope="col">Source</th></tr>
         </thead>
         <tbody>
           {#each shown as p (p.ocd_person)}
@@ -223,11 +225,17 @@
               </th>
               <td>{p.party || "—"} {#if partyShort(p.party)}<span class="party" aria-hidden="true">{partyShort(p.party)}</span>{/if}</td>
               <td>{seatLabel(p)}</td>
-              <td class="num">{#if billsLoading}<span aria-hidden="true">…</span><span class="sr">Counting</span>{:else}{thousands(countFor(p))}{/if}</td>
+              <td class="num">{#if billsLoading}<span aria-hidden="true">…</span><span class="sr">Counting</span>{:else}{#if countFor(p) === 0}<span title="No bill was matched to this name. A sponsor written differently in the bills is not counted.">0<span class="sr"> (none matched by name)</span></span>{:else}{thousands(countFor(p))}{/if}{/if}</td>
+              <td>
+                {#if personSource(p, code)}
+                  {@const src = personSource(p, code)!}
+                  <a href={src.url} target="_blank" rel="noopener noreferrer" aria-label={code === "usa" ? `${p.name} on Congress.gov (opens in your browser)` : `${src.label} legislators for ${place?.name ?? code.toUpperCase()} (opens in your browser)`} onclick={(e) => { e.preventDefault(); openUrl(src.url).catch(() => {}); }}>{src.label}</a>
+                {/if}
+              </td>
             </tr>
             {#if open === p.ocd_person}
               <tr class="bills" id={`bills-${p.ocd_person}`}>
-                <td colspan="4">
+                <td colspan="5">
                   <ul bind:this={billList}>
                     {#each mine.slice(0, shownBills) as r (`${r.session}/${r.bill}`)}
                       <li>
@@ -251,7 +259,7 @@
       <p class="small">
         Seat holders from the Open States roster (as of {rosterState.loaded.roster.generated_at.slice(0, 10)}). Bills are matched to people by sponsor name: a name
         shared by two legislators, or one whose first name or initial disagrees, is left unmatched, so counts can be low; a
-        sponsor listed by surname alone in an earlier session can be counted for today's namesake.
+        sponsor listed by surname alone in an earlier session can be counted for today's namesake. A 0 can mean no bill matched this name, not that they sponsored none. The roster file is roster/{rosterCode(code)}.json in your data folder.
       </p>
       <Credit kind="states" />
     {/if}

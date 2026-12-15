@@ -7,6 +7,7 @@
 </script>
 
 <script lang="ts">
+  import ExploreSources from "./ExploreSources.svelte";
   // The Explorer's map: every state, coloured by how many bills you downloaded for it, with
   // Congress and the territories as chips beside it, or (`view` "list", the Explorer's List
   // tab) a table of the same thing. The
@@ -121,7 +122,7 @@
 </script>
 
 {#if overview}
-  <p class="total"><b>{thousands(total)}</b> {total === 1 ? "bill" : "bills"} on this computer</p>
+  <p class="total"><b>{thousands(total)}</b> {total === 1 ? "bill" : "bills"} on this computer <ExploreSources places={places.filter((p) => here(p.code) && !unreadable.has(p.code))} {folder} what="counts" title="the bill counts" /></p>
 {/if}
 
 {#if error || geoError}

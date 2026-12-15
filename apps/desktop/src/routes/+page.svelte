@@ -17,7 +17,7 @@
   import Home from "../home/Home.svelte";
   import JobsMenu from "../JobsMenu.svelte";
   import SavedCatalogs from "../catalogs/SavedCatalogs.svelte";
-  import { size, when } from "../format.ts";
+  import { ordinal, size, when } from "../format.ts";
   import FecKey from "../home/FecKey.svelte";
   import { aboutLines, type Versions } from "../aboutVersions";
   import { dashIdOf, dashScreen, readListing, screenAfterList, tabMove, type Dashboard, type Listing, type Screen } from "../dashboards";
@@ -241,6 +241,10 @@
   async function goToData(j?: { code: string; name: string }) {
     if (j) filter = j.name;
     await settingsAt("data");
+    // From the map: the size is looked up at once, so the row says how big it is before anything is downloaded.
+    const row = j ? items?.find((x) => x.code === j.code) : undefined;
+    const cur = row?.parts.find((p) => p.part === "current");
+    if (row && cur && !cur.cloned && !(key(row, cur) in working)) void askArchive(row, cur);
     // The map's button is gone: focus goes to the filter that now names the jurisdiction.
     if (j) filterBox?.focus();
   }
@@ -1002,7 +1006,7 @@
 
 {#snippet partStatus(j: Jurisdiction, p: Part, isMain: boolean)}
   {@const k = key(j, p)}
-  {@const what = p.part === "archive" ? "Earlier sessions" : p.label === "All sessions, kept up to date" ? "All sessions" : `${p.label} session`}
+  {@const what = p.part === "archive" ? "Earlier sessions" : p.label === "All sessions, kept up to date" ? "All sessions" : `${ordinal(p.label)} session`}
   {#if working[k]}
     {@const bar = downloadProgress(working[k])}
     {#if bar}
@@ -1038,7 +1042,7 @@
     <button class={isMain ? "ghost sm" : "link"} onclick={() => data(j, p, "download")}>Update</button>
     <button class={isMain ? "ghost sm danger" : "link"} onclick={() => data(j, p, "remove")}>Delete</button>
   {:else if isMain && p.part === "current"}
-    <button class="primary sm" onclick={() => data(j, p, "download")}>Download</button>
+    <button class="primary sm" onclick={() => askArchive(j, p)}>Download</button>
   {:else}
     <button class={isMain ? "primary sm" : "link"} onclick={() => askArchive(j, p)}>Download</button>
   {/if}
