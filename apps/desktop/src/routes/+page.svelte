@@ -949,7 +949,7 @@
                 </div>
                 <div class="tile-actions">{@render partActions(j, main, true)}</div>
               </div>
-              <Credit kind="states" badge />
+              <Credit kind="states" badge logo />
               {#if others.length}
                 <details class="other" open={others.some((p) => p.cloned || key(j, p) in working || key(j, p) in confirming)}>
                   <summary>Other versions</summary>

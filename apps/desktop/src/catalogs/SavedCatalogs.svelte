@@ -151,7 +151,7 @@
         <div class="cat-used">{note}</div>
       {/if}
       {#if credit.length}
-        {#each credit as k (k)}<Credit kind={k} badge />{/each}
+        {#each credit as k (k)}<Credit kind={k} badge logo />{/each}
       {:else if c.publisher}
         <div class="cat-used">From {c.publisher}</div>
       {/if}

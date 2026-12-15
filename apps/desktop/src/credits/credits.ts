@@ -1,5 +1,5 @@
 // One place for who did the hard data work, so every screen credits them the same way.
-// Open States and DataMade have no published logo terms, so the credit is text only.
+// Logos for the linked names live in Credit.svelte (keyed by url), so this file stays plain for tests.
 
 export type CreditKind = "states" | "chicago" | "execOrders" | "money" | "portal" | "census";
 
