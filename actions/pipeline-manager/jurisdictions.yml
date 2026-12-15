@@ -100,10 +100,11 @@ states:
     - id: '20252026'
       seed: true
       # Catch-up (2026-12-06): paused since 09-29; 515 bills have newer actions (to the 11-30 end).
-      # Weekly (2026-12-15), Mondays: the session has ended, and its scrape loads the full
-      # pubinfo_2025.zip (1.2 GB, made Sunday evening Pacific = Monday 05:26 UTC), see
-      # actions/scrape/scrape-ca.sh. A daily run would pull that every night.
-      schedule: 3 7 * * 1
+      # Monthly (2026-12-15), on the 2nd: the session has ended, and its scrape loads the full
+      # pubinfo_2025.zip (1.2 GB, rebuilt Sunday evenings Pacific; the 2026-11-29 dump is the end of
+      # the session), see actions/scrape/scrape-ca.sh. A daily run would pull that every night.
+      # (Cron cannot say "first Monday": a day-of-month and a weekday together mean either.)
+      schedule: 3 7 2 * *
     - id: '20272028'
       # New session (2026-12-08): began 2026-12-07; found by the auditor in session with no
       # scraper. No `seed: true`: no old data repo holds it. Daily until the session is

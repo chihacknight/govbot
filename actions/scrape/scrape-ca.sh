@@ -27,7 +27,7 @@ SESSION_ARG="${SESSION:+ session=${SESSION}}"
 # 20252026 is in the full dump of its first year (pubinfo_2025.zip, 1.2 GB), not in a daily file:
 # without --year the scrape finds "no objects" (CA 20252026, every run since 2026-12-08).
 # The full dump is rebuilt once a week (Sunday evening Pacific), so a session loaded this way
-# is only as fresh as the last dump: CA 20252026 (ended) runs weekly, on Mondays after the dump
+# is only as fresh as the last dump: CA 20252026 (ended) runs monthly, on the 2nd
 # (jurisdictions.yml), and CA 20272028 (daily) lags up to 6 days behind the legislature's site.
 YEAR_ARG=""
 if [[ "$SESSION" =~ ^([0-9]{4})[0-9]{4}$ ]]; then
