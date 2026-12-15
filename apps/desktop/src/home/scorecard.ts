@@ -515,6 +515,18 @@ function dayText(d: string): string {
   return Number.isNaN(t.getTime()) ? d : t.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 }
 
+/** Chicago: the city's own list names someone else for this ward. "The city's own list shows Given
+ *  Family for this ward, not <name> (checked <day>, from <source>)." Empty when the city agrees (no
+ *  `city_list`). The city writes names "Family, Given"; one comma is turned around for reading. */
+export function cityListLine(p: { name: string; city_list?: { name: string; checked_at: string; source_name: string } }): string {
+  const c = p.city_list;
+  if (!c?.name) return "";
+  const parts = c.name.split(",").map((x) => x.trim());
+  const who = parts.length === 2 && parts[0] && parts[1] ? `${parts[1]} ${parts[0]}` : c.name;
+  const day = c.checked_at ? dayText(c.checked_at.slice(0, 10)) : "";
+  return `The city's own list shows ${who} for this ward, not ${p.name}${day || c.source_name ? ` (${[day && `checked ${day}`, c.source_name && `from ${c.source_name}`].filter(Boolean).join(", ")})` : ""}.`;
+}
+
 /** Whose record an office's votes are in, in words: an alderperson's is the Chicago City
  *  Council's (never the state's), Congress for U.S. seats, else the state. */
 export function placeOf(office: string, stateName: string): string {

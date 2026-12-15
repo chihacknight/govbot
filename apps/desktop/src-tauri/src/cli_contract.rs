@@ -16,7 +16,7 @@ const CONTRACT: &[(&[&str], &[&str])] = &[
     (&["delete"], &[]),
     (&["query", "catalog"], &["--jurisdiction", "--govbot-dir", "--tags-dir"]),
     (&["query", "bill"], &["--jurisdiction", "--identifier", "--session", "--govbot-dir", "--tags-dir"]),
-    (&["roster"], &["--state", "--govbot-dir"]),
+    (&["roster"], &["--state", "--govbot-dir", "--check-city"]),
     (&["audit"], &["--state", "--lower", "--upper", "--cd", "--ward", "--chamber", "--tags", "--govbot-dir"]),
     (&["issues"], &["--define", "--description", "--keywords", "--add", "--remove", "--list", "--show"]),
     (&["logs"], &["--join", "--filter", "--limit", "--repos", "--govbot-dir"]),

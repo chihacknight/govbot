@@ -8,7 +8,7 @@
   import { initials } from "../politicians/audit.ts";
   import Sources from "./Sources.svelte";
   import head from "../../assets/govbot-head-32.png";
-  import { CUTOFFS_LINE, DOTS, NO_LEVEL, NO_RATING, OVERALL, RULES, legendLine, levelFor, rowText, sections, termEndedLine, todayLocal, type Grades } from "./scorecard.ts";
+  import { CUTOFFS_LINE, DOTS, NO_LEVEL, NO_RATING, OVERALL, RULES, legendLine, levelFor, cityListLine, rowText, sections, termEndedLine, todayLocal, type Grades } from "./scorecard.ts";
 
   let {
     politician,
@@ -59,6 +59,9 @@
       <p>{where}</p>
       <!-- The roster's term end, when already past, so nobody reads an old alderperson as the current one. -->
       {#if termEndedLine(politician.end, todayLocal())}<p class="ended" role="note">{termEndedLine(politician.end, todayLocal())}</p>{/if}
+      {#if cityListLine(politician)}
+        <p class="ended" role="note">{cityListLine(politician)}{#if politician.city_list?.source_url} <a href={politician.city_list.source_url} target="_blank" rel="noopener">Source<span class="sr"> (opens the City of Chicago's data page in your browser)</span></a>{/if}</p>
+      {/if}
     </div>
     <div class="impact">
       <span class="cap">{OVERALL}</span>

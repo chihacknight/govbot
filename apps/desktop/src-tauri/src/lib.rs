@@ -1233,6 +1233,7 @@ pub fn run() {
             people::fetch_roster,
             politicians::locate_address,
             politicians::locate_ward,
+            politicians::city_check_if_due,
             politicians::my_audit,
             politicians::my_chamber_audit,
             politicians::my_chamber_cancel,

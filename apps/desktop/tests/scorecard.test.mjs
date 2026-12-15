@@ -538,3 +538,12 @@ test("today is the person's own day, read when asked", async () => {
   const { todayLocal } = await import("../src/home/scorecard.ts");
   assert.match(todayLocal(), /^\d{4}-\d{2}-\d{2}$/);
 });
+
+test("the card says when the city's own list names someone else for the ward", async () => {
+  const { cityListLine } = await import("../src/home/scorecard.ts");
+  const c = { name: "Tester, Casey", checked_at: "2026-12-14T08:00:00Z", source_name: "City of Chicago Data Portal", source_url: "https://data.cityofchicago.org/d/x" };
+  assert.equal(cityListLine({ name: "Old Alder", city_list: c }), "The city's own list shows Casey Tester for this ward, not Old Alder (checked Dec 14, 2026, from City of Chicago Data Portal).");
+  assert.equal(cityListLine({ name: "Old Alder" }), "", "the city agrees: nothing");
+  assert.equal(cityListLine({ name: "A", city_list: { ...c, name: "Madonna" } }).includes("shows Madonna for"), true, "no comma: as written");
+  assert.match(cityListLine({ name: "A", city_list: { ...c, name: "Smith, Jr., Pat" } }), /shows Smith, Jr., Pat for/, "more than one comma: as written");
+});

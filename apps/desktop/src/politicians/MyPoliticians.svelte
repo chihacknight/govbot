@@ -8,7 +8,7 @@
   //
   // Anything that runs for a while (audit, re-scoring, the Congress job) checks `gen` after it
   // awaits: Change and Forget me bump it, so work for an older setup never writes or shows.
-  import { termEndedLine, todayLocal } from "../home/scorecard.ts";
+  import { cityListLine, termEndedLine, todayLocal } from "../home/scorecard.ts";
   import { plainNotes } from "../home/notes.ts";
   import { coverageSections } from "../home/coverage.ts";
   import Sources from "../home/Sources.svelte";
@@ -532,6 +532,9 @@
       localStorage.removeItem(AUDIT_KEY);
     }
     try {
+      // Chicago: the city's own list of alderpersons, asked at most once a day by the sidecar (never by this window);
+      // a failed or slow read is ignored and the last saved check stays.
+      if (m.ward) await invoke("city_check_if_due").catch(() => {});
       const text = await invoke<string>("my_audit", { state: m.state, lower: m.lower, upper: m.upper, cd: m.cd, ward: m.ward ?? "", tags: m.issues, journeyId: journeyOf(m) });
       if (run !== auditRun) return; // a newer look, or a newer setup (Change, Forget me), replaces this one
       audit = readAudit(text);
@@ -643,6 +646,7 @@
   // Terms the roster says already ended (a Chicago alderperson the records haven't caught up on), said
   // up here too, by name.
   const endedNotes = (): string[] => cards.flatMap((c) => { const l = termEndedLine(c.politician.end, todayLocal()); return l ? [`${c.politician.name}: ${l}`] : []; });
+  const cityNotes = (): string[] => cards.flatMap((c) => { const l = cityListLine(c.politician); return l ? [l] : []; });
   const nameById = $derived(new Map(cards.map((c) => [c.politician.id, c.politician.name])));
 
   // The bill panel, and the button that opened it (focus goes back there).
@@ -848,6 +852,7 @@
     </div>
   </div>
   {#each endedNotes() as note (note)}<p class="note" role="note">{note}</p>{/each}
+  {#each cityNotes() as note (note)}<p class="note" role="note">{note}</p>{/each}
   {#if confirmForget}
     <div class="pane forget" role="group" aria-label="Forget me">
       <p>

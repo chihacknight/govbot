@@ -608,6 +608,48 @@ pub async fn locate_address(address: String) -> Result<String, String> {
     blocking(move || locate_inner(&address)).await
 }
 
+/// Whether to ask the city for its Ward Offices list now: when the last saved check is a day old or
+/// there is none, and the last try (a failed one saves nothing) was more than an hour ago.
+fn city_check_due(saved_age: Option<Duration>, since_try: Option<Duration>) -> bool {
+    saved_age.is_none_or(|a| a >= Duration::from_secs(24 * 3600)) && since_try.is_none_or(|t| t >= Duration::from_secs(3600))
+}
+
+static CITY_TRIED: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// Chicago: compare the roster's alderpersons with the city's own list (`govbot roster --check-city`),
+/// at most once a day, before an audit that has a ward. Only the CLI reads the web, never the window.
+/// It never edits the roster; a failed or slow read is ignored (the last saved check stays).
+#[tauri::command]
+pub async fn city_check_if_due() -> Result<(), String> {
+    blocking(|| {
+        let file = data_dir().join("roster").join("chi-city-check.json");
+        let saved_age = std::fs::metadata(&file).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        let since_try = CITY_TRIED.lock().unwrap_or_else(|e| e.into_inner()).map(|t| t.elapsed());
+        if !city_check_due(saved_age, since_try) {
+            return Ok(());
+        }
+        *CITY_TRIED.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+        let mut c = command(app_cli());
+        c.args(["roster", "--check-city", &format!("--govbot-dir={}", data_dir().display())]) // govbot-contract: roster
+            .current_dir(workspace())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let Ok(mut child) = c.spawn() else { return Ok(()) };
+        // A slow read is not waited for past 20 s.
+        for _ in 0..80 {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        Ok(())
+    })
+    .await
+}
+
 /// The Chicago ward for a point (from `locate_address`), looked up on this computer from the
 /// ward boundaries in the data folder: `govbot reps --point-stdin` (the point goes in on
 /// stdin, not on the command line). Answers `{ward, near_line, note}`: ward "" when there is
@@ -666,6 +708,18 @@ fn ward_answer(reps: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn city_check_runs_once_a_day_and_not_hammering() {
+        use super::city_check_due;
+        use std::time::Duration;
+        let h = |n: u64| Some(Duration::from_secs(n * 3600));
+        assert!(city_check_due(None, None), "never checked");
+        assert!(city_check_due(h(25), None), "a day old");
+        assert!(!city_check_due(h(3), None), "fresh");
+        assert!(!city_check_due(None, Some(Duration::from_secs(600))), "tried ten minutes ago and failed");
+        assert!(city_check_due(None, h(2)), "the last try was long ago");
+    }
+
     use super::*;
 
     #[test]
