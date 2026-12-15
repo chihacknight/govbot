@@ -445,8 +445,15 @@ fn write_cache(path: &Path, catalog: &Catalog) -> Result<()> {
 }
 
 /// `jurisdictions[].topics`: per topic, every session's coverage. A session with no tag
-/// file for a topic that another session has is listed with `scored: 0`.
-fn topics_json(rows: &[CatalogRow], coverage: &[TopicCoverage]) -> Vec<Value> {
+/// file for a topic that another session has is listed with `scored: 0` and no `file`.
+/// `file` is the tag file relative to the tags folder (`/` between parts on every system), so
+/// a screen can name where a topic count came from without any path of this computer.
+fn topics_json(jurisdiction: &Jurisdiction, rows: &[CatalogRow], coverage: &[TopicCoverage]) -> Vec<Value> {
+    let state: Vec<String> = crate::layout::state_dir(jurisdiction.path_segment())
+        .iter()
+        .map(|part| part.to_string_lossy().into_owned())
+        .collect();
+    let file = |session: &str, topic: &str| format!("{}/sessions/{session}/tags/{topic}.tag.json", state.join("/"));
     let mut bills_per_session: BTreeMap<&str, usize> = BTreeMap::new();
     for row in rows {
         *bills_per_session.entry(row.session.as_str()).or_default() += 1;
@@ -463,9 +470,9 @@ fn topics_json(rows: &[CatalogRow], coverage: &[TopicCoverage]) -> Vec<Value> {
         .map(|(topic, scored_by_session)| {
             let sessions: Vec<Value> = bills_per_session
                 .iter()
-                .map(|(session, bills)| {
-                    let scored = scored_by_session.get(session).copied().unwrap_or(Some(0));
-                    json!({ "session": session, "bills": bills, "scored": scored })
+                .map(|(session, bills)| match scored_by_session.get(session) {
+                    Some(scored) => json!({ "session": session, "bills": bills, "scored": scored, "file": file(session, topic) }),
+                    None => json!({ "session": session, "bills": bills, "scored": 0 }),
                 })
                 .collect();
             json!({ "topic": topic, "sessions": sessions })
@@ -539,7 +546,7 @@ pub fn run(
         let mut sessions: Vec<&str> = rows.iter().map(|row| row.session.as_str()).collect();
         sessions.sort_unstable();
         sessions.dedup();
-        let topics = topics_json(&rows, &coverage);
+        let topics = topics_json(jurisdiction, &rows, &coverage);
         caveats.extend(topic_caveats(jurisdiction, &topics));
         summaries.push(json!({
             "locale": jurisdiction.locale,

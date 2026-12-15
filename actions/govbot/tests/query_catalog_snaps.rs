@@ -358,6 +358,8 @@ fn topics_say_what_was_scored() {
         tags.path(),
         "public budgets",
         json!({
+            // Where the tagging computer kept its model: never shown.
+            "metadata": { "model": "/home/someone/govbot_data/model.onnx", "last_run": "2026-12-13T07:47:42Z" },
             "tag_config": { "threshold": 0.5 },
             "bills": {
                 "HB0001": { "score": { "final_score": 0.9 } },
@@ -384,14 +386,20 @@ fn topics_say_what_was_scored() {
     let unscored = row(&out, "2025", "HB0004");
     assert!(unscored.get("tags").is_none() && unscored.get("tags_below_threshold").is_none());
 
-    // 2025 is scored in part; 2026 has no tag file at all.
+    // 2025 is scored in part, from its tag file; 2026 has no tag file at all. The file is
+    // named relative to the tags folder: nothing of this computer's paths.
+    insta::assert_json_snapshot!("topics_coverage", out["jurisdictions"][0]["topics"]);
     assert_eq!(
         out["jurisdictions"][0]["topics"],
         json!([{ "topic": "public budgets", "sessions": [
-            { "session": "2025", "bills": 5, "scored": 3 },
+            { "session": "2025", "bills": 5, "scored": 3, "file": "country:us/state:wy/sessions/2025/tags/public budgets.tag.json" },
             { "session": "2026", "bills": 5, "scored": 0 },
         ]}])
     );
+    let tags_path = tags.path().to_string_lossy().replace('\\', "/");
+    assert!(!out.to_string().replace("\\\\", "/").contains(&tags_path), "no absolute path");
+    assert!(!out.to_string().contains("model.onnx"), "the tagger's model path never appears");
+    assert!(tags.path().join("country:us/state:wy/sessions/2025/tags/public budgets.tag.json").is_file(), "the file named is the one read");
     let caveats = out["caveats"].as_array().unwrap();
     assert!(
         caveats[0]

@@ -25,7 +25,8 @@ export type Row = {
 
 export type TopicCoverage = {
   topic: string;
-  sessions: { session: string; bills: number; scored: number | null }[];
+  /** `file`: the tag file the counts come from, relative to the workspace (absent: no tag file). */
+  sessions: { session: string; bills: number; scored: number | null; file?: string }[];
 };
 
 export type CatalogJurisdiction = {
