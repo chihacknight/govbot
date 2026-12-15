@@ -159,16 +159,6 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 .gl-lede { font-size: 19px !important; color: var(--gb-text-2); max-width: 560px; }
 
 /* by the numbers */
-.gl-powered { border-bottom: 1px solid var(--gb-border); }
-.gl-powered .gl-wrap { display: flex; align-items: baseline; gap: 12px 28px; padding-top: 18px; padding-bottom: 18px; flex-wrap: wrap; }
-.gl-powered-h { margin: 0; font: 700 13px/1.2 var(--gb-sans, inherit); letter-spacing: .08em; text-transform: uppercase; color: var(--gb-text-2, var(--gb-text)); }
-.gl-powered-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px 32px; }
-.gl-powered-list li { display: flex; flex-direction: column; gap: 2px; font-size: 14px; line-height: 1.35; }
-.gl-powered-list b { font-size: 16px; }
-.gl-powered-list > li > a:first-child { text-decoration: underline; text-underline-offset: 3px; }
-.gl-powered-list span { color: var(--gb-text-2, var(--gb-text)); }
-.gl-powered-list span a { text-decoration: underline; text-underline-offset: 2px; }
-@media (max-width: 640px) { .gl-powered-list { gap: 12px 24px; } }
 .gl-proof { background: var(--gb-surface); border-top: 1px solid var(--gb-border); border-bottom: 1px solid var(--gb-border); }
 .gl-proof-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .gl-proof-cell { display: flex; flex-direction: column; gap: 6px; padding: 26px 22px; }
@@ -823,6 +813,10 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 .gb-catalog .cat-note { font-size: 15px; line-height: 1.55; padding: 12px 16px; border-left: 4px solid var(--gb-amber);
   background: var(--gb-surface-2); border-radius: 0 10px 10px 0; max-width: 46em; }
 .gb-catalog a { color: var(--gb-link); }
+/* Credit logos beside the name (More than legislatures): small, on the text line; DataMade's wordmark
+   replaces the name; every logo sits on a white chip so it reads in the dark theme too. */
+.gb-catalog .cat-credit-logo { height: 22px; width: auto; margin-right: 6px; vertical-align: -6px; background: #fff; padding: 1px; border-radius: 4px; }
+.gb-catalog .cat-credit-wordmark { margin-right: 0; padding: 2px 6px; }
 .gb-catalog :is(p, li, td) a { text-decoration: underline; text-underline-offset: 2px; }
 
 /* the marker: a 12px shape, then the word */

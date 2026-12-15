@@ -18,6 +18,7 @@
   import OtherSources from "../OtherSources.svelte";
   import { size, when } from "../format.ts";
   import FecKey from "../home/FecKey.svelte";
+  import YourIssues from "../settings/YourIssues.svelte";
   import { aboutLines, type Versions } from "../aboutVersions";
   import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
   import { flagFor } from "../explorer/flags.ts";
@@ -751,6 +752,14 @@
       <p class={folderMessage?.kind === "ok" ? "note ok" : "sr"} role="status">{folderMessage?.kind === "ok" ? folderMessage.text : ""}</p>
     </section>
 
+    <section id="issues" aria-labelledby="your-issues-h">
+      <YourIssues
+        jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
+        claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
+        toHome={() => (screen = "home")}
+      />
+    </section>
+
     <section id="claude">
       <div class="section-head">
         <div>
@@ -892,7 +901,7 @@
                 </div>
                 <div class="tile-actions">{@render partActions(j, main, true)}</div>
               </div>
-              <Credit kind="states" badge />
+              <Credit kind="states" badge logo />
               {#if others.length}
                 <details class="other" open={others.some((p) => p.cloned || key(j, p) in working || key(j, p) in confirming)}>
                   <summary>Other versions</summary>

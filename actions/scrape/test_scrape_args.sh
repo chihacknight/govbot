@@ -40,6 +40,10 @@ $st (scrape)
 REPORT
 has_votes=no
 for a in "${args[@]:2}"; do [ "$a" = "votes" ] && has_votes=yes; done
+# A big state's log: many scraper WARNING lines (FAKE_WARNINGS of them).
+for ((w = 1; w <= ${FAKE_WARNINGS:-0}; w++)); do
+  echo "21:35:56 WARNING openstates: Skipping HB $w https://www.example.gov/legislation/bills/2025/hb$w, No title found"
+done
 echo "bills scrape:"
 echo "  duration:  0:00:02"
 echo "  objects:"
@@ -89,6 +93,18 @@ export FAKE_BILLS=0
 run_case empty wy "" ""
 unset FAKE_BILLS
 expect "no SCRAPE_REPLACED_DATA (exact would undo pushes made during the run)" "$REPLACED" ""
+
+echo "a big log (NY, CA, WI: far more than a pipe's 64 KB of warnings)"
+# scrape.sh runs under pipefail: "echo \$ALL | head -10" made echo die of SIGPIPE on a log
+# this size, which ended the script before the summary and warning history were written.
+export FAKE_WARNINGS=3000
+run_case big ny 2025-2026 ""
+unset FAKE_WARNINGS
+expect "exit 0" "$RC" 0
+expect "summary written" "$(jq -r .warning_count "$SUMMARY" 2>/dev/null)" 3000
+expect "warning history written" "$(jq -r '.[].warning_count' "$TMP/big/out/.windycivi/warning_history.json" 2>/dev/null)" 3000
+expect "three sample warnings" "$(jq -r '.[].sample_warnings|length' "$TMP/big/out/.windycivi/warning_history.json" 2>/dev/null)" 3
+expect "duration is one value, no \"unknown\" tacked on" "$(jq -r .duration "$SUMMARY" 2>/dev/null)" "0:00:01"
 
 echo "session + bills votes (TX 90R)"
 run_case tx tx 90R "bills votes"

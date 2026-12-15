@@ -1,14 +1,14 @@
 <script lang="ts">
-  // One politician's scorecard on Home: Overall involvement as dots and a level word, then a row
-  // for attendance and each of the person's issues: its counts and its dots. Ranks ("1st of 80")
-  // stay in the sources drawer. Involvement only, never merit or a stance. The words and levels
-  // come from scorecard.ts (LEVELS), so a different display is a change there.
+  // One politician's scorecard on Home: a row for attendance and each of the person's issues,
+  // with exact counts ("Involved in 5 of 7 bills: 5 votes, 2 sponsored") and the voting share
+  // with both numbers ("Voted on 90% of roll calls on this issue (18 of 20)"). No stars, dots or levels. Ranks ("1st of 80")
+  // stay in the sources drawer. Involvement only, never merit or a stance.
   import type { Snippet } from "svelte";
   import type { Politician } from "../politicians/audit.ts";
   import { initials } from "../politicians/audit.ts";
   import Sources from "./Sources.svelte";
   import head from "../../assets/govbot-head-32.png";
-  import { CUTOFFS_LINE, DOTS, NO_LEVEL, NO_RATING, OVERALL, RULES, legendLine, levelFor, rowText, sections, type Grades } from "./scorecard.ts";
+  import { RULES, countsLine, rowText, sections, type Grades } from "./scorecard.ts";
 
   let {
     politician,
@@ -33,23 +33,13 @@
   } = $props();
 
   const g = $derived(grades[politician.id]);
+  // What "Improve tagging" said after it ran, by issue.
+  let said: Record<string, string> = $state({});
   let drawer: { showAt: (id: string) => void } | null = $state(null);
-  // While the chamber-wide comparison runs or after it failed, say so; else the legend.
-  const status = $derived(
-    !g ? "" : rankError ? `Couldn't compare with the ${g.basis.chamber}: ${rankError}. ${CUTOFFS_LINE}` : ranking ? `Comparing with every ${g.basis.chamber} member… until then, levels by fixed cutoffs.` : "",
-  );
-  const overall = $derived(g ? levelFor(g.impact) : null);
   const where = $derived(
     [politician.party, politician.office_label + (politician.district ? `, district ${politician.district}` : "")].filter(Boolean).join(" · "),
   );
 </script>
-
-{#snippet dots(level: { dots: number; word: string } | null, label: string, none: string = NO_LEVEL)}
-  <!-- The spoken name says what the visible word says, including why there are no dots. -->
-  <span class="dots" role="img" aria-label={level ? `${label}: ${level.word}, ${level.dots} of ${DOTS}` : `${label}: ${none.toLowerCase()}`} title={level?.word ?? none}>
-    {#each { length: DOTS } as _, i (i)}<span class="dot" class:on={!!level && i < level.dots}></span>{/each}
-  </span>
-{/snippet}
 
 <article class="score" aria-labelledby={`sc-${politician.id}`}>
   <header>
@@ -57,11 +47,6 @@
     <div class="who">
       <h3 id={`sc-${politician.id}`}>{politician.name}</h3>
       <p>{where}</p>
-    </div>
-    <div class="impact">
-      <span class="cap">{OVERALL}</span>
-      {@render dots(overall, OVERALL, g?.why ? NO_RATING : NO_LEVEL)}
-      <span class="word" class:none={!overall} aria-hidden="true">{overall?.word ?? (g?.why ? NO_RATING : NO_LEVEL)}</span>
     </div>
   </header>
 
@@ -76,11 +61,9 @@
     <ul class="areas">
       {#each g.areas as a, i (a.key)}
         {#if !(a.key === "attendance" && a.billsOnly)}
-        {@const level = levelFor(a.letter, a)}
         <li>
           <span class="label">{a.label}</span>
-          <span class="raw">{rowText(a)}</span>
-          {@render dots(level, a.label)}
+          <span class="raw">{rowText(a)}{#if a.share}<span class="share">{a.share}</span>{/if}{#if improve && a.key !== "attendance"}<button class="improve" type="button" aria-label={`Improve tagging for ${a.label}: the counts depend on which bills are tagged`} title="If this issue misses bills or counts unrelated ones, Claude can check a sample and suggest better keywords. Nothing changes unless you say yes." onclick={async () => (said = { ...said, [a.key]: await improve(a.key) })}>Improve tagging</button>{#if said[a.key]}<span class="said" role="status">{said[a.key]}</span>{/if}{/if}</span>
           <button class="row-src" type="button" onclick={() => drawer?.showAt(`area:${a.key}`)} aria-label={`Sources for ${politician.name}'s ${a.label} involvement`} title="Sources">
             <img src={head} alt="" width="16" height="16" />
           </button>
@@ -98,8 +81,8 @@
     {#if g}
       <Sources bind:this={drawer} credit={politician.office === "alderperson" ? "chicago" : "states"} title={`${politician.name}'s scorecard`} sections={sections(g, (a) => (improve && a.key !== "attendance" ? { label: "Improve tagging quality", aria: `Improve tagging quality for ${a.label}`, hint: `If ${a.label} misses bills or counts unrelated ones, Claude can check a sample, suggest better keywords and show what would change. Nothing changes unless you say yes.`, run: () => improve(a.key) } : undefined))} version={RULES.version} />
       {#if !g.why}<p class="rules">{#if g.billsOnly}Issues rated on the bills they sponsored only (no roll-call votes in the data). {/if}
-        {status || legendLine(g.basis.chamber)}
-        <button class="row-src" type="button" onclick={() => drawer?.showAt("impact")} aria-label={`How ${politician.name}'s involvement is worked out`} title="Sources">
+        {countsLine()}
+        <button class="row-src" type="button" onclick={() => drawer?.showAt("impact")} aria-label={`How ${politician.name}'s counts are worked out`} title="Sources">
           <img src={head} alt="" width="16" height="16" />
         </button>
       </p>{/if}
@@ -150,38 +133,6 @@
     font-size: 13px;
     color: var(--gb-text-2);
   }
-  .impact {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    min-width: 76px;
-  }
-  .impact {
-    gap: 4px;
-  }
-  .word {
-    font-size: 13px;
-    font-weight: 600;
-  }
-  .dots {
-    display: inline-flex;
-    gap: 4px;
-    justify-self: end;
-  }
-  .dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    background: var(--gb-border);
-  }
-  .dot.on {
-    background: var(--gb-primary);
-  }
-  .cap {
-    font-size: 11px;
-    color: var(--gb-text-2);
-    text-align: center;
-  }
   .areas {
     list-style: none;
     margin: 0;
@@ -189,7 +140,7 @@
   }
   .areas li {
     display: grid;
-    grid-template-columns: 1fr auto auto 24px;
+    grid-template-columns: minmax(6rem, 1fr) minmax(0, 2.4fr) 24px;
     align-items: center;
     gap: 10px;
     padding: 6px 0;
@@ -202,6 +153,29 @@
   .raw {
     color: var(--gb-text-2);
     font-size: 13px;
+    line-height: 1.4;
+  }
+  .improve {
+    display: inline;
+    margin-top: 2px;
+    padding: 0;
+    background: none;
+    border: 0;
+    font: inherit;
+    font-size: 12px;
+    color: var(--gb-link, var(--gb-primary));
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .said {
+    display: block;
+    margin-top: 2px;
+    font-size: 12px;
+  }
+  .share {
+    display: block;
+    color: var(--gb-text);
+    font-weight: 600;
   }
   .row-src {
     background: none;
@@ -219,10 +193,6 @@
   .row-src:focus-visible {
     opacity: 1;
     background: var(--gb-hover);
-  }
-  .none {
-    color: var(--gb-text-muted);
-    font-weight: 400;
   }
   .empty {
     color: var(--gb-text-2);

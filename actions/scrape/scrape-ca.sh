@@ -22,6 +22,18 @@ if ! [[ "$SESSION" =~ ^[A-Za-z0-9._-]*$ ]]; then
 fi
 SESSION_ARG="${SESSION:+ session=${SESSION}}"
 
+# The download module loads only the newest daily file (a day's changes) unless it is given
+# --year, which loads that year's full dump (pubinfo_<year>.zip). A two-year session such as
+# 20252026 is in the full dump of its first year (pubinfo_2025.zip, 1.2 GB), not in a daily file:
+# without --year the scrape finds "no objects" (CA 20252026, every run since 2026-12-08).
+# The full dump is rebuilt once a week (Sunday evening Pacific), so a session loaded this way
+# is only as fresh as the last dump: CA 20252026 (ended) runs monthly, on the 2nd
+# (jurisdictions.yml), and CA 20272028 (daily) lags up to 6 days behind the legislature's site.
+YEAR_ARG=""
+if [[ "$SESSION" =~ ^([0-9]{4})[0-9]{4}$ ]]; then
+  YEAR_ARG=" --year ${BASH_REMATCH[1]}"
+fi
+
 cd "$WORKING_DIR"
 mkdir -p _working/_data _working/_cache mysql_data
 
@@ -54,7 +66,7 @@ echo "📥 Pulling scraper image..." | tee -a "$SCRAPE_LOG"
 docker pull openstates/scrapers:${DOCKER_IMAGE_TAG} 2>&1 | tee -a "$SCRAPE_LOG" || true
 
 # Step 1: Download CA MySQL data using the download module
-echo "📥 Downloading California MySQL dumps (installing dependencies first)..." | tee -a "$SCRAPE_LOG"
+echo "📥 Downloading California MySQL dumps${YEAR_ARG:+ (full dump for${YEAR_ARG#--year})} (installing dependencies first)..." | tee -a "$SCRAPE_LOG"
 if docker run --rm \
   --link "$MYSQL_CONTAINER":mysql \
   -e MYSQL_HOST=mysql \
@@ -63,7 +75,7 @@ if docker run --rm \
   -e MYSQL_DATABASE=capublic \
   --entrypoint /bin/bash \
   openstates/scrapers:${DOCKER_IMAGE_TAG} \
-  -c "apt-get update -qq && apt-get install -y -qq pkg-config default-libmysqlclient-dev build-essential && uv pip install --quiet --python /opt/venv/bin/python 'sqlalchemy<2.0' pymysql mysqlclient && /opt/venv/bin/python -m scrapers.ca.download" 2>&1 | tee -a "$SCRAPE_LOG"
+  -c "apt-get update -qq && apt-get install -y -qq pkg-config default-libmysqlclient-dev build-essential && uv pip install --quiet --python /opt/venv/bin/python 'sqlalchemy<2.0' pymysql mysqlclient && /opt/venv/bin/python -m scrapers.ca.download${YEAR_ARG}" 2>&1 | tee -a "$SCRAPE_LOG"
 then
   echo "✅ CA data downloaded and loaded into MySQL" | tee -a "$SCRAPE_LOG"
 else
@@ -182,6 +194,31 @@ cat > "${OUTPUT_DIR}/scrape-summary.json" <<EOF
 EOF
 
 echo "📊 CA scrape summary written" | tee -a "$SCRAPE_LOG"
+
+# The durable per-day history scrape.sh keeps (see its WARNING_HISTORY_FILE comment), so the
+# daily digest (actions/openstates-scrape-audits/daily-scraper-error-digest.py) sees CA's
+# runs too: it reads failure_type from this committed file, and CA had none until 2026-12-15.
+# This script doesn't count warnings; error_summary is the log's last error line.
+WARNING_HISTORY_FILE="${OUTPUT_DIR}/.windycivi/warning_history.json"
+mkdir -p "$(dirname "$WARNING_HISTORY_FILE")"
+EXISTING_HISTORY="{}"
+if [ -f "$WARNING_HISTORY_FILE" ]; then
+  EXISTING_HISTORY="$(cat "$WARNING_HISTORY_FILE")"
+fi
+ERROR_SUMMARY="$({ grep -E 'ERROR|Traceback|Error:' "$SCRAPE_LOG" 2>/dev/null || true; } | tail -1 | cut -c1-200)"
+echo "$EXISTING_HISTORY" | jq \
+  --arg today "$(date -u +%Y-%m-%d)" \
+  --arg failure_type "${FAILURE_TYPE}" \
+  --arg error_summary "${ERROR_SUMMARY}" \
+  '.[$today] = {
+     warning_count: 0,
+     error_count: (if $failure_type == "NONE" then 0 else 1 end),
+     skipped_count: 0,
+     sample_warnings: [],
+     failure_type: $failure_type,
+     error_summary: $error_summary
+   }' > "${WARNING_HISTORY_FILE}.tmp" && mv "${WARNING_HISTORY_FILE}.tmp" "$WARNING_HISTORY_FILE"
+echo "📈 Warning history updated: $WARNING_HISTORY_FILE" | tee -a "$SCRAPE_LOG"
 
 # The same contract as scrape.sh: the summary and check steps in action.yml read these from GITHUB_ENV.
 if [ -n "${GITHUB_ENV:-}" ]; then
