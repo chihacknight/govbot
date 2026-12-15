@@ -168,6 +168,8 @@ body:has(.gb-landing) .page { margin-top: 0 !important; }
 .gl-powered-list > li > a:first-child { text-decoration: underline; text-underline-offset: 3px; }
 .gl-powered-list span { color: var(--gb-text-2, var(--gb-text)); }
 .gl-powered-list span a { text-decoration: underline; text-underline-offset: 2px; }
+.gl-powered-logo { height: 28px; width: auto; margin-right: 8px; vertical-align: middle; border-radius: 4px; }
+.gl-powered-wordmark { height: 24px; margin-right: 0; background: #fff; padding: 2px 6px; }
 @media (max-width: 640px) { .gl-powered-list { gap: 12px 24px; } }
 .gl-proof { background: var(--gb-surface); border-top: 1px solid var(--gb-border); border-bottom: 1px solid var(--gb-border); }
 .gl-proof-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
