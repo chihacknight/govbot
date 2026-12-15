@@ -28,10 +28,10 @@ test("not downloaded yet: next; running: current with MB; done: Downloaded …; 
   assert.ok(bad.job);
 });
 
-test("already on this computer: the row shows as done and up to date, with no job", () => {
+test("already on this computer: the row shows as done, with no job", () => {
   const [get] = defs(true);
   const s = stepFromJobs(get, []);
-  assert.deepEqual([s.state, s.note, s.label], ["done", "already on this computer, up to date", "Downloaded Chicago City Council data"]);
+  assert.deepEqual([s.state, s.note, s.label], ["done", "already downloaded", "Downloaded Chicago City Council data"]);
 });
 
 test("a download that starts after the others still lands on the row (any journey, or none)", () => {
