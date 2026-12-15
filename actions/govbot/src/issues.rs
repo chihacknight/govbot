@@ -176,7 +176,8 @@ pub struct Preset {
 pub const THRESHOLD: f64 = 0.72;
 
 /// Procedural House rules are titled with the bills they schedule ("Providing for consideration of the bill ... to amend the Education ..."), so they would carry every topic of those bills.
-const EXCLUDE_EVERY_TOPIC: &[&str] = &["providing for consideration of"];
+/// Chicago City Council honorary items ("Congratulations extended to ... on retirement from Chicago Police Department", "Recognition of ... School", "Tribute to ...", honorary street names) name a topic word but are not votes on that topic. So are the routine street items (traffic signs, parking meters and permit zones, tow zones, alley driveway exemptions) and the budget lines (transfers within a committee or a ward expense account, multi-department fund lists), which are titled with the committee's name ("Committee on Police and Fire").
+const EXCLUDE_EVERY_TOPIC: &[&str] = &["providing for consideration of", "congratulations extended", "congratulations to", "tribute to", "honorary street designation", "funds within committee", "within fund no", "wage allowance", "aldermanic expense", "permit parking", "traffic sign", "parking meter", "tow zone", "physical barrier requirement"];
 
 /// Foreign aid and overseas programs are not these issues, even when a word fits ("Bicycles for Rural
 /// African Transport"). Topics where the world is the point (immigration, climate, health, taxes and
@@ -184,9 +185,15 @@ const EXCLUDE_EVERY_TOPIC: &[&str] = &["providing for consideration of"];
 const EXCLUDE_ABROAD: &[&str] = &["africa*", "foreign assistance", "foreign aid", "developing countr*", "international development", "foreign operations"];
 const DOMESTIC: &[&str] = &["housing", "schools", "policing", "transit", "guns", "labor", "voting"];
 
+/// "Recognition of X School / Police Officer / Hospital" is an honor, not a vote on the issue. Topics
+/// where such a resolution is itself a statement on the issue (LGBTQ, immigration, voting, ...) keep it.
+const HONORS_ARE_NOT_VOTES: &[&str] = &["housing", "schools", "policing", "transit", "health", "labor", "taxes"];
+const EXCLUDE_HONORS: &[&str] = &["recognition of"];
+
 fn excludes(p: &Preset) -> Vec<&'static str> {
     let abroad = if DOMESTIC.contains(&p.slug) { EXCLUDE_ABROAD } else { &[] };
-    p.exclude.iter().copied().chain(abroad.iter().copied()).chain(EXCLUDE_EVERY_TOPIC.iter().copied()).collect()
+    let honors = if HONORS_ARE_NOT_VOTES.contains(&p.slug) { EXCLUDE_HONORS } else { &[] };
+    p.exclude.iter().copied().chain(abroad.iter().copied()).chain(honors.iter().copied()).chain(EXCLUDE_EVERY_TOPIC.iter().copied()).collect()
 }
 
 /// Fingerprints of every earlier built-in definition (slug, first 16 hex of the sha256 of its
@@ -253,6 +260,21 @@ const OLDER_BUILTINS: &[(&str, &str)] = &[
     ("labor", "18f67ec602f8ae2b"), // 2d01814
     ("voting", "9b587e88dd9e5cd4"), // 2d01814
     ("technology", "10c030521852344a"), // label "Technology and AI"
+    ("housing", "464c4a3dd6a4da1f"), // before chicago tuning
+    ("schools", "4d4f7cd524b9beea"), // before chicago tuning
+    ("policing", "62a784c14794c539"), // before chicago tuning
+    ("climate", "1a0ac343d91f3ec4"), // before chicago tuning
+    ("taxes", "49c79db6e1478dea"), // before chicago tuning
+    ("health", "196906ea9fd187ad"), // before chicago tuning
+    ("transit", "e3b40008d354f26c"), // before chicago tuning
+    ("guns", "9e9d768f3247247f"), // before chicago tuning
+    ("abortion", "23310e61936e2ba4"), // before chicago tuning
+    ("immigration", "a688cbe5059bedcf"), // before chicago tuning
+    ("labor", "02c0db777a185a04"), // before chicago tuning
+    ("voting", "155944b778ecbe4f"), // before chicago tuning
+    ("lgbtq", "bf3acf5ea396daa7"), // before chicago tuning
+    ("government", "7546a3efc383d91a"), // before chicago tuning
+    ("technology", "a4ac9c13d46e9878"), // before chicago tuning
 ];
 
 /// Fingerprint of a whole topic definition: its fields in sorted order as compact JSON.
@@ -283,20 +305,20 @@ pub fn presets_version() -> String {
 }
 
 pub const PRESETS: &[Preset] = &[
-    Preset { slug: "housing", label: "Housing", description: "Housing: rent and rental housing, tenants and landlords, eviction, buying a home and mortgages, zoning and homelessness.", example: "A bill about landlords, tenants and rental housing", keywords: &["rent", "rent control", "rental housing", "rental property", "rental unit", "rental assistance", "tenant", "landlord", "eviction", "affordable housing", "mortgage", "homeless*", "housing", "residential zoning", "zoning reform", "security deposit", "homeowner"], exclude: &["tenants in common", "rental vehicle", "rental car", "car rental", "vehicle rental"] },
-    Preset { slug: "schools", label: "Schools", description: "Schools: public and charter K-12 schools, school districts and boards, teachers, students, curriculum and school funding.", example: "A bill about public school districts and teachers", keywords: &["school", "k-12", "teacher", "student", "school district", "school board", "kindergarten", "classroom", "curriculum", "school code", "sch cd"], exclude: &["continuing education", "fire marshal", "veterinary", "cosmetology", "school of the americas", "higher ed", "college", "university", "student loan", "student loans", "driver school", "driving school", "cdl", "medical school", "nonimmigrant", "exchange visitor", "academic student", "degree program", "professional degree", "student degree", "worthless degree", "graduate degree", "associate degree", "bachelor", "loan forgiveness", "coll student", "foreign medical"] },
-    Preset { slug: "policing", label: "Policing", description: "Policing and criminal justice: police and sheriffs, use of force, sentencing, jails and prisons, bail.", example: "A bill about police, sentencing or prisons", keywords: &["police", "law enforcement", "sentencing", "prison", "correctional", "body camera", "bail", "use of force", "sheriff", "criminal justice", "jail"], exclude: &["pension", "pen cd"] },
-    Preset { slug: "climate", label: "Climate", description: "Climate and energy: climate change, emissions, renewable and nuclear energy, natural gas and pipelines, energy costs, pollution.", example: "A bill about emissions, power plants or energy sources", keywords: &["climate change", "climate action", "climate goal", "climate plan", "climate resilience", "climate crisis", "renewable", "emission", "clean energy", "solar", "pollution", "greenhouse", "carbon emission", "carbon dioxide", "carbon capture", "carbon tax", "carbon neutral", "energy efficiency", "nuclear", "natural gas", "gas pipeline", "oil pipeline", "carbon pipeline", "pipeline safety", "energy cost", "electric vehicle"], exclude: &[] },
-    Preset { slug: "taxes", label: "Taxes", description: "Taxes: income, sales and property taxes, tax credits and exemptions, tariffs.", example: "A bill that changes a tax or a tax credit", keywords: &["tax", "income tax", "property tax", "sales tax", "tax credit", "tax exemption", "tariff"], exclude: &[] },
-    Preset { slug: "health", label: "Health", description: "Health care: hospitals and clinics, health insurance, Medicaid and Medicare, mental health, prescription drugs, public health.", example: "A bill about hospitals, insurance coverage or prescription drugs", keywords: &["health care", "healthcare", "health insurance", "health plan", "medicaid", "medicare", "hospital", "mental health", "prescription", "public health", "nursing home", "patient"], exclude: &[] },
-    Preset { slug: "transit", label: "Transit", description: "Transit and transportation: buses, trains and rail, roads and highways, bike and pedestrian safety, transportation funding.", example: "A bill about buses, trains, roads or transit funding", keywords: &["transit", "bus", "passenger train", "commuter train", "rail", "railroad", "highway funding", "highway safety", "highway construction", "highway improvement", "highway program", "public transportation", "transportation funding", "bicycle lane", "bicycle safety", "bicycle path", "bike lane", "bike path", "bike share", "pedestrian", "road", "work zone", "motor fuel tax", "bicycle", "bike", "e-bike", "state highway", "interstate highway"], exclude: &["school bus", "sch bus", "sm bus", "memorial highway", "off-highway", "non-highway", "post office", "designating the", "designates the", "highway naming", "road to housing", "commend*"] },
-    Preset { slug: "guns", label: "Guns", description: "Firearms: gun ownership and carrying, gun violence, firearm licensing and sales, ammunition, weapons.", example: "A bill about firearm ownership, carrying or sales", keywords: &["firearm", "gun", "assault weapon", "concealed carry", "ammunition", "second amendment", "gun owner", "foid"], exclude: &[] },
+    Preset { slug: "housing", label: "Housing", description: "Housing: rent and rental housing, tenants and landlords, eviction, buying a home and mortgages, zoning and homelessness.", example: "A bill about landlords, tenants and rental housing", keywords: &["rent", "rent control", "rental housing", "rental property", "rental unit", "rental assistance", "tenant", "landlord", "eviction", "affordable housing", "mortgage", "homeless*", "housing", "residential zoning", "zoning reform", "security deposit", "homeowner", "multi-family", "multifamily", "apartment*", "single-room occupancy", "short-term rental", "inclusionary", "accessory dwelling", "chiblockbuilder"], exclude: &["tenants in common", "rental vehicle", "rental car", "car rental", "vehicle rental"] },
+    Preset { slug: "schools", label: "Schools", description: "Schools: public and charter K-12 schools, school districts and boards, teachers, students, curriculum and school funding.", example: "A bill about public school districts and teachers", keywords: &["school", "k-12", "teacher", "student", "school district", "school board", "kindergarten", "classroom", "curriculum", "school code", "sch cd"], exclude: &["continuing education", "fire marshal", "veterinary", "cosmetology", "school of the americas", "higher ed", "college", "university", "student loan", "student loans", "driver school", "driving school", "cdl", "medical school", "nonimmigrant", "exchange visitor", "academic student", "degree program", "professional degree", "student degree", "worthless degree", "graduate degree", "associate degree", "bachelor", "loan forgiveness", "coll student", "foreign medical", "open space impact fee", "zoning reclassification", "speed limitation", "closed to traffic", "w school st"] },
+    Preset { slug: "policing", label: "Policing", description: "Policing and criminal justice: police and sheriffs, use of force, sentencing, jails and prisons, bail.", example: "A bill about police, sentencing or prisons", keywords: &["police", "law enforcement", "sentencing", "prison", "correctional", "body camera", "bail", "use of force", "sheriff", "criminal justice", "jail", "public safety and accountability", "police accountability", "consent decree", "shotspotter"], exclude: &["pension", "pen cd"] },
+    Preset { slug: "climate", label: "Climate", description: "Climate and energy: climate change, emissions, renewable and nuclear energy, natural gas and pipelines, energy costs, pollution.", example: "A bill about emissions, power plants or energy sources", keywords: &["climate change", "climate action", "climate goal", "climate plan", "climate resilience", "climate crisis", "renewable", "emission", "clean energy", "solar", "pollution", "greenhouse", "carbon emission", "carbon dioxide", "carbon capture", "carbon tax", "carbon neutral", "energy efficiency", "nuclear", "natural gas", "gas pipeline", "oil pipeline", "carbon pipeline", "pipeline safety", "energy cost", "electric vehicle", "environmental protection", "air quality", "extreme weather", "electrification"], exclude: &[] },
+    Preset { slug: "taxes", label: "Taxes", description: "Taxes: income, sales and property taxes, tax credits and exemptions, tariffs.", example: "A bill that changes a tax or a tax credit", keywords: &["tax", "income tax", "property tax", "sales tax", "tax credit", "tax exemption", "tariff"], exclude: &["securitization", "revenue bond"] },
+    Preset { slug: "health", label: "Health", description: "Health care: hospitals and clinics, health insurance, Medicaid and Medicare, mental health, prescription drugs, public health.", example: "A bill about hospitals, insurance coverage or prescription drugs", keywords: &["health care", "healthcare", "health insurance", "health plan", "medicaid", "medicare", "hospital", "mental health", "prescription", "public health", "nursing home", "patient", "behavioral health", "overdose", "opioid*", "vaccin*"], exclude: &[] },
+    Preset { slug: "transit", label: "Transit", description: "Transit and transportation: buses, trains and rail, roads and highways, bike and pedestrian safety, transportation funding.", example: "A bill about buses, trains, roads or transit funding", keywords: &["transit", "bus", "passenger train", "commuter train", "rail", "railroad", "highway funding", "highway safety", "highway construction", "highway improvement", "highway program", "public transportation", "transportation funding", "bicycle lane", "bicycle safety", "bicycle path", "bike lane", "bike path", "bike share", "pedestrian", "road", "work zone", "motor fuel tax", "bicycle", "bike", "e-bike", "state highway", "interstate highway", "cta", "metra", "divvy", "speed limit", "speed limitation", "speed camera"], exclude: &["school bus", "sch bus", "sm bus", "memorial highway", "off-highway", "non-highway", "post office", "designating the", "designates the", "highway naming", "road to housing", "commend*"] },
+    Preset { slug: "guns", label: "Guns", description: "Firearms: gun ownership and carrying, gun violence, firearm licensing and sales, ammunition, weapons.", example: "A bill about firearm ownership, carrying or sales", keywords: &["firearm", "gun", "assault weapon", "concealed carry", "ammunition", "second amendment", "gun owner", "foid", "weapon"], exclude: &[] },
     Preset { slug: "abortion", label: "Abortion", description: "Abortion and reproductive policy: abortion access and limits, contraception, pregnancy centers, fetal and parental-notice laws.", example: "A bill about abortion, contraception or pregnancy centers", keywords: &["abortion", "reproductive health", "reproductive rights", "contraception", "birth control", "pregnancy center", "unborn", "fetal heartbeat", "fetal tissue", "fetal pain", "heartbeat", "parental notice of abortion", "parental notification of abortion"], exclude: &[] },
-    Preset { slug: "immigration", label: "Immigration", description: "Immigration: immigrants and refugees, visas, asylum, citizenship, the border, deportation, sanctuary policies, E-Verify.", example: "A bill about immigrants, visas, asylum or the border", keywords: &["immigra*", "refugee", "visa", "citizenship", "deportation", "asylum", "illegal alien", "alien registration", "border security", "southern border", "border wall", "sanctuary city", "sanctuary cities", "sanctuary state", "e-verify", "naturalization"], exclude: &[] },
-    Preset { slug: "labor", label: "Labor", description: "Labor and work: wages and minimum wage, unions and collective bargaining, overtime, paid leave, unemployment, workplace safety.", example: "A bill about wages, unions or workplace rules", keywords: &["minimum wage", "wage", "labor union", "trade union", "union organizing", "union membership", "collective bargaining", "overtime", "paid leave", "unemployment insurance", "workplace safety", "workers compensation", "workers' compensation", "workers rights", "workers' rights", "worker protect", "warehouse worker", "gig worker"], exclude: &["credit union", "social worker"] },
+    Preset { slug: "immigration", label: "Immigration", description: "Immigration: immigrants and refugees, visas, asylum, citizenship, the border, deportation, sanctuary policies, E-Verify.", example: "A bill about immigrants, visas, asylum or the border", keywords: &["immigra*", "refugee", "visa", "citizenship", "deportation", "asylum", "illegal alien", "alien registration", "border security", "southern border", "border wall", "sanctuary city", "sanctuary cities", "sanctuary state", "e-verify", "naturalization", "welcoming city", "migrant*", "department of homeland security"], exclude: &[] },
+    Preset { slug: "labor", label: "Labor", description: "Labor and work: wages and minimum wage, unions and collective bargaining, overtime, paid leave, unemployment, workplace safety.", example: "A bill about wages, unions or workplace rules", keywords: &["minimum wage", "wage", "labor union", "trade union", "union organizing", "union membership", "collective bargaining", "overtime", "paid leave", "unemployment insurance", "workplace safety", "workers compensation", "workers' compensation", "workers rights", "workers' rights", "worker protect", "warehouse worker", "gig worker", "paid sick"], exclude: &["credit union", "social worker"] },
     Preset { slug: "voting", label: "Voting", description: "Elections and voting: voter registration and ID, ballots and vote by mail, polling places, redistricting, campaign finance.", example: "A bill about elections, voters or ballots", keywords: &["election", "voter", "ballot", "voting", "redistrict*", "campaign finance", "polling place", "vote by mail"], exclude: &["non-voting member", "nonvoting member", "non-voting delegate"] },
     Preset { slug: "lgbtq", label: "LGBTQ", description: "LGBTQ rights: transgender and nonbinary people, gender identity and sexual orientation, gender-affirming care, same-sex couples and marriage.", example: "A bill about transgender people, gender identity or same-sex couples", keywords: &["lgbt*", "transgender", "gender identity", "sexual orientation", "gender-affirming", "same-sex", "nonbinary", "gender expression", "conversion therapy"], exclude: &[] },
-    Preset { slug: "government", label: "Government operations", description: "Government operations: permitting and licensing, state agencies and their rules, public records and open meetings, procurement and contracting, ethics and lobbying.", example: "A bill about permits, public records or how an agency works", keywords: &["permit", "permitting", "license", "licensing", "state agency", "agency rules", "administrative rules", "public records", "open meetings", "freedom of information", "procurement", "ethics", "lobbyist", "inspector general"], exclude: &["driver's license", "drivers license", "driver license", "license plate", "concealed carry", "fishing license", "hunting license", "liquor license", "building permit"] },
+    Preset { slug: "government", label: "Government operations", description: "Government operations: permitting and licensing, state agencies and their rules, public records and open meetings, procurement and contracting, ethics and lobbying.", example: "A bill about permits, public records or how an agency works", keywords: &["permit", "permitting", "license", "licensing", "state agency", "agency rules", "administrative rules", "public records", "open meetings", "freedom of information", "procurement", "ethics", "lobbyist", "inspector general"], exclude: &["driver's license", "drivers license", "driver license", "license plate", "concealed carry", "fishing license", "hunting license", "liquor license", "building permit", "parking permit", "tag day", "signboard", "package goods", "liquor"] },
     Preset { slug: "technology", label: "Technology & AI", description: "Technology & AI: artificial intelligence, deepfakes, data centers, cryptocurrency and blockchain, data privacy, cybersecurity, broadband.", example: "A bill about artificial intelligence, data privacy or broadband", keywords: &["artificial intelligence", "machine learning", "automated decision", "deepfake", "data center", "cryptocurrency", "crypto", "blockchain", "digital asset", "bitcoin", "data privacy", "cybersecurity", "broadband"], exclude: &[] },
 ];
 
@@ -575,7 +597,7 @@ mod tests {
         let got: Vec<String> = PRESETS.iter().map(|p| format!("{}:{}", p.slug, fingerprint(&definition(p)))).collect();
         assert_eq!(got.join(" "), PINNED, "pin the new fingerprints, and list the old ones in OLDER_BUILTINS");
     }
-    const PINNED: &str = "housing:464c4a3dd6a4da1f schools:4d4f7cd524b9beea policing:62a784c14794c539 climate:1a0ac343d91f3ec4 taxes:49c79db6e1478dea health:196906ea9fd187ad transit:e3b40008d354f26c guns:9e9d768f3247247f abortion:23310e61936e2ba4 immigration:a688cbe5059bedcf labor:02c0db777a185a04 voting:155944b778ecbe4f lgbtq:bf3acf5ea396daa7 government:7546a3efc383d91a technology:a4ac9c13d46e9878";
+    const PINNED: &str = "housing:41b34c743a53a985 schools:495bc3a0c054f79b policing:1f6686ae3ba3d477 climate:14f40db4c24d8887 taxes:850aa0c64181ad06 health:2e5ef8bc90e46e78 transit:5514593cf40d623c guns:5328ea4bd82128a6 abortion:514d0a7d67812cfc immigration:76897d45b78544c6 labor:dd6637fddd2fd485 voting:957712bbae11aaa4 lgbtq:020ce6a913da3960 government:1d8dda46b9fc2386 technology:891a25c13cfaa196";
 
     use super::*;
 
@@ -622,6 +644,44 @@ mod tests {
             ("technology", "Education funding formula"), ("technology", "Highway signage"), ("lgbtq", "Sexual assault evidence kits"), ("lgbtq", "Marriage license fees"),
             ("transit", "School bus safety"), ("transit", "SCH BUS-SEAT SAFETY BELTS"), ("transit", "SM BUS FINANCING TRANSPARENCY"), ("health", "Abortion Provider Appreciation Day"), ("transit", "J. CLAUSSEN MEMORIAL HIGHWAY"), ("policing", "PEN CD-POLICE AND FIRE"),
             ("schools", "HIGHER ED-MAP-STUDENT VOTER"), ("schools", "Providing for consideration of the bill (H.R. 4312) to amend the Education Act"), ("labor", "VOLUNTEER EMERGENCY WORKER"), ("immigration", "TRIBAL LAW ENFORCEMENT BORDERS"),
+        ] {
+            assert!(!tagged(slug, title), "{slug} should not tag {title:?}");
+        }
+    }
+
+    #[test]
+    fn chicago_council_titles_are_tagged_where_they_matter_and_routine_items_are_not() {
+        for (slug, title) in [
+            ("housing", "Sale of City-owned property at 2929 W Washington Blvd to 2929 W Washington LLC under ChiBlockBuilder platform"),
+            ("housing", "Issuance of multi-family program funds to 3301 W Palmer LLC for acquisition and preservation of Palmer Place Apartments"),
+            ("housing", "Amendment of Municipal Code Chapter 5-12 regarding Residential Landlord and Tenant Ordinance"),
+            ("policing", "Appointment of Remel Terry as commissioner of Community Commission for Public Safety and Accountability"),
+            ("policing", "Inspector General's Report on Chicago Police Department 911 response time data collection and reporting"),
+            ("transit", "Speed limitation at N Kedzie Ave from W Diversey Ave to W Addison St - 20 mph"),
+            ("transit", "Call on Chicago Transit Authority to evaluate feasibility of installing Next Gen Fare Gates"),
+            ("taxes", "Scope of services, budget, tax levy, and service provider agreement for Special Service Area No. 62 (Sauganash)"),
+            ("labor", "Collective bargaining agreement with Chicago Fire Fighters Union, Local 2"),
+            ("immigration", "Amendment of Municipal Code Chapter 2-173 entitled \"Welcoming City Ordinance\" by repealing it in its entirety"),
+            ("climate", "Call for hearing(s) on proposed Environmental Protection Agency action on air quality in Chicago"),
+            ("health", "Call for hearing(s) on expansion of access to mental health services"),
+            ("lgbtq", "Recognition of November 20 as Transgender Day of Remembrance"),
+        ] {
+            assert!(tagged(slug, title), "{slug} should tag {title:?}");
+        }
+        for (slug, title) in [
+            ("government", "Handicapped Parking Permit No. 131212"),
+            ("government", "Residential permit parking at 2951-2986 S Bonaparte St - Zone No. 2459 - amend"),
+            ("government", "Amendment of Municipal Code Section 4-60-023 (8.41(a)) to disallow additional package goods licenses"),
+            ("labor", "Transfer funds within 48th Ward Wage Allowance Account for Year 2024"),
+            ("policing", "Congratulations extended to Sergeant Joel Holler on retirement from Chicago Police Department"),
+            ("policing", "Congratulations to Officer Bob Oldenburger on retirement from Chicago Police Department"),
+            ("schools", "Recognition of Frank Lucas for dedicated service as music teacher at Lloyd Elementary School"),
+            ("schools", "Expenditure of Open Space Impact Fee funds for improvements to Kilmer Elementary School"),
+            ("schools", "Traffic sign(s)/signal(s) at 1200 W Adams St - Official School Personnel Parking"),
+            ("policing", "Transfer of Funds within Committee on Police and Fire for Year 2024"),
+            ("health", "Annual Appropriation Ordinance Year 2025 amendment within Fund No. 925 for Department of Public Health, Department of Police"),
+            ("taxes", "Notification of sale of Sales Tax Securitization Bonds, Refunding Series 2025A"),
+            ("transit", "Honorary street designation as \"Mamie and E. L. Till Road\""),
         ] {
             assert!(!tagged(slug, title), "{slug} should not tag {title:?}");
         }
