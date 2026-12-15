@@ -17,3 +17,11 @@ test("badges are short and lead with the source", () => {
   assert.equal(badgeText("execOrders"), "From the Federal Register");
   assert.equal(badgeText("money"), "From FEC.gov");
 });
+
+test("the Chicago Data Portal and the Census Bureau are credited where their data is used", () => {
+  assert.equal(badgeText("portal"), "Ward map from the City of Chicago Data Portal");
+  assert.equal(badgeText("census"), "From the U.S. Census Bureau");
+  assert.match(creditText("census"), /address lookup from the U\.S\. Census Bureau/);
+  assert.equal(CREDITS.portal.links[0].url, "https://data.cityofchicago.org");
+  assert.equal(CREDITS.census.links[0].url, "https://www.census.gov");
+});

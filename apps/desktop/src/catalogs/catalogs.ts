@@ -1,7 +1,7 @@
 // Settings' "Saved data catalogs": the registry (catalogs/data.json) with what of each catalog is
 // on this computer, from the `catalogs_list` command (src-tauri/src/catalogs.rs). Plain logic,
 // tested by tests/catalogs.test.mjs; SavedCatalogs.svelte draws it.
-import { creditKindOfCatalog, type CreditKind } from "../credits/credits.ts";
+import { creditKindsOfCatalog, type CreditKind } from "../credits/credits.ts";
 import type { Job } from "../jobs.ts";
 import { size, when } from "../format.ts";
 
@@ -62,8 +62,8 @@ export function keepSizes(next: Catalog[], before: Catalog[] | null): Catalog[] 
 }
 
 /** The "Powered by" line that credits who gathered the data. */
-export function creditFor(c: Catalog): CreditKind | null {
-  return creditKindOfCatalog(c.id);
+export function creditFor(c: Catalog): CreditKind[] {
+  return creditKindsOfCatalog(c.id);
 }
 
 /** What it holds, how big, how fresh: "200 recent orders · 1 MB · fetched today · out of date". */

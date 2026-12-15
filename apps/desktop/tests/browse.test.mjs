@@ -188,7 +188,7 @@ test("the Add confirmation credits catalogs in Settings' own words", async () =>
   const { creditName } = await import("../src/dashboards/browse.ts");
   const h = (id) => ({ id, title: id, required: true, installed: false, live: false, large: false, repos: [] });
   assert.equal(creditName(h("legislation-il")), "Open States");
-  assert.equal(creditName(h("chi-council")), "DataMade");
+  assert.equal(creditName(h("chi-council")), "DataMade and the City of Chicago Data Portal");
   assert.equal(creditName(h("federal-executive-orders")), "the Federal Register");
   assert.equal(creditName(h("fec-donors")), "FEC.gov");
   assert.equal(creditName(h("something-else")), null);

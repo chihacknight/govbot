@@ -1,7 +1,7 @@
 // One place for who did the hard data work, so every screen credits them the same way.
 // Open States and DataMade have no published logo terms, so the credit is text only.
 
-export type CreditKind = "states" | "chicago" | "execOrders" | "money";
+export type CreditKind = "states" | "chicago" | "execOrders" | "money" | "portal" | "census";
 
 export type Credit = {
   /** "Powered by" or a plain lead, shown before the links. */
@@ -42,6 +42,18 @@ export const CREDITS: Record<CreditKind, Credit> = {
     tail: "",
     badge: { lead: "From", text: "FEC.gov" },
   },
+  portal: {
+    lead: "Chicago ward map from the",
+    links: [{ text: "City of Chicago Data Portal", url: "https://data.cityofchicago.org" }],
+    tail: "",
+    badge: { lead: "Ward map from the" },
+  },
+  census: {
+    lead: "State map shapes and the address lookup from the",
+    links: [{ text: "U.S. Census Bureau", url: "https://www.census.gov" }],
+    tail: "",
+    badge: { lead: "From the" },
+  },
 };
 
 /** The credit as plain text, for tests and aria labels. */
@@ -64,6 +76,14 @@ export function badgeText(k: CreditKind): string {
 export function creditKindOfCatalog(id: string): CreditKind | null {
   if (id.startsWith("legislation-")) return "states";
   return ({ "chi-council": "chicago", "federal-executive-orders": "execOrders", "fec-donors": "money" } as Record<string, CreditKind>)[id] ?? null;
+}
+
+/** Every credit a catalog gets: its data's gatherer first, then who else its files come from
+ *  (the Chicago zip also carries the ward map, which is the City's Data Portal's). */
+export function creditKindsOfCatalog(id: string): CreditKind[] {
+  const k = creditKindOfCatalog(id);
+  if (!k) return [];
+  return id === "chi-council" ? [k, "portal"] : [k];
 }
 
 /** Who gathered it, as a phrase after "from": "Open States", "the Federal Register", "FEC.gov". */

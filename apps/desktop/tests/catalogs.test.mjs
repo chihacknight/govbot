@@ -57,9 +57,9 @@ test("a running job marks the catalog it works on", () => {
 });
 
 test("credits and the key note", () => {
-  assert.equal(creditFor(il), "states");
-  assert.equal(creditFor(chi), "chicago");
-  assert.equal(creditFor(cat("il-elections", "E", "live", {})), null);
+  assert.deepEqual(creditFor(il), ["states"]);
+  assert.deepEqual(creditFor(chi), ["chicago", "portal"]);
+  assert.deepEqual(creditFor(cat("il-elections", "E", "live", {})), []);
   assert.match(keyNote(fec), /shared demo key/);
   assert.equal(keyNote({ ...fec, status: status({ has_key: true }) }), "Uses your own FEC key.");
   assert.equal(keyNote(eo), null);
