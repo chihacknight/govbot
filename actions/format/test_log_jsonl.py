@@ -23,8 +23,10 @@ def action(desc, date="2025-01-14T21:05:15+00:00", cls=None, org='~{"classificat
 
 
 def vote(motion="SF0001S2001: Amendment adopted", counts=((("yes", 20), ("no", 11))), identifier="",
-         start="2026-02-17T18:10:05+00:00", result="pass", rows=None, url="https://lso.wyoleg.gov/x"):
+         start="2026-02-17T18:10:05+00:00", result="pass", rows=None, url="https://lso.wyoleg.gov/x", dedupe_key=None):
+    extra = {"dedupe_key": dedupe_key} if dedupe_key else {}
     return {
+        **extra,
         "identifier": identifier,
         "motion_text": motion,
         "motion_classification": [],
@@ -278,6 +280,47 @@ class VoteLogTests(Tmp):
         # Every later night: nothing, not a "correction" per entry.
         self.assertEqual(self.add_votes(va + mt, seen=SEEN_2), 0)
         self.assertEqual(len({l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}), 4)
+
+    def test_a_renamed_motion_is_a_correction_when_the_roll_call_document_matches(self):
+        # IL HB 2146: the 2026-12-05 re-scrape named the committee motion "Do Pass", not "Executive".
+        pdf = "https://ilga.gov/Documents/legislation/votehistory/104/house/committeevotes/10400HB2146_42108.pdf"
+        self.add_votes([vote(motion="Executive", dedupe_key=pdf)])
+        self.assertEqual(self.add_votes([vote(motion="Do Pass", dedupe_key=pdf)], seen=SEEN_2), 1)
+        got = lines(self.bill / L.VOTE_EVENT_LOG_FILE)
+        self.assertEqual(got[0]["id"], got[1]["id"])  # a correction, not a second vote
+        self.assertEqual(self.last_vote()["motion_text"], "Do Pass")
+
+    def test_two_roll_call_documents_are_two_votes_whatever_else_matches(self):
+        # IL HB 4340: two committee roll calls on one day with the same counts.
+        a = "https://ilga.gov/Documents/legislation/votehistory/104/senate/committeevotes/10400HB4340SCA5_47141.pdf"
+        b = "https://ilga.gov/Documents/legislation/votehistory/104/senate/committeevotes/10400HB4340_47142.pdf"
+        both = [vote(dedupe_key=a), vote(dedupe_key=b)]
+        self.assertEqual(self.add_votes(both), 2)
+        self.assertEqual(len({l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}), 2)
+        self.assertEqual(self.add_votes(both, seen=SEEN_2), 0)
+
+    def test_a_re_keyed_copy_of_the_same_vote_is_the_same_vote(self):
+        # NC moved its keys from "[H]-285" to the roll call transcript's URL, with a
+        # correction (abstain became not voting).
+        abstain = [{"option": "abstain", "voter_name": "Cairns", "voter_id": '~{"name": "Cairns"}', "note": ""}]
+        self.add_votes([vote(dedupe_key="[H]-285", rows=abstain)])
+        url = "https://www.ncleg.gov/Legislation/Votes/RollCallVoteTranscript/2025/H/285"
+        self.assertEqual(self.add_votes([vote(dedupe_key=url)], seen=SEEN_2), 1)
+        self.assertEqual(len({l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}), 1)
+
+    def test_a_key_that_is_a_place_in_a_list_is_not_an_identity(self):
+        # CA AB 1685: "#6" was one vote on 06-30 and another on 08-03, after the list moved.
+        ca = "http://leginfo.legislature.ca.gov/faces/billVotesClient.xhtml?bill_id=202520260AB1685#6"
+        self.add_votes([vote(motion="Set For Hearing [06-30-2026]", start="2026-06-30T07:00:00+00:00", dedupe_key=ca)])
+        self.add_votes([vote(motion="Placed on suspense file", start="2026-08-03T07:00:00+00:00", dedupe_key=ca)], seen=SEEN_2)
+        self.assertEqual(len({l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}), 2)
+
+    def test_a_corrected_time_on_the_same_day_is_a_correction(self):
+        # Congress: Senate roll call 119-2 #182 moved from 09:40 to 21:40.
+        self.add_votes([vote(identifier="us-2026-upper-182", start="2026-06-22T09:40:00+00:00")])
+        self.assertEqual(self.add_votes([vote(identifier="us-2026-upper-182", start="2026-06-22T21:40:00+00:00")], seen=SEEN_2), 1)
+        got = lines(self.bill / L.VOTE_EVENT_LOG_FILE)
+        self.assertEqual(got[0]["id"], got[1]["id"])
 
     def test_two_roll_calls_on_one_motion_are_two_votes(self):
         # PA HB 1549: roll calls 649 and 650 on the same tabling motion, same time.

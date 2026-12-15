@@ -666,3 +666,40 @@ fn executives_say_when_their_roster_is_missing_and_stay_out_of_a_chamber_audit()
     let c = run_audit(dir.path(), &["--state", "il", "--chamber", "lower", "--tags", "housing"]);
     assert_eq!(c["executives"]["notes"].as_array().unwrap().len(), 0, "{c}");
 }
+
+#[test]
+fn a_roll_call_logged_twice_counts_once_on_the_scorecard() {
+    // IL's 2026-12-05 re-scrape renamed committee motions, and the writer logged each
+    // correction under a second id: Rep. Delgado's attendance read 2,391 roll calls, not 1,879.
+    // Congress: the Senate's vote 182 moved from 09:40 to 21:40 under a new id.
+    let dir = tempfile::tempdir().unwrap();
+    il_workspace(dir.path(), vec![person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12")], "lower", "2026-05-29", &[("Croke", "yes")]);
+    let b1 = dir.path().join("govbot_data/repos").join(d("il-104th/country:us/state:il/sessions/104th/bills/HB1"));
+    let line = |id: &str, motion: &str, date: &str, identifier: &str, dedupe_key: Option<&str>, option: &str| {
+        let mut vote = serde_json::json!({"identifier": identifier, "motion_text": motion, "start_date": date, "result": "pass",
+            "organization": "~{\"classification\": \"lower\"}", "bill_identifier": "HB1",
+            "counts": [{"option": "yes", "value": 1}], "votes": [{"option": option, "voter_name": "Croke", "note": ""}]});
+        if let Some(k) = dedupe_key {
+            vote["dedupe_key"] = k.into();
+        }
+        serde_json::json!({"id": id, "chamber": "lower", "first_seen": "2026-12-05T18:35:20Z", "vote_event": vote}).to_string() + "\n"
+    };
+    let pdf = "https://ilga.gov/Documents/legislation/votehistory/104/house/committeevotes/10400HB0001_42108.pdf";
+    write(&b1.join("vote_event_logs.jsonl"), &[
+        line("20260312T000000Z.vote_event.pass.lower", "Executive", "2026-03-12", "", Some(pdf), "not voting"),
+        line("20260312T000000Z.vote_event.pass.lower~77326a2d", "Do Pass", "2026-03-12", "", Some(pdf), "not voting"),
+        line("20260622T094000Z.vote_event.pass.lower", "On Passage", "2026-06-22T09:40:00+00:00", "us-2026-lower-182", None, "yes"),
+        line("20260622T214000Z.vote_event.pass.lower", "On Passage", "2026-06-22T21:40:00+00:00", "us-2026-lower-182", None, "yes"),
+    ].concat());
+
+    let a = run_audit(dir.path(), &["--state", "il", "--chamber", "lower", "--tags", "housing"]);
+    let croke = &a["politicians"][0];
+    assert_eq!(croke["attendance"]["roll_calls"], 2, "one committee roll call and one floor vote: {croke}");
+    assert_eq!(croke["attendance"]["not_voting"], 1, "{croke}");
+    assert_eq!(croke["missed"]["roll_calls"], 2, "{croke}");
+    let votes = croke["votes"].as_array().unwrap();
+    assert_eq!(votes.len(), 2, "each roll call once, the not-voting one too: {croke}");
+    assert_eq!(votes.iter().filter(|v| v["vote"] == "yes").count(), 1, "the floor vote once: {croke}");
+    let missed = croke["attendance"]["missed_votes"].as_array().unwrap();
+    assert_eq!(missed.len(), 1, "the committee vote once, as corrected: {croke}");
+}
