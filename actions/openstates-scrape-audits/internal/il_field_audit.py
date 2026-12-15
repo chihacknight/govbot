@@ -236,7 +236,7 @@ def stratified_sample(bills, n, seed):
 def vote_counts(repo):
     """Distinct vote events per bill. Reads bills/<id>/vote_event_logs.jsonl with the
     formatter's own reader (one per roll call: IL's 2026-12-05 re-scrape logged 7,085
-    corrections under second ids, so distinct ids counted 40% too many); falls back to the old one-file-per-vote layout
+    corrections under second ids, so 40% of the distinct ids were repeats); falls back to the old one-file-per-vote layout
     (bills/<id>/logs/*vote_event*.json) from the git tree, so a metadata-only sparse
     checkout of an unconverted repo still works."""
     c = collections.Counter()
