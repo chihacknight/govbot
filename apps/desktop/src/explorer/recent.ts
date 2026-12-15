@@ -32,6 +32,13 @@ export function placesFor(places: Place[], code: string, all: string): Place[] {
   return code === all ? places : places.filter((p) => p.code === code);
 }
 
+/** Which read a set of rows belongs to: the places (with their data stamps) and the folder.
+ *  Rows read for another key are never shown, so "Recent in Congress" can't list Illinois
+ *  rows while Congress's are still being read. */
+export function readKey(places: Place[], folder: string): string {
+  return JSON.stringify([folder, places.map((p) => [p.code, p.stamp])]);
+}
+
 export type Group = { kind: Kind; total: number; rows: Row[] };
 export type Recent = { groups: Group[]; total: number };
 

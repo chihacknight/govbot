@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { becameLaw, passedChamber } from "../src/explorer/billPanel.ts";
-import { kindOf, placesFor, recent } from "../src/explorer/recent.ts";
+import { kindOf, placesFor, readKey, recent } from "../src/explorer/recent.ts";
 
 const row = (state, id, extra = {}) => ({ state, session: "2025", id, bill: id.replace(/\s/g, ""), title: `${id} title`, sponsors: [], path: "p", ...extra });
 const TODAY = "2026-12-04";
@@ -64,4 +64,14 @@ test("Recent reads only the jurisdiction picked, or every one under All (explore
   assert.deepEqual(placesFor(places, "*", "*").map((p) => p.code), ["il", "usa", "chi"]);
   assert.deepEqual(placesFor(places, "", "*"), [], "before a jurisdiction is set: nothing, not everything");
   assert.deepEqual(placesFor(places, "wy", "*"), [], "a code no longer downloaded: nothing, not everything");
+});
+
+test("rows read for one jurisdiction are not shown for another, or after an update", () => {
+  const il = { code: "il", name: "Illinois", stamp: "1" };
+  const us = { code: "usa", name: "United States", stamp: "2" };
+  assert.equal(readKey([il], "/d"), readKey([{ ...il }], "/d"));
+  assert.notEqual(readKey([il], "/d"), readKey([us], "/d"));
+  assert.notEqual(readKey([il], "/d"), readKey([il, us], "/d"));
+  assert.notEqual(readKey([il], "/d"), readKey([{ ...il, stamp: "3" }], "/d"), "a new download is read again");
+  assert.notEqual(readKey([il], "/d"), readKey([il], "/e"));
 });

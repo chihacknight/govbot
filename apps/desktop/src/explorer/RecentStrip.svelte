@@ -7,7 +7,7 @@
   import { loadRows, notIncluded } from "./catalogStore.ts";
   import { formatDay, localToday, thousands } from "./explorer.ts";
   import type { BillRef, Place, Row } from "./explorer.ts";
-  import { KINDS, recent, type Recent } from "./recent.ts";
+  import { KINDS, readKey, recent, type Recent } from "./recent.ts";
 
   // `places`: only those the Jurisdiction box picked (`placesFor`). `where`: them in words, for
   // the heading. `quiet`: the all-states search is on screen and already says which states could
@@ -25,6 +25,9 @@
   const saved = Number(localStorage.getItem(DAYS_KEY));
   let days = $state(RANGES.includes(saved) ? saved : 7);
   let rows = $state.raw<Row[] | null>(null);
+  // The read `rows` came from (readKey); rows from an earlier jurisdiction are not shown.
+  let rowsFor = $state("");
+  const key = $derived(readKey(places, folder));
   let error = $state("");
   let expanded = $state<Record<string, boolean>>({});
   // States that could not be read (the others are still listed).
@@ -36,11 +39,11 @@
     const dir = folder;
     const off = hidden;
     if (off) return;
-    const t = setTimeout(() => untrack(() => load(list, dir)), 300);
+    const t = setTimeout(() => untrack(() => load(list, dir, readKey(list, dir))), 300);
     return () => clearTimeout(t);
   });
 
-  async function load(list: Place[], dir: string) {
+  async function load(list: Place[], dir: string, k: string) {
     const mine = ++call;
     error = "";
     skipped = "";
@@ -48,6 +51,7 @@
       const got = await loadRows(dir, list);
       if (mine !== call) return;
       rows = got.rows;
+      rowsFor = k;
       skipped = notIncluded(got.failed);
     } catch (e) {
       if (mine === call) error = String(e);
@@ -62,7 +66,7 @@
   // The user's day, as in the table and the bill panel.
   const today = localToday();
   $effect(() => localStorage.setItem(DAYS_KEY, String(days)));
-  const result = $derived<Recent | null>(rows ? recent(rows, today, days, MORE) : null);
+  const result = $derived<Recent | null>(rows && rowsFor === key ? recent(rows, today, days, MORE) : null);
   const names = $derived(new Map(places.map((p) => [p.code, p.name])));
   // One line that stays in the page, so a change of window or data is announced.
   const status = $derived.by(() => {
