@@ -81,7 +81,7 @@ export const RULES = {
 // (owner queue Q52) is a change to this block only. The letters and the math stay as they are.
 
 /** What the card's counts are, for the drawer and the card's one-line footer. */
-export const COUNT_RULE = "Each number is a count of bills and votes in the data on this computer. An issue's total is the bills Govbot found on that issue in the sessions it read, in both chambers. They were \"involved\" in a bill when they cast a vote on it or sponsored or co-sponsored it; a missed vote doesn't count as involved.";
+export const COUNT_RULE = "Each number is a count of bills and votes in the data on this computer. An issue's total is the bills Govbot found on that issue in the sessions it read, in both chambers, so it includes bills that never got a vote in their chamber. They were \"involved\" in a bill when they cast a vote on it or sponsored or co-sponsored it; a missed vote doesn't count as involved.";
 export const COUNT_NOTE = "A yes and a no count the same. These counts say nothing about whether they voted well or got results.";
 export function countsLine(): string {
   return "Counts of the bills Govbot found on each issue in the downloaded sessions. A yes and a no count the same.";
@@ -188,7 +188,8 @@ export function issueTotals(audit: Pick<Audit, "coverage">, issues: string[]): R
 }
 
 /** An issue row's exact counts: "Involved in 5 of 7 bills: 5 votes, 2 sponsored", "None of 7
- *  bills", and the voting share beside both numbers. `total`: bills found on the issue. */
+ *  bills", and the voting share over the roll calls they could vote on (their own vote records:
+ *  cast / cast + missed), beside both numbers. `total`: bills found on the issue. */
 export function involvement(c: { votes: number; missed: number; votedBills: number; led: number; joined: number; involved: number }, total: number | null): { counts: string; share?: string; total: number | null } {
   // More involved bills than the issue has: the total is wrong or partial, so don't print it.
   const t = total !== null && total >= c.involved ? total : null;
@@ -202,7 +203,7 @@ export function involvement(c: { votes: number; missed: number; votedBills: numb
   if (t === 0) return { counts: "No bills found on this issue", total: t };
   const head = t === null ? (c.involved ? `Involved in ${plural(c.involved, "bill")}` : "None found") : c.involved ? `Involved in ${c.involved} of ${plural(t, "bill")}` : `None of ${plural(t, "bill")}`;
   const counts = c.involved ? `${head}: ${detail}` : `${head}${missed ? ` (${missed})` : ""}`;
-  return { counts: t === null ? `${counts} (total on this issue not available)` : counts, share: t === null ? undefined : `Voted on ${pct(c.votedBills / t)} (${c.votedBills} of ${t})`, total: t };
+  return { counts: t === null ? `${counts} (total on this issue not available)` : counts, share: c.votes + c.missed ? `Voted on ${pct(c.votes / (c.votes + c.missed))} of roll calls on this issue (${c.votes} of ${c.votes + c.missed})` : undefined, total: t };
 }
 
 const onIssue = (tags: { tag: string }[] | undefined, issue: string) => (tags ?? []).some((t) => t.tag === issue);

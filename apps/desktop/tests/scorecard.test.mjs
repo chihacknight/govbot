@@ -504,10 +504,12 @@ test("a row shows its counts, not a blended percent", () => {
   assert.equal(issueArea(person([vote(1, "yes"), vote(7, "no"), vote(8, "not_voting")], [spon(2, "primary"), spon(3, "cosponsor")]), "housing").counts, "Involved in 4 bills: 2 votes, 1 sponsored, 1 co-sponsored, 1 vote missed (total on this issue not available)");
   const six = (n) => issueArea(person([vote(1, "yes"), vote(7, "no"), vote(8, "not_voting")], [spon(2, "primary"), spon(3, "cosponsor")]), "housing", false, n);
   assert.equal(six(7).counts, "Involved in 4 of 7 bills: 2 votes, 1 sponsored, 1 co-sponsored, 1 vote missed");
-  assert.equal(six(7).share, "Voted on 29% (2 of 7)");
+  assert.equal(six(7).share, "Voted on 67% of roll calls on this issue (2 of 3)");
   assert.equal(issueArea(person([], []), "housing", false, 7).counts, "None of 7 bills");
   assert.equal(issueArea(person([vote(8, "not_voting")], []), "housing", false, 7).counts, "None of 7 bills (1 vote missed)");
-  assert.equal(six(3).share, undefined, "a total below the bills they were in is wrong: not printed");
+  assert.equal(six(3).share, "Voted on 67% of roll calls on this issue (2 of 3)", "the share doesn't depend on the total");
+  assert.equal(issueArea(person([], []), "housing", false, 7).share, undefined);
+  assert.match(sections(grade({ ...il, politicians: [person([vote(1, "yes")], [])] }, ["housing"]).p1)[0].formula, /never got a vote in their chamber/);
   assert.equal(issueArea(person([vote(1, "yes")], [spon(2, "primary")]), "housing").counts, "Involved in 2 bills: 1 vote, 1 sponsored (total on this issue not available)");
   assert.equal(issueArea(person([], five), "housing").counts, "Involved in 5 bills: 5 sponsored (total on this issue not available)");
   const att = attendance(person([1, 2, 3, 4, 5].map((n) => vote(n, "yes")), []));

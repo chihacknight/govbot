@@ -1,7 +1,7 @@
 <script lang="ts">
   // One politician's scorecard on Home: a row for attendance and each of the person's issues,
   // with exact counts ("Involved in 5 of 7 bills: 5 votes, 2 sponsored") and the voting share
-  // with both numbers ("Voted on 71% (5 of 7)"). No stars, dots or levels. Ranks ("1st of 80")
+  // with both numbers ("Voted on 90% of roll calls on this issue (18 of 20)"). No stars, dots or levels. Ranks ("1st of 80")
   // stay in the sources drawer. Involvement only, never merit or a stance.
   import type { Snippet } from "svelte";
   import type { Politician } from "../politicians/audit.ts";
