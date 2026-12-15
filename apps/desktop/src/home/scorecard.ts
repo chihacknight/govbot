@@ -22,6 +22,8 @@ export type Area = { key: "attendance" | string; label: string; letter: Letter |
    *  "Voted on 71% (5 of 7 bills)". Not set when the total isn't known. */
   share?: string;
   /** Exact counts behind `counts`: the bills they were part of, of the bills found on the issue. */
+  /** What the drawer says about the row: the counts it shows (the old blended-score `formula` stays for the tests and the ranking). */
+  explain?: string;
   tally?: { involved: number; votedBills: number; total: number | null };
   /** Money linked to this issue by name, once donor data feeds the row: "$12k linked". Sits
    *  beside the counts and never changes the level (see rowText). Not set yet. */
@@ -201,7 +203,7 @@ export function involvement(c: { votes: number; missed: number; votedBills: numb
   const missed = c.missed ? `${plural(c.missed, "vote")} missed` : "";
   const detail = [...parts, missed].filter(Boolean).join(", ");
   if (t === 0) return { counts: "No bills found on this issue", total: t };
-  const head = t === null ? (c.involved ? `Involved in ${plural(c.involved, "bill")}` : "None found") : c.involved ? `Involved in ${c.involved} of ${plural(t, "bill")}` : `None of ${plural(t, "bill")}`;
+  const head = t === null ? (c.involved ? `Involved in ${plural(c.involved, "bill")}` : "None found") : c.involved ? `Involved in ${c.involved} of ${plural(t, "bill")} (both chambers)` : `None of ${plural(t, "bill")} (both chambers)`;
   const counts = c.involved ? `${head}: ${detail}` : `${head}${missed ? ` (${missed})` : ""}`;
   return { counts: t === null ? `${counts} (total on this issue not available)` : counts, share: c.votes + c.missed ? `Voted on ${pct(c.votes / (c.votes + c.missed))} of roll calls on this issue (${c.votes} of ${c.votes + c.missed})` : undefined, total: t };
 }
@@ -324,6 +326,19 @@ export function attendance(p: Audited, place = ""): Area {
  *  co-sponsored 2, counted up to 6). No roll calls on it, or fewer than RULES.min votes and
  *  bills together: not enough data for a letter. */
 export function issueArea(p: Audited, issue: string, sponsorshipOnly = false, total: number | null = null): Area {
+  const a = issueAreaScored(p, issue, sponsorshipOnly, total);
+  // The drawer explains what the card shows: the counts, not the blended score behind the letter.
+  const words = issue.replace(/-/g, " ");
+  const votes = p.votes.filter((v) => onIssue(v.bill.tags, issue));
+  const missed = votes.filter((v) => v.vote === "not_voting").length;
+  const bills = p.sponsored.filter((s) => onIssue(s.bill.tags, issue));
+  const led = bills.filter((s) => s.role === "primary").length;
+  const of = a.tally?.total != null ? ` of ${a.tally.total.toLocaleString("en-US")} bills found on ${words} in the sessions read (both chambers, so the total includes bills that never got a vote in their chamber)` : " (the total of bills on this issue isn't available from this version of govbot)";
+  const formula = `Roll calls on ${words}: ${plural(votes.length - missed, "vote")} cast, ${missed} missed. Bills: ${led} sponsored, ${bills.length - led} co-sponsored. Involved in ${a.tally?.involved ?? 0} bills${of}. Involved means they cast a vote on the bill or sponsored or co-sponsored it; a missed vote doesn't count. Listed below: each vote and bill counted.`;
+  return { ...a, explain: formula };
+}
+
+function issueAreaScored(p: Audited, issue: string, sponsorshipOnly: boolean, total: number | null): Area {
   const r = RULES.issue;
   const words = issue.replace(/-/g, " ");
   const votes = p.votes.filter((v) => onIssue(v.bill.tags, issue));
@@ -576,20 +591,18 @@ function placeSection(g: Grades[string], a: Area): SourceSection {
 export function sections(g: Grades[string], act?: (a: Area) => SourceSection["action"]): SourceSection[] {
   return [
     { id: "impact", heading: "How these counts work", value: null, formula: COUNT_RULE, evidence: [], notes: [COUNT_NOTE] },
-    ...rankedSection(g),
     ...g.areas.map((a) => {
       return {
         id: `area:${a.key}`,
         heading: a.label,
         value: a.tally ? (a.tally.total === null ? `${a.tally.involved}` : `${a.tally.involved} of ${a.tally.total}`) : a.value === null ? null : pct(a.value),
-        formula: a.formula,
+        formula: a.explain ?? a.formula,
         evidence: a.evidence,
         notes: a.notes,
         empty: a.empty,
         action: act?.(a),
       };
     }),
-    ...g.areas.filter((a) => a.rank).map((a) => placeSection(g, a)),
   ];
 }
 

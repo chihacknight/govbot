@@ -171,7 +171,7 @@ test("ranked against the whole chamber: top 10% A ... bottom 15% F; fewer than 5
   assert.equal(ranked.r1.areas[0].letter, "B");
   assert.equal(ranked.r1.basis.kind, "peers");
   assert.match(basisLine(ranked.r1), /rank among all 5 State House members/);
-  assert.match(sections(ranked.r1).find((x) => x.id === "ranked").value, /5 of 5/);
+  assert.equal(sections(ranked.r1).some((x) => x.id === "ranked" || x.id.startsWith("place:")), false, "the drawer shows no ranking of a number the card doesn't show");
 });
 
 test("a cited commit GitHub no longer has links the file at HEAD", async () => {
@@ -237,9 +237,8 @@ test("#502 re-review: an empty column is no letter; the stamp moves with new rol
   const g = grade({ ...il, politicians: [people[0]] }, ["housing"], { [office]: t })["m0"];
   assert.equal(g.basis.kind, "peers");
   const s = sections(g);
-  assert.equal(s[1].heading, "Compared with");
-  assert.equal(s[1].value, "5 of 6");
-  assert.deepEqual(s[1].evidence.map((e) => e.text), ["Left out: Member 5: too few records"]);
+  assert.equal(s[1].heading, "Attendance", "no 'Compared with' section: nothing on the card is ranked");
+  assert.equal(s[1].value, "100%");
 });
 
 test("no roll calls at all: the reason in words, and no number or letter anywhere on the card", async () => {
@@ -335,19 +334,7 @@ test("a ranked row's place has its source: what's ranked, among whom, everyone's
   const g = grade({ ...il, politicians: [people[2]] }, ["housing"], { state_house: t }).m2;
   const housing = g.areas.find((a) => a.key === "housing");
   assert.deepEqual([housing.rank.pos, housing.rank.of], [3, 6]);
-  const all = sections(g);
-  const i = all.findIndex((s) => s.id === "place:housing");
-  assert.equal(all[i].heading, "Housing: place in the State House");
-  assert.equal(all[i].value, "3rd of 6");
-  assert.match(all[i].formula, /^Ranked by Housing score, highest first, among the 6 State House members with this number/);
-  assert.equal(all[i].evidence.length, 6);
-  assert.match(all[i].evidence[2].text, /^3rd\. Member 2: \d+% \(this card\)$/);
-  assert.match(all.find((s) => s.id === "place:attendance").formula, /^Ranked by attendance/);
-  // A table kept from before names: the place still has its rule, and says the list comes later.
-  const old = { ...t, names: undefined, ids: undefined };
-  const s2 = sections(grade({ ...il, politicians: [people[2]] }, ["housing"], { state_house: old }).m2);
-  assert.match(s2.find((s) => s.id === "place:housing").notes[1], /appears after the next ranking/);
-  assert.match(all[i].notes[0], /^This card: \d+%, 3rd of 6\.$/);
+  assert.equal(sections(g).some((x) => x.id.startsWith("place:")), false, "ranks are kept in the numbers, not shown in the drawer");
 });
 
 test("no votes but 5+ bills: graded on the bills, marked bills only; fewer bills stay ungraded", () => {
@@ -408,10 +395,6 @@ test("bills-only rows rank only among bills-only rows; under 5 of them, fixed cu
   assert.equal(h.rank.billsOnly, true);
   assert.deepEqual([h.rank.pos, h.rank.of], [1, 5]);
   assert.ok(h.rank.list.every((m) => m.name.startsWith("Writer")), "no voters in a bills-only ranking");
-  const sec = sections(g).find((s) => s.id === "place:housing");
-  assert.equal(sec.heading, "Housing: place among bills-only members");
-  assert.match(sec.value, /on bills only$/);
-  assert.match(sec.formula, /members also rated on Housing by bills alone/);
   // The voters rank among voters only.
   const t2 = peerTable({ ...il, politicians: [...[0, 1, 2, 3, 4, 5].map(voter), writer(0)] }, ["housing"]);
   const v = grade({ ...il, politicians: [voter(1)] }, ["housing"], { state_house: t2 }).m1.areas.find((a) => a.key === "housing");
@@ -464,9 +447,7 @@ test("every row of a card opens the drawer at its own section", async () => {
     const all = sections(g);
     for (const a of g.areas) {
       assert.equal(all.find((s) => s.id === `area:${a.key}`)?.heading, a.label);
-      if (a.rank) assert.match(all.find((s) => s.id === `place:${a.key}`).heading, new RegExp(`^${a.label}: place`));
     }
-    assert.equal(all.some((s) => s.id === "ranked"), peers);
     assert.equal(new Set(all.map((s) => s.id)).size, all.length, "ids are unique");
   }
 });
@@ -503,10 +484,10 @@ test("a row shows its counts, not a blended percent", () => {
   const five = [2, 3, 4, 5, 6].map((n) => spon(n, "primary"));
   assert.equal(issueArea(person([vote(1, "yes"), vote(7, "no"), vote(8, "not_voting")], [spon(2, "primary"), spon(3, "cosponsor")]), "housing").counts, "Involved in 4 bills: 2 votes, 1 sponsored, 1 co-sponsored, 1 vote missed (total on this issue not available)");
   const six = (n) => issueArea(person([vote(1, "yes"), vote(7, "no"), vote(8, "not_voting")], [spon(2, "primary"), spon(3, "cosponsor")]), "housing", false, n);
-  assert.equal(six(7).counts, "Involved in 4 of 7 bills: 2 votes, 1 sponsored, 1 co-sponsored, 1 vote missed");
+  assert.equal(six(7).counts, "Involved in 4 of 7 bills (both chambers): 2 votes, 1 sponsored, 1 co-sponsored, 1 vote missed");
   assert.equal(six(7).share, "Voted on 67% of roll calls on this issue (2 of 3)");
-  assert.equal(issueArea(person([], []), "housing", false, 7).counts, "None of 7 bills");
-  assert.equal(issueArea(person([vote(8, "not_voting")], []), "housing", false, 7).counts, "None of 7 bills (1 vote missed)");
+  assert.equal(issueArea(person([], []), "housing", false, 7).counts, "None of 7 bills (both chambers)");
+  assert.equal(issueArea(person([vote(8, "not_voting")], []), "housing", false, 7).counts, "None of 7 bills (both chambers) (1 vote missed)");
   assert.equal(six(3).share, "Voted on 67% of roll calls on this issue (2 of 3)", "the share doesn't depend on the total");
   assert.equal(issueArea(person([], []), "housing", false, 7).share, undefined);
   assert.match(sections(grade({ ...il, politicians: [person([vote(1, "yes")], [])] }, ["housing"]).p1)[0].formula, /never got a vote in their chamber/);
@@ -534,4 +515,12 @@ test("an issue's total is the bills found on it, summed over the sessions read; 
   ];
   assert.deepEqual(issueTotals({ coverage: { read } }, ["housing", "transit", "guns"]), { housing: 7, transit: 0, guns: 0 });
   assert.deepEqual(issueTotals({ coverage: {} }, ["housing"]), { housing: null });
+});
+
+test("the drawer explains an issue row as the counts the card shows, never the blended score", async () => {
+  const { sections } = await import("../src/home/scorecard.ts");
+  const g = grade({ ...il, politicians: [person([vote(1, "yes"), vote(7, "no"), vote(8, "not_voting")], [spon(2, "primary")])] }, ["housing"]).p1;
+  const f = sections(g).find((x) => x.id === "area:housing").formula;
+  assert.match(f, /2 votes cast, 1 missed\. Bills: 1 sponsored, 0 co-sponsored\. Involved in 3 bills/);
+  assert.doesNotMatch(f, /60%|Together|level/);
 });
