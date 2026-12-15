@@ -25,13 +25,13 @@
 <div class="gl-wrap">
 <h2 id="powered-h" class="gl-powered-h">Powered by</h2>
 <ul class="gl-powered-list">
-<li><a href="https://openstates.org" target="_blank" rel="noopener"><b>Open States</b></a><span>States and Congress</span></li>
-<li><a href="https://datamade.us" target="_blank" rel="noopener"><b>DataMade</b></a><span>Chicago City Council, with <a href="https://chicago.councilmatic.org" target="_blank" rel="noopener">Councilmatic</a></span></li>
+<li><a href="https://openstates.org" target="_blank" rel="noopener"><img class="gl-powered-logo" src="dashboard/assets/credits/openstates.png" alt="" width="28" height="28"><b>Open States</b></a><span>States and Congress</span></li>
+<li><a href="https://datamade.us" target="_blank" rel="noopener"><img class="gl-powered-logo gl-powered-wordmark" src="dashboard/assets/credits/datamade.png" alt="DataMade" width="113" height="24"></a><span>Chicago City Council, with <a href="https://chicago.councilmatic.org" target="_blank" rel="noopener">Councilmatic</a></span></li>
 <li><a href="https://data.cityofchicago.org" target="_blank" rel="noopener"><b>City of Chicago Data Portal</b></a><span>Ward, police-district and neighborhood maps</span></li>
 <li><a href="https://www.chalkbeat.org" target="_blank" rel="noopener"><b>Chalkbeat</b></a><span>Chicago school board subdistricts, 2026 map</span></li>
 <li><a href="https://www.census.gov" target="_blank" rel="noopener"><b>U.S. Census Bureau</b></a><span>County shapes, address to district</span></li>
 <li><a href="https://www.federalregister.gov" target="_blank" rel="noopener"><b>Federal Register</b></a><span>Executive orders</span></li>
-<li><a href="https://www.fec.gov" target="_blank" rel="noopener"><b>FEC.gov</b></a><span>Campaign money</span></li>
+<li><a href="https://www.fec.gov" target="_blank" rel="noopener"><img class="gl-powered-logo" src="dashboard/assets/credits/fec.svg" alt="" width="28" height="28"><b>FEC.gov</b></a><span>Campaign money</span></li>
 </ul>
 </div>
 </section>
