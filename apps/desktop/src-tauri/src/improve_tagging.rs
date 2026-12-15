@@ -18,3 +18,18 @@ pub async fn issue_presets() -> Result<Value, String> {
     })
     .await
 }
+
+/// One issue's definition as it is in govbot.yml now (`govbot issues --show`): its keywords and
+/// whether it was changed on this computer. An error (an issue not defined here yet) means the
+/// window shows the built-in definition or the person's words instead.
+#[tauri::command]
+pub async fn issue_show(slug: String) -> Result<Value, String> {
+    blocking(move || {
+        super::politicians::valid_tag(&slug)?;
+        let mut c = command(app_cli());
+        c.args(["issues", "--show", &slug]).current_dir(workspace()); // govbot-contract: issues
+        let out = run_output(c, "govbot issues --show")?;
+        serde_json::from_str(&out).map_err(|e| format!("govbot issues --show: {e}"))
+    })
+    .await
+}

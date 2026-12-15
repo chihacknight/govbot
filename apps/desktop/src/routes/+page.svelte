@@ -18,6 +18,7 @@
   import OtherSources from "../OtherSources.svelte";
   import { size, when } from "../format.ts";
   import FecKey from "../home/FecKey.svelte";
+  import YourIssues from "../settings/YourIssues.svelte";
   import { aboutLines, type Versions } from "../aboutVersions";
   import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
   import { flagFor } from "../explorer/flags.ts";
@@ -749,6 +750,14 @@
       {/if}
       <!-- Always mounted so screen readers announce the text when it changes. -->
       <p class={folderMessage?.kind === "ok" ? "note ok" : "sr"} role="status">{folderMessage?.kind === "ok" ? folderMessage.text : ""}</p>
+    </section>
+
+    <section id="issues" aria-labelledby="your-issues-h">
+      <YourIssues
+        jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
+        claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
+        toHome={() => (screen = "home")}
+      />
     </section>
 
     <section id="claude">
