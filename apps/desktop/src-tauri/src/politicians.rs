@@ -44,7 +44,7 @@ fn valid_district(d: &str) -> Result<(), String> {
 }
 
 /// A tag name as the window makes it (`issueTag` in mine.ts): lower case, digits and "-".
-fn valid_tag(t: &str) -> Result<(), String> {
+pub(crate) fn valid_tag(t: &str) -> Result<(), String> {
     if !t.is_empty() && t.len() <= 40 && t.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && !t.starts_with('-') {
         Ok(())
     } else {
