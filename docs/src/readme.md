@@ -21,21 +21,6 @@
 </div>
 </section>
 
-<section class="gl-powered" aria-labelledby="powered-h">
-<div class="gl-wrap">
-<h2 id="powered-h" class="gl-powered-h">Powered by</h2>
-<ul class="gl-powered-list">
-<li><a href="https://openstates.org" target="_blank" rel="noopener"><b>Open States</b></a><span>States and Congress</span></li>
-<li><a href="https://datamade.us" target="_blank" rel="noopener"><b>DataMade</b></a><span>Chicago City Council, with <a href="https://chicago.councilmatic.org" target="_blank" rel="noopener">Councilmatic</a></span></li>
-<li><a href="https://data.cityofchicago.org" target="_blank" rel="noopener"><b>City of Chicago Data Portal</b></a><span>Ward, police-district and neighborhood maps</span></li>
-<li><a href="https://www.chalkbeat.org" target="_blank" rel="noopener"><b>Chalkbeat</b></a><span>Chicago school board subdistricts, 2026 map</span></li>
-<li><a href="https://www.census.gov" target="_blank" rel="noopener"><b>U.S. Census Bureau</b></a><span>County shapes, address to district</span></li>
-<li><a href="https://www.federalregister.gov" target="_blank" rel="noopener"><b>Federal Register</b></a><span>Executive orders</span></li>
-<li><a href="https://www.fec.gov" target="_blank" rel="noopener"><b>FEC.gov</b></a><span>Campaign money</span></li>
-</ul>
-</div>
-</section>
-
 <section class="gl-proof" aria-label="Govbot's values">
 <div class="gl-wrap gl-proof-grid gl-proof-3">
 <div class="gl-proof-cell"><span class="gl-num is-word">Data You Can Trust</span><span class="gl-num-label">Govbot always gives you the source. Every vote and bill links to its official record.</span></div>
