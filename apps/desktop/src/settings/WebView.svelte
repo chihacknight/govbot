@@ -3,7 +3,7 @@
   // address shown (src-tauri/src/web.rs): this computer only, unless the app was started with a
   // network address (--host / GOVBOT_WEB_HOST). Turning it off closes the address. The switch is
   // remembered across restarts. In the browser itself this section only says so:
-  // the switch belongs to the person at the window.
+  // the switch belongs to whoever runs Govbot (window or headless).
   import { onMount } from "svelte";
   import { invoke, isWeb } from "../transport.ts";
 
@@ -47,7 +47,7 @@
 <div class="web-view">
   <h2 id="web-view-h">Web view</h2>
   {#if isWeb}
-    <p>You're using Govbot in a browser. The person at the Govbot window can turn this off in Settings.</p>
+    <p>You're using Govbot in a browser. Whoever runs Govbot on its computer controls this: from Settings in the Govbot window, or by stopping the server if it runs without a window.</p>
   {:else}
     <p>Open Govbot in a web browser, with the same data and settings.</p>
     <div class="row">
