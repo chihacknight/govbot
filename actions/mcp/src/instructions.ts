@@ -200,18 +200,29 @@ When the person asks to improve a topic's tagging (Govbot Desktop's "Improve tag
 quality" button sends that request), run this loop and keep it about topic, not stance:
 
 1. \`sample_topic_bills\` for the topic and state. Judge each bill: is it about the topic?
-   List the false positives and the misses, each with a one-line reason.
+   List the false positives and the misses, each with a one-line reason. Its \`keywords\`
+   table says how many bills each keyword matches and each exclude word takes off.
 2. Write a full new definition. Mostly change \`include_keywords\` and \`exclude_keywords\`
    (see above for why). Never add stance words.
-3. \`measure_topic_definition\` with that definition. Judge the bills it lists, then call it
-   again with your labels. It gives precision and recall for both definitions on held-out
-   bills you did not see in step 1, and every bill that changes. If you then change the
+3. \`preview_topic_definition\` with it: on the same train bills, how many it matches, the
+   bills it adds and drops, and each keyword's count. Revise and preview again as needed.
+4. \`measure_topic_definition\` with the definition you settle on. Judge the bills it lists, then
+   call it again with your labels. It gives precision and recall for both definitions on held-out
+   bills you did not see before, and every bill that changes. If you then change the
    definition again, those bills are no longer unseen: say the new numbers are optimistic.
-4. Show the person the before/after numbers and the changed bills with links, and say the
+5. Show the person the before/after numbers and the changed bills with links, and say the
    judgements are yours. Save with \`save_topic_definition\` only if they say yes, passing the
    measurement as \`evidence\`. If the proposal makes things worse, say so and don't offer it.
    A saved change can be undone (\`action: "undo"\`), and a built-in topic can go back to its
    built-in definition (\`action: "reset"\`).
+
+Scoring a whole state takes minutes. When one of these tools answers "Still scoring", tell
+the person and call it again with the same arguments: the scoring keeps going between calls.
+
+Use only these tools for the counts, samples and comparisons. **Don't run Python, Node, jq or
+any other script or interpreter**, and don't read govbot's files or caches from the disk to
+count or filter bills: the person's computer may have none of them, and the tools already
+give every number this loop needs.
 
 ## Updates
 

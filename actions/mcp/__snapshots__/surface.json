@@ -14,7 +14,7 @@
           "listChanged": true
         }
       },
-      "instructions": "<15177 characters>",
+      "instructions": "<15961 characters>",
       "protocolVersion": "2025-06-18",
       "serverInfo": {
         "name": "govbot",
@@ -294,7 +294,7 @@
             "openWorldHint": false,
             "readOnlyHint": true
           },
-          "description": "For one saved topic, score every cloned bill of a state on this computer (a few minutes) and show what the topic matches now: its strongest and weakest matches, the closest misses, and bills an exclude word took off. Only half the bills are shown; the other half is kept to measure a new definition fairly. Use this first when asked to improve how a topic is tagged.",
+          "description": "For one saved topic, score every cloned bill of a state on this computer (a few minutes) and show what the topic matches now: its strongest and weakest matches, the closest misses, and bills an exclude word took off, and how many bills each keyword matches. Only half the bills are shown; the other half is kept to measure a new definition fairly. If it answers \"Still scoring\", call it again. Use this first when asked to improve how a topic is tagged.",
           "execution": {
             "taskSupport": "forbidden"
           },
@@ -325,6 +325,92 @@
           },
           "name": "sample_topic_bills",
           "title": "Show what a topic catches"
+        },
+        {
+          "annotations": {
+            "openWorldHint": false,
+            "readOnlyHint": true
+          },
+          "description": "Before measuring: score a proposed definition and the current one on the same train-side bills sample_topic_bills showed from, and show how many each matches, the bills the proposal adds and drops, and how many bills each keyword and exclude word catches. Call it as often as needed; it gives the counts, so no script is needed. Writes nothing.",
+          "execution": {
+            "taskSupport": "forbidden"
+          },
+          "inputSchema": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "additionalProperties": false,
+            "properties": {
+              "definition": {
+                "additionalProperties": false,
+                "description": "The proposed definition, in full.",
+                "properties": {
+                  "description": {
+                    "description": "One or two sentences on what the topic covers (subject matter, never a stance).",
+                    "type": "string"
+                  },
+                  "examples": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "exclude_keywords": {
+                    "description": "Words or phrases that, in a bill's title, take it off the topic.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "include_keywords": {
+                    "description": "Words or phrases that put a bill on the topic. A phrase with a space matches as written; a single word also matches its plural; `stem*` matches any word starting with stem.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "negative_examples": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "threshold": {
+                    "description": "Score a bill must reach. Keep 0.72 unless the evidence says otherwise.",
+                    "maximum": 0.95,
+                    "minimum": 0.5,
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "description",
+                  "include_keywords"
+                ],
+                "type": "object"
+              },
+              "jurisdiction": {
+                "description": "The state (or usa) whose cloned bills to use, like il or mn.",
+                "type": "string"
+              },
+              "per_group": {
+                "description": "Bills to list as added and as dropped (default 15).",
+                "maximum": 40,
+                "minimum": 5,
+                "type": "integer"
+              },
+              "topic": {
+                "description": "The saved topic's name, as in govbot.yml (like housing or renter-protections).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "topic",
+              "jurisdiction",
+              "definition"
+            ],
+            "type": "object"
+          },
+          "name": "preview_topic_definition",
+          "title": "Check a new topic definition on the sample's bills"
         },
         {
           "annotations": {

@@ -253,9 +253,11 @@ issues (`exec_orders`, `src-tauri/src/catalogs/exec_orders.rs`).
 issue. It puts a request on the clipboard for Claude Desktop or Claude Code (`src/home/improveTagging.ts`):
 the issue, the state, its current definition (built-in keywords from `govbot issues --list`, or the
 person's own words) and the govbot MCP tools to use in order: `sample_topic_bills`, then
-`measure_topic_definition` (held-out bills, precision and recall before and after), then
+`preview_topic_definition` (the proposal on the same train bills: counts, bills added and dropped,
+each keyword's count), then `measure_topic_definition` (held-out bills, precision and recall before and after), then
 `save_topic_definition` only after the person says yes. The request says an issue is about a topic,
-never a side. The app changes nothing itself; a saved change is undone from Claude (`action: "undo"`).
+never a side, and to use only the Govbot tools: no Python or other script, which the person's
+computer may not have (the tools give every count). The app changes nothing itself; a saved change is undone from Claude (`action: "undo"`).
 
 ## Dashboards: Create your own with Claude
 
