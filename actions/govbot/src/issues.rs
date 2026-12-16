@@ -523,30 +523,106 @@ pub fn check_slug(slug: &str) -> Result<()> {
     if ok { Ok(()) } else { bail!("a topic name is lowercase letters, digits and hyphens, up to 40 characters (like renter-protections)") }
 }
 
-/// Keywords from a description when none are given: its distinctive words, because a topic with no
-/// keywords matches almost nothing.
+/// Words that describe a policy in general, not an issue: bill titles are full of them ("Protecting ...
+/// Act", "Affordable ... Improvement"), so as keywords they would tag unrelated bills.
+const GENERIC: &[&str] = &[
+    "about", "access", "accountability", "affordable", "again", "against", "american", "americans", "areas", "better", "bills", "caps", "change", "changes", "community", "control", "controls",
+    "cover", "covers", "create", "creating", "current", "ending", "ensure", "ensuring", "equal", "expand", "expanding", "federal", "funding", "funds", "general", "improve", "improving", "include",
+    "including", "increase", "increasing", "issues", "keep", "keeping", "lower", "higher", "price", "prices", "cost", "costs", "laws", "limit", "limits", "making", "money", "national", "need", "needs", "neighborhood", "neighborhoods", "other", "people",
+    "plans", "policies", "policy", "prevent", "preventing", "prevention", "program", "programs", "protect", "protected", "protecting", "protection", "protections", "protects", "provide", "providing",
+    "public", "reduce", "reducing", "reform", "reforms", "regarding", "related", "require", "requirements", "requiring", "right", "rights", "rules", "safety", "security", "services", "should", "state",
+    "states", "strengthen", "strengthening", "stuff", "support", "supporting", "system", "systems", "their", "there", "these", "things", "those", "under", "where", "which", "while", "would", "young",
+];
+
+/// Short nouns that are specific enough to keep although they are under five letters.
+const SHORT_NOUNS: &[&str] = &["gun", "rent", "tax", "bus", "rail", "jail", "bail", "wage", "bike", "drug", "debt"];
+
+/// Word pairs that mean something together and not apart ("control" and "care" alone tag everything),
+/// with the other ways bill titles say it. Matched when the words follow each other in the description.
+const PHRASES: &[(&str, &[&str])] = &[
+    ("rent control", &["rent stabilization"]),
+    ("child care", &["childcare", "day care"]),
+    ("day care", &["childcare", "child care"]),
+    ("affordable housing", &[]),
+    ("fair housing", &[]),
+    ("public housing", &[]),
+    ("gun violence", &["firearm", "gun"]),
+    ("gun control", &["firearm", "gun"]),
+    ("gun safety", &["firearm", "gun"]),
+    ("climate change", &[]),
+    ("health care", &["healthcare"]),
+    ("mental health", &[]),
+    ("public transit", &["transit"]),
+    ("public transportation", &["transit"]),
+    ("mass transit", &["transit"]),
+    ("police accountability", &["police"]),
+    ("police reform", &["police"]),
+    ("police violence", &["police"]),
+    ("minimum wage", &[]),
+    ("living wage", &["minimum wage"]),
+    ("paid leave", &["sick leave"]),
+    ("sick leave", &["paid leave"]),
+    ("property tax", &[]),
+    ("income tax", &[]),
+    ("sales tax", &[]),
+    ("criminal justice", &[]),
+    ("domestic violence", &[]),
+    ("public safety", &[]),
+    ("student debt", &["student loan"]),
+    ("medical debt", &[]),
+    ("prescription drug", &["drug price", "prescription"]),
+    ("clean energy", &["renewable"]),
+    ("clean water", &["drinking water"]),
+    ("clean air", &["air quality"]),
+    ("voter id", &[]),
+];
+
+/// Lowercase words of `text`, each plural cut back to its singular (a plural is matched by its singular).
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut w = w.to_lowercase();
+            if w.len() > 4 && w.ends_with('s') && !w.ends_with("ss") {
+                w.pop();
+            }
+            w
+        })
+        .collect()
+}
+
+/// Keywords from a description when none are given: its specific nouns and the phrases that belong
+/// together, because a topic with no keywords matches almost nothing and a generic word ("protecting",
+/// "control", "affordable") tags every bill whose title uses it.
 fn keywords_from(description: &str) -> Vec<String> {
-    // Words that describe a policy in general, not an issue: they would tag unrelated bills.
-    const SKIP: &[&str] = &[
-        "about", "access", "change", "right", "bills", "caps", "changes", "cover", "covers", "federal", "issues", "laws", "limit", "limits", "policies", "policy", "program", "programs",
-        "protect", "protection", "protections", "public", "regarding", "related", "requirements", "rights", "rules", "security", "state", "stuff", "things",
-        "their", "these", "those", "which", "would", "should", "where", "other", "include", "including",
-    ];
+    let ws = words(description);
+    let mut used = vec![false; ws.len()];
     let mut out: Vec<String> = Vec::new();
-    for w in description.split(|c: char| !c.is_alphanumeric()) {
-        let raw = w.to_lowercase();
-        let mut w = raw.clone();
-        // A plural is matched by its singular, so keep the singular.
-        if w.len() > 5 && w.ends_with('s') && !w.ends_with("ss") {
-            w.pop();
+    let mut push = |k: &str, out: &mut Vec<String>| {
+        if !out.iter().any(|o| o == k) {
+            out.push(k.to_string());
         }
-        if w.len() >= 5 && !SKIP.contains(&w.as_str()) && !SKIP.contains(&raw.as_str()) && !out.contains(&w) {
-            out.push(w);
-        }
-        if out.len() == 8 {
-            break;
+    };
+    for (phrase, extras) in PHRASES {
+        let p = words(phrase);
+        if let Some(at) = ws.windows(p.len()).position(|w| w == p.as_slice()) {
+            for u in &mut used[at..at + p.len()] {
+                *u = true;
+            }
+            push(phrase, &mut out);
+            for e in *extras {
+                push(e, &mut out);
+            }
         }
     }
+    for (w, taken) in ws.iter().zip(&used) {
+        let keep = if w.len() >= 5 { !GENERIC.contains(&w.as_str()) } else { SHORT_NOUNS.contains(&w.as_str()) };
+        // GENERIC lists plurals as written; the singular is what `words` gives, so test it as well.
+        if !taken && keep && !GENERIC.contains(&format!("{w}s").as_str()) {
+            push(w, &mut out);
+        }
+    }
+    out.truncate(10);
     out
 }
 
@@ -597,6 +673,31 @@ mod tests {
         // Taking out the last topic leaves a file that still loads.
         remove(&f, &["mine".into()]).unwrap();
         assert!(serde_yaml::from_str::<Value>(&std::fs::read_to_string(&f).unwrap()).is_ok());
+    }
+
+    fn kws(d: &str) -> Vec<String> {
+        keywords_from(d)
+    }
+
+    #[test]
+    fn define_drops_title_boilerplate_and_keeps_specific_nouns() {
+        assert_eq!(kws("protecting renters from eviction"), vec!["renter", "eviction"]);
+        assert_eq!(kws("Protections for tenants"), vec!["tenant"]);
+        assert_eq!(kws("improving public transit funding"), vec!["public transit", "transit"]);
+        assert_eq!(kws("immigrant rights"), vec!["immigrant"]);
+    }
+
+    #[test]
+    fn define_keeps_phrases_whose_words_belong_together() {
+        assert_eq!(kws("rent control for tenants"), vec!["rent control", "rent stabilization", "tenant"]);
+        assert_eq!(kws("affordable child care"), vec!["child care", "childcare", "day care"]);
+        assert_eq!(kws("gun violence in my neighborhood"), vec!["gun violence", "firearm", "gun"]);
+        assert_eq!(kws("Police accountability"), vec!["police accountability", "police"]);
+        assert_eq!(kws("climate change"), vec!["climate change"]);
+        assert_eq!(kws("affordable housing near me"), vec!["affordable housing"]);
+        assert_eq!(kws("lower prescription drug prices"), vec!["prescription drug", "drug price", "prescription"]);
+        // "control" alone is not a keyword.
+        assert!(kws("pest control").is_empty());
     }
 
     #[test]
