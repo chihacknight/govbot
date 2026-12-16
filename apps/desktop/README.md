@@ -273,7 +273,10 @@ and the proposal is the definition Claude last measured with its judgements, wit
 (bills matched before and after, precision and recall, the bills that change). **Apply** writes it with
 `govbot issues --replace <slug> --with <file> --evidence <file>`; **Discard** forgets it. One run per
 issue and place; each is a job (`improve:<slug>:<state>`) in the "N running" menu, and Stop kills
-Claude Code's process group. The raw stream of the last run is in
+Claude Code's process group. Quitting the app (or stopping the headless server with Ctrl-C or SIGTERM) stops every
+run the same way (`stop_all`); on Windows a run whose Claude Code already died, or an app killed outright,
+can leave children behind (no Job Object yet). Apply's files go in a new random 0700 folder under
+`~/.govbot/run/improve/`, written with `create_new`. The raw stream of the last run is in
 `~/.govbot/logs/improve-<slug>-<state>.jsonl`. When it fails (not signed in, out of usage, a crash)
 the panel says so and offers "Copy the request for Claude instead" (the clipboard flow above).
 

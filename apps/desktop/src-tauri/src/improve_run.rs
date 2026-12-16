@@ -688,6 +688,72 @@ fn kill_tree(child: &Arc<Mutex<Child>>) {
     let _ = child.lock().unwrap_or_else(|e| e.into_inner()).kill();
 }
 
+/// `~/.govbot/run/improve`: the run's working folder, its MCP config and Apply's files. Only
+/// this user may enter it (0700 on Mac and Linux).
+fn run_dir() -> Result<PathBuf, String> {
+    let dir = crate::home().join(".govbot").join("run").join("improve");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't make {}: {e}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    Ok(dir)
+}
+
+/// A new folder with a random name inside `parent`, made by this call (it fails if the name is
+/// taken, so nobody can have put it, or a link, there first), 0700 on Mac and Linux.
+fn fresh_dir(parent: &std::path::Path) -> Result<PathBuf, String> {
+    let mut b = [0u8; 12];
+    getrandom::fill(&mut b).map_err(|e| format!("No random numbers: {e}"))?;
+    let name: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    let dir = parent.join(format!("apply-{name}"));
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&dir).map_err(|e| format!("couldn't make {}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+/// Writes a file that must not exist yet (never through a link someone left), 0600 on Mac and Linux.
+fn write_new(path: &std::path::Path, text: &str) -> Result<(), String> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path).and_then(|mut f| f.write_all(text.as_bytes())).map_err(|e| format!("couldn't write {}: {e}", path.display()))
+}
+
+/// Claude Code processes of the runs going now, so quitting stops them (`stop_all`).
+static LIVE: Mutex<Vec<jobs::Held>> = Mutex::new(Vec::new());
+
+fn live() -> std::sync::MutexGuard<'static, Vec<jobs::Held>> {
+    LIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Stops every run going now with everything it started: on quitting the app (`RunEvent::Exit`)
+/// and when the headless server is stopped (Ctrl-C or SIGTERM). Each run leads a process group
+/// of its own, so without this a quit would leave Claude Code spending with no time limit (the
+/// limit is a thread of the app). All at once, so quitting waits at most about 2 seconds.
+///
+/// Windows: `taskkill /T` takes Claude Code's tree while Claude Code is still running, which it is
+/// at quit time. Not covered: the app being killed outright (no Exit event), or a child whose
+/// parent already died; a Job Object with kill-on-close would cover both, but needs Windows APIs
+/// this app doesn't link yet and can't be built or tested from here.
+pub fn stop_all() {
+    let held: Vec<jobs::Held> = live().drain(..).collect();
+    let stopping: Vec<_> = held.into_iter().map(|h| std::thread::spawn(move || kill_tree(&h))).collect();
+    for t in stopping {
+        let _ = t.join();
+    }
+}
+
 /// The raw stream of the last run for this issue and place, for support (bill titles and
 /// Claude's words; no keys: none go in).
 fn log_file(slug: &str, state: &str) -> PathBuf {
@@ -702,8 +768,7 @@ fn work(ctx: &Arc<jobs::Ctx>, slug: &str, state: &str, label: &str) -> Result<St
     };
     let claude = crate::find_claude().ok_or("Claude Code isn't installed on this computer.")?;
     let state_name = crate::catalog_name(state);
-    let dir = crate::home().join(".govbot").join("run").join("improve");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't make {}: {e}", dir.display()))?;
+    let dir = run_dir()?;
     // A file, not an argument: Windows' claude.cmd goes through cmd.exe, which mangles quotes.
     let config = dir.join("mcp.json");
     std::fs::write(&config, mcp_config()).map_err(|e| format!("couldn't write {}: {e}", config.display()))?;
@@ -726,6 +791,7 @@ fn work(ctx: &Arc<jobs::Ctx>, slug: &str, state: &str, label: &str) -> Result<St
     let stderr = child.stderr.take();
     let held = jobs::hold(child);
     ctx.adopt(&held);
+    live().push(held.clone());
     if let Some(mut s) = stdin.take() {
         let _ = s.write_all(prompt(slug, label, state, &state_name).as_bytes());
     }
@@ -786,6 +852,7 @@ fn work(ctx: &Arc<jobs::Ctx>, slug: &str, state: &str, label: &str) -> Result<St
     // stop whatever it started that is still running (the MCP server, a scoring run). They hold
     // its stderr open, so this also lets the stderr reader finish.
     kill_tree(&held);
+    live().retain(|h| !Arc::ptr_eq(h, &held));
     ctx.release(&held);
     let stderr = err_tail.join().unwrap_or_default();
     let cost = parser.result.as_ref().and_then(|r| r["total_cost_usd"].as_f64());
@@ -894,12 +961,11 @@ pub async fn improve_apply(app: Host, slug: String, state: String) -> Result<Run
             .find(|r| r.slug == slug && r.state == state && r.status == "proposal")
             .and_then(|r| r.proposal.clone())
             .ok_or("There's no proposal to apply.")?;
-        let dir = std::env::temp_dir().join(format!("govbot-improve-{}-{}", std::process::id(), now_ms()));
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let dir = fresh_dir(&run_dir()?)?;
         let def = dir.join("definition.json");
         let evidence = dir.join("evidence.json");
-        let written = std::fs::write(&def, proposal.definition.to_string()).and_then(|_| std::fs::write(&evidence, proposal.evidence.to_string()));
-        let out = written.map_err(|e| e.to_string()).and_then(|_| {
+        let written = write_new(&def, &proposal.definition.to_string()).and_then(|_| write_new(&evidence, &proposal.evidence.to_string()));
+        let out = written.and_then(|_| {
             let mut c = command(app_cli());
             c.args(["issues", "--replace", &slug, "--with"]).arg(&def).arg("--evidence").arg(&evidence).current_dir(crate::workspace());
             crate::run_output(c, "govbot issues --replace")
@@ -1153,6 +1219,54 @@ mod tests {
         kill_tree(&held);
         reader.join().unwrap();
         assert!(t.elapsed() < Duration::from_secs(10), "the background sleep was left running");
+    }
+
+    #[test]
+    fn apply_files_go_in_a_new_private_folder_and_are_never_written_through_a_link() {
+        let base = std::env::temp_dir().join(format!("govbot-improve-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let a = fresh_dir(&base).unwrap();
+        let b = fresh_dir(&base).unwrap();
+        assert_ne!(a, b, "a random name each time");
+        let f = a.join("definition.json");
+        write_new(&f, "{}").unwrap();
+        assert!(write_new(&f, "{}").is_err(), "an existing file is not overwritten");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600);
+            let target = base.join("victim");
+            std::fs::write(&target, "keep").unwrap();
+            std::os::unix::fs::symlink(&target, b.join("evidence.json")).unwrap();
+            assert!(write_new(&b.join("evidence.json"), "x").is_err(), "a planted link is refused");
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Quitting stops a run that is going, with what it started.
+    #[cfg(unix)]
+    #[test]
+    fn quitting_stops_every_run_going() {
+        use std::os::unix::process::CommandExt;
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", "sleep 30 & sleep 30"]).stdout(Stdio::null()).stderr(Stdio::piped()).process_group(0);
+        let mut child = c.spawn().unwrap();
+        let mut stderr = child.stderr.take().unwrap();
+        let held = jobs::hold(child);
+        live().push(held.clone());
+        let t = Instant::now();
+        let reader = std::thread::spawn(move || {
+            let mut s = String::new();
+            let _ = stderr.read_to_string(&mut s);
+        });
+        stop_all();
+        reader.join().unwrap();
+        assert!(held.lock().unwrap().try_wait().unwrap().is_some(), "Claude Code itself is stopped");
+        assert!(t.elapsed() < Duration::from_secs(10), "and what it started");
+        assert!(!live().iter().any(|h| Arc::ptr_eq(h, &held)));
     }
 
     #[test]

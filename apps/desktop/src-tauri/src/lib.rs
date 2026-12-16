@@ -1435,9 +1435,11 @@ pub fn run() {
         .build(context)
         .expect("error while building Govbot Desktop")
         .run(|_app, event| {
-            // Quitting stops the search index job; the next launch carries on (index_job.rs).
+            // Quitting stops the search index job (the next launch carries on, index_job.rs) and
+            // any Improve run Claude Code is doing (improve_run.rs).
             if let tauri::RunEvent::Exit = event {
                 index_job::kill();
+                improve_run::stop_all();
             }
         });
 }
