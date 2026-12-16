@@ -5,8 +5,8 @@
   // background (fec.svelte.ts); the row shows the saved copy (donors.rs), so a look costs no
   // FEC call. Donors' names stay on the FEC's site; "Open on OpenSecrets" is theirs to read.
   import Credit from "../credits/Credit.svelte";
-  import { invoke } from "@tauri-apps/api/core";
-  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { invoke } from "../transport.ts";
+  import { openUrl } from "../transport.ts";
   import type { Politician } from "../politicians/audit.ts";
   import Sources from "./Sources.svelte";
   import head from "../../assets/govbot-head-32.png";

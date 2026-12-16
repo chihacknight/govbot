@@ -5,7 +5,7 @@
 // per data stamp (stampOf: the state, chamber, issues, what the person's own look scanned and
 // the roll calls their politicians sat). Only the current stamp's results are ever shown.
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../transport.ts";
 import { readAudit, type Audit } from "../politicians/audit.ts";
 import { MINE_KEY, readMine } from "../politicians/mine.ts";
 import { CHAMBER_OF, RANKS_KEY, readRanks, scoringSince, stampOf, taggedPlace, withRank } from "./chambers.ts";

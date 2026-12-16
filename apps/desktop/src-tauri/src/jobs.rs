@@ -15,7 +15,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use crate::host::Host;
 
 /// A child process one job can kill.
 pub type Held = Arc<Mutex<Child>>;
@@ -95,7 +95,7 @@ pub struct Spec {
 /// The running side of a job: its progress, its cancel flag, and the children to kill.
 pub struct Ctx {
     id: String,
-    app: Option<AppHandle>,
+    app: Option<Host>,
     cancelled: AtomicBool,
     children: Mutex<Vec<Held>>,
     /// When the current step began (the estimate is measured from here).
@@ -132,14 +132,14 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-fn emit(app: Option<&AppHandle>, job: &Job) {
+fn emit(app: Option<&Host>, job: &Job) {
     if let Some(app) = app {
         let _ = app.emit("job", job);
     }
 }
 
 impl Ctx {
-    pub fn app(&self) -> Option<&AppHandle> {
+    pub fn app(&self) -> Option<&Host> {
         self.app.as_ref()
     }
 
@@ -195,7 +195,8 @@ impl Ctx {
                 j.counts = Some(Counts { done, total: Some(total), unit: unit_in(&line) });
             }
             if let Some(done) = bytes_in(&line) {
-                j.bytes = Some(Bytes { done, total: None });
+                // "Downloading 12.3 MiB of 40.1 MiB" (the Chicago zip) also says the total.
+                j.bytes = Some(Bytes { done, total: bytes_total_in(&line) });
             }
         });
     }
@@ -277,6 +278,12 @@ pub fn bytes_in(line: &str) -> Option<u64> {
     None
 }
 
+/// The total in "12.3 MiB of 40.1 MiB": the size after "of", when there is one.
+pub fn bytes_total_in(line: &str) -> Option<u64> {
+    let (_, after) = line.split_once(" of ")?;
+    bytes_in(after)
+}
+
 fn unit_in(line: &str) -> String {
     let lower = line.to_lowercase();
     for u in ["bills", "objects", "files", "roll calls", "orders", "members"] {
@@ -297,14 +304,14 @@ fn announce(id: &str) {
 
 /// Run `work` as a job, on this (background) thread, and answer with its result. If a job for
 /// the same `key` is already queued or running, wait for that one and answer with its result.
-pub fn run<F>(app: &AppHandle, spec: Spec, work: F) -> Result<String, String>
+pub fn run<F>(app: &Host, spec: Spec, work: F) -> Result<String, String>
 where
     F: FnOnce(&Arc<Ctx>) -> Result<String, String>,
 {
     run_with(Some(app), spec, work)
 }
 
-fn run_with<F>(app: Option<&AppHandle>, spec: Spec, work: F) -> Result<String, String>
+fn run_with<F>(app: Option<&Host>, spec: Spec, work: F) -> Result<String, String>
 where
     F: FnOnce(&Arc<Ctx>) -> Result<String, String>,
 {
@@ -424,7 +431,7 @@ pub fn cancel_kinds(kinds: &[&str]) {
 
 /// Runs a failed or cancelled job's work again, and answers with the new job's id.
 #[tauri::command]
-pub fn job_retry(app: AppHandle, id: String) -> Result<String, String> {
+pub fn job_retry(app: Host, id: String) -> Result<String, String> {
     let (retry, journey) = {
         let r = reg();
         let rec = r.jobs.iter().find(|r| r.job.id == id).ok_or("that job is gone")?;
@@ -559,6 +566,9 @@ mod tests {
         assert_eq!(bytes_in("Receiving objects:  12% (48/400), 1.2 MiB | 3.0 MiB/s"), Some(1_258_291));
         assert_eq!(bytes_in("Receiving objects: 100% (400/400), 900 bytes, done."), Some(900));
         assert_eq!(bytes_in("Counting roll calls: 90/1200 bills"), None);
+        assert_eq!(bytes_total_in("Downloading 12.0 MiB of 40.0 MiB"), Some(41_943_040));
+        assert_eq!(bytes_total_in("Downloading 12.0 MiB"), None);
+        assert_eq!(bytes_total_in("Receiving objects: 12% (48/400), 1.2 MiB | 3.0 MiB/s"), None);
         assert_eq!(counts_in("Reading bills on your issues: 340/1200 (28%)"), Some((340, 1200)));
         assert_eq!(counts_in("Counting roll calls: 90/1200 bills (7%)"), Some((90, 1200)));
         assert_eq!(counts_in("Receiving objects:  12% (48/400), 1.2 MiB"), Some((48, 400)));

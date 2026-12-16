@@ -2,7 +2,7 @@
   // Settings > Data, below the states: Chicago's City Council, federal executive orders and
   // campaign money. What is on this computer comes from `data_sources` (no network, no FEC call).
   // Refresh and Remove run as jobs, so they show in the jobs list like a state's download.
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "./transport.ts";
   import Credit from "./credits/Credit.svelte";
   import { jobs } from "./jobs.svelte";
   import { live } from "./jobs.ts";
@@ -108,7 +108,7 @@
               Not on this computer.
             {/if}
           </div>
-          <Credit kind="chicago" badge />
+          <Credit kind="chicago" badge logo />
         </div>
         <div class="src-actions">
           {#if removing || downloading}
@@ -137,7 +137,7 @@
               Not fetched yet.
             {/if}
           </div>
-          <Credit kind="execOrders" badge />
+          <Credit kind="execOrders" badge logo />
         </div>
         <div class="src-actions">
           {#if refreshing}
@@ -158,7 +158,7 @@
               Nothing saved yet. It is fetched when you open a politician's Money.
             {/if}
           </div>
-          <Credit kind="money" badge />
+          <Credit kind="money" badge logo />
           <div class="src-credit">Each answer is kept a week.</div>
         </div>
       </li>
@@ -180,7 +180,7 @@
     padding: 0;
     margin: 10px 0 0;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr));
     gap: 10px;
     align-items: start;
   }

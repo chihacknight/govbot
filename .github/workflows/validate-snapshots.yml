@@ -304,6 +304,9 @@ jobs:
       - name: scrape-ca.sh copies nothing from a failed scrape (offline, fake docker)
         run: bash actions/scrape/test_scrape_ca.sh
 
+      - name: merge_keep_scrape.sh never commits conflict markers (offline, git repos)
+        run: bash actions/scrape/test_merge_keep_scrape.sh
+
   format-snapshots:
     runs-on: ubuntu-latest
     needs: detect-changes

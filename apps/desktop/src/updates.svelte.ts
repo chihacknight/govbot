@@ -12,7 +12,7 @@
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { getVersion } from "@tauri-apps/api/app";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isWeb } from "./transport.ts";
 
 export type UpdateState =
   | { state: "idle" } // not checked yet, or the last check found nothing newer
@@ -93,8 +93,10 @@ export async function restartToUpdate() {
   }
 }
 
-/** Start checking: once now, then every 6 hours. Returns a stop function. */
+/** Start checking: once now, then every 6 hours. Returns a stop function. The web view
+ *  (a browser) doesn't update the app: the window it comes from does. */
 export function startUpdates(): () => void {
+  if (isWeb) return () => {};
   getVersion().then((v) => (updates.current = v)).catch(() => {});
   checkForUpdates();
   const id = setInterval(() => checkForUpdates(), EVERY);

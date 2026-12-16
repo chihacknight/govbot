@@ -35,7 +35,7 @@ done
 [ "$detached" = yes ] && { echo "fake-mysql-id"; exit 0; }
 case "$cmd" in
   *os-update*) ;;
-  *scrapers.ca.download*) echo "loaded pubinfo_daily_Fri.zip"; exit 0 ;;
+  *scrapers.ca.download*) echo "${cmd##*&& }" >> "$FAKE_DOCKER_LOG.download"; echo "loaded pubinfo_daily_Fri.zip"; exit 0 ;;
   *) echo "fake docker: unexpected command: $cmd" >&2; exit 99 ;;
 esac
 echo "${cmd##*&& }" >> "$FAKE_DOCKER_LOG"
@@ -74,14 +74,16 @@ run_case() {  # <name> <mode> <session> -> sets RC, ARGS, OUT
   # What the scraper repo already holds: must survive a failed run.
   echo '{"identifier": "AB 999"}' > "$OUT/_data/ca/bill_old.json"
   export FAKE_DOCKER_LOG="$d/docker.log"; : > "$FAKE_DOCKER_LOG"
-  : > "$d/github_env"
+  : > "$d/github_env"; rm -f "$FAKE_DOCKER_LOG.download"
   PATH="$TMP/bin:$PATH" FAKE_CA_MODE="$2" GITHUB_ENV="$d/github_env" \
     bash "$HERE/scrape-ca.sh" "$d/work" "$OUT" latest "$3" > "$d/stdout.log" 2>&1
   RC=$?
   ARGS="$(cat "$FAKE_DOCKER_LOG")"
+  DOWNLOAD="$(cat "$FAKE_DOCKER_LOG.download" 2>/dev/null)"
   ENV_TYPE="$(sed -n 's/^SCRAPE_FAILURE_TYPE=//p' "$d/github_env")"
   ENV_EXIT="$(sed -n 's/^SCRAPE_EXIT_CODE=//p' "$d/github_env")"
   JSON_TYPE="$(jq -r '.failure_type' "$OUT/scrape-summary.json" 2>/dev/null || echo "no summary")"
+  HISTORY_TYPE="$(jq -r '.[].failure_type' "$OUT/.windycivi/warning_history.json" 2>/dev/null || echo "no history")"
 }
 
 expect() {  # <description> <actual> <expected>
@@ -94,25 +96,30 @@ bills_out() { find "$OUT/_data/ca" -name 'bill_*.json' | wc -l | tr -d ' '; }
 echo "1. a good scrape of a named session (CA 20272028)"
 run_case ok ok 20272028
 expect "exit code" "$RC" 0
+expect "download loads that year's full dump" "$DOWNLOAD" "/opt/venv/bin/python -m scrapers.ca.download --year 2027"
 expect "os-update gets the session" "$ARGS" "/opt/venv/bin/os-update ca bills session=20272028 --scrape --fastmode"
 expect "tarball" "$(tarball)" present
 expect "_data/ca synced (--delete drops the old bill)" "$(old_bill) $(bills_out)" "removed 3"
 expect "SCRAPE_FAILURE_TYPE" "$ENV_TYPE" NONE
 expect "SCRAPE_EXIT_CODE" "$ENV_EXIT" 0
 expect "summary failure_type" "$JSON_TYPE" NONE
+expect "warning history (the daily digest reads it)" "$HISTORY_TYPE" NONE
 
 echo "2. no objects returned for a named session (CA 20252026 since 12-08)"
 run_case named noobjects 20252026
 expect "exit code" "$RC" 1
+expect "download loads the full 2025 dump, not just the daily file" "$DOWNLOAD" "/opt/venv/bin/python -m scrapers.ca.download --year 2025"
 expect "tarball" "$(tarball)" absent
 expect "_data/ca untouched" "$(old_bill) $(bills_out)" "kept 1"
 expect "SCRAPE_FAILURE_TYPE (warned, not benign)" "$ENV_TYPE" S3_SESSION_CONFIG
 expect "SCRAPE_EXIT_CODE" "$ENV_EXIT" 1
 expect "summary failure_type" "$JSON_TYPE" S3_SESSION_CONFIG
+expect "warning history" "$HISTORY_TYPE" S3_SESSION_CONFIG
 
 echo "3. no objects returned with no session named (OpenStates' active sessions)"
 run_case unnamed noobjects ""
 expect "exit code" "$RC" 1
+expect "no session: the newest daily file only" "$DOWNLOAD" "/opt/venv/bin/python -m scrapers.ca.download"
 expect "os-update gets no session" "$ARGS" "/opt/venv/bin/os-update ca bills --scrape --fastmode"
 expect "tarball" "$(tarball)" absent
 expect "_data/ca untouched" "$(old_bill) $(bills_out)" "kept 1"

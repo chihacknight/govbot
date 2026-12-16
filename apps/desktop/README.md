@@ -12,7 +12,12 @@ you choose (the bar under the header: **Change…**, **Show in Finder**).
 2. **Explore**: search and browse the bills you downloaded (map, list, bills, topics, people).
 3. **Settings**: **Connect Claude** (one click for Claude Code or Claude Desktop) and **Data**
    (what Govbot has in the folder, one Download per state; the archive sits behind **Other
-   versions**), plus a coming-soon "Contribute your computer".
+   versions**), plus a coming-soon "Contribute your computer". **Your issues**
+   (`src/settings/YourIssues.svelte`) lists each issue the person signed up for, what it means in
+   words (its description and keywords, or their own words, and the version changed on this
+   computer when there is one), and an **Improve tagging** button per issue: the same hand-off to
+   Claude as Home's (see "Home: improve tagging quality"). It says what an issue is about, never a
+   side.
 
 There is nothing else to install: no Node, no Rust, no terminal.
 
@@ -229,9 +234,11 @@ issues (`exec_orders`, `src-tauri/src/exec_orders.rs`).
 issue. It puts a request on the clipboard for Claude Desktop or Claude Code (`src/home/improveTagging.ts`):
 the issue, the state, its current definition (built-in keywords from `govbot issues --list`, or the
 person's own words) and the govbot MCP tools to use in order: `sample_topic_bills`, then
-`measure_topic_definition` (held-out bills, precision and recall before and after), then
+`preview_topic_definition` (the proposal on the same train bills: counts, bills added and dropped,
+each keyword's count), then `measure_topic_definition` (held-out bills, precision and recall before and after), then
 `save_topic_definition` only after the person says yes. The request says an issue is about a topic,
-never a side. The app changes nothing itself; a saved change is undone from Claude (`action: "undo"`).
+never a side, and to use only the Govbot tools: no Python or other script, which the person's
+computer may not have (the tools give every count). The app changes nothing itself; a saved change is undone from Claude (`action: "undo"`).
 
 ## Connect states
 
@@ -298,6 +305,45 @@ system (saved in `localStorage["govbot-theme"]`). The look is one flat page colo
 lift off it with a soft shadow, and frosted glass for anything floating over content (the
 header menu, and the header itself once you scroll). Those surfaces are the `--app-*` tokens at
 the top of the page's styles, so a future theme only overrides tokens.
+
+## Web view
+
+The whole app in a web browser, backed by the same Rust commands (`src-tauri/src/web.rs`).
+**Off by default.** Settings > Web view turns it on (remembered as `web_view` in
+`~/.govbot/desktop-settings.json`) and shows the address with a Copy button; or launch with
+`govbot-desktop --serve [--port 4317] [--host 127.0.0.1] [--allow-host NAME]`. `--serve --headless` runs it with no
+window at all (no GTK main loop), for a server or container. Environment works as well as flags:
+`GOVBOT_WEB_PORT`, `GOVBOT_WEB_HOST`, `GOVBOT_WEB_ALLOWED_HOSTS` (comma-separated), `GOVBOT_WEB_TOKEN` (optional: require this token, 16+ characters) and, headless only, `GOVBOT_WORKSPACE` (the data folder).
+
+- It listens on 127.0.0.1 unless `--host`/`GOVBOT_WEB_HOST` names another address: the computer's
+  LAN address, `0.0.0.0` (every IPv4 interface only) or `::` (IPv6, and IPv4 too where the system
+  allows dual-stack, the Linux and macOS default); then anyone on that network can use the app
+  while it's on, and Settings says so. The address is plain `http://HOST:PORT/`: no token,
+  unless `GOVBOT_WEB_TOKEN` is set (for a container), when the URL carries `?token=...` once and
+  every API call must send it (`X-Govbot-Token`, else 401). Always: the Host header must be an IP
+  (bracketed for IPv6), `localhost` or a name given with `--allow-host` (e.g. a local DNS name such
+  as `govbot.internal`; the URL shown then uses it), with the right port (none means 80); any
+  other name, as in DNS rebinding, is refused; an API call from another
+  site (Origin / `Sec-Fetch-Site`) is refused, command calls must be `application/json`, and
+  everything sent has the saved FEC key taken out.
+- One list of commands (`commands!` in `lib.rs`) makes both Tauri's handler and the web dispatch
+  (`POST /api/invoke/<command>`); events (`job`, `govbot-progress`, `index-*`) reach the browser
+  over Server-Sent Events (`/api/events`). The frontend calls everything through
+  `src/transport.ts`, which picks Tauri or HTTP.
+- Desktop only: Export CSV's save dialog (the browser downloads the file instead), the Web view
+  switch itself, updates, govbot:// links and the window controls. The folder picker becomes a
+  typed path, and Show in folder shows the path.
+
+### Next: Docker
+
+Not built yet. A Dockerfile would need: a Debian/Ubuntu base with the WebKitGTK and GTK runtime
+libraries the binary links to (`libwebkit2gtk-4.1-0`, `libgtk-3-0`,
+`ca-certificates`, `git`), though no display server; `govbot-desktop` plus the `govbot` and
+`govbot-mcp` sidecars beside it; a volume for the data folder (`GOVBOT_WORKSPACE=/data`) and one
+for `~/.govbot` (settings, FEC key); `EXPOSE 4317` with `GOVBOT_WEB_HOST=0.0.0.0` (the container's
+own network is the boundary) and a fixed `GOVBOT_WEB_TOKEN` from a secret; and an init process
+(`docker run --init` or tini) so the background index job is reaped and stopped with it.
+Command: `govbot-desktop --serve --headless`.
 
 ## Updates
 

@@ -3,7 +3,7 @@
   // legislators' scorecards. The same card, without an involvement level (they don't vote on bills):
   // per issue, what the records show they did, with every item in the (sources) drawer. Offices
   // the downloaded data can't see into get one compact line each, never an empty card.
-  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { openUrl } from "../transport.ts";
   import Sources from "./Sources.svelte";
   import head from "../../assets/govbot-head-32.png";
   import { initials } from "../politicians/audit.ts";

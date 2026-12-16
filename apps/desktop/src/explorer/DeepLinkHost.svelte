@@ -5,7 +5,7 @@
   // large download by itself, so the dialog opens with focus on the dialog, not on Download.
   // The download itself is the page's own (`download`), so it shows progress on Home and
   // the Download buttons there know it is running.
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "../transport.ts";
   import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
   import { onMount, tick } from "svelte";
   import BillPanel from "./BillPanel.svelte";

@@ -1,15 +1,14 @@
 <script lang="ts">
   import "../../../../docs/src/dashboard/assets/govbot.css";
   import mascot from "../../assets/govbot-clear.png";
-  import { invoke } from "@tauri-apps/api/core";
-  import { listen } from "@tauri-apps/api/event";
+  import { invoke } from "../transport.ts";
+  import { listen } from "../transport.ts";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount, tick } from "svelte";
-  import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+  import { openUrl, revealItemInDir, pickFolder, isWeb } from "../transport.ts";
   import { isMac, os, restartClaude, revealLabel } from "../platform";
   import { downloadProgress } from "../progress";
   import { STARTER_KEY, starterPicks } from "../starter";
-  import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
   import Credit from "../credits/Credit.svelte";
@@ -18,6 +17,8 @@
   import OtherSources from "../OtherSources.svelte";
   import { size, when } from "../format.ts";
   import FecKey from "../home/FecKey.svelte";
+  import WebView from "../settings/WebView.svelte";
+  import YourIssues from "../settings/YourIssues.svelte";
   import { aboutLines, type Versions } from "../aboutVersions";
   import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
   import { flagFor } from "../explorer/flags.ts";
@@ -222,13 +223,8 @@
 
   async function changeFolder() {
     try {
-      const picked = await pickFolder({
-        directory: true,
-        multiple: false,
-        defaultPath: folder?.path,
-        title: "Choose Govbot's folder",
-      });
-      if (typeof picked === "string") await useFolder(picked);
+      const picked = await pickFolder({ defaultPath: folder?.path, title: "Choose Govbot's folder" });
+      if (picked) await useFolder(picked);
     } catch (e) {
       folderMessage = { kind: "error", text: String(e) };
     }
@@ -574,8 +570,9 @@
   onMount(() => {
     const onScroll = () => (scrolled = window.scrollY > 4);
     window.addEventListener("scroll", onScroll, { passive: true });
-    const win = getCurrentWindow();
-    const unResize = isMac
+    // The browser (web view) has no Tauri window to watch.
+    const win = isWeb ? null : getCurrentWindow();
+    const unResize = isMac && win
       ? win.onResized(async () => (fullscreen = await win.isFullscreen()))
       : Promise.resolve(() => {});
     const saved = localStorage.getItem(THEME_KEY);
@@ -627,7 +624,7 @@
 </script>
 
 <div class="app" inert={linkOpen}>
-  <header class="top" class:scrolled class:mac={isMac && !fullscreen} data-tauri-drag-region={drag}>
+  <header class="top" class:scrolled class:mac={isMac && !isWeb && !fullscreen} data-tauri-drag-region={drag}>
     <div class="brand" data-tauri-drag-region={drag}>
       <img src={mascot} alt="" width="36" height="36" draggable="false" data-tauri-drag-region={drag} />
       <span data-tauri-drag-region={drag}>Govbot</span>
@@ -639,6 +636,7 @@
     </nav>
     <div class="glass">
       <JobsMenu go={(tab) => (screen = tab === "explore" ? "explorer" : tab)} />
+      {#if !isWeb}
       <button
         class="version"
         class:ready={isReady}
@@ -648,6 +646,7 @@
       >
         {#if updates.s.state === "installing"}Restarting…{:else if updates.s.state === "ready"}Restart to update{:else if updates.s.state === "checking"}Checking…{:else if updates.s.state === "downloading"}Downloading update{#if updates.s.percent !== null}{` · ${updates.s.percent}%`}{/if}…{:else if updates.s.state === "up_to_date"}Up to date{#if updates.current}{` · v${updates.current}`}{/if}{:else}Check for updates{#if updates.current}{` · v${updates.current}`}{/if}{/if}
       </button>
+      {/if}
       <label class="theme">
         <span class="sr">Theme</span>
         <select
@@ -749,6 +748,14 @@
       {/if}
       <!-- Always mounted so screen readers announce the text when it changes. -->
       <p class={folderMessage?.kind === "ok" ? "note ok" : "sr"} role="status">{folderMessage?.kind === "ok" ? folderMessage.text : ""}</p>
+    </section>
+
+    <section id="issues" aria-labelledby="your-issues-h">
+      <YourIssues
+        jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
+        claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
+        toHome={() => (screen = "home")}
+      />
     </section>
 
     <section id="claude">
@@ -892,7 +899,7 @@
                 </div>
                 <div class="tile-actions">{@render partActions(j, main, true)}</div>
               </div>
-              <Credit kind="states" badge />
+              <Credit kind="states" badge logo />
               {#if others.length}
                 <details class="other" open={others.some((p) => p.cloned || key(j, p) in working || key(j, p) in confirming)}>
                   <summary>Other versions</summary>
@@ -919,6 +926,8 @@
     </section>
 
     <section id="fec" aria-labelledby="fec-key-h"><FecKey /></section>
+
+    <section id="web-view" aria-labelledby="web-view-h"><WebView /></section>
 
     <section id="contribute">
       <div class="section-head">
@@ -1074,6 +1083,35 @@
   @media (max-width: 720px) {
     .mascot {
       display: none;
+    }
+  }
+  /* Phone width: the brand and the menus share the first row, the views switch gets its own. */
+  @media (max-width: 480px) {
+    .top {
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 10px 14px;
+    }
+    .views {
+      order: 3;
+      flex: 1 0 100%;
+      justify-content: center;
+    }
+    .views button {
+      flex: 1;
+    }
+    .glass {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      max-width: 100%;
+    }
+    .app main {
+      padding: 24px 14px 40px;
+    }
+    .app .section-head h2 {
+      font-size: 24px;
+      flex-wrap: wrap;
+      gap: 8px 10px;
     }
   }
   .brand {

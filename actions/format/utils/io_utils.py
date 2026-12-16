@@ -1,5 +1,6 @@
 import os
 import json
+import shutil
 from pathlib import Path
 from typing import Union
 from utils.file_utils import record_error_file
@@ -16,6 +17,12 @@ def load_json_files(
     latest_timestamps: LatestTimestamps,
 ):
     events_ts = latest_timestamps["events"]
+
+    # invalid_json lists tonight's unreadable files only. Every file in the scrape is read
+    # every night (nothing is skipped before parsing), so a file that is fixed or gone is no
+    # longer an error. Before this the folder only grew: OH kept 464 files holding git
+    # conflict markers from a 2026-07-21 scraper merge, months after those bills came back.
+    shutil.rmtree(Path(DATA_NOT_PROCESSED_FOLDER) / "invalid_json", ignore_errors=True)
 
     all_data = []
     for filename in os.listdir(input_folder):
