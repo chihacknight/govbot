@@ -782,6 +782,10 @@ fn work(ctx: &Arc<jobs::Ctx>, slug: &str, state: &str, label: &str) -> Result<St
     let _ = jobs::wait_held(&held);
     finished.store(true, Ordering::SeqCst);
     let _ = watcher.join();
+    // Claude Code has exited (or was killed by the job's own cancel, which may beat the watcher):
+    // stop whatever it started that is still running (the MCP server, a scoring run). They hold
+    // its stderr open, so this also lets the stderr reader finish.
+    kill_tree(&held);
     ctx.release(&held);
     let stderr = err_tail.join().unwrap_or_default();
     let cost = parser.result.as_ref().and_then(|r| r["total_cost_usd"].as_f64());
@@ -1083,7 +1087,7 @@ mod tests {
     }
 
     #[test]
-    fn the_command_line_allows_only_the_two_read_tools_and_never_asks() {
+    fn the_command_line_allows_only_the_read_only_tuning_tools_and_never_asks() {
         let a = claude_args("{}");
         let after = |flag: &str| a.iter().position(|x| x == flag).map(|i| a[i + 1].clone()).unwrap_or_else(|| panic!("{flag} missing"));
         assert_eq!(after("--tools"), "", "no built-in tools");
@@ -1126,6 +1130,29 @@ mod tests {
         update(None, "test-one-run", "il", |r| r.status = "proposal".into());
         assert!(begin("test-one-run", "il", "Housing").is_ok(), "a finished run can be started again");
         assert_eq!(runs().iter().filter(|r| r.slug == "test-one-run" && r.state == "il").count(), 1, "and replaces the old one");
+    }
+
+    /// What a Stop left behind once: Claude Code killed, its MCP server and scoring still running and
+    /// holding its stderr, so the run never ended. kill_tree takes the whole group.
+    #[cfg(unix)]
+    #[test]
+    fn stopping_takes_what_claude_code_started_with_it() {
+        use std::os::unix::process::CommandExt;
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", "sleep 30 & sleep 30"]).stdout(Stdio::null()).stderr(Stdio::piped()).process_group(0);
+        let mut child = c.spawn().unwrap();
+        let mut stderr = child.stderr.take().unwrap();
+        let held = jobs::hold(child);
+        held.lock().unwrap().kill().unwrap();
+        let _ = jobs::wait_held(&held);
+        let t = Instant::now();
+        let reader = std::thread::spawn(move || {
+            let mut s = String::new();
+            let _ = stderr.read_to_string(&mut s);
+        });
+        kill_tree(&held);
+        reader.join().unwrap();
+        assert!(t.elapsed() < Duration::from_secs(10), "the background sleep was left running");
     }
 
     #[test]

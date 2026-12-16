@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { billsLine, heading, moveText, newer, qualityLine, runKey, took, wordChanges } from "../src/home/improveRun.ts";
+import { billsLine, heading, moveText, newer, qualityLine, runKey, took, wordChanges, worse } from "../src/home/improveRun.ts";
 
 const proposal = {
   definition: { include_keywords: ["rent", "tenant", "Landlord"], exclude_keywords: ["rental car", "car rental"], threshold: 0.7 },
@@ -57,4 +57,13 @@ test("headings and times", () => {
   assert.equal(heading({ ...r, status: "proposal" }, "Illinois"), "A better definition for Housing in Illinois");
   assert.equal(took(45_000), "45 s");
   assert.equal(took(8 * 60_000 + 10_000), "8 min");
+});
+
+test("a proposal worse by Claude's own judgements is called out", () => {
+  const p = (pb, pa, rb, ra) => ({ precision_before: pb, precision_after: pa, recall_before: rb, recall_after: ra });
+  assert.equal(worse(p(1, 0.83, 0.9, 0.79)), true);
+  assert.equal(worse(p(0.7, 0.9, 0.8, 0.85)), false);
+  assert.equal(worse(p(0.9, 0.8, 0.7, 0.9)), false, "a trade-off is the person's call");
+  assert.equal(worse(p(0.9, 0.9, 0.9, 0.8)), true);
+  assert.equal(worse(p(null, 0.9, 0.9, 0.8)), false);
 });

@@ -89,6 +89,14 @@ export function wordChanges(current: Definition | null, proposed: Definition) {
   return { added: inc.added, removed: inc.removed, excludeAdded: exc.added, excludeRemoved: exc.removed, threshold };
 }
 
+/** By Claude's own judgements the proposal is worse: lower precision and recall no higher, or
+ *  the other way round. Said above Apply, so a worse definition isn't saved by accident. */
+export function worse(p: Proposal): boolean {
+  const [pb, pa, rb, ra] = [p.precision_before, p.precision_after, p.recall_before, p.recall_after];
+  if (pb === null || pa === null || rb === null || ra === null) return false;
+  return (pa < pb && ra <= rb) || (ra < rb && pa <= pb);
+}
+
 /** How a changed bill moves: "Now counted, would be left out". */
 export function moveText(c: Change): string {
   if (c.now && !c.proposed) return "Counted now, would be left out";

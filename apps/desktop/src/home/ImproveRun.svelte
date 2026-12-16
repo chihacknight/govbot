@@ -7,7 +7,7 @@
   import { onDestroy, onMount } from "svelte";
   import { openUrl } from "../transport.ts";
   import { copyRequest } from "./improve.ts";
-  import { billsLine, heading, moveText, qualityLine, runKey, took, wordChanges, type Run } from "./improveRun.ts";
+  import { billsLine, heading, moveText, qualityLine, runKey, took, wordChanges, worse, type Run } from "./improveRun.ts";
   import { applyRun, closeRun, improveRuns, startImproveRuns, startRun, stopRun } from "./improveRuns.svelte.ts";
 
   type Props = {
@@ -110,6 +110,7 @@
           {/each}
         </ul>
       {/if}
+      {#if worse(p)}<p class="problem" role="note">By Claude's own judgements this is worse than the definition in use now. Discard it unless you have a reason to keep it.</p>{/if}
       <p class="sub">These are Claude's judgements. Nothing changes until you apply it, and it can be undone later.</p>
       <div class="act">
         <button class="primary sm" type="button" disabled={busy} onclick={() => act(() => applyRun(run))}>{busy ? "Saving…" : "Apply"}</button>
