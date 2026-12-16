@@ -264,7 +264,7 @@ this app's govbot entry) the same button (also in Settings > You and on each sco
 Code in the background instead (`src-tauri/src/improve_run.rs`): `claude -p` with
 `--output-format stream-json`, the prompt on stdin, `--tools ""` (no Bash, files or web),
 `--strict-mcp-config` with only this app's govbot server, `--allowedTools` limited to
-`sample_topic_bills` and `measure_topic_definition`, the writing tools in `--disallowedTools`,
+`sample_topic_bills`, `preview_topic_definition` and `measure_topic_definition`, the writing tools in `--disallowedTools`,
 `--permission-mode dontAsk`, `--setting-sources ""`, `--restricted`, no session saved, its own working
 folder (`~/.govbot/run/improve`), an allowlisted environment (no `GH_TOKEN` or web view token), a
 $5 spending stop and a 45-minute limit. It can't save: the stream's tool calls become progress lines

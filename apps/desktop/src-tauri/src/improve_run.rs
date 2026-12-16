@@ -6,7 +6,7 @@
 //! What Claude can do in this run, and nothing more:
 //! - no built-in tools (`--tools ""`: no Bash, no file reading or editing, no web);
 //! - only the govbot MCP server, started from our own config (`--strict-mcp-config`), and of its
-//!   tools only the two read ones in [`ALLOWED_TOOLS`] (`--permission-mode dontAsk` refuses
+//!   tools only the three tuning ones that read, in [`ALLOWED_TOOLS`] (`--permission-mode dontAsk` refuses
 //!   everything else instead of asking; [`DENIED_TOOLS`] names the writing ones besides);
 //! - an environment of its own (an allowlist, [`passed`]: no `GH_TOKEN` or web view token);
 //! - no settings or hooks of the person's own (`--setting-sources ""`, `--restricted`), no
@@ -37,8 +37,9 @@ use crate::host::Host;
 use crate::jobs::{self, Spec};
 use crate::{app_cli, command};
 
-/// The govbot MCP tools the run may call: read only, they score in memory and write nothing.
-pub const ALLOWED_TOOLS: [&str; 2] = ["mcp__govbot__sample_topic_bills", "mcp__govbot__measure_topic_definition"];
+/// The govbot MCP tools the run may call: the tuning tools that read, score in memory and write
+/// nothing (actions/mcp/src/tune.ts).
+pub const ALLOWED_TOOLS: [&str; 3] = ["mcp__govbot__sample_topic_bills", "mcp__govbot__preview_topic_definition", "mcp__govbot__measure_topic_definition"];
 
 /// Refused by name as well (a deny wins over any allow): every govbot tool that writes, and the
 /// built-in tools that run code or reach the web, in case a later Claude Code adds them back.
@@ -148,11 +149,12 @@ You are running inside Govbot Desktop, in the background: nobody can answer ques
 The person will see your proposal and decide.\n\
 \n\
 1. Call sample_topic_bills for this topic and jurisdiction. Judge each bill: is it about the topic? Note the false positives and the bills it misses.\n\
-2. Propose a new definition (the full definition: description, include_keywords, exclude_keywords, threshold). Mostly change the keywords and exclude words.\n\
+2. Propose a new definition (the full definition: description, include_keywords, exclude_keywords, threshold). Mostly change the keywords and exclude words. Check it with preview_topic_definition and revise it until you are happy with it.\n\
 3. Call measure_topic_definition with it, judge every held-out bill it lists, then call it again with the same definition and your labels.\n\
 4. If the numbers are worse, you may try one more definition the same way. The last definition you measure with labels is the one Govbot offers.\n\
 5. Finish with the structured output: recommend true only if that last definition is better than the current one, and a summary of two to four plain sentences for the person (what changed and why, and what the numbers say; say these are your judgements).\n\
 \n\
+Scoring a whole state takes a few minutes: when a tool says it is still scoring, call it again with the same arguments. \
 Keep your messages between steps to one short sentence each. An issue is about a topic, not a side: judge whether a bill is about it, never whether it is good or bad for it."
     )
 }
@@ -473,7 +475,10 @@ impl Parser {
                 let name = c["name"].as_str().unwrap_or("").to_string();
                 let input = c["input"].clone();
                 self.tools_used.push(name.clone());
+                // The same call again after "still scoring": no new line, the wait line says it.
+                let again = self.calls.last().is_some_and(|(_, n, i)| *n == name && *i == input);
                 let line = match name.as_str() {
+                    _ if again => String::new(),
                     "mcp__govbot__sample_topic_bills" => format!(
                         "Scoring every {} bill for {} with the definition in use now (a few minutes the first time).",
                         self.state_name, self.label
@@ -482,8 +487,12 @@ impl Parser {
                         "Checking Claude's judgements of {} bills it hadn't seen.",
                         input["labels"].as_array().map(|a| a.len()).unwrap_or(0)
                     ),
+                    "mcp__govbot__preview_topic_definition" => format!(
+                        "Trying a draft: {}.",
+                        definition_change(self.current.as_ref(), &input["definition"])
+                    ),
                     "mcp__govbot__measure_topic_definition" => format!(
-                        "Trying a new definition: {}. Scoring it on every bill (a few minutes).",
+                        "Measuring the new definition ({}) on bills Claude hasn't seen.",
                         definition_change(self.current.as_ref(), &input["definition"])
                     ),
                     "StructuredOutput" => {
@@ -493,7 +502,7 @@ impl Parser {
                     other => format!("Claude asked for {other}, which this run doesn't allow."),
                 };
                 self.calls.push((id, name, input));
-                Some(line)
+                (!line.is_empty()).then_some(line)
             }
             _ => None,
         }
@@ -512,7 +521,20 @@ impl Parser {
             }
             return Some(format!("A step failed: {}", short(text.lines().next().unwrap_or(""), 200)));
         }
+        // "Still scoring 13252 il bills for housing (2m 10s so far). …": Claude calls again.
+        if text.starts_with("Still scoring") {
+            let re = Regex::new(r"\(([^)]*) so far\)").expect("pattern");
+            return Some(match re.captures(&text) {
+                Some(m) => format!("Still scoring ({} so far)…", &m[1]),
+                None => "Still scoring…".into(),
+            });
+        }
         match name.as_str() {
+            "mcp__govbot__preview_topic_definition" => {
+                let re = Regex::new(r"Whole state: (\d+) now, (\d+) proposed").expect("pattern");
+                let m = re.captures(&text)?;
+                Some(format!("{} → {} bills with this draft.", count(m[1].parse().unwrap_or(0)), count(m[2].parse().unwrap_or(0))))
+            }
             "mcp__govbot__sample_topic_bills" => {
                 let re = Regex::new(r"(\d+) of (\d+) bills match now").expect("pattern");
                 if let Some(m) = re.captures(&text) {
@@ -748,7 +770,7 @@ fn work(ctx: &Arc<jobs::Ctx>, slug: &str, state: &str, label: &str) -> Result<St
             }
             let used = parser.tools_used.clone();
             let step = match used.last().map(String::as_str) {
-                Some("mcp__govbot__measure_topic_definition") => 2,
+                Some("mcp__govbot__preview_topic_definition" | "mcp__govbot__measure_topic_definition") => 2,
                 Some("StructuredOutput") => 3,
                 Some(_) => 1,
                 None => 1,
@@ -834,7 +856,7 @@ pub fn improve_start(app: Host, slug: String, state: String, label: String) -> R
         title: format!("Improving {label} in {}", crate::catalog_name(&state)),
         tab: "home",
         journey_id: None,
-        steps: vec!["Starting Claude Code", "Reading a sample", "Measuring a new definition", "Writing up the proposal"],
+        steps: vec!["Starting Claude Code", "Reading a sample", "Trying a new definition", "Writing up the proposal"],
         retry: None,
     };
     let (s, st, l) = (slug.clone(), state.clone(), label.clone());
@@ -950,8 +972,12 @@ mod tests {
         vec![
             json!({ "type": "system", "subtype": "init", "tools": ["mcp__govbot__sample_topic_bills", "StructuredOutput"], "mcp_servers": [{ "name": "govbot", "status": "connected" }] }),
             json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "I'll start by sampling.\n\nMore detail here." }] } }),
+            use_tool("t0", "mcp__govbot__sample_topic_bills", json!({ "topic": "housing", "jurisdiction": "il" })),
+            result_of("t0", "Still scoring 9120 il bills for housing (40s so far). A whole state can take several minutes.\nTell the person it is still scoring, then call sample_topic_bills again."),
             use_tool("t1", "mcp__govbot__sample_topic_bills", json!({ "topic": "housing", "jurisdiction": "il" })),
             result_of("t1", &sample_text()),
+            use_tool("p1", "mcp__govbot__preview_topic_definition", json!({ "topic": "housing", "jurisdiction": "il", "definition": proposed() })),
+            result_of("p1", "housing in il, on 4560 train-side bills: 200 match now, 190 with the proposal (+3 added, -13 dropped). Whole state: 412 now, 388 proposed.\n\n{}"),
             use_tool("t2", "mcp__govbot__measure_topic_definition", json!({ "topic": "housing", "jurisdiction": "il", "definition": proposed() })),
             result_of("t2", "Judge these 2 held-out il bills.\nWhole state: 412 bills match now; 388 would match with this definition (of 9120).\nJudge only...\n\n[\n {\"id\": \"x\"},\n {\"id\": \"y\"}\n]"),
             use_tool("t3", "mcp__govbot__measure_topic_definition", json!({ "topic": "housing", "jurisdiction": "il", "definition": proposed(), "labels": [{ "id": "x", "about_topic": false }, { "id": "y", "about_topic": true }] })),
@@ -971,8 +997,11 @@ mod tests {
                 "Claude Code started, with Govbot's tools.",
                 "I'll start by sampling.",
                 "Scoring every Illinois bill for Housing with the definition in use now (a few minutes the first time).",
+                "Still scoring (40s so far)…",
                 "Housing matches 412 of 9,120 Illinois bills now. Claude is reading a sample.",
-                "Trying a new definition: 2 new keywords (landlord, housing authority), 1 new exclude word. Scoring it on every bill (a few minutes).",
+                "Trying a draft: 2 new keywords (landlord, housing authority), 1 new exclude word.",
+                "412 → 388 bills with this draft.",
+                "Measuring the new definition (2 new keywords (landlord, housing authority), 1 new exclude word) on bills Claude hasn't seen.",
                 "412 → 388 bills with the new definition. Claude is judging 2 bills it hadn't seen.",
                 "Checking Claude's judgements of 2 bills it hadn't seen.",
                 "Precision 70% → 90%, recall 80% → 85% on 40 bills Claude judged; 2 change.",
@@ -988,14 +1017,14 @@ mod tests {
         assert_eq!(pr.changes[0].url.as_deref(), Some("https://ilga.gov/hb1"));
         assert_eq!(pr.changes[1].url, None, "only web links are kept");
         assert_eq!(pr.current.unwrap()["threshold"], 0.72);
-        assert_eq!(p.tools_used.iter().filter(|t| t.starts_with("mcp__govbot__")).count(), 3);
+        assert_eq!(p.tools_used.iter().filter(|t| t.starts_with("mcp__govbot__")).count(), 5);
     }
 
     #[test]
     fn the_offer_is_the_last_definition_measured_with_labels_not_what_claude_says() {
         let mut events = whole_run();
         // Claude's final words can't swap in another definition: only tool calls count.
-        events.insert(8, json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "Use keywords: anything." }] } }));
+        events.insert(12, json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "Use keywords: anything." }] } }));
         let mut p = Parser::new("Housing", "Illinois");
         feed_all(&mut p, &events);
         let Outcome::Proposal(pr) = p.finish("") else { panic!() };
@@ -1006,14 +1035,14 @@ mod tests {
     fn no_better_definition_and_unmeasured_proposals_are_not_offered() {
         let mut p = Parser::new("Housing", "Illinois");
         let mut events = whole_run();
-        events.truncate(4);
+        events.truncate(6);
         events.push(json!({ "type": "result", "subtype": "success", "is_error": false, "structured_output": { "recommend": true, "summary": "Trust me." } }));
         feed_all(&mut p, &events);
         assert!(matches!(p.finish(""), Outcome::Failed(f) if f.message.contains("didn't measure")));
 
         let mut p = Parser::new("Housing", "Illinois");
         let mut events = whole_run();
-        events.truncate(8);
+        events.truncate(12);
         events.push(json!({ "type": "result", "subtype": "success", "is_error": false, "structured_output": { "recommend": false, "summary": "The current one is fine." } }));
         feed_all(&mut p, &events);
         assert!(matches!(p.finish(""), Outcome::NoChange(s) if s == "The current one is fine."));
@@ -1058,7 +1087,7 @@ mod tests {
         let a = claude_args("{}");
         let after = |flag: &str| a.iter().position(|x| x == flag).map(|i| a[i + 1].clone()).unwrap_or_else(|| panic!("{flag} missing"));
         assert_eq!(after("--tools"), "", "no built-in tools");
-        assert_eq!(after("--allowedTools"), "mcp__govbot__sample_topic_bills,mcp__govbot__measure_topic_definition");
+        assert_eq!(after("--allowedTools"), "mcp__govbot__sample_topic_bills,mcp__govbot__preview_topic_definition,mcp__govbot__measure_topic_definition");
         assert_eq!(after("--permission-mode"), "dontAsk");
         assert_eq!(after("--setting-sources"), "");
         assert_eq!(after("--output-format"), "stream-json");

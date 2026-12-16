@@ -133,6 +133,7 @@ export function preview(rows: ScoredBill[], def: { include_keywords: string[]; e
   const p = (r: ScoredBill) => r.proposed as Verdict;
   const added = train.filter((r) => !r.current.match && p(r).match);
   const dropped = train.filter((r) => r.current.match && !p(r).match);
+  const whole = wholeState(rows);
   const pick = (list: ScoredBill[], v: (r: ScoredBill) => Verdict) =>
     [...list].sort(byMix).slice(0, perGroup).map((r) => ({ ...row(r, false), keywords: v(r).keywords.length ? v(r).keywords : undefined, excluded_by: v(r).excluded_by.length ? v(r).excluded_by : undefined }));
   return {
@@ -142,8 +143,8 @@ export function preview(rows: ScoredBill[], def: { include_keywords: string[]; e
       matched_proposed: train.filter((r) => p(r).match).length,
       added: added.length,
       dropped: dropped.length,
-      matched_now_all_bills: rows.filter((r) => r.current.match).length,
-      matched_proposed_all_bills: rows.filter((r) => r.proposed?.match).length,
+      matched_now_all_bills: whole.matched_now,
+      matched_proposed_all_bills: whole.matched_proposed,
     },
     added: pick(added, p),
     dropped: pick(dropped, p),
