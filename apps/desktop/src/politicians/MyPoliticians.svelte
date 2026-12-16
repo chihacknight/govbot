@@ -15,6 +15,7 @@
   import JourneyPanel from "../home/JourneyPanel.svelte";
   import type { StepDef } from "../home/journey.ts";
   import { chicagoSteps } from "./chicagoSteps.ts";
+  import { NO_WARD, wardPlan } from "./chicagoWard.ts";
   import { fecStep } from "../home/fecStep.ts";
   import { clock, fecKey, fecRun } from "../home/fec.svelte.ts";
   import { hasFec } from "../home/money.ts";
@@ -196,8 +197,9 @@
           // A Chicago address, but the ward map (it ships in the Chicago data) isn't here yet: say so
           // plainly; the setup downloads it as a step and finds the ward then. The point is kept
           // in memory only, for that one lookup.
-          pendingWard = w.map_missing && /\bchicago\b/i.test(address) ? { lower: draft.lower, upper: draft.upper, cd: draft.cd, lat: got.point.lat, lon: got.point.lon } : null;
-          if (pendingWard) wardNote = "You're in Chicago. We'll download the Chicago City Council data and find your ward in a moment.";
+          const plan = w.map_missing ? wardPlan(address, got.point) : null;
+          pendingWard = plan?.download ? { lower: draft.lower, upper: draft.upper, cd: draft.cd, lat: got.point.lat, lon: got.point.lon } : null;
+          if (plan) wardNote = plan.line;
         } catch {
           // A ward is a bonus; the districts above stand without it.
         }
@@ -321,7 +323,7 @@
       if (w.map_missing) throw new Error("the ward map isn't in the download");
       setup.ward = w.ward || undefined;
       wardNearLine = w.near_line;
-      wardNote = w.note;
+      wardNote = w.ward ? w.note : NO_WARD;
       pendingWard = null;
     } catch (e) {
       wardNote = `Couldn't get the Chicago data (${String(e).replace(/^Error: /, "")}), so your ward isn't found yet. Use Retry in the list below.`;
