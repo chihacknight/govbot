@@ -229,6 +229,10 @@ jobs:
     if: always() && github.ref == 'refs/heads/main' && needs.build.result == 'success'
     needs: [build, mcp-bundle]
     runs-on: ubuntu-latest
+    # Two nightlies must not swap assets at the same time (queue, never cancel mid-swap).
+    concurrency:
+      group: nightly-release
+      cancel-in-progress: false
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -239,7 +243,7 @@ jobs:
 
       # Takes whatever artifacts exist. When mcp-bundle failed there is no
       # govbot.mcpb / govbot-mcp-version.json directory and the loop below just
-      # skips them. The release action replaces all old assets, so that night's
+      # skips them. The release step removes assets this run did not produce, so that night's
       # release has no bundle: the README link 404s until the next good build,
       # and installed servers treat the missing version file as "could not
       # check" (no notice, nothing cached).
@@ -268,13 +272,58 @@ jobs:
           fi
           ls -l release_files
 
+      # Upload first, swap after: the old action deleted every asset and then
+      # uploaded, so for a few seconds the download URLs (install scripts, `govbot
+      # update`, the Windows check) answered 404. `--clobber` is no better (it deletes
+      # the old asset, then uploads). So each file goes up under a temporary name
+      # (`incoming-<name>`) while the old one keeps serving; then, per asset, the old
+      # one is deleted and the new one renamed, a gap of one API call instead of an
+      # upload. Assets this run did not produce are removed last.
       - name: Update Nightly Release
-        uses: andelf/nightly-release@main
+        shell: bash
         env:
-            GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-            tag_name: nightly
-            prerelease: true
-            files: |
-              release_files/*
-        
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view nightly >/dev/null 2>&1; then
+            # Move the tag to this commit (assets stay attached to the release).
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" \
+              -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          else
+            gh release create nightly --prerelease --target "$GITHUB_SHA" \
+              --title nightly --notes "Nightly build of main."
+          fi
+          # Leftovers from a run that died mid-swap.
+          gh release view nightly --json assets --jq '.assets[].name' | while read -r name; do
+            case "$name" in incoming-*) gh release delete-asset nightly "$name" --yes ;; esac
+          done
+          mkdir -p incoming
+          for f in release_files/*; do cp "$f" "incoming/incoming-$(basename "$f")"; done
+          gh release upload nightly incoming/*
+          gh release edit nightly --prerelease
+          swap() {
+            name="$1"
+            # REST asset id (numeric); `gh release view` only gives the GraphQL node id.
+            id="$(gh api "repos/$GH_REPO/releases/tags/nightly" \
+              --jq ".assets[] | select(.name==\"incoming-$name\") | .id")"
+            case "$id" in
+              ''|*[!0-9]*) echo "::error::incoming-$name not found as a REST asset; old $name left in place"; exit 1 ;;
+            esac
+            gh release delete-asset nightly "$name" --yes 2>/dev/null || true
+            gh api -X PATCH "repos/$GH_REPO/releases/assets/$id" -f name="$name" >/dev/null
+          }
+          # The version file goes live LAST, and only if every other swap worked (set -e
+          # stops the step on a failure), so it never advertises a bundle that is not there yet.
+          for f in release_files/*; do
+            name="$(basename "$f")"
+            [ "$name" = govbot-mcp-version.json ] || swap "$name"
+          done
+          if [ -e release_files/govbot-mcp-version.json ]; then swap govbot-mcp-version.json; fi
+          # Only now drop assets this run did not produce (e.g. a bundle that failed tonight).
+          gh release view nightly --json assets --jq '.assets[].name' | while read -r name; do
+            if [ ! -e "release_files/$name" ]; then
+              echo "Removing stale asset: $name"
+              gh release delete-asset nightly "$name" --yes
+            fi
+          done
