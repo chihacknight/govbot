@@ -234,3 +234,17 @@ export function gaps(a: Audit, stateName: string, given: Given = {}): string[] {
 export function day(when: string | null | undefined): string {
   return /^\d{4}-\d{2}-\d{2}/.exec(when ?? "")?.[0] ?? (when ?? "");
 }
+
+/** "Up to date · counted today at 8:12 AM": what a look kept from an earlier count says once the
+ *  app found nothing it reads changed since. `generatedAt` is the audit's own `generated_at`;
+ *  the day and time are this computer's. "Up to date" alone when the time can't be read. */
+export function countedLine(generatedAt: string, now: Date): string {
+  const t = new Date(generatedAt);
+  if (Number.isNaN(t.getTime())) return "Up to date";
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((midnight(now) - midnight(t)) / 86_400_000);
+  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][t.getMonth()];
+  const when = days === 0 ? "today" : days === 1 ? "yesterday" : `${month} ${t.getDate()}${t.getFullYear() !== now.getFullYear() ? `, ${t.getFullYear()}` : ""}`;
+  const clock = `${t.getHours() % 12 || 12}:${String(t.getMinutes()).padStart(2, "0")} ${t.getHours() < 12 ? "AM" : "PM"}`;
+  return `Up to date · counted ${when} at ${clock}`;
+}

@@ -4,6 +4,9 @@
 // letters fill in. Only each member's numbers are kept (PeerTable), saved between launches
 // per data stamp (stampOf: the state, chamber, issues, what the person's own look scanned and
 // the roll calls their politicians sat). Only the current stamp's results are ever shown.
+// The app keeps each ranking too, per stamp of everything it read (audit_cache.rs), shared by the
+// window and the web view: a ranking this browser hasn't seen is asked for there first
+// (`keptOnly`), and only one the app doesn't have for the data as it is now is counted.
 
 import { invoke } from "../transport.ts";
 import { readAudit, type Audit } from "../politicians/audit.ts";
@@ -21,8 +24,10 @@ onRetry("chamber:", () => {
   }
 });
 
-/** office -> the current ranking, whether it's still running, and why it failed. */
-export const ranking = $state({ chambers: {} as Record<string, PeerTable | undefined>, pending: [] as string[], failed: {} as Record<string, string>, offices: [] as string[] });
+/** office -> the current ranking, whether it's still running, and why it failed. `checking`: the
+ *  kept rankings are being looked up (the progress list waits for that); `look`: the
+ *  `generated_at` of the look last asked to be ranked. */
+export const ranking = $state({ chambers: {} as Record<string, PeerTable | undefined>, pending: [] as string[], failed: {} as Record<string, string>, offices: [] as string[], checking: false, look: "" });
 
 const done = new Map<string, PeerTable>(readRanks(localStorage.getItem(RANKS_KEY)));
 type Job = { key: string; office: string; state: string; chamber: string; tags: string[] };
@@ -40,6 +45,8 @@ function showPending() {
 export async function rankAgainstChambers(audit: Audit, issues: string[]) {
   last = { audit, issues };
   const mine = ++asked;
+  ranking.look = audit.generated_at;
+  ranking.checking = true;
   // The definitions as they are in govbot.yml now (a topic Claude tuned changes its fingerprint,
   // which the built-in presets' one can't see); the ranking is kept per these.
   let prints = "";
@@ -49,9 +56,36 @@ export async function rankAgainstChambers(audit: Audit, issues: string[]) {
     // Without them the key still has the presets' fingerprint and the bill counts.
   }
   if (mine !== asked) return; // a newer look asked while this waited
-  startRanking(audit, issues, `${readMine(localStorage.getItem(MINE_KEY))?.presets ?? ""}|${prints}`);
+  const presets = `${readMine(localStorage.getItem(MINE_KEY))?.presets ?? ""}|${prints}`;
+  const offices = [...new Set(audit.politicians.map((p) => p.politician.office))].filter((o) => CHAMBER_OF[o]);
+  // What the app kept for the chambers this browser has no ranking of (another browser, or the
+  // window, may have counted them): at once, and nothing runs.
+  await Promise.all(
+    offices
+      .filter((o) => !done.has(stampOf(audit, o, issues, presets)))
+      .map(async (o) => {
+        try {
+          const text = await invoke<string>("my_chamber_audit", { state: audit.state, chamber: CHAMBER_OF[o], tags: [...issues], journeyId: null, keptOnly: true });
+          if (text && mine === asked) remember(stampOf(audit, o, issues, presets), peerTable(readAudit(text), issues));
+        } catch {
+          // Not kept, or not readable: it is counted.
+        }
+      }),
+  );
+  if (mine !== asked) return;
+  ranking.checking = false;
+  startRanking(audit, issues, presets);
 }
 let asked = 0;
+
+function remember(stamp: string, t: PeerTable) {
+  done.set(stamp, t);
+  try {
+    localStorage.setItem(RANKS_KEY, JSON.stringify(withRank(readRanks(localStorage.getItem(RANKS_KEY)), stamp, t)));
+  } catch {
+    // Too big to keep in this browser: the app still has it.
+  }
+}
 
 function startRanking(audit: Audit, issues: string[], presets: string) {
   const offices = [...new Set(audit.politicians.map((p) => p.politician.office))].filter((o) => CHAMBER_OF[o]);
@@ -86,6 +120,8 @@ export function forgetRanks() {
   ranking.failed = {};
   ranking.pending = [];
   ranking.offices = [];
+  ranking.checking = false;
+  ranking.look = "";
 }
 
 async function run() {
@@ -113,8 +149,7 @@ async function run() {
         runningJob = null;
         continue;
       }
-      done.set(job.key, t);
-      localStorage.setItem(RANKS_KEY, JSON.stringify(withRank(readRanks(localStorage.getItem(RANKS_KEY)), job.key, t)));
+      remember(job.key, t);
       if (current[job.office] === job.key) ranking.chambers = { ...ranking.chambers, [job.office]: t };
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e);

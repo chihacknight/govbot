@@ -819,6 +819,7 @@
       <Needs dashboard="for-you" tab="For You" shown={screen === "home"} blocks={false} afterPlace {goToData}>
       <Home
         jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name, have: j.parts.some((p) => p.part === "current" && p.cloned) }))}
+        listed={items !== null || !!libraryError}
         download={downloadCurrent}
         progress={(code) => {
           const line = working[`${code}:current`];

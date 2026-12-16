@@ -49,3 +49,11 @@ test("while the ward waits for the data, neither row is assumed done", () => {
   const [g2] = chicagoSteps({ have: true, journey: "home:x", sorting: "x", pending: false });
   assert.equal(stepFromJobs(g2, []).state, "done");
 });
+
+test("while it isn't known yet whether the data is here, the download row waits instead of showing as next", () => {
+  const [get] = chicagoSteps({ have: false, checking: true, journey: "home:x", sorting: "x" });
+  assert.equal(stepFromJobs(get, []).state, "skipped");
+  // A ward still to find: the download is coming, whatever is known.
+  const [pending] = chicagoSteps({ have: false, checking: true, pending: true, journey: "home:x", sorting: "x" });
+  assert.equal(stepFromJobs(pending, []).state, "next");
+});

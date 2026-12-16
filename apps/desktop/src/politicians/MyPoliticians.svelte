@@ -24,10 +24,11 @@
   import { allJobs, onRetry, setJourney } from "../jobs.svelte.ts";
   import { invoke } from "../transport.ts";
   import { listen } from "../transport.ts";
+  import { listCatalogs } from "../dashboards/catalogs.ts";
   import { tick, type Snippet } from "svelte";
   import BillPanel from "../explorer/BillPanel.svelte";
   import type { BillRef } from "../explorer/explorer.ts";
-  import { day, FEED_LABEL, billRef, byOffice, coverageLine, gaps, matchNote, readAudit, sourceLine, type Audit } from "./audit.ts";
+  import { countedLine, day, FEED_LABEL, billRef, byOffice, coverageLine, gaps, matchNote, readAudit, sourceLine, type Audit } from "./audit.ts";
   import { chipText, OURS_KEY, definitionsChanged, mergeOurs, ownOf, presetsOf, sameIssues, scoredKey, tagProgress, sameWhere, whatChanged, type Mine } from "./mine.ts";
   import { loadRosters } from "./rosters.svelte.ts";
   import { congressReaudit } from "../settings/youFlow.ts";
@@ -37,6 +38,8 @@
   type Props = {
     /** Everything Govbot can download, and whether its current session is here. */
     jurisdictions: { code: string; name: string; have: boolean }[];
+    /** `jurisdictions` has been read (false for the moment after the window opens). */
+    listed?: boolean;
     /** Download (or update) a jurisdiction's current session; "" when it worked. */
     download: (code: string) => Promise<string>;
     /** The latest progress line of a running download. */
@@ -49,7 +52,7 @@
     /** Open Settings > You, where the place and issues are chosen. */
     toSettings: () => void;
   };
-  let { jurisdictions, download, progress, claude, dashboard, toSettings }: Props = $props();
+  let { jurisdictions, listed = true, download, progress, claude, dashboard, toSettings }: Props = $props();
 
   const saved = you.mine;
   /** The saved setup (Settings > You's single copy). */
@@ -67,6 +70,16 @@
   let pendingWard = $state<PendingWard | null>(null);
   /** The Chicago data came down this session (jurisdictions may not say so yet). */
   let chiFetched = false;
+  /** The Chicago council's data is on this computer, by its catalog (`chi-council`): it is one
+   *  unpacked file, not a git repo, so the Data list (`jurisdictions`) never says so. null: not known yet. */
+  let chiHere = $state<boolean | null>(null);
+  $effect(() => {
+    if (!(mine?.ward || draft.ward || pendingWard) || chiHere !== null) return;
+    listCatalogs()
+      .then((l) => (chiHere = l.some((c) => c.id === "chi-council" && c.installed)))
+      .catch(() => (chiHere = false));
+  });
+  const haveChi = () => haveCode("chi") || chiFetched || chiHere === true;
 
   // Getting the data: the state's current session, the rosters, then the state's bills scored
   // for the issues. Congress follows on the dashboard (congress.svelte.ts), so the state's
@@ -136,7 +149,7 @@
     try {
       // The council's data first, as a job on this setup's progress list (named, with bytes);
       // already here, it is left alone and the list says so.
-      if (!haveCode("chi") && !chiFetched) await invoke("download", { code: "chi", part: "current", journeyId: journeyOf(setup) });
+      if (!haveChi()) await invoke("download", { code: "chi", part: "current", journeyId: journeyOf(setup) });
       if (g !== gen) return;
       noteOurs(forgets, JSON.parse(await invoke<string>("my_tag", { code: "chi", tags: setup.issues, own: ownOf(setup), journeyId: journeyOf(setup) })));
     } catch {
@@ -170,6 +183,9 @@
     getting = false;
     finish(true);
   }
+  /** A returning person while the Data list is still being read (a moment after the window opens):
+   *  their data was got before, so the setup's progress list isn't shown while that is checked. */
+  const opening = $derived(step === "get" && !listed && !getting && !getError && !!mine?.scored && sameIssues(mine, draft));
   $effect(() => {
     // A returning person whose data is all here goes straight to the dashboard.
     // Same state and issues as last scored: the definitions check on the dashboard decides
@@ -267,6 +283,8 @@
     getting = false; // the old run returns at its next check; a new one may start
     auditRun++;
     auditing = false;
+    peeking = false;
+    fresh = false;
     refreshing = false;
     checking = false;
     resetCongress();
@@ -373,19 +391,33 @@
     void go("none");
   }
 
-  // The dashboard: one `govbot audit` per visit, read from this computer.
+  // The dashboard: `govbot audit`, read from this computer. The app keeps its answer with a
+  // stamp of everything it read (politicians.rs, audit_cache.rs), so a visit or refresh with
+  // nothing changed shows that answer at once, with no progress list; only new data, an edited
+  // issue or another setup counts the roll calls again.
   let audit = $state.raw<Audit | null>(null);
   let auditError = $state("");
   let auditing = $state(false);
-  // `govbot audit` reads every downloaded bill, which can take a minute, so the last answer
-  // for the same districts and issues is kept and shown at once while a fresh one is read.
+  /** Asking the app for its kept answer (a moment): the progress list waits for the outcome. */
+  let peeking = $state(false);
+  /** The look on screen is the current one: kept for unchanged inputs, or just counted. */
+  let fresh = $state(false);
+  // The last answer for the same districts and issues, in this browser too, shown at once while
+  // the app is asked (and while it counts again when something changed).
   const AUDIT_KEY = "govbot-my-politicians-audit";
   const auditKey = (m: Mine) => JSON.stringify([m.state, m.lower, m.upper, m.cd, m.ward ?? "", m.issues]);
   let auditRun = 0;
+  function keepHere(key: string, text: string) {
+    try {
+      localStorage.setItem(AUDIT_KEY, JSON.stringify({ key, text }));
+    } catch {
+      // Too big to keep in this browser: the app's kept answer still comes at once.
+    }
+  }
   async function runAudit(m: Mine) {
     const run = ++auditRun;
-    auditing = true;
     auditError = "";
+    fresh = false;
     const key = auditKey(m);
     try {
       const kept = JSON.parse(localStorage.getItem(AUDIT_KEY) ?? "null");
@@ -393,15 +425,29 @@
     } catch {
       localStorage.removeItem(AUDIT_KEY);
     }
+    const ask = { state: m.state, lower: m.lower, upper: m.upper, cd: m.cd, ward: m.ward ?? "", tags: m.issues };
+    peeking = true;
     try {
-      const text = await invoke<string>("my_audit", { state: m.state, lower: m.lower, upper: m.upper, cd: m.cd, ward: m.ward ?? "", tags: m.issues, journeyId: journeyOf(m) });
+      const kept = await invoke<string>("my_audit", { ...ask, journeyId: null, keptOnly: true });
+      if (run !== auditRun) return;
+      if (kept) {
+        audit = readAudit(kept);
+        fresh = true;
+        keepHere(key, kept);
+        return;
+      }
+    } catch {
+      // Nothing kept that can be read: count it.
+    } finally {
+      if (run === auditRun) peeking = false;
+    }
+    auditing = true;
+    try {
+      const text = await invoke<string>("my_audit", { ...ask, journeyId: journeyOf(m) });
       if (run !== auditRun) return; // a newer look, or a newer setup (Change, Forget me), replaces this one
       audit = readAudit(text);
-      try {
-        localStorage.setItem(AUDIT_KEY, JSON.stringify({ key, text }));
-      } catch {
-        // Too big to keep: the next visit reads it again.
-      }
+      fresh = true;
+      keepHere(key, text);
     } catch (e) {
       if (run === auditRun) auditError = String(e);
     } finally {
@@ -409,7 +455,7 @@
     }
   }
   $effect(() => {
-    if (step === "done" && mine && !audit && !auditing && !auditError) void runAudit(mine);
+    if (step === "done" && mine && !audit && !auditing && !peeking && !auditError) void runAudit(mine);
   });
   const cards = $derived(audit ? [...audit.politicians].sort(byOffice) : []);
 
@@ -459,7 +505,16 @@
         journey,
         already: tagDone[code] || (step === "done" && !refreshing) ? "done" : undefined,
       },
-      { id: "audit", label: "Checking what your politicians did", doneLabel: "Checked what your politicians did", match: (k) => k === auditJob, journey, already: audit && !auditing ? "done" : undefined },
+      {
+        id: "audit",
+        label: "Checking what your politicians did",
+        doneLabel: "Checked what your politicians did",
+        match: (k) => k === auditJob,
+        journey,
+        already: audit && !auditing && !peeking ? "done" : undefined,
+        // Not a step yet while the app is asked for its kept look (a moment): kept, nothing runs.
+        skip: peeking ? "asking for the kept look" : undefined,
+      },
       {
         id: "rank",
         label: "Ranking against their chambers",
@@ -472,6 +527,8 @@
         partUnit: "chambers",
         complete: rankedAll,
         already: rankedAll ? "kept from last time" : undefined,
+        // Nor while the kept rankings are looked up, or before the look they rank is here.
+        skip: peeking || ranking.checking || (audit && ranking.look !== audit.generated_at) ? "asking for the kept rankings" : undefined,
       },
       {
         id: "congress",
@@ -485,8 +542,8 @@
         skip: congressAsk ? "waiting for you to ask" : undefined,
       },
     ];
-    if (m.ward || pendingWard) defs.push(...chicagoSteps({ pending: !m.ward, have: haveCode("chi"), journey, sorting: `Finding Chicago council matters on ${issueWords(m.issues)}` }));
-    const money = fecStep({ congress: audit ? audit.politicians.some((q) => hasFec(q.politician)) : null, keySaved: fecKey.saved, limitedUntil: fecRun.limitedUntil, settled: fecRun.gen > 0 && !fecRun.busy }, clock);
+    if (m.ward || pendingWard) defs.push(...chicagoSteps({ pending: !m.ward, have: haveChi(), checking: chiHere === null, journey, sorting: `Finding Chicago council matters on ${issueWords(m.issues)}` }));
+    const money = fecStep({ congress: audit ? audit.politicians.some((q) => hasFec(q.politician)) : null, keySaved: fecKey.saved, limitedUntil: fecRun.limitedUntil, settled: fecRun.gen > 0 && !fecRun.busy, checking: fecRun.busy && fecRun.gen === 0 && !allJobs().some((j) => j.key.startsWith("fec:")) }, clock);
     if (money) defs.push(money);
     return defs;
   });
@@ -560,7 +617,7 @@
 
 <div class="intro">
   <h1 id="for-you-h" bind:this={heading} tabindex="-1">
-    {step === "done" ? "Your politicians" : step === "get" ? "Getting your politicians" : "Audit your politicians"}
+    {step === "done" || opening ? "Your politicians" : step === "get" ? "Getting your politicians" : "Audit your politicians"}
   </h1>
 </div>
 
@@ -574,6 +631,8 @@
     <button class="primary" onclick={toSettings}>Choose where you live and your issues</button>
     <p class="small">Your address is never stored. Govbot keeps your state and districts and your issues, on this computer.</p>
   </section>
+{:else if opening}
+  <p class="small opening">Opening your politicians…</p>
 {:else if step === "get"}
   <section class="pane">
     <p class="lede">
@@ -598,7 +657,9 @@
   {#if refreshing}
     <p class="note">{REFRESHING}{audit ? " This is your last look until then." : ""}</p>
   {:else if auditing && audit}
-    <p class="note">Showing your last look while the steps below check the data on this computer for anything new.</p>
+    <p class="note">Showing your last look while the steps below count it again from the data on this computer.</p>
+  {:else if fresh && audit && !peeking}
+    <p class="small uptodate">{countedLine(audit.generated_at, new Date())}</p>
   {/if}
   <JourneyPanel defs={journeyDefs} readyAfter="audit" ready={`Your ${nameOf(mine.state)} cards are ready below.`} />
   {#if auditError}
@@ -804,5 +865,13 @@
   }
   .error {
     color: var(--gb-red);
+  }
+  .opening {
+    color: var(--gb-text-muted);
+  }
+  .uptodate {
+    margin: 0 0 12px;
+    font-size: 12px;
+    color: var(--gb-text-muted);
   }
 </style>

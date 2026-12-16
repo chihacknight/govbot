@@ -5,7 +5,10 @@
 //!   argument) once to the U.S. Census geocoder and prints only the district ids. Nothing
 //!   is written: the window keeps the district numbers, never the address.
 //! - `my_audit`: `govbot audit` for the saved districts and issues, read from this computer
-//!   (schemas/govbot.audit.schema.json).
+//!   (schemas/govbot.audit.schema.json). Its answer, the chamber rankings' and a finished
+//!   `my_tag` are kept per stamp of their inputs (`audit_cache.rs`): a page load with nothing
+//!   changed answers at once and runs no job; `kept_only` asks for the kept answer alone ("" when
+//!   the inputs changed), so the window can show it without a progress list.
 //! - `my_tag`: finds a jurisdiction's bills on the person's issues, all on this computer:
 //!   `govbot issues --add` writes the built-in definitions of the chosen chips into the
 //!   workspace's govbot.yml (idempotent), then `govbot logs ... | govbot tag` (the CLI skips what it has scored)
@@ -32,6 +35,7 @@ use serde_json::{json, Value};
 use crate::host::Host;
 
 use super::{app_cli, blocking, command, data_dir, run_output, valid_code, workspace, Progress};
+use crate::audit_cache::{self, Inputs, Paths};
 use crate::jobs::{self, Retry, Spec};
 
 /// A district as the roster writes it: "12", "12A", "at-large", "14th Suffolk". It goes to the
@@ -121,12 +125,15 @@ fn gate(tabs: &[&str], code: &str) -> Result<(), String> {
 /// Every member of a chamber on the person's issues: `govbot audit --chamber`'s JSON, for
 /// ranking. Slow on a big chamber (a minute or so), so Home shows the cards first.
 #[tauri::command]
-pub async fn my_chamber_audit(app: Host, state: String, chamber: String, tags: Vec<String>, journey_id: Option<String>) -> Result<String, String> {
-    blocking(move || gate(&[FOR_YOU], &state).and_then(|()| chamber_job(&app, &state, &chamber, &tags, journey_id))).await
+pub async fn my_chamber_audit(app: Host, state: String, chamber: String, tags: Vec<String>, journey_id: Option<String>, kept_only: Option<bool>) -> Result<String, String> {
+    blocking(move || gate(&[FOR_YOU], &state).and_then(|()| chamber_job(&app, &state, &chamber, &tags, journey_id, kept_only.unwrap_or(false)))).await
 }
 
-pub(crate) fn chamber_job(app: &Host, state: &str, chamber: &str, tags: &[String], journey: Option<String>) -> Result<String, String> {
+pub(crate) fn chamber_job(app: &Host, state: &str, chamber: &str, tags: &[String], journey: Option<String>, kept_only: bool) -> Result<String, String> {
     let args = chamber_audit_args(state, chamber, tags)?;
+    // A U.S. chamber reads Congress's bills and tag files; a state one the state's.
+    let codes = [if chamber.starts_with("us_") { "usa" } else { state }];
+    let inputs = Inputs { ask: args.clone(), codes: &codes, tags, tag_places: Some(&codes) };
     let spec = Spec {
         kind: "chamber_audit",
         key: format!("chamber:{state}:{chamber}|{}", tags.join(",")),
@@ -136,10 +143,12 @@ pub(crate) fn chamber_job(app: &Host, state: &str, chamber: &str, tags: &[String
         steps: vec!["Reading bills on your issues", "Counting roll calls"],
         retry: None,
     };
-    jobs::run(app, spec, |ctx| {
-        let text = run_audit(ctx, &args, "govbot audit --chamber")?;
-        let full: Value = serde_json::from_str(&text).map_err(|e| format!("reading govbot audit: {e}"))?;
-        Ok(for_ranking(full).to_string())
+    audit_cache::through(&inputs, &Paths::app(), kept_only, || {
+        jobs::run(app, spec, |ctx| {
+            let text = run_audit(ctx, &args, "govbot audit --chamber")?;
+            let full: Value = serde_json::from_str(&text).map_err(|e| format!("reading govbot audit: {e}"))?;
+            Ok(for_ranking(full).to_string())
+        })
     })
 }
 
@@ -188,7 +197,7 @@ fn for_ranking(mut v: Value) -> Value {
 /// look asked for twice at once is one run.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn my_audit(app: Host, state: String, lower: String, upper: String, cd: String, ward: Option<String>, tags: Vec<String>, journey_id: Option<String>) -> Result<String, String> {
+pub async fn my_audit(app: Host, state: String, lower: String, upper: String, cd: String, ward: Option<String>, tags: Vec<String>, journey_id: Option<String>, kept_only: Option<bool>) -> Result<String, String> {
     blocking(move || {
         let ward = ward.unwrap_or_default();
         gate(&[FOR_YOU], &state)?;
@@ -198,14 +207,18 @@ pub async fn my_audit(app: Host, state: String, lower: String, upper: String, cd
         if !ward.is_empty() {
             gate(&[FOR_YOU], "chi")?;
         }
-        audit_job(&app, &state, &lower, &upper, &cd, &ward, &tags, journey_id)
+        audit_job(&app, &state, &lower, &upper, &cd, &ward, &tags, journey_id, kept_only.unwrap_or(false))
     })
     .await
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn audit_job(app: &Host, state: &str, lower: &str, upper: &str, cd: &str, ward: &str, tags: &[String], journey: Option<String>) -> Result<String, String> {
+pub(crate) fn audit_job(app: &Host, state: &str, lower: &str, upper: &str, cd: &str, ward: &str, tags: &[String], journey: Option<String>, kept_only: bool) -> Result<String, String> {
     let args = audit_args(state, lower, upper, cd, ward, tags)?;
+    // The state's bills, and Congress's and the council's (a senator, the President, an
+    // alderperson are read from those even without a district asked for).
+    let codes = [state, "usa", "chi"];
+    let inputs = Inputs { ask: args.clone(), codes: &codes, tags, tag_places: None };
     let spec = Spec {
         kind: "audit",
         key: format!("audit:{state}|{lower}|{upper}|{cd}|{ward}|{}", tags.join(",")),
@@ -215,7 +228,7 @@ pub(crate) fn audit_job(app: &Host, state: &str, lower: &str, upper: &str, cd: &
         steps: vec!["Reading bills on your issues", "Counting roll calls"],
         retry: None, // its answer goes back to the caller: the window re-asks and attaches by key
     };
-    jobs::run(app, spec, |ctx| run_audit(ctx, &args, "govbot audit"))
+    audit_cache::through(&inputs, &Paths::app(), kept_only, || jobs::run(app, spec, |ctx| run_audit(ctx, &args, "govbot audit")))
 }
 
 /// `govbot audit`'s stdout, while its stderr lines (its progress) go to the job. Killed when the
@@ -404,6 +417,8 @@ fn to_remove(saved: &[String], session: &[String]) -> Result<Vec<String>, String
 #[tauri::command]
 pub async fn my_forget(saved: Vec<String>) -> Result<String, String> {
     blocking(move || {
+        // The kept looks and rankings hold the person's districts and issues: they go too.
+        audit_cache::clear(&Paths::app());
         let _defining = DEFINING.lock().unwrap_or_else(|e| e.into_inner());
         let mut session = OURS.lock().unwrap_or_else(|e| e.into_inner());
         let slugs = to_remove(&saved, &session)?;
@@ -535,14 +550,27 @@ pub async fn my_tag(app: Host, code: String, tags: Vec<String>, own: HashMap<Str
 
 pub(crate) fn tag_job(app: &Host, code: &str, tags: &[String], own: &HashMap<String, String>, journey: Option<String>) -> Result<String, String> {
     let started = CANCELS.load(Ordering::SeqCst);
+    let key = format!("tag:{code}|{}|{}", tags.join(","), {
+        // Two different issues of their own words are different work.
+        let mut o: Vec<_> = own.iter().filter(|(k, _)| tags.contains(k)).map(|(k, v)| format!("{k}={v}")).collect();
+        o.sort();
+        o.join(";")
+    });
+    let codes = [code];
+    let inputs = Inputs { ask: vec![key.clone()], codes: &codes, tags, tag_places: Some(&codes) };
+    let paths = Paths::app();
+    // Found already for these same bills, definitions and model: only the definitions step runs
+    // (quick; it answers what the window keeps), nothing is scored again and no job shows. A run
+    // for the same work already going is attached to below instead.
+    if !jobs::is_running(&key)
+        && let Ok(added) = define_issues(tags, own, started)
+        && audit_cache::is_current(&inputs, &paths)
+    {
+        return Ok(added.to_string());
+    }
     let spec = Spec {
         kind: "tag",
-        key: format!("tag:{code}|{}|{}", tags.join(","), {
-            // Two different issues of their own words are different work.
-            let mut o: Vec<_> = own.iter().filter(|(k, _)| tags.contains(k)).map(|(k, v)| format!("{k}={v}")).collect();
-            o.sort();
-            o.join(";")
-        }),
+        key,
         title: match code {
             "chi" => "Finding Chicago council matters on your issues".into(),
             "usa" => "Finding your bills in Congress".into(),
@@ -553,7 +581,12 @@ pub(crate) fn tag_job(app: &Host, code: &str, tags: &[String], own: &HashMap<Str
         steps: vec!["Finding your bills"],
         retry: Some(Retry::Tag { code: code.into(), tags: tags.to_vec(), own: own.clone() }),
     };
-    jobs::run(app, spec, |ctx| tag_inner(ctx, code, tags, own, started).map(|v| v.to_string()))
+    jobs::run(app, spec, |ctx| {
+        let added = tag_inner(ctx, code, tags, own, started)?;
+        // The tag files as this run left them: the next ask with nothing changed skips the scoring.
+        audit_cache::mark_current(&inputs, &paths);
+        Ok(added.to_string())
+    })
 }
 
 // The `logs | tag` children of running `my_tag` calls, so `my_cancel` can stop them when the

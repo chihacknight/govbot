@@ -45,6 +45,8 @@
 
   type Props = {
     jurisdictions: { code: string; name: string; have: boolean }[];
+    /** The Data list has been read (or failed): `jurisdictions` says what is downloaded. */
+    listed?: boolean;
     download: (code: string) => Promise<string>;
     progress: (code: string) => string | undefined;
     claude: boolean;
@@ -52,7 +54,7 @@
     /** Open Settings > You, where the place and issues are chosen. */
     toSettings: () => void;
   };
-  let { jurisdictions, download, progress, claude, onconnect, toSettings }: Props = $props();
+  let { jurisdictions, listed = true, download, progress, claude, onconnect, toSettings }: Props = $props();
 
   /** A card's issue rows hand their tagging to Claude for the bills the card counts. */
   function improveFor(audit: Audit, office: string) {
@@ -64,7 +66,7 @@
 <ConnectBanner connected={claude} {onconnect} />
 
 <!-- The setup's work and the dashboard; where you live and your issues are chosen in Settings > You. -->
-<MyPoliticians {jurisdictions} {download} {progress} {claude} {toSettings}>
+<MyPoliticians {jurisdictions} {listed} {download} {progress} {claude} {toSettings}>
   {#snippet dashboard(audit: Audit, issues: string[], open: (b: BillRef) => void)}
     <!-- startRanking only queues work (in a microtask), so reading it here is safe; an unread
          {@const} would never run. -->

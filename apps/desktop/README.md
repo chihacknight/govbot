@@ -186,9 +186,18 @@ they care about, read from data on this computer.
   with its citation; a bill opens in the Explorer's panel. Each visit first runs
   `govbot issues --add` (`my_issues`): when the built-in definitions changed (`presets`), the
   bills are scored again while the last look stays up.
+- **Kept answers** (`src-tauri/src/audit_cache.rs`): the audit, each chamber's ranking and each
+  finished `my_tag` are kept in `~/.govbot/cache/audit/` with a stamp of everything they read
+  (the ask; the govbot CLI and app version; each asked issue's block of `govbot.yml`; the commit of
+  each downloaded repo of the places read; the rosters, the model and the asked issues' tag files).
+  A visit or refresh with nothing changed shows the kept answer at once, with no progress list
+  and an "Up to date · counted …" line (`my_audit` / `my_chamber_audit` with `keptOnly` answer the
+  kept answer or ""); new data, an edited or tuned issue, another setup or a new govbot counts
+  again, only for the answers that read it. The window and the web view share it; a visit while
+  the same work runs still attaches to that job.
 - **Stored**: localStorage `govbot-my-politicians` (state, districts, issues, the person's own
   issue words, which setup was scored) and `govbot-my-politicians-audit` (the last audit). No
-  address, ever. Forget me (in Settings > You) clears both, stops running work (`my_cancel`), and takes
+  address, ever. Forget me (in Settings > You) clears both and the kept answers, stops running work (`my_cancel`), and takes
   the topics this tab added out of `govbot.yml` (`my_forget`, `govbot issues --remove`); topics that
   were there before stay. The tab remembers which topics it added in `govbot-my-politicians-added`.
   The tag files stay, and the confirmation says so.

@@ -26,6 +26,7 @@ use std::sync::{Arc, OnceLock};
 use crate::host::Host;
 use tauri::Manager;
 
+mod audit_cache;
 mod catalogs;
 #[cfg(test)]
 mod cli_contract;
@@ -1332,8 +1333,8 @@ commands! {
         async plain people::fetch_roster(code: String),
         async plain politicians::locate_address(address: String),
         async plain politicians::locate_ward(state: String, lower: String, upper: String, cd: String, lat: f64, lon: f64),
-        async host politicians::my_audit(state: String, lower: String, upper: String, cd: String, ward: Option<String>, tags: Vec<String>, journey_id: Option<String>),
-        async host politicians::my_chamber_audit(state: String, chamber: String, tags: Vec<String>, journey_id: Option<String>),
+        async host politicians::my_audit(state: String, lower: String, upper: String, cd: String, ward: Option<String>, tags: Vec<String>, journey_id: Option<String>, kept_only: Option<bool>),
+        async host politicians::my_chamber_audit(state: String, chamber: String, tags: Vec<String>, journey_id: Option<String>, kept_only: Option<bool>),
         sync plain politicians::my_chamber_cancel(),
         async host politicians::my_tag(code: String, tags: Vec<String>, own: std::collections::HashMap<String, String>, journey_id: Option<String>),
         async plain politicians::my_issues(tags: Vec<String>, own: std::collections::HashMap<String, String>),

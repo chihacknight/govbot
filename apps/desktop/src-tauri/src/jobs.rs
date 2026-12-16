@@ -469,6 +469,11 @@ where
     rx.recv_timeout(Duration::from_secs(10)).map_err(|_| "the job didn't start".to_string())
 }
 
+/// Whether work with this key is queued or running now (a request for it would attach).
+pub fn is_running(key: &str) -> bool {
+    reg().jobs.iter().any(|j| j.job.key == key && (j.job.state == "running" || j.job.state == "queued") && !j.ctx.cancelled())
+}
+
 #[tauri::command]
 pub fn jobs_list() -> Vec<Job> {
     let cutoff = now_ms().saturating_sub(3_600_000);
