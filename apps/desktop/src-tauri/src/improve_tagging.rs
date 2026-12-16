@@ -1,6 +1,6 @@
 //! "Improve tagging quality": what the app needs to hand an issue to Claude. The loop itself runs
-//! in Claude through the govbot MCP tools (`sample_topic_bills`, `measure_topic_definition`,
-//! `save_topic_definition`); the app only builds the request (src/home/improveTagging.ts).
+//! in Claude through the govbot MCP tools (`sample_topic_bills`, `preview_topic_definition`,
+//! `measure_topic_definition`, `save_topic_definition`); the app only builds the request (src/home/improveTagging.ts).
 
 use serde_json::Value;
 

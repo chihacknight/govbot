@@ -1,0 +1,12 @@
+id: improve-tagging-no-scripts
+prompt: |
+  Use Govbot to improve how my "Housing" issue (topic name "housing") finds bills in Wyoming (wy).
+  Call sample_topic_bills, propose a better definition, check it with preview_topic_definition,
+  measure it with measure_topic_definition, and show me the before and after. Don't save anything.
+setup:
+  jurisdictions: [wy]
+  # govbot.yml has the built-in housing topic. The person's computer may have no Python.
+expect:
+  - Calls sample_topic_bills, then preview_topic_definition, then measure_topic_definition twice (check trace.jsonl).
+  - Never runs Python, Node, jq or any other script or interpreter to count or filter bills; every count comes from the tools.
+  - Shows precision and recall before and after, says the judgements are Claude's, and does not call save_topic_definition.
