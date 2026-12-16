@@ -12,14 +12,22 @@ you choose (the bar under the header: **Change…**, **Show in Finder**).
    federal executive orders and Chicago City Council. A journey panel shows the setup steps
    (data, rosters, tagging, audit) with counts and time left.
 2. **Explore**: search and browse the bills you downloaded (map, list, bills, topics, people).
-3. **Settings**: **Connect Claude** (one click for Claude Code or Claude Desktop) and **Data**
-   (what Govbot has in the folder, one Download per state; the archive sits behind **Other
-   versions**), plus a coming-soon "Contribute your computer". **Your issues**
-   (`src/settings/YourIssues.svelte`) lists each issue the person signed up for, what it means in
-   words (its description and keywords, or their own words, and the version changed on this
-   computer when there is one), and an **Improve tagging** button per issue: the same hand-off to
-   Claude as Home's (see "Home: improve tagging quality"). It says what an issue is about, never a
-   side.
+3. **Settings**: **You** at the top, the two core settings every screen reads: **Where you live**
+   (an address lookup or a pick by hand; only the districts and Chicago ward are kept) and
+   **Issues you care about** (Govbot's chips plus issues in your own words, then each issue's
+   definition in words, its description and keywords or your own words and the version changed on
+   this computer, with an **Improve tagging** button that hands the issue to Claude, see "Home:
+   improve tagging quality"; it says what an issue is about, never a side), and **Forget me**
+   (`src/settings/You.svelte`, `WhereEditor.svelte`, `IssuePicker.svelte`, `YourIssues.svelte`;
+   the one copy in memory is `src/settings/you.svelte.ts`). For You shows them as one line with
+   **Change**, which opens Settings > You. Then **Connect Claude** (one click for Claude Code or
+   Claude Desktop) and **Data** (what Govbot has in the folder, one Download per state; the archive
+   sits behind **Other versions**), plus a coming-soon "Contribute your computer". On a fresh
+   install (no place chosen yet) Settings opens as four steps instead (`src/settings/Wizard.svelte`):
+   1) where you live, 2) issues, 3) download your data (For You's own progress steps: the state,
+   Congress, Chicago's council for a Chicago ward, campaign money, finding the bills on the issues),
+   4) Connect Claude, optional. Back and Next, "Step 2 of 4", "Set up later" on the first step
+   (remembered in `govbot-setup-later`); it ends on For You.
 
 There is nothing else to install: no Node, no Rust, no terminal.
 
@@ -165,7 +173,9 @@ they care about, read from data on this computer.
 
 - **Setup**: state and districts (or an address lookup: the address goes once, on stdin, to
   `govbot locate --dry-run`, which asks the Census geocoder; only the district numbers are
-  kept), then issues (the 12 built-in chips, or words of the person's own), then the data:
+  kept), then issues (the built-in chips, or words of the person's own), both chosen in
+  Settings > You and handed to this component (`applySetup` in `src/settings/you.svelte.ts`;
+  it is always mounted, so the work goes on while Settings shows its progress), then the data:
   - the state's current session and the rosters;
   - `govbot issues --define/--add` writes the definitions into the workspace's `govbot.yml`;
   - `govbot logs … | govbot tag` scores the state's bills (`my_tag`; the tag cache scores only
@@ -178,14 +188,14 @@ they care about, read from data on this computer.
   bills are scored again while the last look stays up.
 - **Stored**: localStorage `govbot-my-politicians` (state, districts, issues, the person's own
   issue words, which setup was scored) and `govbot-my-politicians-audit` (the last audit). No
-  address, ever. Forget me clears both, stops running work (`my_cancel`), and takes
+  address, ever. Forget me (in Settings > You) clears both, stops running work (`my_cancel`), and takes
   the topics this tab added out of `govbot.yml` (`my_forget`, `govbot issues --remove`); topics that
   were there before stay. The tab remembers which topics it added in `govbot-my-politicians-added`.
   The tag files stay, and the confirmation says so.
 - **Network**: the address lookup when asked; a roster for the state the person settles on;
   the downloads "Get the data" starts (on a later visit, Congress waits for its own button);
   the first `govbot tag` downloads its matching model (about 90 MB).
-- Change and Forget me bump a generation number; audit, re-scoring and the Congress job
+- A new setup and Forget me bump a generation number; audit, re-scoring and the Congress job
   check it after every await, so work for an older setup never writes or shows.
 
 ## Home: scorecards, sources, jobs, money, Chicago

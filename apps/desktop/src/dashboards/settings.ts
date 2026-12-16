@@ -1,4 +1,4 @@
-// What the bridge's `settings` carries, from what For You saved on this computer (`Mine`): the
+// What the bridge's `settings` carries, from Settings > You (`Mine`, src/settings/you.svelte.ts): the
 // state and its districts as OCD ids, and the chosen issues by slug and label. Never the address
 // (it isn't saved), and only Govbot's own issue chips: an issue of one's own is named by what the
 // person typed (its slug is their words), so it stays on this computer.

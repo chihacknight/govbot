@@ -19,7 +19,9 @@
   import { size, when } from "../format.ts";
   import FecKey from "../home/FecKey.svelte";
   import WebView from "../settings/WebView.svelte";
-  import YourIssues from "../settings/YourIssues.svelte";
+  import You from "../settings/You.svelte";
+  import Wizard from "../settings/Wizard.svelte";
+  import { putOffSetup, setupLater, you } from "../settings/you.svelte.ts";
   import { aboutLines, type Versions } from "../aboutVersions";
   import { dashIdOf, dashScreen, readListing, screenAfterList, tabMove, type Dashboard, type Listing, type Screen } from "../dashboards";
   import ConfirmRemove from "../dashboards/ConfirmRemove.svelte";
@@ -98,6 +100,8 @@
   type Jurisdiction = { code: string; name: string; kind: string; parts: Part[] };
 
   let status = $state<Status | null>(null);
+  /** Govbot is connected to Claude Desktop or Claude Code. */
+  const claudeConnected = $derived(["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? ""));
   let setupError = $state("");
   let busy = $state<string | null>(null); // which action is running
   let message = $state<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -106,7 +110,9 @@
   // Home (audit your politicians), the Explorer, or Settings (Connect Claude, Data, the old
   // Home). A tile's Explore button opens the Explorer on that jurisdiction; a finished
   // download offers it.
-  let screen = $state<Screen>("home");
+  // A fresh install (no place chosen yet) opens on Settings as the step-by-step setup.
+  let wizard = $state(!you.mine && !setupLater());
+  let screen = $state<Screen>(you.mine || setupLater() ? "home" : "settings");
   // Installed dashboards (<workspace>/dashboards/*/dashboard.json), one tab each.
   let dashList = $state<Listing>({ dashboards: [], problems: [] });
   let dashNote = $state("");
@@ -242,6 +248,24 @@
     await settingsAt("data");
     // The map's button is gone: focus goes to the filter that now names the jurisdiction.
     if (j) filterBox?.focus();
+  }
+  /** For You's Change (or its first-time button): Settings > You, or the setup steps when nothing is chosen yet. */
+  async function toYou() {
+    if (!you.mine) {
+      putOffSetup(false);
+      wizard = true;
+      scrollTarget = "top";
+      screen = "settings";
+      return;
+    }
+    await settingsAt("you");
+    document.getElementById("you-h")?.focus({ preventScroll: true });
+  }
+  function endWizard(later: boolean) {
+    if (later) putOffSetup(true);
+    wizard = false;
+    scrollTarget = "top";
+    screen = "home";
   }
   let filterBox = $state<HTMLInputElement | null>(null);
   let libraryError = $state("");
@@ -790,12 +814,13 @@
           const line = working[`${code}:current`];
           return line && (downloadProgress(line)?.label ?? line);
         }}
-        claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
+        claude={claudeConnected}
         onconnect={async () => {
           await settingsAt("claude");
           // Focus goes where the eye goes: the Connect Claude heading, not the page body.
           document.getElementById("claude-h")?.focus({ preventScroll: true });
         }}
+        toSettings={toYou}
       />
       </Needs>
     </div>
@@ -814,6 +839,14 @@
           <DashboardTab dash={shownDash} reloads={dashReloads[shownDash.id] ?? 0} checking={!!dashChecking[shownDash.id]} {theme} />
         </Needs>
       {/key}
+    {:else if screen === "settings" && wizard}
+      <Wizard
+        jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
+        connected={claudeConnected}
+        claude={claudeCards}
+        onfinish={() => endWizard(false)}
+        onlater={() => endWizard(true)}
+      />
     {:else if screen === "settings"}
     <div class="hero">
       <div>
@@ -825,6 +858,15 @@
       </div>
       <img class="mascot" src={mascot} alt="The Govbot robot waving, in a baseball cap" />
     </div>
+
+    <section id="you" aria-labelledby="you-h">
+      <You
+        jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
+        claude={claudeConnected}
+        onsetup={() => { putOffSetup(false); wizard = true; window.scrollTo(0, 0); }}
+        toHome={() => (screen = "home")}
+      />
+    </section>
 
     <section class="folder" aria-labelledby="folder-h">
       <div class="folder-main">
@@ -851,13 +893,6 @@
       <p class={folderMessage?.kind === "ok" ? "note ok" : "sr"} role="status">{folderMessage?.kind === "ok" ? folderMessage.text : ""}</p>
     </section>
 
-    <section id="issues" aria-labelledby="your-issues-h">
-      <YourIssues
-        jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
-        claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
-        toHome={() => (screen = "home")}
-      />
-    </section>
 
     <section id="claude">
       <div class="section-head">
@@ -867,42 +902,7 @@
         </div>
       </div>
 
-      <div class="cards">
-        {#each CLIENTS as c (c.key)}
-          {@const s = status?.[c.key]}
-          {@const v = s ? view(c, s) : null}
-          <article class="card">
-            <div class="card-head">
-              <h3>{c.title}</h3>
-              <span class="pill {v?.tone ?? ''}">{v ? v.pill : "Checking…"}</span>
-            </div>
-            <p>{c.blurb}</p>
-            {#if v?.note}
-              <p class="small">{v.note}</p>
-            {/if}
-            {#each s?.warnings ?? [] as w}
-              <p class="small warn">{w}</p>
-            {/each}
-            {#if v?.actions.length}
-              <div class="card-actions">
-                {#each v.actions as a (a.label)}
-                  {#if "href" in a}
-                    <a class="{a.kind} button" href={a.href} target="_blank" rel="noopener">{a.label}</a>
-                  {:else}
-                    <button class={a.kind} disabled={busy !== null} onclick={() => run(c, a)}>
-                      {busy === c.key && "command" in a ? "Working…" : a.label}
-                    </button>
-                  {/if}
-                {/each}
-              </div>
-            {/if}
-          </article>
-        {/each}
-      </div>
-
-      {#if message}
-        <p class="note {message.kind}" role="status">{message.text}</p>
-      {/if}
+      {@render claudeCards()}
 
       <div class="try">
         <h3>Then paste a prompt into Claude</h3>
@@ -1073,6 +1073,45 @@
   bind:active={linkOpen}
 />
 
+{#snippet claudeCards()}
+      <div class="cards">
+        {#each CLIENTS as c (c.key)}
+          {@const s = status?.[c.key]}
+          {@const v = s ? view(c, s) : null}
+          <article class="card">
+            <div class="card-head">
+              <h3>{c.title}</h3>
+              <span class="pill {v?.tone ?? ''}">{v ? v.pill : "Checking…"}</span>
+            </div>
+            <p>{c.blurb}</p>
+            {#if v?.note}
+              <p class="small">{v.note}</p>
+            {/if}
+            {#each s?.warnings ?? [] as w}
+              <p class="small warn">{w}</p>
+            {/each}
+            {#if v?.actions.length}
+              <div class="card-actions">
+                {#each v.actions as a (a.label)}
+                  {#if "href" in a}
+                    <a class="{a.kind} button" href={a.href} target="_blank" rel="noopener">{a.label}</a>
+                  {:else}
+                    <button class={a.kind} disabled={busy !== null} onclick={() => run(c, a)}>
+                      {busy === c.key && "command" in a ? "Working…" : a.label}
+                    </button>
+                  {/if}
+                {/each}
+              </div>
+            {/if}
+          </article>
+        {/each}
+      </div>
+
+      {#if message}
+        <p class="note {message.kind}" role="status">{message.text}</p>
+      {/if}
+{/snippet}
+
 {#snippet partStatus(j: Jurisdiction, p: Part, isMain: boolean)}
   {@const k = key(j, p)}
   {@const what = p.part === "archive" ? "Earlier sessions" : p.label === "All sessions, kept up to date" ? "All sessions" : `${p.label} session`}
@@ -1181,10 +1220,9 @@
   .top.mac {
     padding-left: 100px;
   }
+  /* Solid, not glass: page text scrolling under a see-through bar was hard to read. */
   .top.scrolled {
-    background: color-mix(in srgb, var(--gb-bg) 86%, transparent);
-    backdrop-filter: var(--app-glass-blur);
-    -webkit-backdrop-filter: var(--app-glass-blur);
+    box-shadow: 0 1px 0 var(--gb-border);
   }
   .hero {
     display: flex;
