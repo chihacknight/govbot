@@ -10,7 +10,7 @@
   import { openUrl } from "../transport.ts";
   import { jobs } from "../jobs.svelte";
   import { live } from "../jobs.ts";
-  import { MINE_KEY, readMine } from "../politicians/mine.ts";
+  import { you } from "../settings/you.svelte.ts";
   import { installKey, needsLine, requestCatalogUrl, type Need } from "./needs.ts";
 
   type Props = {
@@ -59,8 +59,8 @@
   let reads = 0;
   async function read() {
     const mine = ++reads;
-    // Where the person lives, as For You saved it: only its state, and only to name the catalog.
-    const state = readMine(localStorage.getItem(MINE_KEY))?.state ?? null;
+    // Where the person lives, from Settings > You: only its state, and only to name the catalog.
+    const state = you.mine?.state ?? null;
     if (afterPlace && !state) {
       void apply([]);
       return;
@@ -85,6 +85,7 @@
   // Read when the tab comes on screen and whenever a job ends (an install, a removal).
   $effect(() => {
     void ended;
+    void you.mine?.state;
     if (shown) void read();
   });
 

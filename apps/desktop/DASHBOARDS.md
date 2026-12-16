@@ -42,6 +42,14 @@ Schema: `schemas/govbot.dashboard.schema.json`.
 The header reads: **For You | Explore | one tab per installed dashboard | +**, and a **gear**
 (`aria-label` "Settings") on the right that opens Settings. Tabs show the manifest `name`.
 
+- **The core settings.** Where the person lives (districts, never an address) and their issues
+  are chosen in one place, **Settings > You** (`src/settings/You.svelte`, kept in
+  `src/settings/you.svelte.ts`, saved in localStorage `govbot-my-politicians`). For You, the
+  Explorer (its first place) and every dashboard's `settings` read them from there; a saved change
+  sends listening dashboards the `settings` event. A fresh install (no place yet) opens Settings
+  as four steps: where you live, issues, download your data (For You's own progress steps), and
+  Connect Claude (optional); "Set up later" leaves it for the normal page.
+
 - **Listing.** The host command `dashboards_list` reads `<workspace>/dashboards/*/dashboard.json`
   and returns `{ dashboards: [{ id, name, version, description, icon }], problems: [{ folder, message }] }`.
   A folder is a tab only if `id` equals the folder name exactly (no trimming) and matches the id
@@ -85,8 +93,8 @@ For You and Explore are Svelte tabs, not folders, but each has a manifest like a
 - **Needs.** `dashboard_needs(dashboard, state?)` returns `[{ id, title, install }]`, the required
   catalogs not on this computer (`install` is the id Install adds, or null when the person must
   choose a state). `src/dashboards/Needs.svelte` shows "Needs: ..." with Install: in place of
-  Explore, and above For You once the person has said where they live (before that, For You's
-  own setup asks, and gets the data). A folder dashboard gets the same, in place of the
+  Explore, and above For You once the person has said where they live (before that, For You
+  sends them to Settings > You, and its setup gets the data). A folder dashboard gets the same, in place of the
   dashboard, before its page loads. `scripts/test_builtin_manifests.py` checks the two manifests.
 - **Request a catalog.** In "Needs" and in Settings' Saved data catalogs: a GitHub issue
   (`.github/ISSUE_TEMPLATE/catalog-request.md`), opened in the person's browser, filled in with the

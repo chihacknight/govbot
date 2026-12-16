@@ -32,11 +32,11 @@ test("a card is new, current, has an update, or is not Govbot's to replace", () 
 });
 
 test("the card says what the dashboard can see of the person, and when Govbot holds it back", () => {
-  assert.match(seesLine(item()), /^It can see the state and districts you chose in For You and the issues you picked\. It can also tell which data catalogs are on this computer\. It never gets your address/);
+  assert.match(seesLine(item()), /^It can see the state and districts you chose in Settings and the issues you picked\. It can also tell which data catalogs are on this computer\. It never gets your address/);
   assert.match(seesLine(item({ listens: ["issues"] })), /^It can see the issues you picked\./);
   assert.match(seesLine(item({ listens: [] })), /^It is not shown your districts or issues\. It can also tell which data catalogs/);
   const held = seesLine(item({ withheld: true }));
-  assert.match(held, /^It asks for the state and districts you chose in For You and the issues you picked, but on this computer Govbot does not show them/);
+  assert.match(held, /^It asks for the state and districts you chose in Settings and the issues you picked, but on this computer Govbot does not show them/);
   assert.doesNotMatch(held, /It can see the state/);
 });
 

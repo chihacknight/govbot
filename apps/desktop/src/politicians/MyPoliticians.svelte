@@ -1,13 +1,15 @@
 <script lang="ts">
-  // My Politicians: where you live (districts, never an address), what you care about, the
-  // data for it, then a card per politician and a feed of what they did on your issues.
-  // Everything is read from this computer. Network calls happen only on the person's word: the
-  // address lookup when they ask for it (src-tauri/src/politicians.rs), the rosters for the state
-  // they settle on, and the downloads they start with "Get the data" (Congress included; on a
-  // later visit Congress waits for its own button).
+  // My Politicians: the data for where you live and what you care about, then a card per
+  // politician and a feed of what they did on your issues. Where and what are chosen in
+  // Settings > You (src/settings/, saved in you.svelte.ts); this component does the work for
+  // the saved setup (getting the data, scoring the bills, the audit) and is always mounted, so
+  // that work keeps going while Settings shows its progress. Everything is read from this
+  // computer. Network calls happen only on the person's word: the rosters for the state they
+  // settle on, and the downloads a saved setup starts (Congress included; on a later visit
+  // Congress waits for its own button).
   //
   // Anything that runs for a while (audit, re-scoring, the Congress job) checks `gen` after it
-  // awaits: Change and Forget me bump it, so work for an older setup never writes or shows.
+  // awaits: a new setup and Forget me bump it, so work for an older setup never writes or shows.
   import { plainNotes } from "../home/notes.ts";
   import { coverageSections } from "../home/coverage.ts";
   import Sources from "../home/Sources.svelte";
@@ -15,7 +17,7 @@
   import JourneyPanel from "../home/JourneyPanel.svelte";
   import type { StepDef } from "../home/journey.ts";
   import { chicagoSteps } from "./chicagoSteps.ts";
-  import { NO_WARD, wardPlan } from "./chicagoWard.ts";
+  import { NO_WARD } from "./chicagoWard.ts";
   import { fecStep } from "../home/fecStep.ts";
   import { clock, fecKey, fecRun } from "../home/fec.svelte.ts";
   import { hasFec } from "../home/money.ts";
@@ -25,9 +27,10 @@
   import { tick, type Snippet } from "svelte";
   import BillPanel from "../explorer/BillPanel.svelte";
   import type { BillRef } from "../explorer/explorer.ts";
-  import type { Person, Roster } from "../explorer/people.ts";
   import { day, FEED_LABEL, billRef, byOffice, coverageLine, gaps, matchNote, readAudit, sourceLine, type Audit } from "./audit.ts";
-  import { ISSUES, MINE_KEY, chipText, OURS_KEY, definitionsChanged, mergeOurs, fromLocate, issueTag, ownOf, pickSeat, presetsOf, readMine, sameIssues, scoredKey, seats, tagProgress, sameWhere, saveBlocker, whatChanged, type Mine } from "./mine.ts";
+  import { chipText, OURS_KEY, definitionsChanged, mergeOurs, ownOf, presetsOf, sameIssues, scoredKey, tagProgress, sameWhere, whatChanged, type Mine } from "./mine.ts";
+  import { loadRosters } from "./rosters.svelte.ts";
+  import { handleSetup, saveMine, you, type PendingWard } from "../settings/you.svelte.ts";
   import { congress, getCongress, resetCongress } from "./congress.svelte.ts";
 
   type Props = {
@@ -42,201 +45,27 @@
     /** Home's own cards (scorecards, recommended updates) in place of this tab's, given the
      *  audit, the person's issues and a way to open a bill in the panel. */
     dashboard?: Snippet<[Audit, string[], (b: BillRef) => void]>;
+    /** Open Settings > You, where the place and issues are chosen. */
+    toSettings: () => void;
   };
-  let { jurisdictions, download, progress, claude, dashboard }: Props = $props();
+  let { jurisdictions, download, progress, claude, dashboard, toSettings }: Props = $props();
 
-  const saved = readMine(localStorage.getItem(MINE_KEY));
-  let mine = $state<Mine | null>(saved);
-  type Step = "where" | "issues" | "get" | "done";
-  let step = $state<Step>(saved ? "get" : "where");
-  // The setup being filled in; saved only when it's finished.
+  const saved = you.mine;
+  /** The saved setup (Settings > You's single copy). */
+  const mine = $derived(you.mine);
+  // "none": nothing chosen yet; "get": getting the data for `draft`; "done": the dashboard.
+  type Step = "none" | "get" | "done";
+  let step = $state<Step>(saved ? "get" : "none");
+  // The setup being worked on; saved (you.mine) only when its data is here.
   let draft = $state<Mine>(saved ? { ...saved } : { state: "", lower: "", upper: "", cd: "", issues: [] });
 
-  const states = $derived(jurisdictions.filter((j) => /^[a-z]{2}$/.test(j.code)).sort((a, b) => a.name.localeCompare(b.name)));
   const haveCode = (code: string) => !!jurisdictions.find((j) => j.code === code)?.have;
   const nameOf = (code: string) => jurisdictions.find((j) => j.code === code)?.name ?? code.toUpperCase();
 
-  // Rosters: the state's and Congress's, read from this computer, downloaded once if missing.
-  let rosters = $state.raw<Record<string, Person[]>>({});
-  let rosterError = $state("");
-  let rosterBusy = $state(false);
-  async function readRoster(code: string): Promise<Person[] | null> {
-    const text = await invoke<string | null>("people_roster", { code });
-    return text ? (JSON.parse(text) as Roster).people : null;
-  }
-  // One roster download at a time: each also writes Congress's list, and two at once (typing
-  // "Illinois" passes through Idaho) trip over each other's files.
-  let fetching: Promise<unknown> = Promise.resolve();
-  function fetchRoster(code: string): Promise<unknown> {
-    const next = fetching.then(() => invoke("fetch_roster", { code }));
-    fetching = next.catch(() => {});
-    return next;
-  }
-  async function loadRosters(code: string) {
-    rosterError = "";
-    rosterBusy = true;
-    try {
-      let st = await readRoster(code);
-      let us = await readRoster("us");
-      if (!st || !us) {
-        await fetchRoster(code).catch((e) => {
-          throw new Error(`Couldn't download the list of who holds each seat: ${e}`);
-        });
-        st = await readRoster(code);
-        us = await readRoster("us");
-      }
-      if (!st) throw new Error(`Govbot doesn't have a list of ${nameOf(code)}'s legislators yet, so it can't tell who holds each seat. Pick another state, or try again later.`);
-      rosters = { ...rosters, [code]: st, us: us ?? [] };
-    } catch (e) {
-      // A state passed through on the way to another one doesn't get to show an error.
-      if (code === draft.state) rosterError = String(e);
-    } finally {
-      rosterBusy = false;
-    }
-  }
-  $effect(() => {
-    // After a pause, so arrowing through the state list doesn't download a roster per state.
-    if ((step !== "where" && step !== "issues") || !draft.state || rosters[draft.state]) return;
-    const code = draft.state;
-    const t = setTimeout(() => void loadRosters(code), 600);
-    return () => clearTimeout(t);
-  });
-
-  const lowerSeats = $derived(rosters[draft.state] ? seats(rosters[draft.state], "lower") : []);
-  const upperSeats = $derived(rosters[draft.state] ? seats(rosters[draft.state], "upper") : []);
-  const cdSeats = $derived(rosters.us ? seats(rosters.us, "lower", draft.state) : []);
-  // A chamber with no seats in the roster (Nebraska has one house; DC none) isn't asked for.
-  const rosterReady = $derived(!!rosters[draft.state] && !rosterBusy);
-  const whereDone = $derived(
-    !!draft.state && rosterReady && (!!draft.lower || !lowerSeats.length) && (!!draft.upper || !upperSeats.length) && (!!draft.cd || !cdSeats.length),
-  );
-
-  // Where you live, as one box: open while it's being filled in, then a result line with (Change).
-  // Collapsed again as soon as every district is known.
-  let whereEditing = $state(!saved);
-  let issuesOpen = $state(!saved);
-  let lookupFound = $state(false);
-  let wasDone = false;
-  $effect(() => {
-    const d = whereDone;
-    if (d && !wasDone) whereEditing = false;
-    wasDone = d;
-  });
-  const whereShown = $derived(!whereEditing && (whereDone || (!!mine && sameWhere(mine, draft))));
-  const changed = $derived(whatChanged(mine, draft, haveCode(draft.state)) !== "nothing");
-  const blocker = $derived(
-    saveBlocker({
-      stateName: nameOf(draft.state),
-      state: draft.state,
-      editing: !!mine,
-      placeSaved: !!mine && sameWhere(mine, draft),
-      changed,
-      rosterBusy,
-      rosterReady,
-      rosterError: !!rosterError,
-      seats: { lower: lowerSeats.length, upper: upperSeats.length, cd: cdSeats.length },
-      picked: { lower: !!draft.lower, upper: !!draft.upper, cd: !!draft.cd },
-      issues: draft.issues.length,
-    }),
-  );
-
-  // The address lookup: the click is the consent; the text is dropped once it's answered.
-  let address = $state("");
-  let wardNearLine = $state(false);
-  let wardNote = $state("");
   /** A Chicago address whose ward waits for the Chicago data download (never saved). */
-  let pendingWard = $state<{ lower: string; upper: string; cd: string; lat: number; lon: number } | null>(null);
+  let pendingWard = $state<PendingWard | null>(null);
   /** The Chicago data came down this session (jurisdictions may not say so yet). */
   let chiFetched = false;
-  let looking = $state(false);
-  let lookupError = $state("");
-  let lookupNote = $state("");
-  let lookupStatus = $state("");
-  async function lookUp() {
-    looking = true;
-    lookupStatus = "Looking up…";
-    lookupError = "";
-    lookupNote = "";
-    try {
-      const got = fromLocate(await invoke<string>("locate_address", { address }));
-      if (!got) throw new Error("the lookup's answer couldn't be read");
-      // The state list may still be loading (a first run): only a loaded list can say "not here".
-      if (states.length && !states.some((s) => s.code === got.state)) throw new Error(`Govbot doesn't have ${got.state.toUpperCase()} yet`);
-      const sameState = got.state === draft.state;
-      if (!rosters[got.state]) {
-        lookupStatus = `Getting ${nameOf(got.state)}'s list of officials…`;
-        await loadRosters(got.state);
-        if (!rosters[got.state]) throw new Error(rosterError.replace(/^Error: /, "") || `Couldn't get ${nameOf(got.state)}'s list of officials.`);
-      }
-      const st = rosters[got.state] ?? [];
-      const us = rosters.us ?? [];
-      // The roster's spelling of each district; one the lookup didn't find keeps the person's pick.
-      const found = {
-        lower: pickSeat(got.lower, seats(st, "lower")),
-        upper: pickSeat(got.upper, seats(st, "upper")),
-        cd: pickSeat(got.cd, seats(us, "lower", got.state)),
-      };
-      draft = {
-        ...draft,
-        state: got.state,
-        lower: found.lower || (sameState ? draft.lower : ""),
-        upper: found.upper || (sameState ? draft.upper : ""),
-        cd: found.cd || (sameState ? draft.cd : ""),
-      };
-      // Chicago: the ward comes from the point, looked up on this computer; the point isn't kept.
-      draft.ward = undefined;
-      wardNearLine = false;
-      wardNote = "";
-      pendingWard = null;
-      if (got.point && got.state === "il") {
-        try {
-          const w = JSON.parse(await invoke<string>("locate_ward", { state: got.state, lower: draft.lower, upper: draft.upper, cd: draft.cd, lat: got.point.lat, lon: got.point.lon })) as { ward: string; near_line: boolean; note: string; map_missing?: boolean };
-          draft.ward = w.ward || undefined;
-          wardNearLine = w.near_line;
-          wardNote = w.note;
-          // A Chicago address, but the ward map (it ships in the Chicago data) isn't here yet: say so
-          // plainly; the setup downloads it as a step and finds the ward then. The point is kept
-          // in memory only, for that one lookup.
-          const plan = w.map_missing ? wardPlan(address, got.point) : null;
-          pendingWard = plan?.download ? { lower: draft.lower, upper: draft.upper, cd: draft.cd, lat: got.point.lat, lon: got.point.lon } : null;
-          if (plan) wardNote = plan.line;
-        } catch {
-          // A ward is a bonus; the districts above stand without it.
-        }
-      }
-      const missing = [
-        !found.lower && seats(st, "lower").length ? "State House" : "",
-        !found.upper && seats(st, "upper").length ? "State Senate" : "",
-        !found.cd && seats(us, "lower", got.state).length ? "U.S. House" : "",
-      ].filter(Boolean);
-      if (missing.length) {
-        lookupNote = `The lookup didn't find your ${missing.join(", ")} district${missing.length > 1 ? "s" : ""}: please pick ${missing.length > 1 ? "them" : "it"} below.`;
-      } else {
-        whereEditing = false;
-      }
-      lookupFound = true;
-      // Answered: the address is dropped. After an error it stays, so it can be tried again.
-      address = "";
-    } catch (e) {
-      lookupError = String(e).replace(/^Error: /, "");
-    } finally {
-      looking = false;
-    }
-  }
-
-  // Issues: chips plus free text, each a tag name.
-  let other = $state("");
-  function toggle(tag: string) {
-    draft.issues = draft.issues.includes(tag) ? draft.issues.filter((t) => t !== tag) : [...draft.issues, tag];
-  }
-  function addOther() {
-    const t = issueTag(other);
-    if (t && !draft.issues.includes(t)) {
-      draft.issues = [...draft.issues, t];
-      if (!(ISSUES as readonly string[]).includes(t)) draft.own = { ...draft.own, [t]: other.trim().slice(0, 200) };
-    }
-    other = "";
-  }
 
   // Getting the data: the state's current session, the rosters, then the state's bills scored
   // for the issues. Congress follows on the dashboard (congress.svelte.ts), so the state's
@@ -268,13 +97,15 @@
     const code = draft.state;
     if (!haveCode(code)) {
       const problem = await download(code);
+      if (g !== gen) return; // a newer setup took over (it owns `getting` now)
       if (problem) {
         getError = `${nameOf(code)}: ${problem}`;
         getting = false;
         return;
       }
     }
-    await loadRosters(code);
+    await loadRosters(code, nameOf(code));
+    if (g !== gen) return;
     try {
       const answer = JSON.parse(await invoke<string>("my_tag", { code, tags: draft.issues, own: ownOf(draft), journeyId: journeyOf(draft) }));
       noteOurs(f, answer);
@@ -282,7 +113,8 @@
       draft.presets = presetsOf(answer);
       tagDone = { ...tagDone, [code]: true };
     } catch (e) {
-      if (g === gen) getError = `Finding ${nameOf(code)}'s bills on your issues: ${e}`;
+      if (g !== gen) return;
+      getError = `Finding ${nameOf(code)}'s bills on your issues: ${e}`;
       getting = false;
       return;
     }
@@ -322,19 +154,20 @@
       if (g !== gen) return;
       if (w.map_missing) throw new Error("the ward map isn't in the download");
       setup.ward = w.ward || undefined;
-      wardNearLine = w.near_line;
-      wardNote = w.ward ? w.note : NO_WARD;
+      you.wardNearLine = w.near_line;
+      you.wardNote = w.ward ? w.note : NO_WARD;
       pendingWard = null;
     } catch (e) {
-      wardNote = `Couldn't get the Chicago data (${String(e).replace(/^Error: /, "")}), so your ward isn't found yet. Use Retry in the list below.`;
+      you.wardNote = `Couldn't get the Chicago data (${String(e).replace(/^Error: /, "")}), so your ward isn't found yet. Use Retry in the list below.`;
     }
   }
   async function chicagoThenFinish() {
     getting = true;
     const g = gen;
     await tagChicago(g, draft);
+    if (g !== gen) return;
     getting = false;
-    if (g === gen) finish(true);
+    finish(true);
   }
   $effect(() => {
     // A returning person whose data is all here goes straight to the dashboard.
@@ -384,8 +217,7 @@
       if (g !== gen) return;
       const next: Mine = { ...m, presets: presetsOf(got) ?? presetsOf(answer) };
       next.scored = scoredKey(next);
-      localStorage.setItem(MINE_KEY, JSON.stringify(next));
-      mine = next;
+      saveMine(next);
       void runAudit(next);
     } catch {
       // The last look stays; the next visit tries again.
@@ -400,8 +232,9 @@
   $effect(() => {
     // Done: the cards fill in from a fresh audit.
     if (mine && congressPending && congress.phase === "done" && congress.key === scoredKey(mine)) {
-      mine = { ...mine, congress: congress.key };
-      void runAudit(mine);
+      const next = { ...mine, congress: congress.key };
+      saveMine(next);
+      void runAudit(next);
     }
   });
   const congressAsk = $derived(congressPending && !congressAuto && congress.phase === "idle");
@@ -428,6 +261,7 @@
   /** Stop everything running for the current setup: it finishes without writing or showing. */
   function stopWork() {
     gen++;
+    getting = false; // the old run returns at its next check; a new one may start
     auditRun++;
     auditing = false;
     refreshing = false;
@@ -439,10 +273,9 @@
    *  check can be skipped. */
   function finish(fresh: boolean) {
     stopWork();
-    forgetError = "";
+    you.forgetError = "";
     const m: Mine = { ...draft, lastViewed: new Date().toISOString() };
-    localStorage.setItem(MINE_KEY, JSON.stringify(m));
-    mine = m;
+    saveMine(m);
     audit = null;
     auditError = "";
     checked = fresh;
@@ -473,65 +306,50 @@
     void go("get");
     void getData();
   }
-  function change() {
-    // Opening the form stops nothing: a setup that ends up unchanged keeps what is running.
-    draft = { ...mine! };
+  /** Settings > You saved a place or issues (`setup`, with the ward still to find, if any). */
+  function apply(setup: Mine, pending: PendingWard | null) {
+    // The setup whose data is being got already: let it carry on.
+    if (step === "get" && getting && sameWhere(draft, setup) && sameIssues(draft, setup)) return;
+    draft = { ...setup };
+    pendingWard = pending;
     getError = "";
     tagDone = {};
     tagLine = {};
-    confirmForget = false; // a question about the old setup
-    whereEditing = false;
-    issuesOpen = false;
-    lookupFound = false;
-    lookupNote = "";
-    lookupError = "";
-    address = "";
-    void go("where");
+    save();
   }
-  /** Leave the form without writing anything. */
-  function cancelEdit() {
-    if (!mine) return;
-    draft = { ...mine };
-    lookupFound = false;
-    lookupNote = "";
-    lookupError = "";
-    address = "";
-    void go("done");
-  }
-  /** Back to the saved districts after starting to change them. */
-  function keepPlace() {
-    if (!mine) return;
-    draft = { ...draft, state: mine.state, lower: mine.lower, upper: mine.upper, cd: mine.cd, ward: mine.ward };
-    wardNearLine = false;
-    wardNote = "";
-    lookupFound = false;
-    lookupNote = "";
-    whereEditing = false;
-  }
+  handleSetup({
+    apply,
+    forget: () => forget(),
+    retry: () => {
+      if (step === "get" && !getting) void getData();
+    },
+  });
+  // What Settings shows of this work (the wizard's "Download your data" step).
+  $effect(() => {
+    you.defs = journeyDefs;
+    you.getting = step === "get";
+    you.error = getError && !getting ? getError : "";
+  });
   // Topics govbot added for this tab, remembered even when the setup changed meanwhile (Change),
   // but not once Forget me was asked for (`forgets`): that run's topics were removed already.
   let forgets = 0;
   function noteOurs(f: number, answer: unknown) {
     if (f === forgets) localStorage.setItem(OURS_KEY, JSON.stringify(mergeOurs(localStorage.getItem(OURS_KEY), answer)));
   }
-  let confirmForget = $state(false);
-  let forgetError = $state("");
   function forget() {
     stopWork();
     forgets++;
-    confirmForget = false;
     // The topics this tab added come out of govbot.yml (after the running work stopped; the
     // app waits for any definitions step still going). Tag files made for them stay.
     const saved = mergeOurs(localStorage.getItem(OURS_KEY), null);
     localStorage.removeItem(OURS_KEY);
-    forgetError = "";
+    you.forgetError = "";
     invoke<string>("my_forget", { saved }).catch((e) => {
-      forgetError = `Your setup is forgotten, but Govbot couldn't take your issues out of govbot.yml: ${e}`;
+      you.forgetError = `Your setup is forgotten, but Govbot couldn't take your issues out of govbot.yml: ${e}`;
     });
-    localStorage.removeItem(MINE_KEY);
+    saveMine(null);
     localStorage.removeItem(AUDIT_KEY);
     forgetRanks();
-    mine = null;
     audit = null;
     auditError = "";
     checked = false;
@@ -539,16 +357,12 @@
     draft = { state: "", lower: "", upper: "", cd: "", issues: [] };
     tagDone = {};
     tagLine = {};
-    address = "";
-    whereEditing = true;
-    issuesOpen = true;
-    lookupFound = false;
-    lookupError = "";
-    lookupNote = "";
+    pendingWard = null;
+    you.wardNote = "";
+    you.wardNearLine = false;
     getError = "";
-    other = "";
     feedShown = 20;
-    void go("where");
+    void go("none");
   }
 
   // The dashboard: one `govbot audit` per visit, read from this computer.
@@ -655,7 +469,7 @@
         parts: haveCode("usa") ? 1 : 2,
         partUnit: "parts",
         doing: (k) => (k.startsWith("tag:usa|") ? `Finding Congress's bills on ${issueWords(m.issues)}` : undefined),
-        already: !congressPending ? "ready" : undefined,
+        already: step === "done" && !congressPending ? "ready" : undefined, // a first setup: Congress comes after the state
         skip: congressAsk ? "waiting for you to ask" : undefined,
       },
     ];
@@ -714,7 +528,6 @@
   // dashboard then says so plainly rather than calling the card missing.
   const seatsGiven = $derived(mine ? { state_house: !!mine.lower, state_senate: !!mine.upper, us_house: !!mine.cd } : {});
   const announce = $derived.by(() => {
-    if (step === "where" && draft.state && rosterBusy) return `Reading who holds each seat in ${nameOf(draft.state)}.`;
     if (step === "get" && getting) {
       const st = nameOf(draft.state);
       return tagLine[draft.state] ? `Finding ${st}'s bills on your issues. This takes a few minutes.` : `Downloading ${st}'s bills.`;
@@ -735,135 +548,19 @@
 
 <div class="intro">
   <h1 bind:this={heading} tabindex="-1">
-    {step === "done" ? "Your politicians" : step === "get" ? "Getting your politicians" : mine ? "Change your setup" : "Audit your politicians"}
+    {step === "done" ? "Your politicians" : step === "get" ? "Getting your politicians" : "Audit your politicians"}
   </h1>
 </div>
 
-{#snippet wardBox()}
-  {#if draft.ward}
-    <p class="note ward">Chicago ward {draft.ward}, from the City of Chicago's ward map (<a href="https://data.cityofchicago.org/d/p293-wvbd" target="_blank" rel="noopener">source</a>), matched on this computer.{#if wardNearLine} Your address is close to a ward line, so check the ward on <a href="https://www.chicago.gov/city/en/depts/dgs/provdrs/ward_boundaries.html" target="_blank" rel="noopener">chicago.gov</a>.{/if}</p>
-  {:else if wardNote}<p class="note ward">{wardNote}</p>{/if}
-{/snippet}
-
-{#if step === "where" || step === "issues"}
-  {#if forgetError}<p class="error" role="alert">{forgetError}</p>{/if}
+{#if step === "none"}
+  {#if you.forgetError}<p class="error" role="alert">{you.forgetError}</p>{/if}
   <section class="pane">
-    {#if mine}<p class="editing">You are editing. Nothing changes until you press Save changes.</p>{/if}
-    <h2 class="sec">Where do you live?</h2>
-    {#if whereShown}
-      <div class="result" role="group" aria-label="Where you live">
-        <p class="found">
-          <strong>{[nameOf(draft.state), draft.lower && `State House ${draft.lower}`, draft.upper && `State Senate ${draft.upper}`, draft.cd && `U.S. House ${draft.cd}`, draft.ward && `Chicago ward ${draft.ward}`].filter(Boolean).join(" · ")}</strong>
-          <button class="link" onclick={() => (whereEditing = true)}>(Change)</button>
-        </p>
-        {#if lookupFound}<p class="small">Found from your address. The address was not saved.</p>{/if}
-        {@render wardBox()}
-      </div>
-    {:else}
-      <div class="choices">
-        <form class="address-form" onsubmit={(e) => e.preventDefault()}>
-          <h3>Look up by address</h3>
-          <label class="field" for="address">Your address (street, city, state, ZIP)</label>
-          <input id="address" type="text" bind:value={address} placeholder="Street, city, state, ZIP" aria-describedby="address-notice" autocomplete="off" spellcheck="false" />
-          <div class="row">
-            <button type="button" class="primary sm" disabled={looking || !address.trim()} onclick={() => void lookUp()}>{looking ? "Looking up…" : "Send to the Census and find my districts"}</button>
-            {#if looking}<span class="small" role="status">{lookupStatus}</span>{/if}
-          </div>
-          <p class="notice" id="address-notice">Govbot asks the U.S. Census which districts this address is in. The address is sent once and not saved. Only your districts are kept.</p>
-          {#if lookupError}<p class="error" role="alert">{lookupError}</p>{/if}
-        </form>
-        <div class="by-hand">
-          <h3>Or choose by hand</h3>
-          <label class="field">
-            <span>State</span>
-            <select bind:value={draft.state} onchange={() => { draft.lower = draft.upper = draft.cd = ""; draft.ward = undefined; wardNearLine = false; wardNote = ""; pendingWard = null; lookupFound = false; lookupNote = ""; }}>
-              <option value="" disabled>Choose a state</option>
-              {#each states as s (s.code)}<option value={s.code}>{s.name}</option>{/each}
-            </select>
-          </label>
-          {#if mine && draft.state !== mine.state}<p class="small">Changing the state clears your districts until you pick the new ones.</p>{/if}
-          {#if draft.state}
-            {#if rosterBusy}
-              <p class="note">Reading who holds each seat in {nameOf(draft.state)}…</p>
-            {:else if rosterError}
-              <p class="error" role="alert">{rosterError.replace(/^Error: /, "")}</p>
-              <button class="ghost sm" onclick={() => loadRosters(draft.state)}>Try again</button>
-            {:else}
-              {#if lowerSeats.length}
-                <label class="field">
-                  <span>State House district</span>
-                  <select bind:value={draft.lower}>
-                    <option value="" disabled>Choose</option>
-                    {#each lowerSeats as s (s.district)}<option value={s.district}>{s.district} · {s.holder}</option>{/each}
-                  </select>
-                </label>
-              {/if}
-              {#if upperSeats.length}
-                <label class="field">
-                  <span>State Senate district</span>
-                  <select bind:value={draft.upper}>
-                    <option value="" disabled>Choose</option>
-                    {#each upperSeats as s (s.district)}<option value={s.district}>{s.district} · {s.holder}</option>{/each}
-                  </select>
-                </label>
-              {/if}
-              {#if cdSeats.length}
-                <label class="field">
-                  <span>U.S. House district</span>
-                  <select bind:value={draft.cd}>
-                    <option value="" disabled>Choose</option>
-                    {#each cdSeats as s (s.district)}<option value={s.district}>{s.district} · {s.holder}</option>{/each}
-                  </select>
-                </label>
-              {/if}
-              {#each [[lowerSeats, `${nameOf(draft.state)}'s list of legislators has no State House (or Assembly) seats, so that card is left out.`], [upperSeats, `${nameOf(draft.state)}'s list of legislators has no State Senate seats, so that card is left out.`], [cdSeats, rosters.us?.length ? `Congress's list has no U.S. House seat for ${nameOf(draft.state)}, so that card is left out.` : "Congress's list of members isn't on this computer, so the U.S. House card is left out."]] as [list, note] (note)}
-                {#if !(list as unknown[]).length}<p class="small">{note}</p>{/if}
-              {/each}
-            {/if}
-          {/if}
-        </div>
-      </div>
-      {#if lookupFound}<p class="small">Found from your address. The address was not saved.</p>{/if}
-      {#if lookupNote}<p class="note" role="status">{lookupNote}</p>{/if}
-      {@render wardBox()}
-      {#if mine && !sameWhere(mine, draft)}
-        <button class="link" onclick={keepPlace}>(Keep my saved place)</button>
-      {/if}
-    {/if}
-
-    {#if whereShown}
-      <h2 class="sec">What do you care about?</h2>
-      {#if mine && !issuesOpen}
-        <p class="found">
-          <strong>{draft.issues.map(chipText).join(", ") || "None chosen"}</strong>
-          <button class="link" onclick={() => (issuesOpen = true)}>(Change)</button>
-        </p>
-      {:else}
-        <p class="lede">Choose a few. Govbot finds the bills about them on your computer.</p>
-        <div class="chips" role="group" aria-label="Issues">
-          {#each ISSUES as t (t)}
-            <button class="chip" aria-pressed={draft.issues.includes(t)} onclick={() => toggle(t)}>{#if draft.issues.includes(t)}<span aria-hidden="true">✓&nbsp;</span>{/if}{chipText(t)}</button>
-          {/each}
-          {#each draft.issues.filter((t) => !(ISSUES as readonly string[]).includes(t)) as t (t)}
-            <button class="chip" aria-pressed="true" onclick={() => toggle(t)}><span aria-hidden="true">✓&nbsp;</span>{chipText(t)}</button>
-          {/each}
-        </div>
-        <form class="row" onsubmit={(e) => { e.preventDefault(); addOther(); }}>
-          <input type="text" bind:value={other} placeholder="Something else, e.g. renter protections" aria-label="Another issue" />
-          <button class="ghost sm" disabled={!issueTag(other)}>Add</button>
-        </form>
-      {/if}
-    {/if}
-
-    <div class="actions">
-      {#if mine}<button class="ghost" onclick={cancelEdit}>Cancel</button>{/if}
-      <button class="primary" disabled={!!blocker} aria-describedby="save-why" onclick={save}>{mine ? "Save changes" : "Show my politicians"}</button>
-    </div>
-    <p class="why" id="save-why">
-      {blocker}
-      {#if rosterError && draft.state && !rosterBusy}<button class="link" onclick={() => loadRosters(draft.state)}>Try again</button>{/if}
+    <p class="lede">
+      Tell Govbot where you live and the issues you care about. It finds what your politicians did on them, from data it
+      downloads to this computer, with the source for every count.
     </p>
-    <p class="small">Your address is never stored. Govbot keeps your state and districts, your issues, and the bills it found, all on this computer. Forget me removes them.</p>
+    <button class="primary" onclick={toSettings}>Choose where you live and your issues</button>
+    <p class="small">Your address is never stored. Govbot keeps your state and districts and your issues, on this computer.</p>
   </section>
 {:else if step === "get"}
   <section class="pane">
@@ -875,7 +572,7 @@
     <JourneyPanel defs={journeyDefs} />
     {#if getError && !getting}<p class="error" role="alert">Didn't finish: {getError}</p>{/if}
     <div class="actions">
-      <button class="ghost" onclick={() => go("where")} disabled={getting}>Back</button>
+      <button class="ghost" onclick={toSettings}>Change where or issues</button>
       {#if !getting && (getError || !startedHere)}<button class="primary" onclick={getData}>{getError ? "Try again" : "Continue getting the data"}</button>{/if}
     </div>
   </section>
@@ -884,25 +581,8 @@
     <p class="lede">
       {[nameOf(mine.state), mine.lower && `House ${mine.lower}`, mine.upper && `Senate ${mine.upper}`, mine.cd && `U.S. House ${mine.cd}`, mine.ward && `Ward ${mine.ward}`, mine.issues.map(chipText).join(", ")].filter(Boolean).join(" · ")}
     </p>
-    <div class="row">
-      <button class="ghost sm" onclick={change}>Change</button>
-      <button class="ghost sm" onclick={() => (confirmForget = true)} aria-expanded={confirmForget}>Forget me</button>
-    </div>
+    <button class="link" onclick={toSettings} aria-label="Change where you live or your issues, in Settings">Change</button>
   </div>
-  {#if confirmForget}
-    <div class="pane forget" role="group" aria-label="Forget me">
-      <p>
-        This removes your districts, your issues and your last look from Govbot Desktop, and stops anything still running for them.
-        It also takes the issues Govbot added for you out of govbot.yml in your data folder, including the words you typed for
-        issues of your own. Issues that were there before stay. The lists of bills that matched them stay in the data folder,
-        under the issue names.
-      </p>
-      <div class="row">
-        <button class="primary sm" onclick={forget}>Forget me</button>
-        <button class="ghost sm" onclick={() => (confirmForget = false)}>Cancel</button>
-      </div>
-    </div>
-  {/if}
   {#if refreshing}
     <p class="note">{REFRESHING}{audit ? " This is your last look until then." : ""}</p>
   {:else if auditing && audit}
@@ -997,120 +677,11 @@
     margin: 0 0 14px;
     color: var(--gb-text-muted);
   }
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-weight: 600;
-    font-size: 14px;
-    margin-bottom: 14px;
-  }
-  /* The Explorer's filter fields (Explorer.svelte), so the two screens look alike. */
-  select,
-  input[type="text"] {
-    font: inherit;
-    font-size: 15px;
-    font-weight: 400;
-    color: var(--gb-text);
-    background-color: var(--app-inset);
-    border: 1px solid var(--gb-border-strong);
-    border-radius: var(--gb-radius);
-    padding: 0 10px;
-    height: 42px;
-    box-sizing: border-box;
-    max-width: 100%;
-  }
-  .field select {
-    max-width: 420px;
-  }
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 14px;
-  }
-  .address {
-    margin: 6px 0 4px;
-  }
-  .choices {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 22px;
-    align-items: start;
-  }
-  @media (max-width: 760px) {
-    .choices {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-  .choices h3 {
-    font-size: 15px;
-    margin: 0 0 6px;
-  }
-  .by-hand .field select {
-    max-width: 100%;
-  }
-  .result {
-    margin: 0 0 4px;
-  }
-  .editing {
-    margin: 0 0 12px;
-    font-weight: 600;
-  }
-  .why {
-    min-height: 1.4em;
-    margin: 8px 0 0;
-    text-align: right;
-    font-size: 13px;
-    color: var(--gb-text-muted);
-  }
-  .sec {
-    font-size: 20px;
-    margin: 18px 0 8px;
-  }
-  .sec:first-child {
-    margin-top: 0;
-  }
-  .found {
-    margin: 8px 0;
-  }
-  .notice {
-    font-size: 13px;
-    color: var(--gb-text-muted);
-    margin: 10px 0;
-  }
-  .row {
-    display: flex;
-    gap: 10px;
-    align-items: center;
-  }
-  .row input {
-    flex: 1;
-  }
   .actions {
     display: flex;
     justify-content: flex-end;
     gap: 10px;
     margin-top: 18px;
-  }
-  .chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-bottom: 14px;
-  }
-  .chip {
-    font: inherit;
-    padding: 6px 14px;
-    border-radius: var(--gb-radius-pill);
-    border: 1px solid var(--gb-border-strong);
-    background: none;
-    color: var(--gb-text);
-    cursor: pointer;
-  }
-  .chip[aria-pressed="true"] {
-    background: var(--gb-primary);
-    border-color: var(--gb-primary);
-    color: var(--gb-on-primary, #fff);
   }
   .bar {
     display: flex;
@@ -1154,17 +725,6 @@
     align-items: baseline;
     padding: 6px 0;
   }
-  .bill-id {
-    font: inherit;
-    font-weight: 700;
-    background: none;
-    border: none;
-    padding: 0;
-    color: var(--gb-link, var(--gb-primary));
-    text-decoration: underline;
-    cursor: pointer;
-    flex: none;
-  }
   .title {
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -1177,20 +737,6 @@
   }
   .pending {
     margin: 4px 0 0;
-  }
-  .forget {
-    margin: 0 0 14px;
-  }
-  .forget p {
-    margin: 0 0 10px;
-  }
-  .address-form .field {
-    display: block;
-    margin: 8px 0 4px;
-  }
-  .address-form input[type="text"] {
-    width: 100%;
-    margin-bottom: 10px;
   }
   .what {
     display: flex;

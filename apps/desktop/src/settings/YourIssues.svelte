@@ -1,56 +1,70 @@
 <script lang="ts">
-  // Settings, "Your issues": every issue the person signed up for, what it means in words
-  // (its description and keywords, or their own words) and an "Improve tagging" button per issue
-  // that runs Claude Code in the background, its panel below the issue (home/ImproveRun.svelte), or
-  // hands the request to Claude on the clipboard (home/improve.ts). Shows the version changed on this computer
-  // when there is one. Involvement only: it says what an issue is about, never a side.
+  // Settings > You, under the issue chips: every issue the person signed up for, what it means in
+  // words (its description and keywords, or their own words) and an "Improve tagging" button per issue
+  // that runs Claude Code in the background, its panel below the issue (home/ImproveRun.svelte),
+  // or hands the request to Claude on the clipboard (home/improve.ts). Shows the version changed on this computer
+  // when there is one. Involvement only: it says what an issue is about, never a side. Follows the
+  // saved setup (you.svelte.ts), so a saved change shows here at once.
   import { invoke } from "../transport.ts";
-  import { onMount } from "svelte";
-  import { MINE_KEY } from "../politicians/mine.ts";
   import { improveIssue } from "../home/improve.ts";
   import ImproveRun from "../home/ImproveRun.svelte";
   import type { Preset } from "../home/improveTagging.ts";
-  import { issueView, NO_ISSUES, savedIssues, splitKeywords, TAGGING_EXPLAINED, type IssueView, type Shown } from "./yourIssues.ts";
+  import { issueView, splitKeywords, TAGGING_EXPLAINED, type IssueView, type Shown } from "./yourIssues.ts";
+  import { you } from "./you.svelte.ts";
 
   type Props = {
     /** Every jurisdiction's code and name, to name the person's state. */
     jurisdictions: { code: string; name: string }[];
     /** Whether Claude Desktop or Claude Code has Govbot connected. */
     claude: boolean;
-    /** Takes the person to Home, where issues are picked. */
-    toHome: () => void;
   };
-  let { jurisdictions, claude, toHome }: Props = $props();
+  let { jurisdictions, claude }: Props = $props();
 
-  const saved = savedIssues(localStorage.getItem(MINE_KEY));
-  const code = saved?.state ?? "";
+  const code = $derived(you.mine?.state ?? "");
   const stateName = $derived(jurisdictions.find((j) => j.code === code)?.name ?? code.toUpperCase());
+  // Read again only when the saved issues (or the words for them) change.
+  const wanted = $derived(JSON.stringify([you.mine?.issues ?? [], you.mine?.own ?? {}]));
 
   let views = $state<IssueView[]>([]);
-  let reading = $state(!!saved?.issues.length);
+  let reading = $state(false);
   let done = $state<{ slug: string; line: string } | null>(null);
+  let presets: Preset[] | null = null;
 
-  onMount(async () => {
-    if (!saved?.issues.length) return;
-    let presets: Preset[] = [];
-    try {
-      presets = await invoke<Preset[]>("issue_presets");
-    } catch {
-      // the issues still show; their keywords are in the tuning tools
+  let reads = 0;
+  $effect(() => {
+    const [issues, own] = JSON.parse(wanted) as [string[], Record<string, string>];
+    void read(issues, own);
+  });
+  async function read(issues: string[], own: Record<string, string>) {
+    const mine = ++reads;
+    if (!issues.length) {
+      views = [];
+      reading = false;
+      return;
     }
-    views = await Promise.all(
-      saved.issues.map(async (slug) => {
+    reading = !views.length;
+    if (!presets) {
+      try {
+        presets = await invoke<Preset[]>("issue_presets");
+      } catch {
+        // the issues still show; their keywords are in the tuning tools
+      }
+    }
+    const got = await Promise.all(
+      issues.map(async (slug) => {
         let shown: Shown = null;
         try {
           shown = await invoke<Shown>("issue_show", { slug });
         } catch {
           // not defined on this computer yet: the built-in definition or their words stand
         }
-        return issueView(slug, presets.find((p) => p.slug === slug), saved.own[slug], shown);
+        return issueView(slug, presets?.find((p) => p.slug === slug), own[slug], shown);
       }),
     );
+    if (mine !== reads) return;
+    views = got;
     reading = false;
-  });
+  }
 
   async function improve(slug: string) {
     done = { slug, line: await improveIssue({ slug, state: code, stateName, claude, here: true }) };
@@ -58,15 +72,10 @@
 </script>
 
 <div class="yi">
-  <h2 id="your-issues-h">Your issues</h2>
+  <h3 id="your-issues-h">How Govbot finds your issues</h3>
   <p class="sub">{TAGGING_EXPLAINED}</p>
 
-  {#if !saved?.issues.length}
-    <p class="empty">
-      {NO_ISSUES}
-      <button class="link" type="button" onclick={toHome}>Go to For You</button>
-    </p>
-  {:else if reading}
+  {#if reading}
     <p class="sub" role="status">Reading your issues…</p>
   {:else}
     <ul>
@@ -75,7 +84,7 @@
         {@const exc = splitKeywords(v.exclude)}
         <li>
           <div class="head">
-            <h3>{v.label}</h3>
+            <h4>{v.label}</h4>
             {#if v.tuned}<span class="tuned">Changed on this computer</span>{/if}
           </div>
           {#if v.kind === "own"}
@@ -109,11 +118,11 @@
 </div>
 
 <style>
-  h2 {
-    margin: 0 0 4px;
-    font-size: 20px;
-  }
   h3 {
+    margin: 18px 0 4px;
+    font-size: 16px;
+  }
+  h4 {
     margin: 0;
     font-size: 15px;
   }
@@ -125,10 +134,6 @@
   .sub {
     margin: 0 0 12px;
     max-width: 64ch;
-  }
-  .empty {
-    margin: 0;
-    font-size: 14px;
   }
   ul {
     list-style: none;
@@ -182,14 +187,5 @@
     align-items: center;
     gap: 10px;
     margin-top: 10px;
-  }
-  .link {
-    background: none;
-    border: 0;
-    padding: 0;
-    font: inherit;
-    color: var(--gb-link);
-    cursor: pointer;
-    text-decoration: underline;
   }
 </style>
