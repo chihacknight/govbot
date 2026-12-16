@@ -24,7 +24,6 @@
   import { allJobs, onRetry, setJourney } from "../jobs.svelte.ts";
   import { invoke } from "../transport.ts";
   import { listen } from "../transport.ts";
-  import { listCatalogs } from "../dashboards/catalogs.ts";
   import { tick, type Snippet } from "svelte";
   import BillPanel from "../explorer/BillPanel.svelte";
   import type { BillRef } from "../explorer/explorer.ts";
@@ -75,9 +74,20 @@
   let chiHere = $state<boolean | null>(null);
   $effect(() => {
     if (!(mine?.ward || draft.ward || pendingWard) || chiHere !== null) return;
-    listCatalogs()
-      .then((l) => (chiHere = l.some((c) => c.id === "chi-council" && c.installed)))
+    invoke<{ id: string; status?: { installed?: boolean } }[]>("catalogs_list", { sizes: false })
+      .then((l) => (chiHere = l.some((c) => c.id === "chi-council" && c.status?.installed === true)))
       .catch(() => (chiHere = false));
+  });
+  // A Chicago download or Remove that finished since: look again.
+  let chiJobsSeen = "";
+  $effect(() => {
+    const ended = allJobs()
+      .filter((j) => (j.key === "download:chi:current" || j.key === "remove:chi:current") && j.state === "done")
+      .map((j) => j.id)
+      .join();
+    if (ended === chiJobsSeen) return;
+    chiJobsSeen = ended;
+    if (ended) chiHere = null;
   });
   const haveChi = () => haveCode("chi") || chiFetched || chiHere === true;
 

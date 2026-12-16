@@ -10,14 +10,19 @@
 //! - this app's version and the govbot CLI it runs (its size and modified time);
 //! - each asked issue's definition as govbot.yml has it now (its block of the file, so a tuned or
 //!   newly applied definition counts, and editing another issue doesn't);
-//! - each downloaded repo of the places read: its checked-out commit (a Chicago download, which is
-//!   not a git repo, by its folder, swapped whole on every download);
+//! - each downloaded repo of the places read: its checked-out commit and, where govbot writes one
+//!   (Windows), the `.git/govbot-written` marker naming the commit whose files are all on disk, so
+//!   an update stopped halfway isn't taken for the finished one (a Chicago download, which is not a
+//!   git repo, by its folder, swapped whole on every download);
 //! - the rosters, the matching model, and the tag files of the asked issues (size, modified time):
-//!   what `govbot tag` writes, so an audit is counted again after a re-scoring.
+//!   what `govbot tag` writes, so an audit is counted again after a re-scoring;
+//! - for the person's own audit, which executive terms have started and which have ended today
+//!   (`govbot audit` shows the officials in office by today's date, and the rosters carry the
+//!   incoming terms): it changes only on a handover day, so that day counts once more.
 //!
-//! What isn't in it: today's date. The audit reads it only for an executive whose term ended
-//! (rare, and the next data update brings it anyway) and for `--since`, which the app never
-//! passes.
+//! Only the run that read the inputs keeps its answer, from inside its job: stamp, count, stamp
+//! again, keep if the two agree. A caller that joined a run started before a change (the same ask
+//! is one job) finds no answer kept for its stamp and counts once more itself.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -37,12 +42,14 @@ pub(crate) struct Paths {
     pub cli: PathBuf,
     /// Where the answers are kept.
     pub cache: PathBuf,
+    /// Today (UTC, as `govbot audit` reads it), `YYYY-MM-DD`.
+    pub today: String,
 }
 
 impl Paths {
     /// The app's own: the folder it is pointed at now, its CLI, `~/.govbot/cache/audit`.
     pub(crate) fn app() -> Paths {
-        Paths { workspace: crate::workspace(), data: crate::data_dir(), cli: crate::app_cli(), cache: cache_dir() }
+        Paths { workspace: crate::workspace(), data: crate::data_dir(), cli: crate::app_cli(), cache: cache_dir(), today: chrono::Utc::now().date_naive().format("%Y-%m-%d").to_string() }
     }
 }
 
@@ -59,6 +66,8 @@ pub(crate) struct Inputs<'a> {
     pub tags: &'a [String],
     /// Only the tag files of these places (`govbot tag` for one place); None: every place's.
     pub tag_places: Option<&'a [&'a str]>,
+    /// It shows the executives in office today (the person's own audit, not a chamber's).
+    pub executives: bool,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -81,8 +90,10 @@ fn file_stamp(p: &Path) -> String {
 fn repo_stamp(repo: &Path) -> String {
     let git = repo.join(".git");
     if git.is_dir() {
+        // Windows: a pull moves HEAD first and writes this marker last (checkout.rs).
+        let written = std::fs::read_to_string(git.join("govbot-written")).map(|t| t.trim().to_string()).unwrap_or_else(|_| "-".into());
         if let Some(sha) = head_commit(&git) {
-            return format!("git:{sha}");
+            return format!("git:{sha}:written={written}");
         }
         return format!("gitfiles:{}:{}", file_stamp(&git.join("HEAD")), file_stamp(&git.join("index")));
     }
@@ -112,9 +123,11 @@ fn head_commit(git: &Path) -> Option<String> {
 /// key per topic under it); a file it can't read that way counts whole, which can only mean
 /// counting again when it needn't.
 fn definitions(yml: &str, tags: &[String]) -> String {
-    let lines: Vec<&str> = yml.lines().collect();
+    // Comment lines say nothing about a definition (and one at column 0 must not end the block).
+    let lines: Vec<&str> = yml.lines().filter(|l| !l.trim_start().starts_with('#')).collect();
     let indent = |l: &str| l.len() - l.trim_start().len();
-    let Some(start) = lines.iter().position(|l| l.trim_end() == "tags:") else { return format!("whole:{}", hex(&Sha256::digest(yml))) };
+    // The top-level `tags:` only (at column 0; a nested `tags:` is indented).
+    let Some(start) = lines.iter().position(|l| l.trim_end() == "tags:" || l.starts_with("tags: #")) else { return format!("whole:{}", hex(&Sha256::digest(yml))) };
     let body: Vec<&str> = lines[start + 1..].iter().copied().take_while(|l| l.trim().is_empty() || indent(l) > 0).collect();
     let Some(key_indent) = body.iter().find(|l| !l.trim().is_empty()).map(|l| indent(l)) else { return String::new() };
     let key_of = |l: &str| -> Option<String> {
@@ -203,8 +216,48 @@ fn tree(dir: &Path, depth: usize, out: &mut Vec<String>, root: &Path) {
     }
 }
 
+/// Which executive terms in the rosters have started and which have ended by `today`: one flag
+/// per `start` and `end` date, in file order. Changes only on a handover day.
+fn executive_terms(data: &Path, today: &str) -> String {
+    fn walk(v: &serde_json::Value, today: &str, out: &mut String) {
+        match v {
+            serde_json::Value::Object(o) => {
+                for (k, x) in o {
+                    match (k.as_str(), x.as_str()) {
+                        ("start", Some(d)) if d.len() >= 10 => out.push(if &d[..10] <= today { 'S' } else { 's' }),
+                        ("end", Some(d)) if d.len() >= 10 => out.push(if &d[..10] < today { 'E' } else { 'e' }),
+                        _ => walk(x, today, out),
+                    }
+                }
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|x| walk(x, today, out)),
+            _ => {}
+        }
+    }
+    let mut files: Vec<PathBuf> = std::fs::read_dir(data.join("roster").join("executive")).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    files.sort();
+    let mut out = String::new();
+    for f in files {
+        out.push_str(&format!("{}=", f.file_name().unwrap_or_default().to_string_lossy()));
+        if let Ok(v) = std::fs::read_to_string(&f).map_err(|_| ()).and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|_| ())) {
+            walk(&v, today, &mut out);
+        }
+        out.push(';');
+    }
+    out
+}
+
 /// The stamp of everything an answer reads (see the module notes).
 pub(crate) fn stamp(i: &Inputs, p: &Paths) -> String {
+    stamp_of(i, p, true)
+}
+
+/// The stamp of what a run reads, without what it writes (the tag files): for `govbot tag`.
+pub(crate) fn input_stamp(i: &Inputs, p: &Paths) -> String {
+    stamp_of(i, p, false)
+}
+
+fn stamp_of(i: &Inputs, p: &Paths, with_tag_files: bool) -> String {
     let mut parts: Vec<String> = vec![format!("format={FORMAT}"), format!("app={}", env!("CARGO_PKG_VERSION"))];
     parts.push(format!("ask={}", i.ask.join("\u{1f}")));
     parts.push(format!("cli={}", file_stamp(&p.cli)));
@@ -228,7 +281,12 @@ pub(crate) fn stamp(i: &Inputs, p: &Paths) -> String {
     rosters.sort();
     parts.push(format!("rosters={}", rosters.join(",")));
     parts.push(format!("model={}", file_stamp(&p.data.join("model.onnx"))));
-    parts.push(format!("tags={}", tag_files(&p.workspace, i.tags, i.tag_places).join(",")));
+    if i.executives {
+        parts.push(format!("executives={}", executive_terms(&p.data, &p.today)));
+    }
+    if with_tag_files {
+        parts.push(format!("tags={}", tag_files(&p.workspace, i.tags, i.tag_places).join(",")));
+    }
     hex(&Sha256::digest(parts.join("\n")))
 }
 
@@ -251,7 +309,9 @@ fn keep(file: &Path, stamp: &str, answer: &str) {
     if std::fs::create_dir_all(dir).is_err() {
         return;
     }
-    let tmp = file.with_extension(format!("tmp{}", std::process::id()));
+    // Unique per save: two saves in one app (the window and the web view) never share a file.
+    static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = file.with_extension(format!("tmp{}-{}", std::process::id(), SAVES.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
     if std::fs::write(&tmp, format!("{stamp}\n{answer}")).is_ok() && std::fs::rename(&tmp, file).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -270,22 +330,40 @@ fn touch(file: &Path) {
     }
 }
 
-/// The kept answer when nothing it reads has changed; else `work`'s answer, kept when the inputs
-/// stayed the same while it ran (a re-scoring meanwhile leaves its answer half old, so it isn't
-/// kept). `kept_only`: never run, answer "" when nothing current is kept.
-pub(crate) fn through(i: &Inputs, p: &Paths, kept_only: bool, work: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
+/// The kept answer when nothing it reads has changed; else `run`'s answer. `run` starts the job (or
+/// joins the same ask's running one), whose work goes through `count`, which keeps the answer. A
+/// joined run may have read older inputs (it started before a change), and the inputs may change
+/// while a run reads them: then no answer is kept for the stamp there is now, and this counts once
+/// more. `kept_only`: never run, answer "" when nothing current is kept.
+pub(crate) fn through(i: &Inputs, p: &Paths, kept_only: bool, run: impl Fn() -> Result<String, String>) -> Result<String, String> {
     let file = slot(i, p);
-    let before = stamp(i, p);
-    if let Some(answer) = kept(&file, &before) {
+    if let Some(answer) = kept(&file, &stamp(i, p)) {
         touch(&file);
         return Ok(answer);
     }
     if kept_only {
         return Ok(String::new());
     }
+    let mut answer = run()?;
+    for again in [true, false] {
+        if let Some(current) = kept(&file, &stamp(i, p)) {
+            return Ok(current);
+        }
+        if again {
+            answer = run()?;
+        }
+    }
+    // The inputs moved under this count too: answer it, keep nothing (the next visit counts).
+    Ok(answer)
+}
+
+/// The work of a job that `through` started: stamp, `work`, stamp again, and keep the answer when
+/// the two agree, so only a run that read these very inputs keeps anything.
+pub(crate) fn count(i: &Inputs, p: &Paths, work: impl FnOnce() -> Result<String, String>) -> Result<String, String> {
+    let before = stamp(i, p);
     let answer = work()?;
     if stamp(i, p) == before {
-        keep(&file, &before, &answer);
+        keep(&slot(i, p), &before, &answer);
     }
     Ok(answer)
 }
@@ -301,9 +379,13 @@ pub(crate) fn is_current(i: &Inputs, p: &Paths) -> bool {
     current
 }
 
-/// The work for these inputs is done, as things are now (after it wrote its files).
-pub(crate) fn mark_current(i: &Inputs, p: &Paths) {
-    keep(&slot(i, p), &stamp(i, p), "");
+/// The work for these inputs is done, as things are now (after it wrote its files), if what it
+/// read is what was there when it began (`before`: `input_stamp` then). A repo pulled or a
+/// definition changed meanwhile isn't marked, so the next ask scores it.
+pub(crate) fn mark_current(i: &Inputs, p: &Paths, before: &str) {
+    if input_stamp(i, p) == before {
+        keep(&slot(i, p), &stamp(i, p), "");
+    }
 }
 
 /// Forget me: every kept answer goes (they hold the person's districts and issues).
@@ -346,19 +428,19 @@ mod tests {
         std::fs::write(data.join("roster/il.json"), "{}").unwrap();
         std::fs::write(data.join("roster/executive/il.json"), "{}").unwrap();
         for place in ["state:il", "state:usa", "state:il/place:chicago"] {
-            let tags = w.join(d("country:us")).join(place).join("sessions/s1/tags");
+            let tags = w.join(d("country:us")).join(d(place)).join("sessions/s1/tags");
             std::fs::create_dir_all(&tags).unwrap();
             std::fs::write(tags.join("housing.tag.json"), "{}").unwrap();
             std::fs::write(tags.join("schools.tag.json"), "{}").unwrap();
         }
         std::fs::write(w.join("govbot.yml"), YML).unwrap();
         std::fs::write(w.join("govbot"), "cli v1").unwrap();
-        let p = Paths { workspace: w.clone(), data, cli: w.join("govbot"), cache: w.join("cache") };
+        let p = Paths { workspace: w.clone(), data, cli: w.join("govbot"), cache: w.join("cache"), today: "2026-12-16".into() };
         (p, vec!["housing".to_string()])
     }
 
     fn audit<'a>(tags: &'a [String]) -> Inputs<'a> {
-        Inputs { ask: vec!["audit".into(), "--state=il".into(), "--lower=11".into()], codes: &["il", "usa", "chi"], tags, tag_places: None }
+        Inputs { ask: vec!["audit".into(), "--state=il".into(), "--lower=11".into()], codes: &["il", "usa", "chi"], tags, tag_places: None, executives: true }
     }
 
     /// Writes a file again with other contents (another size, so the stamp can't miss it on a
@@ -409,7 +491,7 @@ mod tests {
     #[test]
     fn tagging_one_place_reads_only_that_places_tag_files() {
         let (p, tags) = setup("places");
-        let il = Inputs { ask: vec!["tag".into(), "il".into()], codes: &["il"], tags: &tags, tag_places: Some(&["il"]) };
+        let il = Inputs { ask: vec!["tag".into(), "il".into()], codes: &["il"], tags: &tags, tag_places: Some(&["il"]), executives: false };
         let s = stamp(&il, &p);
         rewrite(&p.workspace.join(d("country:us/state:usa/sessions/s1/tags/housing.tag.json")), "{\"usa\":1}");
         rewrite(&p.workspace.join(d("country:us/state:il/place:chicago/sessions/s1/tags/housing.tag.json")), "{\"chi\":1}");
@@ -424,58 +506,163 @@ mod tests {
         let (p, tags) = setup("through");
         let a = audit(&tags);
         let runs = Cell::new(0);
-        let work = || {
-            runs.set(runs.get() + 1);
-            Ok(format!("answer {}\nsecond line", runs.get()))
+        let run = || {
+            count(&a, &p, || {
+                runs.set(runs.get() + 1);
+                Ok(format!("answer {}\nsecond line", runs.get()))
+            })
         };
-        assert_eq!(through(&a, &p, true, work), Ok(String::new()), "nothing kept yet: kept_only runs nothing");
+        assert_eq!(through(&a, &p, true, run), Ok(String::new()), "nothing kept yet: kept_only runs nothing");
         assert_eq!(runs.get(), 0);
-        assert_eq!(through(&a, &p, false, work).unwrap(), "answer 1\nsecond line");
+        assert_eq!(through(&a, &p, false, run).unwrap(), "answer 1\nsecond line");
         for _ in 0..3 {
-            assert_eq!(through(&a, &p, false, work).unwrap(), "answer 1\nsecond line", "a reload");
-            assert_eq!(through(&a, &p, true, work).unwrap(), "answer 1\nsecond line");
+            assert_eq!(through(&a, &p, false, run).unwrap(), "answer 1\nsecond line", "a reload");
+            assert_eq!(through(&a, &p, true, run).unwrap(), "answer 1\nsecond line");
         }
         assert_eq!(runs.get(), 1, "counted once");
         rewrite(&p.workspace.join("govbot.yml"), &YML.replace("Rent", "Rent and eviction"));
-        assert_eq!(through(&a, &p, true, work), Ok(String::new()), "the definition changed");
-        assert_eq!(through(&a, &p, false, work).unwrap(), "answer 2\nsecond line");
-        assert_eq!(through(&a, &p, false, work).unwrap(), "answer 2\nsecond line");
+        assert_eq!(through(&a, &p, true, run), Ok(String::new()), "the definition changed");
+        assert_eq!(through(&a, &p, false, run).unwrap(), "answer 2\nsecond line");
+        assert_eq!(through(&a, &p, false, run).unwrap(), "answer 2\nsecond line");
         assert_eq!(runs.get(), 2);
         clear(&p);
-        assert_eq!(through(&a, &p, true, work), Ok(String::new()), "Forget me");
+        assert_eq!(through(&a, &p, true, run), Ok(String::new()), "Forget me");
     }
 
     #[test]
-    fn an_answer_read_while_its_inputs_changed_is_not_kept() {
+    fn an_answer_read_while_its_inputs_changed_is_not_kept_and_is_counted_again() {
         let (p, tags) = setup("midrun");
         let a = audit(&tags);
         let tag_file = p.workspace.join(d("country:us/state:il/sessions/s1/tags/housing.tag.json"));
-        let r = through(&a, &p, false, || {
-            rewrite(&tag_file, "{\"scored\":\"meanwhile\"}");
-            Ok("half old".into())
-        });
-        assert_eq!(r.unwrap(), "half old");
-        assert_eq!(through(&a, &p, true, || Ok("x".into())), Ok(String::new()));
+        let runs = Cell::new(0);
+        // The first count sees the tag file rewritten under it; the second reads it as it stays.
+        let run = || {
+            count(&a, &p, || {
+                runs.set(runs.get() + 1);
+                if runs.get() == 1 {
+                    rewrite(&tag_file, "{\"scored\":\"meanwhile\"}");
+                }
+                Ok(format!("count {}", runs.get()))
+            })
+        };
+        assert_eq!(through(&a, &p, false, run).unwrap(), "count 2", "counted again on the finished files");
+        assert_eq!(through(&a, &p, true, run).unwrap(), "count 2", "and that one is kept");
+        // Inputs that keep moving (after a change, so "count 2" isn't current): answered, never kept.
+        rewrite(&tag_file, "{\"scored\":\"again, later\"}");
+        let n = Cell::new(0);
+        let moving = || {
+            count(&a, &p, || {
+                n.set(n.get() + 1);
+                rewrite(&tag_file, &"x".repeat(10 + n.get()));
+                Ok("moving".into())
+            })
+        };
+        assert_eq!(through(&a, &p, false, moving).unwrap(), "moving");
+        assert_eq!(n.get(), 2, "one more count, not a loop");
+        assert_eq!(through(&a, &p, true, moving), Ok(String::new()));
         // A failed run keeps nothing either.
-        assert!(through(&a, &p, false, || Err("boom".into())).is_err());
-        assert_eq!(through(&a, &p, true, || Ok("x".into())), Ok(String::new()));
+        assert!(through(&a, &p, false, || count(&a, &p, || Err("boom".into()))).is_err());
+        assert_eq!(through(&a, &p, true, moving), Ok(String::new()));
+    }
+
+    /// The race the review found: a caller arriving after an input changed joins the job counting
+    /// the older inputs (the same ask is one job). Only that job's own count may keep its answer,
+    /// under the stamp it began with; the joining caller counts again on the new inputs.
+    #[test]
+    fn a_caller_that_joins_a_run_of_older_inputs_counts_again_and_keeps_only_the_new_answer() {
+        use std::sync::Arc;
+        let (p, tags) = setup("race");
+        let p = Arc::new(p);
+        let tags = Arc::new(tags);
+        let usa = p.workspace.join(d("country:us/state:usa/sessions/s1/tags/housing.tag.json"));
+        let counts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let ask = |p: Arc<Paths>, tags: Arc<Vec<String>>, counts: Arc<std::sync::atomic::AtomicUsize>, usa: PathBuf| {
+            let a = audit(&tags);
+            let run = || {
+                let spec = crate::jobs::Spec { kind: "audit", key: "test:audit-cache-race".into(), title: "t".into(), tab: "home", journey_id: None, steps: vec!["One"], retry: None };
+                crate::jobs::run_headless(spec, |_| {
+                    count(&a, &p, || {
+                        let n = counts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                        // What the count reads: Congress scored or not, when it starts.
+                        let scored = std::fs::read_to_string(&usa).unwrap().contains("scored");
+                        std::thread::sleep(std::time::Duration::from_millis(400));
+                        Ok(format!("count {n}: congress {}", if scored { "scored" } else { "unscored" }))
+                    })
+                })
+            };
+            through(&a, &p, false, run)
+        };
+        let first = {
+            let (p, tags, counts, usa) = (p.clone(), tags.clone(), counts.clone(), usa.clone());
+            std::thread::spawn(move || ask(p, tags, counts, usa))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        // Congress's scoring finishes while the first count runs; then the re-audit asks.
+        rewrite(&usa, "{\"scored\":true}");
+        let second = ask(p.clone(), tags.clone(), counts.clone(), usa.clone()).unwrap();
+        let first = first.join().unwrap().unwrap();
+        assert!(second.ends_with("congress scored"), "{second}");
+        assert!(first.ends_with("congress scored"), "the first caller's inputs moved too: {first}");
+        assert_eq!(counts.load(std::sync::atomic::Ordering::SeqCst), 2, "the old count and one new one");
+        let a = audit(&tags);
+        let kept = through(&a, &p, true, || Ok(String::new())).unwrap();
+        assert!(kept.ends_with("congress scored"), "only the new answer is kept: {kept}");
     }
 
     #[test]
     fn scoring_is_current_until_its_bills_definitions_or_tag_files_change() {
         let (p, tags) = setup("tagged");
-        let il = Inputs { ask: vec!["tag:il|housing|".into()], codes: &["il"], tags: &tags, tag_places: Some(&["il"]) };
+        let il = Inputs { ask: vec!["tag:il|housing|".into()], codes: &["il"], tags: &tags, tag_places: Some(&["il"]), executives: false };
         assert!(!is_current(&il, &p), "never scored");
         // The run writes its tag files, then marks the work done as things are now.
+        let before = input_stamp(&il, &p);
         rewrite(&p.workspace.join(d("country:us/state:il/sessions/s1/tags/housing.tag.json")), "{\"scored\":true}");
-        mark_current(&il, &p);
+        mark_current(&il, &p, &before);
         assert!(is_current(&il, &p));
         assert!(is_current(&il, &p), "a reload");
         rewrite(&p.data.join("repos/il-104th/.git/refs/heads/main"), "new\n");
         assert!(!is_current(&il, &p), "new bills to score");
-        mark_current(&il, &p);
+        mark_current(&il, &p, &input_stamp(&il, &p));
         std::fs::remove_file(p.workspace.join(d("country:us/state:il/sessions/s1/tags/housing.tag.json"))).unwrap();
         assert!(!is_current(&il, &p), "its tag file is gone");
+    }
+
+    #[test]
+    fn scoring_during_a_pull_is_not_marked_as_scoring_the_new_bills() {
+        let (p, tags) = setup("tagpull");
+        let il = Inputs { ask: vec!["tag:il|housing|".into()], codes: &["il"], tags: &tags, tag_places: Some(&["il"]), executives: false };
+        let before = input_stamp(&il, &p);
+        // Illinois is pulled while its bills are scored, then the run ends.
+        rewrite(&p.data.join("repos/il-104th/.git/refs/heads/main"), "pulled\n");
+        rewrite(&p.workspace.join(d("country:us/state:il/sessions/s1/tags/housing.tag.json")), "{\"scored\":\"old bills\"}");
+        mark_current(&il, &p, &before);
+        assert!(!is_current(&il, &p), "the pulled bills still need scoring");
+    }
+
+    #[test]
+    fn a_handover_day_and_an_unfinished_windows_update_change_the_stamp() {
+        let (mut p, tags) = setup("terms");
+        let a = audit(&tags);
+        rewrite(&p.data.join("roster/executive/il.json"), r#"{"officials":[{"office":"comptroller","start":"2023-01-09","end":"2027-01-10"},{"office":"comptroller","start":"2027-01-11","end":""}]}"#);
+        p.today = "2026-12-16".into();
+        let before = stamp(&a, &p);
+        p.today = "2027-01-10".into();
+        assert_eq!(stamp(&a, &p), before, "the same officials in office");
+        p.today = "2027-01-11".into();
+        assert_ne!(stamp(&a, &p), before, "the comptroller changed");
+        let chamber = Inputs { executives: false, ..audit(&tags) };
+        let c = stamp(&chamber, &p);
+        p.today = "2027-01-12".into();
+        assert_eq!(stamp(&chamber, &p), c, "a chamber ranking has no executives");
+
+        // Windows: HEAD moved, the files not all written yet; then the update finishes.
+        let git = p.data.join("repos/il-104th/.git");
+        rewrite(&git.join("govbot-written"), "aaa\n");
+        let s0 = stamp(&a, &p);
+        rewrite(&git.join("refs/heads/main"), "bbb\n");
+        let halfway = stamp(&a, &p);
+        rewrite(&git.join("govbot-written"), "bbb\n");
+        assert!(s0 != halfway && halfway != stamp(&a, &p), "the finished update is another stamp");
     }
 
     #[test]
@@ -492,6 +679,11 @@ mod tests {
         // The housing block alone: editing transit leaves it.
         assert_eq!(definitions(YML, &["housing".into()]), definitions(&YML.replace("Buses", "Trains"), &["housing".into()]));
         assert_ne!(definitions(YML, &["housing".into()]), definitions(&YML.replace("- rent", "- rents"), &["housing".into()]));
+        // A comment at column 0 inside `tags:` doesn't end it; a nested `tags:` isn't the start.
+        let commented = "tags:\n  housing:\n    description: Rent\n# tuned below\n  transit:\n    description: Buses\n";
+        assert!(!definitions(commented, &["transit".into()]).contains("absent"));
+        let nested = "other:\n  tags:\n    housing: x\ntags:\n  transit:\n    description: Buses\n";
+        assert!(definitions(nested, &["housing".into()]).contains("housing=absent"));
         // No `tags:` line: the whole file counts.
         assert!(definitions("tags: {housing: {description: x}}\n", &["housing".into()]).starts_with("whole:"));
     }

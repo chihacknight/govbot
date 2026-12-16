@@ -133,21 +133,24 @@ pub(crate) fn chamber_job(app: &Host, state: &str, chamber: &str, tags: &[String
     let args = chamber_audit_args(state, chamber, tags)?;
     // A U.S. chamber reads Congress's bills and tag files; a state one the state's.
     let codes = [if chamber.starts_with("us_") { "usa" } else { state }];
-    let inputs = Inputs { ask: args.clone(), codes: &codes, tags, tag_places: Some(&codes) };
-    let spec = Spec {
-        kind: "chamber_audit",
-        key: format!("chamber:{state}:{chamber}|{}", tags.join(",")),
-        title: format!("Ranking the {}", chamber_name(state, chamber)),
-        tab: "home",
-        journey_id: journey,
-        steps: vec!["Reading bills on your issues", "Counting roll calls"],
-        retry: None,
-    };
-    audit_cache::through(&inputs, &Paths::app(), kept_only, || {
+    let inputs = Inputs { ask: args.clone(), codes: &codes, tags, tag_places: Some(&codes), executives: false };
+    let paths = Paths::app();
+    audit_cache::through(&inputs, &paths, kept_only, || {
+        let spec = Spec {
+            kind: "chamber_audit",
+            key: format!("chamber:{state}:{chamber}|{}", tags.join(",")),
+            title: format!("Ranking the {}", chamber_name(state, chamber)),
+            tab: "home",
+            journey_id: journey.clone(),
+            steps: vec!["Reading bills on your issues", "Counting roll calls"],
+            retry: None,
+        };
         jobs::run(app, spec, |ctx| {
-            let text = run_audit(ctx, &args, "govbot audit --chamber")?;
-            let full: Value = serde_json::from_str(&text).map_err(|e| format!("reading govbot audit: {e}"))?;
-            Ok(for_ranking(full).to_string())
+            audit_cache::count(&inputs, &paths, || {
+                let text = run_audit(ctx, &args, "govbot audit --chamber")?;
+                let full: Value = serde_json::from_str(&text).map_err(|e| format!("reading govbot audit: {e}"))?;
+                Ok(for_ranking(full).to_string())
+            })
         })
     })
 }
@@ -218,17 +221,20 @@ pub(crate) fn audit_job(app: &Host, state: &str, lower: &str, upper: &str, cd: &
     // The state's bills, and Congress's and the council's (a senator, the President, an
     // alderperson are read from those even without a district asked for).
     let codes = [state, "usa", "chi"];
-    let inputs = Inputs { ask: args.clone(), codes: &codes, tags, tag_places: None };
-    let spec = Spec {
-        kind: "audit",
-        key: format!("audit:{state}|{lower}|{upper}|{cd}|{ward}|{}", tags.join(",")),
-        title: "Auditing your politicians".into(),
-        tab: "home",
-        journey_id: journey,
-        steps: vec!["Reading bills on your issues", "Counting roll calls"],
-        retry: None, // its answer goes back to the caller: the window re-asks and attaches by key
-    };
-    audit_cache::through(&inputs, &Paths::app(), kept_only, || jobs::run(app, spec, |ctx| run_audit(ctx, &args, "govbot audit")))
+    let inputs = Inputs { ask: args.clone(), codes: &codes, tags, tag_places: None, executives: true };
+    let paths = Paths::app();
+    audit_cache::through(&inputs, &paths, kept_only, || {
+        let spec = Spec {
+            kind: "audit",
+            key: format!("audit:{state}|{lower}|{upper}|{cd}|{ward}|{}", tags.join(",")),
+            title: "Auditing your politicians".into(),
+            tab: "home",
+            journey_id: journey.clone(),
+            steps: vec!["Reading bills on your issues", "Counting roll calls"],
+            retry: None, // its answer goes back to the caller: the window re-asks and attaches by key
+        };
+        jobs::run(app, spec, |ctx| audit_cache::count(&inputs, &paths, || run_audit(ctx, &args, "govbot audit")))
+    })
 }
 
 /// `govbot audit`'s stdout, while its stderr lines (its progress) go to the job. Killed when the
@@ -435,10 +441,12 @@ pub async fn my_forget(saved: Vec<String>) -> Result<String, String> {
 }
 
 /// `started`: CANCELS when the command was called, so a cancel at any point stops it.
-fn tag_inner(ctx: &Arc<jobs::Ctx>, code: &str, tags: &[String], own: &HashMap<String, String>, started: u64) -> Result<Value, String> {
+/// `defined` runs once the definitions are in govbot.yml, just before the bills are read.
+fn tag_inner(ctx: &Arc<jobs::Ctx>, code: &str, tags: &[String], own: &HashMap<String, String>, started: u64, defined: impl FnOnce()) -> Result<Value, String> {
     valid_code(code)?;
     let stopped = || CANCELS.load(Ordering::SeqCst) != started || ctx.cancelled();
     let added = define_issues(tags, own, started)?;
+    defined();
     if stopped() {
         return Err("cancelled".into());
     }
@@ -557,7 +565,7 @@ pub(crate) fn tag_job(app: &Host, code: &str, tags: &[String], own: &HashMap<Str
         o.join(";")
     });
     let codes = [code];
-    let inputs = Inputs { ask: vec![key.clone()], codes: &codes, tags, tag_places: Some(&codes) };
+    let inputs = Inputs { ask: vec![key.clone()], codes: &codes, tags, tag_places: Some(&codes), executives: false };
     let paths = Paths::app();
     // Found already for these same bills, definitions and model: only the definitions step runs
     // (quick; it answers what the window keeps), nothing is scored again and no job shows. A run
@@ -582,9 +590,12 @@ pub(crate) fn tag_job(app: &Host, code: &str, tags: &[String], own: &HashMap<Str
         retry: Some(Retry::Tag { code: code.into(), tags: tags.to_vec(), own: own.clone() }),
     };
     jobs::run(app, spec, |ctx| {
-        let added = tag_inner(ctx, code, tags, own, started)?;
-        // The tag files as this run left them: the next ask with nothing changed skips the scoring.
-        audit_cache::mark_current(&inputs, &paths);
+        // What the scoring reads, once the definitions are written and before it starts.
+        let mut before = String::new();
+        let added = tag_inner(ctx, code, tags, own, started, || before = audit_cache::input_stamp(&inputs, &paths))?;
+        // The tag files as this run left them, if nothing it read changed meanwhile (a pull of the
+        // same repo while scoring): the next ask with nothing changed skips the scoring.
+        audit_cache::mark_current(&inputs, &paths, &before);
         Ok(added.to_string())
     })
 }

@@ -189,7 +189,10 @@ they care about, read from data on this computer.
 - **Kept answers** (`src-tauri/src/audit_cache.rs`): the audit, each chamber's ranking and each
   finished `my_tag` are kept in `~/.govbot/cache/audit/` with a stamp of everything they read
   (the ask; the govbot CLI and app version; each asked issue's block of `govbot.yml`; the commit of
-  each downloaded repo of the places read; the rosters, the model and the asked issues' tag files).
+  each downloaded repo of the places read, with govbot's `.git/govbot-written` marker on Windows;
+  the rosters, the model and the asked issues' tag files; for the person's own audit, which
+  executive terms have started or ended today). Only the job that counted keeps its answer, if
+  the stamp didn't move while it ran; a caller that joined an older run counts once more.
   A visit or refresh with nothing changed shows the kept answer at once, with no progress list
   and an "Up to date · counted …" line (`my_audit` / `my_chamber_audit` with `keptOnly` answer the
   kept answer or ""); new data, an edited or tuned issue, another setup or a new govbot counts
