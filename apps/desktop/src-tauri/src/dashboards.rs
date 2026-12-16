@@ -859,9 +859,9 @@ fn scan(workspace: &Path) -> HashMap<String, Vec<(String, u64, u128)>> {
 
 /// Polls the current folder's dashboards twice a second and emits `dashboard-changed`
 /// `{ id }` for each folder that changed (DASHBOARDS.md: a tab reloads on it). The first
-/// look announces nothing; switching folders starts over.
-pub fn watch(app: tauri::AppHandle) {
-    use tauri::Emitter;
+/// look announces nothing; switching folders starts over. Runs for the window and the headless
+/// web view alike (the event reaches both through `Host::emit`).
+pub fn watch(app: crate::host::Host) {
     std::thread::spawn(move || {
         let mut folder = crate::workspace();
         let mut previous = scan(&folder);

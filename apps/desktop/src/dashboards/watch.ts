@@ -1,7 +1,7 @@
 // The app's side of a dashboard tab: `dashboard-changed` from the folder watch (dashboards.rs),
 // so a tab reloads when Claude saves a file, and the dashboard check behind the Draft badge.
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { invoke } from "../transport.ts";
+import { listen } from "../transport.ts";
 
 /** `govbot dash check --json`'s answer (findings as dash check prints them). `ran` is false when this govbot has no dash check. */
 export type Check = {

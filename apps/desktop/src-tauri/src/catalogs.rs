@@ -737,7 +737,7 @@ fn forget_rows(id: &str) {
     }
 }
 
-pub(crate) fn run_action(app: &tauri::AppHandle, id: &str, action: Action) -> Result<String, String> {
+pub(crate) fn run_action(app: &crate::host::Host, id: &str, action: Action) -> Result<String, String> {
     let e = find(id).ok_or_else(|| format!("{id:?} isn't a catalog Govbot knows"))?;
     let b = backend(e).ok_or_else(|| format!("This version of Govbot Desktop can't read {}. Update Govbot Desktop.", e.title))?;
     let dirs = Dirs::current();
@@ -773,7 +773,7 @@ pub(crate) fn run_action(app: &tauri::AppHandle, id: &str, action: Action) -> Re
 }
 
 /// Delete a live catalog's saved files, as a job. Only those files: never a key, never a folder.
-fn remove_live(app: &tauri::AppHandle, e: &Entry, files: Vec<PathBuf>) -> Result<String, String> {
+fn remove_live(app: &crate::host::Host, e: &Entry, files: Vec<PathBuf>) -> Result<String, String> {
     let spec = Spec {
         kind: "remove",
         key: format!("remove:catalog:{}", e.id),
@@ -1247,17 +1247,17 @@ pub async fn catalogs_list(sizes: Option<bool>) -> Result<Vec<Value>, String> {
 }
 
 #[tauri::command]
-pub async fn catalog_install(app: tauri::AppHandle, id: String) -> Result<String, String> {
+pub async fn catalog_install(app: crate::host::Host, id: String) -> Result<String, String> {
     blocking(move || run_action(&app, &id, Action::Install)).await
 }
 
 #[tauri::command]
-pub async fn catalog_update(app: tauri::AppHandle, id: String) -> Result<String, String> {
+pub async fn catalog_update(app: crate::host::Host, id: String) -> Result<String, String> {
     blocking(move || run_action(&app, &id, Action::Update)).await
 }
 
 #[tauri::command]
-pub async fn catalog_remove(app: tauri::AppHandle, id: String) -> Result<String, String> {
+pub async fn catalog_remove(app: crate::host::Host, id: String) -> Result<String, String> {
     blocking(move || run_action(&app, &id, Action::Remove)).await
 }
 

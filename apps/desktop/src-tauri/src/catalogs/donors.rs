@@ -26,7 +26,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::{blocking, connect, home, workspace};
 use crate::jobs::{self, Spec};
-use tauri::AppHandle;
+use crate::host::Host;
 
 const API: &str = "https://api.open.fec.gov/v1";
 const LEGISLATORS: &str = "https://unitedstates.github.io/congress-legislators/legislators-current.json";
@@ -483,6 +483,15 @@ fn redact(text: &str, key: &str) -> String {
     if key.is_empty() { text.to_string() } else { text.replace(key, "[key]") }
 }
 
+/// `text` with the saved FEC key taken out, if one is saved: everything the web view sends a
+/// browser goes through this (web.rs), whatever command it came from.
+pub(crate) fn redact_saved_key(text: &str) -> String {
+    match saved_key(&key_file()) {
+        Some(k) => redact(text, &k),
+        None => text.to_string(),
+    }
+}
+
 /// One OpenFEC call. The key goes in a header, so it is never part of a URL an error repeats;
 /// errors are also given without their URL and with the key taken out.
 async fn get(client: &reqwest::Client, url: &str, key: &str) -> Result<Value, String> {
@@ -698,7 +707,7 @@ fn fec_job(key: String, title: &str) -> Spec {
 /// `"unavailable"` answer (never an error, so the row stays calm on a stage).
 /// `saved_only` never calls the FEC: the saved answer of any age, else null.
 #[tauri::command]
-pub async fn donors(app: AppHandle, bioguide: String, chamber: String, state: String, refresh: bool, saved_only: Option<bool>) -> Result<Value, String> {
+pub async fn donors(app: Host, bioguide: String, chamber: String, state: String, refresh: bool, saved_only: Option<bool>) -> Result<Value, String> {
     bioguide_ok(&bioguide)?;
     match blocking(|| super::reads(&[super::FOR_YOU], super::DONORS)).await {
         Err(super::Refused::Off) => return Ok(if saved_only == Some(true) { Value::Null } else { unavailable(&bioguide, OFF, None) }),
@@ -756,7 +765,7 @@ pub struct Member {
 /// known. On the FEC's limit it stops, keeps what it fetched, and answers with `limited_until`
 /// (the next try is up to the window). Answers `{fetched, failed, limited_until}`.
 #[tauri::command]
-pub async fn donors_all(app: AppHandle, members: Vec<Member>) -> Result<Value, String> {
+pub async fn donors_all(app: Host, members: Vec<Member>) -> Result<Value, String> {
     for m in &members {
         bioguide_ok(&m.bioguide)?;
     }
@@ -779,7 +788,7 @@ pub async fn donors_all(app: AppHandle, members: Vec<Member>) -> Result<Value, S
 
 /// Every saved member fetched again, as the `fec-donors` catalog's Update: one `fec` job. The
 /// member's seat comes from their saved candidate id (`H`/`S`, then the state).
-pub(crate) fn refresh_saved_job(app: &AppHandle) -> Result<String, String> {
+pub(crate) fn refresh_saved_job(app: &Host) -> Result<String, String> {
     let members: Vec<Member> = saved_in(&donors_dir())
         .members
         .iter()
@@ -806,7 +815,7 @@ pub(crate) fn refresh_saved_job(app: &AppHandle) -> Result<String, String> {
 
 /// Fetch these members one after another as one `fec` job. Errors are logged and kept, with the
 /// key taken out; on the FEC's limit it stops. Answers `{fetched, failed, limited_until}` as text.
-fn members_job(app: &AppHandle, todo: Vec<Member>, key: String) -> Result<String, String> {
+fn members_job(app: &Host, todo: Vec<Member>, key: String) -> Result<String, String> {
     let ids: Vec<String> = todo.iter().map(|m| m.bioguide.clone()).collect();
     jobs::run(app, fec_job(format!("fec:{}", ids.join(",")), "Campaign money from the FEC"), |ctx| {
             let (mut fetched, mut failed, mut limited) = (0, Vec::new(), None);

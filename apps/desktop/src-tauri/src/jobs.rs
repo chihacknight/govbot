@@ -15,7 +15,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use crate::host::Host;
 
 /// A child process one job can kill.
 pub type Held = Arc<Mutex<Child>>;
@@ -95,7 +95,7 @@ pub struct Spec {
 /// The running side of a job: its progress, its cancel flag, and the children to kill.
 pub struct Ctx {
     id: String,
-    app: Option<AppHandle>,
+    app: Option<Host>,
     cancelled: AtomicBool,
     children: Mutex<Vec<Held>>,
     /// When the current step began (the estimate is measured from here).
@@ -132,14 +132,14 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-fn emit(app: Option<&AppHandle>, job: &Job) {
+fn emit(app: Option<&Host>, job: &Job) {
     if let Some(app) = app {
         let _ = app.emit("job", job);
     }
 }
 
 impl Ctx {
-    pub fn app(&self) -> Option<&AppHandle> {
+    pub fn app(&self) -> Option<&Host> {
         self.app.as_ref()
     }
 
@@ -319,14 +319,14 @@ where
 
 /// Run `work` as a job, on this (background) thread, and answer with its result. If a job for
 /// the same `key` is already queued or running, wait for that one and answer with its result.
-pub fn run<F>(app: &AppHandle, spec: Spec, work: F) -> Result<String, String>
+pub fn run<F>(app: &Host, spec: Spec, work: F) -> Result<String, String>
 where
     F: FnOnce(&Arc<Ctx>) -> Result<String, String>,
 {
     run_with(Some(app), spec, work)
 }
 
-fn run_with<F>(app: Option<&AppHandle>, spec: Spec, work: F) -> Result<String, String>
+fn run_with<F>(app: Option<&Host>, spec: Spec, work: F) -> Result<String, String>
 where
     F: FnOnce(&Arc<Ctx>) -> Result<String, String>,
 {
@@ -472,7 +472,7 @@ pub fn cancel_kinds(kinds: &[&str]) {
 
 /// Runs a failed or cancelled job's work again, and answers with the new job's id.
 #[tauri::command]
-pub fn job_retry(app: AppHandle, id: String) -> Result<String, String> {
+pub fn job_retry(app: Host, id: String) -> Result<String, String> {
     let (retry, journey) = {
         let r = reg();
         let rec = r.jobs.iter().find(|r| r.job.id == id).ok_or("that job is gone")?;

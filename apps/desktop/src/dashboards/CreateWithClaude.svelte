@@ -4,7 +4,7 @@
   // the govbot MCP dashboard tools). Mounted in the + panel (AddDashboard.svelte); logic and
   // words in create.ts.
   import { tick } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke, isWeb } from "../transport.ts";
   import { builtLine, claudeDesktopPrompt, copiedLine, idFor, MAX_NAME, nameProblem } from "./create.ts";
 
   let { taken = [] }: { taken?: string[] } = $props();
@@ -63,7 +63,10 @@
   <textarea id="create-own-request" rows="4" aria-describedby="create-own-private" placeholder="How my state representative voted on housing bills this session." bind:value={request} readonly={busy}></textarea>
   <p id="create-own-private" class="hint">Your words are saved on this computer, in a hidden folder beside the dashboard, for Claude to read. Leave out anything private, like your address.</p>
   <div class="actions">
+    <!-- Opens a terminal on the computer running Govbot: the window only, not the web view. -->
+    {#if !isWeb}
     <button type="button" aria-disabled={busy || !ready} aria-describedby={!ready && !busy && !problem ? "create-own-why-off" : undefined} class="primary" onclick={() => { if (!busy && ready) void buildWithClaudeCode(); }}>Build with Claude Code</button>
+    {/if}
     <button type="button" aria-disabled={busy || !ready} aria-describedby={!ready && !busy && !problem ? "create-own-why-off" : undefined} class="ghost" onclick={() => { if (!busy && ready) void copyPrompt(); }}>Copy prompt for Claude Desktop</button>
   </div>
   {#if !ready && !busy && !problem}<p id="create-own-why-off" class="hint">Give it a name and say what you want to see, then pick one.</p>{/if}

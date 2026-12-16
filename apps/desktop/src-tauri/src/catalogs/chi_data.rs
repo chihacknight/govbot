@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::data_dir;
 use crate::jobs::{self, Ctx, Spec};
+use crate::host::Host;
 
 const URL: &str = "https://github.com/chihacknight/govbot/releases/download/chi-data/chi-data.zip";
 /// The sessions folder the zip's bills must sit in, whatever the country/state/place folders are called.
@@ -286,7 +287,7 @@ fn work(ctx: &Arc<Ctx>) -> Result<String, String> {
     result
 }
 
-pub(crate) fn download_job(app: &tauri::AppHandle, journey: Option<String>) -> Result<String, String> {
+pub(crate) fn download_job(app: &Host, journey: Option<String>) -> Result<String, String> {
     let spec = Spec {
         kind: "download",
         key: "download:chi:current".into(),
@@ -301,7 +302,7 @@ pub(crate) fn download_job(app: &tauri::AppHandle, journey: Option<String>) -> R
 
 /// Delete the council copy, as a job (it can't be cancelled half way): only that one folder. A
 /// link there is only unlinked: what it points to is not ours to delete.
-pub(crate) fn remove_job(app: &tauri::AppHandle) -> Result<String, String> {
+pub(crate) fn remove_job(app: &crate::host::Host) -> Result<String, String> {
     let spec = Spec {
         kind: "remove",
         key: "remove:chi:current".into(),

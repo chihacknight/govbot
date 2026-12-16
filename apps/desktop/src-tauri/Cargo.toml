@@ -43,6 +43,12 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # reqwest's rustls needs a crypto provider installed (ring, as the updater uses).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# The web view (web.rs): a small HTTP server for the same UI in a browser. All already in the
+# tree (reqwest's hyper, Tauri's tokio); only their server features are new.
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tokio = { version = "1", features = ["net", "rt", "sync"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

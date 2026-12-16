@@ -4,9 +4,9 @@
 // When it finishes, the saved setup records it (`Mine.congress`), so a return visit does not
 // redo it; a visit that finds it unfinished (the app was closed) starts it again.
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../transport.ts";
 import { currentJourney } from "../jobs.svelte.ts";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../transport.ts";
 import { MINE_KEY, readMine, scoredKey, tagProgress } from "./mine.ts";
 
 type Phase = "idle" | "downloading" | "tagging" | "done" | "error";

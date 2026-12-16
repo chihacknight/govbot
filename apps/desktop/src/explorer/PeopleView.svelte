@@ -4,7 +4,7 @@
   // opens in the bill panel (`onopen`). The roster is downloaded with the state's data; if
   // that didn't happen (offline at the time) the list says so and offers to try again.
   import Credit from "../credits/Credit.svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "../transport.ts";
   import { tick, untrack } from "svelte";
   import { chamberLabel, formatDay, thousands } from "./explorer.ts";
   import type { BillRef, Catalog, Place, Row } from "./explorer.ts";

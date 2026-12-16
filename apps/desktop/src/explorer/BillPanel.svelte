@@ -4,8 +4,8 @@
   // votes, bill text, sources, and where the bill is on this computer. Escape closes it and
   // Tab stays inside it; the Explorer puts focus back on the row that opened it.
   import Credit from "../credits/Credit.svelte";
-  import { invoke } from "@tauri-apps/api/core";
-  import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+  import { invoke } from "../transport.ts";
+  import { openUrl, revealItemInDir } from "../transport.ts";
   import { revealLabel } from "../platform";
   import { onMount, tick } from "svelte";
   import { loadRoster, type Loaded as RosterLoaded } from "./rosterStore.ts";

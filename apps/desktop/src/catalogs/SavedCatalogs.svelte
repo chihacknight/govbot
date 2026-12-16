@@ -3,10 +3,10 @@
   // computer (size, freshness, which dashboards use it), then the ones that can be added here.
   // State legislation is downloaded from the list of states below. Install, Update and Remove run
   // as jobs, so they show in the jobs list; Remove says first which dashboards would lose it.
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "../transport.ts";
   import { tick } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
-  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { openUrl } from "../transport.ts";
   import { requestCatalogUrl } from "../dashboards/needs.ts";
   import Credit from "../credits/Credit.svelte";
   import { jobs } from "../jobs.svelte";

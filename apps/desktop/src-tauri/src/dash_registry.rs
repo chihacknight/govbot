@@ -646,7 +646,7 @@ fn add_to(
 /// Add (or update) one ready-made dashboard and the catalogs it needs, as a job. The id names an
 /// entry of the list; everything else comes from the list, never from the window.
 #[tauri::command]
-pub async fn dash_add(app: tauri::AppHandle, id: String) -> Result<String, String> {
+pub async fn dash_add(app: crate::host::Host, id: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         if !dashboards::valid_id(&id) {
             return Err("not a dashboard id".into());

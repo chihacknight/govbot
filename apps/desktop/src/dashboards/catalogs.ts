@@ -1,7 +1,7 @@
 // The catalog layer as the dashboard host sees it: Tauri commands in src-tauri/src/catalogs.rs.
 // `catalogs_list` runs the CLI, so the host reuses its answer for a few seconds.
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isWeb } from "../transport.ts";
 import type { CatalogInfo, Manifest, QueryRequest, QueryResult } from "./bridge.ts";
 
 type Listed = {
@@ -43,8 +43,10 @@ export function queryCatalog(dashboard: string, catalog: string, request: QueryR
   return invoke<QueryResult>("catalog_query", { dashboard, catalog, request, issues });
 }
 
-/** The frame's URL: the entry page with a one-time token (src-tauri/src/dash_frame.rs). */
+/** The frame's URL: the entry page with a one-time token (src-tauri/src/dash_frame.rs). Only the
+ *  desktop window serves dashboard pages (their govbot-dash:// scheme), so the web view says so. */
 export function frameUrl(id: string, entry: string): Promise<string> {
+  if (isWeb) return Promise.reject("This dashboard opens in the Govbot app window. The web view can't show dashboards yet.");
   return invoke<string>("dashboard_frame_url", { id, entry });
 }
 

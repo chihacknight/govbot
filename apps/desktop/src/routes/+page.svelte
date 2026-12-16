@@ -1,16 +1,15 @@
 <script lang="ts">
   import "../../../../docs/src/dashboard/assets/govbot.css";
   import mascot from "../../assets/govbot-clear.png";
-  import { invoke } from "@tauri-apps/api/core";
-  import { listen } from "@tauri-apps/api/event";
+  import { invoke } from "../transport.ts";
+  import { listen } from "../transport.ts";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount, tick } from "svelte";
-  import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+  import { openUrl, revealItemInDir, pickFolder, isWeb } from "../transport.ts";
   import { isMac, os, restartClaude, revealLabel } from "../platform";
   import { downloadProgress } from "../progress";
   import { STARTER_KEY, starterPicks } from "../starter";
   import { repoMb } from "../repoSize.ts";
-  import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
   import Credit from "../credits/Credit.svelte";
@@ -19,6 +18,7 @@
   import SavedCatalogs from "../catalogs/SavedCatalogs.svelte";
   import { size, when } from "../format.ts";
   import FecKey from "../home/FecKey.svelte";
+  import WebView from "../settings/WebView.svelte";
   import YourIssues from "../settings/YourIssues.svelte";
   import { aboutLines, type Versions } from "../aboutVersions";
   import { dashIdOf, dashScreen, readListing, screenAfterList, tabMove, type Dashboard, type Listing, type Screen } from "../dashboards";
@@ -320,13 +320,8 @@
 
   async function changeFolder() {
     try {
-      const picked = await pickFolder({
-        directory: true,
-        multiple: false,
-        defaultPath: folder?.path,
-        title: "Choose Govbot's folder",
-      });
-      if (typeof picked === "string") await useFolder(picked);
+      const picked = await pickFolder({ defaultPath: folder?.path, title: "Choose Govbot's folder" });
+      if (picked) await useFolder(picked);
     } catch (e) {
       folderMessage = { kind: "error", text: String(e) };
     }
@@ -659,8 +654,9 @@
   onMount(() => {
     const onScroll = () => (scrolled = window.scrollY > 4);
     window.addEventListener("scroll", onScroll, { passive: true });
-    const win = getCurrentWindow();
-    const unResize = isMac
+    // The browser (web view) has no Tauri window to watch.
+    const win = isWeb ? null : getCurrentWindow();
+    const unResize = isMac && win
       ? win.onResized(async () => (fullscreen = await win.isFullscreen()))
       : Promise.resolve(() => {});
     const saved = localStorage.getItem(THEME_KEY);
@@ -714,7 +710,7 @@
 <div class="app" inert={linkOpen}>
   <!-- The header has a dozen stops: this jumps past them to the open tab's content. -->
   <a class="skip" href="#main-content" onclick={(e) => { e.preventDefault(); document.getElementById("main-content")?.focus(); }}>Skip to the page</a>
-  <header class="top" class:scrolled class:mac={isMac && !fullscreen} data-tauri-drag-region={drag}>
+  <header class="top" class:scrolled class:mac={isMac && !isWeb && !fullscreen} data-tauri-drag-region={drag}>
     <div class="brand" data-tauri-drag-region={drag}>
       <img src={mascot} alt="" width="36" height="36" draggable="false" data-tauri-drag-region={drag} />
       <span data-tauri-drag-region={drag}>Govbot</span>
@@ -738,6 +734,7 @@
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
       </button>
       <JobsMenu go={(tab) => (screen = tab === "explore" ? "explorer" : tab)} />
+      {#if !isWeb}
       <button
         class="version"
         class:ready={isReady}
@@ -747,6 +744,7 @@
       >
         {#if updates.s.state === "installing"}Restarting…{:else if updates.s.state === "ready"}Restart to update{:else if updates.s.state === "checking"}Checking…{:else if updates.s.state === "downloading"}Downloading update{#if updates.s.percent !== null}{` · ${updates.s.percent}%`}{/if}…{:else if updates.s.state === "up_to_date"}Up to date{#if updates.current}{` · v${updates.current}`}{/if}{:else}Check for updates{#if updates.current}{` · v${updates.current}`}{/if}{/if}
       </button>
+      {/if}
       <label class="theme">
         <span class="sr">Theme</span>
         <select
@@ -1042,6 +1040,8 @@
     </section>
 
     <section id="fec" aria-labelledby="fec-key-h"><FecKey /></section>
+
+    <section id="web-view" aria-labelledby="web-view-h"><WebView /></section>
 
     <section id="contribute">
       <div class="section-head">

@@ -23,7 +23,8 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, OnceLock};
-use tauri::{AppHandle, Emitter, Manager};
+use crate::host::Host;
+use tauri::Manager;
 
 mod catalogs;
 #[cfg(test)]
@@ -42,6 +43,8 @@ mod overview;
 mod politicians;
 mod people;
 mod query_bill;
+mod host;
+mod web;
 
 /// The jurisdiction directory shipped in the repo root. Names and repos come from here;
 /// whether a jurisdiction is downloaded comes from the CLI.
@@ -434,9 +437,9 @@ struct Versions {
 }
 
 #[tauri::command]
-async fn versions(app: tauri::AppHandle) -> Versions {
+async fn versions(app: Host) -> Versions {
     // Runs the programs with --version: off the main thread.
-    let version = app.package_info().version.to_string();
+    let version = app.version();
     blocking(move || versions_now(version)).await
 }
 
@@ -547,8 +550,11 @@ fn workspace_info() -> Folder {
 /// Point the app at a folder (`None`: back to the default). Nothing in the old folder is
 /// moved or copied. Claude's connection is only reported on afterwards, not rewritten.
 #[tauri::command]
-async fn set_workspace(app: AppHandle, path: Option<String>) -> Result<Folder, String> {
+async fn set_workspace(app: Host, path: Option<String>) -> Result<Folder, String> {
     blocking(move || {
+        if folder::is_fixed() {
+            return Err("This server's folder is set by GOVBOT_WORKSPACE; restart it with another to change it.".into());
+        }
         let chosen = match path {
             Some(raw) => Some(folder::prepare(&raw)?),
             None => None,
@@ -924,7 +930,7 @@ struct Progress {
 
 /// Run a govbot data command for one part of a jurisdiction (`spec`, e.g. `il:current`),
 /// streaming its output lines to the window as `govbot-progress` events tagged `code`.
-fn run_with_progress(app: &AppHandle, args: &[&str], spec: &str, code: &str, job: Option<&Arc<jobs::Ctx>>) -> Result<String, String> {
+fn run_with_progress(app: &Host, args: &[&str], spec: &str, code: &str, job: Option<&Arc<jobs::Ctx>>) -> Result<String, String> {
     let mut c = command(app_cli()); // govbot-contract: callers
     c.args(args)
         .arg(spec)
@@ -1116,11 +1122,11 @@ fn run_output(mut c: Command, what: &str) -> Result<String, String> {
 /// Download one part of a jurisdiction, or update it if it's already here. A job: asking again
 /// while it runs attaches to the same download.
 #[tauri::command]
-async fn download(app: AppHandle, code: String, part: String, journey_id: Option<String>) -> Result<String, String> {
+async fn download(app: Host, code: String, part: String, journey_id: Option<String>) -> Result<String, String> {
     blocking(move || download_job(&app, &code, &part, journey_id)).await
 }
 
-pub(crate) fn download_job(app: &AppHandle, code: &str, part: &str, journey: Option<String>) -> Result<String, String> {
+pub(crate) fn download_job(app: &Host, code: &str, part: &str, journey: Option<String>) -> Result<String, String> {
     // Chicago's council is one release file, not a git repo (catalogs/chi_data.rs).
     if code == "chi" && part == "current" {
         return catalogs::chi_data::download_job(app, journey);
@@ -1167,7 +1173,7 @@ pub(crate) fn catalog_name(code: &str) -> String {
 /// would simply build it itself. It runs after any download (Update too); when the cache
 /// key still matches it is cheap. `spec` (`il:current`) tags the progress line the way the
 /// page's own progress lines are tagged, so the page shows it.
-fn warm_catalog(app: &AppHandle, code: &str, spec: &str) {
+fn warm_catalog(app: &Host, code: &str, spec: &str) {
     let _ = app.emit(
         "govbot-progress",
         Progress { code: spec.to_string(), line: "Preparing the bill list for the Explorer…".into() },
@@ -1190,11 +1196,11 @@ fn warm_catalog(app: &AppHandle, code: &str, spec: &str) {
 }
 
 #[tauri::command]
-async fn remove(app: AppHandle, code: String, part: String, journey_id: Option<String>) -> Result<String, String> {
+async fn remove(app: Host, code: String, part: String, journey_id: Option<String>) -> Result<String, String> {
     blocking(move || remove_job(&app, &code, &part, journey_id)).await
 }
 
-pub(crate) fn remove_job(app: &AppHandle, code: &str, part: &str, journey: Option<String>) -> Result<String, String> {
+pub(crate) fn remove_job(app: &Host, code: &str, part: &str, journey: Option<String>) -> Result<String, String> {
     let spec = spec(code, part)?;
     let job = jobs::Spec {
         kind: "remove",
@@ -1236,17 +1242,165 @@ fn register_link_scheme(app: &tauri::App) {
     let _ = app;
 }
 
+/// Every command the window can call, listed once. Tauri's invoke handler and the web view's
+/// dispatch (`web.rs`, the same UI in a browser) are both made from this list, so the two can't
+/// drift: a command added here is reachable from both, unless it is put under `desktop_only`
+/// (it needs the native window, e.g. a save dialog). Each web entry says whether the function is
+/// `async` or `sync` and whether it takes the `Host` first (`host`) or not (`plain`); the
+/// argument names are the function's own (the browser sends them in camelCase, as `invoke` does).
+macro_rules! commands {
+    (
+        web: [ $( $kind:ident $takes:ident $($seg:ident)::+ ( $($arg:ident : $ty:ty),* ) ),* $(,)? ],
+        desktop_only: [ $( $($dseg:ident)::+ ),* $(,)? ] $(,)?
+    ) => {
+        fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
+            tauri::generate_handler![ $( $($seg)::+ , )* $( $($dseg)::+ ),* ]
+        }
+
+        /// Commands the browser can call.
+        #[allow(dead_code)]
+        pub(crate) const WEB_COMMANDS: &[&str] = &[ $( web::last_segment(stringify!($($seg)::+)) ),* ];
+        /// Commands only the desktop window can call: the web view answers 403 for them.
+        pub(crate) const DESKTOP_ONLY: &[&str] = &[ $( web::last_segment(stringify!($($dseg)::+)) ),* ];
+
+        /// Run a web-callable command by name with the JSON arguments the window would send.
+        /// `None`: no such web command.
+        pub(crate) async fn dispatch(host: Host, cmd: &str, args: Value) -> Option<Result<Value, Value>> {
+            $(
+                if cmd == web::last_segment(stringify!($($seg)::+)) {
+                    #[derive(serde::Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    #[allow(non_snake_case, dead_code)]
+                    struct Args { $($arg: $ty),* }
+                    let a: Args = match serde_json::from_value(args) {
+                        Ok(a) => a,
+                        Err(e) => return Some(Err(Value::String(format!("bad arguments for {cmd}: {e}")))),
+                    };
+                    let _ = &a;
+                    return Some(commands!(@call $kind $takes ($($seg)::+) host a [$($arg),*]));
+                }
+            )*
+            let _ = host;
+            None
+        }
+    };
+    (@call async host ($($p:tt)*) $h:ident $a:ident [$($arg:ident),*]) => {
+        web::Reply::reply($($p)*($h.clone(), $($a.$arg),*).await)
+    };
+    (@call async plain ($($p:tt)*) $h:ident $a:ident [$($arg:ident),*]) => {
+        web::Reply::reply($($p)*($($a.$arg),*).await)
+    };
+    // Sync commands run on a blocking thread, as Tauri runs them off the async workers.
+    (@call sync host ($($p:tt)*) $h:ident $a:ident [$($arg:ident),*]) => {{
+        let h = $h.clone();
+        tauri::async_runtime::spawn_blocking(move || web::Reply::reply($($p)*(h, $($a.$arg),*)))
+            .await
+            .unwrap_or_else(|_| Err(Value::String("the command panicked".into())))
+    }};
+    (@call sync plain ($($p:tt)*) $h:ident $a:ident [$($arg:ident),*]) => {{
+        tauri::async_runtime::spawn_blocking(move || web::Reply::reply($($p)*($($a.$arg),*)))
+            .await
+            .unwrap_or_else(|_| Err(Value::String("the command panicked".into())))
+    }};
+}
+
+commands! {
+    web: [
+        async plain setup(),
+        async host versions(),
+        sync plain jobs::jobs_list(),
+        sync plain jobs::job_cancel(id: String),
+        sync host jobs::job_retry(id: String),
+        async plain status(),
+        sync plain workspace_info(),
+        async host set_workspace(path: Option<String>),
+        async plain connect_claude_code(),
+        async plain disconnect_claude_code(),
+        async plain connect_claude_desktop(),
+        async plain disconnect_claude_desktop(),
+        sync plain log_unhandled(client: String, detail: Value),
+        sync plain log_app_event(event: String, detail: Value),
+        async plain library(),
+        async plain library_sizes(),
+        async host download(code: String, part: String, journey_id: Option<String>),
+        async host remove(code: String, part: String, journey_id: Option<String>),
+        async plain explorer_catalog(codes: Vec<String>),
+        async plain overview::explorer_overview(codes: Vec<String>),
+        async plain query_bill::query_bill(state: String, session: String, bill: String),
+        async plain people::people_roster(code: String),
+        async plain people::fetch_roster(code: String),
+        async plain politicians::locate_address(address: String),
+        async plain politicians::locate_ward(state: String, lower: String, upper: String, cd: String, lat: f64, lon: f64),
+        async host politicians::my_audit(state: String, lower: String, upper: String, cd: String, ward: Option<String>, tags: Vec<String>, journey_id: Option<String>),
+        async host politicians::my_chamber_audit(state: String, chamber: String, tags: Vec<String>, journey_id: Option<String>),
+        sync plain politicians::my_chamber_cancel(),
+        async host politicians::my_tag(code: String, tags: Vec<String>, own: std::collections::HashMap<String, String>, journey_id: Option<String>),
+        async plain politicians::my_issues(tags: Vec<String>, own: std::collections::HashMap<String, String>),
+        async plain politicians::my_definitions(tags: Vec<String>),
+        sync plain politicians::my_cancel(),
+        async plain politicians::my_forget(saved: Vec<String>),
+        async host catalogs::exec_orders::exec_orders(issues: Vec<String>, refresh: bool),
+        async plain catalogs::catalogs_list(sizes: Option<bool>),
+        async host catalogs::catalog_install(id: String),
+        async host catalogs::catalog_update(id: String),
+        async host catalogs::catalog_remove(id: String),
+        async plain catalogs::catalog_query(dashboard: String, catalog: String, request: Value, issues: Option<Vec<String>>),
+        async plain catalogs::dashboard_needs(dashboard: String, state: Option<String>),
+        async plain dash_registry::dash_browse(),
+        async host dash_registry::dash_add(id: String),
+        async plain dashboards::dashboards_list(),
+        sync plain dash_frame::dashboard_manifest(id: String),
+        sync plain dashboards::dashboard_folder(id: String),
+        async plain dashboards::dashboard_remove(id: String),
+        async plain dashboards::dashboard_check(id: String),
+        async plain improve_tagging::issue_presets(),
+        async plain improve_tagging::issue_show(slug: String),
+        async host catalogs::donors::donors(bioguide: String, chamber: String, state: String, refresh: bool, saved_only: Option<bool>),
+        async host catalogs::donors::donors_all(members: Vec<catalogs::donors::Member>),
+        async plain catalogs::donors::fec_key_status(),
+        async plain catalogs::donors::fec_key_set(key: String),
+        async plain index_job::index_status(),
+        async host index_job::index_start(),
+        async plain index_job::index_stop(),
+        async host index_job::index_resume(),
+    ],
+    desktop_only: [
+        // Opens the native save dialog on the computer running the app; the browser saves the
+        // file itself (ExportButton.svelte).
+        csv_export::export_csv,
+        // The web view's own switch: only the person at the window turns it on or off.
+        web::web_view_status,
+        web::web_view_set,
+        // A dashboard's page loads from the govbot-dash:// scheme into a sandboxed frame, which
+        // only the window serves (dash_frame.rs); the browser shows the tab without its frame.
+        dash_frame::dashboard_frame_url,
+        // Opens a terminal running Claude Code on the computer running the app.
+        dashboards::dashboard_build_with_claude_code,
+    ],
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let launch = web::Launch::from_process();
+    let mut context = tauri::generate_context!();
+    // The web view serves the same embedded frontend the window loads: share it.
+    let assets = web::share_assets(&mut context);
+    if launch.headless {
+        // No window, no GTK main loop: only the web view (a container's shape).
+        web::run_headless(launch, context.package_info().version.to_string(), assets);
+        return;
+    }
     tauri::Builder::default()
         // First, so a second launch (Linux and Windows start one for every govbot:// link)
         // hands its link to this window and exits.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();
                 let _ = w.set_focus();
             }
+            // `govbot-desktop --serve` while the app is open: serve from this copy.
+            web::second_launch(app, &args);
         }))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
@@ -1254,83 +1408,24 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         // Installed dashboards' files, for their sandboxed frames (dash_frame.rs). Off the main
-        // thread: a read must never stall the window.
+        // thread: a read must never stall the window. Desktop only: the web view doesn't serve
+        // this scheme, so a browser shows dashboard tabs without their frames (see web.rs).
         .plugin(dash_frame::navigation_guard())
         .plugin(dash_frame::frame_guard())
         .plugin(dash_frame::engine_guard(dash_frame::DEAD_PROXY.to_string(), tauri::is_dev()))
         .register_asynchronous_uri_scheme_protocol(dash_frame::SCHEME, |_ctx, req, responder| {
             std::thread::spawn(move || responder.respond(dash_frame::respond_when_switched(&workspace(), &req, cfg!(windows))));
         })
-        .invoke_handler(tauri::generate_handler![
-            dash_frame::dashboard_frame_url,
-            dash_frame::dashboard_manifest,
-            setup,
-            versions,
-            jobs::jobs_list,
-            jobs::job_cancel,
-            jobs::job_retry,
-            status,
-            workspace_info,
-            dashboards::dashboards_list,
-            dashboards::dashboard_folder,
-            dashboards::dashboard_remove,
-            set_workspace,
-            connect_claude_code,
-            disconnect_claude_code,
-            connect_claude_desktop,
-            disconnect_claude_desktop,
-            log_unhandled,
-            log_app_event,
-            library,
-            library_sizes,
-            download,
-            remove,
-            explorer_catalog,
-            overview::explorer_overview,
-            query_bill::query_bill,
-            csv_export::export_csv,
-            people::people_roster,
-            people::fetch_roster,
-            politicians::locate_address,
-            politicians::locate_ward,
-            politicians::my_audit,
-            politicians::my_chamber_audit,
-            politicians::my_chamber_cancel,
-            politicians::my_tag,
-            politicians::my_issues,
-            politicians::my_definitions,
-            politicians::my_cancel,
-            politicians::my_forget,
-            catalogs::exec_orders::exec_orders,
-            catalogs::catalogs_list,
-            catalogs::catalog_install,
-            catalogs::catalog_update,
-            catalogs::catalog_remove,
-            dash_registry::dash_browse,
-            dash_registry::dash_add,
-            catalogs::catalog_query,
-            catalogs::dashboard_needs,
-            improve_tagging::issue_presets,
-            improve_tagging::issue_show,
-            catalogs::donors::donors,
-            catalogs::donors::donors_all,
-            catalogs::donors::fec_key_status,
-            catalogs::donors::fec_key_set,
-            dashboards::dashboard_build_with_claude_code,
-            dashboards::dashboard_check,
-            index_job::index_status,
-            index_job::index_start,
-            index_job::index_stop,
-            index_job::index_resume,
-        ])
-        .setup(|app| {
+        .invoke_handler(invoke_handler())
+        .setup(move |app| {
             dash_frame::engine_switches(app);
             register_link_scheme(app);
             fit_to_screen(app);
-            dashboards::watch(app.handle().clone());
+            dashboards::watch(Host::App(app.handle().clone()));
+            web::at_launch(app.handle(), assets, &launch);
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Govbot Desktop")
         .run(|_app, event| {
             // Quitting stops the search index job; the next launch carries on (index_job.rs).

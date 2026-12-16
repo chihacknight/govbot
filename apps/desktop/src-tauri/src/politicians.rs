@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter};
+use crate::host::Host;
 
 use super::{app_cli, blocking, command, data_dir, run_output, valid_code, workspace, Progress};
 use crate::jobs::{self, Retry, Spec};
@@ -121,11 +121,11 @@ fn gate(tabs: &[&str], code: &str) -> Result<(), String> {
 /// Every member of a chamber on the person's issues: `govbot audit --chamber`'s JSON, for
 /// ranking. Slow on a big chamber (a minute or so), so Home shows the cards first.
 #[tauri::command]
-pub async fn my_chamber_audit(app: AppHandle, state: String, chamber: String, tags: Vec<String>, journey_id: Option<String>) -> Result<String, String> {
+pub async fn my_chamber_audit(app: Host, state: String, chamber: String, tags: Vec<String>, journey_id: Option<String>) -> Result<String, String> {
     blocking(move || gate(&[FOR_YOU], &state).and_then(|()| chamber_job(&app, &state, &chamber, &tags, journey_id))).await
 }
 
-pub(crate) fn chamber_job(app: &AppHandle, state: &str, chamber: &str, tags: &[String], journey: Option<String>) -> Result<String, String> {
+pub(crate) fn chamber_job(app: &Host, state: &str, chamber: &str, tags: &[String], journey: Option<String>) -> Result<String, String> {
     let args = chamber_audit_args(state, chamber, tags)?;
     let spec = Spec {
         kind: "chamber_audit",
@@ -188,7 +188,7 @@ fn for_ranking(mut v: Value) -> Value {
 /// look asked for twice at once is one run.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn my_audit(app: AppHandle, state: String, lower: String, upper: String, cd: String, ward: Option<String>, tags: Vec<String>, journey_id: Option<String>) -> Result<String, String> {
+pub async fn my_audit(app: Host, state: String, lower: String, upper: String, cd: String, ward: Option<String>, tags: Vec<String>, journey_id: Option<String>) -> Result<String, String> {
     blocking(move || {
         let ward = ward.unwrap_or_default();
         gate(&[FOR_YOU], &state)?;
@@ -204,7 +204,7 @@ pub async fn my_audit(app: AppHandle, state: String, lower: String, upper: Strin
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn audit_job(app: &AppHandle, state: &str, lower: &str, upper: &str, cd: &str, ward: &str, tags: &[String], journey: Option<String>) -> Result<String, String> {
+pub(crate) fn audit_job(app: &Host, state: &str, lower: &str, upper: &str, cd: &str, ward: &str, tags: &[String], journey: Option<String>) -> Result<String, String> {
     let args = audit_args(state, lower, upper, cd, ward, tags)?;
     let spec = Spec {
         kind: "audit",
@@ -529,11 +529,11 @@ pub async fn my_issues(tags: Vec<String>, own: HashMap<String, String>) -> Resul
 /// Find a jurisdiction's bills on the person's issues (see the module notes). Returns
 /// `govbot issues --add`'s answer: `{added, existing, unknown}`.
 #[tauri::command]
-pub async fn my_tag(app: AppHandle, code: String, tags: Vec<String>, own: HashMap<String, String>, journey_id: Option<String>) -> Result<String, String> {
+pub async fn my_tag(app: Host, code: String, tags: Vec<String>, own: HashMap<String, String>, journey_id: Option<String>) -> Result<String, String> {
     blocking(move || gate(&[FOR_YOU, EXPLORE], &code).and_then(|()| tag_job(&app, &code, &tags, &own, journey_id))).await
 }
 
-pub(crate) fn tag_job(app: &AppHandle, code: &str, tags: &[String], own: &HashMap<String, String>, journey: Option<String>) -> Result<String, String> {
+pub(crate) fn tag_job(app: &Host, code: &str, tags: &[String], own: &HashMap<String, String>, journey: Option<String>) -> Result<String, String> {
     let started = CANCELS.load(Ordering::SeqCst);
     let spec = Spec {
         kind: "tag",

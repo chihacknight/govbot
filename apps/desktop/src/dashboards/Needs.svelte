@@ -5,9 +5,9 @@
   // the tab (`children`); with something missing, `blocks` decides: Explore has nothing to show
   // without a state, For You still asks where you live.
   import { tick, type Snippet } from "svelte";
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "../transport.ts";
   import { getVersion } from "@tauri-apps/api/app";
-  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { openUrl } from "../transport.ts";
   import { jobs } from "../jobs.svelte";
   import { live } from "../jobs.ts";
   import { MINE_KEY, readMine } from "../politicians/mine.ts";

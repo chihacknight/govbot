@@ -22,6 +22,7 @@ use serde_json::{json, Value};
 
 use crate::{app_cli, blocking, command, data_dir, run_output, workspace};
 use crate::jobs::{self, Spec};
+use crate::host::Host;
 
 /// How many of the newest executive orders to read (about a year and a half of them).
 pub const FETCH: usize = 200;
@@ -358,7 +359,7 @@ fn presets(issues: &[String]) -> Result<Vec<Preset>, String> {
 
 /// The Federal Register fetch as a job (one at a time: a second ask, from Home or Settings,
 /// waits for the first and gets its answer). The answer is the cache, as JSON text, whoever asked.
-fn fetch_as_job(app: &tauri::AppHandle, tab: &'static str) -> Result<Cache, String> {
+fn fetch_as_job(app: &Host, tab: &'static str) -> Result<Cache, String> {
     let spec = Spec {
         kind: "exec_orders",
         key: "exec_orders".into(),
@@ -378,12 +379,12 @@ fn fetch_as_job(app: &tauri::AppHandle, tab: &'static str) -> Result<Cache, Stri
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
-async fn fetch_job(app: tauri::AppHandle) -> Result<Cache, String> {
+async fn fetch_job(app: Host) -> Result<Cache, String> {
     blocking(move || fetch_as_job(&app, "home")).await
 }
 
 /// Fetch the newest orders and save them, as the catalog's install or update.
-pub(crate) fn update_job(app: &tauri::AppHandle) -> Result<String, String> {
+pub(crate) fn update_job(app: &Host) -> Result<String, String> {
     let c = fetch_as_job(app, "settings")?;
     write_cache(&cache_path(), &c)?;
     Ok(format!("{} recent executive orders", c.orders.len()))
@@ -392,7 +393,7 @@ pub(crate) fn update_job(app: &tauri::AppHandle) -> Result<String, String> {
 /// Recent federal executive orders that count for these issues (issue slugs, as in `my_audit`).
 /// `refresh` refetches even when the copy on this computer is recent.
 #[tauri::command]
-pub async fn exec_orders(app: tauri::AppHandle, issues: Vec<String>, refresh: bool) -> Result<Value, String> {
+pub async fn exec_orders(app: Host, issues: Vec<String>, refresh: bool) -> Result<Value, String> {
     match blocking(|| super::reads(&[super::FOR_YOU], super::EXEC_ORDERS)).await {
         Err(super::Refused::Off) => return Err("Executive orders are off: they were removed in Settings > Data. Add them there to see them here.".into()),
         Err(e) => return Err(e.to_string()),

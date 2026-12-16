@@ -124,7 +124,7 @@ pub fn save(file: &Path, s: &Saved) -> Result<(), String> {
 }
 
 /// Fetch the feed and save it (the catalog's install and update), as a job.
-pub(crate) fn update_job(app: &tauri::AppHandle, url: &str, data: &Path) -> Result<String, String> {
+pub(crate) fn update_job(app: &crate::host::Host, url: &str, data: &Path) -> Result<String, String> {
     let spec = Spec {
         kind: "download",
         key: "catalog:il-elections".into(),

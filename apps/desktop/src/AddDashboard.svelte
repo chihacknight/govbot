@@ -2,7 +2,7 @@
   // The + tab: make a dashboard with Claude, or browse the ready-made ones in the repo's
   // dashboards/registry.json and add one: it downloads the dashboard and the catalogs it needs
   // (jobs, shown here and in the jobs list), then opens its tab.
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "./transport.ts";
   import { onMount, tick, untrack } from "svelte";
   import type { Problem } from "./dashboards";
   import CreateWithClaude from "./dashboards/CreateWithClaude.svelte";
