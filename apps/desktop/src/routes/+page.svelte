@@ -1085,6 +1085,35 @@
       display: none;
     }
   }
+  /* Phone width: the brand and the menus share the first row, the views switch gets its own. */
+  @media (max-width: 480px) {
+    .top {
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 10px 14px;
+    }
+    .views {
+      order: 3;
+      flex: 1 0 100%;
+      justify-content: center;
+    }
+    .views button {
+      flex: 1;
+    }
+    .glass {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      max-width: 100%;
+    }
+    .app main {
+      padding: 24px 14px 40px;
+    }
+    .app .section-head h2 {
+      font-size: 24px;
+      flex-wrap: wrap;
+      gap: 8px 10px;
+    }
+  }
   .brand {
     display: flex;
     align-items: center;
