@@ -136,6 +136,15 @@ export function measure(judged: ScoredBill[], labels: Label[]) {
   };
 }
 
+/** How many bills of the whole state each definition matches (not only the judged ones), so the
+ *  person sees what a change does to their counts. */
+export function wholeState(rows: ScoredBill[]) {
+  return { bills: rows.length, matched_now: rows.filter((r) => r.current.match).length, matched_proposed: rows.filter((r) => r.proposed?.match).length };
+}
+
+/** "Whole state: 412 bills match now; 288 would match with this definition (of 9120)." */
+const wholeLine = (w: ReturnType<typeof wholeState>) => `Whole state: ${w.matched_now} bills match now; ${w.matched_proposed} would match with this definition (of ${w.bills}).`;
+
 export function parseScores(jsonl: string): ScoredBill[] {
   return jsonl
     .split("\n")
@@ -288,11 +297,13 @@ export async function measureTopicDefinition(args: { topic: string; jurisdiction
   const rows = await score(args.topic, code, args.definition);
   if (!Array.isArray(rows)) return { isError: true, text: rows.problem };
   const judged = toJudge(rows, args.per_group ?? 15);
+  const whole = wholeState(rows);
   if (!args.labels) {
     const bills = judged.map((r) => row(r, false));
     return {
       text: [
         `Judge these ${bills.length} held-out ${code} bills for ${args.topic}: about_topic true or false, and a short reason. Then call measure_topic_definition again with the same definition and your labels.`,
+        wholeLine(whole),
         RULES,
         SEEN,
         "",
@@ -301,7 +312,7 @@ export async function measureTopicDefinition(args: { topic: string; jurisdiction
       data: { to_judge: bills },
     };
   }
-  const result = measure(judged, args.labels);
+  const result = { ...measure(judged, args.labels), whole_state: whole };
   const pct = (v: number | null) => (v === null ? "n/a" : `${Math.round(v * 100)}%`);
   return {
     text: [
@@ -309,6 +320,7 @@ export async function measureTopicDefinition(args: { topic: string; jurisdiction
       `  now:      precision ${pct(result.current.precision)}, recall ${pct(result.current.recall)}`,
       `  proposed: precision ${pct(result.proposed.precision)}, recall ${pct(result.proposed.recall)}`,
       `  ${result.changes.length} bills change: ${result.fixed} fixed, ${result.broken} made wrong.`,
+      `  ${wholeLine(whole)}`,
       result.not_judged.length ? `  Not judged: ${result.not_judged.length} bills.` : "",
       "",
       "Show the person this table and every changed bill with its link and reason. Save only if they say yes, with save_topic_definition, passing this result as evidence.",

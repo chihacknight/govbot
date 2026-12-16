@@ -420,6 +420,21 @@ where
     if ctx.cancelled() { Err("cancelled".into()) } else { result }
 }
 
+/// Runs `work` as a job on a thread of its own and answers at once with the job's id (or, when
+/// the same work is already running, that job's id). For work the window follows by events
+/// rather than by waiting for an answer (an Improve run takes many minutes).
+pub fn spawn<F>(app: Host, spec: Spec, work: F) -> Result<String, String>
+where
+    F: FnOnce(&Arc<Ctx>) -> Result<String, String> + Send + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        ANNOUNCE.with(|a| *a.borrow_mut() = Some(tx));
+        let _ = run(&app, spec, work);
+    });
+    rx.recv_timeout(Duration::from_secs(10)).map_err(|_| "the job didn't start".to_string())
+}
+
 #[tauri::command]
 pub fn jobs_list() -> Vec<Job> {
     let cutoff = now_ms().saturating_sub(3_600_000);
