@@ -745,18 +745,6 @@
         {#if updates.s.state === "installing"}Restarting…{:else if updates.s.state === "ready"}Restart to update{:else if updates.s.state === "checking"}Checking…{:else if updates.s.state === "downloading"}Downloading update{#if updates.s.percent !== null}{` · ${updates.s.percent}%`}{/if}…{:else if updates.s.state === "up_to_date"}Up to date{#if updates.current}{` · v${updates.current}`}{/if}{:else}Check for updates{#if updates.current}{` · v${updates.current}`}{/if}{/if}
       </button>
       {/if}
-      <label class="theme">
-        <span class="sr">Theme</span>
-        <select
-          value={theme}
-          onchange={(e) => applyTheme((e.currentTarget as HTMLSelectElement).value as Theme)}
-          aria-label="Theme"
-        >
-          <option value="light">Light theme</option>
-          <option value="dark">Dark theme</option>
-          <option value="system">Match system</option>
-        </select>
-      </label>
     </div>
     <span class="sr" role="status">{updates.s.state === "ready" ? `Govbot ${updates.s.version} is ready. Restart to update. Your data and Claude connections stay as they are.` : ""}</span>
   </header>
@@ -1040,6 +1028,19 @@
     </section>
 
     <section id="fec" aria-labelledby="fec-key-h"><FecKey /></section>
+
+    <section id="appearance" aria-labelledby="appearance-h">
+      <h2 id="appearance-h" class="appearance-h">Appearance</h2>
+      <p class="small appearance-p">Light, dark, or follow your computer's setting.</p>
+      <label class="theme">
+        <span class="theme-label">Theme</span>
+        <select value={theme} onchange={(e) => applyTheme((e.currentTarget as HTMLSelectElement).value as Theme)}>
+          <option value="light">Light theme</option>
+          <option value="dark">Dark theme</option>
+          <option value="system">Match system</option>
+        </select>
+      </label>
+    </section>
 
     <section id="web-view" aria-labelledby="web-view-h"><WebView /></section>
 
@@ -1357,6 +1358,73 @@
     box-shadow: var(--app-lift);
     backdrop-filter: var(--app-glass-blur);
     -webkit-backdrop-filter: var(--app-glass-blur);
+  }
+  /* Phones: row 1 is the brand (left) and the gear + jobs (right); row 2 is the tabs, full width,
+     spread evenly and scrolling sideways when there are many dashboards. The "Check for updates"
+     button is hidden here (the version is in Settings' About footer). Layout only, by CSS grid
+     areas, so the markup order (brand, views, glass) is unchanged. */
+  @media (max-width: 600px) {
+    .top {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas:
+        "brand glass"
+        "views views";
+      align-items: center;
+      gap: 8px 8px;
+      padding: 10px 12px;
+    }
+    .brand {
+      grid-area: brand;
+      min-width: 0;
+      font-size: 20px;
+    }
+    .glass {
+      grid-area: glass;
+      justify-self: end;
+      margin-left: 0;
+    }
+    .version {
+      display: none;
+    }
+    .views {
+      grid-area: views;
+      flex-wrap: nowrap;
+      justify-content: flex-start;
+      width: 100%;
+      box-sizing: border-box;
+      margin-inline: 0;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      scrollbar-width: none;
+    }
+    .views::-webkit-scrollbar {
+      display: none;
+    }
+    .views > button,
+    .views > .dtab {
+      flex: 1 0 auto; /* share the row evenly; never shrink or wrap a label */
+      justify-content: center;
+      white-space: nowrap;
+    }
+    .views > .plus {
+      flex: 0 0 auto;
+    }
+  }
+  /* Settings > Appearance: the theme picker, a label beside the dropdown. */
+  .appearance-h {
+    font-size: 20px;
+    margin: 0 0 4px;
+  }
+  .appearance-p {
+    margin: 0 0 10px;
+  }
+  .theme {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 14px;
+    font-weight: 600;
   }
   .theme select {
     font: inherit;
