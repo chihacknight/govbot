@@ -121,6 +121,7 @@ jobs:
           python3 test_moved.py
           python3 test_jurisdictions.py
           python3 test_archive_repos.py
+          python3 ../openstates-scrape-audits/test_daily_digest.py
           python3 archive_repos.py --check
           python3 ../../scripts/build_catalog.py --check
 

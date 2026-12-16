@@ -142,7 +142,7 @@ def process_and_save(
         elif result == "vote_event":
             vote_event_count += 1
     for bill_dir, lines in pending_votes.items():
-        append_votes(bill_dir, lines, STATE_ABBR)
+        append_votes(bill_dir, lines, STATE_ABBR, findings=guards.vote_keys)
     guards.finish()
     write_latest_timestamp_file(output_folder, latest_timestamps)
     print("\n✅ File processing complete.")

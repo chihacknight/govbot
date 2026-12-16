@@ -13,6 +13,7 @@ import io
 import json
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from utils import bill_guards as G
@@ -55,15 +56,17 @@ class Nights(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def night(self, *bills):
-        """One night's scrape: write the bill files, run the formatter on them. A str is
-        written as is (a file that isn't JSON)."""
+    def night(self, *bills, votes=()):
+        """One night's scrape: write the bill (and vote) files, run the formatter on them. A str
+        bill is written as is (a file that isn't JSON)."""
         first_seen = NIGHTS[self.night_no]
         self.night_no += 1
         scrape = self.root / f"scrape{self.night_no}"
         scrape.mkdir()
         for n, b in enumerate(bills):
             (scrape / f"bill_{n}.json").write_text(b if isinstance(b, str) else json.dumps(b))
+        for n, v in enumerate(votes):
+            (scrape / f"vote_event_{n}.json").write_text(json.dumps(v))
         with contextlib.redirect_stdout(io.StringIO()) as out:
             ts = read_latest_timestamps(self.repo)
             files = load_json_files(scrape, self.errors / "event_archive", self.errors, ts)
@@ -283,6 +286,62 @@ class Regression(Nights):
         out = self.night(*self.bills(19, empty=19))
         self.assertNotIn("::warning::", out)
         self.assertFalse((self.errors / G.REGRESSION_FILE).exists())
+
+
+class VoteKeys(Nights):
+    """Guard (d): the writer's vote key findings, kept VOTE_KEY_NIGHTS days."""
+
+    def finish(self, night, findings):
+        guards = G.BillGuards(self.errors, "il", night)
+        guards.vote_keys.extend(findings)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            guards.finish()
+        path = self.errors / G.VOTE_KEY_FILE
+        return out.getvalue(), json.loads(path.read_text()) if path.exists() else None
+
+    def days_ago(self, n, hour=10):
+        return (datetime.now(timezone.utc) - timedelta(days=n)).replace(hour=hour, minute=0, second=0, microsecond=0).isoformat()
+
+    def renamed(self, bill):
+        return {"kind": "renamed_key", "bill": bill, "id": "x", "old_key": "http://a/1", "new_key": "https://a/1"}
+
+    def test_findings_warn_and_stay_a_week(self):
+        first = self.days_ago(6)
+        out, report = self.finish(first, [self.renamed("HB1")])
+        self.assertIn("::warning::Vote keys: 1 IL vote(s) tonight show renamed_key", out)
+        self.assertEqual(report, [{**self.renamed("HB1"), "state": "il", "night": first}])
+        # A re-run of the same scrape replaces its own entries, not doubles them.
+        self.assertEqual(self.finish(first, [self.renamed("HB1")])[1], report)
+        # Another run the same day (IL's are started by hand) keeps the first one's.
+        same_day = self.days_ago(6, hour=18)
+        self.assertEqual(len(self.finish(same_day, [self.renamed("HB2")])[1]), 2)
+        # So does re-formatting an older scrape, and a quiet night.
+        self.assertEqual(len(self.finish(self.days_ago(9), [])[1]), 2)
+        out, report = self.finish(self.days_ago(0), [])
+        self.assertNotIn("::warning::", out)
+        self.assertEqual(len(report), 2)
+
+    def test_old_findings_age_out(self):
+        self.finish(self.days_ago(8), [self.renamed("HB1")])
+        self.assertIsNone(self.finish(self.days_ago(0), [])[1])
+
+    def test_a_state_wide_rename_keeps_50_and_counts_the_rest(self):
+        night = self.days_ago(0)
+        out, report = self.finish(night, [self.renamed(f"HB{n}") for n in range(1, 1201)])
+        self.assertIn("1200 IL vote(s) tonight show renamed_key", out)
+        self.assertEqual(len(report), G.VOTE_KEY_CAP + 1)
+        self.assertIn({"kind": "renamed_key", "more": 1150, "state": "il", "night": night}, report)
+
+    def test_the_nightly_writes_what_the_vote_writer_found(self):
+        # The whole path: vote files in a scrape -> append_votes -> guards.finish().
+        def vote(key):
+            return {"identifier": "", "motion_text": "Do Pass", "start_date": "2026-01-14", "result": "pass",
+                    "organization": UPPER, "legislative_session": "2026", "bill_identifier": "HB69",
+                    "dedupe_key": key, "counts": [{"option": "yes", "value": 3}], "votes": []}
+        self.night(bill(), votes=[vote("http://ga.gov/v/1")])
+        self.night(bill(), votes=[vote("https://ga.gov/v/1")])
+        [found] = json.loads((self.errors / G.VOTE_KEY_FILE).read_text())
+        self.assertEqual((found["kind"], found["bill"], found["old_key"]), ("renamed_key", "HB69", "http://ga.gov/v/1"))
 
 
 if __name__ == "__main__":
