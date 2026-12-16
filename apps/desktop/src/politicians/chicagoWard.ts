@@ -24,11 +24,16 @@ export function typedCity(address: string): string {
   return parts.length > 1 && m && m[1] && !/^\d/.test(m[1]) ? m[1].toLowerCase() : "";
 }
 
+/** Towns beside Chicago that sit inside the box: typed, they are believed (no 100 MB download). */
+const SUBURBS = new Set(["evanston", "oak park", "cicero", "skokie", "berwyn", "forest park", "river forest", "lincolnwood", "norridge", "harwood heights", "elmwood park", "stickney", "burbank", "bridgeview", "oak lawn", "evergreen park", "blue island", "calumet city", "harvey", "riverdale", "dolton", "lyons", "niles", "morton grove", "rosemont", "schiller park", "franklin park", "melrose park", "maywood", "bellwood"]);
+
 /** What to do about the ward when the map isn't here: `download` (says the line to show), or
- *  `elsewhere` (no download; the line says why there is no Chicago ward). */
+ *  no download (the line says why there is no Chicago ward). A typed "Chicago" downloads. Any
+ *  other typed city inside the box that isn't a known neighbouring town (a neighbourhood such
+ *  as "Hyde Park", a typo such as "Chciago") is asked politely and downloads too. */
 export function wardPlan(address: string, point: { lat: number; lon: number }): { download: boolean; line: string } {
   const city = typedCity(address);
   if (city === "chicago") return { download: true, line: IN_CHICAGO };
-  if (city) return { download: false, line: NOT_CHICAGO };
+  if (city && SUBURBS.has(city)) return { download: false, line: NOT_CHICAGO };
   return inChicagoBox(point) ? { download: true, line: MAYBE_CHICAGO } : { download: false, line: NOT_CHICAGO };
 }

@@ -20,6 +20,15 @@ test("Chicago typed: download; a street and zip inside the box: download, asked 
   assert.deepEqual(wardPlan("123 Lake St, Oak Park, IL 60302", { lat: 41.8886, lon: -87.7845 }), { download: false, line: NOT_CHICAGO });
 });
 
+test("a neighbourhood or a typo inside the box takes the 'may be in Chicago' path and downloads", () => {
+  assert.deepEqual(wardPlan("5500 S Lake Park Ave, Hyde Park, IL 60637", { lat: 41.7943, lon: -87.587 }), { download: true, line: MAYBE_CHICAGO });
+  assert.deepEqual(wardPlan("1060 W Addison St, Chciago, IL 60613", wrigley), { download: true, line: MAYBE_CHICAGO });
+  // a known neighbouring town inside the box is believed
+  assert.deepEqual(wardPlan("500 Chicago Ave, Evanston, IL 60202", { lat: 42.02599, lon: -87.678 }), { download: false, line: NOT_CHICAGO });
+  // a typed town outside the box never downloads
+  assert.deepEqual(wardPlan("1 Main St, Naperville, IL 60540", { lat: 41.77, lon: -88.15 }), { download: false, line: NOT_CHICAGO });
+});
+
 test("outside the box: no download, a plain line", () => {
   assert.equal(inChicagoBox({ lat: 39.8, lon: -89.65 }), false);
   assert.deepEqual(wardPlan("1 Capitol Ave 62701", { lat: 39.8, lon: -89.65 }), { download: false, line: NOT_CHICAGO });

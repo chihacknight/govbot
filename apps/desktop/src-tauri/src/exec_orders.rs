@@ -311,11 +311,6 @@ fn builtin_presets() -> Result<Vec<Preset>, String> {
     serde_json::from_str(&out).map_err(|e| format!("govbot issues --list: {e}"))
 }
 
-/// A slug as govbot names issues: lower case letters, digits and hyphens, never starting with one.
-fn slug_ok(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 60 && !s.starts_with('-') && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
-
 /// "my-bikes" as "My bikes", for an issue of the person's own.
 fn label_of(slug: &str) -> String {
     let words = slug.replace('-', " ");
@@ -336,7 +331,7 @@ pub fn preset_from_show(slug: &str, label: &str, show: &Value) -> Option<Preset>
 fn presets(issues: &[String]) -> Result<Vec<Preset>, String> {
     let builtin = builtin_presets()?;
     let mut out = Vec::new();
-    for slug in issues.iter().filter(|s| slug_ok(s)) {
+    for slug in issues.iter().filter(|s| crate::politicians::valid_tag(s).is_ok()) {
         let label = builtin.iter().find(|p| &p.slug == slug).map(|p| p.label.clone()).unwrap_or_else(|| label_of(slug));
         let mut c = command(app_cli());
         c.args(["issues", "--show", slug]).current_dir(workspace()); // govbot-contract: issues
@@ -562,13 +557,5 @@ mod tests {
         assert_eq!(a["not_matched"], json!(["unknown"]));
         assert_eq!(a["orders"].as_array().unwrap().len(), 1);
         assert_eq!(a["orders"][0]["matches"][0]["issue"], "my-bikes");
-    }
-
-    #[test]
-    fn issue_names_are_checked_before_they_reach_the_cli() {
-        assert!(slug_ok("renter-protections") && slug_ok("k12"));
-        for bad in ["", "--list", "-x", "A", "a b", "a/b", &"a".repeat(61)] {
-            assert!(!slug_ok(bad), "{bad}");
-        }
     }
 }
