@@ -16,7 +16,12 @@ workflow in govbot.
   in the Clerk's [eLMS](https://chicityclerkelms.chicago.gov/). Each bill links to its eLMS page when
   it has one, and to the Clerk's other record pages otherwise.
 - **City of Chicago Data Portal.** Ward boundaries come from the
-  [Wards (2023 map)](https://data.cityofchicago.org/d/p293-wvbd) dataset.
+  [Wards (2023 map)](https://data.cityofchicago.org/d/p293-wvbd) dataset. Each night the
+  alderpersons are also checked against the city's
+  [Ward Offices](https://data.cityofchicago.org/d/htai-wnw4) list, and any ward that differs is
+  reported in the workflow run (the roster itself still comes from DataMade). When a ward's term
+  has ended and DataMade doesn't have the next one yet (as when a new council is seated), the
+  roster keeps the last alderperson, with that term's end, and the run warns about each such ward.
 
 ## Layout
 
@@ -28,7 +33,9 @@ repos/chi-legislation/country:us/state:il/place:chicago/sessions/<term>/bills/<I
     action_logs.jsonl      one line per action
     vote_event_logs.jsonl  one line per vote, with each alderperson's vote
 wards/chicago.geojson      the 50 wards, each with its alderperson
-roster/chi.json           the alderpersons, in Govbot's roster format
+roster/chi.json           the alderpersons, in Govbot's roster format, with when
+                           each took the seat (empty when the records can't say) and
+                           the end of the term
 ```
 
 Files follow govbot's `vote_event_log` and `action_log` schemas. Votes name the

@@ -705,6 +705,10 @@
         "start": {
           "type": "string"
         },
+        "end": {
+          "type": "string",
+          "description": "Last day of the term, when the roster gives it (Chicago's alderpersons). Absent otherwise. Past today when the source hasn't recorded the next term yet."
+        },
         "bioguide": {
           "type": [
             "string",

@@ -42,6 +42,9 @@ pub struct Politician {
     pub district: Option<String>,
     pub state: String,
     pub start: String,
+    /// The term's last day, when the roster gives it (Chicago); left out otherwise.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub end: String,
     pub bioguide: Option<String>,
     pub photo_url: Option<String>,
 }
@@ -89,6 +92,7 @@ fn politician(p: &Person, office: &'static str, label: &'static str, state: &str
         district: if senator { None } else { p.district.clone() },
         state: state.to_string(),
         start: p.start.clone(),
+        end: p.end.clone(),
         bioguide: p.bioguide.clone(),
         photo_url: p
             .bioguide
@@ -255,6 +259,7 @@ mod tests {
             district: district.map(String::from),
             state: state.map(String::from),
             start: "2025-01-01".into(),
+            end: String::new(),
             bioguide: state.map(|_| "X000001".into()),
         }
     }
@@ -263,6 +268,18 @@ mod tests {
         std::fs::create_dir_all(dir.join("roster")).unwrap();
         let r = Roster { schema: 1, state: code.into(), generated_at: "x".into(), people };
         std::fs::write(dir.join("roster").join(format!("{code}.json")), serde_json::to_string(&r).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_terms_end_from_the_roster_reaches_the_politician_and_is_left_out_when_unknown() {
+        // As roster/chi.json writes it: read into Person, carried to what reps and audit print.
+        let text = r#"{"ocd_person":"ocd-person/a","name":"Ann Alder","given":"Ann","family":"Alder","chamber":"legislature","district":"42","start":"","end":"2027-05-16"}"#;
+        let p: Person = serde_json::from_str(text).unwrap();
+        assert_eq!(p.end, "2027-05-16");
+        let shown = serde_json::to_value(politician(&p, "alderperson", "Alderperson", "il")).unwrap();
+        assert_eq!(shown["end"], "2027-05-16");
+        let none = serde_json::to_value(politician(&person("Bo", "lower", Some("1"), None), "state_lower", "State House", "il")).unwrap();
+        assert!(none.get("end").is_none(), "no end in the roster: none in the output");
     }
 
     fn loc(lower: &str, upper: &str, cd: Option<&str>) -> Location {

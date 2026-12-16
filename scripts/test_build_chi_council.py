@@ -86,14 +86,68 @@ insert into personvote values ('1','yes','Quinn, Marty','','ocd-vote/v1','ocd-pe
             raise AssertionError("one ward is not fifty")
         except SystemExit:
             pass
+    # When they took the seat: one stay over back-to-back terms; a gap in DataMade's rows is not a date.
+    assert m.seated_since([("2023-05-15", "2027-05-16")], "2023-05-15") == "2023-05-15"
+    assert m.seated_since([("2019-05-20", "2023-05-14"), ("2023-05-15", "2027-05-16")], "2023-05-15") == "2019-05-20", "re-elected: seated since the first term"
+    assert m.seated_since([("2007-05-21", "2019-05-28"), ("2022-01-10", "2027-05-16")], "2022-01-10") == "", "Reilly: rows missing 2019-2022, so not known"
+    assert m.seated_since([("2011-05-16", "2015-05-17"), ("2022-02-07", "2027-05-16")], "2022-02-07") == "", "Sposato, the same"
+    assert m.seated_since([], "") == ""
+    with tempfile.TemporaryDirectory() as t3:  # the roster's start goes through seated_since, from the real rows
+        db3 = Path(t3) / "c.db"
+        c3 = sqlite3.connect(db3)
+        c3.executescript(SCHEMA)
+        for w in range(1, 51):
+            c3.execute("insert into post values (?,?,'Alderman','d')", (f"w{w}", f"Ward {w}"))
+            c3.execute("insert into person values (?,?,'')", (f"p{w}", f"Alder{w}, Ann"))
+            c3.execute("insert into membership values (?,?,?,'2023-05-15','2027-05-16')", (f"m{w}", f"p{w}", f"w{w}"))
+        c3.execute("insert into membership values ('old42','p42','w42','2007-05-21','2019-05-28')")
+        c3.execute("insert into membership values ('old11','p11','w11','2019-05-20','2023-05-14')")
+        c3.commit()
+        c3.close()
+        alders = {a["ward"]: a for a in m.current_alders(db3, "2026-12-14")}
+        assert alders[1]["term_start"] == "2023-05-15" and alders[11]["term_start"] == "2019-05-20" and alders[42]["term_start"] == ""
+        assert m.roster_json([alders[42]], "t")["people"][0]["start"] == ""
     assert m.folder_name("SO2026 -0001/x") == "SO2026-0001x"
     assert m.split_name("Moreno, Proco Joe") == ("Proco Joe", "Moreno") and m.split_name("Burnett, Jr., Walter") == ("Walter", "Burnett Jr.")
-    r = m.roster_json([{"ward": 42, "name": "Ann Alder", "sort_name": "Alder, Ann", "ocd_id": "ocd-person/a42", "term_start": "2019-05-20"}], "t")
+    r = m.roster_json([{"ward": 42, "name": "Ann Alder", "sort_name": "Alder, Ann", "ocd_id": "ocd-person/a42", "term_start": "2019-05-20", "term_end": "2027-05-16"}], "t")
     assert r["schema"] == 1 and r["state"] == "chi"
     assert r["people"][0] == {"ocd_person": "ocd-person/a42", "name": "Ann Alder", "given": "Ann", "family": "Alder", "other_names": ["Alder, Ann"],
-                              "party": "", "chamber": "legislature", "district": "42", "start": "2019-05-20"}
+                              "party": "", "chamber": "legislature", "district": "42", "start": "2019-05-20", "end": "2027-05-16"}
     assert m.display_name("Moreno, Proco Joe") == "Proco Joe Moreno" and m.display_name("Burnett, Jr., Walter") == "Walter Burnett Jr."
     assert m.round_coords([[1.123456789, 2.1], [3.0, 4.987654321]]) == [[1.12346, 2.1], [3.0, 4.98765]]
+
+
+
+def test_a_new_council_datamade_has_not_recorded_keeps_the_last_roster_and_warns(monkeypatch, tmp_path):
+    """2027-05-17: every 2023-2027 term has ended. A ward DataMade hasn't caught up on keeps its last
+    alderperson (as the last roster had), the build goes on, and the job summary says so."""
+    db = tmp_path / "c.db"
+    c = sqlite3.connect(db)
+    c.executescript(SCHEMA)
+    for w in range(1, 51):
+        c.execute("insert into post values (?,?,'Alderman','d')", (f"w{w}", f"Ward {w}"))
+        c.execute("insert into person values (?,?,'')", (f"p{w}", f"Alder{w}, Ann"))
+        c.execute("insert into membership values (?,?,?,'2023-05-15','2027-05-16')", (f"m{w}", f"p{w}", f"w{w}"))
+    c.execute("insert into person values ('old7','Older, Otto','')")
+    c.execute("insert into membership values ('o7','old7','w7','2019-05-20','2023-05-14')")
+    # DataMade has the new council's member for ward 7 only.
+    c.execute("insert into person values ('new7','Newer, Nia','')")
+    c.execute("insert into membership values ('n7','new7','w7','2027-05-17','2031-05-18')")
+    c.commit()
+    c.close()
+    assert not any(a["held_over"] for a in m.current_alders(db, "2027-05-16")), "the last day of the term: all current"
+    alders = {a["ward"]: a for a in m.current_alders(db, "2027-05-17")}
+    assert len(alders) == 50
+    assert alders[7]["name"] == "Nia Newer" and not alders[7]["held_over"], "a recorded new term wins"
+    assert alders[8]["name"] == "Ann Alder8" and alders[8]["held_over"] and alders[8]["term_end"] == "2027-05-16", "the last term, not an older one"
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    m.warn_held_over(list(alders.values()), "2027-05-17")
+    text = summary.read_text()
+    assert "49 ward(s) have no current alderperson" in text and "- Ward 8: Ann Alder8, term ended 2027-05-16" in text and "Ward 7:" not in text
+    r = m.roster_json([alders[8]], "t")["people"][0]
+    assert r["end"] == "2027-05-16" and "held_over" not in r, "readers see the ended term by its end date"
 
 
 if __name__ == "__main__":
