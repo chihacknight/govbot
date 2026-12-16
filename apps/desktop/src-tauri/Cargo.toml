@@ -48,7 +48,9 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
-tokio = { version = "1", features = ["net", "rt", "sync"] }
+# "signal": the headless web server stops its Improve runs on Ctrl-C / SIGTERM (web.rs); its
+# signal-hook-registry is already in the tree.
+tokio = { version = "1", features = ["net", "rt", "sync", "signal"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
