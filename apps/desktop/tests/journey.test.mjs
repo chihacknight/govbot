@@ -161,3 +161,12 @@ test("an older view of a job never replaces a newer one (the web view's reconnec
   assert.equal(isStale(had, job({ id: "j10", counts: { done: 1, total: 1000, unit: "bills" } })), false, "a new job is news");
   assert.equal(isStale(undefined, had), false);
 });
+
+test("a step's parts never count past its total", async () => {
+  const { stepFromJobs } = await import("../src/home/journey.ts");
+  const job = (key, state) => ({ id: key, key, state, journey_id: null, step: 0, steps: ["x"], started: 1, ended: 2, counts: null, title: "t" });
+  const jobs = ["a", "b", "c", "d", "e", "f"].map((k) => job(`chamber:il:${k}|x`, "done"));
+  jobs.push({ ...job("chamber:il:g|x", "running"), ended: null });
+  const s = stepFromJobs({ id: "rank", label: "Ranking", match: (k) => k.startsWith("chamber:il:"), parts: 4, partUnit: "chambers" }, jobs);
+  assert.equal(s.part, "4 of 4 chambers");
+});

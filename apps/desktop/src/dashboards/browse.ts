@@ -90,7 +90,7 @@ export function addLine(i: Item, mb: Record<string, number | null> = {}): string
  *  catalogs are on this computer; it never gets an address or a way to send anything out. */
 export function seesLine(i: Item): string {
   const always = "It can also tell which data catalogs are on this computer.";
-  const what = [i.listens.includes("location") ? "the state and districts you chose in For You" : "", i.listens.includes("issues") ? "the issues you picked" : ""].filter(Boolean);
+  const what = [i.listens.includes("location") ? "the state and districts you chose in Settings" : "", i.listens.includes("issues") ? "the issues you picked" : ""].filter(Boolean);
   if (!what.length) return `It is not shown your districts or issues. ${always}`;
   if (i.withheld) return `It asks for ${names(what)}, but on this computer Govbot does not show them to a dashboard it did not make yet. ${always}`;
   return `It can see ${names(what)}. ${always} It never gets your address or a way to send anything out.`;

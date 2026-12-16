@@ -3,11 +3,13 @@
   // `reloads` and `checking` are what the tab menu changed.
   import type { Dashboard } from "./dashboards";
   import DashboardHost from "./dashboards/DashboardHost.svelte";
-  import { MINE_KEY, readMine } from "./politicians/mine.ts";
   import { resolvedTheme, settingsFromMine } from "./dashboards/settings.ts";
+  import { you } from "./settings/you.svelte.ts";
   let { dash, reloads, checking, theme }: { dash: Dashboard; reloads: number; checking: boolean; theme: string } = $props();
-  // Read once per tab open and on every Reload (the page keys this component on reloads).
-  const settings = settingsFromMine(readMine(localStorage.getItem(MINE_KEY)));
+  // Settings > You, live: a saved change sends the dashboard a `settings` event (DashboardHost).
+  // Compared as text, so a save that changes neither (a new "last viewed") sends nothing.
+  const sent = $derived(JSON.stringify(settingsFromMine(you.mine)));
+  const settings = $derived(JSON.parse(sent));
   const query = matchMedia("(prefers-color-scheme: dark)");
   let dark = $state(query.matches);
   $effect(() => {
