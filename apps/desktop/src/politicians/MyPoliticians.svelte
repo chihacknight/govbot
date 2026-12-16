@@ -258,8 +258,9 @@
   }
   // The setup's generation: see the note at the top.
   let gen = 0;
-  /** Stop everything running for the current setup: it finishes without writing or showing. */
-  function stopWork() {
+  /** Stop everything running for the current setup: it finishes without writing or showing.
+   *  `cancel`: also stop the app's scoring and audits (they're for a setup that's gone). */
+  function stopWork(cancel = true) {
     gen++;
     getting = false; // the old run returns at its next check; a new one may start
     auditRun++;
@@ -267,12 +268,15 @@
     refreshing = false;
     checking = false;
     resetCongress();
-    void invoke("my_cancel").catch(() => {});
+    if (cancel) void invoke("my_cancel").catch(() => {});
   }
   /** Show the dashboard for `draft`. `fresh`: its bills were just scored, so the definitions
-   *  check can be skipped. */
+   *  check can be skipped. A returning visit (not fresh) stops nothing in the app: the audit
+   *  running for this same setup (started by the last page load, or by another phone or tab on
+   *  the web view) is the work this visit asks for, so it attaches to it instead of killing it
+   *  and starting the count over. */
   function finish(fresh: boolean) {
-    stopWork();
+    stopWork(fresh);
     you.forgetError = "";
     const m: Mine = { ...draft, lastViewed: new Date().toISOString() };
     saveMine(m);
@@ -436,6 +440,8 @@
     const code = m?.state;
     if (!m || !code || (step !== "get" && step !== "done")) return [];
     const journey = `home:${auditKey(m)}`;
+    // The job key my_audit gives this setup's audit (politicians.rs audit_job).
+    const auditJob = `audit:${code}|${m.lower}|${m.upper}|${m.cd}|${m.ward ?? ""}|${m.issues.join(",")}`;
     const name = nameOf(code);
     const rankedAll = ranking.offices.length > 0 && !ranking.pending.length && ranking.offices.every((o) => ranking.chambers[o]);
     const defs: StepDef[] = [
@@ -449,12 +455,14 @@
         journey,
         already: tagDone[code] || (step === "done" && !refreshing) ? "done" : undefined,
       },
-      { id: "audit", label: "Checking what your politicians did", doneLabel: "Checked what your politicians did", match: (k) => k.startsWith(`audit:${code}|`), journey, already: audit && !auditing ? "done" : undefined },
+      { id: "audit", label: "Checking what your politicians did", doneLabel: "Checked what your politicians did", match: (k) => k === auditJob, journey, already: audit && !auditing ? "done" : undefined },
       {
         id: "rank",
         label: "Ranking against their chambers",
         doneLabel: "Ranked against their chambers",
-        match: (k) => k.startsWith(`chamber:${code}:`),
+        // This setup's issues only: a ranking for the issues before a change (or one asked for
+        // before this page knew its journey) is another chamber's worth of work, not this one's.
+        match: (k) => k.startsWith(`chamber:${code}:`) && k.endsWith(`|${m.issues.join(",")}`),
         journey,
         parts: ranking.offices.length || undefined,
         partUnit: "chambers",

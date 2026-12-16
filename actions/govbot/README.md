@@ -194,11 +194,11 @@ govbot issues --remove housing,renter-protections   # take topics out of govbot.
 ```
 
 Tuning one topic (what Desktop's "Improve tagging quality" and the MCP's `sample_topic_bills`,
-`measure_topic_definition` and `save_topic_definition` run):
+`preview_topic_definition`, `measure_topic_definition` and `save_topic_definition` run):
 
 ```bash
 govbot issues --show housing                  # its definition, whether it's a built-in changed here ("tuned"), and its history
-govbot query catalog --jurisdiction il | jq -c '.bills[]' \
+govbot query catalog --jurisdiction il \
   | govbot issues --score housing --with prop.yml   # one JSON line per bill: score and match now and with prop.yml, split train/heldout; writes nothing
 govbot issues --replace housing --with prop.yml [--evidence ev.json]   # write it; the old one goes in govbot_data/issues/changelog.jsonl
 govbot issues --replace housing --with builtin  # back to the built-in definition

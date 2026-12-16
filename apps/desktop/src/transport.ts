@@ -47,6 +47,8 @@ export async function invoke<T>(cmd: string, args?: Record<string, unknown>): Pr
 }
 
 // One event stream per page, shared by every listener.
+/** Sent to listeners (web view only) each time the event stream connects or reconnects. */
+export const STREAM_OPEN = "govbot-stream-open";
 const handlers = new Map<string, Set<(e: Event<unknown>) => void>>();
 let streaming = false;
 
@@ -59,6 +61,9 @@ async function stream() {
       // A wrong token won't get better by trying again.
       if (r.status === 401 || r.status === 403) return;
       if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
+      // Connected (again): events sent while the stream was down are lost, so listeners of
+      // STREAM_OPEN read the state afresh (the jobs store asks for the jobs list).
+      for (const h of handlers.get(STREAM_OPEN) ?? []) h({ event: STREAM_OPEN, id: ++id, payload: null } as Event<unknown>);
       const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
       let buffer = "";
       for (;;) {

@@ -36,6 +36,7 @@
     { "name": "save_my_values", "description": "Save the topics you care about to your workspace." },
     { "name": "tag_with_local_ai", "description": "Score bills against your topics with a local AI model." },
     { "name": "sample_topic_bills", "description": "Show what a topic catches now, to improve its tagging." },
+    { "name": "preview_topic_definition", "description": "Check a new topic definition on the sample's bills: counts, bills added and dropped." },
     { "name": "measure_topic_definition", "description": "Compare a new topic definition with the current one on held-out bills." },
     { "name": "save_topic_definition", "description": "Save, undo or reset a topic's definition, after the person says yes." },
     { "name": "query", "description": "Search cloned legislation for bills, votes, and people." }

@@ -13,6 +13,7 @@ import {
   formatElapsed,
   HEARTBEAT_MS,
   trackClone,
+  trackScore,
   trackTag,
   type ProgressUpdate,
 } from "./progress.js";
@@ -130,6 +131,24 @@ test("tagging heartbeats, and switches its message for the first-run model downl
     frames.at(-1)!.message,
     "Downloading the local AI model (first time only): 10 s so far",
   );
+});
+
+test("a tuning call waiting on scoring sends a frame every heartbeat, and names a model download", () => {
+  const clock = fakeClock();
+  const frames: ProgressUpdate[] = [];
+  const tracker = trackScore("Scoring 13253 il bills for housing", (u) => frames.push(u), { now: clock.now });
+
+  for (let i = 0; i < 24; i++) clock.advance(HEARTBEAT_MS); // two minutes, well past 60 s
+  tracker.stderr("Embedding files not found. Downloading all-MiniLM-L6-v2 (ONNX) to /x...\n");
+  clock.advance(HEARTBEAT_MS);
+  tracker.stop();
+  clock.advance(HEARTBEAT_MS);
+  clock.reset();
+
+  assertIncreasing(frames);
+  assert.equal(frames.length, 26, "a frame at the start and every heartbeat; none after stop");
+  assert.equal(frames[0]!.message, "Scoring 13253 il bills for housing: 0 s so far");
+  assert.equal(frames.at(-1)!.message, "Downloading the local AI model (first time only), then scoring 13253 il bills for housing: 2 min 5 s so far");
 });
 
 test("a sender that throws never breaks the tool", () => {

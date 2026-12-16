@@ -1,7 +1,12 @@
 /**
  * "Improve tagging quality": the tools Claude uses to tune one topic's definition.
  *
- * - sample_topic_bills: what the topic catches now, from bills on the `train` side.
+ * - sample_topic_bills: what the topic catches now, from bills on the `train` side, with how many
+ *   bills each keyword and exclude word catches.
+ * - preview_topic_definition: a proposed definition against the current one on the same `train`
+ *   bills: how many each matches, the bills it would add and drop, and each keyword's count. So
+ *   Claude can check a keyword before measuring, with no script of its own (a person's computer
+ *   may have no Python; Claude Code reached for it to count matches).
  * - measure_topic_definition: a proposed definition against the current one, on `heldout` bills
  *   Claude did not see while writing it. The first call lists bills to judge; the second, with
  *   Claude's judgements, gives precision and recall for both. The numbers come from here, not
@@ -10,8 +15,12 @@
  *   built-in definition. The CLI keeps a changelog in govbot_data/issues/changelog.jsonl.
  *
  * Scoring runs `govbot query catalog | govbot issues --score`, on this computer, over every bill of
- * the state (titles: what `govbot tag` matches keywords against). The two read
- * tools write nothing in the workspace: a proposed definition goes to a temporary file.
+ * the state (titles: what `govbot tag` matches keywords against). The read tools write nothing
+ * in the workspace: a proposed definition goes to a temporary file.
+ *
+ * A whole state takes minutes, longer than some clients let a tool call run (a timed-out call
+ * left Claude to count the bills itself, with Python). So a call waits at most `waitMs()`, then
+ * says "still scoring, call again"; the run goes on and the next call picks it up.
  */
 
 import { createHash } from "node:crypto";
@@ -20,6 +29,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import * as govbot from "./govbot.js";
+import { formatElapsed, trackScore, type SendProgress } from "./progress.js";
 import type { ToolOutput } from "./tools.js";
 import { resolveLocales } from "./tools.js";
 import * as workspace from "./workspace.js";
@@ -88,6 +98,56 @@ export function pickSample(rows: ScoredBill[], perGroup: number) {
     weakest: weakest.map((r) => row(r, true)),
     near_misses: nearMisses.map((r) => row(r, true)),
     excluded: excluded.map((r) => row(r, true)),
+  };
+}
+
+/** Keywords as the CLI compares them: trimmed, any case. */
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Train-side titles, a few, in the mixed order. */
+const titles = (list: ScoredBill[], n: number) => [...list].sort(byMix).slice(0, n).map((r) => r.title);
+
+/** For one definition on train bills: how many bills each include keyword matches (and how many
+ *  it alone brings in, so dropping it loses them), and how many each exclude word takes off, with
+ *  a few titles each. A keyword that matches nothing says so. */
+export function keywordTable(rows: ScoredBill[], verdict: (r: ScoredBill) => Verdict | undefined, def: { include_keywords: string[]; exclude_keywords?: string[] }, examples = 3) {
+  const train = rows.filter((r) => r.split === "train");
+  const has = (list: string[] | undefined, k: string) => !!list?.some((x) => same(x, k));
+  const include = def.include_keywords.map((k) => {
+    const hit = train.filter((r) => has(verdict(r)?.keywords, k));
+    const alone = hit.filter((r) => verdict(r)!.keywords.length === 1);
+    return { keyword: k, bills: hit.length, only_this_keyword: alone.length, titles: titles(hit, examples) };
+  });
+  const exclude = (def.exclude_keywords ?? []).map((k) => {
+    const hit = train.filter((r) => has(verdict(r)?.excluded_by, k));
+    return { keyword: k, takes_off: hit.length, titles: titles(hit, examples) };
+  });
+  return { include, exclude };
+}
+
+/** A proposed definition against the current one, on train bills only (the held-out half stays
+ *  unseen for measure_topic_definition): match counts, the bills it adds and drops, and its
+ *  keyword table. */
+export function preview(rows: ScoredBill[], def: { include_keywords: string[]; exclude_keywords?: string[] }, perGroup: number) {
+  const train = rows.filter((r) => r.split === "train" && r.proposed);
+  const p = (r: ScoredBill) => r.proposed as Verdict;
+  const added = train.filter((r) => !r.current.match && p(r).match);
+  const dropped = train.filter((r) => r.current.match && !p(r).match);
+  const pick = (list: ScoredBill[], v: (r: ScoredBill) => Verdict) =>
+    [...list].sort(byMix).slice(0, perGroup).map((r) => ({ ...row(r, false), keywords: v(r).keywords.length ? v(r).keywords : undefined, excluded_by: v(r).excluded_by.length ? v(r).excluded_by : undefined }));
+  return {
+    counts: {
+      train: train.length,
+      matched_now: train.filter((r) => r.current.match).length,
+      matched_proposed: train.filter((r) => p(r).match).length,
+      added: added.length,
+      dropped: dropped.length,
+      matched_now_all_bills: rows.filter((r) => r.current.match).length,
+      matched_proposed_all_bills: rows.filter((r) => r.proposed?.match).length,
+    },
+    added: pick(added, p),
+    dropped: pick(dropped, p),
+    keywords: keywordTable(rows, (r) => r.proposed, def),
   };
 }
 
@@ -164,16 +224,20 @@ async function oneJurisdiction(j: string): Promise<string | { problem: string }>
  *  (list bills, then labels) score once. A whole state takes minutes. */
 const CACHE_MS = 60 * 60 * 1000;
 
-function cacheFile(topic: string, code: string, proposal?: Definition): string | null {
+/** The scores' identity: topic, jurisdiction, proposal and the whole govbot.yml. */
+function cacheKey(topic: string, code: string, proposal?: Definition): string {
   let config = "";
   try {
     config = readFileSync(workspace.configPath(), "utf8");
   } catch {
     // no govbot.yml: the CLI will say so
   }
-  const key = createHash("sha256").update(JSON.stringify([topic, code, proposal ?? null, config])).digest("hex").slice(0, 24);
+  return createHash("sha256").update(JSON.stringify([topic, code, proposal ?? null, config])).digest("hex").slice(0, 24);
+}
+
+function cacheFile(topic: string, code: string, proposal?: Definition): string | null {
   const dir = cacheDir();
-  return dir ? join(dir, `${key}.jsonl`) : null;
+  return dir ? join(dir, `${cacheKey(topic, code, proposal)}.jsonl`) : null;
 }
 
 /** This user's score cache folder, or null when it can't be trusted. On Linux the temp folder
@@ -193,23 +257,127 @@ export function cacheDir(): string | null {
   }
 }
 
+/** Scoring still running when a call's wait ran out: the call says so and is made again. */
+export interface Pending {
+  pending: { elapsedMs: number; bills: number | null };
+}
+type Scores = ScoredBill[] | { problem: string } | Pending;
+
+/** One scoring run, kept by its cache key so a call made again while it runs waits for the same
+ *  run instead of starting another (each would take minutes of CPU). */
+interface Job {
+  /** Aborting it kills the CLI. */
+  abort: AbortController;
+  started: number;
+  bills: number | null;
+  result?: ScoredBill[] | { problem: string };
+  promise: Promise<ScoredBill[] | { problem: string }>;
+}
+const jobs = new Map<string, Job>();
+
+/** The run in progress for a topic and state (each takes minutes of CPU, so a laptop gets one):
+ *  a proposal that differs from it ends it. Its key into `jobs`. */
+const running = new Map<string, string>();
+
+/** Stop the run in progress for a group, if any, and forget it. It answers any call still
+ *  waiting on it with `SUPERSEDED`. */
+function cancelRun(group: string): void {
+  const key = running.get(group);
+  running.delete(group);
+  const job = key === undefined ? undefined : jobs.get(key);
+  if (key === undefined || !job || job.result) return;
+  jobs.delete(key);
+  job.abort.abort();
+}
+
+const SUPERSEDED = "A newer proposal for this topic and state replaced this one while it was scoring. Use the newer proposal's result.";
+
+/** How long one call waits for scoring before answering "still scoring". Under the 60 s that
+ *  some clients give a tool call however much progress it sends (Claude Code with
+ *  MCP_TOOL_TIMEOUT=60000 does): a whole state takes minutes, and a call that timed out left
+ *  Claude to count the bills some other way. */
+export function waitMs(): number {
+  const v = Number(process.env.GOVBOT_TUNE_WAIT_MS);
+  return process.env.GOVBOT_TUNE_WAIT_MS && Number.isFinite(v) && v >= 0 ? v : 40_000;
+}
+
 /** Score every bill of the jurisdiction (from `govbot query catalog`, which is cached) for the
- *  topic, and for `proposal` too if given. */
-async function score(topic: string, code: string, proposal?: Definition): Promise<ScoredBill[] | { problem: string }> {
+ *  topic, and for `proposal` too if given. If the call's wait runs out, the run goes on in this
+ *  server and the next call with the same arguments picks it up. */
+async function score(topic: string, code: string, proposal?: Definition, send?: SendProgress): Promise<Scores> {
   const cached = cacheFile(topic, code, proposal);
   if (cached && existsSync(cached) && Date.now() - statSync(cached).mtimeMs < CACHE_MS) {
     return parseScores(readFileSync(cached, "utf8"));
   }
+  const key = cacheKey(topic, code, proposal);
+  const group = JSON.stringify([workspace.workspacePath(), topic, code]);
+  let job = jobs.get(key);
+  if (!job) {
+    // One run per topic and state: this proposal replaces whatever else is scoring them.
+    cancelRun(group);
+    const fresh: Job = { abort: new AbortController(), started: Date.now(), bills: null, promise: Promise.resolve({ problem: "" }) };
+    fresh.promise = runScore(topic, code, proposal, cached, (n) => (fresh.bills = n), fresh.abort.signal)
+      .catch((error: unknown) => ({ problem: error instanceof Error ? error.message : String(error) }))
+      .then((scored) => {
+        // A run that was replaced says so, whatever the killed CLI left to report.
+        const result = fresh.abort.signal.aborted ? { problem: SUPERSEDED } : scored;
+        fresh.result = result;
+        if (fresh.abort.signal.aborted) return result;
+        if (running.get(group) === key) running.delete(group);
+        // Scores in the cache file are read from there; without one they are kept here as long
+        // as the file would be. A failure is kept until a call has reported it.
+        if (!("problem" in result) && cached && existsSync(cached)) jobs.delete(key);
+        else setTimeout(() => jobs.get(key) === fresh && jobs.delete(key), CACHE_MS).unref();
+        return result;
+      });
+    jobs.set(key, fresh);
+    running.set(group, key);
+    job = fresh;
+  }
+  const current = job;
+  /** A failure is said once; the call after that tries afresh. */
+  const reported = (result: ScoredBill[] | { problem: string }) => {
+    if ("problem" in result && jobs.get(key) === current) jobs.delete(key);
+    return result;
+  };
+  if (current.result) return reported(current.result);
+  const progress = send ? trackScore(`Scoring ${code} bills for ${topic}${proposal ? " (now and proposed)" : ""}`, send) : undefined;
+  let timer: NodeJS.Timeout | undefined;
+  const waited = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), waitMs())));
+  try {
+    const result = await Promise.race([current.promise, waited]);
+    return result ? reported(result) : { pending: { elapsedMs: Date.now() - current.started, bills: current.bills } };
+  } finally {
+    clearTimeout(timer);
+    progress?.stop();
+  }
+}
+
+/** What a call says while scoring still runs: call again, and nothing else. */
+export function stillScoring(tool: string, topic: string, code: string, p: Pending["pending"]): ToolOutput {
+  const what = p.bills === null ? `${code} bills` : `${p.bills} ${code} bills`;
+  return {
+    text: [
+      `Still scoring ${what} for ${topic} (${formatElapsed(p.elapsedMs)} so far). A whole state can take several minutes on this computer; the scoring keeps going between calls.`,
+      `Tell the person it is still scoring, then call ${tool} again with the same arguments for the result. Don't count, score or filter the bills any other way (no Python or other script).`,
+    ].join("\n"),
+    data: { still_scoring: true, elapsed_ms: p.elapsedMs, bills: p.bills },
+  };
+}
+
+/** The run itself: read the catalog, score it, keep the scores in the cache file. */
+async function runScore(topic: string, code: string, proposal: Definition | undefined, cached: string | null, counted: (n: number) => void, signal: AbortSignal): Promise<ScoredBill[] | { problem: string }> {
   const cwd = workspace.workspacePath();
   let bills: unknown[];
   try {
-    const catalog = await govbot.runJson<{ bills?: unknown[] }>(["query", "catalog", "--jurisdiction", code, "--govbot-dir", workspace.dataPath()], { cwd, timeoutMs: 300_000 });
+    const catalog = await govbot.runJson<{ bills?: unknown[] }>(["query", "catalog", "--jurisdiction", code, "--govbot-dir", workspace.dataPath()], { cwd, timeoutMs: 300_000, signal });
     bills = catalog.bills ?? [];
   } catch (error) {
     if (error instanceof govbot.GovbotError) return { problem: `Reading ${code} failed.\n\n${error.detail ?? error.message}` };
     throw error;
   }
   if (!bills.length) return { problem: `No ${code} bills on this computer. Clone it first with clone_government_data.` };
+  counted(bills.length);
   let dir: string | undefined;
   const args = ["issues", "--score", topic, "--govbot-dir", workspace.dataPath()];
   try {
@@ -219,10 +387,11 @@ async function score(topic: string, code: string, proposal?: Definition): Promis
       args.push("--with", join(dir, "proposal.json"));
     }
     const stdin = bills.map((b) => JSON.stringify(b)).join("\n");
-    const scored = await govbot.run(args, { cwd, stdin, timeoutMs: 1_800_000 });
+    const scored = await govbot.run(args, { cwd, stdin, timeoutMs: 1_800_000, signal });
     if (scored.code !== 0) return { problem: scored.stderr.trim() || "Scoring failed." };
     const rows = parseScores(scored.stdout);
-    if (cached) {
+    // A run that was replaced while it ended writes nothing: only a finished run is kept.
+    if (cached && !signal.aborted) {
       try {
         writeFileSync(`${cached}.${process.pid}.tmp`, scored.stdout, { mode: 0o600 });
         renameSync(`${cached}.${process.pid}.tmp`, cached);
@@ -240,6 +409,36 @@ const SEEN =
   "If you change the definition after seeing these held-out bills, the new numbers are " +
   "optimistic (you tuned on the test): tell the person so.";
 
+/** Claude Code has a shell, and reached for Python to count and filter bills; a person's
+ *  computer may have none. Every count it needs is in these tools' output. */
+export const NO_SCRIPTS =
+  "Everything you need to count or compare is in this output: don't run Python, Node, jq or any " +
+  "other script or interpreter to count or filter bills (the person's computer may not have them). " +
+  "For other counts, call preview_topic_definition.";
+
+/** `govbot issues --show`, as much of it as the sample needs. */
+interface Shown {
+  slug: string;
+  definition: Definition;
+  tuned?: boolean;
+  builtin?: { definition: Definition } | null;
+  history?: { n?: number; at?: string; action?: string }[];
+}
+
+/** The topic for the sample: its definition and whether it was changed here, with the history
+ *  cut to when and what (a changelog entry carries its evidence, which can be large). */
+export function brief(shown: Shown) {
+  const history = shown.history ?? [];
+  return {
+    slug: shown.slug,
+    definition: shown.definition,
+    builtin: !!shown.builtin,
+    tuned: !!shown.tuned,
+    changes: history.length,
+    recent_changes: history.slice(-5).map((e) => ({ n: e.n, at: e.at, action: e.action })),
+  };
+}
+
 const RULES =
   "Judge only whether each bill is about the topic, never whether it is good or bad for it: a bill " +
   "that cuts housing funds is as much about housing as one that adds them.";
@@ -252,30 +451,68 @@ export const sampleSchema = {
   per_group: z.number().int().min(5).max(40).optional().describe("Bills per group (default 15)."),
 };
 
-export async function sampleTopicBills(args: { topic: string; jurisdiction: string; per_group?: number }): Promise<ToolOutput> {
+export async function sampleTopicBills(args: { topic: string; jurisdiction: string; per_group?: number }, send?: SendProgress): Promise<ToolOutput> {
   if (!workspace.exists()) return { isError: true, text: "No workspace yet. Run setup_workspace first." };
   const code = await oneJurisdiction(args.jurisdiction);
   if (typeof code !== "string") return { isError: true, text: code.problem };
-  let shown: unknown;
+  let shown: Shown;
   try {
-    shown = await govbot.runJson(["issues", "--show", args.topic], { cwd: workspace.workspacePath(), timeoutMs: 30_000 });
+    shown = await govbot.runJson<Shown>(["issues", "--show", args.topic], { cwd: workspace.workspacePath(), timeoutMs: 30_000 });
   } catch (error) {
     if (error instanceof govbot.GovbotError) return { isError: true, text: [error.message, error.detail ?? ""].filter(Boolean).join("\n\n") };
     throw error;
   }
-  const rows = await score(args.topic, code, undefined);
+  const rows = await score(args.topic, code, undefined, send);
+  if ("pending" in rows) return stillScoring("sample_topic_bills", args.topic, code, rows.pending);
   if (!Array.isArray(rows)) return { isError: true, text: rows.problem };
   const sample = pickSample(rows, args.per_group ?? 15);
+  const topic = brief(shown);
+  const keywords = keywordTable(rows, (r) => r.current, topic.definition);
   return {
     text: [
       `${args.topic} in ${code}: ${sample.counts.matched_all} of ${sample.counts.bills} bills match now. Below are train-side bills only; the held-out half is kept for measure_topic_definition.`,
       "",
-      "Judge each one: is it about the topic? Name the false positives and the bills it misses, with a one-line reason each, then propose a new definition and call measure_topic_definition.",
+      "Judge each one: is it about the topic? Name the false positives and the bills it misses, with a one-line reason each, then propose a new definition. Check it with preview_topic_definition, then call measure_topic_definition.",
+      "`keywords` gives, for train bills, how many each keyword matches (and how many only it matches) and how many each exclude word takes off.",
       RULES,
+      NO_SCRIPTS,
       "",
-      JSON.stringify({ topic: shown, sample }, null, 1),
+      JSON.stringify({ topic, sample, keywords }, null, 1),
     ].join("\n"),
-    data: { topic: shown, sample },
+    data: { topic, sample, keywords },
+  };
+}
+
+export const previewSchema = {
+  topic: topicArg,
+  jurisdiction: jurisdictionArg,
+  definition: definitionSchema.describe("The proposed definition, in full."),
+  per_group: z.number().int().min(5).max(40).optional().describe("Bills to list as added and as dropped (default 15)."),
+};
+
+export async function previewTopicDefinition(args: { topic: string; jurisdiction: string; definition: Definition; per_group?: number }, send?: SendProgress): Promise<ToolOutput> {
+  if (!workspace.exists()) return { isError: true, text: "No workspace yet. Run setup_workspace first." };
+  const code = await oneJurisdiction(args.jurisdiction);
+  if (typeof code !== "string") return { isError: true, text: code.problem };
+  // Same scores as measure_topic_definition with this definition (and the same cache), so
+  // measuring it next costs nothing more.
+  const rows = await score(args.topic, code, args.definition, send);
+  if ("pending" in rows) return stillScoring("preview_topic_definition", args.topic, code, rows.pending);
+  if (!Array.isArray(rows)) return { isError: true, text: rows.problem };
+  const p = preview(rows, args.definition, args.per_group ?? 15);
+  const silent = p.keywords.include.filter((k) => k.bills === 0).map((k) => k.keyword);
+  return {
+    text: [
+      `${args.topic} in ${code}, on ${p.counts.train} train-side bills: ${p.counts.matched_now} match now, ${p.counts.matched_proposed} with the proposal (+${p.counts.added} added, -${p.counts.dropped} dropped). Whole state: ${p.counts.matched_now_all_bills} now, ${p.counts.matched_proposed_all_bills} proposed.`,
+      ...(silent.length ? [`These keywords match no train-side bill: ${silent.join(", ")}.`] : []),
+      "",
+      "Judge the added and dropped bills. Change the definition and preview again as often as you need (these are train bills, so that is fair), then call measure_topic_definition with the one you settle on.",
+      RULES,
+      NO_SCRIPTS,
+      "",
+      JSON.stringify(p, null, 1),
+    ].join("\n"),
+    data: p,
   };
 }
 
@@ -290,11 +527,12 @@ export const measureSchema = {
   per_group: z.number().int().min(5).max(40).optional().describe("Bills per group (default 15). Use the same value on both calls."),
 };
 
-export async function measureTopicDefinition(args: { topic: string; jurisdiction: string; definition: Definition; labels?: Label[]; per_group?: number }): Promise<ToolOutput> {
+export async function measureTopicDefinition(args: { topic: string; jurisdiction: string; definition: Definition; labels?: Label[]; per_group?: number }, send?: SendProgress): Promise<ToolOutput> {
   if (!workspace.exists()) return { isError: true, text: "No workspace yet. Run setup_workspace first." };
   const code = await oneJurisdiction(args.jurisdiction);
   if (typeof code !== "string") return { isError: true, text: code.problem };
-  const rows = await score(args.topic, code, args.definition);
+  const rows = await score(args.topic, code, args.definition, send);
+  if ("pending" in rows) return stillScoring("measure_topic_definition", args.topic, code, rows.pending);
   if (!Array.isArray(rows)) return { isError: true, text: rows.problem };
   const judged = toJudge(rows, args.per_group ?? 15);
   const whole = wholeState(rows);
