@@ -182,6 +182,39 @@ jobs:
         working-directory: apps/desktop/src-tauri
         run: cargo test
 
+      # A dashboard frame must never reach the app's commands, keep WebRTC, run a srcdoc child or
+      # (on an engine counted as cleared) preconnect or look a name up: src-tauri/tests/dash_ipc.rs
+      # in a real window, with tcpdump watching DNS. Linux here; macOS in dash-frame-mac below
+      # until it has passed, then here; windows.yml runs it on Windows.
+      - name: Dashboard frame check
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop/src-tauri
+        # Both runs take about 90 s (the test binary is built by Backend tests); a hang fails here.
+        timeout-minutes: 10
+        # Twice: a listening stand-in proxy (preconnects must reach it), then the app's dead proxy
+        # (nothing may arrive anywhere: no fallback to a direct connection).
+        run: |
+          bash tests/dash_ipc_dns.sh
+          GOVBOT_DASH_IPC_PROXY=dead bash tests/dash_ipc_dns.sh
+
+      # The Mac build (main and manual runs) checks its own engine the same way, with the app's
+      # dead proxy, judged as cleared. A proxy that was never set fails the build at once; other
+      # failures warn until MAC_PROVEN is true in dash_frame.rs, then fail it.
+      - name: Dashboard frame check (macOS)
+        if: runner.os == 'macOS'
+        working-directory: apps/desktop/src-tauri
+        env:
+          GOVBOT_DASH_IPC_EXPECT_CLEARED: "1"
+          GOVBOT_DASH_IPC_PROXY: dead
+        run: |
+          # The runner's DNS has failed for a whole step (#561, 2026-12-14): fetch first, retried.
+          for i in 1 2 3; do cargo fetch --locked && break; sleep 30; done
+          export GOVBOT_DASH_IPC_HOST="$(ipconfig getifaddr en0 || ipconfig getifaddr en1)"
+          if bash tests/dash_ipc_dns.sh 2>&1 | tee "$RUNNER_TEMP/frame-check.log"; then exit 0; fi
+          grep -q "the dead proxy was never set" "$RUNNER_TEMP/frame-check.log" && exit 1
+          grep -qx 'pub const MAC_PROVEN: bool = true;' src/dash_frame.rs && exit 1
+          echo "::warning::Mac dashboard frame check failed; not gating until MAC_PROVEN is true in dash_frame.rs"
+
       - name: Build the app
         working-directory: apps/desktop
         env:
@@ -237,6 +270,49 @@ jobs:
   # Linux are all first-class, and the download page links releases/latest/download/<name>
   # for each, so a latest release without one of them would break that link. A failure on
   # any platform holds the whole release until a later merge builds all three.
+  # The same check on macOS for pull requests (the build job builds macOS only on main). WKWebView
+  # sends loopback around its proxy (as Chromium does by default; it has no switch for it), so the
+  # check that counts puts its listeners on the runner's own address; the loopback run is shown
+  # for information. Until the Mac is proven, a failure is a warning; once `MAC_PROVEN` in
+  # src-tauri/src/dash_frame.rs is true (the line that also counts the Mac as cleared), a failure
+  # fails the job.
+  dash-frame-mac:
+    if: github.event_name == 'pull_request'
+    runs-on: macos-latest
+    # `bash -eo pipefail`: without it a failing check piped into `tee` passes the step.
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Stand-in bundled programs (the check doesn't run them)
+        working-directory: apps/desktop/src-tauri
+        run: |
+          mkdir -p binaries ../build
+          t=$(rustc -vV | sed -n 's/^host: //p')
+          touch "binaries/govbot-$t" "binaries/govbot-mcp-$t"
+          sw_vers
+      # Judged as if the Mac were cleared (GOVBOT_DASH_IPC_EXPECT_CLEARED), so green here is the
+      # evidence for MAC_PROVEN: with a listening stand-in proxy, then with the app's dead proxy
+      # (no fallback to direct connections).
+      - name: Dashboard frame check (the runner's address)
+        working-directory: apps/desktop/src-tauri
+        env:
+          GOVBOT_DASH_IPC_EXPECT_CLEARED: "1"
+        run: |
+          # The runner's DNS has failed for a whole step (#561, 2026-12-14): fetch first, retried.
+          for i in 1 2 3; do cargo fetch --locked && break; sleep 30; done
+          export GOVBOT_DASH_IPC_HOST="$(ipconfig getifaddr en0 || ipconfig getifaddr en1)"
+          if { bash tests/dash_ipc_dns.sh && GOVBOT_DASH_IPC_PROXY=dead bash tests/dash_ipc_dns.sh; } 2>&1 | tee "$RUNNER_TEMP/frame-check.log"; then exit 0; fi
+          grep -q "the dead proxy was never set" "$RUNNER_TEMP/frame-check.log" && exit 1
+          grep -qx 'pub const MAC_PROVEN: bool = true;' src/dash_frame.rs && exit 1
+          echo "::warning::Mac dashboard frame check failed; not gating until MAC_PROVEN is true in dash_frame.rs"
+      - name: Dashboard frame check (loopback, for information)
+        if: always()
+        working-directory: apps/desktop/src-tauri
+        run: bash tests/dash_ipc_dns.sh || echo "::notice::loopback run failed (WKWebView sends loopback around its proxy; see the step above)"
+
   release:
     if: needs.version.outputs.release == 'true'
     needs: [version, build]

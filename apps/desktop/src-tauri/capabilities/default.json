@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
+  "description": "Capability for the main window. Dashboard frames are kept from the app's commands by the engine and wry (tests/dash_ipc.rs checks on every build), not by capabilities: Tauri treats govbot-dash as the app's own origin and skips the ACL. Still never add remote URLs matching govbot-dash or any localhost host here (dash_frame test no_capability_lets_a_dashboard_frame_call_the_app).",
   "windows": [
     "main"
   ],

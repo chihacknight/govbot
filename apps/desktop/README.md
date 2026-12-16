@@ -1,23 +1,33 @@
 # Govbot Desktop
 
-The easy way to audit your politicians and connect govbot to Claude. The header has three tabs
-(**Home | Explore | Settings**) and a "N running" jobs menu; everything is built around one folder
+The easy way to audit your politicians and connect govbot to Claude. The header has the tabs
+**For You | Explore | one per installed dashboard | +** (installed dashboards are the folders in
+`<folder>/dashboards/`, see `DASHBOARDS.md`; each tab has a small menu: Reload, Open folder, Check
+sources, Remove; **+** creates or browses dashboards), a gear for **Settings**, and a "N running" jobs menu; everything is built around one folder
 you choose (the bar under the header: **Change…**, **Show in Finder**).
 
-1. **Home**: "Audit your Politicians". A scorecard per politician ("Overall involvement" as 1-5 dots and a
+1. **For You** (the Home tab): "Audit your Politicians". A scorecard per politician ("Overall involvement" as 1-5 dots and a
    level word, then attendance and each issue with its counts and dots) and a "(sources)" drawer that lists every item counted,
    linked to the official record and to the govbot data file. It also shows campaign money (FEC),
    federal executive orders and Chicago City Council. A journey panel shows the setup steps
    (data, rosters, tagging, audit) with counts and time left.
 2. **Explore**: search and browse the bills you downloaded (map, list, bills, topics, people).
-3. **Settings**: **Connect Claude** (one click for Claude Code or Claude Desktop) and **Data**
-   (what Govbot has in the folder, one Download per state; the archive sits behind **Other
-   versions**), plus a coming-soon "Contribute your computer". **Your issues**
-   (`src/settings/YourIssues.svelte`) lists each issue the person signed up for, what it means in
-   words (its description and keywords, or their own words, and the version changed on this
-   computer when there is one), and an **Improve tagging** button per issue: the same hand-off to
-   Claude as Home's (see "Home: improve tagging quality"). It says what an issue is about, never a
-   side.
+3. **Settings**: **You** at the top, the two core settings every screen reads: **Where you live**
+   (an address lookup or a pick by hand; only the districts and Chicago ward are kept) and
+   **Issues you care about** (Govbot's chips plus issues in your own words, then each issue's
+   definition in words, its description and keywords or your own words and the version changed on
+   this computer, with an **Improve tagging** button that hands the issue to Claude, see "Home:
+   improve tagging quality"; it says what an issue is about, never a side), and **Forget me**
+   (`src/settings/You.svelte`, `WhereEditor.svelte`, `IssuePicker.svelte`, `YourIssues.svelte`;
+   the one copy in memory is `src/settings/you.svelte.ts`). For You shows them as one line with
+   **Change**, which opens Settings > You. Then **Connect Claude** (one click for Claude Code or
+   Claude Desktop) and **Data** (what Govbot has in the folder, one Download per state; the archive
+   sits behind **Other versions**), plus a coming-soon "Contribute your computer". On a fresh
+   install (no place chosen yet) Settings opens as four steps instead (`src/settings/Wizard.svelte`):
+   1) where you live, 2) issues, 3) download your data (For You's own progress steps: the state,
+   Congress, Chicago's council for a Chicago ward, campaign money, finding the bills on the issues),
+   4) Connect Claude, optional. Back and Next, "Step 2 of 4", "Set up later" on the first step
+   (remembered in `govbot-setup-later`); it ends on For You.
 
 There is nothing else to install: no Node, no Rust, no terminal.
 
@@ -57,6 +67,13 @@ version and whether it is the app's own. The app, the CLI and the Claude extensi
   starts a second copy for each link, and `tauri-plugin-single-instance` hands it to the running window.
   A link is read strictly (`src/explorer/deepLink.ts`), and if the state isn't downloaded the app asks
   before downloading it. Links don't work from `tauri dev` on macOS (needs an installed bundle).
+- **Saved data catalogs** (`src/catalogs/`, `src-tauri/src/catalogs.rs`): Settings > Data lists every catalog of the
+  dashboards' registry (`catalogs/data.json`, see `DASHBOARDS.md`) that is on this computer, with its size,
+  freshness and the dashboards that use it, then the ones that can be added. Install, Update and Remove are
+  jobs; Remove first names the dashboards that would lose it. `catalogs.rs` is the one module for both kinds
+  of data: git and zip copies (legislation through the CLI, Chicago's council zip in `catalogs/chi_data.rs`)
+  and live ones fetched only by Rust and saved with their fetch time and address (`catalogs/exec_orders.rs`,
+  `catalogs/donors.rs`, `catalogs/elections.rs`). Its `query` is the dashboards' read API (`catalog_query`).
 - **Data:** jurisdictions and their repos come from the repo's `catalog.json` (`history` repos are
   the archive; `session` and `live` repos are the current session). What's downloaded, and its
   size, comes from `govbot clone --list --json --govbot-dir ~/govbot-workspace/govbot_data`. The page
@@ -156,7 +173,9 @@ they care about, read from data on this computer.
 
 - **Setup**: state and districts (or an address lookup: the address goes once, on stdin, to
   `govbot locate --dry-run`, which asks the Census geocoder; only the district numbers are
-  kept), then issues (the 12 built-in chips, or words of the person's own), then the data:
+  kept), then issues (the built-in chips, or words of the person's own), both chosen in
+  Settings > You and handed to this component (`applySetup` in `src/settings/you.svelte.ts`;
+  it is always mounted, so the work goes on while Settings shows its progress), then the data:
   - the state's current session and the rosters;
   - `govbot issues --define/--add` writes the definitions into the workspace's `govbot.yml`;
   - `govbot logs … | govbot tag` scores the state's bills (`my_tag`; the tag cache scores only
@@ -167,16 +186,28 @@ they care about, read from data on this computer.
   with its citation; a bill opens in the Explorer's panel. Each visit first runs
   `govbot issues --add` (`my_issues`): when the built-in definitions changed (`presets`), the
   bills are scored again while the last look stays up.
+- **Kept answers** (`src-tauri/src/audit_cache.rs`): the audit, each chamber's ranking and each
+  finished `my_tag` are kept in `~/.govbot/cache/audit/` with a stamp of everything they read
+  (the ask; the govbot CLI and app version; each asked issue's block of `govbot.yml`; the commit of
+  each downloaded repo of the places read, with govbot's `.git/govbot-written` marker on Windows;
+  the rosters, the model and the asked issues' tag files; for the person's own audit, which
+  executive terms have started or ended today). Only the job that counted keeps its answer, if
+  the stamp didn't move while it ran; a caller that joined an older run counts once more.
+  A visit or refresh with nothing changed shows the kept answer at once, with no progress list
+  and an "Up to date · counted …" line (`my_audit` / `my_chamber_audit` with `keptOnly` answer the
+  kept answer or ""); new data, an edited or tuned issue, another setup or a new govbot counts
+  again, only for the answers that read it. The window and the web view share it; a visit while
+  the same work runs still attaches to that job.
 - **Stored**: localStorage `govbot-my-politicians` (state, districts, issues, the person's own
   issue words, which setup was scored) and `govbot-my-politicians-audit` (the last audit). No
-  address, ever. Forget me clears both, stops running work (`my_cancel`), and takes
+  address, ever. Forget me (in Settings > You) clears both and the kept answers, stops running work (`my_cancel`), and takes
   the topics this tab added out of `govbot.yml` (`my_forget`, `govbot issues --remove`); topics that
   were there before stay. The tab remembers which topics it added in `govbot-my-politicians-added`.
   The tag files stay, and the confirmation says so.
 - **Network**: the address lookup when asked; a roster for the state the person settles on;
   the downloads "Get the data" starts (on a later visit, Congress waits for its own button);
   the first `govbot tag` downloads its matching model (about 90 MB).
-- Change and Forget me bump a generation number; audit, re-scoring and the Congress job
+- A new setup and Forget me bump a generation number; audit, re-scoring and the Congress job
   check it after every await, so work for an older setup never writes or shows.
 
 ## Home: scorecards, sources, jobs, money, Chicago
@@ -187,9 +218,9 @@ they care about, read from data on this computer.
 - **Jobs and journey** (`src/jobs.ts`, `jobs.svelte.ts`, `JobsMenu.svelte`, `JourneyPanel.svelte`):
   every long command runs as a job from `src-tauri/src/jobs.rs`; the header menu lists them with
   Cancel and Retry, and the journey panel shows the current step.
-- **Money** (`Money.svelte`, `donors.rs`): FEC donors, one fetch at a time (the demo key allows
+- **Money** (`Money.svelte`, `catalogs/donors.rs`): FEC donors, one fetch at a time (the demo key allows
   about 10 calls an hour).
-- **Chicago** (`sources.rs`): a Chicago ward's alderperson is audited from the City Council's own
+- **Chicago** (`catalogs/chi_data.rs`): a Chicago ward's alderperson is audited from the City Council's own
   records; its tags are written under `state:il/place:chicago`.
 
 ## Home: executive branch
@@ -213,7 +244,7 @@ Treasurer; roster in `govbot_data/roster/executive/`, fetched by `govbot roster`
 ## Home: executive orders
 
 `src/home/ExecOrders.svelte` lists the newest federal executive orders that touch the person's
-issues (`exec_orders`, `src-tauri/src/exec_orders.rs`).
+issues (`exec_orders`, `src-tauri/src/catalogs/exec_orders.rs`).
 
 - **Source**: the Federal Register API (public domain, no key), the 200 newest executive orders.
 - **Matching**: the built-in issue keywords from `govbot issues --list`, matched with `govbot tag`'s
@@ -239,6 +270,59 @@ each keyword's count), then `measure_topic_definition` (held-out bills, precisio
 `save_topic_definition` only after the person says yes. The request says an issue is about a topic,
 never a side, and to use only the Govbot tools: no Python or other script, which the person's
 computer may not have (the tools give every count). The app changes nothing itself; a saved change is undone from Claude (`action: "undo"`).
+
+**With Claude Code connected** (`improve_available`: `claude` is on the PATH and `~/.claude.json` has
+this app's govbot entry) the same button (also in Settings > You and on each scorecard) runs Claude
+Code in the background instead (`src-tauri/src/improve_run.rs`): `claude -p` with
+`--output-format stream-json`, the prompt on stdin, `--tools ""` (no Bash, files or web),
+`--strict-mcp-config` with only this app's govbot server, `--allowedTools` limited to
+`sample_topic_bills`, `preview_topic_definition` and `measure_topic_definition`, the writing tools in `--disallowedTools`,
+`--permission-mode dontAsk`, `--setting-sources ""`, `--restricted`, no session saved, its own working
+folder (`~/.govbot/run/improve`), an allowlisted environment (no `GH_TOKEN` or web view token), a
+$5 spending stop and a 45-minute limit. It can't save: the stream's tool calls become progress lines
+in `ImproveRun.svelte` (events `improve`, store `improveRuns.svelte.ts`, words in `improveRun.ts`),
+and the proposal is the definition Claude last measured with its judgements, with the tool's numbers
+(bills matched before and after, precision and recall, the bills that change). **Apply** writes it with
+`govbot issues --replace <slug> --with <file> --evidence <file>`; **Discard** forgets it. One run per
+issue and place; each is a job (`improve:<slug>:<state>`) in the "N running" menu, and Stop kills
+Claude Code's process group. Quitting the app (or stopping the headless server with Ctrl-C or SIGTERM) stops every
+run the same way (`stop_all`); on Windows a run whose Claude Code already died, or an app killed outright,
+can leave children behind (no Job Object yet). Apply's files go in a new random 0700 folder under
+`~/.govbot/run/improve/`, written with `create_new`. The raw stream of the last run is in
+`~/.govbot/logs/improve-<slug>-<state>.jsonl`. When it fails (not signed in, out of usage, a crash)
+the panel says so and offers "Copy the request for Claude instead" (the clipboard flow above).
+
+## Dashboards: Create your own with Claude
+
+**Create your own** (`src/dashboards/CreateWithClaude.svelte`, words and ids in `create.ts`,
+tested in `tests/dashboards.test.mjs`) takes a name and what the person wants to see. It sits in the
++ panel (`AddDashboard.svelte`). Each dashboard tab has `DraftBadge` beside it, and the page
+re-reads the tab list and reloads a dashboard's tab on `dashboard-changed`.
+
+- **Build with Claude Code** (`dashboard_build_with_claude_code`, `src-tauri/src/dashboards.rs`)
+  makes `<folder>/dashboards/<id>/` from the starter (`dashboards/starter/`, baked in by
+  `src-tauri/build.rs`) and `dashboards/.build/<id>/` beside it with `GOVBOT_WAY.md`,
+  `DASHBOARDS.md`, `REQUEST.md` (their words, and how to run `govbot dash check`) and an
+  `mcp.json` with only the govbot server, then opens a terminal in the dashboard running `claude`
+  with a fixed prompt that points at REQUEST.md. Their words never go on a command line. Claude
+  Code reads no project files of its own there (`claude_args` in `dashboards.rs`, and
+  DASHBOARDS.md section 5), and a workspace with `CLAUDE.md`, `AGENTS.md`, `.claude/` or
+  `.mcp.json` above the folder or in `dashboards/.build/`, or with a folder on the way Govbot
+  can't list, is refused, because other agents and other people's repos can
+  put files there. Claude Code is looked up before the folder is made, and the folders are
+  removed again if the terminal doesn't open. The terminal: Mac
+  Terminal (`open -a Terminal` on a `.command` script, no Automation prompt), Linux
+  `x-terminal-emulator` (then gnome-terminal, konsole, xfce4-terminal, xterm), Windows a new
+  PowerShell console (Windows Terminal where it is the default). The scripts live in
+  `~/.govbot/run/` and delete themselves as they start; the PowerShell one starts with a byte-order mark so 5.1 reads non-ASCII paths.
+  When `claude` exits, the window waits for Enter and closes.
+- **Copy prompt for Claude Desktop** puts a request on the clipboard that tells Claude to use the
+  govbot MCP dashboard tools (`actions/mcp/src/dashboards.ts`).
+
+A dashboard tab reloads when its files change: a watch polls the folder's `dashboards/` twice a
+second and emits `dashboard-changed { id }` once a folder has settled (`src/dashboards/watch.ts`
+listens). `DraftBadge.svelte` shows **Draft** until `govbot dash check <folder> --json` passes
+with no errors (`dashboard_check`), checking again on each change; pressing it shows why.
 
 ## Connect states
 
@@ -280,7 +364,7 @@ the sidecar script from Git Bash).
 cd apps/desktop
 npm install
 sh scripts/build-sidecars.sh      # builds src-tauri/binaries/govbot-<triple>, govbot-mcp-<triple>
-npm run tauri dev                 # live-reloading window
+npm run tauri dev                 # live-reloading window (Windows: add -- --config src-tauri/tauri.windows-dev.conf.json)
 npm run check                     # svelte-check
 (cd src-tauri && cargo test)      # backend tests, in a throwaway HOME
 npm run tauri build               # Govbot.app + .dmg in src-tauri/target/release/bundle/
@@ -333,6 +417,11 @@ window at all (no GTK main loop), for a server or container. Environment works a
 - Desktop only: Export CSV's save dialog (the browser downloads the file instead), the Web view
   switch itself, updates, govbot:// links and the window controls. The folder picker becomes a
   typed path, and Show in folder shows the path.
+- Dashboards: the tab bar, the + panel (browse, add, remove, catalogs) and their data commands
+  work in the browser, and `dashboard-changed` reaches it too. Desktop only for now: a dashboard's
+  own page (it loads from the `govbot-dash://` scheme into a sandboxed frame, which only the
+  window serves; the tab says so) and Build with Claude Code (it opens a terminal on the computer
+  running the app; Copy prompt still works).
 
 ### Next: Docker
 

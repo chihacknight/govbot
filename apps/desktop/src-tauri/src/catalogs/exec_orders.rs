@@ -20,7 +20,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{app_cli, blocking, command, data_dir, run_output, workspace};
+use crate::{app_cli, blocking, command, data_dir, run_output, workspace};
 use crate::jobs::{self, Spec};
 use crate::host::Host;
 
@@ -118,12 +118,17 @@ fn parse_rows(body: &Value) -> Vec<Order> {
         .unwrap_or_default()
 }
 
+/// The saved copy in a data folder.
+pub fn cache_file(data: &Path) -> PathBuf {
+    data.join("exec_orders").join("federal.json")
+}
+
 fn cache_path() -> PathBuf {
-    data_dir().join("exec_orders").join("federal.json")
+    cache_file(&data_dir())
 }
 
 /// The saved copy, with every link checked again (the file could have been edited).
-fn read_cache(p: &Path) -> Option<Cache> {
+pub fn read_cache(p: &Path) -> Option<Cache> {
     let mut c: Cache = serde_json::from_slice(&std::fs::read(p).ok()?).ok()?;
     for o in &mut c.orders {
         o.html_url = official(o.html_url.as_deref());
@@ -132,12 +137,20 @@ fn read_cache(p: &Path) -> Option<Cache> {
     Some(c)
 }
 
-/// What the saved copy holds, for Settings' Data list: when it was fetched and how many orders.
-pub fn saved_summary() -> Option<(String, usize)> {
-    read_cache(&cache_path()).map(|c| (c.fetched_at, c.orders.len()))
+/// The saved orders as catalog rows (`federal-executive-orders`, type `orders`), keyed by
+/// document number. An order's source is its Federal Register page, else its PDF, else the query.
+pub fn rows(c: &Cache, catalog: &str, path: &str) -> Vec<super::Row> {
+    c.orders
+        .iter()
+        .map(|o| super::Row {
+            key: o.document_number.clone(),
+            fields: serde_json::to_value(o).unwrap_or(Value::Null),
+            source: super::saved_source(catalog, path, o.html_url.clone().or_else(|| o.pdf_url.clone()).or_else(|| Some(c.source_url.clone()))),
+        })
+        .collect()
 }
 
-fn write_cache(p: &Path, c: &Cache) -> Result<(), String> {
+pub fn write_cache(p: &Path, c: &Cache) -> Result<(), String> {
     let dir = p.parent().ok_or("no folder for the cache")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // A temp name of its own per write, so two loads at once can't trip over each other.
@@ -344,35 +357,48 @@ fn presets(issues: &[String]) -> Result<Vec<Preset>, String> {
     Ok(out)
 }
 
-/// The Federal Register fetch as a job (one at a time: a second ask waits for the first). Its answer
-/// is the cache, which travels through the job as JSON text.
-async fn fetch_job(app: Host) -> Result<Cache, String> {
-    let text = blocking(move || {
-        let spec = Spec {
-            kind: "exec_orders",
-            key: "exec_orders".into(),
-            title: "Reading recent executive orders".into(),
-            tab: "home",
-            journey_id: None,
-            steps: vec!["Asking the Federal Register"],
-            retry: None,
-        };
-        jobs::run(&app, spec, |ctx| {
-            let c = tauri::async_runtime::block_on(fetch())?;
-            if ctx.cancelled() {
-                return Err("cancelled".into());
-            }
-            serde_json::to_string(&c).map_err(|e| e.to_string())
-        })
-    })
-    .await?;
+/// The Federal Register fetch as a job (one at a time: a second ask, from Home or Settings,
+/// waits for the first and gets its answer). The answer is the cache, as JSON text, whoever asked.
+fn fetch_as_job(app: &Host, tab: &'static str) -> Result<Cache, String> {
+    let spec = Spec {
+        kind: "exec_orders",
+        key: "exec_orders".into(),
+        title: "Reading recent executive orders".into(),
+        tab,
+        journey_id: None,
+        steps: vec!["Asking the Federal Register"],
+        retry: None,
+    };
+    let text = jobs::run(app, spec, |ctx| {
+        let c = tauri::async_runtime::block_on(fetch())?;
+        if ctx.cancelled() {
+            return Err("cancelled".into());
+        }
+        serde_json::to_string(&c).map_err(|e| e.to_string())
+    })?;
     serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+async fn fetch_job(app: Host) -> Result<Cache, String> {
+    blocking(move || fetch_as_job(&app, "home")).await
+}
+
+/// Fetch the newest orders and save them, as the catalog's install or update.
+pub(crate) fn update_job(app: &Host) -> Result<String, String> {
+    let c = fetch_as_job(app, "settings")?;
+    write_cache(&cache_path(), &c)?;
+    Ok(format!("{} recent executive orders", c.orders.len()))
 }
 
 /// Recent federal executive orders that count for these issues (issue slugs, as in `my_audit`).
 /// `refresh` refetches even when the copy on this computer is recent.
 #[tauri::command]
 pub async fn exec_orders(app: Host, issues: Vec<String>, refresh: bool) -> Result<Value, String> {
+    match blocking(|| super::reads(&[super::FOR_YOU], super::EXEC_ORDERS)).await {
+        Err(super::Refused::Off) => return Err("Executive orders are off: they were removed in Settings > Data. Add them there to see them here.".into()),
+        Err(e) => return Err(e.to_string()),
+        Ok(()) => {}
+    }
     let wanted = issues.clone();
     let presets = blocking(move || presets(&wanted)).await?;
     let path = cache_path();

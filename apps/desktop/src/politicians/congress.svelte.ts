@@ -7,7 +7,7 @@
 import { invoke } from "../transport.ts";
 import { currentJourney } from "../jobs.svelte.ts";
 import { listen } from "../transport.ts";
-import { MINE_KEY, readMine, scoredKey, tagProgress } from "./mine.ts";
+import { tagProgress } from "./mine.ts";
 
 type Phase = "idle" | "downloading" | "tagging" | "done" | "error";
 type Job = { key: string; tags: string[]; own: Record<string, string> };
@@ -68,8 +68,8 @@ async function run() {
       await invoke("my_tag", { code: "usa", tags: job.tags, own: job.own, journeyId: currentJourney() || null });
       if (g !== generation) return;
       if (!wanted || wanted.key !== job.key) continue; // the issues changed meanwhile: score again
-      const m = readMine(localStorage.getItem(MINE_KEY));
-      if (m && scoredKey(m) === job.key) localStorage.setItem(MINE_KEY, JSON.stringify({ ...m, congress: job.key }));
+      // Done. For You saves the key and reads the cards again (MyPoliticians, congressReaudit);
+      // saving it here would hide that the cards still need it.
       congress.phase = "done";
     }
   } catch (e) {

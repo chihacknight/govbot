@@ -1099,7 +1099,7 @@ fn remove_dir_all_robust(path: &Path) -> std::io::Result<()> {
 }
 
 /// Delete every local clone of a locale (its local folders only; nothing remote), and what
-/// `govbot index` and `govbot tag` built from each (see [`delete_index_of`]).
+/// `govbot index` and `govbot tag` built from each, the votes index included (see [`delete_index_of`]).
 pub fn delete_repo(locale: &str, repos_dir: &Path) -> Result<()> {
     for folder in repo_folders(locale) {
         delete_folder(&folder, repos_dir)?;

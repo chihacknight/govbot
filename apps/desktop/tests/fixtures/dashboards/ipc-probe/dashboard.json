@@ -1,0 +1,1 @@
+{ "id": "ipc-probe", "name": "IPC probe", "version": "0.1.0", "author": "Govbot tests", "description": "Tries to call the app's commands from a dashboard frame; every call must fail to reach Rust.", "entry": "index.html", "bridge": 1, "catalogs": [] }

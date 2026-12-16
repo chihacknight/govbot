@@ -15,14 +15,16 @@ const CONTRACT: &[(&[&str], &[&str])] = &[
     (&["clone"], &["--list", "--json", "--no-sizes", "--govbot-dir"]),
     (&["delete"], &[]),
     (&["query", "catalog"], &["--jurisdiction", "--govbot-dir", "--tags-dir"]),
+    (&["query", "votes"], &["--jurisdiction", "--limit", "--session", "--identifier", "--person", "--chamber", "--motion", "--tag", "--govbot-dir", "--tags-dir"]),
     (&["query", "bill"], &["--jurisdiction", "--identifier", "--session", "--govbot-dir", "--tags-dir"]),
     (&["roster"], &["--state", "--govbot-dir"]),
     (&["audit"], &["--state", "--lower", "--upper", "--cd", "--ward", "--chamber", "--tags", "--govbot-dir"]),
-    (&["issues"], &["--define", "--description", "--keywords", "--add", "--remove", "--list", "--show"]),
+    (&["issues"], &["--define", "--description", "--keywords", "--add", "--remove", "--list", "--show", "--replace", "--with", "--evidence"]),
     (&["logs"], &["--join", "--filter", "--limit", "--repos", "--govbot-dir"]),
     (&["tag"], &[]),
     (&["locate"], &["--dry-run"]),
     (&["reps"], &["--state", "--lower", "--upper", "--cd", "--point-stdin", "--govbot-dir"]),
+    (&["dash", "check"], &["--json"]),
     (&["index", "bills"], &["--govbot-dir"]),
     (&["index", "status"], &["--govbot-dir"]),
 ];
@@ -33,8 +35,11 @@ const SOURCES: &[(&str, &str)] = &[
     ("query_bill.rs", include_str!("query_bill.rs")),
     ("politicians.rs", include_str!("politicians.rs")),
     ("overview.rs", include_str!("overview.rs")),
-    ("exec_orders.rs", include_str!("exec_orders.rs")),
+    ("catalogs.rs", include_str!("catalogs.rs")),
+    ("catalogs/exec_orders.rs", include_str!("catalogs/exec_orders.rs")),
     ("improve_tagging.rs", include_str!("improve_tagging.rs")),
+    ("improve_run.rs", include_str!("improve_run.rs")),
+    ("dashboards.rs", include_str!("dashboards.rs")),
     ("index_job.rs", include_str!("index_job.rs")),
 ];
 
@@ -120,6 +125,15 @@ fn audit_arguments_are_in_the_contract() {
     }
 }
 
+/// The votes filters' flags are picked from a list, so the scan can't read them either.
+#[test]
+fn vote_filter_flags_are_in_the_contract() {
+    let (_, flags) = entry(&["query".to_string(), "votes".to_string()]).expect("query votes is in CONTRACT");
+    for (_, flag) in crate::catalogs::legislation::VOTE_FILTERS {
+        assert!(flags.contains(flag), "query votes is called with {flag}, which is not in CONTRACT");
+    }
+}
+
 /// `help` lists `flag` as a whole word (`--add` is not satisfied by `--address`).
 fn lists_flag(help: &str, flag: &str) -> bool {
     help.match_indices(flag).any(|(i, _)| {
@@ -165,4 +179,27 @@ fn bundled_govbot_has_everything_the_app_calls() {
         }
     }
     assert!(missing.is_empty(), "the app calls govbot things this build lacks:\n{}", missing.join("\n"));
+}
+
+/// A dashboard Build with Claude Code makes passes the bundled govbot's `dash check` as it is:
+/// the starter, made this dashboard's, is a finished dashboard, so a new tab starts out of Draft
+/// only once Claude has changed it and the check still passes.
+#[test]
+fn a_new_dashboard_passes_the_bundled_dash_check() {
+    let Some(bin) = bundled_govbot().filter(|p| p.metadata().is_ok_and(|m| m.len() > 0)) else {
+        if std::env::var_os("CI").is_some() {
+            panic!("no bundled govbot to check with: run scripts/build-sidecars.sh before cargo test");
+        }
+        eprintln!("skipped: no bundled govbot (run scripts/build-sidecars.sh or set GOVBOT_CONTRACT_BIN)");
+        return;
+    };
+    let ws = std::env::temp_dir().join(format!("govbot-dash-scaffold-check-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&ws);
+    std::fs::create_dir_all(&ws).unwrap();
+    let session = crate::dashboards::Session { request: "Show housing bills.", govbot: &bin, mcp_server: serde_json::json!({ "command": "govbot-mcp" }) };
+    let dir = crate::dashboards::scaffold(&ws, "housing-votes", "Housing votes", &session).unwrap();
+    let out = std::process::Command::new(&bin).args(["dash", "check"]).arg(&dir).arg("--json").output().expect("run govbot dash check");
+    let check = crate::dashboards::read_check(&String::from_utf8_lossy(&out.stdout), &String::from_utf8_lossy(&out.stderr));
+    let _ = std::fs::remove_dir_all(&ws);
+    assert!(check.ran && check.ok, "dash check on a new dashboard: {check:?}\n{}", String::from_utf8_lossy(&out.stdout));
 }

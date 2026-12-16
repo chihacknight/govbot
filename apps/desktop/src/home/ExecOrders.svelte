@@ -1,6 +1,6 @@
 <script lang="ts">
   // Home, "Executive orders": the newest federal executive orders that touch the person's issues,
-  // from the Federal Register (exec_orders.rs), each with its official page and PDF, and a
+  // from the Federal Register (catalogs/exec_orders.rs), each with its official page and PDF, and a
   // "(sources)" drawer that shows the query, the matching rule and every order counted.
   import { openUrl } from "../transport.ts";
   import Sources from "./Sources.svelte";

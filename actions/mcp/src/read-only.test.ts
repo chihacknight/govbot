@@ -1,6 +1,6 @@
 /**
- * check_local_data, query and search_bill_text are annotated `readOnlyHint: true`, so they must
- * never create, initialise or rewrite the workspace.
+ * check_local_data, query, search_bill_text, list_catalogs, dashboard_guide and check_dashboard
+ * are annotated `readOnlyHint: true`, so they must never create, initialise or rewrite the workspace.
  *
  * A fake `govbot` stands in for the CLI so this runs offline and without a real
  * install. It answers like a fresh install with nothing cloned, and logs each
@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { checkDashboard, dashboardGuide, listCatalogs } from "./dashboards.js";
 import { checkLocalData, query, searchBillText } from "./tools.js";
 import * as workspace from "./workspace.js";
 
@@ -47,6 +48,10 @@ async function readEverything(): Promise<void> {
   await query({ type: "coverage" });
   await query({ type: "bills", text: "transit", jurisdictions: ["il"] });
   await searchBillText({ text: "transit", jurisdictions: ["il"] });
+  // The read-only dashboard tools.
+  await listCatalogs();
+  await dashboardGuide();
+  await checkDashboard({ id: "housing-votes" });
 }
 
 test("reading with no workspace leaves no workspace behind", async () => {

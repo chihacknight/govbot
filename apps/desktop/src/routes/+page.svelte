@@ -9,17 +9,29 @@
   import { isMac, os, restartClaude, revealLabel } from "../platform";
   import { downloadProgress } from "../progress";
   import { STARTER_KEY, starterPicks } from "../starter";
+  import { repoMb } from "../repoSize.ts";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
   import Credit from "../credits/Credit.svelte";
   import Home from "../home/Home.svelte";
   import JobsMenu from "../JobsMenu.svelte";
-  import OtherSources from "../OtherSources.svelte";
+  import SavedCatalogs from "../catalogs/SavedCatalogs.svelte";
   import { size, when } from "../format.ts";
   import FecKey from "../home/FecKey.svelte";
   import WebView from "../settings/WebView.svelte";
-  import YourIssues from "../settings/YourIssues.svelte";
+  import You from "../settings/You.svelte";
+  import Wizard from "../settings/Wizard.svelte";
+  import { putOffSetup, setupLater, you } from "../settings/you.svelte.ts";
+  import { wizardStays } from "../settings/youFlow.ts";
   import { aboutLines, type Versions } from "../aboutVersions";
+  import { dashIdOf, dashScreen, readListing, screenAfterList, tabMove, type Dashboard, type Listing, type Screen } from "../dashboards";
+  import ConfirmRemove from "../dashboards/ConfirmRemove.svelte";
+  import DashTabMenu from "../DashTabMenu.svelte";
+  import DashboardTab from "../DashboardTab.svelte";
+  import AddDashboard from "../AddDashboard.svelte";
+  import DraftBadge from "../dashboards/DraftBadge.svelte";
+  import { onDashboardChanged } from "../dashboards/watch.ts";
+  import Needs from "../dashboards/Needs.svelte";
   import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
   import { flagFor } from "../explorer/flags.ts";
   import { searchableFor, summarize as summarizeSearch, type IndexStatus } from "../searchIndex.ts";
@@ -89,6 +101,8 @@
   type Jurisdiction = { code: string; name: string; kind: string; parts: Part[] };
 
   let status = $state<Status | null>(null);
+  /** Govbot is connected to Claude Desktop or Claude Code. */
+  const claudeConnected = $derived(["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? ""));
   let setupError = $state("");
   let busy = $state<string | null>(null); // which action is running
   let message = $state<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -97,7 +111,97 @@
   // Home (audit your politicians), the Explorer, or Settings (Connect Claude, Data, the old
   // Home). A tile's Explore button opens the Explorer on that jurisdiction; a finished
   // download offers it.
-  let screen = $state<"home" | "explorer" | "settings">("home");
+  // A fresh install (no place chosen yet) opens on Settings as the step-by-step setup.
+  let wizard = $state(!you.mine && !setupLater());
+  let screen = $state<Screen>(you.mine || setupLater() ? "home" : "settings");
+  // Installed dashboards (<workspace>/dashboards/*/dashboard.json), one tab each.
+  let dashList = $state<Listing>({ dashboards: [], problems: [] });
+  let dashNote = $state("");
+  // The open "Remove ...?" question: its answer settles the promise in dashAction.
+  let removing = $state<{ name: string; done: (yes: boolean) => void } | null>(null);
+  let dashReloads = $state<Record<string, number>>({});
+  let dashChecking = $state<Record<string, boolean>>({});
+  // A note belongs to the tab it was made on: it goes when the screen changes.
+  $effect.pre(() => {
+    void screen;
+    dashNote = "";
+  });
+  function tabKeys(e: KeyboardEvent) {
+    const tabs = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>(":scope > button, :scope > .dtab > button")];
+    const at = tabs.indexOf(e.target as HTMLButtonElement);
+    if (at < 0) return; // a badge or a tab menu has its own keys
+    const to = tabMove(e.key, at, tabs.length);
+    if (to !== null) {
+      e.preventDefault();
+      tabs[to].focus();
+    }
+  }
+  const openDash = $derived(dashIdOf(screen));
+  const shownDash = $derived<Dashboard | undefined>(dashList.dashboards.find((d) => d.id === openDash));
+  async function readDashboards() {
+    try {
+      dashList = readListing(await invoke("dashboards_list"));
+    } catch {
+      dashList = { dashboards: [], problems: [] };
+    }
+    screen = screenAfterList(screen, dashList.dashboards);
+  }
+  // The folder watch (dashboards.rs): a saved dashboard reloads its tab, and a folder that
+  // appears or goes updates the tab bar.
+  onMount(() =>
+    onDashboardChanged(async (id) => {
+      await readDashboards();
+      dashReloads[id] = (dashReloads[id] ?? 0) + 1;
+    }),
+  );
+  // The + tab added a dashboard (id), or tried to ("" : read the list again, stay here).
+  async function addedDash(id: string) {
+    await readDashboards();
+    if (id && dashList.dashboards.some((d) => d.id === id)) screen = dashScreen(id);
+  }
+  async function dashAction(d: Dashboard, action: "remove" | "reload" | "folder" | "check") {
+    dashNote = "";
+    if (action === "reload") {
+      await readDashboards();
+      if (!dashList.dashboards.some((x) => x.id === d.id)) {
+        // The tab is gone (and the screen moved off it): say why, after that change settles.
+        const why = dashList.problems.find((p) => p.folder === d.id)?.message ?? "its folder is gone";
+        await tick();
+        dashNote = `${d.name} can't be used now: ${why}.`;
+        return;
+      }
+      dashReloads[d.id] = (dashReloads[d.id] ?? 0) + 1;
+      dashNote = `Reloaded ${d.name}.`;
+    } else if (action === "check") {
+      dashChecking[d.id] = !dashChecking[d.id];
+      dashNote = `Check sources is ${dashChecking[d.id] ? "on" : "off"} for ${d.name}.`;
+    } else if (action === "folder") {
+      try {
+        await revealItemInDir(await invoke<string>("dashboard_folder", { id: d.id }));
+      } catch (e) {
+        dashNote = `Couldn't open the folder: ${String(e)}`;
+      }
+    } else {
+      const yes = await new Promise<boolean>((done) => (removing = { name: d.name, done }));
+      removing = null;
+      if (!yes) {
+        // Back to the menu's button, where the person was.
+        await tick();
+        document.querySelector<HTMLButtonElement>(`.dtab [aria-label="${CSS.escape(`${d.name} options`)}"]`)?.focus();
+        return;
+      }
+      try {
+        await invoke("dashboard_remove", { id: d.id });
+        await readDashboards();
+        await tick();
+        dashNote = `Removed ${d.name}.`;
+        // The open tab is gone: focus the first tab instead of dropping to the page.
+        document.querySelector<HTMLButtonElement>(".views > button")?.focus();
+      } catch (e) {
+        dashNote = `Couldn't remove ${d.name}: ${String(e)}`;
+      }
+    }
+  }
   // Each tab keeps its own scroll place: a tab opens where it was left, a new one at the top
   // (the page is one scroll, so Settings used to open halfway down the Home list).
   const scrollOf: Record<string, number> = {};
@@ -123,6 +227,8 @@
   });
   /** Open Settings at an element; on Settings already, just scroll there. */
   async function settingsAt(id: string) {
+    // A section of the normal page was asked for (Data, You, Connect Claude): not the wizard.
+    wizard = wizardStays({ wizard, screen: "settings", target: id });
     if (screen === "settings") {
       document.getElementById(id)?.scrollIntoView();
       return;
@@ -146,6 +252,31 @@
     // The map's button is gone: focus goes to the filter that now names the jurisdiction.
     if (j) filterBox?.focus();
   }
+  /** For You's Change (or its first-time button): Settings > You, or the setup steps when nothing is chosen yet. */
+  async function toYou() {
+    if (!you.mine && !you.working) {
+      putOffSetup(false);
+      wizard = true;
+      scrollTarget = "top";
+      screen = "settings";
+      return;
+    }
+    await settingsAt("you");
+    document.getElementById("you-h")?.focus({ preventScroll: true });
+  }
+  async function endWizard(later: boolean) {
+    if (later) putOffSetup(true);
+    wizard = false;
+    scrollTarget = "top";
+    screen = "home";
+    await tick();
+    document.getElementById("for-you-h")?.focus({ preventScroll: true });
+  }
+  // Leaving Settings by the header (a tab, the gear's neighbours) ends the wizard too, so the gear
+  // opens the normal page next time; For You's button starts it again while nothing is saved.
+  $effect(() => {
+    if (wizard && !wizardStays({ wizard, screen })) wizard = false;
+  });
   let filterBox = $state<HTMLInputElement | null>(null);
   let libraryError = $state("");
   let filter = $state("");
@@ -208,7 +339,7 @@
       sizes = {};
       sizesEpoch++;
       indexStatus = null;
-      await Promise.all([refreshLibrary(true), refreshStatus(), refreshIndex()]);
+      await Promise.all([refreshLibrary(true), refreshStatus(), readDashboards(), refreshIndex()]);
     } catch (e) {
       folderMessage = { kind: "error", text: String(e) };
     } finally {
@@ -442,19 +573,6 @@
   // once something is downloaded, starterPicks offers nothing anyway.
   type Starter = { codes: string[]; names: string[]; mb: (number | null)[]; at: number; ok: number; failed: string[]; stop: boolean; done: boolean };
   let starter = $state<Starter | null>(null);
-  async function repoMb(repos: string[]): Promise<number | null> {
-    let kb = 0;
-    for (const repo of repos) {
-      try {
-        const r = await fetch(`https://api.github.com/repos/${repo}`);
-        if (!r.ok) return null;
-        kb += (await r.json()).size ?? 0;
-      } catch {
-        return null;
-      }
-    }
-    return Math.max(1, Math.round(kb / 1024));
-  }
   async function startStarter() {
     if (os !== "windows" || !items) return;
     try {
@@ -605,7 +723,7 @@
       } catch (e) {
         setupError = String(e);
       }
-      await refreshStatus();
+      await Promise.all([readDashboards(), refreshStatus()]);
       await refreshLibrary(true);
       // Make whatever is downloaded searchable, unless the person paused it (index_job.rs).
       // Each download (the starter's too) also starts it, so this need not wait for them.
@@ -624,17 +742,31 @@
 </script>
 
 <div class="app" inert={linkOpen}>
+  <!-- The header has a dozen stops: this jumps past them to the open tab's content. -->
+  <a class="skip" href="#main-content" onclick={(e) => { e.preventDefault(); document.getElementById("main-content")?.focus(); }}>Skip to the page</a>
   <header class="top" class:scrolled class:mac={isMac && !isWeb && !fullscreen} data-tauri-drag-region={drag}>
     <div class="brand" data-tauri-drag-region={drag}>
       <img src={mascot} alt="" width="36" height="36" draggable="false" data-tauri-drag-region={drag} />
       <span data-tauri-drag-region={drag}>Govbot</span>
     </div>
-    <nav class="views" aria-label="Views">
-      <button aria-current={screen === "home" ? "page" : undefined} onclick={() => (screen = "home")}>Home</button>
+    <!-- Every button stays a Tab stop; Left/Right/Home/End also move between the tabs themselves. -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions (the keys come from the buttons inside) -->
+    <nav class="views" aria-label="Views" onkeydown={tabKeys}>
+      <button aria-current={screen === "home" ? "page" : undefined} onclick={() => (screen = "home")}>For You</button>
       <button aria-current={screen === "explorer" ? "page" : undefined} onclick={() => { exploreRequest = null; screen = "explorer"; }}>Explore</button>
-      <button aria-current={screen === "settings" ? "page" : undefined} onclick={() => (screen = "settings")}>Settings</button>
+      {#each dashList.dashboards as d (d.id)}
+        <span class="dtab">
+          <button title={d.name} aria-current={screen === dashScreen(d.id) ? "page" : undefined} onclick={() => (screen = dashScreen(d.id))}>{d.name}</button>
+          <DraftBadge id={d.id} name={d.name} />
+          <DashTabMenu name={d.name} onpick={(a) => dashAction(d, a)} />
+        </span>
+      {/each}
+      <button class="plus" aria-label="Add a dashboard" title="Add a dashboard" aria-current={screen === "add" ? "page" : undefined} onclick={() => (screen = "add")}>+</button>
     </nav>
     <div class="glass">
+      <button class="gear" aria-label="Settings" title="Settings" aria-current={screen === "settings" ? "page" : undefined} onclick={() => (screen = "settings")}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
       <JobsMenu go={(tab) => (screen = tab === "explore" ? "explorer" : tab)} />
       {#if !isWeb}
       <button
@@ -647,23 +779,14 @@
         {#if updates.s.state === "installing"}Restarting…{:else if updates.s.state === "ready"}Restart to update{:else if updates.s.state === "checking"}Checking…{:else if updates.s.state === "downloading"}Downloading update{#if updates.s.percent !== null}{` · ${updates.s.percent}%`}{/if}…{:else if updates.s.state === "up_to_date"}Up to date{#if updates.current}{` · v${updates.current}`}{/if}{:else}Check for updates{#if updates.current}{` · v${updates.current}`}{/if}{/if}
       </button>
       {/if}
-      <label class="theme">
-        <span class="sr">Theme</span>
-        <select
-          value={theme}
-          onchange={(e) => applyTheme((e.currentTarget as HTMLSelectElement).value as Theme)}
-          aria-label="Theme"
-        >
-          <option value="light">Light theme</option>
-          <option value="dark">Dark theme</option>
-          <option value="system">Match system</option>
-        </select>
-      </label>
     </div>
     <span class="sr" role="status">{updates.s.state === "ready" ? `Govbot ${updates.s.version} is ready. Restart to update. Your data and Claude connections stay as they are.` : ""}</span>
   </header>
 
-  <main>
+  {#if removing}<ConfirmRemove name={removing.name} answer={removing.done} />{/if}
+
+  <main id="main-content" tabindex="-1">
+    <p class={dashNote ? "note" : "sr"} role="status">{dashNote}</p>
     {#if updates.s.state === "failed"}
       <div class="update warn" role="alert">
         <span>{updates.s.message}{#if updates.s.version} Govbot {updates.s.version} is available from the download page.{/if}</span>
@@ -693,25 +816,47 @@
 
     <!-- Always mounted, so a setup or its downloads survive a look at another tab. -->
     <div hidden={screen !== "home"}>
+      <Needs dashboard="for-you" tab="For You" shown={screen === "home"} blocks={false} afterPlace {goToData}>
       <Home
         jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name, have: j.parts.some((p) => p.part === "current" && p.cloned) }))}
+        listed={items !== null || !!libraryError}
         download={downloadCurrent}
         progress={(code) => {
           const line = working[`${code}:current`];
           return line && (downloadProgress(line)?.label ?? line);
         }}
-        claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
+        claude={claudeConnected}
         onconnect={async () => {
           await settingsAt("claude");
           // Focus goes where the eye goes: the Connect Claude heading, not the page body.
           document.getElementById("claude-h")?.focus({ preventScroll: true });
         }}
+        toSettings={toYou}
       />
+      </Needs>
     </div>
     {#if screen === "explorer"}
+      <Needs dashboard="explore" tab="Explore" shown blocks {goToData}>
       <Explorer {places} reading={items === null && !libraryError} folder={folder?.path ?? ""} request={exploreRequest}
         {goToData}
         jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
+      />
+      </Needs>
+    {:else if screen === "add"}
+      <AddDashboard first={dashList.dashboards.length === 0 && dashList.problems.length === 0} problems={dashList.problems} taken={[...dashList.dashboards.map((d) => d.id), ...dashList.problems.map((p) => p.folder)]} onadded={addedDash} onopen={(id) => (screen = dashScreen(id))} />
+    {:else if shownDash}
+      {#key shownDash.id + (dashReloads[shownDash.id] ?? 0)}
+        <Needs dashboard={shownDash.id} tab={shownDash.name} shown blocks={false} {goToData}>
+          <DashboardTab dash={shownDash} reloads={dashReloads[shownDash.id] ?? 0} checking={!!dashChecking[shownDash.id]} {theme} />
+        </Needs>
+      {/key}
+    {:else if screen === "settings" && wizard}
+      <Wizard
+        jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
+        connected={claudeConnected}
+        claude={claudeCards}
+        onfinish={() => endWizard(false)}
+        onlater={() => endWizard(true)}
       />
     {:else if screen === "settings"}
     <div class="hero">
@@ -724,6 +869,15 @@
       </div>
       <img class="mascot" src={mascot} alt="The Govbot robot waving, in a baseball cap" />
     </div>
+
+    <section id="you" aria-labelledby="you-h">
+      <You
+        jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
+        claude={claudeConnected}
+        onsetup={() => { putOffSetup(false); wizard = true; window.scrollTo(0, 0); }}
+        toHome={() => (screen = "home")}
+      />
+    </section>
 
     <section class="folder" aria-labelledby="folder-h">
       <div class="folder-main">
@@ -750,13 +904,6 @@
       <p class={folderMessage?.kind === "ok" ? "note ok" : "sr"} role="status">{folderMessage?.kind === "ok" ? folderMessage.text : ""}</p>
     </section>
 
-    <section id="issues" aria-labelledby="your-issues-h">
-      <YourIssues
-        jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
-        claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
-        toHome={() => (screen = "home")}
-      />
-    </section>
 
     <section id="claude">
       <div class="section-head">
@@ -766,42 +913,7 @@
         </div>
       </div>
 
-      <div class="cards">
-        {#each CLIENTS as c (c.key)}
-          {@const s = status?.[c.key]}
-          {@const v = s ? view(c, s) : null}
-          <article class="card">
-            <div class="card-head">
-              <h3>{c.title}</h3>
-              <span class="pill {v?.tone ?? ''}">{v ? v.pill : "Checking…"}</span>
-            </div>
-            <p>{c.blurb}</p>
-            {#if v?.note}
-              <p class="small">{v.note}</p>
-            {/if}
-            {#each s?.warnings ?? [] as w}
-              <p class="small warn">{w}</p>
-            {/each}
-            {#if v?.actions.length}
-              <div class="card-actions">
-                {#each v.actions as a (a.label)}
-                  {#if "href" in a}
-                    <a class="{a.kind} button" href={a.href} target="_blank" rel="noopener">{a.label}</a>
-                  {:else}
-                    <button class={a.kind} disabled={busy !== null} onclick={() => run(c, a)}>
-                      {busy === c.key && "command" in a ? "Working…" : a.label}
-                    </button>
-                  {/if}
-                {/each}
-              </div>
-            {/if}
-          </article>
-        {/each}
-      </div>
-
-      {#if message}
-        <p class="note {message.kind}" role="status">{message.text}</p>
-      {/if}
+      {@render claudeCards()}
 
       <div class="try">
         <h3>Then paste a prompt into Claude</h3>
@@ -869,6 +981,8 @@
           {/if}
         </div>
       {/if}
+      <SavedCatalogs />
+
       {#if libraryError}
         <p class="note error" role="alert">{libraryError} <button class="ghost sm" onclick={() => refreshLibrary()}>Retry</button></p>
       {/if}
@@ -880,6 +994,7 @@
       {/if}
 
       {#if items}
+        <h3 class="states-h">Legislation by state</h3>
         <ul class="grid">
           {#each shown as j (j.code)}
             {@const main = j.parts.find((p) => p.part === "current") ?? j.parts[0]}
@@ -921,11 +1036,22 @@
         {/if}
         <Credit kind="states" />
       {/if}
-
-      <OtherSources />
     </section>
 
     <section id="fec" aria-labelledby="fec-key-h"><FecKey /></section>
+
+    <section id="appearance" aria-labelledby="appearance-h">
+      <h2 id="appearance-h" class="appearance-h">Appearance</h2>
+      <p class="small appearance-p">Light, dark, or follow your computer's setting.</p>
+      <label class="theme">
+        <span class="theme-label">Theme</span>
+        <select value={theme} onchange={(e) => applyTheme((e.currentTarget as HTMLSelectElement).value as Theme)}>
+          <option value="light">Light theme</option>
+          <option value="dark">Dark theme</option>
+          <option value="system">Match system</option>
+        </select>
+      </label>
+    </section>
 
     <section id="web-view" aria-labelledby="web-view-h"><WebView /></section>
 
@@ -957,6 +1083,45 @@
   busy={(code) => Object.keys(working).some((k) => k.startsWith(`${code}:`))}
   bind:active={linkOpen}
 />
+
+{#snippet claudeCards()}
+      <div class="cards">
+        {#each CLIENTS as c (c.key)}
+          {@const s = status?.[c.key]}
+          {@const v = s ? view(c, s) : null}
+          <article class="card">
+            <div class="card-head">
+              <h3>{c.title}</h3>
+              <span class="pill {v?.tone ?? ''}">{v ? v.pill : "Checking…"}</span>
+            </div>
+            <p>{c.blurb}</p>
+            {#if v?.note}
+              <p class="small">{v.note}</p>
+            {/if}
+            {#each s?.warnings ?? [] as w}
+              <p class="small warn">{w}</p>
+            {/each}
+            {#if v?.actions.length}
+              <div class="card-actions">
+                {#each v.actions as a (a.label)}
+                  {#if "href" in a}
+                    <a class="{a.kind} button" href={a.href} target="_blank" rel="noopener">{a.label}</a>
+                  {:else}
+                    <button class={a.kind} disabled={busy !== null} onclick={() => run(c, a)}>
+                      {busy === c.key && "command" in a ? "Working…" : a.label}
+                    </button>
+                  {/if}
+                {/each}
+              </div>
+            {/if}
+          </article>
+        {/each}
+      </div>
+
+      {#if message}
+        <p class="note {message.kind}" role="status">{message.text}</p>
+      {/if}
+{/snippet}
 
 {#snippet partStatus(j: Jurisdiction, p: Part, isMain: boolean)}
   {@const k = key(j, p)}
@@ -1049,6 +1214,8 @@
   }
   .top {
     display: flex;
+    flex-wrap: wrap; /* a long tab row drops to its own line instead of squeezing the header */
+    row-gap: 8px;
     align-items: center;
     justify-content: space-between;
     padding: 14px 28px;
@@ -1064,10 +1231,9 @@
   .top.mac {
     padding-left: 100px;
   }
+  /* Solid, not glass: page text scrolling under a see-through bar was hard to read. */
   .top.scrolled {
-    background: color-mix(in srgb, var(--gb-bg) 86%, transparent);
-    backdrop-filter: var(--app-glass-blur);
-    -webkit-backdrop-filter: var(--app-glass-blur);
+    box-shadow: 0 1px 0 var(--gb-border);
   }
   .hero {
     display: flex;
@@ -1085,35 +1251,6 @@
       display: none;
     }
   }
-  /* Phone width: the brand and the menus share the first row, the views switch gets its own. */
-  @media (max-width: 480px) {
-    .top {
-      flex-wrap: wrap;
-      gap: 8px;
-      padding: 10px 14px;
-    }
-    .views {
-      order: 3;
-      flex: 1 0 100%;
-      justify-content: center;
-    }
-    .views button {
-      flex: 1;
-    }
-    .glass {
-      flex-wrap: wrap;
-      justify-content: flex-end;
-      max-width: 100%;
-    }
-    .app main {
-      padding: 24px 14px 40px;
-    }
-    .app .section-head h2 {
-      font-size: 24px;
-      flex-wrap: wrap;
-      gap: 8px 10px;
-    }
-  }
   .brand {
     display: flex;
     align-items: center;
@@ -1129,6 +1266,7 @@
     margin: 0.15rem 0;
   }
   .version {
+    white-space: nowrap;
     font: inherit;
     font-size: 13px;
     border: 0;
@@ -1170,12 +1308,20 @@
     border-color: var(--gb-amber);
     background: color-mix(in srgb, var(--gb-amber) 10%, var(--app-pane));
   }
-  /* Home | Explorer, a segmented switch in the header. */
+  /* For You | Explore | dashboards | +, a segmented switch in the header. */
   .views {
     display: flex;
+    /* Sized to its tabs (no shrinking), so the header drops the whole row to its own line when it
+       doesn't fit; there, at most the header's width, the tabs wrap instead of running off. */
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    justify-content: center;
+    min-width: 0;
+    max-width: 100%;
+    margin-inline: auto; /* centered, also when the row has a line to itself */
     gap: 2px;
     padding: 3px;
-    border-radius: var(--gb-radius-pill);
+    border-radius: 22px; /* a pill when one row, still tidy when the tabs wrap */
     background: var(--app-inset);
     border: 1px solid var(--gb-border);
   }
@@ -1195,6 +1341,34 @@
     background: var(--app-pane);
     box-shadow: var(--app-lift);
   }
+  .skip {
+    position: absolute;
+    left: 12px;
+    top: -60px;
+    z-index: 50;
+    padding: 8px 14px;
+    background: var(--app-pane);
+    color: var(--gb-text);
+    border: 2px solid var(--gb-primary);
+    border-radius: 10px;
+    font-weight: 600;
+  }
+  .skip:focus {
+    top: 8px;
+  }
+  main:focus {
+    outline: none;
+  }
+  .dtab { display: inline-flex; align-items: center; min-width: 0; }
+  .dtab > button { min-width: 0; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .views button:focus-visible, .gear:focus-visible { outline: 2px solid var(--gb-primary); outline-offset: 1px; }
+  .views .plus { font-size: 18px; line-height: 1; padding: 4px 12px; }
+  .gear {
+    display: inline-grid; place-items: center; width: 34px; height: 34px;
+    color: var(--gb-text-muted); background: none; border: 1px solid transparent; border-radius: 999px; cursor: pointer;
+  }
+  .gear:hover { color: var(--gb-text); background: var(--app-inset); }
+  .gear[aria-current="page"] { color: var(--gb-text); background: var(--app-pane); border-color: var(--gb-border); }
   /* What Claude can search, under the Data heading, and its Stop / Resume button. */
   .search-line {
     display: flex;
@@ -1223,6 +1397,7 @@
   }
   .glass {
     display: flex;
+    margin-left: auto; /* right edge, also when it wraps to its own line */
     align-items: center;
     gap: 2px;
     padding: 4px;
@@ -1232,6 +1407,73 @@
     box-shadow: var(--app-lift);
     backdrop-filter: var(--app-glass-blur);
     -webkit-backdrop-filter: var(--app-glass-blur);
+  }
+  /* Phones: row 1 is the brand (left) and the gear + jobs (right); row 2 is the tabs, full width,
+     spread evenly and scrolling sideways when there are many dashboards. The "Check for updates"
+     button is hidden here (the version is in Settings' About footer). Layout only, by CSS grid
+     areas, so the markup order (brand, views, glass) is unchanged. */
+  @media (max-width: 600px) {
+    .top {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      grid-template-areas:
+        "brand glass"
+        "views views";
+      align-items: center;
+      gap: 8px 8px;
+      padding: 10px 12px;
+    }
+    .brand {
+      grid-area: brand;
+      min-width: 0;
+      font-size: 20px;
+    }
+    .glass {
+      grid-area: glass;
+      justify-self: end;
+      margin-left: 0;
+    }
+    .version {
+      display: none;
+    }
+    .views {
+      grid-area: views;
+      flex-wrap: nowrap;
+      justify-content: flex-start;
+      width: 100%;
+      box-sizing: border-box;
+      margin-inline: 0;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      scrollbar-width: none;
+    }
+    .views::-webkit-scrollbar {
+      display: none;
+    }
+    .views > button,
+    .views > .dtab {
+      flex: 1 0 auto; /* share the row evenly; never shrink or wrap a label */
+      justify-content: center;
+      white-space: nowrap;
+    }
+    .views > .plus {
+      flex: 0 0 auto;
+    }
+  }
+  /* Settings > Appearance: the theme picker, a label beside the dropdown. */
+  .appearance-h {
+    font-size: 20px;
+    margin: 0 0 4px;
+  }
+  .appearance-p {
+    margin: 0 0 10px;
+  }
+  .theme {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 14px;
+    font-weight: 600;
   }
   .theme select {
     font: inherit;
@@ -1462,6 +1704,9 @@
     white-space: pre-wrap;
     word-break: break-word;
   }
+  .states-h {
+    margin: 0 0 10px;
+  }
   .starter-acts {
     display: flex;
     gap: 8px;
@@ -1529,7 +1774,7 @@
     padding: 0;
     margin: 0;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr));
     gap: 10px;
     align-items: start;
   }
@@ -1692,5 +1937,45 @@
   section.folder .note {
     flex-basis: 100%;
     margin: 0;
+  }
+  /* Phones: Settings gives every row the full width. The page and card padding shrink, the
+     state grid never asks for more than the screen, and each tile's buttons wrap onto their
+     own full-width line under the text instead of squeezing it. */
+  @media (max-width: 600px) {
+    main {
+      padding: 20px 14px 40px;
+    }
+    .section-head h2 {
+      font-size: 24px;
+    }
+    .card {
+      padding: 16px 14px;
+    }
+    .cards {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+    }
+    .card-head {
+      flex-wrap: wrap;
+    }
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .tile-row {
+      flex-wrap: wrap;
+    }
+    .tile-body {
+      flex: 1 1 0;
+    }
+    .tile-actions {
+      flex: 1 1 100%;
+      flex-wrap: wrap;
+    }
+    .tile-actions :global(button) {
+      flex: 1 1 auto;
+    }
+    .other .tile-row {
+      padding-left: 0;
+    }
   }
 </style>

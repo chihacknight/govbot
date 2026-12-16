@@ -83,6 +83,13 @@ impl Progress {
         use std::io::IsTerminal;
         Progress { what, unit, done: 0, total, last: None, tty: std::io::stderr().is_terminal() }
     }
+    /// Moves the count forward to `done` (never back), saying so like a tick.
+    fn advance_to(&mut self, done: usize) {
+        if done > self.done {
+            self.done = done - 1;
+            self.tick();
+        }
+    }
     fn tick(&mut self) {
         self.done += 1;
         let end = self.done >= self.total;
@@ -573,6 +580,10 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
 
     // Attendance: every roll call of the current session, not only those on the issues.
     let mut counted: Vec<Attendance> = reps.politicians.iter().map(|_| Attendance::default()).collect();
+    // Each place's current session, who in it is counted, and its bill count: worked out first,
+    // so one "Counting roll calls" counter runs over all of them (the state, then Congress, then
+    // Chicago) instead of starting again from 0 for each, which looked like the audit restarting.
+    let mut plan: Vec<(&Jurisdiction, String, Vec<usize>, usize)> = Vec::new();
     for jurisdiction in &jurisdictions {
         // The current session: the one holding the newest action on the bills read, else the
         // last by name.
@@ -580,7 +591,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
         let newest = kept.iter().filter(|b| b.jurisdiction == jurisdiction.locale && all_sessions.contains(&b.session))
             .filter_map(|b| b.latest.as_ref().map(|l| (l.0.clone(), b.session.clone()))).max().map(|(_, s)| s);
         let Some(session) = newest.or_else(|| all_sessions.last().cloned()) else { continue };
-        let jur = jurisdiction.locale.clone();
+        let jur = jurisdiction.locale.as_str();
         let wants = |pol: &Politician| -> bool {
             let mine = if pol.office == "alderperson" { crate::layout::CHICAGO } else if pol.office.starts_with("us_") { "usa" } else { req.state.as_str() };
             mine == jur
@@ -589,15 +600,21 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
         if who.is_empty() {
             continue;
         }
+        let bills_here = std::fs::read_dir(scan::jurisdiction_root(&repos_dir, jurisdiction).map(|r| r.join(&session).join("bills")).unwrap_or_default())
+            .map(|d| d.count())
+            .unwrap_or(0);
+        plan.push((jurisdiction, session, who, bills_here));
+    }
+    let mut progress = Progress::new("Counting roll calls", "bills", plan.iter().map(|p| p.3).sum());
+    for (jurisdiction, session, who, bills_here) in &plan {
+        let (jurisdiction, session, who, bills_here) = (*jurisdiction, session.clone(), who.clone(), *bills_here);
+        let jur = jurisdiction.locale.clone();
+        let base = progress.done;
         for &i in &who {
             counted[i].sessions.push(format!("{jur}/{session}"));
         }
         // What the roll calls of each chamber look like, to explain a member with none.
         let mut shape: BTreeMap<String, (String, BTreeMap<usize, u64>)> = BTreeMap::new();
-        let bills_here = std::fs::read_dir(scan::jurisdiction_root(&repos_dir, jurisdiction).map(|r| r.join(&session).join("bills")).unwrap_or_default())
-            .map(|d| d.count())
-            .unwrap_or(0);
-        let mut progress = Progress::new("Counting roll calls", "bills", bills_here);
         let _ = scan::for_each_bill(&repos_dir, jurisdiction, Some(&session), |bill| {
             progress.tick();
             for e in scan::vote_events(&bill, &repos_dir) {
@@ -634,6 +651,8 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             }
             Ok(scan::ControlFlow::Continue)
         });
+        // A folder that isn't a bill isn't visited: the counter still ends this place at its share.
+        progress.advance_to(base + bills_here);
         for &i in &who {
             let pol = &reps.politicians[i];
             let Some((newest, sizes)) = shape.get(pol.chamber.as_str()) else { continue };
@@ -967,7 +986,7 @@ fn by_bioguide(pol: &Politician, row: &names::RawVoteRow) -> bool {
 }
 
 /// A name without accents or case: "Barragán" and "barragan" are one.
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     let mut out = String::new();
     for c in s.trim().to_lowercase().chars() {
         match c {
@@ -1051,9 +1070,26 @@ fn resolve(pol: &Politician, index: Option<&NameIndex>, aliases: &[String], fami
     let mut names: Vec<String> = aliases.iter().filter(|a| a.contains('(')).cloned().collect();
     names.push(pol.name.clone());
     names.extend(aliases.iter().filter(|a| !a.contains('(')).cloned());
+    let (found, ambiguous) = resolve_spellings(index, &names, family);
+    if let Some(m) = found {
+        return (Some(m), None);
+    }
+    let why = if ambiguous {
+        format!("{} could be more than one person in the records, so nothing was attributed.", pol.name)
+    } else {
+        format!("{} does not appear by name in the downloaded bills or roll calls.", pol.name)
+    };
+    (None, Some(why))
+}
+
+/// One person known by several spellings (a roster's name and `other_names`): the first spelling
+/// that matches at medium confidence or better, with each later one that matches and carries the
+/// person's surname (`family`, or its part before a hyphen) added as an extra spelling, keeping its
+/// own method and confidence. `ambiguous`: some spelling matched more than one person.
+pub(crate) fn resolve_spellings(index: &NameIndex, names: &[String], family: &str) -> (Option<NameMatch>, bool) {
     let mut ambiguous = false;
     let mut found: Option<NameMatch> = None;
-    for n in &names {
+    for n in names {
         let m = index.resolve(n);
         if m.is_attributable(Confidence::Medium) {
             match &mut found {
@@ -1079,19 +1115,29 @@ fn resolve(pol: &Politician, index: Option<&NameIndex>, aliases: &[String], fami
             ambiguous = true;
         }
     }
-    if let Some(m) = found {
-        return (Some(m), None);
-    }
-    let why = if ambiguous {
-        format!("{} could be more than one person in the records, so nothing was attributed.", pol.name)
-    } else {
-        format!("{} does not appear by name in the downloaded bills or roll calls.", pol.name)
-    };
-    (None, Some(why))
+    (found, ambiguous)
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn one_counter_runs_over_every_place_and_never_goes_back() {
+        // The state's 8 of its 10 bill folders were bills; Congress then counts on from 10.
+        let mut p = super::Progress::new("Counting roll calls", "bills", 30);
+        for _ in 0..8 {
+            p.tick();
+        }
+        p.advance_to(10);
+        assert_eq!(p.done, 10);
+        p.advance_to(4);
+        assert_eq!(p.done, 10, "never back");
+        for _ in 0..20 {
+            p.tick();
+        }
+        p.advance_to(30);
+        assert_eq!((p.done, p.total), (30, 30));
+    }
+
     #[test]
     fn the_comptroller_hands_over_on_the_second_monday_of_january_2027() {
         use super::*;
