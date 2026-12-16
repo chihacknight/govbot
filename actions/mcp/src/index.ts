@@ -238,15 +238,38 @@ server.registerTool(
     description:
       "For one saved topic, score every cloned bill of a state on this computer (a few minutes) and show what the " +
       "topic matches now: its strongest and weakest matches, the closest misses, and bills an " +
-      "exclude word took off. Only half the bills are shown; the other half is kept to measure a " +
-      "new definition fairly. Use this first when asked to improve how a topic is tagged.",
+      "exclude word took off, and how many bills each keyword matches. Only half the bills are shown; " +
+      "the other half is kept to measure a new definition fairly. If it answers \"Still scoring\", " +
+      "call it again. Use this first when asked to improve how a topic is tagged.",
     inputSchema: tune.sampleSchema,
     // Reads the workspace and scores in memory; writes nothing (see tune.ts).
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
-  withTrace("sample_topic_bills", async (args) => {
+  withTrace("sample_topic_bills", async (args, extra) => {
     try {
-      return respond(await tune.sampleTopicBills(args));
+      return respond(await tune.sampleTopicBills(args, progressFor(extra)));
+    } catch (error) {
+      return failure(error);
+    }
+  }),
+);
+
+server.registerTool(
+  "preview_topic_definition",
+  {
+    title: "Check a new topic definition on the sample's bills",
+    description:
+      "Before measuring: score a proposed definition and the current one on the same train-side bills " +
+      "sample_topic_bills showed from, and show how many each matches, the bills the proposal adds " +
+      "and drops, and how many bills each keyword and exclude word catches. Call it as often as " +
+      "needed; it gives the counts, so no script is needed. Writes nothing.",
+    inputSchema: tune.previewSchema,
+    // Writes the proposal to a temporary file outside the workspace, removed afterwards.
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  withTrace("preview_topic_definition", async (args, extra) => {
+    try {
+      return respond(await tune.previewTopicDefinition(args, progressFor(extra)));
     } catch (error) {
       return failure(error);
     }
@@ -265,9 +288,9 @@ server.registerTool(
     // Writes the proposal to a temporary file outside the workspace, removed afterwards.
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
-  withTrace("measure_topic_definition", async (args) => {
+  withTrace("measure_topic_definition", async (args, extra) => {
     try {
-      return respond(await tune.measureTopicDefinition(args));
+      return respond(await tune.measureTopicDefinition(args, progressFor(extra)));
     } catch (error) {
       return failure(error);
     }

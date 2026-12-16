@@ -549,8 +549,9 @@ enum Command {
         /// Print one topic's definition, whether it is a built-in one changed here, and its changes, as JSON
         #[arg(long, value_name = "NAME")]
         show: Option<String>,
-        /// Read bills (`govbot logs --join bill`) on stdin and print each one's score for this topic as
-        /// JSON lines, with a fixed train/heldout split. Writes nothing. With --with, also the proposed definition's
+        /// Read bills on stdin (`govbot query catalog --jurisdiction il` piped straight in, or `govbot logs
+        /// --join bill`) and print each one's score for this topic as JSON lines, with a fixed
+        /// train/heldout split. Writes nothing. With --with, also the proposed definition's
         #[arg(long, value_name = "NAME")]
         score: Option<String>,
         /// Replace this topic's definition with the one in --with, and record the change in
