@@ -3968,7 +3968,7 @@
     {
       "identifier": "chi-council",
       "title": "Chicago City Council",
-      "description": "Chicago City Council matters, actions, roll-call votes and members for the 2023-2027 council term, from the City Clerk's records, gathered by DataMade's chicago-council-scrapers and packed by Govbot as one zip every night.",
+      "description": "Chicago City Council matters, actions, roll-call votes and members for every session from 2023, one per council term (2023-2027, and each later term once DataMade has its bills), from the City Clerk's records, gathered by DataMade's chicago-council-scrapers and packed by Govbot as one zip every night.",
       "keyword": [
         "chicago",
         "city council",

@@ -391,7 +391,7 @@ window at all (no GTK main loop), for a server or container. Environment works a
 ### Next: Docker
 
 Not built yet. A Dockerfile would need: a Debian/Ubuntu base with the WebKitGTK and GTK runtime
-libraries the binary links to (`libwebkit2gtk-4.1-0`, `libgtk-3-0`, `libayatana-appindicator3-1`,
+libraries the binary links to (`libwebkit2gtk-4.1-0`, `libgtk-3-0`,
 `ca-certificates`, `git`), though no display server; `govbot-desktop` plus the `govbot` and
 `govbot-mcp` sidecars beside it; a volume for the data folder (`GOVBOT_WORKSPACE=/data`) and one
 for `~/.govbot` (settings, FEC key); `EXPOSE 4317` with `GOVBOT_WEB_HOST=0.0.0.0` (the container's
