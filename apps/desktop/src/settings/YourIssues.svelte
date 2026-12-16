@@ -3,7 +3,7 @@
   // (its description and keywords, or their own words) and an "Improve tagging" button per issue
   // that hands the request to Claude (home/improve.ts). Shows the version changed on this computer
   // when there is one. Involvement only: it says what an issue is about, never a side.
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "../transport.ts";
   import { onMount } from "svelte";
   import { MINE_KEY } from "../politicians/mine.ts";
   import { improveIssue } from "../home/improve.ts";

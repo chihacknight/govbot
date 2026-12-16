@@ -2,8 +2,8 @@
   // The Explorer: browse and search the bills downloaded into the chosen folder. Rows come
   // from the bundled CLI (`govbot query catalog`, via the explorer_catalog command); the
   // filters and matching are the website's Explore Legislation page's (src/explorer/explorer.ts).
-  import { invoke } from "@tauri-apps/api/core";
-  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { invoke } from "../transport.ts";
+  import { openUrl } from "../transport.ts";
   import { tick, untrack } from "svelte";
   import BillPanel from "./BillPanel.svelte";
   import SearchAll from "./SearchAll.svelte";

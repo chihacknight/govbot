@@ -2,7 +2,7 @@
   // Settings > Data, below the states: Chicago's City Council, federal executive orders and
   // campaign money. What is on this computer comes from `data_sources` (no network, no FEC call).
   // Refresh and Remove run as jobs, so they show in the jobs list like a state's download.
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "./transport.ts";
   import Credit from "./credits/Credit.svelte";
   import { jobs } from "./jobs.svelte";
   import { live } from "./jobs.ts";
@@ -180,7 +180,7 @@
     padding: 0;
     margin: 10px 0 0;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr));
     gap: 10px;
     align-items: start;
   }

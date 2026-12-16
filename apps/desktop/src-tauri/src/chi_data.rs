@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::data_dir;
 use crate::jobs::{self, Ctx, Spec};
+use crate::host::Host;
 
 const URL: &str = "https://github.com/chihacknight/govbot/releases/download/chi-data/chi-data.zip";
 /// The sessions folder the zip's bills must sit in, whatever the country/state/place folders are called.
@@ -230,7 +231,7 @@ fn work(ctx: &Arc<Ctx>) -> Result<String, String> {
     result
 }
 
-pub(crate) fn download_job(app: &tauri::AppHandle, journey: Option<String>) -> Result<String, String> {
+pub(crate) fn download_job(app: &Host, journey: Option<String>) -> Result<String, String> {
     let spec = Spec {
         kind: "download",
         key: "download:chi:current".into(),

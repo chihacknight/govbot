@@ -2,8 +2,8 @@
   // Settings: a key of one's own for the FEC's API, for the Money rows on Home. Without one the
   // app uses the FEC's shared demo key: as few as 10 calls before a wait of hours (3 or 4 per member of Congress). The key is
   // saved by the app (~/.govbot/fec-key), never shown back here and never put in a URL or log.
-  import { invoke } from "@tauri-apps/api/core";
-  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { invoke } from "../transport.ts";
+  import { openUrl } from "../transport.ts";
   import { onMount } from "svelte";
   import { fecKey, fetchMoneyAgain, readFecKey } from "./fec.svelte.ts";
 

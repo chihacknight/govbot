@@ -22,6 +22,7 @@ use serde_json::{json, Value};
 
 use super::{app_cli, blocking, command, data_dir, run_output, workspace};
 use crate::jobs::{self, Spec};
+use crate::host::Host;
 
 /// How many of the newest executive orders to read (about a year and a half of them).
 pub const FETCH: usize = 200;
@@ -345,7 +346,7 @@ fn presets(issues: &[String]) -> Result<Vec<Preset>, String> {
 
 /// The Federal Register fetch as a job (one at a time: a second ask waits for the first). Its answer
 /// is the cache, which travels through the job as JSON text.
-async fn fetch_job(app: tauri::AppHandle) -> Result<Cache, String> {
+async fn fetch_job(app: Host) -> Result<Cache, String> {
     let text = blocking(move || {
         let spec = Spec {
             kind: "exec_orders",
@@ -371,7 +372,7 @@ async fn fetch_job(app: tauri::AppHandle) -> Result<Cache, String> {
 /// Recent federal executive orders that count for these issues (issue slugs, as in `my_audit`).
 /// `refresh` refetches even when the copy on this computer is recent.
 #[tauri::command]
-pub async fn exec_orders(app: tauri::AppHandle, issues: Vec<String>, refresh: bool) -> Result<Value, String> {
+pub async fn exec_orders(app: Host, issues: Vec<String>, refresh: bool) -> Result<Value, String> {
     let wanted = issues.clone();
     let presets = blocking(move || presets(&wanted)).await?;
     let path = cache_path();

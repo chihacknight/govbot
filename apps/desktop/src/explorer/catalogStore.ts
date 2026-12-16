@@ -6,7 +6,7 @@
 // One bad jurisdiction must not hide the rest: when the batch call fails, each code is
 // asked for on its own, the ones that work are kept, and the ones that don't are named.
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../transport.ts";
 import type { Catalog, Place, Row } from "./explorer.ts";
 
 export type Loaded = { rows: Row[]; byCode: Map<string, Row[]>; failed: { name: string; message: string }[] };
