@@ -257,12 +257,31 @@ type Scores = ScoredBill[] | { problem: string } | Pending;
 /** One scoring run, kept by its cache key so a call made again while it runs waits for the same
  *  run instead of starting another (each would take minutes of CPU). */
 interface Job {
+  /** Aborting it kills the CLI. */
+  abort: AbortController;
   started: number;
   bills: number | null;
   result?: ScoredBill[] | { problem: string };
   promise: Promise<ScoredBill[] | { problem: string }>;
 }
 const jobs = new Map<string, Job>();
+
+/** The run in progress for a topic and state (each takes minutes of CPU, so a laptop gets one):
+ *  a proposal that differs from it ends it. Its key into `jobs`. */
+const running = new Map<string, string>();
+
+/** Stop the run in progress for a group, if any, and forget it. It answers any call still
+ *  waiting on it with `SUPERSEDED`. */
+function cancelRun(group: string): void {
+  const key = running.get(group);
+  running.delete(group);
+  const job = key === undefined ? undefined : jobs.get(key);
+  if (key === undefined || !job || job.result) return;
+  jobs.delete(key);
+  job.abort.abort();
+}
+
+const SUPERSEDED = "A newer proposal for this topic and state replaced this one while it was scoring. Use the newer proposal's result.";
 
 /** How long one call waits for scoring before answering "still scoring". Under the 60 s that
  *  some clients give a tool call however much progress it sends (Claude Code with
@@ -282,13 +301,20 @@ async function score(topic: string, code: string, proposal?: Definition, send?: 
     return parseScores(readFileSync(cached, "utf8"));
   }
   const key = cacheKey(topic, code, proposal);
+  const group = JSON.stringify([workspace.workspacePath(), topic, code]);
   let job = jobs.get(key);
   if (!job) {
-    const fresh: Job = { started: Date.now(), bills: null, promise: Promise.resolve({ problem: "" }) };
-    fresh.promise = runScore(topic, code, proposal, cached, (n) => (fresh.bills = n))
+    // One run per topic and state: this proposal replaces whatever else is scoring them.
+    cancelRun(group);
+    const fresh: Job = { abort: new AbortController(), started: Date.now(), bills: null, promise: Promise.resolve({ problem: "" }) };
+    fresh.promise = runScore(topic, code, proposal, cached, (n) => (fresh.bills = n), fresh.abort.signal)
       .catch((error: unknown) => ({ problem: error instanceof Error ? error.message : String(error) }))
-      .then((result) => {
+      .then((scored) => {
+        // A run that was replaced says so, whatever the killed CLI left to report.
+        const result = fresh.abort.signal.aborted ? { problem: SUPERSEDED } : scored;
         fresh.result = result;
+        if (fresh.abort.signal.aborted) return result;
+        if (running.get(group) === key) running.delete(group);
         // Scores in the cache file are read from there; without one they are kept here as long
         // as the file would be. A failure is kept until a call has reported it.
         if (!("problem" in result) && cached && existsSync(cached)) jobs.delete(key);
@@ -296,21 +322,22 @@ async function score(topic: string, code: string, proposal?: Definition, send?: 
         return result;
       });
     jobs.set(key, fresh);
+    running.set(group, key);
     job = fresh;
   }
-  const running = job;
+  const current = job;
   /** A failure is said once; the call after that tries afresh. */
   const reported = (result: ScoredBill[] | { problem: string }) => {
-    if ("problem" in result && jobs.get(key) === running) jobs.delete(key);
+    if ("problem" in result && jobs.get(key) === current) jobs.delete(key);
     return result;
   };
-  if (running.result) return reported(running.result);
+  if (current.result) return reported(current.result);
   const progress = send ? trackScore(`Scoring ${code} bills for ${topic}${proposal ? " (now and proposed)" : ""}`, send) : undefined;
   let timer: NodeJS.Timeout | undefined;
   const waited = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), waitMs())));
   try {
-    const result = await Promise.race([running.promise, waited]);
-    return result ? reported(result) : { pending: { elapsedMs: Date.now() - running.started, bills: running.bills } };
+    const result = await Promise.race([current.promise, waited]);
+    return result ? reported(result) : { pending: { elapsedMs: Date.now() - current.started, bills: current.bills } };
   } finally {
     clearTimeout(timer);
     progress?.stop();
@@ -330,11 +357,11 @@ export function stillScoring(tool: string, topic: string, code: string, p: Pendi
 }
 
 /** The run itself: read the catalog, score it, keep the scores in the cache file. */
-async function runScore(topic: string, code: string, proposal: Definition | undefined, cached: string | null, counted: (n: number) => void): Promise<ScoredBill[] | { problem: string }> {
+async function runScore(topic: string, code: string, proposal: Definition | undefined, cached: string | null, counted: (n: number) => void, signal: AbortSignal): Promise<ScoredBill[] | { problem: string }> {
   const cwd = workspace.workspacePath();
   let bills: unknown[];
   try {
-    const catalog = await govbot.runJson<{ bills?: unknown[] }>(["query", "catalog", "--jurisdiction", code, "--govbot-dir", workspace.dataPath()], { cwd, timeoutMs: 300_000 });
+    const catalog = await govbot.runJson<{ bills?: unknown[] }>(["query", "catalog", "--jurisdiction", code, "--govbot-dir", workspace.dataPath()], { cwd, timeoutMs: 300_000, signal });
     bills = catalog.bills ?? [];
   } catch (error) {
     if (error instanceof govbot.GovbotError) return { problem: `Reading ${code} failed.\n\n${error.detail ?? error.message}` };
@@ -351,10 +378,11 @@ async function runScore(topic: string, code: string, proposal: Definition | unde
       args.push("--with", join(dir, "proposal.json"));
     }
     const stdin = bills.map((b) => JSON.stringify(b)).join("\n");
-    const scored = await govbot.run(args, { cwd, stdin, timeoutMs: 1_800_000 });
+    const scored = await govbot.run(args, { cwd, stdin, timeoutMs: 1_800_000, signal });
     if (scored.code !== 0) return { problem: scored.stderr.trim() || "Scoring failed." };
     const rows = parseScores(scored.stdout);
-    if (cached) {
+    // A run that was replaced while it ended writes nothing: only a finished run is kept.
+    if (cached && !signal.aborted) {
       try {
         writeFileSync(`${cached}.${process.pid}.tmp`, scored.stdout, { mode: 0o600 });
         renameSync(`${cached}.${process.pid}.tmp`, cached);

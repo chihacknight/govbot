@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { brief, cacheDir, keywordTable, measure, NO_SCRIPTS, parseScores, pickSample, preview, sampleTopicBills, toJudge, type ScoredBill, type Verdict } from "./tune.js";
+import { brief, cacheDir, keywordTable, measure, NO_SCRIPTS, parseScores, pickSample, preview, previewTopicDefinition, sampleTopicBills, toJudge, type ScoredBill, type Verdict } from "./tune.js";
 
 const v = (score: number, match: boolean, excluded_by: string[] = []) => ({ score, match, keywords: match ? ["rent"] : [], excluded_by });
 
@@ -182,4 +182,96 @@ test("a slow scoring run answers 'still scoring' inside the client's timeout, ru
 
 test("the tuning tools tell Claude not to reach for an interpreter", () => {
   assert.match(NO_SCRIPTS, /don't run Python, Node, jq/);
+});
+
+/** A workspace and a stub CLI whose scorer takes `seconds`, noting when it starts and (only if
+ *  nothing kills it first) when it ends. */
+function scoringStub(seconds: number) {
+  const root = mkdtempSync(join(tmpdir(), "tune-one-run-test-"));
+  const ws = join(root, "ws");
+  mkdirSync(join(ws, "govbot_data"), { recursive: true });
+  writeFileSync(join(ws, "govbot.yml"), `tags:\n  housing:\n    description: H ${root}\n    include_keywords: [rent]\n`);
+  const started = join(root, "started");
+  const ended = join(root, "ended");
+  const bin = join(root, "govbot");
+  const row = JSON.stringify({ id: "a", title: "Rent caps", split: "train", current: { score: 0.72, match: true, keywords: ["rent"], excluded_by: [] }, proposed: { score: 0.8, match: true, keywords: ["rent"], excluded_by: [] } });
+  writeFileSync(
+    bin,
+    [
+      "#!/bin/sh",
+      'if [ "$1" = "--version" ]; then echo "govbot 9.9.9"; exit 0; fi',
+      'case "$1 $2" in',
+      `  "query catalog") echo '{"bills":[{"id":"a","bill":"HB1","title":"Rent caps","url":"u","state":"il","session":"1"}]}' ;;`,
+      `  "issues --score") cat >/dev/null; echo "$3" >> "${started}"; sleep ${seconds}; echo "$3" >> "${ended}"; echo '${row}' ;;`,
+      "esac",
+    ].join("\n") + "\n",
+  );
+  chmodSync(bin, 0o755);
+  const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean) : []);
+  const keys = ["GOVBOT_WORKSPACE", "GOVBOT_BIN", "GOVBOT_TUNE_WAIT_MS", "GOVBOT_NO_UPDATE_CHECK", "TMPDIR"];
+  const saved = { ...process.env };
+  Object.assign(process.env, { GOVBOT_WORKSPACE: ws, GOVBOT_BIN: bin, GOVBOT_TUNE_WAIT_MS: "100", GOVBOT_NO_UPDATE_CHECK: "1", TMPDIR: root });
+  const done = () => {
+    for (const k of keys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+    rmSync(root, { recursive: true, force: true });
+  };
+  return { root, started: () => lines(started), ended: () => lines(ended), done };
+}
+
+const proposal = (word: string) => ({ description: "Housing", include_keywords: ["rent", word] });
+const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const skipWin = { skip: process.platform === "win32" ? "the stub CLI is a sh script" : false };
+
+test("a newer proposal for the same topic and state stops the older run, which leaves nothing behind", skipWin, async () => {
+  const stub = scoringStub(2);
+  try {
+    // A call still waiting on the first proposal when the second arrives is told it was replaced.
+    process.env.GOVBOT_TUNE_WAIT_MS = "10000";
+    const waiting = previewTopicDefinition({ topic: "housing", jurisdiction: "il", definition: proposal("lease") });
+    await sleepMs(300);
+    process.env.GOVBOT_TUNE_WAIT_MS = "100";
+    assert.equal(stub.started().length, 1);
+    const second = await previewTopicDefinition({ topic: "housing", jurisdiction: "il", definition: proposal("tenant") });
+    assert.match(second.text, /^Still scoring/);
+    const replaced = await waiting;
+    assert.ok(replaced.isError);
+    assert.match(replaced.text, /newer proposal for this topic and state replaced this one/);
+    assert.equal(stub.started().length, 2);
+    // The same proposal again joins its run instead of starting a third.
+    const again = await previewTopicDefinition({ topic: "housing", jurisdiction: "il", definition: proposal("tenant") });
+    assert.match(again.text, /^Still scoring/);
+    assert.equal(stub.started().length, 2, "an identical proposal reuses the run");
+    await sleepMs(2500);
+    assert.equal(stub.ended().length, 1, "the replaced run was killed before it could finish");
+    const cacheFiles = readdirSync(cacheDir() ?? stub.root).filter((f) => f.endsWith(".jsonl") || f.endsWith(".tmp"));
+    assert.equal(cacheFiles.length, 1, "only the finished run left scores behind");
+    const done = await previewTopicDefinition({ topic: "housing", jurisdiction: "il", definition: proposal("tenant") });
+    assert.match(done.text, /^housing in il, on /);
+    assert.equal(stub.started().length, 2);
+    // The replaced proposal was never scored, so asking for it again starts a run (replacing none).
+    const back = await previewTopicDefinition({ topic: "housing", jurisdiction: "il", definition: proposal("lease") });
+    assert.match(back.text, /^Still scoring/);
+    assert.equal(stub.started().length, 3);
+  } finally {
+    stub.done();
+  }
+});
+
+test("runs for other topics or states don't stop each other", skipWin, async () => {
+  const stub = scoringStub(1);
+  try {
+    await Promise.all([
+      previewTopicDefinition({ topic: "housing", jurisdiction: "il", definition: proposal("lease") }),
+      previewTopicDefinition({ topic: "health", jurisdiction: "il", definition: proposal("lease") }),
+      previewTopicDefinition({ topic: "housing", jurisdiction: "wi", definition: proposal("lease") }),
+    ]);
+    assert.equal(stub.started().length, 3);
+    await sleepMs(1800);
+    assert.equal(stub.ended().length, 3, "all three ran to the end");
+  } finally {
+    stub.done();
+  }
 });
