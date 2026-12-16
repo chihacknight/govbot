@@ -26,7 +26,7 @@ use std::io::{BufRead, BufReader};
 use std::process::{Child, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use crate::host::Host;
 
 const PAUSED: &str = "index_paused";
 
@@ -62,7 +62,7 @@ fn anything_downloaded() -> bool {
 
 /// Start indexing the current folder, unless the person paused it or nothing is downloaded.
 /// If this app's job is already running, it runs once more when it ends.
-pub fn start(app: &AppHandle) {
+pub fn start(app: &Host) {
     if paused() || !anything_downloaded() {
         return;
     }
@@ -74,7 +74,7 @@ pub fn start(app: &AppHandle) {
     spawn(app, &mut s);
 }
 
-fn spawn(app: &AppHandle, s: &mut State) {
+fn spawn(app: &Host, s: &mut State) {
     // Low priority from the start, through `nice` (Mac, Linux): it sets the priority and then
     // becomes govbot, so every thread govbot starts inherits it and the pid is govbot's. Setting
     // it afterwards (renice) reached only the main thread on Linux, where priority is per thread.
@@ -172,7 +172,7 @@ pub fn kill() {
 }
 
 /// The folder changed: stop the old folder's job and index the new one.
-pub fn restart(app: &AppHandle) {
+pub fn restart(app: &Host) {
     kill();
     start(app);
 }
@@ -215,7 +215,7 @@ pub async fn index_status() -> IndexStatus {
 
 /// Index whatever isn't yet, unless paused: the window calls it once setup is done.
 #[tauri::command]
-pub async fn index_start(app: AppHandle) {
+pub async fn index_start(app: Host) {
     crate::blocking(move || start(&app)).await
 }
 
@@ -232,7 +232,7 @@ pub async fn index_stop() -> Result<(), String> {
 
 /// Resume: forget Stop and carry on where it stopped.
 #[tauri::command]
-pub async fn index_resume(app: AppHandle) -> Result<(), String> {
+pub async fn index_resume(app: Host) -> Result<(), String> {
     crate::blocking(move || {
         folder::set_setting(PAUSED, None)?;
         state().failed = None;

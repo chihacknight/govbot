@@ -1,7 +1,7 @@
 // The "Improve tagging quality" hand-off, shared by Home's "How your issues are found" list and
 // each issue row's (sources): build the request for Claude, put it on the clipboard, and say
 // what to do next (improveTagging.ts has the words).
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../transport.ts";
 import { chipText, MINE_KEY, readMine } from "../politicians/mine.ts";
 import { handoffLine, improvePrompt, type Preset } from "./improveTagging.ts";
 

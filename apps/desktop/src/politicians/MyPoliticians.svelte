@@ -20,8 +20,8 @@
   import { clock, fecKey, fecRun } from "../home/fec.svelte.ts";
   import { hasFec } from "../home/money.ts";
   import { allJobs, onRetry, setJourney } from "../jobs.svelte.ts";
-  import { invoke } from "@tauri-apps/api/core";
-  import { listen } from "@tauri-apps/api/event";
+  import { invoke } from "../transport.ts";
+  import { listen } from "../transport.ts";
   import { tick, type Snippet } from "svelte";
   import BillPanel from "../explorer/BillPanel.svelte";
   import type { BillRef } from "../explorer/explorer.ts";

@@ -65,8 +65,24 @@ fn saved_in(file: &Path) -> Result<Option<PathBuf>, String> {
 /// The last reason a saved folder was ignored, so a problem is logged once, not on every call.
 static IGNORED: Mutex<Option<String>> = Mutex::new(None);
 
+/// A folder fixed for this run: the headless web server's `GOVBOT_WORKSPACE` (web.rs), so a
+/// container names its data volume. The desktop window never sets it: there the folder is the
+/// person's choice, saved in settings.
+static FIXED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn fix_for_this_run(path: PathBuf) {
+    let _ = FIXED.set(path);
+}
+
+pub fn is_fixed() -> bool {
+    FIXED.get().is_some()
+}
+
 /// Which folder the app uses right now, and why it isn't the saved one, if it isn't.
 pub fn current() -> (PathBuf, Option<String>) {
+    if let Some(p) = FIXED.get() {
+        return (p.clone(), None);
+    }
     match saved_in(&settings_path()) {
         Ok(Some(p)) => (p, None),
         Ok(None) => (default_workspace(), None),

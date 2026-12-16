@@ -1,7 +1,7 @@
 // Federal executive orders on the person's issues: the `exec_orders` command's answer
 // (src-tauri/src/exec_orders.rs), and how its "(sources)" drawer shows its work.
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../transport.ts";
 import type { SourceSection } from "./sources.ts";
 
 export type OrderMatch = { issue: string; label: string; keywords: string[] };

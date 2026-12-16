@@ -2,7 +2,7 @@
   // "Export CSV": saves the rows it is given, in the order given, to a file the person
   // picks. The window builds the text (csv.ts); the export_csv command opens the save dialog
   // itself and writes only where the person chose, so the window never names a path.
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke, isWeb } from "../transport.ts";
   import { thousands, type Row } from "./explorer.ts";
   import { toCsv, fileName } from "./csv.ts";
 
@@ -27,6 +27,16 @@
     failed = "";
     busy = true;
     try {
+      if (isWeb) {
+        // The web view: the browser saves the file itself (export_csv's dialog is the window's).
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([toCsv(rows())], { type: "text/csv" }));
+        a.download = fileName(name);
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+        ok = `Saved ${thousands(count)} ${count === 1 ? "bill" : "bills"} to your downloads.`;
+        return;
+      }
       const path = await invoke<string | null>("export_csv", { name: fileName(name), contents: toCsv(rows()) });
       if (path) ok = `Saved ${thousands(count)} ${count === 1 ? "bill" : "bills"} to ${path}.`; // null: cancelled
     } catch (e) {

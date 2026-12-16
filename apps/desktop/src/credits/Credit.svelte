@@ -1,6 +1,6 @@
 <script lang="ts">
   // A quiet "Powered by …" line. Links open in the system browser.
-  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { openUrl } from "../transport.ts";
   import { CREDITS, type CreditKind } from "./credits.ts";
   import openstates from "./logos/openstates.png";
   import datamade from "./logos/datamade.png";
