@@ -263,6 +263,11 @@ fn fallback_keywords(words: &str) -> Option<String> {
         "and", "the", "for", "are", "but", "not", "you", "all", "any", "can", "her", "his", "its", "our", "out", "own", "who", "why", "how", "too", "was", "has", "had",
         "with", "from", "this", "that", "they", "them", "their", "what", "when", "more", "less", "about", "into", "over", "than", "then", "also", "just", "very", "my", "your",
         "bill", "bills", "law", "laws", "state", "issue", "issues", "stuff", "things", "people", "new",
+        // Words that fill bill titles ("Protecting ... Act"): the CLI's own derivation skips them too
+        // (actions/govbot/src/issues.rs GENERIC), so all-generic words are "too general", not keywords.
+        "protect", "protects", "protecting", "protection", "protections", "control", "affordable", "support", "supporting", "improve", "improving", "reform", "rights", "right",
+        "neighborhood", "neighborhoods", "community", "public", "safety", "funding", "funds", "access", "policy", "policies", "program", "programs", "services", "prevent", "prevention",
+        "ensure", "ensuring", "reduce", "increase", "expand", "better", "lower", "higher", "price", "prices", "cost", "costs",
     ];
     let mut out: Vec<String> = Vec::new();
     for w in words.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase) {
@@ -756,6 +761,8 @@ mod tests {
         assert_eq!(fallback_keywords("The rent, the RENT").as_deref(), Some("rent"));
         assert_eq!(fallback_keywords("AI in K-12"), None);
         assert_eq!(fallback_keywords("and the"), None);
+        assert_eq!(fallback_keywords("protecting our neighborhood"), None);
+        assert_eq!(fallback_keywords("protecting renters").as_deref(), Some("renters"));
     }
 
     #[test]

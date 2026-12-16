@@ -577,16 +577,28 @@ const PHRASES: &[(&str, &[&str])] = &[
     ("voter id", &[]),
 ];
 
+/// The singular of a plural noun: "taxes" gives "tax", "businesses" "business", "buses" "bus", "guns"
+/// "gun", "schools" "school"; a word ending in "ss" ("class") is left as it is.
+fn singular(w: &str) -> String {
+    let n = w.len();
+    if n < 4 || !w.ends_with('s') || w.ends_with("ss") {
+        return w.to_string();
+    }
+    let es = n > 4 && w.ends_with("es");
+    let stem_es = if es { &w[..n - 2] } else { "" };
+    if es && (stem_es.ends_with(['x', 'z']) || stem_es.ends_with("ch") || stem_es.ends_with("sh") || stem_es.ends_with("ss") || SHORT_NOUNS.contains(&stem_es)) {
+        return stem_es.to_string();
+    }
+    let plain = &w[..n - 1];
+    if n > 4 || SHORT_NOUNS.contains(&plain) { plain.to_string() } else { w.to_string() }
+}
+
 /// Lowercase words of `text`, each plural cut back to its singular (a plural is matched by its singular).
 fn words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .map(|w| {
-            let mut w = w.to_lowercase();
-            if w.len() > 4 && w.ends_with('s') && !w.ends_with("ss") {
-                w.pop();
-            }
-            w
+            singular(&w.to_lowercase())
         })
         .collect()
 }
@@ -598,7 +610,7 @@ fn keywords_from(description: &str) -> Vec<String> {
     let ws = words(description);
     let mut used = vec![false; ws.len()];
     let mut out: Vec<String> = Vec::new();
-    let mut push = |k: &str, out: &mut Vec<String>| {
+    let push = |k: &str, out: &mut Vec<String>| {
         if !out.iter().any(|o| o == k) {
             out.push(k.to_string());
         }
@@ -685,6 +697,17 @@ mod tests {
         assert_eq!(kws("Protections for tenants"), vec!["tenant"]);
         assert_eq!(kws("improving public transit funding"), vec!["public transit", "transit"]);
         assert_eq!(kws("immigrant rights"), vec!["immigrant"]);
+    }
+
+    #[test]
+    fn define_reads_plurals_back_to_the_noun() {
+        assert_eq!(kws("property taxes"), vec!["property tax"]);
+        assert_eq!(kws("taxes"), vec!["tax"]);
+        assert_eq!(kws("buses"), vec!["bus"]);
+        assert_eq!(kws("guns in schools"), vec!["gun", "school"]);
+        assert_eq!(kws("taxes on small businesses"), vec!["tax", "small", "business"]);
+        assert_eq!(kws("houses and churches"), vec!["house", "church"]);
+        assert_eq!(kws("glass classes"), vec!["glass", "class"]);
     }
 
     #[test]
