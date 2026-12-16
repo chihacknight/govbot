@@ -143,6 +143,10 @@
   let address = $state("");
   let wardNearLine = $state(false);
   let wardNote = $state("");
+  /** A Chicago address whose ward waits for the Chicago data download (never saved). */
+  let pendingWard = $state<{ lower: string; upper: string; cd: string; lat: number; lon: number } | null>(null);
+  /** The Chicago data came down this session (jurisdictions may not say so yet). */
+  let chiFetched = false;
   let looking = $state(false);
   let lookupError = $state("");
   let lookupNote = $state("");
@@ -182,12 +186,18 @@
       draft.ward = undefined;
       wardNearLine = false;
       wardNote = "";
+      pendingWard = null;
       if (got.point && got.state === "il") {
         try {
-          const w = JSON.parse(await invoke<string>("locate_ward", { state: got.state, lower: draft.lower, upper: draft.upper, cd: draft.cd, lat: got.point.lat, lon: got.point.lon })) as { ward: string; near_line: boolean; note: string };
+          const w = JSON.parse(await invoke<string>("locate_ward", { state: got.state, lower: draft.lower, upper: draft.upper, cd: draft.cd, lat: got.point.lat, lon: got.point.lon })) as { ward: string; near_line: boolean; note: string; map_missing?: boolean };
           draft.ward = w.ward || undefined;
           wardNearLine = w.near_line;
           wardNote = w.note;
+          // A Chicago address, but the ward map (it ships in the Chicago data) isn't here yet: say so
+          // plainly; the setup downloads it as a step and finds the ward then. The point is kept
+          // in memory only, for that one lookup.
+          pendingWard = w.map_missing && /\bchicago\b/i.test(address) ? { lower: draft.lower, upper: draft.upper, cd: draft.cd, lat: got.point.lat, lon: got.point.lon } : null;
+          if (pendingWard) wardNote = "You're in Chicago. We'll download the Chicago City Council data and find your ward in a moment.";
         } catch {
           // A ward is a bonus; the districts above stand without it.
         }
@@ -285,15 +295,36 @@
    *  council's data isn't on this computer yet the Chicago card says it has nothing scored. */
   async function tagChicago(g: number, setup: Mine) {
     // The setup being worked on (the saved one when refreshing), never an edit still in the form.
+    if (g !== gen) return;
+    await resolveWard(g, setup);
     if (!setup.ward || g !== gen) return;
     try {
       // The council's data first, as a job on this setup's progress list (named, with bytes);
       // already here, it is left alone and the list says so.
-      if (!haveCode("chi")) await invoke("download", { code: "chi", part: "current", journeyId: journeyOf(setup) });
+      if (!haveCode("chi") && !chiFetched) await invoke("download", { code: "chi", part: "current", journeyId: journeyOf(setup) });
       if (g !== gen) return;
       noteOurs(forgets, JSON.parse(await invoke<string>("my_tag", { code: "chi", tags: setup.issues, own: ownOf(setup), journeyId: journeyOf(setup) })));
     } catch {
       // Not downloaded, or stopped: the card explains.
+    }
+  }
+  /** A Chicago address typed before the ward map was here: download the Chicago data (a row on
+   *  the progress list), then look the ward up again. A failure stays on the list with Retry. */
+  async function resolveWard(g: number, setup: Mine) {
+    const p = pendingWard;
+    if (!p || g !== gen) return;
+    try {
+      await invoke("download", { code: "chi", part: "current", journeyId: journeyOf(setup) });
+      chiFetched = true;
+      const w = JSON.parse(await invoke<string>("locate_ward", { state: setup.state, lower: p.lower, upper: p.upper, cd: p.cd, lat: p.lat, lon: p.lon })) as { ward: string; near_line: boolean; note: string; map_missing?: boolean };
+      if (g !== gen) return;
+      if (w.map_missing) throw new Error("the ward map isn't in the download");
+      setup.ward = w.ward || undefined;
+      wardNearLine = w.near_line;
+      wardNote = w.note;
+      pendingWard = null;
+    } catch (e) {
+      wardNote = `Couldn't get the Chicago data (${String(e).replace(/^Error: /, "")}), so your ward isn't found yet. Use Retry in the list below.`;
     }
   }
   async function chicagoThenFinish() {
@@ -426,7 +457,7 @@
     }
     if (what === "districts") {
       // A ward newly found: the council's matters get scored too.
-      if (draft.ward && draft.ward !== mine?.ward) {
+      if ((draft.ward && draft.ward !== mine?.ward) || pendingWard) {
         stopWork();
         tagDone = { ...tagDone, [draft.state]: true }; // the state's bills are scored already (same issues)
         void go("get");
@@ -626,7 +657,7 @@
         skip: congressAsk ? "waiting for you to ask" : undefined,
       },
     ];
-    if (m.ward) defs.push(...chicagoSteps({ have: haveCode("chi"), journey, sorting: `Finding Chicago council matters on ${issueWords(m.issues)}` }));
+    if (m.ward || pendingWard) defs.push(...chicagoSteps({ pending: !m.ward, have: haveCode("chi"), journey, sorting: `Finding Chicago council matters on ${issueWords(m.issues)}` }));
     const money = fecStep({ congress: audit ? audit.politicians.some((q) => hasFec(q.politician)) : null, keySaved: fecKey.saved, limitedUntil: fecRun.limitedUntil, settled: fecRun.gen > 0 && !fecRun.busy }, clock);
     if (money) defs.push(money);
     return defs;
@@ -642,6 +673,9 @@
   onRetry("audit:", () => {
     auditError = "";
     if (mine) void runAudit(mine);
+  });
+  onRetry("download:chi:", () => {
+    if (step === "get" || mine) void chicagoThenFinish();
   });
   onRetry("tag:", (j) => {
     if (j.key.startsWith("tag:usa|")) {
@@ -740,7 +774,7 @@
           <h3>Or choose by hand</h3>
           <label class="field">
             <span>State</span>
-            <select bind:value={draft.state} onchange={() => { draft.lower = draft.upper = draft.cd = ""; draft.ward = undefined; wardNearLine = false; wardNote = ""; lookupFound = false; lookupNote = ""; }}>
+            <select bind:value={draft.state} onchange={() => { draft.lower = draft.upper = draft.cd = ""; draft.ward = undefined; wardNearLine = false; wardNote = ""; pendingWard = null; lookupFound = false; lookupNote = ""; }}>
               <option value="" disabled>Choose a state</option>
               {#each states as s (s.code)}<option value={s.code}>{s.name}</option>{/each}
             </select>

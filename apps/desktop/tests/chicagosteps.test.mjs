@@ -38,3 +38,14 @@ test("a download that starts after the others still lands on the row (any journe
   const [get] = defs(false);
   assert.equal(stepFromJobs(get, [job("download:chi:current", { journey_id: null })]).state, "current");
 });
+
+test("while the ward waits for the data, neither row is assumed done", () => {
+  const [get, sort] = chicagoSteps({ have: false, journey: "home:x", sorting: "x", pending: true });
+  assert.equal(stepFromJobs(get, []).state, "next");
+  assert.equal(stepFromJobs(sort, []).state, "next", "no 'read with your politicians' before anything was read");
+  const running = stepFromJobs(get, [job("download:chi:current", { bytes: { done: 5e6, total: 100e6 } })]);
+  assert.deepEqual([running.state, running.mb], ["current", "5.0 of 100.0 MB downloaded"]);
+  // Once the ward is found (pending off) and the data is here, the usual notes return.
+  const [g2] = chicagoSteps({ have: true, journey: "home:x", sorting: "x", pending: false });
+  assert.equal(stepFromJobs(g2, []).state, "done");
+});
