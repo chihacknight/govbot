@@ -53,9 +53,14 @@ govbot logs                # stream legislative activity as JSON Lines
 govbot logs | govbot tag   # process and tag data
 govbot build               # generate RSS feeds
 govbot load                # load bill metadata into DuckDB
-govbot index bills         # show which bills changed since the index was built (builders land in follow-up PRs)
+govbot index bills         # build the search index of downloaded bill text: keywords, then vectors for meaning (slow, resumable)
+govbot index bills --stage bm25   # keywords only (seconds to minutes; vectors can be added later)
+govbot index bills --dry-run   # only show which bills changed since the index was built
+govbot index bills --jobs 2    # build two repos at once, model on two threads (default: by cores and free memory; or GOVBOT_JOBS)
+govbot index status            # each repo's index, and whether the last build finished or was stopped
 govbot query catalog --jurisdiction il   # every bill as one compact JSON row (cached; for the Desktop Explorer)
 govbot query bill --jurisdiction il --identifier "HB 304"   # one bill in full, with its roll calls
+govbot query passages --jurisdiction il --text "landlord raise rent mid-lease"   # passages of bill text, by words and meaning, one per bill (after `govbot index bills`)
 govbot roster --state wy   # download who holds each seat (wy + federal) into govbot_data/roster/
 govbot sign verify --keyring keyring.json msg.json   # check a P2P signed message
 govbot locate              # address (on stdin) to your district numbers
@@ -148,8 +153,10 @@ The same command also saves who holds the elected executive offices, `govbot_dat
 (published at `https://getgovbot.org/roster/executive/<code>.json`): the President and Vice President in `us`
 (from unitedstates/congress-legislators `executive.json`), and a state's statewide officials plus its cities'
 (Chicago's Mayor, City Clerk and City Treasurer) in the state's file, from Open States and, for offices no open
-roster has, `scripts/executive_extra.yml`, where each entry links the office's own page and the day it was
-checked. Every official carries `source_url`. Build them offline with `python3 scripts/build_executive_roster.py
+roster has, `scripts/executive_extra.yml`, where each entry links the office's own page (or, for a term not
+started yet, the certified election results) and the day it was checked. A roster may carry an office's next
+term ahead of the handover: `govbot audit` shows whoever is in office that day, and the build warns 30 days
+before a checked-in term ends unless the next one is in. Every official carries `source_url`. Build them offline with `python3 scripts/build_executive_roster.py
 --people-dir <openstates/people checkout> --congress-executive executive.json --outdir /tmp/executive`, then
 `govbot roster --from-file /tmp/executive/il.json`. A jurisdiction with none published yet prints "none published yet".
 

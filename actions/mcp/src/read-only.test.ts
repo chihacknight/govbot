@@ -1,6 +1,6 @@
 /**
- * check_local_data, query, list_catalogs, dashboard_guide and check_dashboard are annotated
- * `readOnlyHint: true`, so they must never create, initialise or rewrite the workspace.
+ * check_local_data, query, search_bill_text, list_catalogs, dashboard_guide and check_dashboard
+ * are annotated `readOnlyHint: true`, so they must never create, initialise or rewrite the workspace.
  *
  * A fake `govbot` stands in for the CLI so this runs offline and without a real
  * install. It answers like a fresh install with nothing cloned, and logs each
@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { checkDashboard, dashboardGuide, listCatalogs } from "./dashboards.js";
-import { checkLocalData, query } from "./tools.js";
+import { checkLocalData, query, searchBillText } from "./tools.js";
 import * as workspace from "./workspace.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "govbot-mcp-readonly-"));
@@ -47,6 +47,7 @@ async function readEverything(): Promise<void> {
   await checkLocalData({ jurisdictions: ["il"] });
   await query({ type: "coverage" });
   await query({ type: "bills", text: "transit", jurisdictions: ["il"] });
+  await searchBillText({ text: "transit", jurisdictions: ["il"] });
   // The read-only dashboard tools.
   await listCatalogs();
   await dashboardGuide();
@@ -64,7 +65,10 @@ test("reading with no workspace leaves no workspace behind", async () => {
   // The CLI still ran (from the home directory), so the person gets its answer
   // rather than a confusing spawn error. (The stub that logs calls is an sh script,
   // which Windows can't start.)
-  if (process.platform !== "win32") assert.match(readFileSync(callLog, "utf8"), /^query bills /m);
+  if (process.platform !== "win32") {
+    assert.match(readFileSync(callLog, "utf8"), /^query bills /m);
+    assert.match(readFileSync(callLog, "utf8"), /^query passages /m);
+  }
 });
 
 test("reading an existing workspace changes no file, and a later setup keeps edits", async () => {

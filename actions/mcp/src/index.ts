@@ -348,6 +348,29 @@ server.registerTool(
   }),
 );
 
+server.registerTool(
+  "search_bill_text",
+  {
+    title: "Search what bills say",
+    description:
+      "Use this for what bills in US state legislatures or Congress actually say or would do " +
+      "(\"can my landlord raise the rent mid-lease?\", \"bills that ban noncompete agreements\"). " +
+      "Searches the full text of the bills on this computer, by their words and by their meaning, " +
+      "and returns the best-matching passages, one per bill, each with the repository, commit, " +
+      "file and official page it came from. For votes, sponsors, status or lists of bills, use `query`.",
+    inputSchema: tools.searchBillTextSchema,
+    // Reads only; never creates or touches the workspace, and never starts indexing.
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  withTrace("search_bill_text", async (args) => {
+    try {
+      return respond(await tools.searchBillText(args));
+    } catch (error) {
+      return failure(error);
+    }
+  }),
+);
+
 // ---------------------------------------------------------------------------
 // Dashboards: Claude builds one in <workspace>/dashboards/<id>/ (apps/desktop/DASHBOARDS.md)
 // ---------------------------------------------------------------------------

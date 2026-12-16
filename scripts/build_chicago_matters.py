@@ -3,8 +3,9 @@
 
 Chicago is Govbot's first city. Its legislation comes from the City Clerk's
 keyless, documented eLMS API (api.chicityclerkelms.chicago.gov, see its
-/swagger.json), not Open States. We list every matter introduced in the current
-council term: ordinances, orders, resolutions, appointments, executive orders and
+/swagger.json), not Open States. We list every matter introduced since the 2023
+council term began (the nightly chi-council data covers every session from 2023,
+one per term; this site-search list files them all under "2023-2027" for now): ordinances, orders, resolutions, appointments, executive orders and
 claims (~26,000). The Clerk's ROUTINE matters (parking permits, vehicle-damage
 claims, commendations: ~80% of them) are marked "aux": true, so the site shows
 them in their own "Auxiliary" tab, out of the counts, recent lists and search.
@@ -35,7 +36,7 @@ from build_dashboard_data import MAX_ACTION_DESC, MAX_SPONSORS, MAX_TITLE, compi
 API = "https://api.chicityclerkelms.chicago.gov/matter"
 MATTER_PAGE = "https://chicityclerkelms.chicago.gov/Matter/?matterId="
 CODE, NAME = "chi", "Chicago City Council"
-# The current council term began with the inauguration on May 15, 2023.
+# The 2023-2027 term began with the inauguration on May 15, 2023; matters are listed from then on.
 TERM_START, SESSION = "2023-05-15", "2023-2027"
 KEEP_TYPES = {"Ordinance", "Order", "Resolution", "Appointment", "Executive Order", "Claim"}
 PAGE = 500                      # the API's maximum page size

@@ -438,4 +438,17 @@ mod tests {
         assert!(unpack(&d.join("tree.zip"), &d.join("new3"), cfg!(windows), few, |_, _| true).unwrap_err().contains("files and folders"));
         assert!(unpack(&d.join("tree.zip"), &d.join("new4"), cfg!(windows), Limits { files: 10, ..LIMITS }, |_, _| true).is_ok());
     }
+
+    /// Hand check on a real zip: `GOVBOT_E2E_ZIP=chi-data.zip GOVBOT_E2E_DIR=/some/data cargo test -- --ignored real_zip`.
+    #[test]
+    #[ignore]
+    fn real_zip_unpacks_checks_and_installs() {
+        let (zip, data) = (std::env::var("GOVBOT_E2E_ZIP").unwrap(), PathBuf::from(std::env::var("GOVBOT_E2E_DIR").unwrap()));
+        let staging = data.join(".chi-data-new");
+        let _ = std::fs::remove_dir_all(&staging);
+        let u = unpack(Path::new(&zip), &staging, false, LIMITS, |_, _| true).unwrap();
+        check(&staging, &u).unwrap();
+        install(&staging, &data).unwrap();
+        println!("installed {} files, {} bytes into {}", u.files, u.bytes, data.display());
+    }
 }

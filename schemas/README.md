@@ -15,6 +15,7 @@ The `*.schema.json` files are JSON Schema definitions that validate the structur
 - **`fleet-record.schema.json`** - Schema for the jurisdiction records emitted by the fleet-monitor action's `list-fleet` command (one JSON Lines record per locale per fleet)
 - **`fleet-poller-record.schema.json`** - Schema for the per-repo poll records emitted by fleet-monitor's poller and consumed by its metrics shipper and `collect --poller-records`
 - **`govbot.query.catalog.schema.json`** - Schema for `govbot query catalog` output (the Desktop Explorer's bill list): one compact row per bill, with topic coverage and caveats
+- **`govbot.query.passages.schema.json`** - Schema for `govbot query passages` output (bill-text search, used by the MCP tool `search_bill_text`): the passages that best answer a question, each cited, with each repo's index coverage and caveats
 - **`govbot.query.bill.schema.json`** - Schema for `govbot query bill` output (the Desktop Explorer's bill panel): one bill in full with its roll calls, links limited to http(s)
 - **`govbot.dashboard.schema.json`** - Schema for a Govbot Desktop dashboard's `dashboard.json` manifest (id, entry, bridge version, catalogs, listens); `govbot dash check <folder>` evaluates it as the manifest rules and checks the rest of `apps/desktop/DASHBOARDS.md`
 - **`govbot.dash.check.schema.json`** - Schema for `govbot dash check <folder> --json` output (`{ ok, errors, warnings, findings[] }`, with the list of rule names)

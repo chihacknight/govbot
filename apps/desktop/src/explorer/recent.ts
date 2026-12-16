@@ -6,7 +6,7 @@
 
 import { becameLaw, passedChamber } from "./billPanel.ts";
 import { daysBefore } from "./explorer.ts";
-import type { Row } from "./explorer.ts";
+import type { Place, Row } from "./explorer.ts";
 
 export type Kind = "law" | "passed" | "new";
 export const KINDS: { kind: Kind; title: string; empty: string }[] = [
@@ -23,6 +23,20 @@ export function kindOf(r: Row, from: string, today: string): Kind | null {
   if (acted && passedChamber(r.latest_action_desc, r.latest_action_class)) return "passed";
   if (r.introduced && r.introduced >= from && r.introduced <= today) return "new";
   return null;
+}
+
+/** The places Recent reads: the one picked in the Jurisdiction box, or every downloaded one
+ *  when it is `all`. A code that names no downloaded place gives none, never every place (a
+ *  box titled Illinois must not list Congress's bills). */
+export function placesFor(places: Place[], code: string, all: string): Place[] {
+  return code === all ? places : places.filter((p) => p.code === code);
+}
+
+/** Which read a set of rows belongs to: the places (with their data stamps) and the folder.
+ *  Rows read for another key are never shown, so "Recent in Congress" can't list Illinois
+ *  rows while Congress's are still being read. */
+export function readKey(places: Place[], folder: string): string {
+  return JSON.stringify([folder, places.map((p) => [p.code, p.stamp])]);
 }
 
 export type Group = { kind: Kind; total: number; rows: Row[] };

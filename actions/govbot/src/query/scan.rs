@@ -395,7 +395,7 @@ fn is_object_id(value: &str) -> bool {
     value.len() >= 7 && value.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-fn short_sha(sha: &str) -> String {
+pub fn short_sha(sha: &str) -> String {
     sha.chars().take(7).collect()
 }
 

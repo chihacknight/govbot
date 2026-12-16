@@ -43,7 +43,7 @@ DATASETS = [
         "id": "chicago-city-council",
         "name": "Chicago City Council",
         "kind": "city legislation (matters, actions, roll-call votes, people)",
-        "covers": "the 2023-2027 council term",
+        "covers": "every session from 2023, one per council term (2023-2027, and each later term once DataMade has its bills)",
         "official_source": {"name": "Chicago City Clerk (eLMS)",
                             "url": "https://chicityclerkelms.chicago.gov"},
         "powered_by": {"name": "DataMade (Councilmatic)",
@@ -149,7 +149,10 @@ def build(catalog, config, archived):
         "datasets": DATASETS,
         "credits": "State and federal legislation is gathered by the Open States scrapers "
                    "(https://openstates.org, Plural); Chicago City Council by DataMade's "
-                   "chicago-council-scrapers, the engine behind Councilmatic (https://datamade.us). "
+                   "chicago-council-scrapers, the engine behind Councilmatic (https://datamade.us), "
+                   "with its ward boundaries from the City of Chicago Data Portal "
+                   "(https://data.cityofchicago.org); executive orders by the Federal Register "
+                   "(https://www.federalregister.gov); campaign money by the FEC (https://www.fec.gov). "
                    "Please credit them when you reuse the data.",
     })
     return out

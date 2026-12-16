@@ -14,7 +14,12 @@ you choose (the bar under the header: **Change…**, **Show in Finder**).
 2. **Explore**: search and browse the bills you downloaded (map, list, bills, topics, people).
 3. **Settings**: **Connect Claude** (one click for Claude Code or Claude Desktop) and **Data**
    (what Govbot has in the folder, one Download per state; the archive sits behind **Other
-   versions**), plus a coming-soon "Contribute your computer".
+   versions**), plus a coming-soon "Contribute your computer". **Your issues**
+   (`src/settings/YourIssues.svelte`) lists each issue the person signed up for, what it means in
+   words (its description and keywords, or their own words, and the version changed on this
+   computer when there is one), and an **Improve tagging** button per issue: the same hand-off to
+   Claude as Home's (see "Home: improve tagging quality"). It says what an issue is about, never a
+   side.
 
 There is nothing else to install: no Node, no Rust, no terminal.
 
@@ -24,7 +29,7 @@ The app is a small Tauri window around two programs it ships with:
 
 | Program | From | Job |
 |---|---|---|
-| `govbot` | `actions/govbot` (Rust CLI) | Lists, downloads, updates and deletes data (`clone --list --json`, `clone`, `delete`); reads bills for the Explorer (`query catalog`, `query bill`) |
+| `govbot` | `actions/govbot` (Rust CLI) | Lists, downloads, updates and deletes data (`clone --list --json`, `clone`, `delete`); reads bills for the Explorer (`query catalog`, `query bill`); makes bill text searchable for Claude (`index bills`, `index status`) |
 | `govbot-mcp` | `actions/mcp`, compiled by Bun into one file | The MCP server Claude runs; needs no Node |
 
 On every launch the app copies both into `~/.govbot/bin/` (where `install-nightly.sh` puts
@@ -70,6 +75,20 @@ version and whether it is the app's own. The app, the CLI and the Claude extensi
   bill list is already cached (about 15 s to build for Illinois, 0.5 s to read back).
   Downloads run `govbot clone <code>:current` or `<code>:archive`; Delete runs the same with
   `govbot delete`.
+- **Making bills searchable** (`src-tauri/src/index_job.rs`, `src/searchIndex.ts`): Claude's
+  `search_bill_text` reads an index of each state's bill text that `govbot index bills` builds:
+  keywords first (minutes), then meaning (about an hour for a big state; ~700 MB of memory). The
+  app runs it as its own process, never inside a download, at low priority (started through `nice -n 10`
+  on Mac and Linux, a below-normal priority class on Windows): at launch and after every download, unless
+  the person pressed **Stop** under the Data heading, which is remembered (`index_paused` in
+  `~/.govbot/desktop-settings.json`) until **Resume**. A download during a build asks for one more
+  run when it ends. Quitting the app or changing folder kills the job; that is safe, and the next
+  run carries on. The line under the Data heading and each tile's "Searchable by Claude" /
+  "Searchable by words; by meaning when finished (40%)" / "Not searchable yet" come from `govbot index status`
+  (repos grouped by its `jurisdiction`) plus what only the app knows (it runs the job, it was
+  paused, the job's latest line, a failure's last lines). A build started from a terminal is
+  shown as running but has no Stop here. Events in the log: `index_started`, `index_finished`,
+  `index_failed`, `index_stopped`.
 
 Outside programs are always run with an argument list, never a shell string. The app finds
 `claude` through the login shell's `PATH` on Mac and Linux, because apps opened from the Dock

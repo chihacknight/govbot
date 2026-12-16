@@ -125,7 +125,8 @@ touch "$AUTOSAVE_FLAG"
       if ! git diff --staged --quiet; then
         git commit -m "🔄 Auto-save in-progress scrape for ${STATE} - $(date -u +%Y-%m-%dT%H:%M:%SZ)" || true
         for i in 1 2 3; do
-          if git pull --no-rebase origin "${BRANCH}" 2>&1 && \
+          # Conflicts in _data resolve to this run's files; never commits conflict markers.
+          if bash "${SCRIPT_DIR}/merge_keep_scrape.sh" "${STATE}" "${BRANCH}" 2>&1 && \
              git push origin "${BRANCH}" 2>&1; then
             echo "✅ Auto-saved progress (attempt $i)"
             break
@@ -357,6 +358,13 @@ elif [ "$exit_code" -eq 0 ] && [ "$COUNT_JSON" -gt 0 ]; then
     # Verify files were copied
     COPIED_COUNT=$(find "${OUTPUT_DIR}/_data/${STATE}" -type f -name '*.json' 2>/dev/null | wc -l | tr -d ' ')
     echo "✅ ${COPIED_COUNT} scraped files in ${OUTPUT_DIR}/_data/${STATE}/"
+    # _data/<state> is now this whole scrape, so the commit step merges with
+    # merge_keep_scrape.sh's exact mode. Set only here: on a shrink, a failure or a
+    # quiet session the folder is still the checkout's, and exact would undo whatever
+    # was pushed to it during the run.
+    if [ -n "${GITHUB_ENV:-}" ]; then
+      echo "SCRAPE_REPLACED_DATA=true" >> "$GITHUB_ENV"
+    fi
   fi
 
   # Also create tarball for artifacts/releases, built from the already-copied
@@ -406,16 +414,23 @@ EVENT_COUNT=$(report_count event)
 JURISDICTION_COUNT=$(report_count jurisdiction)
 ORG_COUNT=$(report_count organization)
 
+# The first N lines of stdin. Unlike head it reads all of its input, so the command
+# writing to it never gets SIGPIPE: under pipefail, `echo "$ALL" | head -10` fails once
+# the text is bigger than a pipe (64 KB), and in an assignment that ends the script. NY,
+# CA and WI log that many warnings: their runs died here, before scrape-summary.json and
+# .windycivi/warning_history.json were written (found 2026-12-15).
+first() { awk -v n="$1" 'NR <= n'; }
+
 # Extract duration from "duration: H:MM:SS" pattern (bills scrape)
-DURATION=$(grep -A2 'bills scrape:' "$SCRAPE_LOG" 2>/dev/null | grep -oE 'duration:\s*[0-9:.]+' | grep -oE '[0-9:.]+$' | head -1 || echo "unknown")
+DURATION=$(grep -A2 'bills scrape:' "$SCRAPE_LOG" 2>/dev/null | grep -oE 'duration:\s*[0-9:.]+' | grep -oE '[0-9:.]+$' | first 1 || echo "unknown")
 
 # Extract errors - look for Python tracebacks and exceptions
 # First, find traceback blocks (multi-line)
-TRACEBACKS=$(grep -A 10 '^Traceback (most recent call last):' "$SCRAPE_LOG" 2>/dev/null | head -30 || echo "")
+TRACEBACKS=$(grep -A 10 '^Traceback (most recent call last):' "$SCRAPE_LOG" 2>/dev/null | first 30 || echo "")
 
 # Find exception lines (but exclude common retry/resolved messages and INFO level logs)
 EXCEPTIONS=$(grep -iE '^\w+Error:|^\w+Exception:|^\w+Warning:' "$SCRAPE_LOG" 2>/dev/null | \
-  grep -vE '(retry|retrying|resolved|recovered|succeeded after|^\d+:\d+:\d+ INFO)' | head -10 || echo "")
+  grep -vE '(retry|retrying|resolved|recovered|succeeded after|^\d+:\d+:\d+ INFO)' | first 10 || echo "")
 
 # Find other error indicators (ERROR/EXCEPTION/TRACEBACK in caps, exclude INFO logs and "failed" in vote messages)
 # Only match actual error keywords in caps, not "failed" in vote outcomes
@@ -425,7 +440,7 @@ EXCEPTIONS=$(grep -iE '^\w+Error:|^\w+Exception:|^\w+Warning:' "$SCRAPE_LOG" 2>/
 # skip one item and continue is expected behavior, not a fault).
 OTHER_ERRORS=$(grep -E '(ERROR|EXCEPTION|TRACEBACK|AssertionError|TimeoutError|ConnectionError|HTTPError)' "$SCRAPE_LOG" 2>/dev/null | \
   grep -viE '( INFO |scrape attempt|retry|retrying|resolved|recovered|succeeded|SKIPPED BILL)' | \
-  head -10 || echo "")
+  first 10 || echo "")
 
 # Scraper-logged WARNING-level lines (self.warning() in any scraper -- every scraper
 # routes through logging.getLogger("openstates"), confirmed in openstates-core's
@@ -447,7 +462,7 @@ OTHER_ERRORS=$(grep -E '(ERROR|EXCEPTION|TRACEBACK|AssertionError|TimeoutError|C
 # at 10 regardless of the real total (MA's real count was 214).
 _WARNING_LINES_ALL=$(grep -E '\bWARNING\b' "$SCRAPE_LOG" 2>/dev/null | \
   grep -viE '( INFO |scrape attempt|retry|retrying|resolved|recovered|succeeded|SKIPPED BILL)' || echo "")
-WARNING_ITEMS=$(echo "$_WARNING_LINES_ALL" | head -10)
+WARNING_ITEMS=$(echo "$_WARNING_LINES_ALL" | first 10)
 # Same double-print pitfall as SKIPPED_COUNT below: count from the already-filtered
 # variable via `grep -c .` rather than piping grep -c straight after the exclusion
 # grep, which would print "0" on a zero-match stream AND trigger any `|| echo "0"`
@@ -467,7 +482,7 @@ fi
 # "SKIPPED BILL:" is a convention, not enforced by any schema -- any scraper can opt in
 # by logging a line with that exact prefix (see fl/bills.py's HouseFetchResilientPage
 # for the originating example).
-SKIPPED_ITEMS=$(grep 'SKIPPED BILL:' "$SCRAPE_LOG" 2>/dev/null | head -10 || echo "")
+SKIPPED_ITEMS=$(grep 'SKIPPED BILL:' "$SCRAPE_LOG" 2>/dev/null | first 10 || echo "")
 # grep -c always prints a count to stdout, including "0" -- but it also
 # exits 1 whenever the count is zero (its normal "no match" signal), which
 # is the case for every state except FL right now. `|| echo "0"` looked

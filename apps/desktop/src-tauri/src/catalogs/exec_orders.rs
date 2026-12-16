@@ -4,7 +4,7 @@
 //! key: <https://www.federalregister.gov/developers/documentation/api/v1>), keeps them in the
 //! workspace (`govbot_data/exec_orders/federal.json`, with the time they were fetched and the
 //! exact query), and tags each one to the person's issues with the same keyword rules
-//! `govbot tag` uses for bills: the built-in presets from `govbot issues --list`, an order counts
+//! `govbot tag` uses for bills: the issues' definitions in use (`govbot issues --show`, so the person's own issues count too), an order counts
 //! for an issue when one of its keywords is in the order's title or abstract and none of its
 //! exclude words is in its title (tag, too, checks excludes on the title alone). The Federal Register leaves most abstracts empty, so in practice this is
 //! the title. Every order carries its Federal Register page and PDF, so the window can show
@@ -305,7 +305,7 @@ pub fn answer(c: &Cache, presets: &[Preset], issues: &[String], stale: Option<St
             "total_on_record": c.total_on_record,
             "signed_from": dates.iter().min(),
             "signed_to": dates.iter().max(),
-            "rule": "An order counts for an issue when one of the issue's keywords (govbot issues --list, the same ones govbot tag uses for bills) is in its title or abstract and none of its exclude words is in its title, as govbot tag does.",
+            "rule": "An order counts for an issue when one of the issue's keywords (its definition in govbot.yml: the built-in keywords, or the person's own words and tuning, the same ones govbot tag uses for bills) is in its title or abstract and none of its exclude words is in its title, as govbot tag does.",
         },
         "stale": stale.is_some(),
         "error": stale,
@@ -316,11 +316,44 @@ pub fn answer(c: &Cache, presets: &[Preset], issues: &[String], stale: Option<St
     })
 }
 
-fn presets() -> Result<Vec<Preset>, String> {
+/// The built-in issues (`govbot issues --list`): their labels, and the keywords of any not yet in govbot.yml.
+fn builtin_presets() -> Result<Vec<Preset>, String> {
     let mut c = command(app_cli());
     c.args(["issues", "--list"]).current_dir(workspace());
     let out = run_output(c, "govbot issues --list")?;
     serde_json::from_str(&out).map_err(|e| format!("govbot issues --list: {e}"))
+}
+
+/// "my-bikes" as "My bikes", for an issue of the person's own.
+fn label_of(slug: &str) -> String {
+    let words = slug.replace('-', " ");
+    let mut cs = words.chars();
+    cs.next().map(|f| f.to_uppercase().collect::<String>() + cs.as_str()).unwrap_or_default()
+}
+
+/// One issue's rules from `govbot issues --show <slug>`: the definition in use (own words,
+/// a tuned built-in, or the built-in as it is), which is what `govbot tag` scores bills with.
+pub fn preset_from_show(slug: &str, label: &str, show: &Value) -> Option<Preset> {
+    let d = show.get("definition")?;
+    let words = |k: &str| -> Vec<String> { d.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default() };
+    Some(Preset { slug: slug.into(), label: label.into(), include_keywords: words("include_keywords"), exclude_keywords: words("exclude_keywords") })
+}
+
+/// The rules of each of these issues as they are in use. A built-in not yet in govbot.yml falls
+/// back to the built-in list; an issue that is neither isn't matched (the answer says so).
+fn presets(issues: &[String]) -> Result<Vec<Preset>, String> {
+    let builtin = builtin_presets()?;
+    let mut out = Vec::new();
+    for slug in issues.iter().filter(|s| crate::politicians::valid_tag(s).is_ok()) {
+        let label = builtin.iter().find(|p| &p.slug == slug).map(|p| p.label.clone()).unwrap_or_else(|| label_of(slug));
+        let mut c = command(app_cli());
+        c.args(["issues", "--show", slug]).current_dir(workspace()); // govbot-contract: issues
+        let shown = run_output(c, "govbot issues --show").ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| preset_from_show(slug, &label, &v));
+        if let Some(p) = shown.or_else(|| builtin.iter().find(|p| &p.slug == slug).cloned()) {
+            out.push(p);
+        }
+    }
+    Ok(out)
 }
 
 /// The Federal Register fetch as a job (one at a time: a second ask, from Home or Settings,
@@ -365,7 +398,8 @@ pub async fn exec_orders(app: tauri::AppHandle, issues: Vec<String>, refresh: bo
         Err(e) => return Err(e.to_string()),
         Ok(()) => {}
     }
-    let presets = blocking(presets).await?;
+    let wanted = issues.clone();
+    let presets = blocking(move || presets(&wanted)).await?;
     let path = cache_path();
     let cached = read_cache(&path);
     let mut unsaved = None;
@@ -529,5 +563,25 @@ mod tests {
         assert!(c.orders.iter().all(|o| o.html_url.is_some()));
         // The scalar presidential_document_type filter is honoured: every row is a numbered EO.
         assert!(c.orders.iter().all(|o| o.number.is_some()), "a row without an executive order number");
+    }
+
+    #[test]
+    fn an_issue_in_the_persons_own_words_counts_from_its_definition_in_use() {
+        // `govbot issues --show`: the definition in use, built-in or the person's own.
+        let own = json!({"slug": "my-bikes", "builtin": null, "tuned": false, "definition": {"description": "Bike lanes", "include_keywords": ["bike lane", "cyclist"], "threshold": 0.72}});
+        let p = preset_from_show("my-bikes", &label_of("my-bikes"), &own).unwrap();
+        assert_eq!((p.label.as_str(), p.include_keywords.len(), p.exclude_keywords.len()), ("My bikes", 2, 0));
+        // A tuned built-in: the tuned keywords, not the built-in ones.
+        let tuned = json!({"tuned": true, "builtin": {"definition": {"include_keywords": ["rent"]}}, "definition": {"include_keywords": ["rent", "eviction"], "exclude_keywords": ["rental car"]}});
+        let h = preset_from_show("housing", "Housing", &tuned).unwrap();
+        assert_eq!((h.include_keywords, h.exclude_keywords), (vec!["rent".to_string(), "eviction".to_string()], vec!["rental car".to_string()]));
+        assert!(preset_from_show("x", "X", &json!({"error": "no topic"})).is_none());
+        // An order about bike lanes counts for the custom issue, with its words, and `answer` says it was checked.
+        let c = Cache { fetched_at: "2026-12-15T00:00:00Z".into(), source_url: "u".into(), total_on_record: None, orders: vec![order("Protecting cyclists with a new bike lane program"), order("Something else")] };
+        let a = answer(&c, &[p], &["my-bikes".to_string(), "unknown".to_string()], None, None);
+        assert_eq!(a["checked"], json!(["my-bikes"]));
+        assert_eq!(a["not_matched"], json!(["unknown"]));
+        assert_eq!(a["orders"].as_array().unwrap().len(), 1);
+        assert_eq!(a["orders"][0]["matches"][0]["issue"], "my-bikes");
     }
 }

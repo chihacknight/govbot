@@ -333,7 +333,17 @@ pub fn install_executive_from_text(govbot_data: &Path, text: &str) -> Result<Exe
 }
 
 pub fn executive_summary(r: &ExecutiveRoster) -> String {
-    format!("{} executive: {} officials ({})", r.state, r.officials.len(), r.officials.iter().map(|o| o.label.as_str()).collect::<Vec<_>>().join(", "))
+    // UTC, like `govbot audit`'s day.
+    executive_summary_on(r, &chrono::Utc::now().format("%Y-%m-%d").to_string())
+}
+
+/// Who is in office on `today`; the next terms the roster carries ahead of a handover are
+/// counted apart, so an office isn't listed twice.
+fn executive_summary_on(r: &ExecutiveRoster, today: &str) -> String {
+    let now: Vec<&str> = r.officials.iter().filter(|o| o.in_office(today)).map(|o| o.label.as_str()).collect();
+    let next = r.officials.iter().filter(|o| o.start.as_str() > today).count();
+    let later = if next > 0 { format!(", and {next} next term{} starting later", if next == 1 { "" } else { "s" }) } else { String::new() };
+    format!("{} executive: {} officials ({}){later}", r.state, now.len(), now.join(", "))
 }
 
 /// One stable summary line per roster, used for command output.
@@ -515,6 +525,16 @@ mod tests {
         serde_json::json!({"schema": 1, "state": "il", "generated_at": "x", "officials": [{"office": "governor", "label": "Governor",
             "level": "state", "place": "il", "name": "Gus Governor", "start": "2019-01-14", "end": end, "source_url": source, "source_note": "test"}]})
         .to_string()
+    }
+
+    #[test]
+    fn the_executive_summary_lists_who_is_in_office_and_counts_next_terms_apart() {
+        let doc = serde_json::json!({"schema": 1, "state": "il", "generated_at": "x", "officials": [
+            {"office": "comptroller", "label": "Comptroller", "level": "state", "place": "il", "name": "Cara Comptroller", "start": "", "end": "2027-01-10", "source_url": "https://example.gov/", "source_note": "t"},
+            {"office": "comptroller", "label": "Comptroller", "level": "state", "place": "il", "name": "Nell Next", "start": "2027-01-11", "end": "2031-01-12", "source_url": "https://example.gov/", "source_note": "t"}]});
+        let r = ExecutiveRoster::parse(&doc.to_string()).unwrap();
+        assert_eq!(executive_summary_on(&r, "2026-12-14"), "il executive: 1 officials (Comptroller), and 1 next term starting later");
+        assert_eq!(executive_summary_on(&r, "2027-01-11"), "il executive: 1 officials (Comptroller)");
     }
 
     #[test]

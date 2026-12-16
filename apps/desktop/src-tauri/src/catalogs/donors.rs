@@ -814,7 +814,7 @@ fn members_job(app: &AppHandle, todo: Vec<Member>, key: String) -> Result<String
                 if ctx.cancelled() {
                     break;
                 }
-                ctx.line(&format!("Member {} of {}", i + 1, todo.len()));
+                ctx.line(&format!("Reading FEC filings: {}/{} members", i + 1, todo.len()));
                 match tauri::async_runtime::block_on(fetch(&m.bioguide, &m.chamber, &m.state, &key)) {
                     Ok(_) => fetched += 1,
                     Err(e) if e == LIMIT => {

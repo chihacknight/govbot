@@ -27,7 +27,7 @@ done
 echo "${args[*]:1}" >> "$FAKE_DOCKER_LOG"
 st="${args[1]}"
 mkdir -p "$host_data/$st"
-for i in 1 2 3; do echo "{\"identifier\": \"HB $i\"}" > "$host_data/$st/bill_$i.json"; done
+for ((i = 1; i <= ${FAKE_BILLS:-3}; i++)); do echo "{\"identifier\": \"HB $i\"}" > "$host_data/$st/bill_$i.json"; done
 # A stale block first (an earlier attempt's report), then the real one.
 cat <<REPORT
 $st (scrape)
@@ -40,6 +40,10 @@ $st (scrape)
 REPORT
 has_votes=no
 for a in "${args[@]:2}"; do [ "$a" = "votes" ] && has_votes=yes; done
+# A big state's log: many scraper WARNING lines (FAKE_WARNINGS of them).
+for ((w = 1; w <= ${FAKE_WARNINGS:-0}; w++)); do
+  echo "21:35:56 WARNING openstates: Skipping HB $w https://www.example.gov/legislation/bills/2025/hb$w, No title found"
+done
 echo "bills scrape:"
 echo "  duration:  0:00:02"
 echo "  objects:"
@@ -58,12 +62,14 @@ chmod +x "$TMP/bin/docker"
 run_case() {  # <name> <state> <session> <scrapers> -> sets RC, ARGS, SUMMARY
   local d="$TMP/$1"; mkdir -p "$d/work" "$d/out"
   export FAKE_DOCKER_LOG="$d/docker.log"; : > "$FAKE_DOCKER_LOG"
-  PATH="$TMP/bin:$PATH" SCRAPE_AUTOSAVE_INTERVAL=100000 \
+  : > "$d/github_env"
+  PATH="$TMP/bin:$PATH" SCRAPE_AUTOSAVE_INTERVAL=100000 GITHUB_ENV="$d/github_env" \
     bash "$HERE/scrape.sh" "$2" openstates/scrapers:latest "$d/work" "$d/out" '{}' main "$3" "$4" \
     > "$d/stdout.log" 2>&1
   RC=$?
   ARGS="$(cat "$FAKE_DOCKER_LOG")"
   SUMMARY="$d/out/scrape-summary.json"
+  REPLACED="$(sed -n 's/^SCRAPE_REPLACED_DATA=//p' "$d/github_env")"
 }
 
 expect() {  # <description> <actual> <expected>
@@ -78,8 +84,27 @@ expect "summary session" "$(jq -r .session "$SUMMARY")" ""
 expect "summary scrapers" "$(jq -r .scrapers "$SUMMARY")" "bills"
 expect "bill count from the last report block" "$(jq .objects.bill "$SUMMARY")" 3
 expect "vote_event count" "$(jq .objects.vote_event "$SUMMARY")" 2
+expect "SCRAPE_REPLACED_DATA (the commit step merges exact)" "$REPLACED" true
 expect "warning history written (a clean log used to end the script first)" \
   "$(jq -r 'keys|length' "$TMP/default/out/.windycivi/warning_history.json" 2>/dev/null)" 1
+
+echo "a scrape that saved nothing leaves _data as checked out, and says so"
+export FAKE_BILLS=0
+run_case empty wy "" ""
+unset FAKE_BILLS
+expect "no SCRAPE_REPLACED_DATA (exact would undo pushes made during the run)" "$REPLACED" ""
+
+echo "a big log (NY, CA, WI: far more than a pipe's 64 KB of warnings)"
+# scrape.sh runs under pipefail: "echo \$ALL | head -10" made echo die of SIGPIPE on a log
+# this size, which ended the script before the summary and warning history were written.
+export FAKE_WARNINGS=3000
+run_case big ny 2025-2026 ""
+unset FAKE_WARNINGS
+expect "exit 0" "$RC" 0
+expect "summary written" "$(jq -r .warning_count "$SUMMARY" 2>/dev/null)" 3000
+expect "warning history written" "$(jq -r '.[].warning_count' "$TMP/big/out/.windycivi/warning_history.json" 2>/dev/null)" 3000
+expect "three sample warnings" "$(jq -r '.[].sample_warnings|length' "$TMP/big/out/.windycivi/warning_history.json" 2>/dev/null)" 3
+expect "duration is one value, no \"unknown\" tacked on" "$(jq -r .duration "$SUMMARY" 2>/dev/null)" "0:00:01"
 
 echo "session + bills votes (TX 90R)"
 run_case tx tx 90R "bills votes"

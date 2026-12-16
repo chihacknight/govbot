@@ -25,6 +25,8 @@ const CONTRACT: &[(&[&str], &[&str])] = &[
     (&["locate"], &["--dry-run"]),
     (&["reps"], &["--state", "--lower", "--upper", "--cd", "--point-stdin", "--govbot-dir"]),
     (&["dash", "check"], &["--json"]),
+    (&["index", "bills"], &["--govbot-dir"]),
+    (&["index", "status"], &["--govbot-dir"]),
 ];
 
 const SOURCES: &[(&str, &str)] = &[
@@ -37,6 +39,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("catalogs/exec_orders.rs", include_str!("catalogs/exec_orders.rs")),
     ("improve_tagging.rs", include_str!("improve_tagging.rs")),
     ("dashboards.rs", include_str!("dashboards.rs")),
+    ("index_job.rs", include_str!("index_job.rs")),
 ];
 
 /// The quoted strings in `text`, in order (no escapes: the calls here don't use them).

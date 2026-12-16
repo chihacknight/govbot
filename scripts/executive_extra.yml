@@ -5,8 +5,14 @@
 # executive roster beside the Open States and congress-legislators entries.
 #
 # When a term ends (`end`, the last day in office) the entry drops out of the roster by
-# itself, so it has to be checked again, not left to go stale. If Open States adds one of
-# these offices, its entry wins and the one here is skipped (and should be deleted).
+# itself, so it has to be checked again, not left to go stale: the build warns 30 days ahead
+# unless the next term is already here. Add the next term as its own entry (with `start`)
+# once the election is certified; both are published and `govbot audit` shows whoever is in
+# office on the day. Delete an entry after its term ends. If Open States adds one of these
+# offices, its entry wins and the one here is skipped (and should be deleted).
+#
+# Illinois statewide terms begin the second Monday of January after the election (Illinois
+# Constitution, Article V, Section 2): 2027-01-11 to 2031-01-12 for those elected 2026-11-03.
 #
 # place: the roster it goes in (a two-letter state code); level: state or city;
 # city: the city's code in govbot (chi) for a city office.
@@ -52,6 +58,54 @@
   source_url: https://illinoistreasurer.gov/
   source_note: Illinois Treasurer's website
   checked: "2026-12-13"
+
+- office: secretary_of_state
+  label: Secretary of State
+  place: il
+  level: state
+  name: Alexi Giannoulias
+  given: Alexi
+  family: Giannoulias
+  party: Democratic
+  start: "2027-01-11"
+  end: "2031-01-12"
+  source_url: https://www.elections.il.gov/ElectionOperations/ElectionVoteTotals.aspx?ID=sejIrI%2bQmww%3d&OfficeType=LpWf6lpbWOfBN3kEuxRi3A%3d%3d
+  source_note: >-
+    Illinois State Board of Elections, official vote totals of the 2026-11-03 general election
+    (certified 2026-12-04); the term starts 2027-01-11
+  checked: "2026-12-14"
+
+- office: comptroller
+  label: Comptroller
+  place: il
+  level: state
+  name: Margaret Croke
+  given: Margaret
+  family: Croke
+  party: Democratic
+  start: "2027-01-11"
+  end: "2031-01-12"
+  source_url: https://www.elections.il.gov/ElectionOperations/ElectionVoteTotals.aspx?ID=sejIrI%2bQmww%3d&OfficeType=LpWf6lpbWOfBN3kEuxRi3A%3d%3d
+  source_note: >-
+    Illinois State Board of Elections, official vote totals of the 2026-11-03 general election
+    (certified 2026-12-04); the term starts 2027-01-11
+  checked: "2026-12-14"
+
+- office: treasurer
+  label: Treasurer
+  place: il
+  level: state
+  name: Michael Frerichs
+  given: Michael
+  family: Frerichs
+  party: Democratic
+  start: "2027-01-11"
+  end: "2031-01-12"
+  source_url: https://www.elections.il.gov/ElectionOperations/ElectionVoteTotals.aspx?ID=sejIrI%2bQmww%3d&OfficeType=LpWf6lpbWOfBN3kEuxRi3A%3d%3d
+  source_note: >-
+    Illinois State Board of Elections, official vote totals of the 2026-11-03 general election
+    (certified 2026-12-04); the term starts 2027-01-11
+  checked: "2026-12-14"
 
 - office: city_clerk
   label: City Clerk

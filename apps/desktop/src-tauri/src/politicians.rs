@@ -45,7 +45,7 @@ fn valid_district(d: &str) -> Result<(), String> {
 }
 
 /// A tag name as the window makes it (`issueTag` in mine.ts): lower case, digits and "-".
-fn valid_tag(t: &str) -> Result<(), String> {
+pub(crate) fn valid_tag(t: &str) -> Result<(), String> {
     if !t.is_empty() && t.len() <= 40 && t.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') && !t.starts_with('-') {
         Ok(())
     } else {
@@ -281,6 +281,11 @@ fn fallback_keywords(words: &str) -> Option<String> {
         "and", "the", "for", "are", "but", "not", "you", "all", "any", "can", "her", "his", "its", "our", "out", "own", "who", "why", "how", "too", "was", "has", "had",
         "with", "from", "this", "that", "they", "them", "their", "what", "when", "more", "less", "about", "into", "over", "than", "then", "also", "just", "very", "my", "your",
         "bill", "bills", "law", "laws", "state", "issue", "issues", "stuff", "things", "people", "new",
+        // Words that fill bill titles ("Protecting ... Act"): the CLI's own derivation skips them too
+        // (actions/govbot/src/issues.rs GENERIC), so all-generic words are "too general", not keywords.
+        "protect", "protects", "protecting", "protection", "protections", "control", "affordable", "support", "supporting", "improve", "improving", "reform", "rights", "right",
+        "neighborhood", "neighborhoods", "community", "public", "safety", "funding", "funds", "access", "policy", "policies", "program", "programs", "services", "prevent", "prevention",
+        "ensure", "ensuring", "reduce", "increase", "expand", "better", "lower", "higher", "price", "prices", "cost", "costs",
     ];
     let mut out: Vec<String> = Vec::new();
     for w in words.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase) {
@@ -645,36 +650,64 @@ pub async fn locate_ward(state: String, lower: String, upper: String, cd: String
                 valid_district(d)?;
             }
         }
-        let mut c = command(app_cli());
-        c.args(["reps", "--state=il", "--point-stdin", &format!("--govbot-dir={}", data_dir().display())])
-            .current_dir(workspace())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        for (flag, d) in [("lower", &lower), ("upper", &upper), ("cd", &cd)] {
-            if !d.is_empty() {
-                c.arg(format!("--{flag}={d}"));
-            }
-        }
-        let mut child = c.spawn().map_err(|e| format!("govbot reps: {e}"))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            writeln!(stdin, "{lat},{lon}").map_err(|e| format!("govbot reps: {e}"))?;
-        }
-        let out = child.wait_with_output().map_err(|e| format!("govbot reps: {e}"))?;
-        if !out.status.success() {
-            return Err(crate::explain_cli_error(String::from_utf8_lossy(&out.stderr).trim()));
-        }
-        let answer: Value = serde_json::from_slice(&out.stdout).map_err(|e| format!("reading govbot reps: {e}"))?;
-        Ok(ward_answer(&answer))
+        // The ward map ships in the Chicago data file and isn't fetched here: the setup downloads
+        // that as its own step and asks again (`map_missing` says it should).
+        let answer = reps_at(&lower, &upper, &cd, lat, lon)?;
+        Ok(ward_result(&answer))
     })
     .await
+}
+
+/// `govbot reps` for a point in Illinois, as its JSON.
+fn reps_at(lower: &str, upper: &str, cd: &str, lat: f64, lon: f64) -> Result<Value, String> {
+    let mut c = command(app_cli());
+    c.args(["reps", "--state=il", "--point-stdin", &format!("--govbot-dir={}", data_dir().display())])
+        .current_dir(workspace())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (flag, d) in [("lower", lower), ("upper", upper), ("cd", cd)] {
+        if !d.is_empty() {
+            c.arg(format!("--{flag}={d}"));
+        }
+    }
+    let mut child = c.spawn().map_err(|e| format!("govbot reps: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        writeln!(stdin, "{lat},{lon}").map_err(|e| format!("govbot reps: {e}"))?;
+    }
+    let out = child.wait_with_output().map_err(|e| format!("govbot reps: {e}"))?;
+    if !out.status.success() {
+        return Err(crate::explain_cli_error(String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    serde_json::from_slice(&out.stdout).map_err(|e| format!("reading govbot reps: {e}"))
+}
+
+/// No ward came back and the CLI says why: the ward map isn't on this computer.
+fn ward_map_missing(reps: &Value) -> bool {
+    reps["location"]["ward"].as_str().unwrap_or_default().is_empty() && !ward_note(reps).is_empty()
+}
+
+fn ward_note(reps: &Value) -> &str {
+    reps["notes"].as_array().into_iter().flatten().filter_map(Value::as_str).find(|n| n.contains("ward map")).unwrap_or_default()
+}
+
+/// `ward_answer`, plus `map_missing` when the ward map isn't here yet (then the note is empty:
+/// the person is never shown "not on this computer", the setup downloads the data and asks again).
+fn ward_result(reps: &Value) -> String {
+    let mut v: Value = serde_json::from_str(&ward_answer(reps)).unwrap_or(Value::Null);
+    let missing = ward_map_missing(reps);
+    if missing {
+        v["note"] = json!("");
+    }
+    v["map_missing"] = json!(missing);
+    v.to_string()
 }
 
 /// `{ward, near_line, note}` from `govbot reps`'s JSON: the ward's number, whether the point
 /// is close to its boundary, and the CLI's note about a missing ward map (the one mentioning
 /// "ward map").
 fn ward_answer(reps: &Value) -> String {
-    let note = reps["notes"].as_array().into_iter().flatten().filter_map(Value::as_str).find(|n| n.contains("ward map")).unwrap_or_default();
+    let note = ward_note(reps);
     json!({
         "ward": reps["location"]["ward"].as_str().unwrap_or_default(),
         "near_line": reps["location"]["ward_near_line"].as_bool().unwrap_or(false),
@@ -695,6 +728,19 @@ mod tests {
         let v: Value = serde_json::from_str(&ward_answer(&none)).unwrap();
         assert_eq!(v["ward"], "");
         assert!(v["note"].as_str().unwrap().contains("ward map"));
+    }
+
+    #[test]
+    fn a_missing_ward_map_is_asked_for_not_shown_as_an_error() {
+        let missing = json!({"location": {}, "notes": ["The Chicago ward map is not on this computer (/x/wards/chicago.geojson), so no ward was looked up."]});
+        assert!(ward_map_missing(&missing));
+        let v: Value = serde_json::from_str(&ward_result(&missing)).unwrap();
+        assert_eq!((v["ward"].as_str(), v["note"].as_str(), v["map_missing"].as_bool()), (Some(""), Some(""), Some(true)));
+        // A ward found, or no ward for another reason (outside Chicago): nothing missing.
+        assert!(!ward_map_missing(&json!({"location": {"ward": "42"}, "notes": []})));
+        assert!(!ward_map_missing(&json!({"location": {}, "notes": []})));
+        let ok: Value = serde_json::from_str(&ward_result(&json!({"location": {"ward": "44"}, "notes": []}))).unwrap();
+        assert_eq!((ok["ward"].as_str(), ok["map_missing"].as_bool()), (Some("44"), Some(false)));
     }
 
     #[test]
@@ -775,6 +821,8 @@ mod tests {
         assert_eq!(fallback_keywords("The rent, the RENT").as_deref(), Some("rent"));
         assert_eq!(fallback_keywords("AI in K-12"), None);
         assert_eq!(fallback_keywords("and the"), None);
+        assert_eq!(fallback_keywords("protecting our neighborhood"), None);
+        assert_eq!(fallback_keywords("protecting renters").as_deref(), Some("renters"));
     }
 
     #[test]

@@ -116,24 +116,46 @@ enum Command {
         no_sizes: bool,
     },
 
-    /// Compute which bills changed since each index was last built (index builders come later).
-    /// Prints `{repos:[{repo, kind, added, changed, removed}]}` for every cloned repo.
+    /// Build the search index of downloaded bill text, and report which bills changed.
+    ///
+    /// `govbot index bills` builds each cloned repo's keyword index under
+    /// <govbot-dir>/index/<repo>/bills/ (minutes), skipping a repo whose index is current, then
+    /// its vectors for meaning search: that downloads the embedding model (~90 MB) the first
+    /// time and can take hours for a big state; `--stage bm25` stops after the keywords. Prints
+    /// `{repos:[{repo, kind, added, changed, removed, bm25, vectors}]}`; progress goes to stderr.
+    /// People have no index yet, so `people` only reports. One build runs at a time per
+    /// data folder; stopping one is safe, and running it again resumes.
+    /// `govbot index status` shows each repo's index and how the last build went.
     Index {
-        /// Which index: bills | people | all
-        #[arg(value_parser = ["bills", "people", "all"], default_value = "all")]
+        /// Which index: bills | people | all, or status
+        #[arg(value_parser = ["bills", "people", "all", "status"], default_value = "all")]
         kind: String,
 
         /// Directory containing repos/ (default: $CWD/govbot_data, or GOVBOT_DIR env var)
         #[arg(long = "govbot-dir")]
         govbot_dir: Option<String>,
 
-        /// Record the current state as built, so the next run reports no changes
+        /// Only report which bills changed; build and write nothing
+        #[arg(long, conflicts_with = "commit_manifest")]
+        dry_run: bool,
+
+        /// Record the current state as built without building, so the next run reports no changes
         #[arg(long)]
         commit_manifest: bool,
 
         /// List bill ids instead of counts
         #[arg(long)]
         ids: bool,
+
+        /// Repos to build at once, and the embedding model's threads (default: GOVBOT_JOBS, else
+        /// one repo per core as memory allows, at most 4, and the model on every core)
+        #[arg(long)]
+        jobs: Option<usize>,
+
+        /// bm25: the keyword index only; all: then vectors for meaning search (slow: hours for a
+        /// big state, resumable, downloads the model the first time)
+        #[arg(long, value_parser = ["bm25", "all"], default_value = "all")]
+        stage: String,
     },
 
     /// Query cloned legislation and get back a bounded, cited JSON answer.
@@ -147,12 +169,14 @@ enum Command {
     /// codes: `ocd-jurisdiction/country:us/state:il/government`,
     /// `ocd-division/country:us/state:il/sldl:4`, or simply `il`.
     Query {
-        /// What to ask for: bills | votes | people | coverage | catalog | bill
+        /// What to ask for: bills | votes | people | coverage | catalog | bill | passages
         /// (catalog: every bill as a compact row, uncapped and cached; takes only
         /// --jurisdiction, --session, --govbot-dir and --tags-dir.
         /// bill: one bill in full with its roll calls; needs one --jurisdiction and
-        /// --identifier, takes --session)
-        #[arg(value_parser = ["bills", "votes", "people", "coverage", "catalog", "bill"])]
+        /// --identifier, takes --session.
+        /// passages: the passages of bill text that best answer --text, from the index
+        /// `govbot index bills` builds; takes --jurisdiction, --session, --limit (default 10))
+        #[arg(value_parser = ["bills", "votes", "people", "coverage", "catalog", "bill", "passages"])]
         kind: String,
 
         /// Jurisdictions, as OCD ids or locale codes (default: everything cloned)
@@ -2125,6 +2149,38 @@ async fn run_query_command(cmd: Command) -> anyhow::Result<()> {
         return Ok(());
     }
 
+    if kind == govbot::query::QueryKind::Passages {
+        for (flag, given) in [
+            ("identifier", identifier.is_some()),
+            ("person", person.is_some()),
+            ("tag", tag.is_some()),
+            ("min-score", min_score.is_some()),
+            ("subject", subject.is_some()),
+            ("motion", motion.is_some()),
+            ("chamber", chamber.is_some()),
+        ] {
+            if given {
+                anyhow::bail!(
+                    "`--{flag}` does not apply to `query passages`, which searches bill text. \
+                     Put a bill number in --text, or use `query bills`."
+                );
+            }
+        }
+        let data_dir = repos_dir.parent().unwrap_or(&repos_dir).to_path_buf();
+        let index_root = data_dir.join("index");
+        let response = govbot::query::passages::run(
+            &repos_dir,
+            &index_root,
+            &resolved,
+            session.as_deref(),
+            text.as_deref().unwrap_or(""),
+            limit.unwrap_or(govbot::query::passages::DEFAULT_LIMIT),
+            &|| govbot::index::bills::vectors::embedder_for_search(&data_dir),
+        )?;
+        println!("{}", serde_json::to_string_pretty(&response)?);
+        return Ok(());
+    }
+
     let request = govbot::query::QueryRequest {
         kind,
         repos_dir,
@@ -2148,81 +2204,16 @@ async fn run_query_command(cmd: Command) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Download a file from a URL to a local path
-fn download_file(url: &str, path: &std::path::Path) -> anyhow::Result<()> {
-    eprintln!("Downloading {}...", url);
-
-    // `reqwest::blocking` builds its own tokio runtime and panics when that runtime
-    // is dropped inside an async context — which is where every caller here sits,
-    // since the commands are `async fn`s run with `block_on` on the big-stack thread in `main`. Doing the download
-    // on a plain thread keeps the blocking runtime out of the async one.
-    //
-    // Without this, `govbot tag` panics the first time it runs on any machine that
-    // does not already have the embedding model cached:
-    //
-    //     Cannot drop a runtime in a context where blocking is not allowed.
-    let url = url.to_string();
-    let path = path.to_path_buf();
-    std::thread::spawn(move || -> anyhow::Result<()> {
-        let response = reqwest::blocking::get(&url)?;
-        if !response.status().is_success() {
-            return Err(anyhow::anyhow!(
-                "Failed to download {}: HTTP {}",
-                url,
-                response.status()
-            ));
-        }
-        let mut file = std::fs::File::create(&path)?;
-        std::io::copy(&mut response.bytes()?.as_ref(), &mut file)?;
-        Ok(())
-    })
-    .join()
-    .map_err(|_| anyhow::anyhow!("Download thread panicked"))?
-}
-
-/// Ensure embedding model and tokenizer exist; if missing, download them from Hugging Face.
-/// Returns true if files are present/ready, false otherwise.
+/// Ensure the embedding model is in `model_dir`, downloading it if not; false (after saying
+/// why on stderr) if it can't be had. See [`govbot::embeddings::ensure_model_files`].
 fn ensure_embedding_files(model_dir: &std::path::Path) -> bool {
-    let model_path = model_dir.join("model.onnx");
-    let tokenizer_path = model_dir.join("tokenizer.json");
-    let _vocab_path = model_dir.join("vocab.txt");
-
-    if model_path.exists() && tokenizer_path.exists() {
-        return true;
-    }
-
-    eprintln!("Embedding files not found. Downloading all-MiniLM-L6-v2 (ONNX) to {}...", model_dir.display());
-
-    // Use Xenova ONNX exports
-    let onnx_url = "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/onnx/model.onnx";
-    let tokenizer_url = "https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/main/tokenizer.json";
-
-    // Download tokenizer.json
-    if !tokenizer_path.exists() {
-        if let Err(e) = download_file(tokenizer_url, &tokenizer_path) {
-            eprintln!("Failed to download tokenizer.json: {}", e);
-            return false;
+    match govbot::embeddings::ensure_model_files(model_dir) {
+        Ok(_) => true,
+        Err(e) => {
+            eprintln!("{e:#}");
+            false
         }
     }
-
-    // Download ONNX model
-    if !model_path.exists() {
-        if let Err(e) = download_file(onnx_url, &model_path) {
-            eprintln!("Failed to download ONNX model: {}", e);
-            return false;
-        }
-    }
-
-    if !model_path.exists() || !tokenizer_path.exists() {
-        eprintln!(
-            "Download completed but model.onnx or tokenizer.json not found in {}",
-            model_dir.display()
-        );
-        return false;
-    }
-
-    eprintln!("✅ Successfully downloaded embedding files!");
-    true
 }
 
 /// Tag result structure: (tag_key, score_breakdown)
@@ -3101,14 +3092,45 @@ async fn real_main() -> anyhow::Result<()> {
         Some(Command::Index {
             kind,
             govbot_dir,
+            dry_run,
             commit_manifest,
             ids,
+            jobs,
+            stage,
         }) => {
             let repos_dir = get_govbot_dir(govbot_dir)?;
             let index_root = repos_dir.parent().unwrap_or(&repos_dir).join("index");
+            if kind == "status" {
+                if dry_run || commit_manifest || ids || jobs.is_some() || stage != "all" {
+                    anyhow::bail!("`govbot index status` takes only --govbot-dir.");
+                }
+                let out = govbot::index::job::status(&repos_dir, &index_root);
+                println!("{}", serde_json::to_string_pretty(&out)?);
+                return Ok(());
+            }
+            // The model uses every core unless told otherwise; repos built at once are held down
+            // by memory as well (see `job::default_jobs`).
+            let explicit = jobs.is_some() || std::env::var_os("GOVBOT_JOBS").is_some();
+            let jobs = govbot::index::job::jobs(jobs)?;
+            let model_threads = explicit.then_some(jobs);
             let kinds = govbot::index::kinds_for(&kind);
-            let out = govbot::index::run(&repos_dir, &index_root, &kinds, commit_manifest, ids)?;
+            let mode = if dry_run {
+                govbot::index::Mode::DryRun
+            } else if commit_manifest {
+                govbot::index::Mode::CommitManifest
+            } else {
+                govbot::index::Mode::Build
+            };
+            let out = govbot::index::run(&repos_dir, &index_root, &kinds, mode, ids, jobs, (stage == "all").then_some(model_threads))?;
             println!("{out}");
+            let failed = govbot::index::failed_repos(&out);
+            if !failed.is_empty() {
+                anyhow::bail!(
+                    "{} repo(s) could not be indexed: {}. The others were; run `govbot index bills` again to retry.",
+                    failed.len(),
+                    failed.join(", ")
+                );
+            }
             Ok(())
         }
         Some(cmd @ Command::Query { .. }) => {

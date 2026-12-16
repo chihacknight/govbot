@@ -18,7 +18,13 @@ be reproduced from a terminal in the same folder.
 3. **Saves what you care about** as topic definitions in plain YAML you can edit.
 4. **Tags** bills against those topics with an AI model that runs on your machine.
 5. **Answers questions** with citations back to a repository, commit, and file path.
-6. **Builds dashboards** for Govbot Desktop in `<workspace>/dashboards/<id>/`, following
+6. **Searches what bills say** (`search_bill_text`): the best passages of the bills' full
+   text for a question, found by their words and their meaning, each with its citation and
+   official page. The text has to be indexed on this computer first, a separate step:
+   `govbot index bills` (minutes for the keyword index, about an hour per large state for
+   the meaning index; stop and rerun it any time). Until then the tool says so and gives
+   the command.
+7. **Builds dashboards** for Govbot Desktop in `<workspace>/dashboards/<id>/`, following
    `apps/desktop/dashboards/GOVBOT_WAY.md` and the contract in `apps/desktop/DASHBOARDS.md`
    (`dashboard_guide`, `list_catalogs`, `create_dashboard`, `write_dashboard_file`,
    `check_dashboard`). Writes stay inside the dashboard's folder: no absolute paths, `..`,
