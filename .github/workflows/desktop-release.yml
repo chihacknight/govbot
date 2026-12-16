@@ -189,6 +189,8 @@ jobs:
       - name: Dashboard frame check
         if: runner.os == 'Linux'
         working-directory: apps/desktop/src-tauri
+        # Both runs take about 90 s (the test binary is built by Backend tests); a hang fails here.
+        timeout-minutes: 10
         # Twice: a listening stand-in proxy (preconnects must reach it), then the app's dead proxy
         # (nothing may arrive anywhere: no fallback to a direct connection).
         run: |
