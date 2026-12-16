@@ -36,6 +36,7 @@ mod dashboards;
 /// Public for `tests/dash_ipc.rs`, the frame IPC regression test.
 pub mod dash_frame;
 mod improve_tagging;
+mod improve_run;
 mod folder;
 mod index_job;
 mod jobs;
@@ -1355,6 +1356,12 @@ commands! {
         async plain dashboards::dashboard_check(id: String),
         async plain improve_tagging::issue_presets(),
         async plain improve_tagging::issue_show(slug: String),
+        sync plain improve_run::improve_available(),
+        sync plain improve_run::improve_runs(),
+        sync host improve_run::improve_start(slug: String, state: String, label: String),
+        sync plain improve_run::improve_cancel(id: String),
+        async host improve_run::improve_apply(slug: String, state: String),
+        sync host improve_run::improve_discard(slug: String, state: String),
         async host catalogs::donors::donors(bioguide: String, chamber: String, state: String, refresh: bool, saved_only: Option<bool>),
         async host catalogs::donors::donors_all(members: Vec<catalogs::donors::Member>),
         async plain catalogs::donors::fec_key_status(),

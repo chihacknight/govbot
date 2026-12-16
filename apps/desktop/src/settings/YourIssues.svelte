@@ -1,11 +1,13 @@
 <script lang="ts">
   // Settings > You, under the issue chips: every issue the person signed up for, what it means in
   // words (its description and keywords, or their own words) and an "Improve tagging" button per issue
-  // that hands the request to Claude (home/improve.ts). Shows the version changed on this computer
+  // that runs Claude Code in the background, its panel below the issue (home/ImproveRun.svelte),
+  // or hands the request to Claude on the clipboard (home/improve.ts). Shows the version changed on this computer
   // when there is one. Involvement only: it says what an issue is about, never a side. Follows the
   // saved setup (you.svelte.ts), so a saved change shows here at once.
   import { invoke } from "../transport.ts";
   import { improveIssue } from "../home/improve.ts";
+  import ImproveRun from "../home/ImproveRun.svelte";
   import type { Preset } from "../home/improveTagging.ts";
   import { issueView, splitKeywords, TAGGING_EXPLAINED, type IssueView, type Shown } from "./yourIssues.ts";
   import { you } from "./you.svelte.ts";
@@ -65,7 +67,7 @@
   }
 
   async function improve(slug: string) {
-    done = { slug, line: await improveIssue({ slug, state: code, stateName, claude }) };
+    done = { slug, line: await improveIssue({ slug, state: code, stateName, claude, here: true }) };
   }
 </script>
 
@@ -107,6 +109,7 @@
             <button class="ghost sm" type="button" onclick={() => improve(v.slug)} aria-label={`Improve tagging for ${v.label}`}>Improve tagging</button>
             <span class="done" role="status">{done?.slug === v.slug ? done.line : ""}</span>
           </div>
+          <ImproveRun slug={v.slug} place={code} {stateName} {claude} />
         </li>
       {/each}
     </ul>

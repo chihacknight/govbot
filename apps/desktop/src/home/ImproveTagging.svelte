@@ -1,10 +1,13 @@
 <script lang="ts">
-  // Home, "How your issues are found": one "Improve tagging quality" button per issue. It puts a
-  // request on the clipboard for Claude, which checks a sample of the bills, proposes better
-  // keywords, measures them on bills it hadn't seen and changes nothing without a yes
+  // Home, "How your issues are found": one "Improve tagging quality" button per issue. With Claude
+  // Code connected it runs Claude Code in the background and its panel (ImproveRun.svelte) shows
+  // here, also for a run started from a scorecard (this state's or Congress's); otherwise it puts
+  // a request on the clipboard for Claude. Either way Claude checks a sample of the bills, proposes
+  // better keywords, measures them on bills it hadn't seen and changes nothing without a yes
   // (improveTagging.ts; the tools are in the govbot MCP server).
   import { chipText } from "../politicians/mine.ts";
   import { improveIssue } from "./improve.ts";
+  import ImproveRun from "./ImproveRun.svelte";
 
   type Props = {
     /** The person's issues (issue slugs, as for the scorecards). */
@@ -20,7 +23,7 @@
   let done = $state<{ slug: string; line: string } | null>(null);
 
   async function improve(slug: string) {
-    done = { slug, line: await improveIssue({ slug, state: code, stateName, claude }) };
+    done = { slug, line: await improveIssue({ slug, state: code, stateName, claude, here: true }) };
   }
 </script>
 
@@ -37,6 +40,8 @@
           <span class="chip">{chipText(slug)}</span>
           <button class="link" type="button" onclick={() => improve(slug)} aria-label={`Improve tagging quality for ${chipText(slug)}`}>Improve tagging quality</button>
           <span class="done" role="status">{done?.slug === slug ? done.line : ""}</span>
+          <ImproveRun {slug} place={code} {stateName} {claude} />
+          {#if code !== "usa"}<ImproveRun {slug} place="usa" stateName="Congress" {claude} />{/if}
         </li>
       {/each}
     </ul>

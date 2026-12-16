@@ -19,7 +19,7 @@ const CONTRACT: &[(&[&str], &[&str])] = &[
     (&["query", "bill"], &["--jurisdiction", "--identifier", "--session", "--govbot-dir", "--tags-dir"]),
     (&["roster"], &["--state", "--govbot-dir"]),
     (&["audit"], &["--state", "--lower", "--upper", "--cd", "--ward", "--chamber", "--tags", "--govbot-dir"]),
-    (&["issues"], &["--define", "--description", "--keywords", "--add", "--remove", "--list", "--show"]),
+    (&["issues"], &["--define", "--description", "--keywords", "--add", "--remove", "--list", "--show", "--replace", "--with", "--evidence"]),
     (&["logs"], &["--join", "--filter", "--limit", "--repos", "--govbot-dir"]),
     (&["tag"], &[]),
     (&["locate"], &["--dry-run"]),
@@ -38,6 +38,7 @@ const SOURCES: &[(&str, &str)] = &[
     ("catalogs.rs", include_str!("catalogs.rs")),
     ("catalogs/exec_orders.rs", include_str!("catalogs/exec_orders.rs")),
     ("improve_tagging.rs", include_str!("improve_tagging.rs")),
+    ("improve_run.rs", include_str!("improve_run.rs")),
     ("dashboards.rs", include_str!("dashboards.rs")),
     ("index_job.rs", include_str!("index_job.rs")),
 ];

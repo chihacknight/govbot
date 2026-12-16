@@ -259,6 +259,24 @@ each keyword's count), then `measure_topic_definition` (held-out bills, precisio
 never a side, and to use only the Govbot tools: no Python or other script, which the person's
 computer may not have (the tools give every count). The app changes nothing itself; a saved change is undone from Claude (`action: "undo"`).
 
+**With Claude Code connected** (`improve_available`: `claude` is on the PATH and `~/.claude.json` has
+this app's govbot entry) the same button (also in Settings > You and on each scorecard) runs Claude
+Code in the background instead (`src-tauri/src/improve_run.rs`): `claude -p` with
+`--output-format stream-json`, the prompt on stdin, `--tools ""` (no Bash, files or web),
+`--strict-mcp-config` with only this app's govbot server, `--allowedTools` limited to
+`sample_topic_bills`, `preview_topic_definition` and `measure_topic_definition`, the writing tools in `--disallowedTools`,
+`--permission-mode dontAsk`, `--setting-sources ""`, `--restricted`, no session saved, its own working
+folder (`~/.govbot/run/improve`), an allowlisted environment (no `GH_TOKEN` or web view token), a
+$5 spending stop and a 45-minute limit. It can't save: the stream's tool calls become progress lines
+in `ImproveRun.svelte` (events `improve`, store `improveRuns.svelte.ts`, words in `improveRun.ts`),
+and the proposal is the definition Claude last measured with its judgements, with the tool's numbers
+(bills matched before and after, precision and recall, the bills that change). **Apply** writes it with
+`govbot issues --replace <slug> --with <file> --evidence <file>`; **Discard** forgets it. One run per
+issue and place; each is a job (`improve:<slug>:<state>`) in the "N running" menu, and Stop kills
+Claude Code's process group. The raw stream of the last run is in
+`~/.govbot/logs/improve-<slug>-<state>.jsonl`. When it fails (not signed in, out of usage, a crash)
+the panel says so and offers "Copy the request for Claude instead" (the clipboard flow above).
+
 ## Dashboards: Create your own with Claude
 
 **Create your own** (`src/dashboards/CreateWithClaude.svelte`, words and ids in `create.ts`,

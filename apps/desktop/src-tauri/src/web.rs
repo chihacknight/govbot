@@ -92,7 +92,7 @@ macro_rules! plain_reply {
         }
     )*};
 }
-plain_reply!((), bool, Vec<crate::jobs::Job>, crate::Folder, crate::Status, crate::Versions, crate::index_job::IndexStatus, crate::dashboards::Listing);
+plain_reply!((), bool, Vec<crate::jobs::Job>, Vec<crate::improve_run::Run>, crate::Folder, crate::Status, crate::Versions, crate::index_job::IndexStatus, crate::dashboards::Listing);
 
 // ---------------------------------------------------------------------------------------------
 // Configuration: flags, then environment, then defaults.
