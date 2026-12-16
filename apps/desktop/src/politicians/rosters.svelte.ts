@@ -5,7 +5,9 @@ import { invoke } from "../transport.ts";
 import type { Person, Roster } from "../explorer/people.ts";
 
 let lists = $state.raw<Record<string, Person[]>>({});
-export const rosterState = $state({ busy: false, error: "", errorFor: "" });
+/** Per state code: a roster being read, and why the last read failed. Kept per code so For You
+ *  reading one state doesn't block or clear Settings' pick of another. */
+export const rosterState = $state({ busy: {} as Record<string, boolean>, error: {} as Record<string, string> });
 
 /** The lists read so far, by code ("us" is Congress). */
 export const rosters = () => lists;
@@ -24,11 +26,10 @@ function fetchRoster(code: string): Promise<unknown> {
 }
 
 /** Read (or download, then read) a state's roster and Congress's. A failure is kept in
- *  `rosterState.error` for that code. `name` names the state in the error. */
+ *  `rosterState.error[code]`. `name` names the state in the error. */
 export async function loadRosters(code: string, name: string) {
-  rosterState.error = "";
-  rosterState.errorFor = "";
-  rosterState.busy = true;
+  delete rosterState.error[code];
+  rosterState.busy[code] = true;
   try {
     let st = await readRoster(code);
     let us = await readRoster("us");
@@ -42,9 +43,8 @@ export async function loadRosters(code: string, name: string) {
     if (!st) throw new Error(`Govbot doesn't have a list of ${name}'s legislators yet, so it can't tell who holds each seat. Pick another state, or try again later.`);
     lists = { ...lists, [code]: st, us: us ?? [] };
   } catch (e) {
-    rosterState.error = String(e);
-    rosterState.errorFor = code;
+    rosterState.error[code] = String(e);
   } finally {
-    rosterState.busy = false;
+    delete rosterState.busy[code];
   }
 }

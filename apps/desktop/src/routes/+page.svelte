@@ -22,6 +22,7 @@
   import You from "../settings/You.svelte";
   import Wizard from "../settings/Wizard.svelte";
   import { putOffSetup, setupLater, you } from "../settings/you.svelte.ts";
+  import { wizardStays } from "../settings/youFlow.ts";
   import { aboutLines, type Versions } from "../aboutVersions";
   import { dashIdOf, dashScreen, readListing, screenAfterList, tabMove, type Dashboard, type Listing, type Screen } from "../dashboards";
   import ConfirmRemove from "../dashboards/ConfirmRemove.svelte";
@@ -226,6 +227,8 @@
   });
   /** Open Settings at an element; on Settings already, just scroll there. */
   async function settingsAt(id: string) {
+    // A section of the normal page was asked for (Data, You, Connect Claude): not the wizard.
+    wizard = wizardStays({ wizard, screen: "settings", target: id });
     if (screen === "settings") {
       document.getElementById(id)?.scrollIntoView();
       return;
@@ -251,7 +254,7 @@
   }
   /** For You's Change (or its first-time button): Settings > You, or the setup steps when nothing is chosen yet. */
   async function toYou() {
-    if (!you.mine) {
+    if (!you.mine && !you.working) {
       putOffSetup(false);
       wizard = true;
       scrollTarget = "top";
@@ -261,12 +264,19 @@
     await settingsAt("you");
     document.getElementById("you-h")?.focus({ preventScroll: true });
   }
-  function endWizard(later: boolean) {
+  async function endWizard(later: boolean) {
     if (later) putOffSetup(true);
     wizard = false;
     scrollTarget = "top";
     screen = "home";
+    await tick();
+    document.getElementById("for-you-h")?.focus({ preventScroll: true });
   }
+  // Leaving Settings by the header (a tab, the gear's neighbours) ends the wizard too, so the gear
+  // opens the normal page next time; For You's button starts it again while nothing is saved.
+  $effect(() => {
+    if (wizard && !wizardStays({ wizard, screen })) wizard = false;
+  });
   let filterBox = $state<HTMLInputElement | null>(null);
   let libraryError = $state("");
   let filter = $state("");

@@ -2,12 +2,20 @@
   // Settings > You, "Issues you care about": Govbot's issue chips plus issues in the person's own
   // words (each a tag name; the words are kept to define it). Edits `issues` and `own`; the parent saves.
   import { ISSUES, chipText, issueTag } from "../politicians/mine.ts";
+  import { tick } from "svelte";
 
   let { issues = $bindable(), own = $bindable() }: { issues: string[]; own: Record<string, string> | undefined } = $props();
 
   let other = $state("");
+  let box: HTMLInputElement | null = $state(null);
   function toggle(tag: string) {
     issues = issues.includes(tag) ? issues.filter((t) => t !== tag) : [...issues, tag];
+  }
+  /** An issue of one's own goes when turned off, and its chip with it: focus goes to the box. */
+  async function drop(tag: string) {
+    toggle(tag);
+    await tick();
+    box?.focus();
   }
   function addOther() {
     const t = issueTag(other);
@@ -24,11 +32,11 @@
     <button type="button" class="chip" aria-pressed={issues.includes(t)} onclick={() => toggle(t)}>{#if issues.includes(t)}<span aria-hidden="true">✓&nbsp;</span>{/if}{chipText(t)}</button>
   {/each}
   {#each issues.filter((t) => !(ISSUES as readonly string[]).includes(t)) as t (t)}
-    <button type="button" class="chip" aria-pressed="true" onclick={() => toggle(t)}><span aria-hidden="true">✓&nbsp;</span>{chipText(t)}</button>
+    <button type="button" class="chip" aria-pressed="true" onclick={() => drop(t)} title="Turning it off removes it"><span aria-hidden="true">✓&nbsp;</span>{chipText(t)}</button>
   {/each}
 </div>
 <form class="row" onsubmit={(e) => { e.preventDefault(); addOther(); }}>
-  <input type="text" bind:value={other} placeholder="Something else, e.g. renter protections" aria-label="Another issue, in your own words" />
+  <input type="text" bind:this={box} bind:value={other} placeholder="Something else, e.g. renter protections" aria-label="Another issue, in your own words" />
   <button class="ghost sm" disabled={!issueTag(other)}>Add</button>
 </form>
 
@@ -41,6 +49,7 @@
   }
   .chip {
     font: inherit;
+    min-height: 44px; /* a touch target */
     padding: 6px 14px;
     border-radius: var(--gb-radius-pill);
     border: 1px solid var(--gb-border-strong);

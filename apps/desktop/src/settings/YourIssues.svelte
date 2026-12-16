@@ -73,9 +73,8 @@
   <h3 id="your-issues-h">How Govbot finds your issues</h3>
   <p class="sub">{TAGGING_EXPLAINED}</p>
 
-  {#if reading}
-    <p class="sub" role="status">Reading your issues…</p>
-  {:else}
+  <p class={reading ? "sub" : "sr"} role="status">{reading ? "Reading your issues…" : ""}</p>
+  {#if !reading}
     <ul>
       {#each views as v (v.slug)}
         {@const inc = splitKeywords(v.include)}

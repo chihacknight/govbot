@@ -30,6 +30,7 @@
   import { day, FEED_LABEL, billRef, byOffice, coverageLine, gaps, matchNote, readAudit, sourceLine, type Audit } from "./audit.ts";
   import { chipText, OURS_KEY, definitionsChanged, mergeOurs, ownOf, presetsOf, sameIssues, scoredKey, tagProgress, sameWhere, whatChanged, type Mine } from "./mine.ts";
   import { loadRosters } from "./rosters.svelte.ts";
+  import { congressReaudit } from "../settings/youFlow.ts";
   import { handleSetup, saveMine, you, type PendingWard } from "../settings/you.svelte.ts";
   import { congress, getCongress, resetCongress } from "./congress.svelte.ts";
 
@@ -229,13 +230,14 @@
       }
     }
   }
+  // Done: the cards fill in from a fresh audit, once per Congress job.
+  let congressAudited = "";
   $effect(() => {
-    // Done: the cards fill in from a fresh audit.
-    if (mine && congressPending && congress.phase === "done" && congress.key === scoredKey(mine)) {
-      const next = { ...mine, congress: congress.key };
-      saveMine(next);
-      void runAudit(next);
-    }
+    if (!congressReaudit(mine, congress, congressAudited)) return;
+    congressAudited = congress.key;
+    const next = mine!.congress === congress.key ? mine! : { ...mine!, congress: congress.key };
+    if (next !== mine) saveMine(next);
+    void runAudit(next);
   });
   const congressAsk = $derived(congressPending && !congressAuto && congress.phase === "idle");
   const congressLine = $derived(
@@ -332,6 +334,8 @@
   $effect(() => {
     you.defs = journeyDefs;
     you.getting = step === "get";
+    // The setup being got (a save minutes from done): the next save in Settings builds on it.
+    you.working = step === "get" ? ($state.snapshot(draft) as Mine) : null;
     you.error = getError && !getting ? getError : "";
   });
   // Topics govbot added for this tab, remembered even when the setup changed meanwhile (Change),
@@ -555,7 +559,7 @@
 <p class="sr" aria-live="polite">{announce}</p>
 
 <div class="intro">
-  <h1 bind:this={heading} tabindex="-1">
+  <h1 id="for-you-h" bind:this={heading} tabindex="-1">
     {step === "done" ? "Your politicians" : step === "get" ? "Getting your politicians" : "Audit your politicians"}
   </h1>
 </div>

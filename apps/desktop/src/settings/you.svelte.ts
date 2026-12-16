@@ -30,11 +30,13 @@ export const you = $state<{
   wardNearLine: boolean;
   /** For You's setup work for the newest setup: its steps, and whether it is still getting the data. */
   defs: StepDef[];
+  /** The setup For You is getting the data for, not saved until it's done; null otherwise. */
+  working: Mine | null;
   getting: boolean;
   error: string;
   /** The Forget me step couldn't take the issues out of govbot.yml. */
   forgetError: string;
-}>({ mine: stored(), wardNote: "", wardNearLine: false, defs: [], getting: false, error: "", forgetError: "" });
+}>({ mine: stored(), wardNote: "", wardNearLine: false, defs: [], working: null, getting: false, error: "", forgetError: "" });
 
 /** Keep a setup (or forget it): in memory for every screen and on this computer. */
 export function saveMine(m: Mine | null) {

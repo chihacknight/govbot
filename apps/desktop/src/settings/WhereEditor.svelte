@@ -22,8 +22,10 @@
     saved: Mine | null;
     /** Open the form at once, else show the place with (Change). */
     startOpen: boolean;
+    /** The heading level of "Look up by address" and "Or choose by hand", under the parent's. */
+    level?: 2 | 3 | 4;
   };
-  let { jurisdictions, draft = $bindable(), pending = $bindable(), ward = $bindable(), blocker = $bindable(), saved, startOpen }: Props = $props();
+  let { jurisdictions, draft = $bindable(), pending = $bindable(), ward = $bindable(), blocker = $bindable(), saved, startOpen, level = 3 }: Props = $props();
 
   const states = $derived(jurisdictions.filter((j) => /^[a-z]{2}$/.test(j.code)).sort((a, b) => a.name.localeCompare(b.name)));
   const nameOf = (code: string) => jurisdictions.find((j) => j.code === code)?.name ?? code.toUpperCase();
@@ -41,8 +43,9 @@
   const upperSeats = $derived(list[draft.state] ? seats(list[draft.state], "upper") : []);
   const cdSeats = $derived(list.us ? seats(list.us, "lower", draft.state) : []);
   // A chamber with no seats in the roster (Nebraska has one house; DC none) isn't asked for.
-  const rosterReady = $derived(!!list[draft.state] && !rosterState.busy);
-  const rosterError = $derived(rosterState.errorFor === draft.state ? rosterState.error : "");
+  const rosterBusy = $derived(!!rosterState.busy[draft.state]);
+  const rosterReady = $derived(!!list[draft.state] && !rosterBusy);
+  const rosterError = $derived(rosterState.error[draft.state] ?? "");
   const whereDone = $derived(
     !!draft.state && rosterReady && (!!draft.lower || !lowerSeats.length) && (!!draft.upper || !upperSeats.length) && (!!draft.cd || !cdSeats.length),
   );
@@ -50,7 +53,7 @@
     blocker = placeBlocker({
       stateName: nameOf(draft.state),
       state: draft.state,
-      rosterBusy: rosterState.busy,
+      rosterBusy,
       rosterReady,
       rosterError: !!rosterError,
       seats: { lower: lowerSeats.length, upper: upperSeats.length, cd: cdSeats.length },
@@ -62,10 +65,22 @@
   let editing = $state(untrack(() => startOpen)); // the first value only: the form opens or not
 
   const shown = $derived(!editing && (whereDone || (!!saved && sameWhere(saved, draft))));
+  /** Fold the form away; focus goes to the place it found, so it is read out. */
+  async function fold() {
+    editing = false;
+    await tick();
+    document.getElementById("where-found")?.focus();
+  }
+  /** Open the form again, at the address box. */
+  async function unfold() {
+    editing = true;
+    await tick();
+    document.getElementById("address")?.focus();
+  }
   /** The last district picked by hand: fold the form away. */
   async function picked() {
     await tick();
-    if (whereDone) editing = false;
+    if (whereDone) void fold();
   }
 
   // The address lookup: the click is the consent; the text is dropped once it's answered.
@@ -89,7 +104,7 @@
       if (!rosters()[got.state]) {
         lookupStatus = `Getting ${nameOf(got.state)}'s list of officials…`;
         await loadRosters(got.state, nameOf(got.state));
-        if (!rosters()[got.state]) throw new Error(rosterState.error.replace(/^Error: /, "") || `Couldn't get ${nameOf(got.state)}'s list of officials.`);
+        if (!rosters()[got.state]) throw new Error((rosterState.error[got.state] ?? "").replace(/^Error: /, "") || `Couldn't get ${nameOf(got.state)}'s list of officials.`);
       }
       const st = rosters()[got.state] ?? [];
       const us = rosters().us ?? [];
@@ -129,7 +144,7 @@
       if (missing.length) {
         lookupNote = `The lookup didn't find your ${missing.join(", ")} district${missing.length > 1 ? "s" : ""}: please pick ${missing.length > 1 ? "them" : "it"} below.`;
       } else {
-        editing = false;
+        void fold();
       }
       lookupFound = true;
       // Answered: the address is dropped. After an error it stays, so it can be tried again.
@@ -162,9 +177,9 @@
 
 {#if shown}
   <div class="result" role="group" aria-label="Where you live">
-    <p class="found">
+    <p class="found" id="where-found" tabindex="-1">
       <strong>{placeLine}</strong>
-      <button type="button" class="link" onclick={() => (editing = true)}>(Change)</button>
+      <button type="button" class="link" onclick={unfold} aria-label="Change where you live">(Change)</button>
     </p>
     {#if lookupFound}<p class="small">Found from your address. The address was not saved.</p>{/if}
     {@render wardBox()}
@@ -172,18 +187,18 @@
 {:else}
   <div class="choices">
     <form class="address-form" onsubmit={(e) => { e.preventDefault(); if (address.trim() && !looking) void lookUp(); }}>
-      <h3>Look up by address</h3>
+      <svelte:element this={`h${level}`} class="h">Look up by address</svelte:element>
       <label class="field" for="address">Your address (street, city, state, ZIP)</label>
       <input id="address" type="text" bind:value={address} placeholder="Street, city, state, ZIP" aria-describedby="address-notice" autocomplete="off" spellcheck="false" />
       <div class="row">
         <button type="submit" class="primary sm" disabled={looking || !address.trim()}>{looking ? "Looking up…" : "Send to the Census and find my districts"}</button>
-        {#if looking}<span class="small" role="status">{lookupStatus}</span>{/if}
+        <span class="small" role="status">{looking ? lookupStatus : ""}</span>
       </div>
       <p class="notice" id="address-notice">Govbot asks the U.S. Census which districts this address is in. The address is sent once and not saved. Only your districts are kept.</p>
       {#if lookupError}<p class="error" role="alert">{lookupError}</p>{/if}
     </form>
     <div class="by-hand">
-      <h3>Or choose by hand</h3>
+      <svelte:element this={`h${level}`} class="h">Or choose by hand</svelte:element>
       <label class="field">
         <span>State</span>
         <select bind:value={draft.state} onchange={stateChanged}>
@@ -193,7 +208,7 @@
       </label>
       {#if saved && draft.state !== saved.state}<p class="small">Changing the state clears your districts until you pick the new ones.</p>{/if}
       {#if draft.state}
-        {#if rosterState.busy}
+        {#if rosterBusy}
           <p class="note">Reading who holds each seat in {nameOf(draft.state)}…</p>
         {:else if rosterError}
           <p class="error" role="alert">{rosterError.replace(/^Error: /, "")}</p>
@@ -234,7 +249,7 @@
     </div>
   </div>
   {#if lookupFound}<p class="small">Found from your address. The address was not saved.</p>{/if}
-  {#if lookupNote}<p class="note" role="status">{lookupNote}</p>{/if}
+  <p class={lookupNote ? "note" : "sr"} role="status">{lookupNote}</p>
   {@render wardBox()}
 {/if}
 
@@ -273,7 +288,7 @@
       grid-template-columns: minmax(0, 1fr);
     }
   }
-  .choices h3 {
+  .choices .h {
     font-size: 15px;
     margin: 0 0 6px;
   }
@@ -304,6 +319,9 @@
   }
   .found {
     margin: 8px 0;
+  }
+  .found:focus {
+    outline: none;
   }
   .link {
     font: inherit;

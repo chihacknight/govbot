@@ -4,7 +4,7 @@
   // state, Congress, Chicago's council for a Chicago ward, campaign money, finding the bills on
   // the issues), 4) Connect Claude, optional. Leaving step 2 saves the setup and starts the work;
   // it keeps going if the person moves on. Afterwards Settings is the normal page.
-  import { tick, type Snippet } from "svelte";
+  import { onMount, tick, type Snippet } from "svelte";
   import JourneyPanel from "../home/JourneyPanel.svelte";
   import { chipText, ownOf, sameIssues, sameWhere, type Mine } from "../politicians/mine.ts";
   import { applySetup, retrySetup, you, type PendingWard } from "./you.svelte.ts";
@@ -53,10 +53,15 @@
     you.wardNearLine = ward.nearLine;
     applySetup(setup, pending);
   }
+  /** Why Next can't go on yet ("" when it can). Next stays focusable (aria-disabled) and says it. */
+  const why = $derived(step === 1 ? blocker : step === 2 && !draft.issues.length ? "Choose at least one issue." : "");
   function next() {
+    if (why) return;
     if (step === 2) start();
     void to(step + 1);
   }
+  // Opened (a first run, or For You's button): focus the step's heading, so it is read out.
+  onMount(() => heading?.focus({ preventScroll: true }));
 
   const ready = $derived(!!you.mine && !you.getting);
   const summary = $derived(
@@ -82,7 +87,7 @@
 
   {#if step === 1}
     <p class="lede">Govbot shows what the people who represent you did. It needs your districts, not your address.</p>
-    <WhereEditor {jurisdictions} bind:draft bind:pending bind:ward bind:blocker saved={null} startOpen={!draft.state} />
+    <WhereEditor {jurisdictions} bind:draft bind:pending bind:ward bind:blocker saved={null} startOpen={!draft.state} level={2} />
     <p class="small">Your address is never stored. Govbot keeps your state and districts, your issues, and the bills it found, all on this computer.</p>
   {:else if step === 2}
     <p class="lede">Choose a few, or add one in your own words. Govbot finds the bills about them on your computer.</p>
@@ -99,9 +104,8 @@
     {#if you.error}
       <p class="error" role="alert">Didn't finish: {you.error}</p>
       <button class="ghost sm" onclick={retrySetup}>Try again</button>
-    {:else if ready}
-      <p class="note ok" role="status">Your politicians are ready. Anything still listed above keeps going in the background.</p>
     {/if}
+    <p class={ready && !you.error ? "note ok" : "sr"} role="status">{ready && !you.error ? "Your politicians are ready. Anything still listed above keeps going in the background." : ""}</p>
   {:else}
     <p class="lede">Optional. Connect Govbot to Claude Code or Claude Desktop to ask about bills, votes and your legislators in plain words. You can do this later in Settings.</p>
     {@render claude()}
@@ -115,17 +119,17 @@
     {/if}
     <span class="grow"></span>
     {#if step === 1}
-      <button class="primary" disabled={!!blocker} aria-describedby="wizard-why" onclick={next}>Next</button>
+      <button class="primary" aria-disabled={!!why} aria-describedby="wizard-why" onclick={next}>Next</button>
     {:else if step === 2}
-      <button class="primary" disabled={!draft.issues.length} aria-describedby="wizard-why" onclick={next}>Next: download your data</button>
+      <button class="primary" aria-disabled={!!why} aria-describedby="wizard-why" onclick={next}>Next: download your data</button>
     {:else if step === 3}
-      <button class="primary" onclick={next}>{ready ? "Next" : "Next (it keeps going)"}</button>
+      <button class="primary" onclick={next}>{ready ? "Next" : "Next (the download keeps going)"}</button>
     {:else}
       {#if !connected}<button class="ghost" onclick={onfinish}>Skip</button>{/if}
       <button class="primary" onclick={onfinish}>Finish: go to For You</button>
     {/if}
   </div>
-  <p class="why" id="wizard-why">{step === 1 ? blocker : step === 2 && !draft.issues.length ? "Choose at least one issue." : ""}</p>
+  <p class="why" id="wizard-why" role="status">{why}</p>
 </section>
 
 <style>
@@ -252,9 +256,12 @@
     h1 {
       font-size: 22px;
     }
+    /* Full width on its own line, after Back/Skip: drawn in the order it is tabbed. */
     .actions .primary {
       flex: 1 1 100%;
-      order: -1;
+    }
+    .grow {
+      display: none;
     }
   }
 </style>
