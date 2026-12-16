@@ -13,14 +13,14 @@
   type Props = {
     slug: string;
     /** The place whose bills it tunes (a state code, or usa for Congress). */
-    state: string;
+    place: string;
     stateName: string;
     /** Whether Claude Desktop or Claude Code has Govbot connected (for the copied request's line). */
     claude: boolean;
   };
-  let { slug, state, stateName, claude }: Props = $props();
+  let { slug, place, stateName, claude }: Props = $props();
 
-  const run = $derived<Run | undefined>(improveRuns.byKey[runKey(slug, state)]);
+  const run = $derived<Run | undefined>(improveRuns.byKey[runKey(slug, place)]);
   let now = $state(Date.now());
   let busy = $state(false);
   let note = $state("");
@@ -45,7 +45,7 @@
       busy = false;
     }
   }
-  const copy = () => act(async () => (note = await copyRequest({ slug, state, stateName, claude })));
+  const copy = () => act(async () => (note = await copyRequest({ slug, state: place, stateName, claude })));
   const again = (r: Run) => act(() => startRun(r.slug, r.state, r.label));
 </script>
 
@@ -59,12 +59,21 @@
       {/if}
     </div>
 
-    {#if run.lines.length}
+    {#snippet steps(r: Run)}
       <ol class="lines" aria-label="Progress">
-        {#each run.lines as l, i (i)}
-          <li class:last={run.status === "running" && i === run.lines.length - 1}>{l.text}</li>
+        {#each r.lines as l, i (i)}
+          <li class:last={r.status === "running" && i === r.lines.length - 1}>{l.text}</li>
         {/each}
       </ol>
+    {/snippet}
+    {#if run.status === "running"}
+      {#if run.lines.length}{@render steps(run)}{/if}
+    {:else if run.lines.length}
+      <!-- Done: the steps fold away so the answer is what shows. -->
+      <details class="done-steps">
+        <summary>What Claude did ({run.lines.length} steps{run.ended ? `, ${took(run.ended - run.started)}` : ""})</summary>
+        {@render steps(run)}
+      </details>
     {/if}
     {#if run.status === "running"}
       <p class="sub" role="status">{run.lines.length ? "Working… Scoring a whole state takes a few minutes; you can leave this page." : "Starting Claude Code…"}</p>
@@ -166,6 +175,13 @@
   .lines li {
     margin: 2px 0;
     overflow-wrap: anywhere;
+  }
+  .done-steps {
+    margin-top: 8px;
+  }
+  .done-steps summary {
+    cursor: pointer;
+    color: var(--gb-link);
   }
   .lines li.last {
     font-weight: 600;

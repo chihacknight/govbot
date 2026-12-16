@@ -8,8 +8,10 @@
 //! - only the govbot MCP server, started from our own config (`--strict-mcp-config`), and of its
 //!   tools only the two read ones in [`ALLOWED_TOOLS`] (`--permission-mode dontAsk` refuses
 //!   everything else instead of asking; [`DENIED_TOOLS`] names the writing ones besides);
-//! - no settings, hooks or plugins of the person's own (`--setting-sources ""`), no session
-//!   saved, and a working folder of its own (no CLAUDE.md or `.mcp.json` from the workspace).
+//! - an environment of its own (an allowlist, [`passed`]: no `GH_TOKEN` or web view token);
+//! - no settings or hooks of the person's own (`--setting-sources ""`, `--restricted`), no
+//!   session saved, and a working folder of its own (no CLAUDE.md or `.mcp.json` from the
+//!   workspace). (`--safe-mode` would go further but also drops our MCP server.)
 //!
 //! It can't save. The definition the app offers is the one Claude last measured with its
 //! judgements (read from the stream, so the numbers shown are the tool's, not the model's), and
@@ -91,6 +93,9 @@ pub fn claude_args(mcp_config: &str) -> Vec<String> {
         "dontAsk",
         "--setting-sources",
         "",
+        // Also no code-running built-ins even if a later default adds one, and no
+        // bypassPermissions.
+        "--restricted",
         "--no-session-persistence",
         "--disable-slash-commands",
         "--max-budget-usd",
@@ -117,12 +122,21 @@ fn mcp_config() -> String {
     json!({ "mcpServers": { crate::SERVER_NAME: { "command": mcp, "args": [], "env": env } } }).to_string()
 }
 
-/// Environment variables the run must not inherit: the web view's token, anything FEC (the
-/// key lives in a file today; this keeps a future variable out too), and Claude Code's own
-/// marker for "inside another session", which would stop it from starting.
-pub fn withheld(name: &str) -> bool {
+/// Environment variables the run gets: an allowlist, so tokens in the app's own environment
+/// (`GH_TOKEN`, the web view's `GOVBOT_WEB_TOKEN`, an FEC key if one were ever set there) never
+/// reach Claude Code or the MCP server it starts. Kept: what finds the home folder, programs,
+/// language and temp folders (Windows' too), proxies and certificates, and what Claude Code signs
+/// in with (`ANTHROPIC_*`, its OAuth token and config folder, Bedrock / Vertex settings).
+pub fn passed(name: &str) -> bool {
+    const EXACT: [&str; 27] = [
+        "HOME", "USER", "LOGNAME", "LANG", "LANGUAGE", "TZ", "TMPDIR", "TEMP", "TMP", "SHELL",
+        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
+        "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+        "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN",
+    ];
+    const PREFIXES: [&str; 8] = ["LC_", "XDG_", "ANTHROPIC_", "CLAUDE_CODE_USE_", "AWS_", "GOOGLE_", "CLOUD_ML_", "VERTEX_"];
     let up = name.to_ascii_uppercase();
-    up.starts_with("GOVBOT_WEB_") || up.contains("FEC") || up == "CLAUDECODE"
+    EXACT.contains(&up.as_str()) || PREFIXES.iter().any(|p| up.starts_with(p))
 }
 
 /// The request. Only the issue's name, its label and the place go in: Claude reads the current
@@ -413,6 +427,8 @@ impl Parser {
         let Ok(ev) = serde_json::from_str::<Value>(raw.trim()) else { return vec![] };
         match ev["type"].as_str() {
             Some("system") if ev["subtype"] == "init" => self.init(&ev),
+            // Claude Code's own stand-in messages ("Not logged in") repeat the result's error.
+            Some("assistant") if ev["message"]["model"] == "<synthetic>" => vec![],
             Some("assistant") => ev["message"]["content"].as_array().into_iter().flatten().filter_map(|c| self.said(c)).collect(),
             Some("user") => ev["message"]["content"].as_array().into_iter().flatten().filter_map(|c| self.answered(c)).collect(),
             Some("result") => {
@@ -671,9 +687,10 @@ fn work(ctx: &Arc<jobs::Ctx>, slug: &str, state: &str, label: &str) -> Result<St
     std::fs::write(&config, mcp_config()).map_err(|e| format!("couldn't write {}: {e}", config.display()))?;
     let mut c = command(&claude);
     c.args(claude_args(&config.to_string_lossy())).current_dir(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    for (k, _) in std::env::vars_os() {
-        if withheld(&k.to_string_lossy()) {
-            c.env_remove(&k);
+    c.env_clear().env("PATH", crate::login_path());
+    for (k, v) in std::env::vars_os() {
+        if passed(&k.to_string_lossy()) {
+            c.env(k, v);
         }
     }
     #[cfg(unix)]
@@ -1005,6 +1022,9 @@ mod tests {
     #[test]
     fn failures_say_what_to_do() {
         let login = json!({ "type": "result", "subtype": "success", "is_error": true, "api_error": "no_credential", "result": "Not logged in · Please run /login" });
+        let mut p = Parser::new("Housing", "Illinois");
+        let said = json!({ "type": "assistant", "message": { "model": "<synthetic>", "content": [{ "type": "text", "text": "Not logged in · Please run /login" }] } });
+        assert!(p.feed(&said.to_string()).is_empty(), "the stand-in message isn't shown twice");
         assert_eq!(classify(&login).kind, "login");
         let quota = json!({ "type": "result", "subtype": "success", "is_error": true, "result": "Claude AI usage limit reached|1765000000" });
         assert_eq!(classify(&quota).kind, "quota");
@@ -1043,6 +1063,7 @@ mod tests {
         assert_eq!(after("--setting-sources"), "");
         assert_eq!(after("--output-format"), "stream-json");
         assert!(a.contains(&"--strict-mcp-config".to_string()));
+        assert!(a.contains(&"--restricted".to_string()));
         assert!(a.contains(&"--no-session-persistence".to_string()));
         let denied = after("--disallowedTools");
         for t in ["mcp__govbot__save_topic_definition", "Bash", "WebFetch", "Write", "Edit"] {
@@ -1059,11 +1080,11 @@ mod tests {
         assert!(p.contains("topic name \"housing\"") && p.contains("Illinois (jurisdiction \"il\")"));
         assert!(p.contains("can't save"));
         assert!(!p.to_lowercase().contains("fec"));
-        for name in ["GOVBOT_WEB_TOKEN", "FEC_API_KEY", "GOVBOT_FEC_KEY", "CLAUDECODE"] {
-            assert!(withheld(name), "{name}");
+        for name in ["GOVBOT_WEB_TOKEN", "FEC_API_KEY", "GOVBOT_FEC_KEY", "CLAUDECODE", "GH_TOKEN", "GITHUB_TOKEN", "OPENAI_API_KEY", "GOVBOT_WORKSPACE"] {
+            assert!(!passed(name), "{name} must not reach Claude Code");
         }
-        for name in ["HOME", "PATH", "ANTHROPIC_API_KEY", "GOVBOT_WORKSPACE"] {
-            assert!(!withheld(name), "{name}");
+        for name in ["HOME", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "LC_ALL", "SystemRoot", "HTTPS_PROXY"] {
+            assert!(passed(name), "{name}");
         }
     }
 

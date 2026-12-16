@@ -110,7 +110,7 @@
             <button class="ghost sm" type="button" onclick={() => improve(v.slug)} aria-label={`Improve tagging for ${v.label}`}>Improve tagging</button>
             <span class="done" role="status">{done?.slug === v.slug ? done.line : ""}</span>
           </div>
-          <ImproveRun slug={v.slug} state={code} {stateName} {claude} />
+          <ImproveRun slug={v.slug} place={code} {stateName} {claude} />
         </li>
       {/each}
     </ul>

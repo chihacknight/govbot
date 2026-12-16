@@ -40,8 +40,8 @@
           <span class="chip">{chipText(slug)}</span>
           <button class="link" type="button" onclick={() => improve(slug)} aria-label={`Improve tagging quality for ${chipText(slug)}`}>Improve tagging quality</button>
           <span class="done" role="status">{done?.slug === slug ? done.line : ""}</span>
-          <ImproveRun {slug} state={code} {stateName} {claude} />
-          {#if code !== "usa"}<ImproveRun {slug} state="usa" stateName="Congress" {claude} />{/if}
+          <ImproveRun {slug} place={code} {stateName} {claude} />
+          {#if code !== "usa"}<ImproveRun {slug} place="usa" stateName="Congress" {claude} />{/if}
         </li>
       {/each}
     </ul>
