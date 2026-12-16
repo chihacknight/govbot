@@ -531,7 +531,7 @@ const GENERIC: &[&str] = &[
     "including", "increase", "increasing", "issues", "keep", "keeping", "lower", "higher", "price", "prices", "cost", "costs", "laws", "limit", "limits", "making", "money", "national", "need", "needs", "neighborhood", "neighborhoods", "other", "people",
     "plans", "policies", "policy", "prevent", "preventing", "prevention", "program", "programs", "protect", "protected", "protecting", "protection", "protections", "protects", "provide", "providing",
     "public", "reduce", "reducing", "reform", "reforms", "regarding", "related", "require", "requirements", "requiring", "right", "rights", "rules", "safety", "security", "services", "should", "state",
-    "states", "strengthen", "strengthening", "stuff", "support", "supporting", "system", "systems", "their", "there", "these", "things", "those", "under", "where", "which", "while", "would", "young",
+    "small", "states", "strengthen", "strengthening", "stuff", "support", "supporting", "system", "systems", "their", "there", "these", "things", "those", "under", "where", "which", "while", "would", "young",
 ];
 
 /// Short nouns that are specific enough to keep although they are under five letters.
@@ -583,6 +583,13 @@ fn singular(w: &str) -> String {
     let n = w.len();
     if n < 4 || !w.ends_with('s') || w.ends_with("ss") {
         return w.to_string();
+    }
+    // "communities" -> "community", "families" -> "family" (not "species", "series", "movies").
+    if w == "species" || w == "series" {
+        return w.to_string();
+    }
+    if n > 4 && w.ends_with("ies") && !["movies", "cookies", "rookies"].contains(&w) {
+        return format!("{}y", &w[..n - 3]);
     }
     let es = n > 4 && w.ends_with("es");
     let stem_es = if es { &w[..n - 2] } else { "" };
@@ -705,7 +712,13 @@ mod tests {
         assert_eq!(kws("taxes"), vec!["tax"]);
         assert_eq!(kws("buses"), vec!["bus"]);
         assert_eq!(kws("guns in schools"), vec!["gun", "school"]);
-        assert_eq!(kws("taxes on small businesses"), vec!["tax", "small", "business"]);
+        // "small" describes any business or bill: not a keyword on its own.
+        assert_eq!(kws("taxes on small businesses"), vec!["tax", "business"]);
+        // -ies reads back to -y, so "communities" is the generic "community" and "families" is "family".
+        assert_eq!(kws("communities"), Vec::<String>::new());
+        assert_eq!(kws("families and communities"), vec!["family"]);
+        assert_eq!(kws("species and series"), vec!["species", "series"]);
+        assert_eq!(super::singular("movies"), "movie");
         assert_eq!(kws("houses and churches"), vec!["house", "church"]);
         assert_eq!(kws("glass classes"), vec!["glass", "class"]);
     }
