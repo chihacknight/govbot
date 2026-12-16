@@ -270,4 +270,20 @@
     margin: 8px 0 0;
     font-size: 13px;
   }
+  @media (max-width: 600px) {
+    .cat {
+      flex-wrap: wrap;
+      align-items: flex-start;
+    }
+    .cat-body {
+      flex: 1 1 100%;
+    }
+    .cat-actions {
+      flex: 1 1 100%;
+      flex-wrap: wrap;
+    }
+    .cat-actions :global(button) {
+      flex: 1 1 auto;
+    }
+  }
 </style>

@@ -1889,4 +1889,44 @@
     flex-basis: 100%;
     margin: 0;
   }
+  /* Phones: Settings gives every row the full width. The page and card padding shrink, the
+     state grid never asks for more than the screen, and each tile's buttons wrap onto their
+     own full-width line under the text instead of squeezing it. */
+  @media (max-width: 600px) {
+    main {
+      padding: 20px 14px 40px;
+    }
+    .section-head h2 {
+      font-size: 24px;
+    }
+    .card {
+      padding: 16px 14px;
+    }
+    .cards {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+    }
+    .card-head {
+      flex-wrap: wrap;
+    }
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .tile-row {
+      flex-wrap: wrap;
+    }
+    .tile-body {
+      flex: 1 1 0;
+    }
+    .tile-actions {
+      flex: 1 1 100%;
+      flex-wrap: wrap;
+    }
+    .tile-actions :global(button) {
+      flex: 1 1 auto;
+    }
+    .other .tile-row {
+      padding-left: 0;
+    }
+  }
 </style>
