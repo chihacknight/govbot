@@ -425,20 +425,24 @@
   }
   // The setup's generation: see the note at the top.
   let gen = 0;
-  /** Stop everything running for the current setup: it finishes without writing or showing. */
-  function stopWork() {
+  /** Stop everything running for the current setup: it finishes without writing or showing.
+   *  `cancel`: also stop the app's scoring and audits (they're for a setup that's gone). */
+  function stopWork(cancel = true) {
     gen++;
     auditRun++;
     auditing = false;
     refreshing = false;
     checking = false;
     resetCongress();
-    void invoke("my_cancel").catch(() => {});
+    if (cancel) void invoke("my_cancel").catch(() => {});
   }
   /** Show the dashboard for `draft`. `fresh`: its bills were just scored, so the definitions
-   *  check can be skipped. */
+   *  check can be skipped. A returning visit (not fresh) stops nothing in the app: the audit
+   *  running for this same setup (started by the last page load, or by another phone or tab on
+   *  the web view) is the work this visit asks for, so it attaches to it instead of killing it
+   *  and starting the count over. */
   function finish(fresh: boolean) {
-    stopWork();
+    stopWork(fresh);
     forgetError = "";
     const m: Mine = { ...draft, lastViewed: new Date().toISOString() };
     localStorage.setItem(MINE_KEY, JSON.stringify(m));

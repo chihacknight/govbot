@@ -101,6 +101,38 @@ pub struct Ctx {
     /// When the current step began (the estimate is measured from here).
     phase: Mutex<Instant>,
     last_emit: Mutex<Instant>,
+    counter: Mutex<Counter>,
+}
+
+/// Keeps a step's counts from going backwards. A CLI that counts in parts with the same words
+/// ("Counting roll calls: 13252/13252", then "Counting roll calls: 1/20757" for Congress) would
+/// look like the work starting over; its parts are added up instead (1/20757 there shows as
+/// 13253/34009).
+#[derive(Default)]
+struct Counter {
+    step: usize,
+    label: String,
+    /// The parts already finished: their counts and totals, added up.
+    base: (u64, u64),
+    /// The last raw count of this part.
+    last: (u64, u64),
+}
+
+impl Counter {
+    /// The counts to show for a raw "done/total" read from a line of the step `step`.
+    fn add(&mut self, step: usize, line: &str, done: u64, total: u64) -> (u64, u64) {
+        // The words of the line, without its numbers: the same words are the same counter.
+        let label = line.chars().filter(|c| c.is_alphabetic() || c.is_whitespace()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+        if step != self.step || label != self.label {
+            *self = Counter { step, label, ..Counter::default() };
+        } else if done < self.last.0 {
+            // The same counter from the start again: the next part.
+            self.base.0 += self.last.1.max(self.last.0);
+            self.base.1 += self.last.1;
+        }
+        self.last = (done, total);
+        (self.base.0 + done, self.base.1 + total)
+    }
 }
 
 struct Rec {
@@ -198,6 +230,7 @@ impl Ctx {
                 j.counts = None;
             }
             if let Some((done, total)) = counts_in(&line) {
+                let (done, total) = self.counter.lock().unwrap_or_else(|e| e.into_inner()).add(j.step, &line, done, total);
                 j.counts = Some(Counts { done, total: Some(total), unit: unit_in(&line) });
             }
             if let Some(done) = bytes_in(&line) {
@@ -361,6 +394,7 @@ where
             children: Mutex::new(Vec::new()),
             phase: Mutex::new(Instant::now()),
             last_emit: Mutex::new(Instant::now()),
+            counter: Mutex::new(Counter::default()),
         });
         let job = Job {
             id,
@@ -500,6 +534,35 @@ mod tests {
 
     fn spec(key: &str) -> Spec {
         Spec { kind: "audit", key: key.into(), title: "t".into(), tab: "home", journey_id: Some("first-run".into()), steps: vec!["One", "Two"], retry: None }
+    }
+
+    #[test]
+    fn a_counter_that_starts_again_for_its_next_part_adds_up_instead_of_going_back() {
+        let mut c = Counter::default();
+        assert_eq!(c.add(1, "Counting roll calls: 1/13252 bills (0%)", 1, 13252), (1, 13252));
+        assert_eq!(c.add(1, "Counting roll calls: 13252/13252 bills (100%)", 13252, 13252), (13252, 13252));
+        // Congress: the same words from 1 again.
+        assert_eq!(c.add(1, "Counting roll calls: 1/20757 bills (0%)", 1, 20757), (13253, 34009));
+        // A part that ended short of its total still moves the next one past all of it.
+        assert_eq!(c.add(1, "Counting roll calls: 19790/20757 bills (95%)", 19790, 20757), (33042, 34009));
+        assert_eq!(c.add(1, "Counting roll calls: 1/26244 bills (0%)", 1, 26244), (34010, 60253));
+        // Other words, or another step: a new counter.
+        assert_eq!(c.add(1, "Resolving deltas: 3/40", 3, 40), (3, 40));
+        assert_eq!(c.add(2, "Resolving deltas: 1/40", 1, 40), (1, 40));
+    }
+
+    #[test]
+    fn a_job_counting_in_parts_never_shows_a_smaller_count() {
+        let mut seen = Vec::new();
+        run_with(None, spec("test:parts"), |ctx| {
+            for line in ["Two: 5/10", "Two: 10/10", "Two: 2/10", "Two: 9/10"] {
+                ctx.line(line);
+                seen.push(state_of("test:parts").counts.unwrap().done);
+            }
+            Ok(String::new())
+        })
+        .unwrap();
+        assert_eq!(seen, vec![5, 10, 12, 19]);
     }
 
     fn state_of(id_key: &str) -> Job {

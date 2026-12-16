@@ -148,3 +148,16 @@ test("Cancel is offered only for running work that can stop", async () => {
   assert.ok(!canCancel(job({ state: "running", cancellable: false })), "removing data can't be cut off");
   assert.ok(!canCancel(job({ state: "done" })));
 });
+
+test("an older view of a job never replaces a newer one (the web view's reconnect)", async () => {
+  const { isStale } = await import("../src/jobs.ts");
+  const job = (over) => ({ id: "j9", key: "audit:il|1", state: "running", step: 1, counts: { done: 500, total: 1000, unit: "bills" }, ...over });
+  const had = job({});
+  assert.equal(isStale(had, job({ counts: { done: 400, total: 1000, unit: "bills" } })), true, "a smaller count, same step");
+  assert.equal(isStale(had, job({ step: 0, counts: { done: 900, total: 900, unit: "" } })), true, "an earlier step");
+  assert.equal(isStale(had, job({ counts: { done: 600, total: 1000, unit: "bills" } })), false);
+  assert.equal(isStale(had, job({ state: "done" })), false);
+  assert.equal(isStale(job({ state: "done" }), had), true, "ended jobs don't run again");
+  assert.equal(isStale(had, job({ id: "j10", counts: { done: 1, total: 1000, unit: "bills" } })), false, "a new job is news");
+  assert.equal(isStale(undefined, had), false);
+});
