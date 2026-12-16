@@ -61,7 +61,9 @@
     void to(step + 1);
   }
   // Opened (a first run, or For You's button): focus the step's heading, so it is read out.
-  onMount(() => heading?.focus({ preventScroll: true }));
+  onMount(() => {
+    requestAnimationFrame(() => heading?.focus({ preventScroll: true }));
+  });
 
   const ready = $derived(!!you.mine && !you.getting);
   const summary = $derived(
