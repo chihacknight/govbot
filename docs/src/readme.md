@@ -52,8 +52,8 @@
 </div>
 <div class="gl-pcard">
 <h3 class="gl-h3">Track the issues you care about</h3>
-<p class="gl-p">For activists and organizers: follow bills by topic and get an update every time one moves. Our social media trackers do this for 13 topics, posting each new bill on Bluesky, Threads, Instagram and X.</p>
-<div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="made-with/">See the trackers</a><a class="gl-btn gl-btn-ghost" href="https://bsky.app/profile/govboteducation.bsky.social" target="_blank" rel="noopener">Follow on Bluesky ↗</a></div>
+<p class="gl-p">For activists and organizers: follow bills by topic and get an update every time one moves. Our social media trackers do this for several topics, posting each new bill on Bluesky, Threads, Instagram and X.</p>
+<div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="https://socialmediatracker.getgovbot.org/" target="_blank" rel="noopener">See the trackers ↗</a><a class="gl-btn gl-btn-ghost" href="https://bsky.app/profile/govboteducation.bsky.social" target="_blank" rel="noopener">Follow on Bluesky ↗</a></div>
 </div>
 <div class="gl-pcard">
 <h3 class="gl-h3">Build civic websites</h3>
