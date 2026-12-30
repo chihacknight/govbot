@@ -12,11 +12,13 @@ import contextlib
 import io
 import json
 import os
+import re
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from handlers import bill as H
 from postprocessors.cleanup_placeholders import cleanup_placeholders
 from utils import bill_guards as G
 from utils.io_utils import load_json_files
@@ -194,6 +196,67 @@ class EveryBillEveryNight(Nights):
         self.night(bill(), bill("HB70"))
         self.assertEqual(self.snapshot(), before)
         self.assertEqual((self.bill_dir() / "metadata.json").stat().st_mtime_ns, mtime)
+
+
+class ContentStamp(Nights):
+    """_processing.content_latest_update: a field the substance builder reads changed (handlers/bill.py,
+    CONTENT_FIELDS), with or without a new action. Extract rebuilds the bill's substance.jsonl when it moves."""
+
+    DOC = [{"note": "Committee Report SCR 24-4", "links": [{"url": "https://x/HB69/scr.pdf"}]}]
+
+    def test_a_new_document_with_no_new_action_stamps_the_bill(self):
+        # MP HB 24-1: the fix adds committee reports, no new action
+        self.night(bill())
+        before = self.meta()["_processing"]
+        self.night(bill(documents=self.DOC))
+        after = self.meta()["_processing"]
+        self.assertIn("content_latest_update", after)
+        self.assertEqual(after["logs_latest_update"], before["logs_latest_update"])  # its meaning is unchanged
+        self.assertEqual(len(self.log()), 1)
+
+    def test_each_field_the_builder_reads_stamps(self):
+        changes = {"title": "A bill, corrected", "other_titles": [{"title": "Short title"}], "subject": ["Tax"],
+                   "abstracts": [{"abstract": "A summary", "note": ""}], "citations": [{"citation": "27:25-27"}],
+                   "versions": bill()["versions"] + [{"note": "Amended", "links": [{"url": "https://x/2.pdf"}]}],
+                   "documents": self.DOC}
+        self.assertEqual(set(changes), set(H.CONTENT_FIELDS))
+        bills = [bill(f"HB{n}") for n in range(len(changes))]
+        self.night(*bills)
+        self.night(*[dict(b, **{f: v}) for b, (f, v) in zip(bills, changes.items())])
+        for n in range(len(changes)):
+            self.assertIn("content_latest_update", self.meta(f"HB{n}")["_processing"], list(changes)[n])
+
+    def test_a_new_bill_and_an_unchanged_bill_get_no_stamp(self):
+        # the first night after this was added: no bill has the stamp, none gets it, nothing is rebuilt
+        self.night(bill())
+        self.assertNotIn("content_latest_update", self.meta()["_processing"])
+        self.night(bill())
+        self.assertNotIn("content_latest_update", self.meta()["_processing"])
+
+    def test_an_unchanged_night_after_a_change_writes_nothing(self):
+        self.night(bill())
+        self.night(bill(documents=self.DOC))
+        before = self.snapshot()
+        self.night(bill(documents=self.DOC))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_field_the_builder_doesnt_read_gets_no_stamp(self):
+        self.night(bill())
+        self.night(bill(sponsorships=[{"name": "Rep. B", "primary": True}], extras={"x": 1}))
+        self.assertNotIn("content_latest_update", self.meta()["_processing"])
+
+    def test_a_field_kept_by_the_guard_is_no_change(self):
+        self.night(bill(documents=self.DOC))
+        self.night(bill(documents=[]))  # scraper lost it tonight: last night's stays
+        self.assertNotIn("content_latest_update", self.meta()["_processing"])
+
+    def test_the_list_is_what_the_builder_reads(self):
+        src = (Path(__file__).resolve().parents[1] / "substance" / "build.py").read_text()
+        reads = set(re.findall(r'md\.get\("([a-z_]+)"', src))
+        loop = re.search(r'for fname in \(([^)]*)\)', src).group(1)
+        reads |= set(re.findall(r'"([a-z_]+)"', loop))
+        reads -= {"_processing", "identifier"}  # format's own stamps; the bill's folder
+        self.assertEqual(reads, set(H.CONTENT_FIELDS))
 
 
 class KeepNonEmpty(Nights):

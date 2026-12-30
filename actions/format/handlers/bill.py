@@ -5,7 +5,7 @@ from utils.file_utils import (
     format_timestamp,
     validate_required_field,
 )
-from utils.bill_guards import BillGuards
+from utils.bill_guards import BillGuards, is_empty
 from utils.log_jsonl import action_key, action_line, append_actions, find_rewordings, raw_action_key
 from utils.timestamp_tracker import (
     LatestTimestamps,
@@ -20,6 +20,23 @@ from utils.processing_tracker import (
     get_current_date,
 )
 from utils.path_utils import build_bill_path
+
+
+# The metadata.json fields the substance builder (actions/substance/build.py) reads. A change to any of them
+# changes the bill's substance.jsonl, so it bumps _processing.content_latest_update, which extract's skip check
+# compares with the one it recorded at the bill's last extraction (text_extraction_from_content_update).
+# test_bill_nightly.py checks this list against build.py. Sponsorships and extras aren't here: the builder
+# doesn't read them (add a field here when it starts to; that rebuilds only the bills whose field changes).
+CONTENT_FIELDS = ("title", "other_titles", "subject", "abstracts", "citations", "versions", "documents")
+
+
+def content_changed(previous: dict[str, Any], data: dict[str, Any]) -> list[str]:
+    """The CONTENT_FIELDS whose value differs between the bill's metadata.json and tonight's bill (after the
+    guards). Missing, None and empty count as the same."""
+    return [
+        f for f in CONTENT_FIELDS
+        if (None if is_empty(previous.get(f)) else previous.get(f)) != (None if is_empty(data.get(f)) else data.get(f))
+    ]
 
 
 def _update_actions_watermark(
@@ -190,6 +207,15 @@ def handle_bill(
         # tamara-notes/processes/dream-list.md item 2).
         if logged:
             data["_processing"]["logs_latest_update"] = get_current_timestamp()
+
+        # A second stamp, for what the substance builder reads: "the last time a field substance.jsonl is built
+        # from changed" (CONTENT_FIELDS), with or without a new action. A scraper fix that only adds documents,
+        # versions or titles bumps it, so extract rebuilds the bill. A bill gets it only on a real change: the
+        # first night after this was added stamps nothing, and rebuilds nothing.
+        changed = content_changed(existing_metadata, data)
+        if changed:
+            data["_processing"]["content_latest_update"] = get_current_timestamp()
+            print(f"   📝 {bill_identifier}: substance fields changed: {', '.join(changed)}")
     else:
         # New bill: process all actions
         _record_new_bill_seen(latest_timestamps)
