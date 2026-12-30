@@ -35,7 +35,7 @@ jobs:
             "report-publisher:actions/report-publisher"
             "pipeline-manager:actions/pipeline-manager"
             "govbot:actions/govbot actions/pipeline-manager/jurisdictions.yml actions/pipeline-manager/archive-repos.json"
-            "format:actions/format"
+            "format:actions/format actions/substance/build.py"
             "scrape:actions/scrape"
             "state-auditor:actions/state-auditor actions/pipeline-manager/jurisdictions.py"
             "extract:actions/extract"

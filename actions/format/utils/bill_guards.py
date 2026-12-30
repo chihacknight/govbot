@@ -117,6 +117,10 @@ class BillGuards:
             self.kept = {}
         self.had: Counter = Counter()
         self.lost: Counter = Counter()  # also the bills kept tonight, per field
+        # Not a guard: each bill's substance-field digests and content_latest_update as they were before tonight's
+        # run, set when the bill is first handled tonight (handlers/bill.py), so a second copy of the bill in the
+        # same scrape is compared with the same baseline
+        self.content_before: dict[str, tuple] = {}
 
     def keep_nonempty(self, bill_key: str, previous: dict[str, Any], data: dict[str, Any]) -> list[str]:
         """Guard (a), in place on `data` (tonight's bill). Returns the fields kept

@@ -222,7 +222,8 @@ class SaveScript(unittest.TestCase):
                              "README.md": "# Florida: 2027 Regular Session\n\nMore words.\n"})
         ours = json.loads((self.ws / md).read_text())
         ours["_processing"] = {"text_extraction_latest_update": "2027-02-02T00:00:00Z",
-                               "text_extraction_from_logs_update": "2027-01-20T00:00:00Z"}
+                               "text_extraction_from_logs_update": "2027-01-20T00:00:00Z",
+                               "text_extraction_from_content_update": "2027-01-25T00:00:00Z"}
         write(self.ws / md, json.dumps(ours, indent=2))
         write(self.ws / BILLS / "HB1" / "substance.jsonl", '{"ours": 1}\n')
         self.assertEqual(git(self.ws, "rev-parse", "--is-shallow-repository"), "true")
@@ -232,7 +233,8 @@ class SaveScript(unittest.TestCase):
         self.assertEqual(got["title"], "A retitled bill")
         self.assertEqual(got["_processing"], {"logs_latest_update": "2027-02-01T00:00:00Z",
                                               "text_extraction_latest_update": "2027-02-02T00:00:00Z",
-                                              "text_extraction_from_logs_update": "2027-01-20T00:00:00Z"})
+                                              "text_extraction_from_logs_update": "2027-01-20T00:00:00Z",
+                                              "text_extraction_from_content_update": "2027-01-25T00:00:00Z"})
         self.assertEqual(self.repo.show("main", f"{BILLS}/HB1/substance.jsonl"), b'{"ours": 1}\n')
         self.assertIn(b"More words.", self.repo.show("main", "README.md"))
         self.assertEqual(git(self.ws, "rev-parse", "--is-shallow-repository"), "false")  # main's history fetched
@@ -587,6 +589,36 @@ class EndToEnd(unittest.TestCase):
         got = json.loads(self.repo.show("main", f"{BILLS}/HB1/metadata.json"))["_processing"]
         self.assertEqual(got["text_extraction_from_logs_update"], "2020-01-01T00:00:00Z")
 
+    def test_a_new_version_with_no_new_action_is_extracted(self):
+        # a scraper fix adds a version and no action: format bumps content_latest_update only
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        got = json.loads(self.repo.show("main", f"{BILLS}/HB1/metadata.json"))["_processing"]
+        self.assertEqual(got["text_extraction_from_content_update"], "")
+        fmt = self.repo.checkout("format")
+        md = fmt / BILLS / "HB1" / "metadata.json"
+        d = json.loads(md.read_text())
+        d["versions"].append({"note": "Amended", "date": "2027-02-01",
+                              "links": [{"url": f"{self.site.url}/HB1-v2.xml", "media_type": "text/xml"}]})
+        d["_processing"]["content_latest_update"] = "2027-02-01T10:00:00Z"
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(fmt, "commit", "-qam", "format: HB1 gained a version, no new action")
+        git(fmt, "push", "-q", "origin", "main")
+        git(self.ws, "pull", "-q", "--no-rebase", "origin", "main")
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertIn("HB1: Bill's data changed with no new action since last extraction - processing", out)
+        self.assertIn("HB2: Already extracted - skipping", out)
+        self.assertEqual(self.site.asked.count("/HB1-v2.xml"), 1)
+        self.assertIn(b"HB1-v2", self.repo.show("main", f"{BILLS}/HB1/substance.jsonl"))
+        got = json.loads(self.repo.show("main", f"{BILLS}/HB1/metadata.json"))["_processing"]
+        self.assertEqual(got["text_extraction_from_content_update"], "2027-02-01T10:00:00Z")
+        self.assertEqual(got["content_latest_update"], "2027-02-01T10:00:00Z")  # format's, untouched
+        main = git(self.repo.bare, "rev-parse", "main")
+        rc, out, last = self.extract()  # and then it's done: nothing rebuilt, nothing pushed
+        self.assertIn("HB1: Already extracted - skipping", out)
+        self.assertEqual(git(self.repo.bare, "rev-parse", "main"), main)
+
     def test_a_run_killed_during_a_flush_saves_no_stamp(self):
         # stamps reach main only with their bills' substance.jsonl
         hang = self.root / "hanging-builder"
@@ -668,6 +700,39 @@ class SkipCheck(unittest.TestCase):
         self.assertTrue(self.skips({"logs_latest_update": "2027-01-10T09:00:00Z", **stamp,
                                     "text_extraction_from_logs_update": "2027-01-10T08:00:00Z"}, two_branch=False))
 
+    def test_content_changed(self):
+        stamp = {"logs_latest_update": "2027-01-10T09:00:00Z", "text_extraction_latest_update": "2027-01-10T10:00:00Z",
+                 "text_extraction_from_logs_update": "2027-01-10T09:00:00Z"}
+        # never stamped by format, extracted before the stamp existed: not rebuilt for it
+        self.assertTrue(self.skips(stamp))
+        self.assertTrue(self.skips({**stamp, "text_extraction_from_content_update": ""}))
+        # format stamped a change: rebuilt, whether the extraction recorded no stamp or another one
+        self.assertFalse(self.skips({**stamp, "content_latest_update": "2027-01-11T09:00:00Z"}))
+        self.assertFalse(self.skips({**stamp, "content_latest_update": "2027-01-11T09:00:00Z",
+                                     "text_extraction_from_content_update": "2027-01-10T09:00:00Z"}))
+        # the one extracted
+        self.assertTrue(self.skips({**stamp, "content_latest_update": "2027-01-11T09:00:00Z",
+                                    "text_extraction_from_content_update": "2027-01-11T09:00:00Z"}))
+        # extracted under the clock rule (no logs version recorded): the content stamp still counts
+        clock = {k: v for k, v in stamp.items() if k != "text_extraction_from_logs_update"}
+        self.assertFalse(self.skips({**clock, "content_latest_update": "2027-01-11T09:00:00Z"}))
+        # the old layout never reads it
+        os.remove(self.bill / "substance.jsonl")
+        write(self.bill / "files" / "a_extracted.txt", "words")
+        self.assertTrue(self.skips({**stamp, "content_latest_update": "2027-01-11T09:00:00Z"}, two_branch=False))
+
+    def test_unavailable_and_content_changed(self):
+        recent = datetime.utcnow().isoformat() + "Z"
+        mark = lambda **v: {"logs_latest_update": "2020-01-10T09:00:00Z", "text_extraction_unavailable":
+                            {"reason": "dead link", "checked_at": recent, "from_logs_update": "2020-01-10T09:00:00Z", **v}}
+        self.assertTrue(self.skips(mark()))
+        self.assertFalse(self.skips({**mark(), "content_latest_update": "2027-01-11T09:00:00Z"}))
+        self.assertTrue(self.skips({**mark(from_content_update="2027-01-11T09:00:00Z"),
+                                    "content_latest_update": "2027-01-11T09:00:00Z"}))
+        old_mark = {"logs_latest_update": "2020-01-10T09:00:00Z",
+                    "text_extraction_unavailable": {"reason": "dead link", "checked_at": recent}}
+        self.assertFalse(self.skips({**old_mark, "content_latest_update": "2027-01-11T09:00:00Z"}))
+
     def test_unavailable(self):
         recent = datetime.utcnow().isoformat() + "Z"
         mark = lambda **v: {"text_extraction_unavailable": {"reason": "dead link", "checked_at": recent, **v}}
@@ -687,6 +752,7 @@ class SkipCheck(unittest.TestCase):
             mark_bill_unavailable(md, "dead link", "2027-01-01T00:00:00Z", *([None] if two_branch else []))
             got = json.loads(md.read_text())["_processing"]["text_extraction_unavailable"]
             self.assertEqual(got.get("from_logs_update"), "" if two_branch else None)
+            self.assertEqual(got.get("from_content_update"), "" if two_branch else None)
             update_text_extraction_timestamp(md, "2027-01-02T00:00:00Z", *([None] if two_branch else []))
             got = json.loads(md.read_text())["_processing"]
             # two-branch mode clears it; the old layout is left as it was
