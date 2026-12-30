@@ -1693,5 +1693,225 @@ def judge_previous(state):
     return previous_repos(state)
 
 
+class PatchedScrapers(unittest.TestCase):
+    """The weekly "Patched scrapers" section and its Needs-you items (briefs/patched-scrapers.md; Tamara 12-30)."""
+    SUN = at("2026-12-13T20:00:00")
+    BASE, FIX, MERGE, HEAD = "ca6b4f69b" + "0" * 31, "effc29091" + "0" * 31, "b42355cc6" + "0" * 31, "eb7fcdccb" + "0" * 31
+
+    def entry(self, stage="running-patched", since="2026-12-11", **kw):
+        p = {"stage": stage, "fixes": "reads the API", "fork_branch": "tamara-builds/openstates-scrapers:ma-api-scraper",
+             "fix_commit": self.FIX, "base_upstream": self.BASE, "since": since,
+             "our_issue": "openstates/issues#1469", "our_pr": "openstates/openstates-scrapers#6138"}
+        p.update(kw)
+        return {k: v for k, v in p.items() if v is not None}
+
+    def facts(self, pr="open", in_latest=False, changed=False, provenance=True, errors=None):
+        merged = pr == "merged"
+        return {"pr": {"state": "open" if pr == "open" else "closed", "merged": merged,
+                       "merged_at": "2026-12-12T10:00:00Z" if merged else None,
+                       "closed_at": None if pr == "open" else "2026-12-12T10:00:00Z",
+                       "merge_commit_sha": self.MERGE, "html_url": "https://example/pr/6138"},
+                "latest": {"built_sha": self.HEAD, "built_at": "2026-12-12T11:00:00Z", "contains_fix": in_latest}
+                if merged else None,
+                "files": ["scrapers/ma/bills.py"],
+                "upstream": None if merged else {"scrapers/ma/bills.py": {
+                    "changed": changed, "sha": "36ee99876", "date": "2026-12-12T08:00:00Z", "html_url": "https://example/c"}},
+                "provenance": provenance, "errors": errors or {}}
+
+    def ma(self, patch, facts=None, runs=None, schedule="0 4 * * *", end="2026-12-13T05:00:00", days=3):
+        runs = daily(1, days, lambda k: fresh(), end=end) if runs is None else runs
+        return repo("MA 194th", runs, runner="self-hosted", schedule=schedule, session="194th", state="ma",
+                    patch=patch, patch_facts=facts, local_reason=None)
+
+    def kinds(self, rep, key="new_items"):
+        return sorted(it["kind"] for it in rep[key] if it["kind"].startswith("patch_"))
+
+    def test_three_clean_days_are_ready_for_upstream(self):
+        _, rep = audit([self.ma(self.entry(), self.facts())], now=self.SUN)
+        self.assertEqual(self.kinds(rep), ["patch_upstream"])
+        it = rep["new_items"][0]
+        self.assertIn("MA 194th: ready for upstream: 3 days with a clean scheduled run on our fix since 2026-12-11",
+                      it["what"])
+        self.assertTrue(it["since"].startswith("2026-12-13"))  # the day the third clean day came
+        _, rep = audit([self.ma(self.entry(since="2026-12-12"), self.facts())], now=self.SUN)
+        self.assertEqual(self.kinds(rep), [])  # 2 clean days since the stage began
+        self.assertIn("running-patched, day 1 (since 2026-12-12); 2 clean days", render.weekly(rep))
+
+    def test_a_quiet_scrape_counts_a_shrink_guard_or_fallback_restarts(self):
+        quiet = daily(1, 3, lambda k: fresh(100, 100), end="2026-12-13T05:00:00")  # nothing new: still clean
+        _, rep = audit([self.ma(self.entry(), self.facts(), runs=quiet)], now=self.SUN)
+        self.assertEqual(self.kinds(rep), ["patch_upstream"])
+        for bad in (fresh(100, 90, failure_type="P1_SHRINKING_OUTPUT"), fallback("H4_SERVER_DOWN"),
+                    fresh(100, 0)):
+            runs = daily(1, 3, lambda k, bad=bad: bad if k == 1 else fresh(), end="2026-12-13T05:00:00")
+            _, rep = audit([self.ma(self.entry(), self.facts(), runs=runs)], now=self.SUN)
+            self.assertEqual(self.kinds(rep), [], bad)
+            self.assertIn("1 clean day;", render.weekly(rep))
+        runs = daily(1, 3, lambda k: None if k == 1 else fresh(), end="2026-12-13T05:00:00")  # unknown: skipped
+        runs.append(run(9, "2026-12-13T06:00:00", event="workflow_dispatch", summary=fresh()))  # manual: not counted
+        _, rep = audit([self.ma(self.entry(), self.facts(), runs=runs)], now=self.SUN)
+        self.assertIn("2 clean days", render.weekly(rep))
+
+    def test_a_manual_schedule_is_never_ready(self):
+        runs = [run(k, f"2026-12-1{k}T05:00:00", event="workflow_dispatch", summary=fresh()) for k in (1, 2, 3)]
+        _, rep = audit([self.ma(self.entry(), self.facts(), runs=runs, schedule="manual")], now=self.SUN)
+        self.assertEqual(self.kinds(rep), [])
+        self.assertIn("manual schedule: clean days aren't counted", render.weekly(rep))
+
+    def test_each_action_is_one_item(self):
+        cases = [(self.facts(pr="closed"), ["patch_pr_closed"]),
+                 (self.facts(pr="merged", in_latest=True), ["patch_back"]),
+                 (self.facts(pr="merged", in_latest=False), []),
+                 (self.facts(changed=True), ["patch_rebase"]),
+                 (self.facts(provenance=False), ["patch_provenance"]),
+                 (self.facts(), [])]
+        for facts, want in cases:
+            _, rep = audit([self.ma(self.entry("watching"), facts)], now=self.SUN)
+            self.assertEqual(self.kinds(rep), want, facts)
+        _, rep = audit([self.ma(self.entry("watching"), self.facts(pr="merged", in_latest=True))], now=self.SUN)
+        self.assertIn("ready to go back: openstates/openstates-scrapers#6138 merged 2026-12-12 and in "
+                      "openstates/scrapers:latest (built 2026-12-12)", rep["new_items"][0]["what"])
+
+    def test_an_item_stays_until_the_stage_moves_and_comes_back_as_back(self):
+        state, rep = audit([self.ma(self.entry("watching"), self.facts(changed=True))], now=self.SUN)
+        self.assertEqual(self.kinds(rep), ["patch_rebase"])
+        later = self.SUN + dt.timedelta(days=1)
+        state, rep = audit([self.ma(self.entry("watching"), self.facts(changed=True))], now=later, state=state)
+        self.assertEqual(self.kinds(rep), [])  # posted once
+        self.assertEqual(self.kinds(rep, "open_items"), ["patch_rebase"])
+        # A read that failed keeps it open, never cleared
+        state, rep = audit([self.ma(self.entry("watching"), self.facts(errors={"upstream": "HTTP 502"}) | {"upstream": None})],
+                           now=later + dt.timedelta(days=1), state=state)
+        self.assertEqual(self.kinds(rep, "open_items"), ["patch_rebase"])
+        self.assertIn("⚠️ upstream changes not checked", render._patched_line(rep["patched"][0]))
+        # Rebased (base_upstream moved past it): cleared, in the daily log only
+        state, rep = audit([self.ma(self.entry("watching"), self.facts())], now=later + dt.timedelta(days=2), state=state)
+        self.assertEqual(self.kinds(rep, "open_items"), [])
+        self.assertEqual([c["kind"] for c in rep["cleared_today"]], ["patch_rebase"])
+        self.assertIsNone(render.needs_you(rep))
+
+    def test_facts_from_before_the_section_keep_items_open(self):
+        state, _ = audit([self.ma(self.entry("watching"), self.facts(provenance=False))], now=self.SUN)
+        _, rep = audit([self.ma(self.entry("watching"), None)], now=self.SUN + dt.timedelta(days=1), state=state)
+        self.assertEqual(self.kinds(rep, "open_items"), ["patch_provenance"])
+
+    def test_back_clears_ready_to_go_back_and_waits_7_days(self):
+        state, rep = audit([self.ma(self.entry("watching"), self.facts(pr="merged", in_latest=True))], now=self.SUN)
+        self.assertEqual(self.kinds(rep), ["patch_back"])
+        back = self.entry("back", since="2026-12-14")
+        state, rep = audit([self.ma(back, None)], now=self.SUN + dt.timedelta(days=1), state=state)
+        self.assertEqual(self.kinds(rep, "open_items"), [])  # stage moved: "ready to go back" cleared
+        _, rep = audit([self.ma(back, None)], now=at("2026-12-21T20:00:00"), state=state)
+        self.assertEqual(self.kinds(rep), [])  # 7 days at back: not yet
+        _, rep = audit([self.ma(back, None)], now=at("2026-12-22T20:00:00"), state=state)
+        self.assertEqual(self.kinds(rep), ["patch_back_stage"])
+        self.assertIn("MA 194th: at stage back for 8 days",
+                      next(it["what"] for it in rep["new_items"] if it["kind"] == "patch_back_stage"))
+
+    def test_the_weekly_section(self):
+        tx = repo("TX 90R", daily(50, 3, lambda k: fresh(), end="2026-12-13T05:00:00"), runner="self-hosted",
+                  session="90R", state="tx", local_reason="the state's FTP server resets GitHub's runners")
+        _, rep = audit([self.ma(self.entry("watching", since="2026-12-12"), self.facts()), tx], now=self.SUN)
+        text = render.weekly(rep)
+        self.assertIn("**Patched scrapers** (our fix of an OpenStates scraper, until OpenStates releases it):\n"
+                      "- MA 194th: watching, day 1 (since 2026-12-12); openstates/openstates-scrapers#6138 open; "
+                      "scrapers/ma/bills.py unchanged upstream since ca6b4f69b; PROVENANCE.md present.\n"
+                      "**Staying local** (on the home runner for good): TX 90R (the state's FTP server resets "
+                      "GitHub's runners).", text)
+        self.assertNotIn("Patched scrapers", render.daily_log(rep))  # weekly only
+        _, rep = audit([repo("OH", daily(1, 1, lambda k: fresh(), end="2026-12-13T05:00:00"))], now=self.SUN)
+        self.assertNotIn("Patched scrapers", render.weekly(rep))  # older facts, or neither kind: no section
+
+    def test_settings_are_known(self):
+        doc = {"states": {"ma": {"patch_clean_days": 5, "patch_back_days": 3, "why": "a slow site"}}}
+        self.assertEqual(settings_mod.check(doc), [])
+        vals, _ = settings_mod.resolve(doc, "ma", "194th", "self-hosted")
+        self.assertEqual((vals["patch_clean_days"], vals["patch_back_days"]), (5, 3))
+        self.assertEqual(settings_mod.KNOWN_SETTINGS["patch_clean_days"][0], 3)
+
+
+class PatchFacts(unittest.TestCase):
+    """fetch.fetch_patch with a stand-in API: public reads only, and a failed read is never a quiet result."""
+    P = PatchedScrapers
+
+    def api(self, pr="open", contains=True, changed=False, provenance=True, fail=()):
+        import fetch
+        from github_api import ApiError
+        up, b, f = fetch.UPSTREAM, self.P.BASE, self.P.FIX
+        answers = {
+            f"repos/{up}/pulls/6138": {"state": "closed" if pr != "open" else "open", "merged": pr == "merged",
+                                       "merged_at": "2026-12-12T10:00:00Z" if pr == "merged" else None,
+                                       "closed_at": None, "merge_commit_sha": self.P.MERGE, "html_url": "u"},
+            f"repos/{up}/actions/workflows/docker.yml/runs?status=success&per_page=1":
+                {"workflow_runs": [{"head_sha": self.P.HEAD, "created_at": "2026-12-12T11:00:00Z"}]},
+            f"repos/{up}/compare/{self.P.MERGE}...{self.P.HEAD}?per_page=1": {"status": "ahead" if contains else "behind"},
+            f"repos/tamara-builds/openstates-scrapers/compare/{b}...{f}": {"files": [{"filename": "scrapers/ma/bills.py"}]},
+            f"repos/{up}/commits?sha=main&path=scrapers/ma/bills.py&per_page=1":
+                [{"sha": "c1", "commit": {"committer": {"date": "2026-12-12T08:00:00Z"}}}],
+            f"repos/{up}/compare/c1...{b}?per_page=1": {"status": "diverged" if changed else "ahead"},
+        }
+        if provenance:
+            answers["repos/data/ma-194th/contents/PROVENANCE.md"] = {"name": "PROVENANCE.md"}
+        calls = []
+
+        class Api:
+            def get(self, path):
+                calls.append(path)
+                if any(x in path for x in fail):
+                    raise ApiError(502, "Bad Gateway")
+                if path not in answers:
+                    raise ApiError(404, "Not Found")
+                return answers[path]
+        return Api(), calls
+
+    def fetch(self, stage="watching", **kw):
+        import fetch
+        api, calls = self.api(**kw)
+        r = {"data": "data/ma-194th", "patch": self.P.entry(self.P, stage)}
+        return fetch.fetch_patch(api, r), calls
+
+    def test_open_pr_unchanged_file(self):
+        f, calls = self.fetch()
+        self.assertEqual((f["pr"]["state"], f["latest"], f["files"], f["provenance"], f["errors"]),
+                         ("open", None, ["scrapers/ma/bills.py"], True, {}))
+        self.assertFalse(f["upstream"]["scrapers/ma/bills.py"]["changed"])
+        self.assertFalse(any("docker.yml" in c for c in calls))  # not merged: latest isn't read
+
+    def test_merged_and_in_latest_skips_the_rebase_check(self):
+        f, calls = self.fetch(pr="merged")
+        self.assertTrue(f["latest"]["contains_fix"])
+        self.assertIsNone(f["upstream"])
+        self.assertFalse(any("/commits?" in c for c in calls))
+        f, _ = self.fetch(pr="merged", contains=False)
+        self.assertFalse(f["latest"]["contains_fix"])
+
+    def test_changed_upstream_and_no_provenance(self):
+        f, _ = self.fetch(changed=True, provenance=False)
+        self.assertTrue(f["upstream"]["scrapers/ma/bills.py"]["changed"])
+        self.assertIs(f["provenance"], False)  # a 404: missing, not "not checked"
+
+    def test_a_failed_read_is_named(self):
+        f, _ = self.fetch(fail=("pulls/", "contents/"))
+        self.assertIsNone(f["pr"])
+        self.assertIsNone(f["provenance"])
+        self.assertEqual(sorted(f["errors"]), ["pr", "provenance"])
+        f, _ = self.fetch(fail=("/commits?",))
+        self.assertEqual(sorted(f["errors"]), ["upstream"])
+
+    def test_only_published_stages_are_read(self):
+        import fetch
+        self.assertEqual(fetch.PATCH_FETCHED, {"running-patched", "upstream", "watching"})
+
+    def test_jurisdictions_yml_carries_patch_and_local_reason(self):
+        import fetch
+        text = (HERE.parent / "pipeline-manager" / "jurisdictions.yml").read_text()
+        repos = fetch.repos_from_jurisdictions(text)
+        pairs, _ = fetch._jurisdictions_module().load_pairs(yaml.safe_load(text))
+        self.assertEqual({r["scraper"]: r["patch"] for r in repos if r["patch"]},
+                         {p["scraper_full"]: p["patch"] for p in pairs if p["patch"]})
+        self.assertEqual({r["scraper"] for r in repos if r["local_reason"]},
+                         {p["scraper_full"] for p in pairs if p["settings"].get("local_reason")})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
