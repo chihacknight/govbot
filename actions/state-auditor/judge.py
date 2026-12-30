@@ -24,6 +24,7 @@ from collections import defaultdict
 
 import cause as cause_mod
 import settings as settings_mod
+from fetch import patch_fetched
 
 LIMIT_LINE = ("Limit: these checks catch what *we* lose (runs, updates, bills), not what the OpenStates "
               "scraper never collects. A quiet line means \"no problem this auditor can detect\", never \"verified\".")
@@ -739,8 +740,7 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
     # Items: open, keep, clear, reopen as the same item.
     for k in list(items):
         if items[k].get("repo") in unreadable:
-            candidates.setdefault(k, {kk: items[k][kk] for kk in ("repo", "name", "kind", "since", "since_prefix", "count",
-                                                                  "what", "evidence", "check", "setting") if kk in items[k]})
+            candidates.setdefault(k, {kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
     for k, c in sorted(candidates.items()):
         if k in items:
             items[k].update(c, since=min(items[k]["since"], c["since"]), last_seen=now_s)
@@ -941,18 +941,18 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
 
 ITEM_FIELDS = ("repo", "name", "kind", "since", "since_prefix", "count", "what", "evidence", "check", "setting")
 # A fact not read today keeps the items that depend on it as they were (never cleared by a failed read).
-PATCH_FETCHED = {"running-patched", "upstream", "watching"}  # fetch.py reads facts for these stages only
 PATCH_ITEM_FACTS = {"pr_closed": ("pr",), "back": ("pr", "latest"), "rebase": ("files", "upstream"),
                     "provenance": ("provenance",)}
 
 
 def _clean_days(seq, since):
-    """Scheduled runs on our fix since the stage began, newest first: a run that updated (a fresh scrape with no failure
+    """Scheduled runs on our fix after the day the stage began (a run earlier that day may predate the switch to our
+    image, or a rebuild), newest first: a run that updated (a fresh scrape with no failure
     type, whether or not anything was new) counts; one that didn't (a fallback, any failure type such as the shrink
     guard's P1_SHRINKING_OUTPUT, 0 bills) or failed ends the count; unknown and skipped neither count nor end it.
     Returns the clean days (UTC dates, oldest first) and those runs."""
     runs = []
-    for v in sorted((v for v in seq if v["scheduled"] and v["created_at"][:10] >= since),
+    for v in sorted((v for v in seq if v["scheduled"] and v["created_at"][:10] > since),
                     key=lambda v: v["created_at"], reverse=True):
         if v["result"] == "updated":
             runs.append(v)
@@ -978,7 +978,7 @@ def _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, c
         f = r.get("patch_facts")
         days = (dt.date.fromisoformat(audit_day) - dt.date.fromisoformat(p["since"])).days
         row = {"name": name, "stage": p["stage"], "since": p["since"], "days": days, "patch": p, "facts": f,
-               "clean": None, "data": r["data"]}
+               "clean": None}
         report["patched"].append(row)
         if key in unreadable:  # its run history wasn't read: its items stay as they are (the general rule)
             row["clean"] = "not checked"
@@ -989,9 +989,14 @@ def _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, c
             candidate(f"{base}:{kind}", repo=key, name=name, kind=f"patch_{kind}", count=1, **kw)
 
         stage = p["stage"]
+        # A read that failed is named in the daily log too, not only in Sunday's section (review #629, 1).
+        if f:
+            report["unreadable"] += [f"{name}: patch {fact}: {e}" for fact, e in sorted((f.get("errors") or {}).items())]
+        elif stage in patch_fetched():
+            report["unreadable"].append(f"{name}: patch facts not read")
         # Facts expected but missing (a facts file from before this section) count as not read; a stage that isn't
         # fetched (test, back) has none to miss, so its fact items clear (e.g. "ready to go back" once at back).
-        unread = set(f.get("errors") or {}) if f else (set(sum(PATCH_ITEM_FACTS.values(), ())) if stage in PATCH_FETCHED
+        unread = set(f.get("errors") or {}) if f else (set(sum(PATCH_ITEM_FACTS.values(), ())) if stage in patch_fetched()
                                                        else set())
         for kind, needs in PATCH_ITEM_FACTS.items():
             k = f"{base}:{kind}"
@@ -1008,8 +1013,8 @@ def _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, c
                 if len(clean) >= need:
                     reached = min(v["created_at"] for v in runs if v["created_at"][:10] == clean[need - 1])
                     item("upstream", since=reached,
-                         what=f"{name}: ready for upstream: {len(clean)} days with a clean scheduled run on our fix "
-                              f"since {p['since']}",
+                         what=f"{name}: ready for upstream: {len(clean)} days with a clean scheduled run on our fix, "
+                              f"after {p['since']} (the day running-patched began)",
                          evidence=runs[0].get("html_url"),
                          # Tamara, 12-30: nothing goes to OpenStates until a fix has run 3 clean days and been checked
                          check="those days' data in the data repo (the new data is there, nothing else changed); then "
@@ -1031,7 +1036,7 @@ def _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, c
                  what=f"{name}: our pull request {p['our_pr']} was closed without merging",
                  evidence=pr.get("html_url"),
                  check="the PR's last comments; then decide: rework it (a new PR, then update `our_pr`), or stay on our "
-                       "image (stage watching)")
+                       "image without a PR for now (remove `our_pr`, `stage: upstream`; our issue stays open)")
         if pr and pr["merged"] and latest and latest.get("contains_fix"):
             item("back", since=max(pr["merged_at"] or now_s, latest["built_at"] or now_s),
                  what=f"{name}: ready to go back: {p['our_pr']} merged {(pr['merged_at'] or '')[:10]} and in "
@@ -1041,13 +1046,14 @@ def _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, c
                        "the current data, then delete the entry")
         changed = sorted((n, c) for n, c in (f.get("upstream") or {}).items() if c.get("changed"))
         if changed:
-            first = min(changed, key=lambda x: x[1]["date"])
-            item("rebase", since=first[1]["date"],
-                 what=f"{name}: rebase: upstream changed {', '.join(n for n, _ in changed)} since our base "
-                      f"{p['base_upstream'][:9]} (newest {first[1]['date'][:10]})",
-                 evidence=first[1].get("html_url"),
+            oldest = min(changed, key=lambda x: x[1]["date"])  # since: when the rebase was first needed
+            newest = max(changed, key=lambda x: x[1]["date"])
+            item("rebase", since=oldest[1]["date"],
+                 what=f"{name}: rebase: upstream changed {', '.join(f'`{n}`' for n, _ in changed)} since our base "
+                      f"{p['base_upstream'][:9]} (newest {newest[1]['date'][:10]})",
+                 evidence=newest[1].get("html_url"),
                  check="rebase `fork_branch` on upstream main, rebuild and pin the image, compare one run again, then "
-                       "update `fix_commit`, `base_upstream` and `docker_image`")
+                       "update `fix_commit`, `base_upstream`, `docker_image` and `since` (the clean days start again)")
         if f.get("provenance") is False:
             item("provenance", since=now_s,
                  what=f"{name}: {r['data']} has no PROVENANCE.md, which its README's notice links",

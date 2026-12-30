@@ -184,6 +184,10 @@ def check_patch(where, patch, image, default_image):
     for key, pattern, form in checks:
         if key in p and not pattern.fullmatch(p[key]):
             raise ConfigError(f"❌ {where}: patch {key} must be {form}, not {p[key]!r}")
+    try:  # the pattern lets 2026-12-32 through; the auditor counts days from it
+        datetime.date.fromisoformat(p["since"])
+    except ValueError:
+        raise ConfigError(f"❌ {where}: patch since {p['since']!r} isn't a real date") from None
     # Published from our image only in the middle stages: in test nothing is published (the fix runs on Ida
     # by hand), and back means the default image again.
     if stage in PATCH_ON_OUR_IMAGE and not PINNED.fullmatch(str(image)):

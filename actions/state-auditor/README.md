@@ -92,21 +92,22 @@ this auditor can detect", never "verified".
   start date; when it closes because the newer failures have their own causes, the daily log says so. Every repo missing the same day (within 24 h; GitHub dropping a day)
   is one daily-log line, never needs you.
 - **Heads-up** (daily log): the same bill skipped 3 scheduled runs in a row.
-- **Patched scrapers** (briefs: our fix of an OpenStates scraper runs until upstream releases it; each stage move is
-  Tamara's edit to `jurisdictions.yml`). Checked daily; the section is in the Sunday summary only, with each session's
+- **Patched scrapers** (`jurisdictions.yml`'s `patch:`: our fix of an OpenStates scraper runs until upstream
+  releases it; each stage move is Tamara's edit to that file). Checked daily; the section is in the Sunday summary only, with each session's
   stage, days in it, clean days, the PR, the patched files and PROVENANCE.md, and a "Staying local" line from
   `local_reason`. Needs you only when there's something to do (Tamara, 12-30):
   - **ready for upstream**: stage running-patched with `patch_clean_days` (3) days that had a clean scheduled run
-    since `since`. A clean run is `updated`: a fresh scrape with failure type `NONE`, whether or not anything was
+    after the `since` day (a run earlier that day may predate the switch). A clean run is `updated`: a fresh scrape with failure type `NONE`, whether or not anything was
     new, so a quiet session still gets there. A fallback, any failure type (the shrink guard's
     `P1_SHRINKING_OUTPUT` included) or a scrape of 0 bills ends the count; `unknown` neither counts nor ends it;
     manual runs don't count, and a session on `schedule: manual` is never ready;
   - **ready to go back**: our PR merged and in `openstates/scrapers:latest`;
   - **rebase**: upstream changed a file under our fix since `base_upstream` (until our PR is merged);
-  - **a PR closed without merging** (rework it, or stay on our image), and **no `PROVENANCE.md`** (the README's
+  - **a PR closed without merging** (rework it, or stay on our image without a PR: `stage: upstream`), and **no `PROVENANCE.md`** (the README's
     notice links it);
   - **left at back**: at stage back over `patch_back_days` (7) days (one compared run, then delete the entry).
   Each clears when the entry changes (the stage moves, `base_upstream` moves past the change, `our_pr` changes).
+  A patch fact that wasn't read is also named in the daily log's "Couldn't read" line.
 - **Needs you** is only what needs fixing now (Tamara, 12-10). An item that clears leaves it: the daily log names
   it that day ("Cleared: …", never in Needs you; "cleared", since the auditor can't tell who fixed it), and the
   Sunday summary lists it under "Cleared this week". One item per problem until it clears; back within 2 runs (or its

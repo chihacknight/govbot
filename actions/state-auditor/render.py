@@ -3,6 +3,7 @@ weekly summary (Sundays). Written for a teammate who hasn't followed along: plai
 the evidence, what to check first. Facts only: never the scrape summary's guesses ("likely out of
 session"), never line counts (insertions/deletions count changed lines, not bills).
 """
+from fetch import patch_fetched
 from judge import LIMIT_LINE
 
 
@@ -269,7 +270,7 @@ def _patched_line(row):
                     f"{c} clean day{'s' * (c != 1)}")
     if row["stage"] == "back":
         bits.append("on OpenStates' image again: one compared run, then delete the entry")
-    if row["stage"] in ("running-patched", "upstream", "watching"):
+    if row["stage"] in patch_fetched():
         if not f:
             bits.append("⚠️ not checked (no facts read)")
             return f"- {row['name']}: " + "; ".join(bits) + "."
@@ -293,8 +294,9 @@ def _patched_line(row):
             bits.append("⚠️ upstream changes not checked")
         elif f.get("upstream") is not None:
             changed = [n for n, c in f["upstream"].items() if c.get("changed")]
-            bits.append(f"⚠️ changed upstream: {', '.join(changed)}" if changed else
-                        f"{', '.join(f['files']) or 'no files'} unchanged upstream since {p['base_upstream'][:9]}")
+            bits.append(f"⚠️ changed upstream: {', '.join(f'`{n}`' for n in changed)}" if changed else
+                        f"{', '.join(f'`{n}`' for n in f['files']) or 'no files'} unchanged upstream since "
+                        f"{p['base_upstream'][:9]}")
         if "provenance" in err:
             bits.append("⚠️ PROVENANCE.md not checked")
         else:

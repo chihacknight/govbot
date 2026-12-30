@@ -44,6 +44,9 @@ RUNNER_GROUP = {"github": "runner-github", "proxy": "runner-proxy", "self-hosted
 META_KEYS = {"why", "groups", "sessions"}
 
 
+MINIMUM = {"patch_clean_days": 1}  # 0 clean days would mean "ready" before any run on our fix
+
+
 def _type_ok(name, value):
     default = KNOWN_SETTINGS[name][0]
     if default is None:
@@ -51,7 +54,7 @@ def _type_ok(name, value):
     if isinstance(default, bool):
         return isinstance(value, bool)
     if isinstance(default, int):
-        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        return isinstance(value, int) and not isinstance(value, bool) and value >= MINIMUM.get(name, 0)
     return isinstance(value, type(default))
 
 

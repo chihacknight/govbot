@@ -27,9 +27,11 @@ replayed. Shape:
 Only the scraper repos' public files and run history are read; nothing is written anywhere.
 """
 import datetime as dt
+import functools
 import importlib.util
 import json
 import re
+import urllib.parse
 from pathlib import Path
 
 import yaml
@@ -42,6 +44,12 @@ WORKFLOW = "openstates-scrape.yml"
 CRON_LINE = re.compile(r"""^\s*-?\s*cron:\s*["']?([^"'#\n]+?)["']?\s*(#.*)?$""", re.M)
 
 
+def patch_fetched():
+    """The stages published from our image (pipeline-manager's PATCH_ON_OUR_IMAGE): the ones whose facts are read."""
+    return _jurisdictions_module().PATCH_ON_OUR_IMAGE
+
+
+@functools.lru_cache(maxsize=1)
 def _jurisdictions_module():
     """pipeline-manager's own loader, so the repo-naming rule exists once (load_pairs)."""
     path = HERE.parent / "pipeline-manager" / "jurisdictions.py"
@@ -283,7 +291,8 @@ UPSTREAM = "openstates/openstates-scrapers"
 # Builds and tags openstates/scrapers:latest on every push to main (and on tags): the newest successful run's commit
 # is what `latest` holds (its .github/workflows/docker.yml, read 2026-12-30).
 UPSTREAM_IMAGE_WORKFLOW = "docker.yml"
-PATCH_FETCHED = {"running-patched", "upstream", "watching"}  # published from our image: what can need an action
+# Each patched file costs up to 2 calls; more than this means a stale base_upstream (e.g. left behind by a rebase).
+MAX_PATCH_FILES = 20
 
 
 def _in(api, repo, older, newer):
@@ -327,12 +336,19 @@ def fetch_patch(api, repo):
     cmp = attempt("files", lambda: api.get(f"repos/{fork}/compare/{p['base_upstream']}...{p['fix_commit']}"))
     if cmp is not None:
         f["files"] = sorted(x["filename"] for x in cmp.get("files") or [])
+        if len(f["files"]) > MAX_PATCH_FILES:
+            f["errors"]["files"] = (f"{len(f['files'])} files differ between base_upstream and fix_commit (over "
+                                    f"{MAX_PATCH_FILES}): not checked; is base_upstream current?")
+            f["files"] = None
     # Upstream changing a file under our fix means a rebase, until our own PR is merged (the merge changes it too).
-    if f["files"] is not None and not (f["pr"] or {}).get("merged"):
+    # With our PR's state unread, whether it's merged is unknown: not checked, never a guess (a false "rebase").
+    if p.get("our_pr") and "pr" in f["errors"]:
+        f["errors"]["upstream"] = "not checked: our PR's state wasn't read"
+    elif f["files"] is not None and not (f["pr"] or {}).get("merged"):
         def changes():
             out = {}
             for name in f["files"]:
-                newest = api.get(f"repos/{UPSTREAM}/commits?sha=main&path={name}&per_page=1")
+                newest = api.get(f"repos/{UPSTREAM}/commits?sha=main&path={urllib.parse.quote(name)}&per_page=1")
                 if not newest:  # a file our fix adds: nothing upstream to rebase on
                     out[name] = {"changed": False}
                     continue
@@ -387,7 +403,7 @@ def fetch_facts(api, now, since, known_ids_by_repo, jurisdictions_text=None, onl
         if only and repo["scraper"] not in only:
             continue
         r = fetch_repo(api, repo, now, since, set(known.get(repo["scraper"], [])))
-        if (repo.get("patch") or {}).get("stage") in PATCH_FETCHED:
+        if (repo.get("patch") or {}).get("stage") in patch_fetched():
             r["patch_facts"] = fetch_patch(api, repo)
         facts["repos"].append(r)
     return facts

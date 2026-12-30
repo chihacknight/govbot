@@ -1727,30 +1727,36 @@ class PatchedScrapers(unittest.TestCase):
         return sorted(it["kind"] for it in rep[key] if it["kind"].startswith("patch_"))
 
     def test_three_clean_days_are_ready_for_upstream(self):
-        _, rep = audit([self.ma(self.entry(), self.facts())], now=self.SUN)
+        _, rep = audit([self.ma(self.entry(since="2026-12-10"), self.facts())], now=self.SUN)
         self.assertEqual(self.kinds(rep), ["patch_upstream"])
         it = rep["new_items"][0]
-        self.assertIn("MA 194th: ready for upstream: 3 days with a clean scheduled run on our fix since 2026-12-11",
-                      it["what"])
+        self.assertIn("MA 194th: ready for upstream: 3 days with a clean scheduled run on our fix, after 2026-12-10 "
+                      "(the day running-patched began)", it["what"])
         self.assertTrue(it["since"].startswith("2026-12-13"))  # the day the third clean day came
         self.assertTrue(it["check"].startswith("those days' data in the data repo"))  # checked before it goes upstream
         _, rep = audit([self.ma(self.entry(since="2026-12-12"), self.facts())], now=self.SUN)
-        self.assertEqual(self.kinds(rep), [])  # 2 clean days since the stage began
-        self.assertIn("running-patched, day 1 (since 2026-12-12); 2 clean days", render.weekly(rep))
+        self.assertEqual(self.kinds(rep), [])  # 1 clean day after the stage began
+        self.assertIn("running-patched, day 1 (since 2026-12-12); 1 clean day;", render.weekly(rep))
+
+    def test_the_since_day_itself_doesnt_count(self):
+        # Review #629, 3: a run early on the day may predate the switch to our image (or a rebuild).
+        _, rep = audit([self.ma(self.entry(since="2026-12-11"), self.facts())], now=self.SUN)  # runs 12-11, 12, 13
+        self.assertEqual(self.kinds(rep), [])
+        self.assertIn("2 clean days", render.weekly(rep))
 
     def test_a_quiet_scrape_counts_a_shrink_guard_or_fallback_restarts(self):
         quiet = daily(1, 3, lambda k: fresh(100, 100), end="2026-12-13T05:00:00")  # nothing new: still clean
-        _, rep = audit([self.ma(self.entry(), self.facts(), runs=quiet)], now=self.SUN)
+        _, rep = audit([self.ma(self.entry(since="2026-12-10"), self.facts(), runs=quiet)], now=self.SUN)
         self.assertEqual(self.kinds(rep), ["patch_upstream"])
         for bad in (fresh(100, 90, failure_type="P1_SHRINKING_OUTPUT"), fallback("H4_SERVER_DOWN"),
                     fresh(100, 0)):
             runs = daily(1, 3, lambda k, bad=bad: bad if k == 1 else fresh(), end="2026-12-13T05:00:00")
-            _, rep = audit([self.ma(self.entry(), self.facts(), runs=runs)], now=self.SUN)
+            _, rep = audit([self.ma(self.entry(since="2026-12-10"), self.facts(), runs=runs)], now=self.SUN)
             self.assertEqual(self.kinds(rep), [], bad)
             self.assertIn("1 clean day;", render.weekly(rep))
         runs = daily(1, 3, lambda k: None if k == 1 else fresh(), end="2026-12-13T05:00:00")  # unknown: skipped
         runs.append(run(9, "2026-12-13T06:00:00", event="workflow_dispatch", summary=fresh()))  # manual: not counted
-        _, rep = audit([self.ma(self.entry(), self.facts(), runs=runs)], now=self.SUN)
+        _, rep = audit([self.ma(self.entry(since="2026-12-10"), self.facts(), runs=runs)], now=self.SUN)
         self.assertIn("2 clean days", render.weekly(rep))
 
     def test_a_manual_schedule_is_never_ready(self):
@@ -1816,18 +1822,66 @@ class PatchedScrapers(unittest.TestCase):
         text = render.weekly(rep)
         self.assertIn("**Patched scrapers** (our fix of an OpenStates scraper, until OpenStates releases it):\n"
                       "- MA 194th: watching, day 1 (since 2026-12-12); openstates/openstates-scrapers#6138 open; "
-                      "scrapers/ma/bills.py unchanged upstream since ca6b4f69b; PROVENANCE.md present.\n"
+                      "`scrapers/ma/bills.py` unchanged upstream since ca6b4f69b; PROVENANCE.md present.\n"
                       "**Staying local** (on the home runner for good): TX 90R (the state's FTP server resets "
                       "GitHub's runners).", text)
         self.assertNotIn("Patched scrapers", render.daily_log(rep))  # weekly only
         _, rep = audit([repo("OH", daily(1, 1, lambda k: fresh(), end="2026-12-13T05:00:00"))], now=self.SUN)
         self.assertNotIn("Patched scrapers", render.weekly(rep))  # older facts, or neither kind: no section
 
+    def test_a_failed_patch_read_is_in_the_daily_log(self):
+        # Review #629, 1: not only in Sunday's section.
+        f = self.facts(errors={"pr": "HTTP 502: Bad Gateway", "provenance": "HTTP 502: Bad Gateway"})
+        f.update(pr=None, provenance=None)
+        _, rep = audit([self.ma(self.entry("watching"), f)])
+        self.assertIn("MA 194th: patch pr: HTTP 502: Bad Gateway", rep["unreadable"])
+        self.assertIn("MA 194th: patch provenance: HTTP 502: Bad Gateway", rep["unreadable"])
+        log = render.daily_log(rep)
+        self.assertIn("**Couldn't read:**", log)
+        self.assertNotIn("all inputs read", log)
+        _, rep = audit([self.ma(self.entry("watching"), None)])  # nothing read at all
+        self.assertIn("MA 194th: patch facts not read", rep["unreadable"])
+        _, rep = audit([self.ma(self.entry("back", since="2026-12-09"), None)])  # back: nothing to read
+        self.assertEqual([u for u in rep["unreadable"] if "patch" in u], [])
+
+    def test_rebase_names_the_newest_change_and_since(self):
+        f = self.facts()
+        f["files"] = ["a.py", "b.py"]
+        f["upstream"] = {"a.py": {"changed": True, "sha": "1", "date": "2026-12-05T00:00:00Z", "html_url": "old"},
+                         "b.py": {"changed": True, "sha": "2", "date": "2026-12-12T00:00:00Z", "html_url": "new"}}
+        _, rep = audit([self.ma(self.entry("watching"), f)], now=self.SUN)
+        it = next(i for i in rep["new_items"] if i["kind"] == "patch_rebase")
+        self.assertEqual((it["since"], it["evidence"]), ("2026-12-05T00:00:00Z", "new"))
+        self.assertIn("upstream changed `a.py`, `b.py` since our base ca6b4f69b (newest 2026-12-12)", it["what"])
+        self.assertIn("and `since` (the clean days start again)", it["check"])
+
+    def test_a_closed_pr_has_a_choice_that_clears_it(self):
+        state, rep = audit([self.ma(self.entry("watching"), self.facts(pr="closed"))], now=self.SUN)
+        it = next(i for i in rep["new_items"] if i["kind"] == "patch_pr_closed")
+        self.assertIn("remove `our_pr`, `stage: upstream`", it["check"])
+        f = self.facts()
+        f.update(pr=None)  # no our_pr: the PR isn't read
+        _, rep = audit([self.ma(self.entry("upstream", our_pr=None), f)], now=self.SUN + dt.timedelta(days=1),
+                       state=state)
+        self.assertEqual([c["kind"] for c in rep["cleared_today"]], ["patch_pr_closed"])
+
     def test_settings_are_known(self):
         doc = {"states": {"ma": {"patch_clean_days": 5, "patch_back_days": 3, "why": "a slow site"}}}
         self.assertEqual(settings_mod.check(doc), [])
         vals, _ = settings_mod.resolve(doc, "ma", "194th", "self-hosted")
         self.assertEqual((vals["patch_clean_days"], vals["patch_back_days"]), (5, 3))
+        # Review #629, 4: 0 clean days would be "ready" before any run (and crashed the judge): refused, not applied
+        doc = {"states": {"ma": {"patch_clean_days": 0, "why": "x"}}}
+        self.assertIn("state ma: `patch_clean_days` has the wrong type (0)", settings_mod.check(doc))
+        self.assertEqual(settings_mod.resolve(doc, "ma", "194th", "self-hosted")[0]["patch_clean_days"], 3)
+
+    def test_a_since_that_isnt_a_date_is_refused_by_jurisdictions(self):
+        import fetch
+        jur = fetch._jurisdictions_module()
+        with self.assertRaises(SystemExit) as e:
+            jur.check_patch("ma 194th", {**self.entry("test"), "since": "2026-12-32"}, "openstates/scrapers:latest",
+                            "openstates/scrapers:latest")
+        self.assertIn("isn't a real date", str(e.exception))
         self.assertEqual(settings_mod.KNOWN_SETTINGS["patch_clean_days"][0], 3)
 
 
@@ -1895,13 +1949,45 @@ class PatchFacts(unittest.TestCase):
         f, _ = self.fetch(fail=("pulls/", "contents/"))
         self.assertIsNone(f["pr"])
         self.assertIsNone(f["provenance"])
-        self.assertEqual(sorted(f["errors"]), ["pr", "provenance"])
+        self.assertEqual(sorted(f["errors"]), ["pr", "provenance", "upstream"])  # upstream: PR state unknown
         f, _ = self.fetch(fail=("/commits?",))
         self.assertEqual(sorted(f["errors"]), ["upstream"])
 
+    def test_a_failed_pr_read_skips_the_upstream_check(self):
+        # Review #629, 2: merged or not is unknown, so no "rebase" from the merge's own change.
+        f, calls = self.fetch(pr="merged", changed=True, fail=("pulls/",))
+        self.assertIsNone(f["upstream"])
+        self.assertEqual(sorted(f["errors"]), ["pr", "upstream"])
+        self.assertFalse(any("/commits?" in c for c in calls))
+        _, rep = audit([PatchedScrapers.ma(PatchedScrapers(), PatchedScrapers.entry(PatchedScrapers, "watching"), f)])
+        self.assertFalse([it for it in rep["new_items"] if it["kind"] == "patch_rebase"])
+
+    def test_file_names_are_quoted_and_capped(self):
+        import fetch
+        api, calls = self.api()
+        b, fx = self.P.BASE, self.P.FIX
+        cmp = f"repos/tamara-builds/openstates-scrapers/compare/{b}...{fx}"
+        original = api.get
+
+        def get(path, names=["scrapers/ma/a b#1.py"]):
+            if path == cmp:
+                return {"files": [{"filename": n} for n in names]}
+            return original(path) if "a%20b%231.py" not in path else []
+        api.get = get
+        r = {"data": "data/ma-194th", "patch": self.P.entry(self.P, "watching")}
+        f = fetch.fetch_patch(api, r)
+        self.assertEqual(f["upstream"], {"scrapers/ma/a b#1.py": {"changed": False}})
+        api.get = lambda path: {"files": [{"filename": f"f{i}.py"} for i in range(21)]} if path == cmp else original(path)
+        calls.clear()
+        f = fetch.fetch_patch(api, r)
+        self.assertIsNone(f["files"])
+        self.assertIn("21 files differ", f["errors"]["files"])
+        self.assertFalse(any("/commits?" in c for c in calls))
+
     def test_only_published_stages_are_read(self):
         import fetch
-        self.assertEqual(fetch.PATCH_FETCHED, {"running-patched", "upstream", "watching"})
+        self.assertEqual(fetch.patch_fetched(), {"running-patched", "upstream", "watching"})
+        self.assertIs(fetch.patch_fetched(), fetch._jurisdictions_module().PATCH_ON_OUR_IMAGE)  # one copy
 
     def test_jurisdictions_yml_carries_patch_and_local_reason(self):
         import fetch
