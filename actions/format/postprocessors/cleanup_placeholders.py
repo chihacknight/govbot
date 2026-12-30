@@ -5,15 +5,31 @@ When a vote_event or event comes through before its bill, we create a placeholde
 to hold the folder structure. Once the bill is processed (metadata.json exists), we can
 safely delete the placeholder.
 
+When the bill arrives under a spelling that differs only in case or spaces (votes
+for "SJRes 999" on one night, bill "SJRES 999" on a later one), the placeholder
+folder is folded into the bill: see fold_into_bill.
+
 This module also reports "orphaned" placeholders - bills that never got real data,
 with persistent tracking to show how long they've been orphaned.
 """
 
 import json
+import os
+import shutil
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, List
-from utils.log_jsonl import VOTE_EVENT_LOG_FILE, read_lines
+from typing import Dict, List, Optional
+from utils.log_jsonl import (
+    VOTE_EVENT_LOG_FILE,
+    _append,
+    _find_vote,
+    _unique_id,
+    dumps,
+    read_lines,
+    vote_keys,
+    vote_substance,
+)
+from utils.path_utils import BillFolders
 
 
 def load_orphan_tracking(repo_root: Path) -> Dict:
@@ -54,7 +70,96 @@ def save_orphan_tracking(repo_root: Path, tracking_data: Dict) -> None:
         json.dump(tracking_data, f, indent=2, sort_keys=True)
 
 
-def cleanup_placeholders(repo_root: Path) -> Dict[str, int]:
+def _when(stamp: Optional[str]) -> Optional[datetime]:
+    """A first_seen as a time (they carry different offsets: "Z", "+00:00",
+    "-05:00"), or None."""
+    try:
+        when = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else None
+
+
+# What a placeholder folder holds (handlers/vote_event.py, file_votes). A folder
+# with anything else in it is never folded or removed.
+_PLACEHOLDER_ENTRIES = {"placeholder.json", VOTE_EVENT_LOG_FILE, "files"}
+
+
+def fold_into_bill(ghost: Path, bill: Path, first_seen: Optional[str]) -> Optional[Dict[str, int]]:
+    """Fold placeholder folder `ghost` into the real bill `bill` (the one bill whose
+    name matches ignoring case and spaces), then remove `ghost`. Returns counts, or
+    None when `ghost` holds something other than a placeholder and its votes (then
+    nothing is changed).
+
+    The bill's log keeps every line it has; lines go only at its end. For each vote
+    in the ghost (its last line per id, as readers show it), matched with the log
+    rules' own _find_vote:
+    - The bill doesn't have it: the ghost's lines for it are appended, each with
+      its own first_seen (a vote that came before its bill and isn't in tonight's
+      scrape).
+    - The bill's last line for it was written by this run (`first_seen`), is the
+      same version, and the ghost saw it earlier: that line takes the ghost's
+      first_seen. It was filed tonight only because the bill now has the folder,
+      so it isn't news. Only a line this run wrote is changed, before anything is
+      committed.
+    - The bill's last line is another version, older than the ghost's: the ghost's
+      is appended as a correction under the bill's id, with its own first_seen.
+    - Otherwise (the bill's version is as new or newer) nothing changes.
+    """
+    entries = set(os.listdir(ghost))
+    files_dir = ghost / "files"
+    if entries - _PLACEHOLDER_ENTRIES or (files_dir.is_dir() and os.listdir(files_dir)):
+        print(f"   ⚠️  {ghost.name} matches {bill.name} but holds other files; left as it is")
+        return None
+
+    ghost_by_id: Dict[str, List[dict]] = {}
+    for line in read_lines(ghost / VOTE_EVENT_LOG_FILE):
+        ghost_by_id.setdefault(line.get("id"), []).append(line)
+
+    path = bill / VOTE_EVENT_LOG_FILE
+    existing = read_lines(path)
+    taken = {line.get("id") for line in existing}
+    to_add: List[dict] = []
+    retimed: Dict[int, str] = {}  # index in `existing` -> the ghost's first_seen
+    stats = {"votes_moved": 0, "corrections_moved": 0, "first_seen_kept": 0}
+    for lines in ghost_by_id.values():
+        shown = lines[-1]
+        match = _find_vote(existing + to_add, shown["vote_event"])
+        if match is None:
+            for line in lines:
+                line = dict(line)
+                _unique_id(line, taken, vote_keys(line["vote_event"]))
+                to_add.append(line)
+            stats["votes_moved"] += 1
+            continue
+        at = max(i for i, l in enumerate(existing + to_add) if l.get("id") == match["id"])
+        last = (existing + to_add)[at]
+        same = vote_substance(last["vote_event"]) == vote_substance(shown["vote_event"])
+        ghost_seen, bill_seen = _when(shown.get("first_seen")), _when(last.get("first_seen"))
+        tonight = first_seen is not None and last.get("first_seen") == first_seen
+        if same:
+            if tonight and at < len(existing) and ghost_seen and bill_seen and ghost_seen < bill_seen:
+                retimed[at] = shown["first_seen"]
+        elif not tonight and ghost_seen and bill_seen and ghost_seen > bill_seen:
+            to_add.append({**shown, "id": match["id"]})
+            stats["corrections_moved"] += 1
+
+    if retimed:
+        # Rewrite only the lines this run wrote (their first_seen is this run's);
+        # every other line stays byte for byte.
+        raw = [r for r in path.read_bytes().decode("utf-8").splitlines(keepends=True) if r.strip()]
+        assert len(raw) == len(existing)
+        for at, seen in retimed.items():
+            assert existing[at].get("first_seen") == first_seen
+            raw[at] = dumps({**existing[at], "first_seen": seen}) + "\n"
+        path.write_text("".join(raw), encoding="utf-8")
+        stats["first_seen_kept"] = len(retimed)
+    _append(path, to_add, "vote_event", keep_order=True)
+    shutil.rmtree(ghost)
+    return stats
+
+
+def cleanup_placeholders(repo_root: Path, first_seen: Optional[str] = None) -> Dict[str, int]:
     """
     Clean up placeholder.json files after all processing is complete.
 
@@ -63,10 +168,16 @@ def cleanup_placeholders(repo_root: Path) -> Dict[str, int]:
     2. Find all placeholder.json files in bill folders
     3. Check if the bill has metadata.json (real bill data)
     4. If yes: delete the placeholder and remove from tracking
-    5. If no: keep it and update tracking (first_seen, last_seen, occurrence_count)
+    5. If not, but exactly one real bill matches its name ignoring case and spaces
+       (BillFolders.resolve, the rule votes are filed by): fold the folder into
+       that bill (fold_into_bill) and remove it from tracking
+    6. Otherwise: keep it and update tracking (first_seen, last_seen, occurrence_count)
 
     Args:
         repo_root: Path to the git repository root
+        first_seen: this run's stamp (the scrape's commit time), so a vote filed
+            tonight under its bill can keep the earlier first_seen its placeholder
+            folder had
 
     Returns:
         Dict with stats:
@@ -75,6 +186,7 @@ def cleanup_placeholders(repo_root: Path) -> Dict[str, int]:
         - orphans_found: Placeholders kept (bill missing)
         - new_orphans: Orphans found for the first time
         - resolved_orphans: Orphans that now have bills
+        - folded: placeholder folders folded into a bill named differently
     """
     print("\n🧹 Cleaning up placeholder files...")
 
@@ -88,10 +200,12 @@ def cleanup_placeholders(repo_root: Path) -> Dict[str, int]:
     orphans_current_run = set()  # Bill IDs found as orphans this run
     new_orphans = 0
     resolved_orphans = 0
+    folded = 0
+    folders = BillFolders()
 
     # Find all placeholder.json files in bill folders
     # Pattern: country:us/state:*/sessions/*/bills/*/placeholder.json
-    for placeholder_file in repo_root.rglob("**/bills/*/placeholder.json"):
+    for placeholder_file in sorted(repo_root.rglob("**/bills/*/placeholder.json")):
         placeholders_found += 1
         bill_folder = placeholder_file.parent
         metadata_file = bill_folder / "metadata.json"
@@ -113,6 +227,21 @@ def cleanup_placeholders(repo_root: Path) -> Dict[str, int]:
                 print(
                     f"   🎉 Resolved orphan: {bill_id} (was orphaned for {orphan_tracking[bill_id]['occurrence_count']} runs)"
                 )
+                del orphan_tracking[bill_id]
+            continue
+
+        target, _ = folders.resolve(bill_folder)
+        moved = fold_into_bill(bill_folder, target, first_seen) if target != bill_folder else None
+        if moved is not None:
+            folded += 1
+            placeholders_deleted += 1
+            print(
+                f"   🔗 Folded {bill_id} into {target.name} (same bill, named differently): "
+                f"{moved['votes_moved']} vote(s) and {moved['corrections_moved']} correction(s) moved, "
+                f"{moved['first_seen_kept']} kept their earlier first_seen"
+            )
+            if bill_id in orphan_tracking:
+                resolved_orphans += 1
                 del orphan_tracking[bill_id]
         else:
             # Orphan! Bill never came through, but we have votes/events for it
@@ -157,9 +286,12 @@ def cleanup_placeholders(repo_root: Path) -> Dict[str, int]:
                     f"{vote_count} votes, {event_count} events"
                 )
 
-    # Save updated tracking
-    if orphan_tracking:
+    # Save updated tracking. Also when it's now empty: a file left as it was would
+    # still list the orphans just resolved (the audit counts its entries).
+    tracking_file = repo_root / ".windycivi" / "errors" / "orphaned_placeholders_tracking.json"
+    if orphan_tracking or tracking_file.exists():
         save_orphan_tracking(repo_root, orphan_tracking)
+    if orphan_tracking:
         print(
             f"\n📋 Orphan tracking updated: .windycivi/errors/orphaned_placeholders_tracking.json"
         )
@@ -185,6 +317,8 @@ def cleanup_placeholders(repo_root: Path) -> Dict[str, int]:
     print(f"\n✨ Placeholder cleanup complete:")
     print(f"   Found: {placeholders_found}")
     print(f"   Deleted: {placeholders_deleted} (bills exist)")
+    if folded:
+        print(f"   Folded into a bill named differently: {folded}")
     print(f"   Orphaned: {len(orphan_tracking)} (bills missing)")
     if new_orphans > 0:
         print(f"   New orphans: {new_orphans}")
@@ -197,4 +331,5 @@ def cleanup_placeholders(repo_root: Path) -> Dict[str, int]:
         "orphans_found": len(orphan_tracking),
         "new_orphans": new_orphans,
         "resolved_orphans": resolved_orphans,
+        "folded": folded,
     }

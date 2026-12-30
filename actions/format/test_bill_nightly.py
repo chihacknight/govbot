@@ -17,6 +17,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from postprocessors.cleanup_placeholders import cleanup_placeholders
 from utils import bill_guards as G
 from utils.io_utils import load_json_files
 from utils.process_utils import process_and_save
@@ -76,6 +77,7 @@ class Nights(unittest.TestCase):
                 self.repo / ".windycivi" / "new_sessions_added.txt", self.repo, ts, self.repo,
                 first_seen=first_seen,
             )
+            cleanup_placeholders(self.repo, first_seen=first_seen)  # as main.py does after it
         return out.getvalue()
 
     def bill_dir(self, identifier="HB69"):
@@ -436,15 +438,14 @@ class VotesFindTheirBill(Nights):
         # usa-119 as it is: a placeholder folder from earlier nights beside the real
         # bill. Tonight's votes go to the bill: one only the placeholder had (the 14),
         # and one the bill has 12 h early (the 101; Congress's AM/PM fix), which is
-        # logged as a correction of the bill's line. The old folder is left for the
-        # one-time cleanup.
-        ghost = self.bill_dir("SJRes204")
-        ghost.mkdir(parents=True)
-        (ghost / "placeholder.json").write_text(json.dumps({"identifier": "SJRes 204", "placeholder": True}))
+        # logged as a correction of the bill's line. The old folder holds no votes
+        # here, so the cleanup just removes it.
         self.night(bill("SJRES 204"), votes=[self.vote("SJRES 204", identifier="us-2026-upper-286",
                                                        start="2026-12-02T07:44:00+00:00")])
         [early] = self.votes("SJRES204")
-        ghost_before = sorted(p.name for p in ghost.iterdir())
+        ghost = self.bill_dir("SJRes204")
+        ghost.mkdir()
+        (ghost / "placeholder.json").write_text(json.dumps({"identifier": "SJRes 204", "placeholder": True}))
         self.night(bill("SJRES 204"), votes=[
             self.vote("SJRes 204"),
             self.vote("SJRes 204", identifier="us-2026-upper-286", start="2026-12-02T19:44:00+00:00"),
@@ -454,7 +455,82 @@ class VotesFindTheirBill(Nights):
         self.assertEqual(lines[1]["id"], early["id"])  # a correction keeps the id
         self.assertEqual(lines[1]["vote_event"]["start_date"], "2026-12-02T19:44:00+00:00")
         self.assertEqual(lines[2]["vote_event"]["identifier"], "us-2026-upper-292")
-        self.assertEqual(sorted(p.name for p in ghost.iterdir()), ghost_before)
+        self.assertEqual(self.folders(), ["SJRES204"])
+
+    def tracking(self):
+        path = self.errors / "orphaned_placeholders_tracking.json"
+        return json.loads(path.read_text()) if path.exists() else None
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_a_vote_before_its_bill_is_folded_in_when_the_bill_comes(self):
+        # Night 1: a vote for "SJRes 999" and no bill, so a placeholder folder.
+        self.night(bill("HB69"), votes=[self.vote("SJRes 999")])
+        self.assertEqual(self.folders(), ["HB69", "SJRes999"])
+        self.assertEqual(list(self.tracking()), ["SJRes999"])
+        # Night 2: the bill comes, spelled "SJRES 999", and the vote again. One log,
+        # with the vote's first_seen from night 1; the placeholder folder is gone and
+        # no longer tracked as an orphan.
+        out = self.night(bill("HB69"), bill("SJRES 999"), votes=[self.vote("SJRes 999")])
+        self.assertEqual(self.folders(), ["HB69", "SJRES999"])
+        [line] = self.votes("SJRES999")
+        self.assertEqual(line["first_seen"], NIGHTS[0])
+        self.assertEqual(self.tracking(), {})
+        self.assertIn("Folded SJRes999 into SJRES999", out)
+        # Night 3: nothing changes.
+        before = self.snapshot()
+        self.night(bill("HB69"), bill("SJRES 999"), votes=[self.vote("SJRes 999")])
+        self.assertEqual(self.snapshot(), before)
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_a_vote_only_the_placeholder_has_is_moved_with_its_first_seen(self):
+        self.night(bill("HB69"), votes=[self.vote("SJRes 999")])
+        ghost_line = self.votes("SJRes999")[0]
+        self.night(bill("HB69"), bill("SJRES 999"))  # the vote isn't in tonight's scrape
+        self.assertEqual(self.folders(), ["HB69", "SJRES999"])
+        self.assertEqual(self.votes("SJRES999"), [ghost_line])
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_a_vote_that_changed_tonight_keeps_tonights_version(self):
+        self.night(bill("HB69"), votes=[self.vote("SJRes 999", yes=36)])
+        self.night(bill("HB69"), bill("SJRES 999"), votes=[self.vote("SJRes 999", yes=37)])
+        [line] = self.votes("SJRES999")
+        self.assertEqual(line["vote_event"]["counts"], [{"option": "yes", "value": 37}])
+        self.assertEqual(line["first_seen"], NIGHTS[1])  # a correction is news
+        self.assertEqual(self.folders(), ["HB69", "SJRES999"])
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_a_newer_version_in_the_placeholder_is_appended_as_a_correction(self):
+        # The bill's spelling had the vote first; later nights put a corrected version
+        # in a placeholder folder (usa-119 before this fix).
+        self.night(bill("SJRES 999"), votes=[self.vote("SJRES 999", yes=36)])
+        [old] = self.votes("SJRES999")
+        ghost = self.bill_dir("SJRes999")
+        ghost.mkdir()
+        (ghost / "placeholder.json").write_text(json.dumps({"identifier": "SJRes 999", "placeholder": True}))
+        newer = {**old, "id": "x", "first_seen": NIGHTS[1],
+                 "vote_event": {**old["vote_event"], "counts": [{"option": "yes", "value": 37}]}}
+        (ghost / "vote_event_logs.jsonl").write_text(json.dumps(newer) + "\n")
+        self.night(bill("SJRES 999"))
+        lines = self.votes("SJRES999")
+        self.assertEqual(lines[0], old)
+        self.assertEqual(lines[1], {**newer, "id": old["id"]})
+        self.assertEqual(self.folders(), ["SJRES999"])
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_a_placeholder_with_other_files_is_left(self):
+        self.night(bill("HB69"), votes=[self.vote("SJRes 999")])
+        (self.bill_dir("SJRes999") / "notes.txt").write_text("?")
+        out = self.night(bill("HB69"), bill("SJRES 999"), votes=[self.vote("SJRes 999")])
+        self.assertEqual(self.folders(), ["HB69", "SJRES999", "SJRes999"])
+        self.assertIn("SJRes999 matches SJRES999 but holds other files", out)
+        self.assertEqual(list(self.tracking()), ["SJRes999"])
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_an_ambiguous_placeholder_stays_an_orphan(self):
+        self.night(bill("HB 1"), bill("Hb 1"), votes=[self.vote("hB 1", identifier="ga-1")])
+        self.night(bill("HB 1"), bill("Hb 1"))
+        self.assertEqual(self.folders(), ["HB1", "Hb1", "hB1"])
+        self.assertEqual(self.tracking()["hB1"]["occurrence_count"], 2)
 
 
 if __name__ == "__main__":
