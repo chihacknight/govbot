@@ -37,6 +37,10 @@ jobs:
     timeout-minutes: ✏️{ locale.scrape_timeout_minutes }✏️
     permissions:
       contents: write
+      # Read our private patched images on ghcr.io (the scrape action logs in only when
+      # docker_image is a ghcr.io one). The repo also needs Read in the package's
+      # "Manage Actions access" (see "Log in to ghcr.io" in actions/scrape/action.yml).
+      packages: read
 
     steps:
       - name: Checkout state repo
