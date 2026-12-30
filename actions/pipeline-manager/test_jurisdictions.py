@@ -517,6 +517,7 @@ class Patches(unittest.TestCase):
             (self.entry(fork_branch="tamara-builds/openstates-scrapers"), {}),    # no branch
             (self.entry(base_upstream="main"), {}),
             (self.entry(since="Jan 2"), {}),
+            (self.entry(since="2026-12-32"), {}),                                 # the pattern's shape, not a date
             (self.entry(our_issue="#1469"), {}),
             (self.entry(fixes="  "), {}),
             (self.entry(), default),                                              # published, on OpenStates' image

@@ -3,6 +3,7 @@ weekly summary (Sundays). Written for a teammate who hasn't followed along: plai
 the evidence, what to check first. Facts only: never the scrape summary's guesses ("likely out of
 session"), never line counts (insertions/deletions count changed lines, not bills).
 """
+from fetch import patch_fetched
 from judge import LIMIT_LINE
 
 
@@ -253,5 +254,64 @@ def weekly(rep):
         out.append("**No longer checked this week** (not in the auditor's list from jurisdictions.yml; closed, "
                    "not fixed): "
                    + "; ".join(c["what"] for c in w["closed"]))
+    out += _patched_section(rep)
     out += ["", f"_{LIMIT_LINE}_"]
     return "\n".join(out) + "\n"
+
+
+def _patched_line(row):
+    """One patched session in the weekly section: stage, days, and what the auditor read (⚠️ where it needs a look)."""
+    p, f = row["patch"], row["facts"]
+    bits = [f"{row['stage']}, day {row['days']} (since {row['since']})"]
+    if row["stage"] == "running-patched":
+        c = row["clean"]
+        bits.append("manual schedule: clean days aren't counted" if c == "manual" else
+                    "clean days not checked (run history unreadable)" if c == "not checked" else
+                    f"{c} clean day{'s' * (c != 1)}")
+    if row["stage"] == "back":
+        bits.append("on OpenStates' image again: one compared run, then delete the entry")
+    if row["stage"] in patch_fetched():
+        if not f:
+            bits.append("⚠️ not checked (no facts read)")
+            return f"- {row['name']}: " + "; ".join(bits) + "."
+        err = f.get("errors") or {}
+        pr, latest = f.get("pr"), f.get("latest")
+        if p.get("our_pr"):
+            if "pr" in err:
+                bits.append(f"⚠️ {p['our_pr']} not checked")
+            elif pr["merged"]:
+                where = ("⚠️ in openstates/scrapers:latest not checked" if "latest" in err else
+                         "in openstates/scrapers:latest" if (latest or {}).get("contains_fix") else
+                         "not yet in openstates/scrapers:latest")
+                bits.append(f"{p['our_pr']} merged {(pr['merged_at'] or '')[:10]}, {where}")
+            elif pr["state"] == "closed":
+                bits.append(f"⚠️ {p['our_pr']} closed without merging")
+            else:
+                bits.append(f"{p['our_pr']} open")
+        elif p.get("our_issue"):
+            bits.append(f"{p['our_issue']} opened, no PR yet")
+        if "files" in err or "upstream" in err:
+            bits.append("⚠️ upstream changes not checked")
+        elif f.get("upstream") is not None:
+            changed = [n for n, c in f["upstream"].items() if c.get("changed")]
+            bits.append(f"⚠️ changed upstream: {', '.join(f'`{n}`' for n in changed)}" if changed else
+                        f"{', '.join(f'`{n}`' for n in f['files']) or 'no files'} unchanged upstream since "
+                        f"{p['base_upstream'][:9]}")
+        if "provenance" in err:
+            bits.append("⚠️ PROVENANCE.md not checked")
+        else:
+            bits.append("PROVENANCE.md present" if f.get("provenance") else "⚠️ no PROVENANCE.md")
+    return f"- {row['name']}: " + "; ".join(bits) + "."
+
+
+def _patched_section(rep):
+    """The weekly "Patched scrapers" section (briefs/patched-scrapers.md); none when jurisdictions.yml has neither kind."""
+    patched, local = rep.get("patched") or [], rep.get("local") or []
+    if not patched and not local:
+        return []
+    out = ["", "**Patched scrapers** (our fix of an OpenStates scraper, until OpenStates releases it):"]
+    out += [_patched_line(row) for row in patched] or ["- none"]
+    if local:
+        out.append("**Staying local** (on the home runner for good): "
+                   + "; ".join(f"{x['name']} ({x['reason']})" for x in local) + ".")
+    return out

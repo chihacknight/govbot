@@ -27,9 +27,11 @@ replayed. Shape:
 Only the scraper repos' public files and run history are read; nothing is written anywhere.
 """
 import datetime as dt
+import functools
 import importlib.util
 import json
 import re
+import urllib.parse
 from pathlib import Path
 
 import yaml
@@ -42,6 +44,12 @@ WORKFLOW = "openstates-scrape.yml"
 CRON_LINE = re.compile(r"""^\s*-?\s*cron:\s*["']?([^"'#\n]+?)["']?\s*(#.*)?$""", re.M)
 
 
+def patch_fetched():
+    """The stages published from our image (pipeline-manager's PATCH_ON_OUR_IMAGE): the ones whose facts are read."""
+    return _jurisdictions_module().PATCH_ON_OUR_IMAGE
+
+
+@functools.lru_cache(maxsize=1)
 def _jurisdictions_module():
     """pipeline-manager's own loader, so the repo-naming rule exists once (load_pairs)."""
     path = HERE.parent / "pipeline-manager" / "jurisdictions.py"
@@ -62,6 +70,8 @@ def repos_from_jurisdictions(text):
             "name": f"{p['state'].upper()} {p['session']}", "state": p["state"], "session": p["session"],
             "kind": "pair", "scraper": p["scraper_full"], "data": p["data_full"], "schedule": p["schedule"],
             "runner": p["settings"]["runner"], "seeded": bool(p["seed_from"]),
+            # Patched and local scrapers (pipeline-manager README, "Patched and local scrapers"): load_pairs checked both.
+            "patch": p.get("patch"), "local_reason": p["settings"].get("local_reason"),
         })
     default_runner = config["defaults"]["runner"]
     for st, entry in config["states"].items():
@@ -72,6 +82,7 @@ def repos_from_jurisdictions(text):
             "name": st.upper(), "state": st, "session": None, "kind": "old",
             "scraper": old["scraper"], "data": old["data"], "schedule": entry.get("scrape_cron") or "manual",
             "runner": entry.get("runner", default_runner), "seeded": False,
+            "patch": None, "local_reason": None,
         })
     return sorted(repos, key=lambda r: r["scraper"])
 
@@ -276,6 +287,83 @@ def fetch_repo(api, repo, now, since, known_ids):
     return r
 
 
+UPSTREAM = "openstates/openstates-scrapers"
+# Builds and tags openstates/scrapers:latest on every push to main (and on tags): the newest successful run's commit
+# is what `latest` holds (its .github/workflows/docker.yml, read 2026-12-30).
+UPSTREAM_IMAGE_WORKFLOW = "docker.yml"
+# Each patched file costs up to 2 calls; more than this means a stale base_upstream (e.g. left behind by a rebase).
+MAX_PATCH_FILES = 20
+
+
+def _in(api, repo, older, newer):
+    """True when commit `older` is in `newer`'s history (compare: newer is ahead of, or the same as, older)."""
+    status = api.get(f"repos/{repo}/compare/{older}...{newer}?per_page=1")["status"]
+    return status in ("ahead", "identical")
+
+
+def fetch_patch(api, repo):
+    """What the auditor needs about a session running our fix (judge: the "Patched scrapers" section and its items).
+    Read-only, public repos. Each read that fails is named in `errors` under its fact, and that fact is None: never
+    a quiet result. Only for the stages that publish from our image."""
+    p = repo["patch"]
+    f = {"pr": None, "latest": None, "files": None, "upstream": None, "provenance": None, "errors": {}}
+
+    def attempt(what, fn):
+        try:
+            return fn()
+        except (ApiError, ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
+            f["errors"][what] = str(e)
+            return None
+
+    if p.get("our_pr"):
+        pr_repo, number = p["our_pr"].split("#")
+        pr = attempt("pr", lambda: api.get(f"repos/{pr_repo}/pulls/{number}"))
+        if pr is not None:
+            f["pr"] = {"state": pr["state"], "merged": bool(pr.get("merged")), "merged_at": pr.get("merged_at"),
+                       "closed_at": pr.get("closed_at"), "merge_commit_sha": pr.get("merge_commit_sha"),
+                       "html_url": pr.get("html_url")}
+            if f["pr"]["merged"] and f["pr"]["merge_commit_sha"]:
+                def latest():
+                    runs = api.get(f"repos/{UPSTREAM}/actions/workflows/{UPSTREAM_IMAGE_WORKFLOW}/runs"
+                                   f"?status=success&per_page=1")["workflow_runs"]
+                    if not runs:
+                        return {"built_sha": None, "built_at": None, "contains_fix": False}
+                    head = runs[0]["head_sha"]
+                    return {"built_sha": head, "built_at": runs[0]["created_at"], "html_url": runs[0].get("html_url"),
+                            "contains_fix": _in(api, UPSTREAM, f["pr"]["merge_commit_sha"], head)}
+                f["latest"] = attempt("latest", latest)
+    fork = p["fork_branch"].split(":")[0]
+    cmp = attempt("files", lambda: api.get(f"repos/{fork}/compare/{p['base_upstream']}...{p['fix_commit']}"))
+    if cmp is not None:
+        f["files"] = sorted(x["filename"] for x in cmp.get("files") or [])
+        if len(f["files"]) > MAX_PATCH_FILES:
+            f["errors"]["files"] = (f"{len(f['files'])} files differ between base_upstream and fix_commit (over "
+                                    f"{MAX_PATCH_FILES}): not checked; is base_upstream current?")
+            f["files"] = None
+    # Upstream changing a file under our fix means a rebase, until our own PR is merged (the merge changes it too).
+    # With our PR's state unread, whether it's merged is unknown: not checked, never a guess (a false "rebase").
+    if p.get("our_pr") and "pr" in f["errors"]:
+        f["errors"]["upstream"] = "not checked: our PR's state wasn't read"
+    elif f["files"] is not None and not (f["pr"] or {}).get("merged"):
+        def changes():
+            out = {}
+            for name in f["files"]:
+                newest = api.get(f"repos/{UPSTREAM}/commits?sha=main&path={urllib.parse.quote(name)}&per_page=1")
+                if not newest:  # a file our fix adds: nothing upstream to rebase on
+                    out[name] = {"changed": False}
+                    continue
+                c = newest[0]
+                changed = not _in(api, UPSTREAM, c["sha"], p["base_upstream"])
+                out[name] = {"changed": changed, "sha": c["sha"], "date": c["commit"]["committer"]["date"],
+                             "html_url": c.get("html_url")}
+            return out
+        f["upstream"] = attempt("upstream", changes)
+    prov = attempt("provenance", lambda: _maybe(api.get, f"repos/{repo['data']}/contents/PROVENANCE.md"))
+    if "provenance" not in f["errors"]:
+        f["provenance"] = prov is not None
+    return f
+
+
 def find_renames(api, previous, listed):
     """Scraper repos the auditor checked before that GitHub renamed to one it checks now (12-12: the 9
     `<st>-legislation` scrapers become `<st>-<session>-scraper`). The old name answers with the repo under its new
@@ -314,5 +402,8 @@ def fetch_facts(api, now, since, known_ids_by_repo, jurisdictions_text=None, onl
     for repo in repos:
         if only and repo["scraper"] not in only:
             continue
-        facts["repos"].append(fetch_repo(api, repo, now, since, set(known.get(repo["scraper"], []))))
+        r = fetch_repo(api, repo, now, since, set(known.get(repo["scraper"], [])))
+        if (repo.get("patch") or {}).get("stage") in patch_fetched():
+            r["patch_facts"] = fetch_patch(api, repo)
+        facts["repos"].append(r)
     return facts
