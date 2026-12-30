@@ -10,7 +10,29 @@
     "repo": {"type": "string", "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$"},
     "runner": {"enum": ["github", "proxy", "self-hosted"]},
     "scrapers": {"type": "string", "pattern": "^[a-z_]+( [a-z_]+)*$"},
-    "cron": {"type": "string", "pattern": "^\\S+ \\S+ \\S+ \\S+ \\S+$"}
+    "cron": {"type": "string", "pattern": "^\\S+ \\S+ \\S+ \\S+ \\S+$"},
+    "github_ref": {"type": "string", "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+#[0-9]+$", "description": "owner/repo#number, e.g. openstates/issues#1469."},
+    "local_reason": {"type": "string", "pattern": "\\S", "description": "Why this scraper stays on the home runner (Ida) for good, e.g. \"site blocks GitHub's runners\". Every session on `runner: self-hosted` has one, or a `patch:` (our fix, going back to GitHub once upstream releases it)."},
+    "patch": {
+      "type": "object",
+      "description": "This session runs our fix of an OpenStates scraper until upstream releases it (README.md, \"Patched and local scrapers\"). Each stage move is decided by hand; the entry is deleted once the scraper is back on the default image.",
+      "required": ["stage", "fixes", "fork_branch", "fix_commit", "base_upstream", "since"],
+      "additionalProperties": false,
+      "allOf": [
+        {"if": {"properties": {"stage": {"enum": ["upstream", "watching", "back"]}}}, "then": {"required": ["our_issue"]}},
+        {"if": {"properties": {"stage": {"enum": ["watching", "back"]}}}, "then": {"required": ["our_pr"]}}
+      ],
+      "properties": {
+        "stage": {"enum": ["test", "running-patched", "upstream", "watching", "back"], "description": "test: full run on Ida with the fix, nothing published (docker_image still the default). running-patched: our image, published on the session's schedule. upstream: our issue, then the PR. watching: until the PR is merged and in openstates/scrapers:latest. back: default image again, one compared run, then the entry is deleted."},
+        "fixes": {"type": "string", "pattern": "\\S", "description": "What the fix does, in a few words; shown in the data repo's README."},
+        "fork_branch": {"type": "string", "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+:[A-Za-z0-9._/-]+$", "description": "owner/repo:branch of the fix, e.g. tamara-builds/openstates-scrapers:ma-api-scraper."},
+        "fix_commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$", "description": "The fork_branch commit whose code is in the image (the branch can move on, e.g. with review changes). The README's notice links it."},
+        "base_upstream": {"type": "string", "pattern": "^[0-9a-f]{7,40}$", "description": "The openstates-scrapers commit the image was built on. Planned (not built yet): the auditor checks whether upstream changed the patched files since."},
+        "our_issue": {"$ref": "#/$defs/github_ref", "description": "The issue we opened upstream (required from stage upstream on)."},
+        "our_pr": {"$ref": "#/$defs/github_ref", "description": "Our pull request upstream (required from stage watching on)."},
+        "since": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "description": "The date the entry entered its current stage (quoted: 'YYYY-MM-DD')."}
+      }
+    }
   },
   "properties": {
     "orgs": {
@@ -47,6 +69,7 @@
           "scrape_timeout_minutes": {"type": "integer", "minimum": 1},
           "docker_image": {"type": "string"},
           "toolkit_branch": {"type": "string"},
+          "local_reason": {"$ref": "#/$defs/local_reason"},
           "repo_secrets": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z0-9_]+$"}, "description": "Repo-level secrets a new pair's scraper repo needs set by hand."},
           "sessions": {
             "type": "array",
@@ -63,7 +86,9 @@
                 "extract_runner": {"$ref": "#/$defs/runner"},
                 "scrape_timeout_minutes": {"type": "integer", "minimum": 1},
                 "docker_image": {"type": "string"},
-                "toolkit_branch": {"type": "string"}
+                "toolkit_branch": {"type": "string"},
+                "local_reason": {"$ref": "#/$defs/local_reason"},
+                "patch": {"$ref": "#/$defs/patch"}
               }
             }
           },
