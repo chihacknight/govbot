@@ -26,6 +26,17 @@ The documents as the states sent them (PDFs and web pages), and the text read fr
   - All of them: `git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`, then `git show refs/govbot/files:<path>`.
 - **An older repo** (no `.windycivi/layout`) keeps them on `main`, so the clone above already has them.
 
+## Where this data comes from
+
+**This session runs govbot's fix of the OpenStates scraper**, not OpenStates' own image, until OpenStates releases the fix.
+
+- **The fix:** Reads each bill's details and history from malegislature.gov's JSON API instead of its bill pages, so a full session scrape finishes within a day.
+- **Its code:** [`tamara-builds/openstates-scrapers` branch `ma-api-scraper`](https://github.com/tamara-builds/openstates-scrapers/tree/ma-api-scraper), built on OpenStates' [`ca6b4f69b`](https://github.com/openstates/openstates-scrapers/commit/ca6b4f69b2f50e09b0b68bc394cfdcded9859fc2).
+- **The image:** `ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:8d2feb8277cb9f9f201c0702bcb9fa833a473f3796044e97363d5af7bb923ce2`
+- **At OpenStates:** issue [openstates/issues#1469](https://github.com/openstates/issues/issues/1469), pull request [openstates/openstates-scrapers#6138](https://github.com/openstates/openstates-scrapers/pull/6138). This session goes back to OpenStates' own image once the fix is merged and released.
+
+Sources, dates and known gaps: [PROVENANCE.md](PROVENANCE.md).
+
 ---
 
 ## ⚙️ Where This Repo Fits

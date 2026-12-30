@@ -50,7 +50,19 @@ RUNNERS = {  # jurisdictions.yml runner -> the templates' (runner, force_self_ho
     "self-hosted": ("self-hosted", "true"),
 }
 OVERRIDABLE = {"scrapers", "runner", "scrape_timeout_minutes", "docker_image", "toolkit_branch",
-               "extract_runner"}
+               "extract_runner", "local_reason"}
+# patch: our fix of an OpenStates scraper, run until upstream releases it (README.md, "Patched and local
+# scrapers"; the stages are in jurisdictions.schema.json). Session-level only.
+PATCH_STAGES = ("test", "running-patched", "upstream", "watching", "back")
+PATCH_ON_OUR_IMAGE = {"running-patched", "upstream", "watching"}  # published from our pinned image
+PATCH_FIELDS = {"stage", "fixes", "fork_branch", "base_upstream", "our_issue", "our_pr", "since"}
+PATCH_REQUIRED = {"stage", "fixes", "fork_branch", "base_upstream", "since"}
+FORK_BRANCH = re.compile(r"^([A-Za-z0-9-]+/[A-Za-z0-9._-]+):([A-Za-z0-9._/-]+)$")
+GITHUB_REF = re.compile(r"^([A-Za-z0-9-]+/[A-Za-z0-9._-]+)#([0-9]+)$")
+COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
+DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+PINNED = re.compile(r"^ghcr\.io/[^\s@]+@sha256:[0-9a-f]{64}$")
+PATCH_NOTICE = MARKER_OPEN + " locale.patch_notice " + MARKER_CLOSE  # in the data repo's README template
 
 
 def _load(name):
@@ -88,7 +100,7 @@ def load_pairs(config):
             where = f"{st} {sid}"
             if not SESSION_ID.match(sid):
                 raise ConfigError(f"❌ {where}: session id has characters a repo name can't hold")
-            unknown = set(sess) - OVERRIDABLE - {"id", "schedule", "seed"}
+            unknown = set(sess) - OVERRIDABLE - {"id", "schedule", "seed", "patch"}
             if unknown:
                 raise ConfigError(f"❌ {where}: unknown session fields {sorted(unknown)}")
             s = {**defaults, **{k: v for k, v in entry.items() if k in OVERRIDABLE},
@@ -100,6 +112,14 @@ def load_pairs(config):
                 raise ConfigError(f"❌ {where}: scrapers must be space-separated scraper names")
             if s["runner"] not in RUNNERS:
                 raise ConfigError(f"❌ {where}: runner must be one of {sorted(RUNNERS)}")
+            patch = check_patch(where, sess.get("patch"), s["docker_image"], defaults["docker_image"])
+            # Two kinds of scrapers on Ida, kept apart: staying local for good (local_reason), and our
+            # patched ones going back to GitHub (patch). Every Ida session says which it is.
+            if s["runner"] == "self-hosted" and not (s.get("local_reason") or patch):
+                raise ConfigError(f"❌ {where}: runner self-hosted needs a local_reason (why it stays on Ida) "
+                                  f"or a patch (our fix, going back)")
+            if s.get("local_reason") and s["runner"] != "self-hosted":
+                raise ConfigError(f"❌ {where}: local_reason is set but the runner is {s['runner']}, not self-hosted")
             key = pair_key(st, sid)
             scraper_full, data_full = f"{orgs['scraper']}/{key}-scraper", f"{orgs['data']}/{key}"
             for full in (scraper_full, data_full):
@@ -115,9 +135,74 @@ def load_pairs(config):
                 # seed: true = start the data repo from this session's folder in the state's
                 # old data repo (history), so its bills and logs (first_seen) carry on.
                 "seed_from": entry["old_repos"]["data"] if sess.get("seed") else None,
+                "patch": patch,
                 "scraper_full": scraper_full, "data_full": data_full, "data_org": orgs["data"],
             })
     return pairs, old
+
+
+def check_patch(where, patch, image, default_image):
+    """A session's `patch:` entry, checked; None without one. Raises ConfigError on a bad one."""
+    if patch is None:
+        return None
+    if not isinstance(patch, dict):
+        raise ConfigError(f"❌ {where}: patch must be a mapping")
+    unknown, missing = set(patch) - PATCH_FIELDS, PATCH_REQUIRED - set(patch)
+    if unknown or missing:
+        raise ConfigError(f"❌ {where}: patch has unknown fields {sorted(unknown)} / lacks {sorted(missing)}")
+    p = {k: str(v) for k, v in patch.items()}  # an unquoted date reads as a date
+    stage = p["stage"]
+    if stage not in PATCH_STAGES:
+        raise ConfigError(f"❌ {where}: patch stage must be one of {list(PATCH_STAGES)}")
+    if stage in ("upstream", "watching", "back") and "our_issue" not in p:
+        raise ConfigError(f"❌ {where}: patch stage {stage} needs our_issue (our own issue comes first)")
+    if stage in ("watching", "back") and "our_pr" not in p:
+        raise ConfigError(f"❌ {where}: patch stage {stage} needs our_pr")
+    checks = (("fork_branch", FORK_BRANCH, "owner/repo:branch"), ("base_upstream", COMMIT, "a commit (7-40 hex)"),
+              ("since", DATE, "YYYY-MM-DD"), ("our_issue", GITHUB_REF, "owner/repo#number"),
+              ("our_pr", GITHUB_REF, "owner/repo#number"))
+    for key, pattern, form in checks:
+        if key in p and not pattern.match(p[key]):
+            raise ConfigError(f"❌ {where}: patch {key} must be {form}, not {p[key]!r}")
+    if not p["fixes"].strip():
+        raise ConfigError(f"❌ {where}: patch fixes is empty")
+    # Published from our image only in the middle stages: in test nothing is published (the fix runs on Ida
+    # by hand), and back means the default image again.
+    if stage in PATCH_ON_OUR_IMAGE and not PINNED.match(image):
+        raise ConfigError(f"❌ {where}: patch stage {stage} runs our image, pinned by digest "
+                          f"(ghcr.io/...@sha256:<64 hex>), not {image}")
+    if stage not in PATCH_ON_OUR_IMAGE and image != default_image:
+        raise ConfigError(f"❌ {where}: patch stage {stage} runs the default image ({default_image}), not {image}")
+    return p
+
+
+def patch_notice(pair):
+    """The data repo README's section on our fix, from the session's patch entry; "" when it runs
+    OpenStates' own image. The repo's PROVENANCE.md (written by hand when the stage moves to
+    running-patched) holds the sources, dates and known gaps."""
+    p = pair["patch"]
+    if not p or p["stage"] not in PATCH_ON_OUR_IMAGE:
+        return ""
+    fork, branch = FORK_BRANCH.match(p["fork_branch"]).groups()
+    base = p["base_upstream"]
+    links = []
+    for key, what, kind in (("our_issue", "issue", "issues"), ("our_pr", "pull request", "pull")):
+        if key in p:
+            repo, number = GITHUB_REF.match(p[key]).groups()
+            links.append(f"{what} [{p[key]}](https://github.com/{repo}/{kind}/{number})")
+    fixes = p["fixes"].strip()
+    fixes = fixes[0].upper() + fixes[1:] + ("" if fixes[-1] in ".!?" else ".")
+    return (
+        "## Where this data comes from\n\n"
+        "**This session runs govbot's fix of the OpenStates scraper**, not OpenStates' own image, until "
+        "OpenStates releases the fix.\n\n"
+        f"- **The fix:** {fixes}\n"
+        f"- **Its code:** [`{fork}` branch `{branch}`](https://github.com/{fork}/tree/{branch}), built on "
+        f"OpenStates' [`{base[:9]}`](https://github.com/openstates/openstates-scrapers/commit/{base}).\n"
+        f"- **The image:** `{pair['settings']['docker_image']}`\n"
+        f"- **At OpenStates:** {', '.join(links) if links else 'not sent yet'}. This session goes back to "
+        "OpenStates' own image once the fix is merged and released.\n\n"
+        "Sources, dates and known gaps: [PROVENANCE.md](PROVENANCE.md).")
 
 
 def render_pair(pair, out_dir):
@@ -157,6 +242,13 @@ def render_pair(pair, out_dir):
                 render_mod.render_template(str(src), str(dest), pair["state"], s["toolkit_branch"],
                                            "true", run_on, force, s["docker_image"], extra,
                                            MARKER_OPEN, MARKER_CLOSE)
+        readme = folder / "README.md"
+        if readme.is_file() and PATCH_NOTICE in readme.read_text():
+            # Multi-line, so filled here rather than by render.py's sed; without a patch, the marker
+            # line and the blank line after it go, leaving the README as it was before patches.
+            notice = patch_notice(pair)
+            text = readme.read_text()
+            readme.write_text(text.replace(PATCH_NOTICE + "\n\n", notice + "\n\n" if notice else ""))
         leftover = [str(p) for p in folder.rglob("*") if p.is_file() and MARKER_OPEN in p.read_text()]
         if leftover:
             raise ConfigError(f"❌ unrendered template markers in {leftover}")

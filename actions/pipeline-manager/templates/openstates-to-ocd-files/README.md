@@ -26,6 +26,8 @@ The documents as the states sent them (PDFs and web pages), and the text read fr
   - All of them: `git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`, then `git show refs/govbot/files:<path>`.
 - **An older repo** (no `.windycivi/layout`) keeps them on `main`, so the clone above already has them.
 
+✏️{ locale.patch_notice }✏️
+
 ---
 
 ## ⚙️ Where This Repo Fits

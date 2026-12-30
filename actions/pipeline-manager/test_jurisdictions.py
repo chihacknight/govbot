@@ -429,6 +429,146 @@ class Tool(unittest.TestCase):
             tool.main(["apply"])
 
 
+class Patches(unittest.TestCase):
+    """patch: (our fix, going back once upstream releases it) and local_reason: (on Ida for good)."""
+    IMAGE = "ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:" + "a" * 64
+
+    def entry(self, **over):
+        p = {"stage": "running-patched", "fixes": "NJ statute citations (Codification column)",
+             "fork_branch": "tamara-builds/openstates-scrapers:fix/nj-codification-citations",
+             "base_upstream": "ca6b4f69b", "since": "2027-01-02"}
+        p.update(over)
+        return {k: v for k, v in p.items() if v is not None}
+
+    def tx(self, patch=None, **sess):
+        cfg = yaml.safe_load((HERE / "jurisdictions.yml").read_text())
+        s = {"id": "90R", "docker_image": self.IMAGE, **sess}
+        if patch is not None:
+            s["patch"] = patch
+        cfg["states"]["tx"]["sessions"] = [s]
+        return cfg
+
+    def pair(self, cfg, key="tx-90r"):
+        pairs, _ = tool.load_pairs(cfg)
+        return [p for p in pairs if p["key"] == key][0]
+
+    def readme(self, pair):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = tool.render_pair(pair, tmp)
+            return (out[pair["data_full"]] / "README.md").read_text()
+
+    def test_ma_is_the_first_entry_and_its_readme_says_so(self):
+        ma = self.pair(NEW, "ma-194th")
+        self.assertEqual((ma["patch"]["stage"], ma["patch"]["our_pr"]),
+                         ("watching", "openstates/openstates-scrapers#6138"))
+        text = self.readme(ma)
+        self.assertIn("## Where this data comes from", text)
+        self.assertIn("https://github.com/openstates/openstates-scrapers/pull/6138", text)
+        self.assertIn("https://github.com/openstates/issues/issues/1469", text)
+        self.assertIn(ma["settings"]["docker_image"], text)
+        self.assertIn("[PROVENANCE.md](PROVENANCE.md)", text)
+        self.assertNotIn("✏️", text)
+
+    def test_a_session_on_openstates_image_has_no_notice_and_no_marker(self):
+        text = self.readme(self.pair(NEW, "fl-2027"))
+        self.assertNotIn("Where this data comes from", text)
+        self.assertNotIn("patch_notice", text)
+        self.assertIn("so the clone above already has them.\n\n---\n", text)  # as before patches
+
+    def test_notice_only_while_our_image_is_published(self):
+        for stage, image, shown in (("test", None, False), ("running-patched", self.IMAGE, True),
+                                    ("upstream", self.IMAGE, True), ("watching", self.IMAGE, True),
+                                    ("back", None, False)):
+            cfg = self.tx(self.entry(stage=stage, our_issue="openstates/issues#1", our_pr="openstates/openstates-scrapers#2"))
+            if image is None:
+                del cfg["states"]["tx"]["sessions"][0]["docker_image"]
+            text = self.readme(self.pair(cfg))
+            self.assertEqual("Where this data comes from" in text, shown, stage)
+        text = self.readme(self.pair(self.tx(self.entry())))
+        self.assertIn("**At OpenStates:** not sent yet.", text)
+        self.assertIn("**The fix:** NJ statute citations (Codification column).", text)
+
+    def test_an_unquoted_date_is_read_as_text(self):
+        import datetime
+        p = self.pair(self.tx(self.entry(since=datetime.date(2027, 1, 2))))
+        self.assertEqual(p["patch"]["since"], "2027-01-02")
+
+    def test_bad_patch_entries_are_refused(self):
+        default = {"docker_image": None}
+        bad = [
+            (self.entry(colour="red"), {}),
+            (self.entry(fixes=None), {}),
+            (self.entry(stage="merged"), {}),
+            (self.entry(stage="upstream"), {}),                                   # our issue comes first
+            (self.entry(stage="watching", our_issue="openstates/issues#1"), {}),  # watching needs the PR
+            (self.entry(fork_branch="tamara-builds/openstates-scrapers"), {}),    # no branch
+            (self.entry(base_upstream="main"), {}),
+            (self.entry(since="Jan 2"), {}),
+            (self.entry(our_issue="#1469"), {}),
+            (self.entry(fixes="  "), {}),
+            (self.entry(), default),                                              # published, on OpenStates' image
+            (self.entry(), {"docker_image": "ghcr.io/x/openstates:nj-fix"}),      # a tag, not a digest
+            (self.entry(stage="test"), {}),                                       # test publishes nothing
+            (self.entry(stage="back", our_issue="openstates/issues#1",
+                        our_pr="openstates/openstates-scrapers#2"), {}),          # back = default image
+            ("running-patched", {}),                                              # not a mapping
+        ]
+        for patch, sess in bad:
+            cfg = self.tx(patch)
+            for k, v in sess.items():
+                if v is None:
+                    del cfg["states"]["tx"]["sessions"][0][k]
+                else:
+                    cfg["states"]["tx"]["sessions"][0][k] = v
+            with self.assertRaises(SystemExit, msg=(patch, sess)):
+                tool.load_pairs(cfg)
+
+    def test_the_schema_agrees(self):
+        import copy
+        import json
+        from jsonschema import ValidationError, validate
+        schema = json.loads((HERE / "jurisdictions.schema.json").read_text())
+        good = self.tx(self.entry(stage="watching", our_issue="openstates/issues#1",
+                                  our_pr="openstates/openstates-scrapers#2"), runner="self-hosted")
+        validate(good, schema)
+        for change in ({"our_pr": None}, {"stage": "merged"}, {"colour": "red"}, {"since": "2027-1-2"},
+                       {"fork_branch": "no-branch"}, {"base_upstream": "HEAD"}):
+            cfg = copy.deepcopy(good)
+            p = cfg["states"]["tx"]["sessions"][0]["patch"]
+            for k, v in change.items():
+                p.pop(k) if v is None else p.__setitem__(k, v)
+            with self.assertRaises(ValidationError, msg=change):
+                validate(cfg, schema)
+        cfg = copy.deepcopy(good)
+        cfg["states"]["tx"]["sessions"][0]["local_reason"] = ""
+        with self.assertRaises(ValidationError):
+            validate(cfg, schema)
+
+    def test_every_ida_session_says_why(self):
+        cfg = self.tx(runner="self-hosted")
+        del cfg["states"]["tx"]["sessions"][0]["docker_image"]
+        with self.assertRaises(SystemExit):  # neither a local_reason nor a patch
+            tool.load_pairs(cfg)
+        cfg["states"]["tx"]["sessions"][0]["local_reason"] = "the state's FTP server resets GitHub's runners"
+        self.assertEqual(self.pair(cfg)["settings"]["local_reason"], "the state's FTP server resets GitHub's runners")
+        self.assertIsNone(self.pair(cfg)["patch"])
+        patched = self.tx(self.entry(), runner="self-hosted")  # a patch alone is enough: it's going back
+        self.assertEqual(self.pair(patched)["patch"]["stage"], "running-patched")
+        cfg = self.tx(local_reason="runs over 6 h")  # on GitHub's runner: the reason is wrong
+        del cfg["states"]["tx"]["sessions"][0]["docker_image"]
+        with self.assertRaises(SystemExit):
+            tool.load_pairs(cfg)
+        fl = self.pair(NEW, "fl-2027")  # set once for the state, read by its sessions
+        self.assertTrue(fl["settings"]["local_reason"])
+
+    def test_the_four_staying_local_and_ma_patched(self):
+        pairs, _ = tool.load_pairs(NEW)
+        local = sorted(p["state"] for p in pairs if p["settings"].get("local_reason"))
+        patched = sorted(p["key"] for p in pairs if p["patch"])
+        self.assertEqual(local, ["ak", "fl", "tx", "wi"])
+        self.assertEqual(patched, ["ma-194th"])
+
+
 class WorkList(unittest.TestCase):
     """work_list.py: the P2P work list from jurisdictions.yml + volunteers.yml."""
 

@@ -42,8 +42,46 @@ the scraper repo and `templates/openstates-to-ocd-files` for the data repo, with
 - It updates a repo only when GitHub answers with exactly that name. An update replaces `.github/`
   with the rendered files; data is untouched.
 - `apply` needs explicit `--session`s; nothing runs it automatically.
+- An update also replaces each repo's `README.md` with the rendered one, so a section written there by
+  hand is lost. A patched session's notice comes from its `patch:` entry (below); sources and gaps go
+  in the data repo's `PROVENANCE.md`, which `apply` never writes.
 
 Workflow names include the session ("OpenStates Scrape for tx 90R").
+
+## Patched and local scrapers
+
+Every session on `runner: self-hosted` (the home runner) says why, in one of two ways:
+
+- **`local_reason:`** it stays there for good, e.g. the site blocks or throttles GitHub's runners, or
+  a run outlasts GitHub's 6-hour job limit. Set on the state or the session.
+- **`patch:`** it runs our fix of an OpenStates scraper until upstream releases it, then goes back to
+  `openstates/scrapers:latest` (and GitHub's runner where it can). Session only:
+
+```yaml
+patch:
+  stage: running-patched        # test | running-patched | upstream | watching | back
+  fixes: NJ statute citations (Codification column)
+  fork_branch: tamara-builds/openstates-scrapers:fix/nj-codification-citations
+  base_upstream: ca6b4f69b      # the upstream commit the image was built on
+  our_issue: openstates/issues#1234                 # from stage upstream on
+  our_pr: openstates/openstates-scrapers#5678       # from stage watching on
+  since: '2027-01-02'           # date it entered this stage (quoted)
+```
+
+| Stage | Image (`docker_image`) | Published | README notice |
+|---|---|---|---|
+| test | the default | no: a full run on the home runner by hand, compared with the current data | no |
+| running-patched | ours, pinned `ghcr.io/…@sha256:…` | daily | yes |
+| upstream | ours | daily | yes |
+| watching | ours, until the PR is merged **and** in `openstates/scrapers:latest` | daily | yes |
+| back | the default again; one compared run, then the entry is deleted | daily | no |
+
+`jurisdictions.py` refuses an entry whose image doesn't match its stage, a stage without the
+issue or PR it needs, and a self-hosted session with neither field. While our image is published, the
+data repo's README gets a "Where this data comes from" section built from the entry; write the
+repo's `PROVENANCE.md` (sources, dates, known gaps) when the stage moves to running-patched. Each
+repo that pulls our image needs the Read role in the package's "Manage Actions access" (see
+`actions/scrape/action.yml`, "Log in to ghcr.io").
 
 ## Finishing a session
 

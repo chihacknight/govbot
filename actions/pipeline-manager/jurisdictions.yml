@@ -50,6 +50,7 @@ states:
       # minutes on 12-07 to 12-09, and it now sits behind a Cloudflare browser challenge. If Ida
       # also gets challenge pages, no runner helps (a challenge isn't an address block): AK 34
       # becomes a named gap.
+      local_reason: akleg.gov answers GitHub's runners with 429s and a Cloudflare challenge (a test on Ida since 2026-12-10)
     old_repos:
       status: history
       scraper: govbot-history/ak-legislation-scraper
@@ -175,6 +176,7 @@ states:
     scrape_cron: 9 4 * * *
     scrape_timeout_minutes: 2520
     runner: self-hosted
+    local_reason: full runs have outlasted GitHub's 6-hour job limit (state limit 2520 minutes)
     labels:
     - working
     scraper_labels:
@@ -360,12 +362,20 @@ states:
       seed: true
       extract_runner: self-hosted
       # Our MA API scraper (2026-12-12, Tamara's call): upstream openstates/scrapers of 2026-12-04
-      # (ca6b4f69b) + scrapers/ma/bills.py from tamara-builds/openstates-scrapers effc29091
-      # (openstates/openstates-scrapers#6138), pinned by digest. Back to the default image once
-      # #6138 is in openstates/scrapers:latest. Bills only until a timed votes run on Ida
-      # (votes.py reads the journal PDFs; never run here). `schedule: manual` stays until the
-      # first run on Ida matches the 12-07 load (govbot-data/ma-194th PROVENANCE.md).
+      # + scrapers/ma/bills.py from effc29091 (the patch entry below), pinned by digest. Bills only
+      # until a timed votes run on Ida (votes.py reads the journal PDFs; never run here).
+      # `schedule: manual` stays until the first run on Ida matches the 12-07 load
+      # (govbot-data/ma-194th PROVENANCE.md).
       docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:8d2feb8277cb9f9f201c0702bcb9fa833a473f3796044e97363d5af7bb923ce2
+      patch:
+        stage: watching
+        fixes: reads each bill's details and history from malegislature.gov's JSON API instead of
+          its bill pages, so a full session scrape finishes within a day
+        fork_branch: tamara-builds/openstates-scrapers:ma-api-scraper
+        base_upstream: ca6b4f69b2f50e09b0b68bc394cfdcded9859fc2
+        our_issue: openstates/issues#1469
+        our_pr: openstates/openstates-scrapers#6138
+        since: '2026-12-12'
       scrapers: bills
     old_repos:
       status: history
@@ -803,6 +813,7 @@ states:
       # through the proxy: GitHub's runner and the proxy runs were reset there (2026-11-28); the
       # home runner Ida reaches it fine (2026-12-05, 1,855 bills).
       runner: self-hosted
+      local_reason: the state's FTP server resets GitHub's runners and doesn't go through the proxy
       # Bills only until the session opens (2027-01-12): before there are journals, TX's votes
       # scraper returns nothing and OpenStates fails the whole run ("no objects returned from
       # TXVoteScraper"). Back to the state's "bills votes" after the first session day.
@@ -929,6 +940,7 @@ states:
       # runner: self-hosted (Ida), 2026-12-10: docs.legis.wisconsin.gov throttles GitHub's runner
       # (429 on 12-08 and 12-09, H3_RATE_LIMITED, not a block); the same pages answer from
       # elsewhere.
+      local_reason: docs.legis.wisconsin.gov throttles GitHub's runners (429s)
     old_repos:
       status: history
       scraper: govbot-history/wi-legislation-scraper
