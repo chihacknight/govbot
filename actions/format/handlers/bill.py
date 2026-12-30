@@ -1,4 +1,5 @@
 from pathlib import Path
+import hashlib
 import json
 from typing import Any, Optional
 from utils.file_utils import (
@@ -28,15 +29,21 @@ from utils.path_utils import build_bill_path
 # test_bill_nightly.py checks this list against build.py. Sponsorships and extras aren't here: the builder
 # doesn't read them (add a field here when it starts to; that rebuilds only the bills whose field changes).
 CONTENT_FIELDS = ("title", "other_titles", "subject", "abstracts", "citations", "versions", "documents")
+# Compared without regard to order: Congress's scraper returns a bill's other titles in a different order every
+# night (about 1,850 usa-119 bills), with the same titles. Versions and documents keep their order.
+UNORDERED_FIELDS = ("other_titles",)
 
 
-def content_changed(previous: dict[str, Any], data: dict[str, Any]) -> list[str]:
-    """The CONTENT_FIELDS whose value differs between the bill's metadata.json and tonight's bill (after the
-    guards). Missing, None and empty count as the same."""
-    return [
-        f for f in CONTENT_FIELDS
-        if (None if is_empty(previous.get(f)) else previous.get(f)) != (None if is_empty(data.get(f)) else data.get(f))
-    ]
+def content_digest(metadata: dict[str, Any]) -> dict[str, str]:
+    """Per CONTENT_FIELDS field, a digest of its value. Missing, None and empty count as the same; UNORDERED_FIELDS
+    are compared as a collection of items."""
+    out = {}
+    for f in CONTENT_FIELDS:
+        v = None if is_empty(metadata.get(f)) else metadata.get(f)
+        if f in UNORDERED_FIELDS and isinstance(v, list):
+            v = sorted(json.dumps(x, sort_keys=True) for x in v)
+        out[f] = hashlib.sha256(json.dumps(v, sort_keys=True).encode()).hexdigest()[:16]  # kept per bill for the run
+    return out
 
 
 def _update_actions_watermark(
@@ -212,10 +219,22 @@ def handle_bill(
         # from changed" (CONTENT_FIELDS), with or without a new action. A scraper fix that only adds documents,
         # versions or titles bumps it, so extract rebuilds the bill. A bill gets it only on a real change: the
         # first night after this was added stamps nothing, and rebuilds nothing.
-        changed = content_changed(existing_metadata, data)
+        # Compared with the bill as it was before tonight's run, not with a copy handled earlier tonight: a scrape
+        # with two different copies of one bill (leftovers of a failed scrape) would otherwise stamp it every
+        # night. The last copy written decides, as it does for metadata.json.
+        baseline = (content_digest(existing_metadata), (existing_metadata.get("_processing") or {}).get("content_latest_update"))
+        if guards is not None:
+            baseline = guards.content_before.setdefault(str(save_path), baseline)
+        digests, stamp_before = baseline
+        now = content_digest(data)
+        changed = [f for f in CONTENT_FIELDS if digests[f] != now[f]]
         if changed:
             data["_processing"]["content_latest_update"] = get_current_timestamp()
             print(f"   📝 {bill_identifier}: substance fields changed: {', '.join(changed)}")
+        elif stamp_before:  # the same as before the run: the stamp it had then
+            data["_processing"]["content_latest_update"] = stamp_before
+        else:
+            data["_processing"].pop("content_latest_update", None)
     else:
         # New bill: process all actions
         _record_new_bill_seen(latest_timestamps)

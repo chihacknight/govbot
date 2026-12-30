@@ -686,7 +686,8 @@ All processed data includes `_processing` fields to track when updates occurred.
 
 - **logs_latest_update**: When log files were last created/updated
 - **content_latest_update**: The last night a field the substance builder reads (title, other_titles, subject,
-  abstracts, citations, versions, documents) changed, with or without a new action. Absent until one does. Extract
+  abstracts, citations, versions, documents) changed from the bill as it was before the night's run, with or
+  without a new action (other_titles compared without regard to order). Absent until one does. Extract
   rebuilds the bill's `substance.jsonl` when it differs from `text_extraction_from_content_update`, the one it
   recorded at the bill's last extraction
 - **text_extraction_latest_update**: When bill text was last extracted

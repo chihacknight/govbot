@@ -15,6 +15,7 @@ import os
 import re
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -249,6 +250,36 @@ class ContentStamp(Nights):
         self.night(bill(documents=self.DOC))
         self.night(bill(documents=[]))  # scraper lost it tonight: last night's stays
         self.assertNotIn("content_latest_update", self.meta()["_processing"])
+
+    def test_the_same_other_titles_in_a_new_order_get_no_stamp(self):
+        # usa-119 HR1: Congress's scraper returns the same three titles in another order most nights
+        titles = [{"title": "Short title"}, {"title": "Official title"}, {"title": "Popular title"}]
+        self.night(bill(other_titles=titles))
+        self.night(bill(other_titles=titles[::-1]))
+        self.assertNotIn("content_latest_update", self.meta()["_processing"])
+        self.night(bill(other_titles=titles[1:] + [{"title": "A new title"}]))
+        self.assertIn("content_latest_update", self.meta()["_processing"])
+
+    def test_versions_keep_their_order(self):
+        two = bill()["versions"] + [{"note": "Amended", "links": [{"url": "https://x/HB69/2.pdf"}]}]
+        self.night(bill(versions=two))
+        self.night(bill(versions=two[::-1]))
+        self.assertIn("content_latest_update", self.meta()["_processing"])
+
+    def test_two_copies_of_a_bill_in_one_scrape_are_stamped_once(self):
+        # leftovers of a failed scrape: two different copies of one bill, every night. Each is compared with the
+        # bill as it was before the run, so only the night the content really changed stamps it
+        other = [{"note": "Fiscal Note", "links": [{"url": "https://x/HB69/fn.pdf"}]}]
+        stamps = iter(f"2026-12-0{n}T12:00:00Z" for n in range(1, 10))
+        with mock.patch.object(H, "get_current_timestamp", lambda: next(stamps)):
+            self.night(bill(documents=other))
+            self.night(bill(documents=other), bill(documents=self.DOC))  # the copy read last is metadata.json
+            before = self.meta()
+            # stamped tonight only if the copy read last differs from last night's bill
+            self.assertEqual("content_latest_update" in before["_processing"], before["documents"] != other)
+            self.night(bill(documents=other), bill(documents=self.DOC))
+            self.night(bill(documents=other), bill(documents=self.DOC))
+        self.assertEqual(self.meta(), before)  # same content, same stamp: not rebuilt every night
 
     def test_the_list_is_what_the_builder_reads(self):
         src = (Path(__file__).resolve().parents[1] / "substance" / "build.py").read_text()
