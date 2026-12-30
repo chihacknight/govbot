@@ -275,6 +275,12 @@
     "source": "state_tags",
     "label": "subject keys",
     "note": "the Legislature's abbreviated subject keys ('AFFORD HOUS'), not the full headings"
+   },
+   "citations": {
+    "source": "state_statutes",
+    "label": "statutes it codifies",
+    "types": ["final"],
+    "note": "the New Jersey Statutes sections an enacted law is codified at (enacted bills only)"
    }
   },
   "version_sources": [],
