@@ -160,7 +160,11 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '154'
+      # New session (2026-12-30): the 154th General Assembly begins 2027-01-12; OpenStates has 9
+      # bills (12-30). No `seed: true`: no old data repo holds it. Daily until the session is
+      # archived (12-06 rule).
     old_repos:
       status: history
       scraper: govbot-history/de-legislation-scraper
@@ -243,6 +247,12 @@ states:
       seed: true
       # Catch-up (2026-12-06): paused since 09-29; 7 bills have newer actions.
       # Daily until the session is archived (12-06 rule).
+    - id: '2027-2028'
+      # New session (2026-12-30): the 2027-2028 Regular Session begins 2027-01-11; OpenStates has 21
+      # bills (12-30). No `seed: true`: no old data repo holds it. Daily until the session is
+      # archived (12-06 rule).
+      # Keeps the state's "bills votes": with no journals yet, IA's votes scraper raises
+      # EmptyScrape, which OpenStates logs and doesn't fail on (unlike TX's, see tx 90R).
     old_repos:
       status: history
       scraper: govbot-history/ia-legislation-scraper
@@ -426,6 +436,10 @@ states:
       # archive repo. No seed: mo-legislation-data doesn't hold 2025.
       # runner: github is a test: no address block is recorded for MO's proxy. It goes back to
       # the proxy only if a GitHub run with a cold cache proves one.
+    - id: '2027'
+      # New session (2026-12-30): the 2027 Regular Session begins 2027-01-06; OpenStates has 1,447
+      # bills (12-30). No `seed: true`: no old data repo holds it. Daily until the session is
+      # archived (12-06 rule).
     old_repos:
       status: history
       scraper: govbot-history/mo-legislation-scraper
@@ -458,6 +472,10 @@ states:
       # (OpenStates' end date, 12-05, is marked TODO); found by the auditor in session with no
       # scraper. No `seed: true`: no old data repo holds it. Daily until the session is
       # archived (12-06 rule).
+    - id: '20263E'
+      # New session (2026-12-30): the 2026 Third Extraordinary Session met 2026-12-09 (one day);
+      # OpenStates has 2 bills (12-30). No `seed: true`: no old data repo holds it. Daily until the
+      # session is archived (12-06 rule).
     old_repos:
       status: history
       scraper: govbot-history/ms-legislation-scraper
@@ -537,6 +555,11 @@ states:
       # Catch-up (2026-12-06): archived (govbot-archive/nh-2026), 151 bills behind. One last scrape
       # for a correction commit to the archive repo. Start it at night only: gc.nh.gov blocks
       # scraping 6am-9pm ET (run between 02:00 and 11:00 UTC). scrape.sh already drops --fastmode.
+    - id: '2027'
+      # New session (2026-12-30): the 2027 Regular Session begins 2027-01-06; OpenStates has 430
+      # bills (12-30). No `seed: true`: no old data repo holds it. Daily until the session is
+      # archived (12-06 rule).
+      # gc.nh.gov blocks scraping 6am-9pm ET: the daily 04:29 UTC run is outside that.
     old_repos:
       status: history
       scraper: govbot-history/nh-legislation-scraper
@@ -721,7 +744,11 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2027-2028'
+      # New session (2026-12-30): the 2027-2028 Regular Session begins 2027-01-12; OpenStates has
+      # 1,024 bills (12-30). No `seed: true`: no old data repo holds it. Daily until the session is
+      # archived (12-06 rule).
     old_repos:
       status: history
       scraper: govbot-history/sc-legislation-scraper
@@ -731,7 +758,11 @@ states:
     scrape_cron: 29 5 * * *
     labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2027'
+      # New session (2026-12-30): the 2027 Regular Session begins 2027-01-12; OpenStates has 36
+      # bills (12-30). No `seed: true`: no old data repo holds it. Daily until the session is
+      # archived (12-06 rule).
     old_repos:
       status: history
       scraper: govbot-history/sd-legislation-scraper
@@ -798,7 +829,11 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2027'
+      # New session (2026-12-30): the 2027 General Session begins 2027-01-19; OpenStates has 236
+      # bills (12-30). No `seed: true`: no old data repo holds it. Daily until the session is
+      # archived (12-06 rule).
     old_repos:
       status: history
       scraper: govbot-history/ut-legislation-scraper
@@ -862,7 +897,11 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '2027-2028'
+      # New session (2026-12-30): the 2027-2028 Regular Session begins 2027-01-11; OpenStates has
+      # 349 bills (12-30). No `seed: true`: no old data repo holds it. Daily until the session is
+      # archived (12-06 rule).
     old_repos:
       status: history
       scraper: govbot-history/wa-legislation-scraper
