@@ -62,7 +62,8 @@ patch:
   stage: running-patched        # test | running-patched | upstream | watching | back
   fixes: NJ statute citations (Codification column)
   fork_branch: tamara-builds/openstates-scrapers:fix/nj-codification-citations
-  base_upstream: ca6b4f69b      # the upstream commit the image was built on
+  fix_commit: '1a2b3c4d5'       # the fork commit in the image (the branch can move on)
+  base_upstream: 'ca6b4f69b'    # the upstream commit it was built on
   our_issue: openstates/issues#1234                 # from stage upstream on
   our_pr: openstates/openstates-scrapers#5678       # from stage watching on
   since: '2027-01-02'           # date it entered this stage (quoted)
@@ -71,15 +72,18 @@ patch:
 | Stage | Image (`docker_image`) | Published | README notice |
 |---|---|---|---|
 | test | the default | no: a full run on the home runner by hand, compared with the current data | no |
-| running-patched | ours, pinned `ghcr.io/…@sha256:…` | daily | yes |
-| upstream | ours | daily | yes |
-| watching | ours, until the PR is merged **and** in `openstates/scrapers:latest` | daily | yes |
-| back | the default again; one compared run, then the entry is deleted | daily | no |
+| running-patched | ours, pinned `ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:…` | on the session's schedule | yes |
+| upstream | ours | on the session's schedule | yes |
+| watching | ours, until the PR is merged **and** in `openstates/scrapers:latest` | on the session's schedule | yes |
+| back | the default again; one compared run, then the entry is deleted | on the session's schedule | no |
 
 `jurisdictions.py` refuses an entry whose image doesn't match its stage, a stage without the
-issue or PR it needs, and a self-hosted session with neither field. While our image is published, the
+issue or PR it needs, an empty or unquoted value (quote dates and commits), a ghcr.io image without
+an entry, and a self-hosted session with neither field. A state's `local_reason` isn't passed to a
+session that sets its own runner off the home runner, or has a `patch:`. While our image is published, the
 data repo's README gets a "Where this data comes from" section built from the entry; write the
-repo's `PROVENANCE.md` (sources, dates, known gaps) when the stage moves to running-patched. Each
+repo's `PROVENANCE.md` (sources, dates, known gaps) when the stage moves to running-patched
+(`plan` and `apply` warn while it's missing). Each
 repo that pulls our image needs the Read role in the package's "Manage Actions access" (see
 `actions/scrape/action.yml`, "Log in to ghcr.io").
 

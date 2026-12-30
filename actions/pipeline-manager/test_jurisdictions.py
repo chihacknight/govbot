@@ -8,6 +8,7 @@ Nothing touches the network: every `gh api` answer is a fake.
 """
 
 import importlib.util
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -430,13 +431,14 @@ class Tool(unittest.TestCase):
 
 
 class Patches(unittest.TestCase):
-    """patch: (our fix, going back once upstream releases it) and local_reason: (on Ida for good)."""
+    """patch: (our fix, going back once upstream releases it) and local_reason: (on Ida for good).
+    Built on made-up sessions, so moving a real one between stages doesn't fail a test."""
     IMAGE = "ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:" + "a" * 64
 
     def entry(self, **over):
         p = {"stage": "running-patched", "fixes": "NJ statute citations (Codification column)",
              "fork_branch": "tamara-builds/openstates-scrapers:fix/nj-codification-citations",
-             "base_upstream": "ca6b4f69b", "since": "2027-01-02"}
+             "fix_commit": "1a2b3c4d5", "base_upstream": "ca6b4f69b", "since": "2027-01-02"}
         p.update(over)
         return {k: v for k, v in p.items() if v is not None}
 
@@ -457,23 +459,25 @@ class Patches(unittest.TestCase):
             out = tool.render_pair(pair, tmp)
             return (out[pair["data_full"]] / "README.md").read_text()
 
-    def test_ma_is_the_first_entry_and_its_readme_says_so(self):
-        ma = self.pair(NEW, "ma-194th")
-        self.assertEqual((ma["patch"]["stage"], ma["patch"]["our_pr"]),
-                         ("watching", "openstates/openstates-scrapers#6138"))
-        text = self.readme(ma)
-        self.assertIn("## Where this data comes from", text)
-        self.assertIn("https://github.com/openstates/openstates-scrapers/pull/6138", text)
-        self.assertIn("https://github.com/openstates/issues/issues/1469", text)
-        self.assertIn(ma["settings"]["docker_image"], text)
-        self.assertIn("[PROVENANCE.md](PROVENANCE.md)", text)
-        self.assertNotIn("✏️", text)
-
-    def test_a_session_on_openstates_image_has_no_notice_and_no_marker(self):
-        text = self.readme(self.pair(NEW, "fl-2027"))
-        self.assertNotIn("Where this data comes from", text)
-        self.assertNotIn("patch_notice", text)
-        self.assertIn("so the clone above already has them.\n\n---\n", text)  # as before patches
+    def test_every_session_readme_matches_its_entry(self):
+        pairs, _ = tool.load_pairs(NEW)
+        for pair in pairs:
+            with self.subTest(pair["key"]):
+                p, text = pair["patch"], self.readme(pair)
+                self.assertNotIn("✏️", text)
+                shown = bool(p) and p["stage"] in tool.PATCH_ON_OUR_IMAGE
+                self.assertEqual("## Where this data comes from" in text, shown)
+                if not shown:
+                    self.assertIn("so the clone above already has them.\n\n---\n", text)  # as before patches
+                    continue
+                fork = p["fork_branch"].split(":")[0]
+                self.assertIn(f"https://github.com/{fork}/commit/{p['fix_commit']}", text)
+                self.assertIn(pair["settings"]["docker_image"], text)
+                for key, kind in (("our_issue", "issues"), ("our_pr", "pull")):
+                    if key in p:
+                        repo, number = p[key].split("#")
+                        self.assertIn(f"https://github.com/{repo}/{kind}/{number}", text)
+                self.assertIn("[PROVENANCE.md](PROVENANCE.md)", text)
 
     def test_notice_only_while_our_image_is_published(self):
         for stage, image, shown in (("test", None, False), ("running-patched", self.IMAGE, True),
@@ -484,20 +488,29 @@ class Patches(unittest.TestCase):
                 del cfg["states"]["tx"]["sessions"][0]["docker_image"]
             text = self.readme(self.pair(cfg))
             self.assertEqual("Where this data comes from" in text, shown, stage)
-        text = self.readme(self.pair(self.tx(self.entry())))
+        text = self.readme(self.pair(self.tx(self.entry(fixes="reads the\n  Codification column"))))
         self.assertIn("**At OpenStates:** not sent yet.", text)
-        self.assertIn("**The fix:** NJ statute citations (Codification column).", text)
+        self.assertIn("**The fix:** Reads the Codification column.", text)
+        self.assertIn("[`tamara-builds/openstates-scrapers` commit `1a2b3c4d5`]"
+                      "(https://github.com/tamara-builds/openstates-scrapers/commit/1a2b3c4d5)", text)
+        self.assertIn("/openstates-scrapers/tree/fix/nj-codification-citations)", text)
 
-    def test_an_unquoted_date_is_read_as_text(self):
+    def test_unquoted_values_are_refused(self):
         import datetime
-        p = self.pair(self.tx(self.entry(since=datetime.date(2027, 1, 2))))
-        self.assertEqual(p["patch"]["since"], "2027-01-02")
+        for over in ({"since": datetime.date(2027, 1, 2)}, {"base_upstream": 1234567}, {"fix_commit": 1234567}):
+            with self.assertRaises(SystemExit, msg=over) as e:
+                tool.load_pairs(self.tx(self.entry(**over)))
+            self.assertIn("must be quoted text", str(e.exception))
 
     def test_bad_patch_entries_are_refused(self):
         default = {"docker_image": None}
         bad = [
             (self.entry(colour="red"), {}),
             (self.entry(fixes=None), {}),
+            ({**self.entry(), "fixes": None}, {}),                                # `fixes:` with nothing after it
+            ({**self.entry(), "fix_commit": ""}, {}),
+            (self.entry(fix_commit=None), {}),                                    # the image's commit is required
+            (self.entry(fix_commit="ma-api-scraper"), {}),
             (self.entry(stage="merged"), {}),
             (self.entry(stage="upstream"), {}),                                   # our issue comes first
             (self.entry(stage="watching", our_issue="openstates/issues#1"), {}),  # watching needs the PR
@@ -508,6 +521,8 @@ class Patches(unittest.TestCase):
             (self.entry(fixes="  "), {}),
             (self.entry(), default),                                              # published, on OpenStates' image
             (self.entry(), {"docker_image": "ghcr.io/x/openstates:nj-fix"}),      # a tag, not a digest
+            (self.entry(), {"docker_image": "ghcr.io/someone/thing@sha256:" + "a" * 64}),  # not our package
+            (self.entry(), {"docker_image": self.IMAGE + "\n"}),                  # a line break empties the files
             (self.entry(stage="test"), {}),                                       # test publishes nothing
             (self.entry(stage="back", our_issue="openstates/issues#1",
                         our_pr="openstates/openstates-scrapers#2"), {}),          # back = default image
@@ -523,26 +538,37 @@ class Patches(unittest.TestCase):
             with self.assertRaises(SystemExit, msg=(patch, sess)):
                 tool.load_pairs(cfg)
 
+    def test_our_image_needs_an_entry(self):
+        cfg = self.tx()  # our package, pinned, but no patch: (e.g. the entry deleted, the image left)
+        with self.assertRaises(SystemExit) as e:
+            tool.load_pairs(cfg)
+        self.assertIn("no patch entry", str(e.exception))
+
     def test_the_schema_agrees(self):
         import copy
+        import datetime
         import json
         from jsonschema import ValidationError, validate
         schema = json.loads((HERE / "jurisdictions.schema.json").read_text())
         good = self.tx(self.entry(stage="watching", our_issue="openstates/issues#1",
                                   our_pr="openstates/openstates-scrapers#2"), runner="self-hosted")
         validate(good, schema)
-        for change in ({"our_pr": None}, {"stage": "merged"}, {"colour": "red"}, {"since": "2027-1-2"},
-                       {"fork_branch": "no-branch"}, {"base_upstream": "HEAD"}):
+        for change in ({"our_pr": None}, {"fix_commit": None}, {"fix_commit": "main"}, {"stage": "merged"},
+                       {"colour": "red"}, {"since": "2027-1-2"}, {"since": datetime.date(2027, 1, 2)},
+                       {"fork_branch": "no-branch"}, {"base_upstream": "HEAD"}, {"fixes": "  "}):
             cfg = copy.deepcopy(good)
             p = cfg["states"]["tx"]["sessions"][0]["patch"]
             for k, v in change.items():
                 p.pop(k) if v is None else p.__setitem__(k, v)
             with self.assertRaises(ValidationError, msg=change):
                 validate(cfg, schema)
-        cfg = copy.deepcopy(good)
-        cfg["states"]["tx"]["sessions"][0]["local_reason"] = ""
-        with self.assertRaises(ValidationError):
-            validate(cfg, schema)
+        for reason in ("", "  "):
+            cfg = copy.deepcopy(good)
+            cfg["states"]["tx"]["sessions"][0]["local_reason"] = reason
+            with self.assertRaises(ValidationError):
+                validate(cfg, schema)
+            with self.assertRaises(SystemExit):  # Python too
+                tool.load_pairs(cfg)
 
     def test_every_ida_session_says_why(self):
         cfg = self.tx(runner="self-hosted")
@@ -558,15 +584,56 @@ class Patches(unittest.TestCase):
         del cfg["states"]["tx"]["sessions"][0]["docker_image"]
         with self.assertRaises(SystemExit):
             tool.load_pairs(cfg)
-        fl = self.pair(NEW, "fl-2027")  # set once for the state, read by its sessions
-        self.assertTrue(fl["settings"]["local_reason"])
 
-    def test_the_four_staying_local_and_ma_patched(self):
-        pairs, _ = tool.load_pairs(NEW)
-        local = sorted(p["state"] for p in pairs if p["settings"].get("local_reason"))
-        patched = sorted(p["key"] for p in pairs if p["patch"])
-        self.assertEqual(local, ["ak", "fl", "tx", "wi"])
-        self.assertEqual(patched, ["ma-194th"])
+    def fl(self, **sess):
+        """Florida with a state-level local_reason, as in jurisdictions.yml, and one made-up session."""
+        cfg = yaml.safe_load((HERE / "jurisdictions.yml").read_text())
+        cfg["states"]["fl"].update(runner="self-hosted", local_reason="runs outlast GitHub's 6-hour limit")
+        cfg["states"]["fl"]["sessions"] = [{"id": "2099", **sess}]
+        return cfg
+
+    def test_a_states_reason_is_read_by_its_ida_sessions_only(self):
+        self.assertTrue(self.pair(self.fl(), "fl-2099")["settings"]["local_reason"])
+        self.assertTrue(self.pair(self.fl(runner="self-hosted"), "fl-2099")["settings"]["local_reason"])
+        for runner in ("github", "proxy"):  # trying GitHub's runner again: loads, without the state's reason
+            pair = self.pair(self.fl(runner=runner), "fl-2099")
+            self.assertEqual(pair["settings"]["runner"], runner)
+            self.assertNotIn("local_reason", pair["settings"])
+        patched = self.pair(self.fl(docker_image=self.IMAGE, patch=self.entry()), "fl-2099")
+        self.assertNotIn("local_reason", patched["settings"])  # a patch is going back, not staying
+        cfg = self.fl()
+        cfg["states"]["fl"]["runner"] = "github"  # the state's own reason, on GitHub's runner: still wrong
+        with self.assertRaises(SystemExit):
+            tool.load_pairs(cfg)
+        with self.assertRaises(SystemExit):  # the session's own reason off Ida: wrong too
+            tool.load_pairs(self.fl(runner="github", local_reason="x"))
+
+    def test_apply_warns_without_provenance(self):
+        calls = []
+
+        def gh(code, err=""):
+            def run(args):
+                calls.append(args)
+                return subprocess.CompletedProcess(args, code, "", err)
+            return run
+        pair = self.pair(self.tx(self.entry()))
+        self.assertIn("has no PROVENANCE.md", tool.provenance_warning(pair, gh(1, "gh: Not Found (HTTP 404)")))
+        self.assertEqual(calls[-1][0], "repos/govbot-data/tx-90r/contents/PROVENANCE.md")
+        self.assertIsNone(tool.provenance_warning(pair, gh(0)))
+        self.assertIn("couldn't check", tool.provenance_warning(pair, gh(1, "HTTP 502")))
+        cfg = self.tx(runner="self-hosted", local_reason="x")
+        del cfg["states"]["tx"]["sessions"][0]["docker_image"]
+        n = len(calls)
+        self.assertIsNone(tool.provenance_warning(self.pair(cfg), gh(1, "HTTP 404")))  # no notice, no link
+        self.assertEqual(len(calls), n)
+
+    def test_an_empty_rendered_file_stops_the_render(self):
+        pair = self.pair(self.tx(self.entry()))
+        pair["settings"]["docker_image"] += "\n"  # past load_pairs' check, straight to the renderer
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit) as e:
+                tool.render_pair(pair, tmp)
+        self.assertIn("rendered empty", str(e.exception))
 
 
 class WorkList(unittest.TestCase):
@@ -667,8 +734,11 @@ class WorkList(unittest.TestCase):
         import copy
         cfg = copy.deepcopy(NEW)
         for sess in cfg["states"]["ar"]["sessions"]:
-            if str(sess["id"]) == "2027":
-                sess["docker_image"] = "ghcr.io/x/openstates:test"
+            if str(sess["id"]) == "2027":  # one of our patched images: a ghcr.io image needs a patch entry
+                sess["docker_image"] = "ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:" + "b" * 64
+                sess["patch"] = {"stage": "running-patched", "fixes": "x", "since": "2027-01-02",
+                                 "fork_branch": "tamara-builds/openstates-scrapers:x",
+                                 "fix_commit": "1a2b3c4", "base_upstream": "ca6b4f6"}
         with self.assertRaises(SystemExit) as e:
             self.work.build(cfg, self.vol(), self.NOW)
         self.assertIn("not the pinned", str(e.exception))
