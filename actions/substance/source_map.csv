@@ -366,12 +366,12 @@ nj,state_title,yes,legislature,data; html; pdf,every bill,partly,title (= Synops
 nj,state_tags,yes,nonpartisan_staff,data,every bill,yes,subject,OpenStates subject; full names in DB{yr}_TEXT.zip SUBJHEADINGS.TXT,no,"`subject` holds 12-char SubjectKey abbreviations ('SCH BOARDS', 'AFFORD HOUS')"
 nj,state_statutes,yes,legislature,data,enacted only,no,,DB{yr}_TEXT.zip MAINBILL.TXT Codification,no,MAINBILL.EffectOnStatutes is empty on every bill
 nj,state_summary,no,n/a,n/a,n/a,no,,,no,"MAINBILL 'Abstract' is an index line ('Defibrillators-NJT required to equip trains'), not a summary"
-nj,sponsor_statement,yes,sponsor,html; pdf,every bill (as introduced),yes,"versions (inside the text, text/html)","introduced-version HTML (pub.njleg.state.nj.us/Bills/{yr}/{folder}/{n}_I1.HTM), section after 'STATEMENT'",yes,
+nj,sponsor_statement,yes,sponsor,html; pdf,every bill (as introduced),no,"versions (inside the text, text/html)","introduced-version HTML (pub.njleg.state.nj.us/Bills/{yr}/{folder}/{n}_I1.HTM), section after 'STATEMENT'",yes,the sponsor's STATEMENT closes the introduced bill text; govbot holds that text but doesn't cut the statement out yet
 nj,fiscal_note,yes,fiscal_office,html; pdf,some,yes,documents ('Legislative Fiscal Estimate <date>; <version>'),_E{n}.HTM beside the PDF,no,document links have no media_type and no PDF link
 nj,committee_report,yes,committee,html; pdf,bills out of committee,yes,documents ('Statement <cmte> <date>'),_S{n}.HTM beside the PDF,no,
 nj,state_text,yes,legislature,html; pdf,"every bill, every version",yes,versions (text/html),OpenStates versions (pub.njleg.state.nj.us/Bills/.../*.HTM),no,
 nj,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
-nj,amendment_text,yes,legislature,html; pdf,amended bills (reprints),yes,versions ('Reprint <cmte> <date> <n>R'),reprint HTML (_R{n}.HTM),no,no stand-alone amendment documents: changes are marked inside reprints with superscript numbers
+nj,amendment_text,no,legislature,html; pdf,amended bills (reprints),no,versions ('Reprint <cmte> <date> <n>R'),reprint HTML (_R{n}.HTM),no,"no stand-alone amendment documents: a reprint ('Reprint <cmte> <date> <n>R') is the whole bill as amended, marked with superscript numbers, and is its own bill text line"
 nj,amendment_summary,yes,committee,html; pdf,amended bills,yes,documents ('Statement ...' with its 'COMMITTEE AMENDMENTS' paragraph; 'Floor Statement'),_S{n}.HTM,no,
 nm,state_title,yes,legislature,html; pdf,every bill,partly,"title (short catchline, e.g. 'CRIME OF DEED THEFT')",introduced-version HTML text ('AN ACT RELATING TO ...'),yes,"NM `title` is the short catchline, not the 'AN ACT RELATING TO ...' title"
 nm,state_tags,yes,nonpartisan_staff,data; html,most (89.9%),yes,subject,OpenStates subject (LegInfo TblSubjects via SubjectCode1-3),no,
@@ -404,7 +404,7 @@ ny,fiscal_note,yes,unsure,html,some (rare: 0 of 6 sampled show one),no,,Assembly
 ny,committee_report,no,n/a,n/a,n/a,no,,,no,
 ny,state_text,yes,legislature,html; json,every bill,partly,versions (text/html),Assembly HTML (current print) or API fullText per print (key),no,"the HTML link has no print number, so every print gets the current print's text (S3100's HTML holds 3100--A)"
 ny,pdf_text,yes,legislature,pdf,"every bill, every print",yes,versions (application/pdf),PDF only,no,
-ny,amendment_text,yes,legislature,html; json; pdf,every amended bill (each print),yes,versions (one per print),API per print (key); Assembly HTML for the current print,no,NY amends by reprinting the whole bill (S3100 -> S3100A)
+ny,amendment_text,no,legislature,html; json; pdf,every amended bill (each print),no,versions (one per print),API per print (key); Assembly HTML for the current print,no,"NY amends by reprinting the whole bill (S3100 -> S3100A): each print is its own bill text line, so there is no separate amendment text"
 ny,amendment_summary,no,n/a,n/a,n/a,no,,,no,
 oh,state_title,yes,legislature,json; html; pdf,every bill,yes,abstracts (note 'long title') + other_titles,OpenStates abstracts / other_titles (= LIS API long_title per version),no,"OH `abstracts` is the long title ('To amend sections ...'), not a summary; `title` is the short title"
 oh,state_tags,yes,nonpartisan_staff,json,most (90%),yes,subject,OpenStates subject (LIS API 'subjects'),no,

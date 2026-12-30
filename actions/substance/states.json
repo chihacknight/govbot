@@ -230,5 +230,114 @@
     "note": "every U.S. Code section the version's XML marks as a citation (<external-xref legal-doc='usc'>). These are references, not a list of what the bill amends: what it changes is in the prose ('is amended by striking ...')."
    }
   ]
+ },
+ "ny": {
+  "checked_on": "2025-2026",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "description",
+    "note": "New York's one-line description, not the act clause ('AN ACT to amend ...'), which is in other_titles."
+   },
+   "other_titles": {
+    "source": "state_title",
+    "label": "act clause"
+   },
+   "abstracts": {
+    "source": "state_summary",
+    "label": "summary"
+   },
+   "citations": {
+    "source": "state_statutes",
+    "label": "laws it would amend",
+    "types": ["proposed"],
+    "note": "the law sections the bill amends or adds, as the Legislature lists them for the bill"
+   }
+  },
+  "version_sources": [],
+  "document_sources": [
+   {
+    "match": "^Sponsor's Memo",
+    "source": "sponsor_statement",
+    "label_note": "the sponsor's memorandum in support of the bill (Assembly: the memo page; Senate: the bill's page, which opens on the active print and its memo)"
+   }
+  ]
+ },
+ "nj": {
+  "checked_on": "222",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "synopsis",
+    "note": "New Jersey's title is the one-sentence synopsis; the formal 'An Act concerning ...' title is only in the bill text."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subject keys",
+    "note": "the Legislature's abbreviated subject keys ('AFFORD HOUS'), not the full headings"
+   },
+   "citations": {
+    "source": "state_statutes",
+    "label": "statutes it codifies",
+    "types": ["final"],
+    "note": "the New Jersey Statutes sections an enacted law is codified at (enacted bills only)"
+   }
+  },
+  "version_sources": [],
+  "document_sources": [
+   {
+    "match": "^Floor Statement",
+    "source": "amendment_summary",
+    "label_note": "the statement on amendments offered on the floor"
+   },
+   {
+    "match": "^Statement",
+    "source": "committee_report",
+    "label_note": "the committee's statement on the bill, which also describes any committee amendments"
+   },
+   {
+    "match": "^(Legislative Fiscal Estimate|Fiscal Note)",
+    "source": "fiscal_note"
+   },
+   {
+    "match": "^(Advance|Pamphlet) Law",
+    "source": "state_text",
+    "label_note": "the enacted law's text"
+   },
+   {
+    "match": "^Reprint of Introduced",
+    "source": "state_text",
+    "label_note": "a reprint of the bill as introduced"
+   },
+   {
+    "match": "^Technical Report",
+    "source": "state_text",
+    "skip": true,
+    "label_note": "the bill's text 'as reported ... with technical review' (A1008, A1040); left out until it's decided"
+   },
+   {
+    "match": "^Veto",
+    "source": "committee_report",
+    "skip": true,
+    "label_note": "the governor's veto message"
+   }
+  ]
+ },
+ "mp": {
+  "checked_on": "24",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "subject/title"
+   }
+  },
+  "version_sources": [],
+  "document_sources": [
+   {
+    "match": "Committee Report",
+    "source": "committee_report",
+    "label_note": "a House or Senate standing committee report (PDF)"
+   }
+  ]
  }
 }
