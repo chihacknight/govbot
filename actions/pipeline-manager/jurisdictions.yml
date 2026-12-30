@@ -86,7 +86,8 @@ states:
     - working
     sessions:
     - id: 58th-1st-regular
-      schedule: manual
+      # Daily from 2026-12-30 (Tamara, 12-30), was manual: the session opens 2027-01-11, and we hold
+      # 36 bills to OpenStates' 129. Daily until the session is archived (12-06 rule).
     old_repos:
       status: history
       scraper: govbot-history/az-legislation-scraper
@@ -180,7 +181,10 @@ states:
     - working
     sessions:
     - id: '2027'
-      schedule: manual
+      # Daily from 2026-12-30 (Tamara, 12-30), was manual. Its runs take about 15 minutes now, under
+      # the state's 2520-minute limit. Daily until the session is archived (12-06 rule). If a run
+      # outlasts a day, the next one waits for it (concurrency group `scrape`, cancel-in-progress
+      # false).
     old_repos:
       status: history
       scraper: govbot-history/fl-legislation-scraper
@@ -282,8 +286,10 @@ states:
     - working
     sessions:
     - id: 104th
-      schedule: manual
       seed: true
+      # Daily from 2026-12-30 (Tamara, 12-30), was manual: daily until the 105th General Assembly
+      # starts (2027-01-13), since IL often meets in early January. Then back to `schedule: manual`
+      # for one last scrape before the session is archived.
     old_repos:
       status: history
       scraper: govbot-history/il-legislation-scraper
@@ -791,7 +797,8 @@ states:
     - working
     sessions:
     - id: 90R
-      schedule: manual
+      # Daily from 2026-12-30 (Tamara, 12-30), was manual: the session opens 2027-01-12. Daily until
+      # the session is archived (12-06 rule).
       # TX's bill text and witness lists come over FTP (ftp.legis.state.tx.us), which doesn't go
       # through the proxy: GitHub's runner and the proxy runs were reset there (2026-11-28); the
       # home runner Ida reaches it fine (2026-12-05, 1,855 bills).
@@ -950,7 +957,8 @@ states:
     - working
     sessions:
     - id: '2027'
-      schedule: manual
+      # Daily from 2026-12-30 (Tamara, 12-30), was manual: the session opens 2027-01-12, and we hold
+      # 212 bills to OpenStates' 262. Daily until the session is archived (12-06 rule).
     old_repos:
       status: history
       scraper: govbot-history/wy-legislation-scraper
