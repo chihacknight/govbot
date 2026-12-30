@@ -176,7 +176,7 @@ states:
     scrape_cron: 9 4 * * *
     scrape_timeout_minutes: 2520
     runner: self-hosted
-    local_reason: full runs have outlasted GitHub's 6-hour job limit (state limit 2520 minutes)
+    local_reason: full-session runs outlasted GitHub's 6-hour job limit in earlier sessions (state limit 2520 minutes); recheck once FL 2027 opens 2027-03-02
     labels:
     - working
     scraper_labels:
