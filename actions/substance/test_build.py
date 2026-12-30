@@ -132,6 +132,44 @@ class AnyRepo(unittest.TestCase):
         self.assertIn("title, subjects and abstracts are copied", says)
         self.assertTrue(json.load(open(f"{self.out}/fl.checks.json"))["ok"])
 
+    def build_with(self, st, settings):
+        """build.py with `settings` as the state's states.json entry (tests can't add a state to the real file)."""
+        code = ("import runpy, sys, json; sys.path.insert(0, %r); import sessions; "
+                "sessions.settings = lambda st: json.loads(%r); "
+                "sys.argv = [%r, %r, '--repo', %r, '--out', %r]; runpy.run_path(sys.argv[0], run_name='__main__')"
+                % (HERE, json.dumps(settings), f"{HERE}/build.py", st, self.repo, self.out))
+        return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+
+    def test_citations_with_settings_are_one_line_each_cite_once(self):
+        make_bill(self.repo, "ny", "2025-2026", "A1001")
+        make_bill(self.repo, "ny", "2025-2026", "A1002")
+        make_bill(self.repo, "ny", "2025-2026", "A1003")
+        d = f"{self.repo}/country:us/state:ny/sessions/2025-2026/bills"
+        cite = lambda c, t="proposed": {"citation": c, "citation_type": t, "publication": "New York Laws"}
+        for bill, cites in (("A1001", [cite("SOS § 410-X")] * 3 + [cite("SOS § 410-Y")]  # once per print
+                                       + [{"citation": "Chapter 9", "citation_type": "chapter", "publication": "Session Laws"}]),
+                            ("A1002", [cite("Chapter 12", "chapter")]),  # not a law it changes
+                            ("A1003", [])):
+            md = json.load(open(f"{d}/{bill}/metadata.json"))
+            md["citations"] = cites
+            write(f"{d}/{bill}/metadata.json", json.dumps(md))
+        commit_all(self.repo)
+        settings = {"checked_on": "2025-2026", "fields": {
+            "title": {"source": "state_title", "label": "description"},
+            "citations": {"source": "state_statutes", "label": "laws it amends", "types": ["proposed"]}}}
+        r = self.build_with("ny", settings)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        got = {b: [(l["status"], l["items"], l["label"]) for l in self.lines("ny", "2025-2026", b) if l["source"] == "state_statutes"]
+               for b in ("A1001", "A1002", "A1003")}
+        self.assertEqual(got["A1001"], [("have", ["SOS § 410-X", "SOS § 410-Y"], "laws it amends")])
+        one = next(l for l in self.lines("ny", "2025-2026", "A1001") if l["source"] == "state_statutes")
+        self.assertEqual((one["id"], one["how"], one["read_from"]), ("state_statutes:citations", "copied", "data"))
+        self.assertEqual(one["state_note"], "published in New York Laws")
+        # no cite of the kept types: the field was read, so the bill has none (not "not collected")
+        for b in ("A1002", "A1003"):
+            self.assertEqual([s for s, _, _ in got[b]], ["none_for_this_bill"], b)
+        self.assertTrue(json.load(open(f"{self.out}/ny.checks.json"))["ok"])
+
     def test_check_on_its_own_refuses_in_one_line(self):
         make_bill(self.repo, "tx", "891", "HB1")
         make_bill(self.repo, "tx", TX_CHECKED, "HB7")
