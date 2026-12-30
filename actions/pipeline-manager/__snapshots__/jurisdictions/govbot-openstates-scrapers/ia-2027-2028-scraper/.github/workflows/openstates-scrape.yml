@@ -103,7 +103,7 @@ jobs:
           # behaviour: OpenStates' active sessions, bills only). A manual run can name
           # another session. CT IA KS MA MD NM OR PR TX need "bills votes" for roll calls.
           session: ${{ inputs.session || '2027-2028' }}
-          scrapers: "bills votes"
+          scrapers: ""
           api-keys: |
             {
               "DC_API_KEY": "${{ secrets.DC_API_KEY }}",

@@ -255,8 +255,11 @@ states:
       # New session (2026-12-30): the 2027-2028 Regular Session begins 2027-01-11; OpenStates has 21
       # bills (12-30). No `seed: true`: no old data repo holds it. Daily until the session is
       # archived (12-06 rule).
-      # Keeps the state's "bills votes": with no journals yet, IA's votes scraper raises
-      # EmptyScrape, which OpenStates logs and doesn't fail on (unlike TX's, see tx 90R).
+      # Bills only (Tamara, 2026-12-30) until the 92nd General Assembly's journals are posted, then
+      # back to the state's "bills votes". With no 92nd GA journals yet, IA's votes scraper read the
+      # 2026 (91st GA) journals and labelled their 1,492 votes 2027-2028 (first run, 12-30): it
+      # doesn't check which General Assembly the journals page returned.
+      scrapers: bills
     old_repos:
       status: history
       scraper: govbot-history/ia-legislation-scraper
