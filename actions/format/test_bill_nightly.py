@@ -11,6 +11,7 @@ path main.py takes.
 import contextlib
 import io
 import json
+import os
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -342,6 +343,118 @@ class VoteKeys(Nights):
         self.night(bill(), votes=[vote("https://ga.gov/v/1")])
         [found] = json.loads((self.errors / G.VOTE_KEY_FILE).read_text())
         self.assertEqual((found["kind"], found["bill"], found["old_key"]), ("renamed_key", "HB69", "http://ga.gov/v/1"))
+
+
+def _case_sensitive_disk() -> bool:
+    """macOS disks ignore case: there "SJRes204" and "SJRES204" are one folder, so
+    the tests that need both run only where case matters (the Linux CI runner, or
+    a case-sensitive disk image locally)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "a").mkdir()
+        return not (Path(tmp) / "A").exists()
+
+
+CASE_SENSITIVE = _case_sensitive_disk()
+
+
+class VotesFindTheirBill(Nights):
+    """A vote is filed under the bill whose identifier matches ignoring case and
+    spaces. U.S. Senate roll calls name "SJRes 204", the bill scraper "SJRES 204":
+    109 placeholder folders in usa-119 on 2026-12-12, 14 votes in them and not in
+    their bill."""
+
+    def vote(self, bill_identifier, identifier="us-2026-upper-292", start="2026-12-03T23:27:00+00:00", yes=36):
+        return {"identifier": identifier, "motion_text": "On the Motion to Proceed", "start_date": start,
+                "result": "fail", "organization": UPPER, "legislative_session": "2026",
+                "bill_identifier": bill_identifier, "counts": [{"option": "yes", "value": yes}], "votes": []}
+
+    def folders(self):
+        bills = self.repo / "country:us" / "state:ga" / "sessions" / "2026" / "bills"
+        return sorted(os.listdir(bills))  # the names as written, whatever the disk does with case
+
+    def votes(self, folder):
+        path = self.bill_dir(folder) / "vote_event_logs.jsonl"
+        return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
+
+    def test_mixed_case_vote_goes_to_the_bill(self):
+        out = self.night(bill("SJRES 204"), votes=[self.vote("SJRes 204")])
+        self.assertEqual(self.folders(), ["SJRES204"])
+        [line] = self.votes("SJRES204")
+        self.assertEqual(line["vote_event"]["bill_identifier"], "SJRes 204")  # the scrape's own words, kept
+        self.assertFalse((self.bill_dir("SJRES204") / "placeholder.json").exists())
+        self.assertIn("1 vote(s) filed under a bill whose identifier differs only in case or spaces", out)
+
+    def test_spaces_are_ignored_too(self):
+        self.night(bill("HCONRES 14"), votes=[self.vote("H CON RES 14")])
+        self.assertEqual(self.folders(), ["HCONRES14"])
+        self.assertEqual(len(self.votes("HCONRES14")), 1)
+
+    def test_a_vote_with_no_bill_is_still_a_placeholder(self):
+        self.night(bill("SJRES 204"), votes=[self.vote("SJRes 999", identifier="us-2026-upper-300")])
+        self.assertEqual(self.folders(), ["SJRES204", "SJRes999"])
+        placeholder = json.loads((self.bill_dir("SJRes999") / "placeholder.json").read_text())
+        self.assertEqual(placeholder, {"identifier": "SJRes 999", "placeholder": True})
+        self.assertEqual(len(self.votes("SJRes999")), 1)
+        self.assertEqual(self.votes("SJRES204"), [])
+
+    def test_the_bills_own_spelling_and_the_mixed_case_one_are_one_vote_log(self):
+        # Votes naming the bill both ways on one night: one log, one call to the log
+        # rules, so the vote isn't logged twice.
+        self.night(bill("SJRES 204"), votes=[self.vote("SJRes 204"), self.vote("SJRES 204")])
+        self.assertEqual(self.folders(), ["SJRES204"])
+        self.assertEqual(len(self.votes("SJRES204")), 1)
+
+    def test_a_bill_new_tonight_gets_its_vote(self):
+        # Votes are filed after every bill of the scrape is written, whatever the
+        # order of the files.
+        self.night(bill("HB69"))
+        self.night(bill("HB69"), bill("SRES 12"), votes=[self.vote("SRes 12", identifier="us-2026-upper-5")])
+        self.assertEqual(self.folders(), ["HB69", "SRES12"])
+        self.assertEqual(len(self.votes("SRES12")), 1)
+
+    def test_the_next_night_adds_nothing(self):
+        self.night(bill("SJRES 204"), votes=[self.vote("SJRes 204")])
+        log = (self.bill_dir("SJRES204") / "vote_event_logs.jsonl").read_bytes()
+        self.night(bill("SJRES 204"), votes=[self.vote("SJRes 204")])
+        self.assertEqual((self.bill_dir("SJRES204") / "vote_event_logs.jsonl").read_bytes(), log)
+        self.assertEqual(self.folders(), ["SJRES204"])
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_two_bills_differing_only_in_case_are_never_merged(self):
+        self.night(bill("HB 1"), bill("Hb 1"), votes=[self.vote("hB 1", identifier="ga-1")])
+        self.assertEqual(self.folders(), ["HB1", "Hb1", "hB1"])
+        self.assertEqual(self.votes("HB1"), [])
+        self.assertEqual(self.votes("Hb1"), [])
+        self.assertEqual(len(self.votes("hB1")), 1)
+        self.assertTrue((self.bill_dir("hB1") / "placeholder.json").exists())
+        # An exact match is still an exact match.
+        self.night(bill("HB 1"), bill("Hb 1"), votes=[self.vote("Hb 1", identifier="ga-2")])
+        self.assertEqual(len(self.votes("Hb1")), 1)
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_after_the_fix_votes_go_to_the_bill_not_the_old_placeholder(self):
+        # usa-119 as it is: a placeholder folder from earlier nights beside the real
+        # bill. Tonight's votes go to the bill: one only the placeholder had (the 14),
+        # and one the bill has 12 h early (the 101; Congress's AM/PM fix), which is
+        # logged as a correction of the bill's line. The old folder is left for the
+        # one-time cleanup.
+        ghost = self.bill_dir("SJRes204")
+        ghost.mkdir(parents=True)
+        (ghost / "placeholder.json").write_text(json.dumps({"identifier": "SJRes 204", "placeholder": True}))
+        self.night(bill("SJRES 204"), votes=[self.vote("SJRES 204", identifier="us-2026-upper-286",
+                                                       start="2026-12-02T07:44:00+00:00")])
+        [early] = self.votes("SJRES204")
+        ghost_before = sorted(p.name for p in ghost.iterdir())
+        self.night(bill("SJRES 204"), votes=[
+            self.vote("SJRes 204"),
+            self.vote("SJRes 204", identifier="us-2026-upper-286", start="2026-12-02T19:44:00+00:00"),
+        ])
+        lines = self.votes("SJRES204")
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(lines[1]["id"], early["id"])  # a correction keeps the id
+        self.assertEqual(lines[1]["vote_event"]["start_date"], "2026-12-02T19:44:00+00:00")
+        self.assertEqual(lines[2]["vote_event"]["identifier"], "us-2026-upper-292")
+        self.assertEqual(sorted(p.name for p in ghost.iterdir()), ghost_before)
 
 
 if __name__ == "__main__":
