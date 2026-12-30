@@ -1011,7 +1011,9 @@ def _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, c
                          what=f"{name}: ready for upstream: {len(clean)} days with a clean scheduled run on our fix "
                               f"since {p['since']}",
                          evidence=runs[0].get("html_url"),
-                         check="open our own issue (tamara-builds) with the test and running-patched results, then the "
+                         # Tamara, 12-30: nothing goes to OpenStates until a fix has run 3 clean days and been checked
+                         check="those days' data in the data repo (the new data is there, nothing else changed); then "
+                               "open our own issue (tamara-builds) with the test and running-patched results, then the "
                                "PR; then `stage: upstream` (and `since`) in jurisdictions.yml",
                          setting=_note(src, "patch_clean_days", cfg))
         if stage == "back" and days > cfg["patch_back_days"]:

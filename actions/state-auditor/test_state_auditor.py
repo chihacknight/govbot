@@ -1733,6 +1733,7 @@ class PatchedScrapers(unittest.TestCase):
         self.assertIn("MA 194th: ready for upstream: 3 days with a clean scheduled run on our fix since 2026-12-11",
                       it["what"])
         self.assertTrue(it["since"].startswith("2026-12-13"))  # the day the third clean day came
+        self.assertTrue(it["check"].startswith("those days' data in the data repo"))  # checked before it goes upstream
         _, rep = audit([self.ma(self.entry(since="2026-12-12"), self.facts())], now=self.SUN)
         self.assertEqual(self.kinds(rep), [])  # 2 clean days since the stage began
         self.assertIn("running-patched, day 1 (since 2026-12-12); 2 clean days", render.weekly(rep))
