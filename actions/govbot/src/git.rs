@@ -310,6 +310,16 @@ pub fn clone_or_pull_repo_quiet(
     token: Option<&str>,
     quiet: bool,
 ) -> Result<&'static str> {
+    clone_or_pull_targets(&repo_targets(locale), repos_dir, token, quiet)
+}
+
+/// [`clone_or_pull_repo_quiet`] for a given list of repositories.
+fn clone_or_pull_targets(
+    targets: &[RepoTarget],
+    repos_dir: &Path,
+    token: Option<&str>,
+    quiet: bool,
+) -> Result<&'static str> {
     let rank = |a: &str| match a {
         "recloned" => 3,
         "clone" => 2,
@@ -317,8 +327,8 @@ pub fn clone_or_pull_repo_quiet(
         _ => 0,
     };
     let mut action = "no_updates";
-    for target in repo_targets(locale) {
-        match clone_or_pull_target(&target, repos_dir, token, quiet) {
+    for target in targets {
+        match clone_or_pull_target(target, repos_dir, token, quiet) {
             Ok(a) => {
                 if rank(a) > rank(action) {
                     action = a;
@@ -336,6 +346,43 @@ pub fn clone_or_pull_repo_quiet(
     Ok(action)
 }
 
+/// Clone `target` into `target_dir`; with `windows_layout`, bare into `<target_dir>/.git` (govbot
+/// writes the files itself, see checkout.rs: git can't check out the ':' names there).
+///
+/// A failed clone leaves no folder behind that wasn't there before: a leftover one would make a
+/// repo that doesn't exist yet look like a broken clone, and stop the rest of its state (see
+/// `optional` in [`clone_or_pull_targets`]). libgit2 clears what it made; the folder around
+/// `.git` is ours to remove.
+fn clone_into_folder(
+    target: &RepoTarget,
+    target_dir: &Path,
+    builder: &mut RepoBuilder,
+    windows_layout: bool,
+) -> Result<()> {
+    builder.bare(windows_layout);
+    let clone_into = if windows_layout { target_dir.join(".git") } else { target_dir.to_path_buf() };
+    let mut made_folder = false;
+    if windows_layout {
+        // libgit2 makes only the last folder of the path on Windows.
+        if let Some(parent) = target_dir.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        match std::fs::create_dir(target_dir) {
+            Ok(()) => made_folder = true,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+
+    let cloned = builder.clone(&target.url, &clone_into).map(drop);
+    if cloned.is_err() && made_folder {
+        // remove_dir takes only an empty folder, so this can't delete anyone's files.
+        let _ = std::fs::remove_dir(&clone_into);
+        let _ = std::fs::remove_dir(target_dir);
+    }
+    cloned.map_err(|e| Error::Config(format!("Failed to shallow clone repository {}: {}", target.path, e)))
+}
+
 /// Clone or pull one repository into its folder.
 /// Returns action: "clone", "recloned", "pulled", or "no_updates"
 fn clone_or_pull_target(
@@ -344,7 +391,6 @@ fn clone_or_pull_target(
     token: Option<&str>,
     quiet: bool,
 ) -> Result<&'static str> {
-    let clone_url = target.url.clone();
     let repo_name = target.folder.clone();
     let repo_path = target.path.clone();
     let target_dir = repos_dir.join(&repo_name);
@@ -435,22 +481,8 @@ fn clone_or_pull_target(
     let mut builder = RepoBuilder::new();
     builder.fetch_options(fetch_options);
 
-    // The Windows layout clones bare into <folder>/.git, and govbot writes the files
-    // itself (see checkout.rs): git can't check out the ':' names there.
     let windows_layout = cfg!(windows);
-    builder.bare(windows_layout);
-    let clone_into = if windows_layout { target_dir.join(".git") } else { target_dir.clone() };
-    if windows_layout {
-        // libgit2 makes only the last folder of the path on Windows.
-        std::fs::create_dir_all(&target_dir)?;
-    }
-
-    builder.clone(&clone_url, &clone_into).map_err(|e| {
-        Error::Config(format!(
-            "Failed to shallow clone repository {}: {}",
-            repo_path, e
-        ))
-    })?;
+    clone_into_folder(target, &target_dir, &mut builder, windows_layout)?;
 
     // After cloning, check if we need to set HEAD to main or master
     let repo = Repository::open(&target_dir)
@@ -1202,6 +1234,62 @@ mod part_tests {
         assert!(!index.join(&folders[0]).exists() && !index.join(&folders[1]).exists());
         assert!(index.join("il-legislation/bills").exists(), "another state's index stays");
         assert!(index.join("index.lock").exists() && index.join("events.jsonl").exists());
+    }
+
+    /// A repository that doesn't exist (yet), as a clone target.
+    fn missing_target(dir: &Path, name: &str) -> RepoTarget {
+        let mut target = repo_targets("wy").remove(0);
+        target.url = format!("file://{}", dir.join("nowhere").join(name).display());
+        target.path = format!("govbot-data/{name}");
+        target.folder = name.to_string();
+        target.optional = true;
+        target
+    }
+
+    #[test]
+    fn a_failed_clone_leaves_no_new_folder_in_either_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        for windows_layout in [true, false] {
+            // `repos` isn't there yet either, as on a first download.
+            let target_dir = dir.path().join(format!("repos-{windows_layout}")).join("mo-2027");
+            let target = missing_target(dir.path(), "mo-2027");
+            let e = clone_into_folder(&target, &target_dir, &mut RepoBuilder::new(), windows_layout).unwrap_err();
+            assert!(e.to_string().contains("govbot-data/mo-2027"), "{e}");
+            assert!(!target_dir.exists(), "windows_layout: {windows_layout}");
+        }
+    }
+
+    #[test]
+    fn a_failed_clone_keeps_a_folder_that_was_there() {
+        let dir = tempfile::tempdir().unwrap();
+        for windows_layout in [true, false] {
+            let target = missing_target(dir.path(), "mo-2027");
+            let empty = dir.path().join(format!("empty-{windows_layout}"));
+            let full = dir.path().join(format!("full-{windows_layout}"));
+            std::fs::create_dir_all(&empty).unwrap();
+            std::fs::create_dir_all(full.join(".git")).unwrap();
+            std::fs::write(full.join("notes.txt"), "mine").unwrap();
+            std::fs::write(full.join(".git/other-clone"), "mine").unwrap();
+            for folder in [&empty, &full] {
+                clone_into_folder(&target, folder, &mut RepoBuilder::new(), windows_layout).unwrap_err();
+                assert!(folder.exists(), "windows_layout: {windows_layout}");
+            }
+            assert_eq!(std::fs::read_to_string(full.join("notes.txt")).unwrap(), "mine");
+            assert_eq!(std::fs::read_to_string(full.join(".git/other-clone")).unwrap(), "mine");
+        }
+    }
+
+    #[test]
+    fn a_missing_optional_repo_does_not_stop_the_ones_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let repos = dir.path().join("repos");
+        let mut targets = vec![missing_target(dir.path(), "mo-2027"), missing_target(dir.path(), "mo-2026")];
+        assert_eq!(clone_or_pull_targets(&targets, &repos, None, true).unwrap(), "no_updates");
+
+        // The second is reached: once it must exist, its error is the one reported.
+        targets[1].optional = false;
+        let e = clone_or_pull_targets(&targets, &repos, None, true).unwrap_err();
+        assert!(e.to_string().contains("govbot-data/mo-2026"), "{e}");
     }
 
     #[test]
