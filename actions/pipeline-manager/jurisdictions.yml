@@ -591,6 +591,10 @@ states:
     - working
     scraper_labels:
     - working
+    # Every nj session needs 222's docker_image and patch: until our NJ fix is in
+    # openstates/scrapers:latest. On OpenStates' own image a session has no codification cites,
+    # while actions/substance (states.json, source_map.csv) says nj collects them. Don't rebuild
+    # 221 until it runs the fix.
     sessions:
     - id: '221'
       schedule: manual
