@@ -318,11 +318,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             for (_, s) in &scores {
                 ids.extend(s.by_bill.keys().cloned());
             }
-            let total_bills = std::fs::read_dir(
-                scan::jurisdiction_root(&repos_dir, jurisdiction).map(|r| r.join(session).join("bills")).unwrap_or_default(),
-            )
-            .map(|d| d.count())
-            .unwrap_or(0);
+            let total_bills = scan::session_bill_count(&repos_dir, jurisdiction, session);
             scanned += total_bills;
             for (t, s) in &scores {
                 let mut mine: std::collections::HashSet<&String> = s.by_bill.keys().collect();
@@ -594,9 +590,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
         }
         // What the roll calls of each chamber look like, to explain a member with none.
         let mut shape: BTreeMap<String, (String, BTreeMap<usize, u64>)> = BTreeMap::new();
-        let bills_here = std::fs::read_dir(scan::jurisdiction_root(&repos_dir, jurisdiction).map(|r| r.join(&session).join("bills")).unwrap_or_default())
-            .map(|d| d.count())
-            .unwrap_or(0);
+        let bills_here = scan::session_bill_count(&repos_dir, jurisdiction, &session);
         let mut progress = Progress::new("Counting roll calls", "bills", bills_here);
         let _ = scan::for_each_bill(&repos_dir, jurisdiction, Some(&session), |bill| {
             progress.tick();

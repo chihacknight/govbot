@@ -46,6 +46,7 @@ FAILURE_WORDS = {
     "S3_SESSION_CONFIG": "the scraper doesn't know this session",
     "S4_SITE_STRUCTURE": "the scraper hit a KeyError (site layout changed?)",
     "S5_SITE_STRUCTURE": "the scraper hit a ValueError/IndexError (site layout changed?)",
+    "I1_NO_IMAGE": "the scraper's Docker image couldn't be pulled",
     "P1_SHRINKING_OUTPUT": "the scrape returned fewer bills than are saved, so nothing was committed",
     "UNKNOWN": "error not recorded",
 }
