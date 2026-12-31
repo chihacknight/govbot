@@ -100,6 +100,24 @@ class AnyRepo(unittest.TestCase):
         self.assertEqual((text[0]["source"], text[0]["extractor"]["tool_used"]), ("pdf_text", "pdfplumber"))
         self.assertTrue(json.load(open(f"{self.out}/fl.checks.json"))["ok"])
 
+    def test_a_version_whose_name_was_too_long_is_found_under_the_cut_name(self):
+        # the same name as actions/extract/test_two_branch.py MP_CAPPED: extract saves it so, the builder reads it so
+        url = "https://cnmileg.net/documents/files/23rd%20update/TLL%2024-3%20(SLB%2024-01%20D1%20To%20amend%20the%20Tinian%20Local%20Law%2021-09%20to%20provide%20for%20regulatorily%20compliant%20internt%20gaming%3B%20to%20authorize%20the%20establishment%20of%20the%20Tinian%20Stable%20Token%3B%20and%20for%20other%20purposes).pdf"
+        capped = "TLL%2024-3%20(SLB%2024-01%20D1%20To%20amend%20the%20Tinian%20Local%20Law%2021-09%20to%20provide%20for%20regulatorily%20compliant%20internt%20gaming%3B%20to%20authorize%20the%20establishment%20of%20the%20Tinian%20Stable%20Token%3_81c36096ad61.pdf"
+        make_bill(self.repo, "fl", "2027", "HB1", with_text=False)
+        d = f"{self.repo}/country:us/state:fl/sessions/2027/bills/HB1"
+        md = json.load(open(f"{d}/metadata.json"))
+        md["versions"] = [{"note": "T.L.L. 24-03", "date": "2027-01-10", "links": [{"url": url, "media_type": "application/pdf"}]}]
+        write(f"{d}/metadata.json", json.dumps(md))
+        write(f"{d}/files/{capped}", PDF)
+        write(f"{d}/files/{capped[:-len('.pdf')]}_extracted.txt", TEXT)
+        commit_all(self.repo)
+        r = self.build("fl")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        got = [l for l in self.lines("fl", "2027", "HB1") if l["source"] == "pdf_text"]
+        self.assertEqual([l["status"] for l in got], ["have"], got)
+        self.assertTrue(got[0]["original"]["path"].endswith("/" + capped), got[0]["original"])
+
     def test_an_empty_field_is_none_for_this_bill_only_where_the_map_says_we_collect_it(self):
         # quirks #4, #8, #148, #465: a field read (here the defaults: no settings) but not collected stayed
         # "none for this bill", which said the state has none

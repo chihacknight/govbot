@@ -659,6 +659,39 @@ class EndToEnd(unittest.TestCase):
             self.assertIn(f"{BILLS}/{b}/substance.jsonl", self.repo.tree("main"))
 
 
+# MP SLB24-01's T.L.L. 24-03: the URL's last part alone is 265 bytes ([Errno 36] File name too long, 12-29/30).
+# The same name in actions/substance/test_build.py: the builder's copy of the rule must agree.
+MP_LONG_URL = "https://cnmileg.net/documents/files/23rd%20update/TLL%2024-3%20(SLB%2024-01%20D1%20To%20amend%20the%20Tinian%20Local%20Law%2021-09%20to%20provide%20for%20regulatorily%20compliant%20internt%20gaming%3B%20to%20authorize%20the%20establishment%20of%20the%20Tinian%20Stable%20Token%3B%20and%20for%20other%20purposes).pdf"
+MP_CAPPED = "TLL%2024-3%20(SLB%2024-01%20D1%20To%20amend%20the%20Tinian%20Local%20Law%2021-09%20to%20provide%20for%20regulatorily%20compliant%20internt%20gaming%3B%20to%20authorize%20the%20establishment%20of%20the%20Tinian%20Stable%20Token%3_81c36096ad61.pdf"
+
+
+class FileNames(unittest.TestCase):
+    def test_a_name_too_long_for_the_filesystem_is_cut_with_a_hash(self):
+        name = create_safe_filename(MP_LONG_URL, "T.L.L. 24-03", "pdf")
+        self.assertEqual(name, MP_CAPPED)
+        self.assertLessEqual(len(name.encode()), 255)
+        self.assertLessEqual(len(name.replace(".pdf", "_extracted.txt").encode()), 255)  # its text's name too
+
+    def test_names_that_fit_are_kept_as_they_are(self):
+        # every file already held has such a name: none is fetched again under a new one
+        self.assertEqual(create_safe_filename("https://cnmileg.net/documents/senate/sen_lb/24/24-01.pdf", "SLB 24-01", "pdf"),
+                         "24-01_SLB_24_01.pdf")
+        self.assertEqual(create_safe_filename("https://example.org/", "", "html"), "bill_content.html")
+        fits = "x" * (255 - len("_extracted.txt")) + ".pdf"  # its text's name is exactly 255 bytes
+        self.assertEqual(create_safe_filename(f"https://example.org/{fits}", "", "pdf"), fits)
+        over = "x" * (256 - len("_extracted.txt")) + ".pdf"
+        self.assertNotEqual(create_safe_filename(f"https://example.org/{over}", "", "pdf"), over)
+
+    def test_long_names_that_share_a_start_stay_apart_and_utf8_is_cut_whole(self):
+        a = create_safe_filename("https://example.org/" + "é" * 200 + "A.pdf", "", "pdf")
+        b = create_safe_filename("https://example.org/" + "é" * 200 + "B.pdf", "", "pdf")
+        self.assertNotEqual(a, b)
+        for n in (a, b):
+            n.encode("utf-8")  # no half character
+            self.assertTrue(n.endswith(".pdf"))
+            self.assertLessEqual(len(n.replace(".pdf", "_extracted.txt").encode()), 255)
+
+
 if __name__ == "__main__":
     unittest.main()
 
