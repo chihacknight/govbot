@@ -60,12 +60,12 @@ env:
   # just via a manual workflow_dispatch opt-out (confirmed on MA: every
   # schedule-triggered run since Tinyproxy became the self-hosted default
   # was killed at exactly 6h00m, never completing).
-  USE_PROXY: ${{ 'self-hosted' == 'self-hosted' && 'false' != 'true' && !(github.event_name == 'workflow_dispatch' && inputs.use-self-hosted) }}
+  USE_PROXY: ${{ 'self-hosted' == 'self-hosted' && 'true' != 'true' && !(github.event_name == 'workflow_dispatch' && inputs.use-self-hosted) }}
 
 jobs:
   scrape:
     name: "🕷️ Scrape Data"
-    runs-on: ${{ ('false' == 'true' || (github.event_name == 'workflow_dispatch' && inputs.use-self-hosted)) && 'self-hosted' || ('self-hosted' == 'self-hosted' && 'ubuntu-latest' || 'self-hosted') }}
+    runs-on: ${{ ('true' == 'true' || (github.event_name == 'workflow_dispatch' && inputs.use-self-hosted)) && 'self-hosted' || ('self-hosted' == 'self-hosted' && 'ubuntu-latest' || 'self-hosted') }}
     # Per-state override (scrape_timeout_minutes in jurisdictions.yml) -- this
     # used to be a one-off hand-edit directly on FL's live workflow file (raised
     # to 24h after its default 12h was hit mid-scrape), which silently reverted
@@ -98,7 +98,7 @@ jobs:
           # so a locale temporarily on a custom test image (e.g. while a fix awaits upstream
           # merge) survives a template re-apply instead of reverting silently. A hand-edit
           # here used to do the same job but doesn't survive the next template push.
-          docker-image: openstates/scrapers:latest
+          docker-image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:005083830162e34fd11b7c334fdb311fce5ef7763bff77f23a2852cfc1d2c000
           # locale.scrape_session / locale.scrapers (config; both default empty = the old
           # behaviour: OpenStates' active sessions, bills only). A manual run can name
           # another session. CT IA KS MA MD NM OR PR TX need "bills votes" for roll calls.

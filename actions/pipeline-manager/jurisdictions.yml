@@ -839,6 +839,21 @@ states:
       # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
       # govbot-data/usa-legislation, now old_repos.data in govbot-history. Its scraper was renamed
       # to this pair's, so old_repos has no scraper.
+      # Our usa fixes (2026-12-30, Tamara's OK): upstream openstates/scrapers at eb7fcdcc with
+      # scrapers/usa/bills.py from the patch entry's fix_commit, pinned by digest. Stage 1 (full run on
+      # Ida, nothing published, 12-30): votes 949 -> 1,212, Senate roll calls on bills 304 -> 475 of
+      # 490, subjects on 5,331 bills, summaries on 5,664. On Ida (its own connection, no proxy);
+      # the state's runner stays proxy for any other session.
+      runner: self-hosted
+      docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:005083830162e34fd11b7c334fdb311fce5ef7763bff77f23a2852cfc1d2c000
+      patch:
+        stage: running-patched
+        fixes: reads each bill's subjects, summaries and policy area from Congress's current bill-status
+          files, adds roll-call votes on amendments, and links each Senate vote to its bill
+        fork_branch: tamara-builds/openstates-scrapers:fix/usa-billstatus-3
+        fix_commit: '22318d82d8c22bfe48399b2337427024c103c3ff'
+        base_upstream: 'eb7fcdccb5d2a5f5672d07b9e00fdb81f7c8c999'
+        since: '2026-12-31'
     old_repos:
       status: history
       data: govbot-history/usa-legislation-pre-fresh-2026-12-12
