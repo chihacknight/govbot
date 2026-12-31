@@ -358,6 +358,8 @@ runs:
         ERRORS=$(echo "$EXTRACTION_OUTPUT" | grep -oP 'Errors: \K\d+' | tail -1 || echo "0")
         UNAVAILABLE=$(echo "$EXTRACTION_OUTPUT" | grep -oP 'Unavailable: \K\d+' | tail -1 || echo "0")
         SKIPPED=$(echo "$EXTRACTION_OUTPUT" | grep -oP 'Skipped \(already processed\): \K\d+' | tail -1 || echo "0")
+        # trigger 2: bills rebuilt for a changed rebuild token (substance only, nothing downloaded)
+        REBUILT=$(echo "$EXTRACTION_OUTPUT" | grep -oP 'Rebuilt for new settings \(substance only, nothing downloaded\): \K\d+' | tail -1 || echo "0")
         # Bill IDs that failed, printed by main.py under a "Failed bills:" header --
         # not written anywhere in the repo (see actions/extract/utils/common.py),
         # so the run summary is the only place these are visible.
@@ -386,6 +388,7 @@ runs:
           echo "| **Extracted now** | **$SUCCESSFUL** |"
           echo "| Total Bills | $TOTAL_BILLS |"
           echo "| Already processed | $SKIPPED |"
+          echo "| Rebuilt for new settings | ${REBUILT:-0} |"
           echo "| Unavailable | $UNAVAILABLE |"
           echo "| Errors | $ERRORS |"
           echo ""

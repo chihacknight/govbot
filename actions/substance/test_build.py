@@ -7,6 +7,8 @@ were checked on, and a repo holding several sessions (sessions.py). Made-up repo
 import hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import sessions  # noqa: E402
 # No git identity needed on the machine: the commits these tests make (and commit.py/lean.py make) use this one.
 for _k, _v in (("AUTHOR_NAME", "t"), ("AUTHOR_EMAIL", "t@example.org"), ("COMMITTER_NAME", "t"),
                ("COMMITTER_EMAIL", "t@example.org")):
@@ -81,7 +83,7 @@ class AnyRepo(unittest.TestCase):
         self.assertFalse(os.path.exists(f"{self.out}/tx.checks.json"))
 
     def test_a_state_with_no_settings(self):
-        self.assertNotIn("fl", json.load(open(f"{HERE}/states.json")))
+        self.assertEqual(sessions.settings("fl"), {})  # no settings (an entry with only a rebuild token is none)
         make_bill(self.repo, "fl", "2027", "HB1")
         make_bill(self.repo, "fl", "2027", "HB2", with_text=False)
         commit_all(self.repo)
@@ -122,7 +124,7 @@ class AnyRepo(unittest.TestCase):
         # quirks #4, #8, #148, #465: a field read (here the defaults: no settings) but not collected stayed
         # "none for this bill", which said the state has none
         for st in ("pa", "ia", "id", "wa"):
-            self.assertNotIn(st, json.load(open(f"{HERE}/states.json")))
+            self.assertEqual(sessions.settings(st), {})
             make_bill(self.repo, st, "2025-2026", "HB1")
         d = f"{self.repo}/country:us/state:ia/sessions/2025-2026/bills/HB2"
         make_bill(self.repo, "ia", "2025-2026", "HB2")
@@ -199,6 +201,33 @@ class AnyRepo(unittest.TestCase):
                 "sys.argv = [%r, %r, '--repo', %r, '--out', %r]; runpy.run_path(sys.argv[0], run_name='__main__')"
                 % (HERE, json.dumps(settings), f"{HERE}/build.py", st, self.repo, self.out))
         return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+
+    def test_a_rebuild_token_alone_is_no_settings(self):
+        # review of #645, 2: {"pa": {"rebuild": ...}} counted as settings with no fields, so titles, tags and
+        # summaries went false on every bill of a state with no settings
+        self.assertEqual(sessions.settings_from({"pa": {"rebuild": "t1"}}, "pa"), {})
+        self.assertEqual(sessions.settings_from({"pa": {"rebuild": {"*": "t1"}}}, "pa"), {})
+        self.assertEqual(sessions.settings_from({"nj": {"rebuild": "t1", "fields": {}}}, "nj"), {"fields": {}})
+        make_bill(self.repo, "pa", "2025-2026", "HB1")
+        d = f"{self.repo}/country:us/state:pa/sessions/2025-2026/bills/HB1"
+        md = json.load(open(f"{d}/metadata.json"))
+        md.update(subject=["Taxation"], abstracts=[{"abstract": "Taxes things.", "note": ""}])  # a title, a subject, an abstract
+        write(f"{d}/metadata.json", json.dumps(md))
+        commit_all(self.repo)
+        self.assertEqual(self.build("pa").returncode, 0)
+        before = self.lines("pa", "2025-2026", "HB1")
+        shutil.rmtree(self.out)
+        code = ("import runpy, sys; sys.path.insert(0, %r); import sessions; "
+                "sessions.settings = lambda st: sessions.settings_from({st: {'rebuild': {'*': 't1', '2025-2026': 't2'}}}, st); "
+                "sys.argv = [%r, 'pa', '--repo', %r, '--out', %r]; runpy.run_path(sys.argv[0], run_name='__main__')"
+                % (HERE, f"{HERE}/build.py", self.repo, self.out))
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        after = self.lines("pa", "2025-2026", "HB1")
+        self.assertEqual(after, before)  # the same lines as with no entry at all
+        st = {l["source"]: l["status"] for l in after if l["id"].endswith(":status")}
+        self.assertEqual([st.get(s, "have") for s in ("state_title", "state_tags", "state_summary")], ["have"] * 3)
+        self.assertTrue(all("state_settings_unchecked" in self.codes(l) for l in after))
 
     def test_citations_with_settings_are_one_line_each_cite_once(self):
         make_bill(self.repo, "ny", "2025-2026", "A1001")

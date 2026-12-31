@@ -735,16 +735,22 @@ class EndToEnd(unittest.TestCase):
         out = self.ok(self.extract(**env))
         self.assertEqual(out.count("Already extracted - skipping"), 2, out)
 
+    def builder(self, name, script):
+        """A stand-in substance builder: `script` (sh), then the real one with the same arguments."""
+        path = self.root / name
+        real_python = os.environ.get("SUBSTANCE_PYTHON") or sys.executable  # outside the f-string: Python 3.11 can't nest these quotes
+        write(path, f'#!/bin/sh\n{script}\nexec "{real_python}" "$@"\n')
+        path.chmod(0o755)
+        return str(path)
+
     def test_a_rebuild_stopped_part_way_resumes_with_the_bills_left(self):
         self.ok(self.extract(**self.tokens()))
-        fails_second = self.root / "builder-fails-second"
         count = self.root / "builds"
-        real_python = os.environ.get("SUBSTANCE_PYTHON") or sys.executable  # outside the f-string: Python 3.11 can't nest these quotes
-        write(fails_second, f'#!/bin/sh\necho x >> "{count}"\n[ "$(wc -l < "{count}")" -eq 2 ] && exit 1\nexec "{real_python}" "$@"\n')
-        fails_second.chmod(0o755)
+        # the second build stops extract as the 355-minute cap does (SIGTERM)
+        stops = self.builder("builder-stops-second", f'echo x >> "{count}"\n[ "$(wc -l < "{count}")" -eq 2 ] && {{ kill -TERM $PPID; exit 1; }}')
         env = self.tokens(fl="t1")
-        rc, out, last = self.extract(EXTRACT_BUILD_EVERY="1", SUBSTANCE_PYTHON=str(fails_second), **env)
-        self.assertNotEqual(rc, 0, out)  # the builder failed on the second bill: extract stopped there
+        rc, out, last = self.extract(EXTRACT_BUILD_EVERY="1", SUBSTANCE_PYTHON=stops, **env)
+        self.assertNotEqual(rc, 0, out)  # stopped on the second bill
         self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
         done = {b: self.processing(b).get("substance_rebuild") for b in ("HB1", "HB2")}
         self.assertEqual(sorted(done.values(), key=str), [None, "fl:t1"], done)
@@ -753,6 +759,54 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(out.count("rebuilding its substance only"), 1, out)  # only the bill left
         self.assertIn(f"{left}: substance settings changed", out)
         self.assertEqual({self.processing(b)["substance_rebuild"] for b in ("HB1", "HB2")}, {"fl:t1"})
+
+    def fails_on(self, bill):
+        """A stand-in builder that fails on any batch with `bill` in it."""
+        return self.builder(f"builder-fails-{bill}", 'prev=""\nfor a; do [ "$prev" = --bills ] && grep -qx "%s" "$a" && exit 1; prev=$a; done' % bill)
+
+    def test_a_rebuild_the_builder_fails_on_is_left_out_and_not_tried_again_for_its_token(self):
+        # review of #645, 3: one old bill failing the builder stopped extract and failed the same way every night
+        self.ok(self.extract(**self.tokens()))
+        hb2_before = self.repo.show("main", f"{BILLS}/HB2/substance.jsonl")
+        fails = self.fails_on("HB2")
+        rc, out, last = self.extract(SUBSTANCE_PYTHON=fails, **self.tokens(fl="t1"))
+        self.assertNotEqual(rc, 0, out)  # an error tonight, and it says which bill
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        self.assertIn("building them one at a time", out)
+        self.assertIn("HB2: its rebuild failed", out)
+        self.assertIn("HB2 (rebuild)", out)
+        self.assertEqual(self.processing("HB1")["substance_rebuild"], "fl:t1")  # the rest of its batch is rebuilt
+        hb2 = self.processing("HB2")
+        self.assertNotIn("substance_rebuild", hb2)
+        self.assertEqual(hb2["substance_rebuild_failed"], "fl:t1")
+        self.assertEqual(self.repo.show("main", f"{BILLS}/HB2/substance.jsonl"), hb2_before)  # its old substance stays
+        # the next night, the same token: not tried again, said, and not an error
+        out = self.ok(self.extract(SUBSTANCE_PYTHON=fails, **self.tokens(fl="t1")))
+        self.assertNotIn("rebuilding", out)
+        self.assertIn("Rebuild failed on an earlier run (old substance kept, not tried again for this token): 1 (HB2)", out)
+        # a new token tries it again; once built, the mark goes
+        out = self.ok(self.extract(**self.tokens(fl="t2")))
+        self.assertEqual(out.count("rebuilding its substance only"), 2, out)
+        hb2 = self.processing("HB2")
+        self.assertEqual(hb2["substance_rebuild"], "fl:t2")
+        self.assertNotIn("substance_rebuild_failed", hb2)
+
+    def test_rebuilds_come_after_new_and_changed_bills(self):
+        # review of #645, 3: a rebuild the builder fails on can't hold up a bill with new work
+        self.ok(self.extract(**self.tokens()))
+        md = self.ws / BILLS / "HB2" / "metadata.json"
+        d = json.loads(md.read_text())
+        d["_processing"].pop("text_extraction_latest_update")  # new work for HB2: extract it again
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(self.ws, "commit", "-qam", "HB2 needs extracting")
+        git(self.ws, "push", "-q", "origin", "main")
+        rc, out, last = self.extract(SUBSTANCE_PYTHON=self.fails_on("HB1"), **self.tokens(fl="t1"))
+        self.assertNotEqual(rc, 0, out)  # HB1's rebuild failed
+        self.assertLess(out.index("HB2: No extraction timestamp - processing"), out.index("🔁 Rebuilding 1 bill(s)"))
+        hb2 = self.processing("HB2")
+        self.assertIn("text_extraction_latest_update", hb2)  # HB2's work is saved
+        self.assertEqual(hb2["substance_rebuild"], "fl:t1")  # extracted under the new token: no rebuild needed
+        self.assertEqual(self.processing("HB1")["substance_rebuild_failed"], "fl:t1")
 
     def test_an_unavailable_bill_is_rebuilt_without_retrying_its_download(self):
         self.ok(self.extract(**self.tokens()))
@@ -798,9 +852,9 @@ class EndToEnd(unittest.TestCase):
         asked, files_tip = len(self.site.asked), git(self.repo.bare, "rev-parse", fb.REF)
         env = self.tokens(fl="t1")
         out = self.ok(self.extract(**env))
-        self.assertIn("HB1: 1 version(s) not downloaded yet (Amended) - the next extract fetches them", out)
+        self.assertIn("HB1: 1 version(s) not downloaded yet (Amended) - the next extract tries once to fetch them", out)
         self.assertNotIn("HB2: 1 version", out)
-        self.assertIn("of those, with versions not downloaded yet (the next extract fetches them): 1", out)
+        self.assertIn("of those, with versions not downloaded yet (the next extract tries once to fetch them): 1", out)
         self.assertEqual(len(self.site.asked), asked)  # the rebuild itself downloads nothing
         self.assertEqual(git(self.repo.bare, "rev-parse", fb.REF), files_tip)
         got = self.processing("HB1")
@@ -1002,11 +1056,39 @@ class RebuildTokens(unittest.TestCase):
             p = Path(d) / "states.json"
             write(p, json.dumps({"nj": {"rebuild": {"*": "n1", "222": "n2"}}}))
             self.assertEqual(rebuild_tokens(p), {"": "", "nj": {"*": "n1", "222": "n2"}})
-            for bad in ({"nj": {"rebuild": {"222": 5}}}, {"nj": {"rebuild": 5}}, {"_rebuild": ["x"]}):
+            for bad in ({"nj": {"rebuild": {"222": 5}}}, {"nj": {"rebuild": 5}}, {"_rebuild": ["x"]},
+                        {"nj": {"rebuild": {"222": "n2"}}}, {"_rebuild": {"119": "u1"}}):  # no "*": refused
                 write(p, json.dumps(bad))
                 with self.assertRaises(ValueError):
                     rebuild_tokens(p)
 
+    @staticmethod
+    def token_problems(tokens):
+        """What's wrong with these tokens against jurisdictions.yml: a state that isn't one, a session that isn't one."""
+        import yaml
+        states = yaml.safe_load((HERE.parent / "pipeline-manager" / "jurisdictions.yml").read_text())["states"]
+        real = {st: {str(s["id"]) for s in v.get("sessions") or []} | {str(s) for s in (v.get("old_repos") or {}).get("sessions") or []}
+                for st, v in states.items()}
+        problems = []
+        for st, v in tokens.items():
+            if st and st not in real:
+                problems.append(f"states.json has a token for {st!r}, which isn't a jurisdiction")
+            if isinstance(v, dict):
+                known = real.get(st, set()) if st else set().union(*real.values())
+                for s in sorted(set(v) - {"*"} - known):
+                    problems.append(f"states.json {st or '_rebuild'}: session {s!r} isn't in jurisdictions.yml")
+        return problems
+
     def test_the_real_states_json_reads(self):
+        # review of #645, 4: a token PR changes only states.json; CI runs this for it (validate-snapshots.yml)
         from utils.two_branch import rebuild_tokens
-        self.assertIn("", rebuild_tokens())
+        tokens = rebuild_tokens()  # a token of the wrong type, or a map without "*", raises
+        self.assertIn("", tokens)
+        self.assertEqual(self.token_problems(tokens), [])
+
+    def test_a_mistyped_session_or_state_is_caught(self):
+        self.assertEqual(self.token_problems({"": "", "nj": {"*": "", "222": "x"}, "usa": {"*": "", "119": "y"}}), [])
+        self.assertEqual(self.token_problems({"": {"*": "", "2222": "x"}, "nj": {"*": "", "2222": "x"}, "zz": "t"}),
+                         ["states.json _rebuild: session '2222' isn't in jurisdictions.yml",
+                          "states.json nj: session '2222' isn't in jurisdictions.yml",
+                          "states.json has a token for 'zz', which isn't a jurisdiction"])

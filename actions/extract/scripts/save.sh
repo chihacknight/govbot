@@ -15,7 +15,7 @@
 #   under bills/*/files/ that main would gain from us stops it before the push.
 # - main's conflicts: the scraper's metadata.json with extract's keys put back (text_extraction_latest_update,
 #   text_extraction_from_logs_update, text_extraction_from_content_update, text_extraction_unavailable and
-#   substance_rebuild,
+#   substance_rebuild and substance_rebuild_failed,
 #   top-level _processing); ours for
 #   substance.jsonl and .windycivi/. Any other conflict, including a file deleted on one side (a bill removed
 #   from main while extract ran), stops the save with the merge aborted: a merge is never left open, and an
@@ -44,7 +44,7 @@ fi
 
 ORIGINALS=':(glob)country:us/**/bills/*/files/**'
 MERGE_MESSAGE="🔄 Auto-merge: kept scraper data + extraction metadata + substance"
-EXTRACT_KEYS='{text_extraction_latest_update, text_extraction_from_logs_update, text_extraction_from_content_update, text_extraction_unavailable, substance_rebuild}'
+EXTRACT_KEYS='{text_extraction_latest_update, text_extraction_from_logs_update, text_extraction_from_content_update, text_extraction_unavailable, substance_rebuild, substance_rebuild_failed}'
 
 MARK="$(git rev-parse --git-dir)/govbot-save-merge"  # the commit a merge save.sh started was merging in
 if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
@@ -89,7 +89,7 @@ resolve() {
         ours=$(git show ":2:$f" | jq -c "._processing // {} | $EXTRACT_KEYS | with_entries(select(.value != null))")
         git checkout --theirs -- "$f"
         if [ "$ours" != "{}" ]; then  # extract's keys are ours as a whole: one we removed stays removed
-          jq --argjson ours "$ours" '._processing = (((._processing // {}) | del(.text_extraction_latest_update, .text_extraction_from_logs_update, .text_extraction_from_content_update, .text_extraction_unavailable, .substance_rebuild)) + $ours)' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+          jq --argjson ours "$ours" '._processing = (((._processing // {}) | del(.text_extraction_latest_update, .text_extraction_from_logs_update, .text_extraction_from_content_update, .text_extraction_unavailable, .substance_rebuild, .substance_rebuild_failed)) + $ours)' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
           echo "  ✓ kept extract's stamp in $f"
         fi
         git add -- "$f" ;;
