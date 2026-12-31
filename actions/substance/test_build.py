@@ -103,7 +103,7 @@ class AnyRepo(unittest.TestCase):
     def test_an_empty_field_is_none_for_this_bill_only_where_the_map_says_we_collect_it(self):
         # quirks #4, #8, #148, #465: a field read (here the defaults: no settings) but not collected stayed
         # "none for this bill", which said the state has none
-        for st in ("pa", "ia", "id"):
+        for st in ("pa", "ia", "id", "wa"):
             self.assertNotIn(st, json.load(open(f"{HERE}/states.json")))
             make_bill(self.repo, st, "2025-2026", "HB1")
         d = f"{self.repo}/country:us/state:ia/sessions/2025-2026/bills/HB2"
@@ -112,7 +112,7 @@ class AnyRepo(unittest.TestCase):
         md["subject"] = ["Taxation"]
         write(f"{d}/metadata.json", json.dumps(md))
         commit_all(self.repo)
-        for st in ("pa", "ia", "id"):
+        for st in ("pa", "ia", "id", "wa"):
             r = self.build(st)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         by = lambda st, bill: {l["source"]: l for l in self.lines(st, "2025-2026", bill) if l["id"].endswith(":status")}
@@ -131,6 +131,11 @@ class AnyRepo(unittest.TestCase):
         idl = by("id", "HB1")["state_tags"]
         self.assertEqual(idl["status"], "none_for_this_bill")
         self.assertIn("special sessions have none", idl["state_note"])
+        # WA tags: the map's coverage is "unsure", which isn't given as "Published for"
+        wal = by("wa", "HB1")["state_tags"]
+        self.assertEqual(wal["status"], "not_collected")
+        self.assertNotIn("Published for", wal["state_note"] or "")
+        self.assertIn("topicalindex", wal["state_note"])  # the quirk is kept
         # and a bill with the data still says have
         tags = [l for l in self.lines("ia", "2025-2026", "HB2") if l["source"] == "state_tags"]
         self.assertEqual([l["status"] for l in tags], ["have"])

@@ -335,8 +335,10 @@ def status_line(bill, source, row, looked=False, by_settings=None):
     else:
         st = "not_collected"
     note = row.get("state_quirk") or None
-    if st in ("none_for_this_bill", "not_collected") and row.get("coverage"):
-        note = f"Published for: {row['coverage']}." + (f" {note}" if note else "")
+    coverage = (row.get("coverage") or "").strip()
+    # "unsure" (or n/a) says nothing about which bills have it, so it isn't given as "Published for"
+    if st in ("none_for_this_bill", "not_collected") and coverage.lower() not in ("", "unsure", "n/a"):
+        note = f"Published for: {coverage}." + (f" {note}" if note else "")
     return line(bill, source, row, by_settings=looked if by_settings is None else by_settings, id=f"{source}:status", status=st, state_note=note,
                 not_checked=["not_compared_with_state"] if looked else ["bill_not_checked"],
                 where_to_get_it=(row.get("best_source") or None) if st in ("not_collected", "stopped", "unsure") else None)
