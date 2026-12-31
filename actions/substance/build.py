@@ -310,9 +310,11 @@ RUN_NOT_CHECKED = []
 def status_line(bill, source, row, looked=False, by_settings=None):
     """No bill-level evidence for this source: say why, from the source map.
     looked: this program read a field of this bill for it (the settings' fields, or the defaults with none). That
-    changes how the line says it was checked, not the status: an empty field is the bill's absence only where the
-    map says we collect the source, and there the map already gives none_for_this_bill. Where it says we don't (or
-    only for some of the bills the state has it for), the status stays not_collected, with where to get it.
+    changes how the line says it was checked, not the status, which comes from the map alone. Where the map says
+    we collect the source (yes, or partly with a coverage that doesn't start "every"), an empty field gives
+    none_for_this_bill. Where it says we don't, or "partly" with a coverage starting "every" (the state has it
+    for every bill, we hold it for some), the status is not_collected, with where to get it. So a "partly" row
+    whose coverage is "most ..." (RI's summaries) still says none_for_this_bill for a bill with an empty field.
     by_settings (default: looked): a setting decided this line (see line())."""
     ex = (row.get("exists") or "").lower()
     coll = (row.get("collected_now") or "").lower()
@@ -333,7 +335,7 @@ def status_line(bill, source, row, looked=False, by_settings=None):
     else:
         st = "not_collected"
     note = row.get("state_quirk") or None
-    if st == "none_for_this_bill" and row.get("coverage"):
+    if st in ("none_for_this_bill", "not_collected") and row.get("coverage"):
         note = f"Published for: {row['coverage']}." + (f" {note}" if note else "")
     return line(bill, source, row, by_settings=looked if by_settings is None else by_settings, id=f"{source}:status", status=st, state_note=note,
                 not_checked=["not_compared_with_state"] if looked else ["bill_not_checked"],
