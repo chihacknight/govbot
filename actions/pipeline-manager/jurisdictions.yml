@@ -834,6 +834,9 @@ states:
     - working
     scraper_labels:
     - working
+    # Every usa session needs the 119th's docker_image and patch: until our usa fix is in
+    # openstates/scrapers:latest. On OpenStates' own image a session has no subjects or
+    # summaries, while actions/substance (states.json, source_map.csv) says usa collects them.
     sessions:
     - id: '119'
       # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
