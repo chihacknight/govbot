@@ -850,7 +850,7 @@ states:
     - working
     scraper_labels:
     - working
-    # Every usa session needs the 119th's docker_image and patch: until our usa fix is in
+    # Every usa session needs our usa image and patch: until our usa fix is in
     # openstates/scrapers:latest. On OpenStates' own image a session has no subjects or
     # summaries, while actions/substance (states.json, source_map.csv) says usa collects them.
     sessions:
@@ -873,6 +873,24 @@ states:
         fix_commit: '22318d82d8c22bfe48399b2337427024c103c3ff'
         base_upstream: 'eb7fcdccb5d2a5f5672d07b9e00fdb81f7c8c999'
         since: '2026-12-31'
+    - id: '120'
+      # The 120th Congress (2027-01-03 to 2029-01-03). New pair, no seed. OpenStates doesn't list
+      # session 120 yet (main 372608d7, 2026-12-31), so its image can't scrape it. Our image is the
+      # 119th's usa fix (22318d82) plus the 120th in scrapers/usa/__init__.py (8712959f), on the
+      # same base. Tested on Ida 12-31: the usa unit tests pass; a session=120 scrape finds no bills
+      # until GovInfo's bill-status files list the 120th, so this pair is applied on that day.
+      # The 119th keeps its own image (0050838), so its clean days aren't reset.
+      runner: self-hosted
+      docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:83d005cdcd725906606d2b2cf3cc74aadcfc109a004861757ce6410cd3cc0bd8
+      patch:
+        stage: running-patched
+        fixes: reads each bill's subjects, summaries and policy area from Congress's current bill-status
+          files, adds roll-call votes on amendments, links each Senate vote to its bill, and adds the
+          120th Congress to the session list
+        fork_branch: tamara-builds/openstates-scrapers:fix/usa-billstatus-3-120
+        fix_commit: '8712959f3adb19e7be2dc3df9260364ccac0981f'
+        base_upstream: 'eb7fcdccb5d2a5f5672d07b9e00fdb81f7c8c999'
+        since: '2027-01-04'
     old_repos:
       status: history
       data: govbot-history/usa-legislation-pre-fresh-2026-12-12
