@@ -603,6 +603,18 @@ states:
       # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
       # govbot-data/nj-legislation, now old_repos.data in govbot-history. Its scraper was renamed
       # to this pair's, so old_repos has no scraper.
+      # Our NJ citations fix: upstream openstates/scrapers eb7fcdccb (pinned by digest) + scrapers/nj/bills.py
+      # from the patch entry's fix_commit. Stage 1 on Ida 2026-12-31: the same 11,872 bills; only
+      # `citations` (174 in 98 bills) and `extras` (116) differ. Stays on GitHub's runner.
+      docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:5539e4ab4e79fd75de54847c4b37debc226738f39ddfda9b451dfc890eb1ca1e
+      patch:
+        stage: running-patched
+        fixes: adds the New Jersey Statutes an enacted law is codified at (the Legislature's
+          Codification column) as the bill's citations
+        fork_branch: tamara-builds/openstates-scrapers:fix/nj-codification-citations
+        fix_commit: '45ae27a505a64bd79915af5b95b06ee75fc5692e'
+        base_upstream: '1945e4427f2e85d610bc7dc9e74adac886e61002'
+        since: '2026-12-31'
     old_repos:
       status: history
       data: govbot-history/nj-legislation-pre-fresh-2026-12-12
