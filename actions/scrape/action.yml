@@ -497,13 +497,6 @@ runs:
           exit 0
         fi
 
-        # The scraper's Docker image couldn't be pulled and wasn't on the runner: no scrape
-        # ran at all, and none will until that is fixed, so older data must not hide it.
-        if [ "$FAILURE_TYPE" = "I1_NO_IMAGE" ]; then
-          echo "::error::${{ inputs.state }} was not scraped: no Docker image ($FAILURE_TYPE$ERROR_SUFFIX). For a ghcr.io image, check this repo's Read role under the package's Manage Actions access."
-          exit 1
-        fi
-
         # Out of session (S1, S2): benign, no alert needed.
         if [[ "$FAILURE_TYPE" == S1_* ]] || [[ "$FAILURE_TYPE" == S2_* ]]; then
           echo "ℹ️ Legislature out of session ($FAILURE_TYPE) — using fallback data"
@@ -725,6 +718,16 @@ runs:
             exit 1
           fi
         fi
+
+    # The scraper's Docker image couldn't be pulled and wasn't on the runner: no scrape ran,
+    # and none will until that is fixed, so older data must not hide it. After the commit, so
+    # the day is in .windycivi/warning_history.json, which the daily digest reads.
+    - name: Fail the job if there was no Docker image
+      if: ${{ !cancelled() && env.SCRAPE_FAILURE_TYPE == 'I1_NO_IMAGE' }}
+      shell: bash
+      run: |
+        echo "::error::${{ inputs.state }} was not scraped: ${SCRAPE_ERROR_SUMMARY:-no Docker image}. For a ghcr.io image, check this repo's Read role under the package's Manage Actions access."
+        exit 1
 
     - name: Upload audit summary artifact (one per run, never overwritten)
       # Runs even if an earlier step failed the job (e.g. "Fail action if
