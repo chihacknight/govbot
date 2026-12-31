@@ -10,7 +10,7 @@
                "where_to_get_it", "made_by"],
   "properties": {
     "bill": {"type": "string", "description": "state~session~bill id, the key the Govbot website uses (legislation.html#bill=<this>).", "pattern": "^[a-z]{2,3}~[^~]+~[^~]+$"},
-    "id": {"type": "string", "description": "Stable within the bill: '<source>:status', '<source>:sha256:<checksum of the original>', '<source>:url:<link>', '<source>:cut:<checksum>', '<source>:title', '<source>:subject', '<source>:other_titles:<n>', '<source>:abstracts:<n>', '<source>:original:<sha256>', '<source>:earlier:<n>'. Unique within the file."},
+    "id": {"type": "string", "description": "Stable within the bill: '<source>:status', '<source>:sha256:<checksum of the original>', '<source>:url:<link>', '<source>:cut:<checksum>', '<source>:title', '<source>:subject', '<source>:citations', '<source>:other_titles:<n>', '<source>:abstracts:<n>', '<source>:original:<sha256>', '<source>:earlier:<n>'. Unique within the file."},
     "source": {"enum": ["state_title", "state_tags", "state_statutes", "state_summary", "sponsor_statement", "fiscal_note",
                         "committee_report", "state_text", "pdf_text", "amendment_text", "amendment_summary", "topics"],
                "description": "What kind of evidence this is. 'topics' is reserved for govbot's own topic tags (not yet)."},

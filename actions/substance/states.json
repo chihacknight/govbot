@@ -249,9 +249,9 @@
    },
    "citations": {
     "source": "state_statutes",
-    "label": "laws it would amend",
+    "label": "laws it would amend, from every print",
     "types": ["proposed"],
-    "note": "the law sections the bill amends or adds, as the Legislature lists them for the bill"
+    "note": "the law sections the Legislature lists for the bill, from every print together: the current print may have dropped some, and govbot doesn't record which print each came from"
    }
   },
   "version_sources": [],
@@ -275,12 +275,6 @@
     "source": "state_tags",
     "label": "subject keys",
     "note": "the Legislature's abbreviated subject keys ('AFFORD HOUS'), not the full headings"
-   },
-   "citations": {
-    "source": "state_statutes",
-    "label": "statutes it codifies",
-    "types": ["final"],
-    "note": "the New Jersey Statutes sections an enacted law is codified at (enacted bills only)"
    }
   },
   "version_sources": [],
@@ -320,6 +314,13 @@
     "source": "committee_report",
     "skip": true,
     "label_note": "the governor's veto message"
+   }
+  ],
+  "also_inside": [
+   {
+    "document_match": "^Statement",
+    "source": "amendment_summary",
+    "label": "committee amendments, if the committee made any (a section of the committee statement)"
    }
   ]
  },
