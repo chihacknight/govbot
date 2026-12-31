@@ -476,6 +476,18 @@ pub fn session_ids(root: &Path) -> Vec<String> {
     ids
 }
 
+/// How many bills a session holds, across all of the jurisdiction's repo folders (a session
+/// can sit in any of them). A bill folder two repos hold is counted once.
+pub fn session_bill_count(repos_dir: &Path, jurisdiction: &Jurisdiction, session: &str) -> usize {
+    cloned_roots(repos_dir, jurisdiction)
+        .iter()
+        .filter_map(|(_, root)| std::fs::read_dir(root.join(session).join("bills")).ok())
+        .flatten()
+        .filter_map(|bill| bill.ok().map(|b| b.file_name()))
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+}
+
 /// Session ids present on disk for a jurisdiction, across all its repo folders.
 pub fn sessions(repos_dir: &Path, jurisdiction: &Jurisdiction) -> Vec<String> {
     let mut ids: Vec<String> = cloned_roots(repos_dir, jurisdiction)
