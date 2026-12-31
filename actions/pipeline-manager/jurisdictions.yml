@@ -839,11 +839,11 @@ states:
       # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
       # govbot-data/usa-legislation, now old_repos.data in govbot-history. Its scraper was renamed
       # to this pair's, so old_repos has no scraper.
-      # Our usa fixes (2026-12-30, Tamara's OK): upstream openstates/scrapers at eb7fcdcc with
-      # scrapers/usa/bills.py from the patch entry's fix_commit, pinned by digest. Stage 1 (full run on
-      # Ida, nothing published, 12-30): votes 949 -> 1,212, Senate roll calls on bills 304 -> 475 of
-      # 490, subjects on 5,331 bills, summaries on 5,664. On Ida (its own connection, no proxy);
-      # the state's runner stays proxy for any other session.
+      # Our usa fixes (2026-12-30, Tamara's OK): OpenStates' image of openstates/openstates-scrapers
+      # at eb7fcdcc, with scrapers/usa/bills.py from the patch entry's fix_commit, pinned by digest.
+      # Stage 1 (full run on Ida, nothing published, 12-30): votes 949 -> 1,212, Senate roll calls
+      # on bills 304 -> 475 of 490, subjects on 5,331 bills, summaries on 5,664. On Ida (its own
+      # connection, no proxy); the state's runner stays proxy for any other session.
       runner: self-hosted
       docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:005083830162e34fd11b7c334fdb311fce5ef7763bff77f23a2852cfc1d2c000
       patch:
