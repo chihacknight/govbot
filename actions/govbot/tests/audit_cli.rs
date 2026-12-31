@@ -718,6 +718,13 @@ fn a_session_in_a_jurisdictions_second_repo_has_its_bills_counted() {
     }
     write(&dir.path().join("ws").join(d("country:us/state:il/sessions/103rd/tags/housing.tag.json")),
         r#"{"tag_config":{"threshold":0.5},"bills":{"HB7":{"score":{"final_score":0.9}}},"scored_bills":["HB7"]}"#);
+    // The old repo also still holds a copy of the 104th, with a folder the live repo dropped.
+    // It is shadowed by il-104th, so neither counted nor read. A stray file is not a bill.
+    for id in ["HB1", "HCA14"] {
+        let m = serde_json::json!({"legislative_session": "104th", "identifier": id, "title": "OLD", "classification": ["bill"], "sponsorships": [], "actions": []});
+        write(&repos.join(d(&format!("il-legislation/country:us/state:il/sessions/104th/bills/{id}/metadata.json"))), &m.to_string());
+    }
+    write(&repos.join(d("il-104th/country:us/state:il/sessions/104th/bills/.DS_Store")), "x");
     let a = run_audit(dir.path(), &["--state", "il", "--lower", "12", "--tags", "housing"]);
     let coverage = &a["coverage"];
     let read: Vec<(&str, u64, u64)> = coverage["read"].as_array().unwrap().iter()

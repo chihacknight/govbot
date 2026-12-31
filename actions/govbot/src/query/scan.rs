@@ -476,14 +476,19 @@ pub fn session_ids(root: &Path) -> Vec<String> {
     ids
 }
 
-/// How many bills a session holds, across all of the jurisdiction's repo folders (a session
-/// can sit in any of them). A bill folder two repos hold is counted once.
+/// How many bills a session holds: the bill folders [`for_each_bill`] can read, across all of
+/// the jurisdiction's repo folders (a session can sit in any of them). An old repo's copy of a
+/// session that has its own pair is skipped (`git::shadowed_session_dirs`), and a bill folder
+/// two repos hold is counted once.
 pub fn session_bill_count(repos_dir: &Path, jurisdiction: &Jurisdiction, session: &str) -> usize {
+    let shadowed = crate::git::shadowed_session_dirs(repos_dir);
     cloned_roots(repos_dir, jurisdiction)
         .iter()
-        .filter_map(|(_, root)| std::fs::read_dir(root.join(session).join("bills")).ok())
+        .map(|(_, root)| root.join(session))
+        .filter(|dir| !shadowed.contains(dir))
+        .filter_map(|dir| std::fs::read_dir(dir.join("bills")).ok())
         .flatten()
-        .filter_map(|bill| bill.ok().map(|b| b.file_name()))
+        .filter_map(|bill| bill.ok().filter(|b| b.path().is_dir()).map(|b| b.file_name()))
         .collect::<std::collections::HashSet<_>>()
         .len()
 }
