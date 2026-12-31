@@ -739,7 +739,8 @@ class EndToEnd(unittest.TestCase):
         self.ok(self.extract(**self.tokens()))
         fails_second = self.root / "builder-fails-second"
         count = self.root / "builds"
-        write(fails_second, f'#!/bin/sh\necho x >> "{count}"\n[ "$(wc -l < "{count}")" -eq 2 ] && exit 1\nexec "{os.environ.get('SUBSTANCE_PYTHON') or sys.executable}" "$@"\n')
+        real_python = os.environ.get("SUBSTANCE_PYTHON") or sys.executable  # outside the f-string: Python 3.11 can't nest these quotes
+        write(fails_second, f'#!/bin/sh\necho x >> "{count}"\n[ "$(wc -l < "{count}")" -eq 2 ] && exit 1\nexec "{real_python}" "$@"\n')
         fails_second.chmod(0o755)
         env = self.tokens(fl="t1")
         rc, out, last = self.extract(EXTRACT_BUILD_EVERY="1", SUBSTANCE_PYTHON=str(fails_second), **env)
