@@ -325,11 +325,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
             for (_, s) in &scores {
                 ids.extend(s.by_bill.keys().cloned());
             }
-            let total_bills = std::fs::read_dir(
-                scan::jurisdiction_root(&repos_dir, jurisdiction).map(|r| r.join(session).join("bills")).unwrap_or_default(),
-            )
-            .map(|d| d.count())
-            .unwrap_or(0);
+            let total_bills = scan::session_bill_count(&repos_dir, jurisdiction, session);
             scanned += total_bills;
             for (t, s) in &scores {
                 let mut mine: std::collections::HashSet<&String> = s.by_bill.keys().collect();
@@ -600,9 +596,7 @@ pub fn run(req: &AuditRequest, today: chrono::NaiveDate) -> Result<Value> {
         if who.is_empty() {
             continue;
         }
-        let bills_here = std::fs::read_dir(scan::jurisdiction_root(&repos_dir, jurisdiction).map(|r| r.join(&session).join("bills")).unwrap_or_default())
-            .map(|d| d.count())
-            .unwrap_or(0);
+        let bills_here = scan::session_bill_count(&repos_dir, jurisdiction, &session);
         plan.push((jurisdiction, session, who, bills_here));
     }
     let mut progress = Progress::new("Counting roll calls", "bills", plan.iter().map(|p| p.3).sum());

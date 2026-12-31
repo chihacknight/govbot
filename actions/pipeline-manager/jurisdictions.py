@@ -297,6 +297,28 @@ def render_pair(pair, out_dir):
     return out
 
 
+# main's layout marker (actions/extract/utils/files_branch.py MARKER): every data repo is created fresh, so its
+# first commit has it, before any data; without it extract runs the repo in the old layout, originals on main.
+LAYOUT_MARKER = ".windycivi/layout"
+LAYOUT = "two_branch\n"
+
+
+def layout_warning(pair, gh=None):
+    """A warning when the pair's data repo, which exists, has no layout marker on main (extract then puts
+    originals on main and builds no substance.jsonl); None when it has it. Called only for a repo that exists."""
+    path = f"repos/{pair['data_full']}/contents/{LAYOUT_MARKER}"
+    r = (gh or (lambda args: subprocess.run(["gh", "api", *args], capture_output=True, text=True)))(
+        [path, "-H", "Accept: application/vnd.github.raw"])
+    if r.returncode == 0:
+        if r.stdout.strip() == LAYOUT.strip():
+            return None
+        return f"  ⚠️  {pair['data_full']}'s {LAYOUT_MARKER} says {r.stdout.strip()[:40]!r}, not two_branch"
+    if "HTTP 404" in (r.stderr or ""):  # as moved.py reads a 404
+        return (f"  ⚠️  {pair['data_full']} has no {LAYOUT_MARKER}: extract runs it in the old layout (originals "
+                f"on main, no substance.jsonl). Don't apply over it until it's made fresh.")
+    return f"  ⚠️  couldn't check {pair['data_full']}'s {LAYOUT_MARKER} ({(r.stderr or '').strip()[-200:]})"
+
+
 def run(cmd, cwd=None, input=None):
     """Run a command (a list, never a shell string); raise on failure."""
     return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True,
@@ -309,33 +331,43 @@ def check_target(full, old):
         raise SystemExit(f"❌ {full} is an old repo (history or manual); refusing to write to it")
 
 
-def create_repo(full, folder, old, description, gh_run=None):
+def create_repo(full, folder, old, description, gh_run=None, data=False):
+    """Create `full` (only after a confirmed 404) and push its rendered files. A data repo (`data`) gets main's
+    layout marker in that first commit, before any data, as seed does (12-30: 9 repos made without it); see
+    push_files."""
     check_target(full, old)
     reason = moved_mod.refuse_to_create(full, gh_run=gh_run)
     if reason:
         print(f"  ❌ not creating {full}: {reason}")
         return False
     run(["gh", "repo", "create", full, "--public", "--description", description])
-    push_files(full, folder, "Initial files from jurisdictions.yml")
+    push_files(full, folder, "Initial files from jurisdictions.yml", data=data)
     print(f"  ✅ created {full}")
     return True
 
 
-def update_repo(full, folder, old, gh_run=None):
+def update_repo(full, folder, old, gh_run=None, data=False):
     check_target(full, old)
     status, detail = moved_mod.repo_status(full, gh_run)
     if status != "exists":
         print(f"  ❌ not updating {full}: GitHub says {status} {detail}".rstrip())
         return False
-    push_files(full, folder, "chore: update workflow files from jurisdictions.yml")
+    push_files(full, folder, "chore: update workflow files from jurisdictions.yml", data=data)
     return True
 
 
-def push_files(full, folder, message):
-    """Copy the rendered files into the repo; .github/ is replaced as a whole."""
+def push_files(full, folder, message, data=False):
+    """Copy the rendered files into the repo; .github/ is replaced as a whole. A data repo (`data`) with no
+    commits yet gets main's layout marker in its first commit: right after `gh repo create`, or on the next
+    apply's update when that first push failed. A repo with commits never gets one here, so an existing
+    repo's layout never changes on apply (`plan` warns about one without it)."""
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp) / "repo"
-        run(["git", "clone", "--depth", "1", "--quiet", f"https://github.com/{full}.git", str(repo)])
+        run(["git", "clone", "--depth", "1", "--quiet", f"{GITHUB}/{full}.git", str(repo)])
+        empty = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], cwd=repo,
+                               capture_output=True).returncode != 0
+        if empty:
+            message = "Initial files from jurisdictions.yml"
         if (repo / ".github").exists():
             shutil.rmtree(repo / ".github")
         for src in folder.rglob("*"):
@@ -343,6 +375,9 @@ def push_files(full, folder, message):
                 dest = repo / src.relative_to(folder)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dest)
+        if data and empty:
+            (repo / LAYOUT_MARKER).parent.mkdir(parents=True, exist_ok=True)
+            (repo / LAYOUT_MARKER).write_text(LAYOUT)
         run(["git", "add", "-A"], cwd=repo)
         if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=repo).returncode == 0:
             print(f"  ℹ️  {full}: no changes")
@@ -525,11 +560,12 @@ def seed_data_repo(pair, old, now=None, raw=None):
         originals, pushes = seed_files(target, src, dst, rel, tmp)
         # 3. main's layout marker, before any of the session's data: an extract run between two parts then
         # works in two-branch mode (or refuses), never puts originals on main
-        marker = dst / ".windycivi" / "layout"
-        if not marker.exists() or marker.read_text().strip() != "two_branch":
+        # (create_repo already wrote it in a repo made since 12-31; then there's no commit here)
+        marker = dst / LAYOUT_MARKER
+        if not marker.exists() or marker.read_text().strip() != LAYOUT.strip():
             marker.parent.mkdir(exist_ok=True)
-            marker.write_text("two_branch\n")
-            run(["git", "add", ".windycivi/layout"], cwd=dst)
+            marker.write_text(LAYOUT)
+            run(["git", "add", LAYOUT_MARKER], cwd=dst)
             commit_and_push(dst, "Fresh repo: originals in refs/govbot/files, never on main (.windycivi/layout)")
             pushes += 1
         parts, part, size = [], [], 0
@@ -642,6 +678,10 @@ def main(argv=None):
             continue
         for full, folder in rendered.items():
             status, detail = moved_mod.repo_status(full)
+            # only a data repo that exists: a contents 404 can't tell a missing marker from a missing repo
+            warning = layout_warning(pair) if status == "exists" and full == pair["data_full"] else None
+            if warning:
+                print(warning)
             if args.command == "plan":
                 if status == "missing":
                     what = "name free (404) → would create, public"
@@ -658,12 +698,12 @@ def main(argv=None):
             else:
                 desc = f"🏛️ {pair['name']}, session {pair['session']}"
                 if status == "missing":
-                    created = create_repo(full, folder, old, desc)
+                    created = create_repo(full, folder, old, desc, data=full == pair["data_full"])
                     # Seed only a data repo this run just created: never re-seed a live one.
                     if created and full == pair["data_full"] and pair["seed_from"]:
                         seed_data_repo(pair, old, raw=args.raw)
                 else:
-                    update_repo(full, folder, old)
+                    update_repo(full, folder, old, data=full == pair["data_full"])
         if args.command == "plan" and pair["seed_from"]:
             print(f"\n  on creation: seed {pair['data_full']} with sessions/{pair['session']} from {pair['seed_from']}")
         if args.command == "plan" and pair["repo_secrets"]:
