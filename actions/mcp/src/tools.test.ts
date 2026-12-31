@@ -459,15 +459,17 @@ test("a session's own repo counts on its own, with a date", () => {
   });
 });
 
-test("a place with two repos is listed once, dated by the newest of them", () => {
+test("a place with two repos is listed once; one date when they agree, else each folder's", () => {
   withReposDir((repos) => {
     repoMovedOn(repos, "usa-119", "2026-10-20");
     repoMovedOn(repos, "usa-120", "2026-09-01");
     repoMovedOn(repos, "il-legislation", "2026-08-01");
     repoMovedOn(repos, "il-104th", "2026-11-05");
     assert.deepEqual(clonedLocales(repos), ["il", "usa"]);
+    assert.equal(downloadedDate("usa", repos), "usa-119 2026-10-20, usa-120 2026-09-01");
+    assert.equal(downloadedDate("il", repos), "il-104th 2026-11-05, il-legislation 2026-08-01");
+    repoMovedOn(repos, "usa-120", "2026-10-20");
     assert.equal(downloadedDate("usa", repos), "2026-10-20");
-    assert.equal(downloadedDate("il", repos), "2026-11-05");
   });
 });
 
@@ -483,7 +485,18 @@ test("folderLocale agrees with the CLI on every repo folder it lists", () => {
   const generated = readFileSync(new URL("../../govbot/src/locale_generated.rs", import.meta.url), "utf8");
   const listed = [...generated.matchAll(/"([^"]+)" => Some\("([a-z]+)"\),/g)];
   assert.ok(listed.length > 100, `${listed.length} folders read`);
-  for (const [, folder, locale] of listed) assert.equal(folderLocale(folder!, "-legislation"), locale, folder);
+  for (const suffix of ["-legislation", "-bills"]) {
+    for (const [, folder, locale] of listed) assert.equal(folderLocale(folder!, suffix), locale, folder);
+  }
+});
+
+test("a downloaded place the CLI reads nothing for asks for an update, not a download", () => {
+  const empty = { query: {}, results: [], truncation: { returned: 0, total_matching: 0, limit: 0 }, coverage: [] };
+  for (const requested of [["usa"], []]) {
+    const text = describeCoverage(empty, { tags: {} } as never, { requested, cloned: ["usa"] });
+    assert.match(text, /usa is downloaded, but this version of govbot can't read it/);
+    assert.doesNotMatch(text, /not cloned|No government data/);
+  }
 });
 
 function illinoisCoverage(repos: string): string {

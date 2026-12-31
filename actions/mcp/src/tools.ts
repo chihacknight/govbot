@@ -313,23 +313,18 @@ export function clonedLocales(reposDir = join(workspace.dataPath(), "repos")): s
   return [...locales].sort();
 }
 
-/** The places whose sessions have repos of their own (locale_generated.rs). */
-const PLACES = new Set(
-  ("ak al ar az ca co ct dc de fl ga gu hi ia id il in ks ky la ma md me mi mn mo mp ms mt " +
-    "nc nd ne nh nj nm nv ny oh ok or pa pr ri sc sd tn tx usa ut va vi vt wa wi wv wy").split(" "),
-);
-
 /**
  * Which place a folder under `repos/` holds, or null. The CLI's order: the template's
- * suffix (`il-legislation`), then a session's repo (`il-104th`, `usa-119`), then the
- * legacy `-data-pipeline`. The CLI reads session repos from a generated list
- * (`locale_for_folder`); here it is the pattern every one of them follows, a known place
- * and a session starting with a digit, so a new session needs no new MCP release.
+ * suffix, then a repo it lists for a known place (`il-legislation`, `il-104th`,
+ * `usa-119`), then the legacy `-data-pipeline`. The CLI reads its own list
+ * (`locale_for_folder`); here it is the pattern every entry follows, a known place and
+ * `legislation` or a session starting with a digit, so this server needs no copy of the
+ * list. The CLI it runs still has to know a session to read it (`describeCoverage`).
  */
 export function folderLocale(name: string, suffix: string): string | null {
   if (suffix && name.endsWith(suffix)) return name.slice(0, -suffix.length);
-  const session = /^([a-z]+)-[0-9]/.exec(name);
-  if (session && PLACES.has(session[1]!)) return session[1]!;
+  const listed = /^([a-z]+)-(?:[0-9]|legislation$)/.exec(name);
+  if (listed && VALID_LOCALES.has(listed[1]!)) return listed[1]!;
   if (name.endsWith("-data-pipeline")) return name.slice(0, -"-data-pipeline".length);
   return null;
 }
@@ -1449,9 +1444,10 @@ function pushCaveats(lines: string[], caveats: string[] | undefined): void {
 }
 
 /**
- * When a jurisdiction's data last moved on this computer, as local-time
- * `YYYY-MM-DD`, or null if it cannot be told: the newest across the place's repo folders
- * (a place can hold one per session). No network, no `git` process: the
+ * When a jurisdiction's data last moved on this computer, or null if it cannot be told.
+ * A place can hold one repo per session: one local-time `YYYY-MM-DD` when they agree, else
+ * each folder's (`tx-891 2026-12-31, tx-90r 2026-09-01`), so a fresh archive never makes an
+ * old current session look new. No network, no `git` process: a folder's date is the
  * newest mtime of `.git/logs/HEAD` (written by the clone and by any pull that moves
  * HEAD), else `.git/HEAD` (set at clone). `FETCH_HEAD` is deliberately not used: a
  * fetch writes it even when the following merge fails, which would show a fresh
@@ -1474,18 +1470,23 @@ export function downloadedDate(
   } catch {
     return null;
   }
-  let newest = 0;
-  for (const name of names) {
-    if (folderLocale(name, suffix) !== locale) continue;
+  const dates: [folder: string, date: string | null][] = [];
+  for (const name of names.sort()) {
+    const path = join(reposDir, name);
+    if (folderLocale(name, suffix) !== locale || !isGitRepo(path)) continue;
+    let newest = 0;
     for (const file of ["logs/HEAD", "HEAD"]) {
       try {
-        newest = Math.max(newest, statSync(join(reposDir, name, ".git", file)).mtimeMs);
+        newest = Math.max(newest, statSync(join(path, ".git", file)).mtimeMs);
       } catch {
         // missing file: try the next
       }
     }
+    dates.push([name, newest > 0 ? new Date(newest).toLocaleDateString("en-CA") : null]);
   }
-  return newest > 0 ? new Date(newest).toLocaleDateString("en-CA") : null;
+  if (!dates.some(([, date]) => date)) return null;
+  if (new Set(dates.map(([, date]) => date)).size === 1) return dates[0]![1];
+  return dates.map(([folder, date]) => `${folder} ${date ?? "date unknown"}`).join(", ");
 }
 
 export function describeCoverage(
@@ -1502,6 +1503,16 @@ export function describeCoverage(
   // means "not this one", not "nothing at all" — say which ones are here. (When
   // some of the filter *is* cloned, the CLI's own caveat names the missing ones.)
   const missing = filter.requested;
+  // Downloaded, yet the CLI reads nothing for it: a repo newer than this CLI's list.
+  const unread = missing.length ? missing : filter.cloned;
+  if (!response.coverage?.length && unread.length && unread.every((l) => filter.cloned.includes(l))) {
+    lines.push(
+      `${unread.join(", ")} ${unread.length === 1 ? "is" : "are"} downloaded, but this version of govbot can't read ` +
+        `${unread.length === 1 ? "it" : "them"}.`,
+      repairAdvice("Update govbot"),
+    );
+    return lines.join("\n");
+  }
   if (!response.coverage?.length && missing.length && filter.cloned.length) {
     lines.push(
       `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not cloned yet. ` +
