@@ -863,6 +863,11 @@ states:
       # Stage 1 (full run on Ida, nothing published, 12-30): votes 949 -> 1,212, Senate roll calls
       # on bills 304 -> 475 of 490, subjects on 5,331 bills, summaries on 5,664. On Ida (its own
       # connection, no proxy); the state's runner stays proxy for any other session.
+      # Daily until it's archived (never-off rule). The 119th ends 2027-01-03, but GovInfo keeps
+      # updating its bills after that: bills already sent to the President can be signed for about
+      # 10 more days, then laws get their numbers and final texts. Archive it once the signing window
+      # is over, a week of runs shows no real changes (other_titles reordering doesn't count), and text
+      # extraction has caught up. Look again on 2027-01-25.
       runner: self-hosted
       docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:005083830162e34fd11b7c334fdb311fce5ef7763bff77f23a2852cfc1d2c000
       patch:
