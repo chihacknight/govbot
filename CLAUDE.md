@@ -245,7 +245,7 @@ the first. Tests: `cd actions/format && python3 test_log_jsonl.py && python3 tes
 `actions/govbot/tests/logs_layout_snaps.rs`.
 
 **Data repo layouts (originals).** A repo is in one of two layouts, and `.windycivi/layout` says which.
-Without that file (every repo today) it is the old layout: each bill's `files/` folder (the documents as
+Without that file it is the old layout (the govbot-history repos): each bill's `files/` folder (the documents as
 the state sent them, and their `*_extracted.txt`) is on `main`, under the bill. A fresh repo has the file,
 containing `two_branch`: `main` holds the data and each bill's `substance.jsonl` and never an original,
 and the originals sit in `refs/govbot/files` at the same paths (`.../bills/<bill>/files/...`). That ref
@@ -253,8 +253,9 @@ isn't a branch, so no clone or checkout downloads it. It is only ever added to, 
 and pushed before `main` (`scripts/save.sh`), so `main` never points at an original the server lacks. A
 repo switches layout only on the marker: extract and format stop on the ref or a pointer without it. A
 repo still on a `files` branch (made fresh before the ref) stops until it's moved
-(`actions/extract/scripts/files_ref_move.sh`). The fresh-repo tool (seed in `jurisdictions.py`) must write
-the marker. Readers and site slices that look for originals on `main` find none in a fresh repo: that is
+(`actions/extract/scripts/files_ref_move.sh`). Every data repo `jurisdictions.py apply` creates gets
+the marker in its first commit (`create_repo`; seed writes it for an older repo); `plan` warns about a data
+repo that has none. Readers and site slices that look for originals on `main` find none in a fresh repo: that is
 the layout, not missing data (`git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`, then
 `git show refs/govbot/files:<path>`, `<path>` being the `original.path` of a `substance.jsonl` line). Where it is
 written for readers: the data repo template README, `llms.txt`, `actions/format/docs/DATA_STRUCTURES.md`;
