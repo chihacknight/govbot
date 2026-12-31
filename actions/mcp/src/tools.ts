@@ -290,8 +290,8 @@ function describeToolFailure(
  *   like a bare repo" (`HEAD` + `objects` + `refs`).
  * - Symlinks are followed (Rust's `path.is_dir()` does; `Dirent.isDirectory()`
  *   does not, hence `statSync`).
- * - The suffix comes from `GOVBOT_REPO_URL_TEMPLATE` (`…/{locale}<suffix>.git`),
- *   defaulting to `-legislation`; the legacy `-data-pipeline` suffix also counts.
+ * - A folder's locale is `folderLocale`: the old one repo per place, or a session's
+ *   own repo (`usa-119`).
  *
  * Empty when the folder does not exist.
  */
@@ -307,13 +307,31 @@ export function clonedLocales(reposDir = join(workspace.dataPath(), "repos")): s
   for (const name of names) {
     const path = join(reposDir, name);
     if (!isDirectory(path) || !isGitRepo(path)) continue;
-    if (suffix && name.endsWith(suffix)) {
-      locales.add(name.slice(0, -suffix.length));
-    } else if (name.endsWith("-data-pipeline")) {
-      locales.add(name.slice(0, -"-data-pipeline".length));
-    }
+    const locale = folderLocale(name, suffix);
+    if (locale) locales.add(locale);
   }
   return [...locales].sort();
+}
+
+/** The places whose sessions have repos of their own (locale_generated.rs). */
+const PLACES = new Set(
+  ("ak al ar az ca co ct dc de fl ga gu hi ia id il in ks ky la ma md me mi mn mo mp ms mt " +
+    "nc nd ne nh nj nm nv ny oh ok or pa pr ri sc sd tn tx usa ut va vi vt wa wi wv wy").split(" "),
+);
+
+/**
+ * Which place a folder under `repos/` holds, or null. The CLI's order: the template's
+ * suffix (`il-legislation`), then a session's repo (`il-104th`, `usa-119`), then the
+ * legacy `-data-pipeline`. The CLI reads session repos from a generated list
+ * (`locale_for_folder`); here it is the pattern every one of them follows, a known place
+ * and a session starting with a digit, so a new session needs no new MCP release.
+ */
+export function folderLocale(name: string, suffix: string): string | null {
+  if (suffix && name.endsWith(suffix)) return name.slice(0, -suffix.length);
+  const session = /^([a-z]+)-[0-9]/.exec(name);
+  if (session && PLACES.has(session[1]!)) return session[1]!;
+  if (name.endsWith("-data-pipeline")) return name.slice(0, -"-data-pipeline".length);
+  return null;
 }
 
 /** `extract_repo_suffix` in git.rs: what follows `{locale}` in the repo name. */
@@ -1431,8 +1449,9 @@ function pushCaveats(lines: string[], caveats: string[] | undefined): void {
 }
 
 /**
- * When a jurisdiction's checkout last moved on this computer, as local-time
- * `YYYY-MM-DD`, or null if it cannot be told. No network, no `git` process: the
+ * When a jurisdiction's data last moved on this computer, as local-time
+ * `YYYY-MM-DD`, or null if it cannot be told: the newest across the place's repo folders
+ * (a place can hold one per session). No network, no `git` process: the
  * newest mtime of `.git/logs/HEAD` (written by the clone and by any pull that moves
  * HEAD), else `.git/HEAD` (set at clone). `FETCH_HEAD` is deliberately not used: a
  * fetch writes it even when the following merge fails, which would show a fresh
@@ -1449,19 +1468,24 @@ export function downloadedDate(
   reposDir = join(workspace.dataPath(), "repos"),
 ): string | null {
   const suffix = repoSuffix(process.env.GOVBOT_REPO_URL_TEMPLATE) || "-legislation";
-  for (const name of [`${locale}${suffix}`, `${locale}-data-pipeline`]) {
-    const git = join(reposDir, name, ".git");
-    let newest = 0;
+  let names: string[];
+  try {
+    names = readdirSync(reposDir);
+  } catch {
+    return null;
+  }
+  let newest = 0;
+  for (const name of names) {
+    if (folderLocale(name, suffix) !== locale) continue;
     for (const file of ["logs/HEAD", "HEAD"]) {
       try {
-        newest = Math.max(newest, statSync(join(git, file)).mtimeMs);
+        newest = Math.max(newest, statSync(join(reposDir, name, ".git", file)).mtimeMs);
       } catch {
         // missing file: try the next
       }
     }
-    if (newest > 0) return new Date(newest).toLocaleDateString("en-CA");
   }
-  return null;
+  return newest > 0 ? new Date(newest).toLocaleDateString("en-CA") : null;
 }
 
 export function describeCoverage(
