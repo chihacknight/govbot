@@ -41,6 +41,9 @@ the scraper repo and `templates/openstates-to-ocd-files` for the data repo, with
   that redirects to a moved repo is never taken.
 - It updates a repo only when GitHub answers with exactly that name. An update replaces `.github/`
   with the rendered files; data is untouched.
+- A new data repo's first commit has `.windycivi/layout` = `two_branch` (originals in
+  `refs/govbot/files`, never on main), also when that first push failed and the next `apply` updates the
+  empty repo. A repo with commits never gets the marker from `apply`; `plan` warns about a data repo without it.
 - `apply` needs explicit `--session`s; nothing runs it automatically.
 - An update also replaces each repo's `README.md` with the rendered one, so a section written there by
   hand is lost. A patched session's notice comes from its `patch:` entry (below); sources and gaps go

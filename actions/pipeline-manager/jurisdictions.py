@@ -313,7 +313,7 @@ def layout_warning(pair, gh=None):
         if r.stdout.strip() == LAYOUT.strip():
             return None
         return f"  ⚠️  {pair['data_full']}'s {LAYOUT_MARKER} says {r.stdout.strip()[:40]!r}, not two_branch"
-    if "404" in (r.stderr or "") + (r.stdout or ""):
+    if "HTTP 404" in (r.stderr or ""):  # as moved.py reads a 404
         return (f"  ⚠️  {pair['data_full']} has no {LAYOUT_MARKER}: extract runs it in the old layout (originals "
                 f"on main, no substance.jsonl). Don't apply over it until it's made fresh.")
     return f"  ⚠️  couldn't check {pair['data_full']}'s {LAYOUT_MARKER} ({(r.stderr or '').strip()[-200:]})"
@@ -333,34 +333,41 @@ def check_target(full, old):
 
 def create_repo(full, folder, old, description, gh_run=None, data=False):
     """Create `full` (only after a confirmed 404) and push its rendered files. A data repo (`data`) gets main's
-    layout marker in that first commit, before any data, as seed does (12-30: 9 repos made without it)."""
+    layout marker in that first commit, before any data, as seed does (12-30: 9 repos made without it); see
+    push_files."""
     check_target(full, old)
     reason = moved_mod.refuse_to_create(full, gh_run=gh_run)
     if reason:
         print(f"  ❌ not creating {full}: {reason}")
         return False
     run(["gh", "repo", "create", full, "--public", "--description", description])
-    push_files(full, folder, "Initial files from jurisdictions.yml", extra={LAYOUT_MARKER: LAYOUT} if data else None)
+    push_files(full, folder, "Initial files from jurisdictions.yml", data=data)
     print(f"  ✅ created {full}")
     return True
 
 
-def update_repo(full, folder, old, gh_run=None):
+def update_repo(full, folder, old, gh_run=None, data=False):
     check_target(full, old)
     status, detail = moved_mod.repo_status(full, gh_run)
     if status != "exists":
         print(f"  ❌ not updating {full}: GitHub says {status} {detail}".rstrip())
         return False
-    push_files(full, folder, "chore: update workflow files from jurisdictions.yml")
+    push_files(full, folder, "chore: update workflow files from jurisdictions.yml", data=data)
     return True
 
 
-def push_files(full, folder, message, extra=None):
-    """Copy the rendered files into the repo; .github/ is replaced as a whole. `extra`: {path: text}, written
-    too (create_repo's layout marker; never update_repo's, so an existing repo's layout never changes here)."""
+def push_files(full, folder, message, data=False):
+    """Copy the rendered files into the repo; .github/ is replaced as a whole. A data repo (`data`) with no
+    commits yet gets main's layout marker in its first commit: right after `gh repo create`, or on the next
+    apply's update when that first push failed. A repo with commits never gets one here, so an existing
+    repo's layout never changes on apply (`plan` warns about one without it)."""
     with tempfile.TemporaryDirectory() as tmp:
         repo = Path(tmp) / "repo"
         run(["git", "clone", "--depth", "1", "--quiet", f"{GITHUB}/{full}.git", str(repo)])
+        empty = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], cwd=repo,
+                               capture_output=True).returncode != 0
+        if empty:
+            message = "Initial files from jurisdictions.yml"
         if (repo / ".github").exists():
             shutil.rmtree(repo / ".github")
         for src in folder.rglob("*"):
@@ -368,9 +375,9 @@ def push_files(full, folder, message, extra=None):
                 dest = repo / src.relative_to(folder)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dest)
-        for rel, text in (extra or {}).items():
-            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-            (repo / rel).write_text(text)
+        if data and empty:
+            (repo / LAYOUT_MARKER).parent.mkdir(parents=True, exist_ok=True)
+            (repo / LAYOUT_MARKER).write_text(LAYOUT)
         run(["git", "add", "-A"], cwd=repo)
         if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=repo).returncode == 0:
             print(f"  ℹ️  {full}: no changes")
@@ -696,7 +703,7 @@ def main(argv=None):
                     if created and full == pair["data_full"] and pair["seed_from"]:
                         seed_data_repo(pair, old, raw=args.raw)
                 else:
-                    update_repo(full, folder, old)
+                    update_repo(full, folder, old, data=full == pair["data_full"])
         if args.command == "plan" and pair["seed_from"]:
             print(f"\n  on creation: seed {pair['data_full']} with sessions/{pair['session']} from {pair['seed_from']}")
         if args.command == "plan" and pair["repo_secrets"]:

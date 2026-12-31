@@ -214,7 +214,7 @@ class Tool(unittest.TestCase):
                 self.assertTrue(tool.create_repo("govbot-data/tx-90r", folder, set(), "d", gh_run=gh({}), data=True))
                 self.assertTrue(tool.create_repo("govbot-openstates-scrapers/tx-90r-scraper", folder, set(), "d",
                                                  gh_run=gh({})))
-                self.assertTrue(tool.update_repo("govbot-data/tx-89r", folder, set(),
+                self.assertTrue(tool.update_repo("govbot-data/tx-89r", folder, set(), data=True,
                                                  gh_run=gh({"govbot-data/tx-89r": found("govbot-data/tx-89r")})))
             finally:
                 tool.GITHUB, tool.run = saved
@@ -227,22 +227,64 @@ class Tool(unittest.TestCase):
             self.assertNotIn(".windycivi", git("ls-tree", "--name-only", "main", cwd=older).split())
             self.assertFalse((folder / ".windycivi").exists(), "the rendered folder is left as rendered")
 
-    def test_apply_gives_the_marker_to_the_data_repo_only(self):
-        made = []
-        saved = tool.create_repo, tool.moved_mod.repo_status, tool.seed_data_repo
-        tool.create_repo = lambda full, folder, old, desc, gh_run=None, data=False: made.append((full, data)) or True
-        tool.moved_mod.repo_status = lambda full, gh_run=None: ("missing", "")
-        tool.seed_data_repo = lambda *a, **k: True
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                cfg = Path(tmp) / "j.yml"
-                cfg.write_text(yaml.safe_dump(self.config()))
+    def test_a_failed_first_push_is_finished_with_the_marker_by_the_next_apply(self):
+        # Sartaj's review of #633: `gh repo create` worked, the first push didn't; the next apply finds the repo
+        # (exists) and updates it. Its first commit must still have the marker: an empty repo has no originals.
+        def git(*a, cwd=None):
+            return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            folder = base / "rendered"
+            (folder / ".github/workflows").mkdir(parents=True)
+            (folder / "README.md").write_text("# a pair\n")
+            (folder / ".github/workflows/format.yml").write_text("name: Format\n")
+            bare = base / "govbot-data/tx-90r.git"; bare.parent.mkdir(parents=True)
+            git("init", "-q", "--bare", "-b", "main", str(bare))
+            saved = tool.GITHUB, tool.run
+            tool.GITHUB = "file://" + str(base)
+            def run(cmd, cwd=None, input=None):
+                if cmd[0] == "gh":
+                    return ""
+                if "push" in cmd and not failed:
+                    failed.append(cmd)
+                    raise subprocess.CalledProcessError(1, cmd, stderr="HTTP 500")
+                return saved[1](cmd, cwd=cwd, input=input)
+            failed = []
+            tool.run = run
+            try:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    tool.create_repo("govbot-data/tx-90r", folder, set(), "d", gh_run=gh({}), data=True)
+                self.assertEqual(git("for-each-ref", cwd=bare), "", "the first push failed: the repo is empty")
                 with contextlib.redirect_stdout(io.StringIO()):
-                    tool.main(["apply", "-c", str(cfg), "-o", tmp + "/out", "--session", "tx-90r"])
+                    self.assertTrue(tool.update_repo("govbot-data/tx-90r", folder, set(), data=True,
+                                                     gh_run=gh({"govbot-data/tx-90r": found("govbot-data/tx-90r")})))
+            finally:
+                tool.GITHUB, tool.run = saved
+            self.assertEqual(git("log", "--format=%s", "main", cwd=bare).splitlines(),
+                             ["Initial files from jurisdictions.yml"])
+            self.assertEqual(git("show", "main:.windycivi/layout", cwd=bare), "two_branch\n")
+
+    def test_apply_gives_the_marker_to_the_data_repo_only(self):
+        made, updated = [], []
+        saved = tool.create_repo, tool.update_repo, tool.moved_mod.repo_status, tool.seed_data_repo, tool.layout_warning
+        tool.create_repo = lambda full, folder, old, desc, gh_run=None, data=False: made.append((full, data)) or True
+        tool.update_repo = lambda full, folder, old, gh_run=None, data=False: updated.append((full, data)) or True
+        tool.seed_data_repo = lambda *a, **k: True
+        tool.layout_warning = lambda *a, **k: None
+        try:
+            for status in ("missing", "exists"):  # created, then (a later apply) updated
+                tool.moved_mod.repo_status = lambda full, gh_run=None: (status, "")
+                with tempfile.TemporaryDirectory() as tmp:
+                    cfg = Path(tmp) / "j.yml"
+                    cfg.write_text(yaml.safe_dump(self.config()))
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        tool.main(["apply", "-c", str(cfg), "-o", tmp + "/out", "--session", "tx-90r"])
         finally:
-            tool.create_repo, tool.moved_mod.repo_status, tool.seed_data_repo = saved
-        self.assertEqual(sorted(made), [("govbot-data/tx-90r", True),
-                                        ("govbot-openstates-scrapers/tx-90r-scraper", False)])
+            (tool.create_repo, tool.update_repo, tool.moved_mod.repo_status, tool.seed_data_repo,
+             tool.layout_warning) = saved
+        want = [("govbot-data/tx-90r", True), ("govbot-openstates-scrapers/tx-90r-scraper", False)]
+        self.assertEqual(sorted(made), want)
+        self.assertEqual(sorted(updated), want)
 
     def test_plan_warns_about_a_data_repo_without_the_marker(self):
         calls = []
