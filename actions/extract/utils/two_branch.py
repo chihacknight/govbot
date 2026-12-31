@@ -32,6 +32,12 @@ never recorded one aren't rebuilt for it. A token is a string (every session of 
 "*" for the sessions not named: {"*": "<the string it was>", "222": "<new>"} rebuilds session 222 only, recorded as
 'nj/222:<new>'. A session with no token of its own, and no "*", has none.
 
+A rebuild downloads nothing, but it may find versions in the bill's metadata that `files` holds no copy of (a
+version the scraper added, or a corrected URL, with no new action). Those bills are marked in the flush: their
+text_extraction_from_content_update becomes VERSIONS_NOT_HELD, which differs from any content_latest_update, so the
+next normal extract takes them down the full path, with its usual pacing and failure handling, and its stamp puts
+the real value back. A bill marked unavailable isn't marked: its own 15-day recheck covers it.
+
 Every CHECKPOINT_SECONDS (the old background loop's 30 minutes) the flush is followed by scripts/save.sh, which
 pushes `files` before main and main only if `files` went through. The action's last step runs save.sh once more.
 """
@@ -58,6 +64,9 @@ BUILDER_PYTHON = os.environ.get("SUBSTANCE_PYTHON") or sys.executable
 # The substance settings whose rebuild tokens this run records: its own checkout's (EXTRACT_STATES_JSON: tests only)
 STATES_JSON = Path(os.environ.get("EXTRACT_STATES_JSON") or SUBSTANCE / "states.json")
 REBUILD_KEY = "substance_rebuild"  # in metadata.json's _processing: the token the bill's substance.jsonl was built under
+# text_extraction_from_content_update of a bill whose rebuild found versions it doesn't hold: the next normal extract
+# fetches them (text_extraction.should_skip_bill_for_text_extraction)
+VERSIONS_NOT_HELD = "versions-not-held"
 UNBUILT = "extract-unbuilt.txt"  # in the view's folder: the metadata.json files a flush has stamped, until it ends
 BILL_RE = re.compile(r"^country:us/state:([^/]+)/sessions/([^/]+)/bills/([^/]+)$")
 
@@ -125,6 +134,7 @@ class TwoBranch:
         self.last_save = time.monotonic()
         self.counts = collections.Counter()
         self.tokens = rebuild_tokens() if tokens is None else tokens  # read once: one run, one set of settings
+        self.not_held = set()  # bills a rebuild found versions of that files doesn't hold: marked in the flush
 
     def rel(self, metadata_file: Path) -> str:
         bill = Path(metadata_file).parent.resolve().relative_to(self.workspace).as_posix()
@@ -153,6 +163,20 @@ class TwoBranch:
             proc[REBUILD_KEY] = token
         else:  # every token taken out of states.json: the bill is built under none
             proc.pop(REBUILD_KEY, None)
+        metadata["_processing"] = proc
+        with open(metadata_file, "w", encoding="utf-8") as f:
+            json.dump(metadata, f, indent=2)
+
+    def fetch_later(self, metadata_file: Path):
+        """A rebuild found versions of the bill that files doesn't hold: the flush marks it for the next extract."""
+        self.not_held.add(self.rel(metadata_file))
+
+    def mark_not_held(self, metadata_file: Path):
+        """Called in the flush, after the token: the next normal extract takes the bill down the full path."""
+        with open(metadata_file, "r", encoding="utf-8") as f:
+            metadata = json.load(f)
+        proc = metadata.get("_processing") or {}
+        proc["text_extraction_from_content_update"] = VERSIONS_NOT_HELD
         metadata["_processing"] = proc
         with open(metadata_file, "w", encoding="utf-8") as f:
             json.dump(metadata, f, indent=2)
@@ -188,6 +212,7 @@ class TwoBranch:
             return
         if bill not in self.touched:
             self.stamps.pop(bill, None)
+            self.not_held.discard(bill)
             self.view.release(bill, self.scratch)
 
     def flush(self):
@@ -210,6 +235,7 @@ class TwoBranch:
         journal.unlink(missing_ok=True)
         for bill in self.touched:
             self.view.release(bill, self.scratch)
+            self.not_held.discard(bill)
         self.touched = []
 
     def _flush(self, groups):
@@ -218,6 +244,9 @@ class TwoBranch:
             if stamp is not None:
                 stamp()
             self.record_token(self.workspace / bill / "metadata.json")
+            if bill in self.not_held:
+                self.mark_not_held(self.workspace / bill / "metadata.json")
+                self.counts["marked_not_held"] += 1
         with tempfile.TemporaryDirectory() as out:
             for (st, sess), names in groups.items():
                 self.build(Path(out), st, sess, names)

@@ -162,7 +162,7 @@
         },
         "text_extraction_from_content_update": {
           "type": "string",
-          "description": "Two-branch repos: the content_latest_update of the version last extracted (\"\" if it had none)"
+          "description": "Two-branch repos: the content_latest_update of the version last extracted (\"\" if it had none); \"versions-not-held\": a rebuild found versions files holds no copy of, which the next extract downloads"
         },
         "substance_rebuild": {
           "type": "string",

@@ -696,6 +696,10 @@ All processed data includes `_processing` fields to track when updates occurred.
   a PR changes a token, extract rebuilds every bill of that state (or every state) once, from its originals on
   `files`, downloading nothing. A token for some sessions only (`{"*": <as before>, "222": <new>}`) is recorded with
   the session (`nj/222:<token>`) and rebuilds those sessions only. Absent while no token is set
+- **text_extraction_from_content_update** (two-branch repos, written by extract): the `content_latest_update` of
+  the version last extracted (`""` if it had none). `versions-not-held` instead means a rebuild found versions in
+  the bill's metadata that `files` holds no copy of: the next normal extract takes the bill down the full path,
+  downloads them and writes the real value back
 
 ### Action-Level Processing
 

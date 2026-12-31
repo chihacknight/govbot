@@ -773,6 +773,74 @@ class EndToEnd(unittest.TestCase):
         self.assertNotIn("text_extraction_latest_update", got)
         self.assertEqual(got["substance_rebuild"], "fl:t1")
 
+    def add_version_without_a_stamp(self, bill, mark_unavailable=False):
+        """The scraper added a version with no new action, before format stamped content changes: extract skips it."""
+        md = self.ws / BILLS / bill / "metadata.json"
+        d = json.loads(md.read_text())
+        d["versions"].append({"note": "Amended", "date": "2027-02-01",
+                              "links": [{"url": f"{self.site.url}/{bill}-v2.xml", "media_type": "text/xml"}]})
+        if mark_unavailable:
+            d["_processing"].pop("text_extraction_latest_update")
+            d["_processing"]["text_extraction_unavailable"] = {
+                "reason": "dead link", "checked_at": datetime.utcnow().isoformat() + "Z", "from_logs_update": "",
+                "from_content_update": ""}
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(self.ws, "commit", "-qam", f"{bill} gained a version, no new action, no stamp")
+        git(self.ws, "push", "-q", "origin", "main")
+
+    def test_a_rebuild_marks_versions_not_held_and_the_next_extract_fetches_them(self):
+        self.ok(self.extract(**self.tokens()))
+        self.add_version_without_a_stamp("HB1")
+        out = self.ok(self.extract(**self.tokens()))
+        self.assertIn("HB1: Already extracted - skipping", out)  # the gap: nothing says it changed
+        self.assertNotIn("rebuilding", out)
+        asked, files_tip = len(self.site.asked), git(self.repo.bare, "rev-parse", fb.REF)
+        env = self.tokens(fl="t1")
+        out = self.ok(self.extract(**env))
+        self.assertIn("HB1: 1 version(s) not downloaded yet (Amended) - the next extract fetches them", out)
+        self.assertNotIn("HB2: 1 version", out)
+        self.assertIn("of those, with versions not downloaded yet (the next extract fetches them): 1", out)
+        self.assertEqual(len(self.site.asked), asked)  # the rebuild itself downloads nothing
+        self.assertEqual(git(self.repo.bare, "rev-parse", fb.REF), files_tip)
+        got = self.processing("HB1")
+        self.assertEqual(got["text_extraction_from_content_update"], "versions-not-held")
+        self.assertEqual(got["substance_rebuild"], "fl:t1")
+        self.assertEqual(self.processing("HB2").get("text_extraction_from_content_update"), "")
+        line = [json.loads(l) for l in self.repo.show("main", f"{BILLS}/HB1/substance.jsonl").splitlines()]
+        self.assertEqual([l["status"] for l in line if l.get("label") == "Amended" and l["source"] == "state_text"],
+                         ["link_only"])
+        # the next normal extract: down the full path, the new version downloaded once, the real stamp back
+        out = self.ok(self.extract(**env))
+        self.assertIn("HB1: Versions not downloaded yet (found by a substance rebuild) - processing", out)
+        self.assertIn("HB2: Already extracted - skipping", out)
+        self.assertNotIn("rebuilding", out)
+        self.assertEqual(self.site.asked[asked:], ["/HB1-v2.xml"])
+        got = self.processing("HB1")
+        self.assertEqual(got["text_extraction_from_content_update"], "")
+        line = [json.loads(l) for l in self.repo.show("main", f"{BILLS}/HB1/substance.jsonl").splitlines()]
+        self.assertEqual([l["status"] for l in line if l.get("label") == "Amended" and l["source"] == "state_text"],
+                         ["have"])
+        # and a night after that marks and fetches nothing
+        main = git(self.repo.bare, "rev-parse", "main")
+        out = self.ok(self.extract(**env))
+        self.assertEqual(out.count("Already extracted - skipping"), 2, out)
+        self.assertNotIn("not downloaded yet", out)
+        self.assertEqual(self.site.asked[asked:], ["/HB1-v2.xml"])
+        self.assertEqual(git(self.repo.bare, "rev-parse", "main"), main)
+
+    def test_a_rebuild_leaves_an_unavailable_bill_to_its_own_recheck(self):
+        self.ok(self.extract(**self.tokens()))
+        self.add_version_without_a_stamp("HB2", mark_unavailable=True)
+        asked = len(self.site.asked)
+        out = self.ok(self.extract(**self.tokens(fl="t1")))
+        self.assertIn("HB2: substance settings changed (fl:t1) - rebuilding its substance only", out)
+        self.assertNotIn("not downloaded yet", out)
+        self.assertEqual(len(self.site.asked), asked)
+        self.assertNotEqual(self.processing("HB2").get("text_extraction_from_content_update"), "versions-not-held")
+        out = self.ok(self.extract(**self.tokens(fl="t1")))
+        self.assertIn("HB2: Marked unavailable (dead link, checked 0d ago) - skipping", out)
+        self.assertEqual(len(self.site.asked), asked)
+
 
 # MP SLB24-01's T.L.L. 24-03: the URL's last part alone is 265 bytes ([Errno 36] File name too long, 12-29/30).
 # The same name in actions/substance/test_build.py: the builder's copy of the rule must agree.
