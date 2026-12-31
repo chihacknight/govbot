@@ -164,6 +164,10 @@
           "type": "string",
           "description": "Two-branch repos: the content_latest_update of the version last extracted (\"\" if it had none)"
         },
+        "substance_rebuild": {
+          "type": "string",
+          "description": "Two-branch repos: the rebuild token(s) from states.json this bill's substance.jsonl was last built under ('all:<token> <state>:<token>', those set); extract rebuilds the bill when this run's differs"
+        },
         "text_extraction_unavailable": {
           "type": "object",
           "description": "The bill's text is durably unavailable (dead link, no text layer, placeholder): reason, checked_at, and in two-branch repos from_logs_update and from_content_update"

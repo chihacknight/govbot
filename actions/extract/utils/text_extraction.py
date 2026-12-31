@@ -593,6 +593,7 @@ def process_bills_in_batch(
     success_count = 0
     error_count = 0
     skipped_count = 0
+    rebuilt_count = 0  # two-branch mode: rebuilt only, for a changed rebuild token (utils/two_branch.py)
     unavailable_count = 0
     unavailable_bills = []
 
@@ -613,6 +614,18 @@ def process_bills_in_batch(
             try:
                 # Check if we should skip this bill in incremental mode
                 if incremental and should_skip_bill_for_text_extraction(metadata_file, two_branch=two_branch is not None):
+                    if two_branch is not None and two_branch.needs_rebuild(metadata_file):
+                        # Our settings or builder changed (its rebuild token), the bill didn't: build its
+                        # substance.jsonl again from its originals on `files`. Nothing is downloaded or retried
+                        # (an unavailable bill stays marked) and its extraction stamps stay as they are; the
+                        # flush records the token.
+                        print(f"   🔁 {metadata_file.parent.name}: substance settings changed "
+                              f"({two_branch.token_for(metadata_file) or 'no token'}) - rebuilding its substance only")
+                        two_branch.files_dir(metadata_file)
+                        two_branch.done(metadata_file)
+                        rebuilt_count += 1
+                        processed_count += 1
+                        continue
                     skipped_count += 1
                     processed_count += 1
                     continue
@@ -687,6 +700,7 @@ def process_bills_in_batch(
         print(
             f"✅ Batch {batch_num} complete. Success: {success_count}, Errors: {error_count}, "
             f"Unavailable: {unavailable_count}, Skipped: {skipped_count}"
+            + (f", Rebuilt for new settings: {rebuilt_count}" if rebuilt_count else "")
         )
 
     if two_branch is not None:
@@ -706,6 +720,7 @@ def process_bills_in_batch(
         "errors": error_count,
         "unavailable": unavailable_count,
         "skipped": skipped_count,
+        "rebuilt_only": rebuilt_count,
         "failed_bills": failed_bills,
         "unavailable_bills": unavailable_bills,
     }

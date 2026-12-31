@@ -114,6 +114,8 @@ def main(state: str, data_folder: Path, incremental: bool = False, files_view: P
         print(f"Unavailable: {stats.get('unavailable', 0)}")
         if stats.get("skipped", 0) > 0:
             print(f"Skipped (already processed): {stats['skipped']}")
+        if stats.get("rebuilt_only", 0) > 0:
+            print(f"Rebuilt for new settings (substance only, nothing downloaded): {stats['rebuilt_only']}")
 
         unavailable_bills = stats.get("unavailable_bills", [])
         if unavailable_bills:

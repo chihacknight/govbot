@@ -691,6 +691,10 @@ All processed data includes `_processing` fields to track when updates occurred.
   rebuilds the bill's `substance.jsonl` when it differs from `text_extraction_from_content_update`, the one it
   recorded at the bill's last extraction
 - **text_extraction_latest_update**: When bill text was last extracted
+- **substance_rebuild** (two-branch repos, written by extract): the rebuild token(s) the bill's `substance.jsonl`
+  was last built under (`all:<token> <state>:<token>`, from states.json's `_rebuild` and the state's `rebuild`). When
+  a PR changes a token, extract rebuilds every bill of that state (or every state) once, from its originals on
+  `files`, downloading nothing. Absent while no token is set
 
 ### Action-Level Processing
 

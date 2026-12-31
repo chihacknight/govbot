@@ -21,10 +21,20 @@ it): a run that stops before then leaves no stamp, so the next run handles the b
 the stamped files are listed in UNBUILT; on any failure they're put back, and scripts/save.sh puts back any it
 still finds listed (a run killed outright), so a stamp is never saved without its bill's substance.
 
+Rebuilds for our own changes (trigger 2): states.json names a rebuild token per state ("rebuild") and one for every
+state ("_rebuild"), changed in the PR that changes the settings or the builder. Each bill built records the token
+of the run that built it (metadata.json's _processing.substance_rebuild, written in the flush, like the stamps).
+A bill extract would skip whose recorded token isn't this run's is rebuilt only: its files/ materialised from
+`files` and its substance.jsonl built again, nothing downloaded and its extraction stamps left as they are. The
+token is read from this run's own checkout, the one whose builder and settings build the bill, so a run started
+before a merge records the old token, and the next run rebuilds what it built. No token anywhere is "": bills that
+never recorded one aren't rebuilt for it.
+
 Every CHECKPOINT_SECONDS (the old background loop's 30 minutes) the flush is followed by scripts/save.sh, which
 pushes `files` before main and main only if `files` went through. The action's last step runs save.sh once more.
 """
 import collections
+import json
 import os
 import re
 import shutil
@@ -43,8 +53,29 @@ CHECKPOINT_SECONDS = int(os.environ.get("EXTRACT_CHECKPOINT_SECONDS", 1800))
 # The builder runs in extract's own environment (with actions/substance/requirements.txt added); another
 # Python only for local tests whose environments are split.
 BUILDER_PYTHON = os.environ.get("SUBSTANCE_PYTHON") or sys.executable
+# The substance settings whose rebuild tokens this run records: its own checkout's (EXTRACT_STATES_JSON: tests only)
+STATES_JSON = Path(os.environ.get("EXTRACT_STATES_JSON") or SUBSTANCE / "states.json")
+REBUILD_KEY = "substance_rebuild"  # in metadata.json's _processing: the token the bill's substance.jsonl was built under
 UNBUILT = "extract-unbuilt.txt"  # in the view's folder: the metadata.json files a flush has stamped, until it ends
 BILL_RE = re.compile(r"^country:us/state:([^/]+)/sessions/([^/]+)/bills/([^/]+)$")
+
+
+def rebuild_tokens(path: Path = None) -> dict:
+    """{state: its rebuild token, "": the token for every state} from states.json ("" where there is none)."""
+    s = json.loads(Path(path or STATES_JSON).read_text(encoding="utf-8"))
+    tokens = {st: str(v.get("rebuild") or "") for st, v in s.items() if not st.startswith("_") and isinstance(v, dict)}
+    tokens[""] = str(s.get("_rebuild") or "")
+    return tokens
+
+
+def rebuild_token(tokens: dict, st: str) -> str:
+    """The token a bill of this state is built under: 'all:<every state's>' and '<st>:<its own>', those set."""
+    return " ".join(f"{k}:{v}" for k, v in (("all", tokens.get("", "")), (st, tokens.get(st, ""))) if v)
+
+
+def recorded_token(metadata_file: Path) -> str:
+    with open(metadata_file, "r", encoding="utf-8") as f:
+        return str((json.load(f).get("_processing") or {}).get(REBUILD_KEY) or "")
 
 
 class StepFailed(Exception):
@@ -54,7 +85,7 @@ class StepFailed(Exception):
 class TwoBranch:
     def __init__(self, workspace: Path, view: FilesView, scratch: Path, made_by: Optional[str] = None,
                  save_script: Optional[Path] = None, save_args: Optional[List[str]] = None,
-                 build_every: int = BUILD_EVERY, checkpoint_seconds: int = CHECKPOINT_SECONDS):
+                 build_every: int = BUILD_EVERY, checkpoint_seconds: int = CHECKPOINT_SECONDS, tokens: dict = None):
         self.workspace = Path(workspace).resolve()
         self.view = view
         self.scratch = Path(scratch)
@@ -67,12 +98,37 @@ class TwoBranch:
         self.stamps = {}  # bill -> what extract would have written in its metadata.json, held until the flush
         self.last_save = time.monotonic()
         self.counts = collections.Counter()
+        self.tokens = rebuild_tokens() if tokens is None else tokens  # read once: one run, one set of settings
 
     def rel(self, metadata_file: Path) -> str:
         bill = Path(metadata_file).parent.resolve().relative_to(self.workspace).as_posix()
         if not BILL_RE.match(bill):
             raise Refused(f"{bill} isn't a bill folder (country:us/state:<st>/sessions/<session>/bills/<bill>)")
         return bill
+
+    def token_for(self, metadata_file: Path) -> str:
+        return rebuild_token(self.tokens, BILL_RE.match(self.rel(metadata_file)).group(1))
+
+    def needs_rebuild(self, metadata_file: Path) -> bool:
+        """Built under another token than this run's (or none, once a token is set): its settings changed."""
+        return recorded_token(metadata_file) != self.token_for(metadata_file)
+
+    def record_token(self, metadata_file: Path):
+        """Called in the flush, after the stamps: this run's token on a bill it builds (only if it differs, so a
+        bill built under it already is left as it is)."""
+        token = self.token_for(metadata_file)
+        with open(metadata_file, "r", encoding="utf-8") as f:
+            metadata = json.load(f)
+        proc = metadata.get("_processing") or {}
+        if str(proc.get(REBUILD_KEY) or "") == token:
+            return
+        if token:
+            proc[REBUILD_KEY] = token
+        else:  # every token taken out of states.json: the bill is built under none
+            proc.pop(REBUILD_KEY, None)
+        metadata["_processing"] = proc
+        with open(metadata_file, "w", encoding="utf-8") as f:
+            json.dump(metadata, f, indent=2)
 
     def files_dir(self, metadata_file: Path) -> Path:
         """The folder extract works in for this bill: its files/ as on `files`, in the scratch folder."""
@@ -134,6 +190,7 @@ class TwoBranch:
             stamp = self.stamps.pop(bill, None)
             if stamp is not None:
                 stamp()
+            self.record_token(self.workspace / bill / "metadata.json")
         with tempfile.TemporaryDirectory() as out:
             for (st, sess), names in groups.items():
                 self.build(Path(out), st, sess, names)

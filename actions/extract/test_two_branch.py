@@ -223,7 +223,8 @@ class SaveScript(unittest.TestCase):
         ours = json.loads((self.ws / md).read_text())
         ours["_processing"] = {"text_extraction_latest_update": "2027-02-02T00:00:00Z",
                                "text_extraction_from_logs_update": "2027-01-20T00:00:00Z",
-                               "text_extraction_from_content_update": "2027-01-25T00:00:00Z"}
+                               "text_extraction_from_content_update": "2027-01-25T00:00:00Z",
+                               "substance_rebuild": "fl:t1"}
         write(self.ws / md, json.dumps(ours, indent=2))
         write(self.ws / BILLS / "HB1" / "substance.jsonl", '{"ours": 1}\n')
         self.assertEqual(git(self.ws, "rev-parse", "--is-shallow-repository"), "true")
@@ -234,7 +235,8 @@ class SaveScript(unittest.TestCase):
         self.assertEqual(got["_processing"], {"logs_latest_update": "2027-02-01T00:00:00Z",
                                               "text_extraction_latest_update": "2027-02-02T00:00:00Z",
                                               "text_extraction_from_logs_update": "2027-01-20T00:00:00Z",
-                                              "text_extraction_from_content_update": "2027-01-25T00:00:00Z"})
+                                              "text_extraction_from_content_update": "2027-01-25T00:00:00Z",
+                                              "substance_rebuild": "fl:t1"})
         self.assertEqual(self.repo.show("main", f"{BILLS}/HB1/substance.jsonl"), b'{"ours": 1}\n')
         self.assertIn(b"More words.", self.repo.show("main", "README.md"))
         self.assertEqual(git(self.ws, "rev-parse", "--is-shallow-repository"), "false")  # main's history fetched
@@ -658,6 +660,101 @@ class EndToEnd(unittest.TestCase):
             self.assertIn("text_extraction_latest_update", json.loads(self.repo.show("main", f"{BILLS}/{b}/metadata.json"))["_processing"])
             self.assertIn(f"{BILLS}/{b}/substance.jsonl", self.repo.tree("main"))
 
+    # Trigger 2: a rebuild token in states.json (utils/two_branch.py)
+
+    def tokens(self, **by_state):
+        """A states.json with these rebuild tokens ('_all' for every state's); extract reads it, the builder doesn't."""
+        s = {st: {"rebuild": v} for st, v in by_state.items() if st != "_all"}
+        if "_all" in by_state:
+            s["_rebuild"] = by_state["_all"]
+        path = self.root / "tokens.json"
+        write(path, json.dumps(s))
+        return {"EXTRACT_STATES_JSON": str(path)}
+
+    def processing(self, b):
+        return json.loads(self.repo.show("main", f"{BILLS}/{b}/metadata.json"))["_processing"]
+
+    def ok(self, got):
+        rc, out, last = got
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        return out
+
+    def test_a_changed_rebuild_token_rebuilds_every_bill_once_downloading_nothing(self):
+        self.ok(self.extract(**self.tokens()))
+        stamps = {b: self.processing(b) for b in ("HB1", "HB2")}
+        self.assertFalse([b for b in stamps if "substance_rebuild" in stamps[b]])  # no token set: none recorded
+        asked, files_tip = len(self.site.asked), git(self.repo.bare, "rev-parse", fb.REF)
+        out = self.ok(self.extract(**self.tokens(fl="2027-02-01-fl-settings")))
+        for b in ("HB1", "HB2"):
+            self.assertIn(f"{b}: substance settings changed (fl:2027-02-01-fl-settings) - rebuilding its substance only", out)
+            got = self.processing(b)
+            self.assertEqual(got.pop("substance_rebuild"), "fl:2027-02-01-fl-settings")
+            self.assertEqual(got, stamps[b])  # its extraction stamps as they were
+        self.assertEqual(len(self.site.asked), asked)  # nothing downloaded
+        self.assertEqual(git(self.repo.bare, "rev-parse", fb.REF), files_tip)  # no original added or changed
+        self.assertIn("Rebuilt for new settings (substance only, nothing downloaded): 2", out)
+        # the same token, or another state's changed: nothing rebuilt, nothing pushed
+        main = git(self.repo.bare, "rev-parse", "main")
+        for env in (self.tokens(fl="2027-02-01-fl-settings"), self.tokens(fl="2027-02-01-fl-settings", nj="x")):
+            out = self.ok(self.extract(**env))
+            self.assertEqual(out.count("Already extracted - skipping"), 2, out)
+            self.assertNotIn("rebuilding", out)
+            self.assertEqual(git(self.repo.bare, "rev-parse", "main"), main)
+        # every state's token (a builder fix): rebuilt once more, both tokens recorded
+        out = self.ok(self.extract(**self.tokens(fl="2027-02-01-fl-settings", _all="2027-03-01-builder")))
+        self.assertEqual(out.count("rebuilding its substance only"), 2, out)
+        self.assertEqual(self.processing("HB1")["substance_rebuild"], "all:2027-03-01-builder fl:2027-02-01-fl-settings")
+        self.assertEqual(len(self.site.asked), asked)
+
+    def test_a_bill_extracted_for_another_reason_records_the_token_and_isnt_rebuilt_again(self):
+        self.ok(self.extract(**self.tokens()))
+        self.push_from_ws("HB2", "updated")
+        env = self.tokens(fl="t1")
+        out = self.ok(self.extract(**env))
+        self.assertIn("HB2: Bill updated since last extraction - processing", out)
+        self.assertIn("HB1: substance settings changed (fl:t1) - rebuilding its substance only", out)
+        self.assertEqual({self.processing(b)["substance_rebuild"] for b in ("HB1", "HB2")}, {"fl:t1"})
+        out = self.ok(self.extract(**env))
+        self.assertEqual(out.count("Already extracted - skipping"), 2, out)
+
+    def test_a_rebuild_stopped_part_way_resumes_with_the_bills_left(self):
+        self.ok(self.extract(**self.tokens()))
+        fails_second = self.root / "builder-fails-second"
+        count = self.root / "builds"
+        write(fails_second, f'#!/bin/sh\necho x >> "{count}"\n[ "$(wc -l < "{count}")" -eq 2 ] && exit 1\nexec "{sys.executable}" "$@"\n')
+        fails_second.chmod(0o755)
+        env = self.tokens(fl="t1")
+        rc, out, last = self.extract(EXTRACT_BUILD_EVERY="1", SUBSTANCE_PYTHON=str(fails_second), **env)
+        self.assertNotEqual(rc, 0, out)  # the builder failed on the second bill: extract stopped there
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        done = {b: self.processing(b).get("substance_rebuild") for b in ("HB1", "HB2")}
+        self.assertEqual(sorted(done.values(), key=str), [None, "fl:t1"], done)
+        left = next(b for b, v in done.items() if v is None)
+        out = self.ok(self.extract(**env))
+        self.assertEqual(out.count("rebuilding its substance only"), 1, out)  # only the bill left
+        self.assertIn(f"{left}: substance settings changed", out)
+        self.assertEqual({self.processing(b)["substance_rebuild"] for b in ("HB1", "HB2")}, {"fl:t1"})
+
+    def test_an_unavailable_bill_is_rebuilt_without_retrying_its_download(self):
+        self.ok(self.extract(**self.tokens()))
+        md = self.ws / BILLS / "HB2" / "metadata.json"
+        d = json.loads(md.read_text())
+        d["_processing"].pop("text_extraction_latest_update")
+        mark = {"reason": "dead link", "checked_at": datetime.utcnow().isoformat() + "Z", "from_logs_update": "",
+                "from_content_update": ""}
+        d["_processing"]["text_extraction_unavailable"] = mark
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(self.ws, "commit", "-qam", "HB2 marked unavailable")
+        git(self.ws, "push", "-q", "origin", "main")
+        asked = len(self.site.asked)
+        out = self.ok(self.extract(**self.tokens(fl="t1")))
+        self.assertIn("HB2: substance settings changed (fl:t1) - rebuilding its substance only", out)
+        self.assertEqual(len(self.site.asked), asked)  # not retried
+        got = self.processing("HB2")
+        self.assertEqual(got["text_extraction_unavailable"], mark)  # still marked, as it was
+        self.assertNotIn("text_extraction_latest_update", got)
+        self.assertEqual(got["substance_rebuild"], "fl:t1")
+
 
 # MP SLB24-01's T.L.L. 24-03: the URL's last part alone is 265 bytes ([Errno 36] File name too long, 12-29/30).
 # The same name in actions/substance/test_build.py: the builder's copy of the rule must agree.
@@ -790,3 +887,21 @@ class SkipCheck(unittest.TestCase):
             got = json.loads(md.read_text())["_processing"]
             # two-branch mode clears it; the old layout is left as it was
             self.assertEqual("text_extraction_unavailable" in got, not two_branch)
+
+
+class RebuildTokens(unittest.TestCase):
+    def test_tokens_from_states_json(self):
+        from utils.two_branch import rebuild_tokens, rebuild_token
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "states.json"
+            write(p, json.dumps({"_about": "words", "_rebuild": "b1", "nj": {"rebuild": "n1", "fields": {}}, "ny": {}}))
+            tokens = rebuild_tokens(p)
+        self.assertEqual(tokens, {"": "b1", "nj": "n1", "ny": ""})
+        self.assertEqual(rebuild_token(tokens, "nj"), "all:b1 nj:n1")
+        self.assertEqual(rebuild_token(tokens, "ny"), "all:b1")
+        self.assertEqual(rebuild_token({"": "", "nj": "n1"}, "nj"), "nj:n1")
+        self.assertEqual(rebuild_token({"": ""}, "fl"), "")
+
+    def test_the_real_states_json_reads(self):
+        from utils.two_branch import rebuild_tokens
+        self.assertIn("", rebuild_tokens())
