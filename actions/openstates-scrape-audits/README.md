@@ -89,7 +89,7 @@ re-alarming as "NEW" every week.
 
 ### Daily Scraper Error Digest — per-run failures
 
-Two checks, run for every **currently active** (non-paused) state only — paused states have
+Three checks, run for every **currently active** (non-paused) state only — paused states have
 no fresh runs to check:
 
 1. **Reads each state's most recent committed `failure_type`/`error_summary`** (written by
@@ -104,6 +104,13 @@ no fresh runs to check:
    `fl`/`ma-legislation` (`"exceeded the maximum execution time while awaiting a runner for
    24h0m0s"`, then cancelled). This needs one GitHub Actions API call per active state, since
    there's no committed file to read when the job never ran.
+3. **Vote keys that changed meaning**, from every session's data repo (manual ones such as
+   IL 104th too) and each running old repo:
+   `.windycivi/errors/vote_key_changes.json` (the formatter's guard (d), kept 7 days, at most 50
+   per kind per night plus a count of the rest): a
+   state renamed its vote `dedupe_key`s on the same website, or a key now names another vote
+   (a moved place in a list, like CA's `#6` or NY's "Vote N"). Readers count votes by
+   `dedupe_key`, so either one miscounts until the vote rule learns the new keys.
 
 **Noise filtering is empirical, not guessed.** The current patterns
 (`no session provided, using active sessions`, `Duplicate entry in 'documents'`) came from

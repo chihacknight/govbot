@@ -31,7 +31,14 @@ class MainRuns(unittest.TestCase):
         history = {today: {"failure_type": "S6_VALIDATION", "error_summary": "report = do_update(args, other, juris)",
                            "sample_warnings": [], "warning_count": 0, "error_count": 3}}
         digest.load_active_scrapers = lambda: [("gu-38th", "scrapers/gu-38th-scraper"), ("nc-2025", "scrapers/nc-2025-scraper")]
-        digest.fetch_raw_json = lambda org, repo, path: history if repo == "gu-38th-scraper" else None
+        night = datetime.now(timezone.utc).isoformat()
+        vote_keys = [{"kind": "renamed_key", "bill": "HB1", "id": "x", "old_key": "http://a/1", "new_key": "https://a/1", "night": night},
+                     {"kind": "renamed_key", "more": 120, "night": night}]
+        files = {("gu-38th-scraper", ".windycivi/warning_history.json"): history,
+                 ("il-104th", digest.VOTE_KEY_FILE): vote_keys}
+        digest.fetch_raw_json = lambda org, repo, path: files.get((repo, path))
+        # IL 104th is manual: no scraper run to check, but its data repo is read.
+        digest.load_data_repos = lambda: [("il-104th", "data/il-104th"), ("nc-2025", "data/nc-2025")]
         digest._github_api_get = lambda url: (
             {"workflow_runs": [{"status": "completed", "conclusion": "timed_out", "html_url": "https://x/run/1"}]}
             if "nc-2025" in url else None)
@@ -49,6 +56,8 @@ class MainRuns(unittest.TestCase):
         self.assertIn("**gu-38th**", report)
         self.assertIn("`S6_VALIDATION`", report)
         self.assertIn("**nc-2025**: timed_out", report)
+        self.assertIn("Read from 2 data repos", report)
+        self.assertIn("**il-104th**: 121 renamed_key; e.g. HB1 `x` (http://a/1 -> https://a/1)", report)
 
 
 if __name__ == "__main__":

@@ -235,8 +235,8 @@
         "votes",
         "Arizona"
       ],
-      "modified": "2026-11-28",
-      "accrualPeriodicity": "irregular",
+      "modified": "R/P1D",
+      "accrualPeriodicity": "R/P1D",
       "publisher": {
         "@type": "org:Organization",
         "name": "Govbot",
@@ -600,15 +600,15 @@
     {
       "identifier": "legislation-de",
       "title": "Delaware legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Delaware General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (earlier sessions; no session after them has its own repo yet).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Delaware General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
         "votes",
         "Delaware"
       ],
-      "modified": "2026-11-28",
-      "accrualPeriodicity": "irregular",
+      "modified": "R/P1D",
+      "accrualPeriodicity": "R/P1D",
       "publisher": {
         "@type": "org:Organization",
         "name": "Govbot",
@@ -627,6 +627,7 @@
       "landingPage": "http://legis.delaware.gov/",
       "references": [
         "https://github.com/govbot-history/de-legislation-data",
+        "https://github.com/govbot-data/de-154",
         "https://github.com/govbot-archive/de-153"
       ],
       "distribution": [
@@ -635,6 +636,13 @@
           "title": "govbot-history/de-legislation-data",
           "description": "git repository (history)",
           "accessURL": "https://github.com/govbot-history/de-legislation-data",
+          "format": "git"
+        },
+        {
+          "@type": "dcat:Distribution",
+          "title": "govbot-data/de-154",
+          "description": "git repository (session)",
+          "accessURL": "https://github.com/govbot-data/de-154",
           "format": "git"
         },
         {
@@ -653,10 +661,9 @@
           "people"
         ],
         "repos": [
-          "govbot-history/de-legislation-data",
-          "govbot-archive/de-153"
+          "govbot-data/de-154"
         ],
-        "coverage": "earlier-sessions",
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:de/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -670,8 +677,8 @@
         "votes",
         "Florida"
       ],
-      "modified": "2026-11-28",
-      "accrualPeriodicity": "irregular",
+      "modified": "R/P1D",
+      "accrualPeriodicity": "R/P1D",
       "publisher": {
         "@type": "org:Organization",
         "name": "Govbot",
@@ -973,7 +980,8 @@
       "landingPage": "https://www.legis.iowa.gov/",
       "references": [
         "https://github.com/govbot-history/ia-legislation-data",
-        "https://github.com/govbot-data/ia-2025-2026"
+        "https://github.com/govbot-data/ia-2025-2026",
+        "https://github.com/govbot-data/ia-2027-2028"
       ],
       "distribution": [
         {
@@ -989,6 +997,13 @@
           "description": "git repository (session)",
           "accessURL": "https://github.com/govbot-data/ia-2025-2026",
           "format": "git"
+        },
+        {
+          "@type": "dcat:Distribution",
+          "title": "govbot-data/ia-2027-2028",
+          "description": "git repository (session)",
+          "accessURL": "https://github.com/govbot-data/ia-2027-2028",
+          "format": "git"
         }
       ],
       "x-govbot": {
@@ -999,7 +1014,8 @@
           "people"
         ],
         "repos": [
-          "govbot-data/ia-2025-2026"
+          "govbot-data/ia-2025-2026",
+          "govbot-data/ia-2027-2028"
         ],
         "coverage": "current-session",
         "x-filesystem-path": "country:us/state:ia/sessions/{session}/bills/{bill_id}/metadata.json"
@@ -1087,8 +1103,8 @@
         "votes",
         "Illinois"
       ],
-      "modified": "2026-11-28",
-      "accrualPeriodicity": "irregular",
+      "modified": "R/P1D",
+      "accrualPeriodicity": "R/P1D",
       "publisher": {
         "@type": "org:Organization",
         "name": "Govbot",
@@ -1748,15 +1764,15 @@
     {
       "identifier": "legislation-mo",
       "title": "Missouri legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Missouri General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (earlier sessions; no session after them has its own repo yet).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Missouri General Assembly, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
         "votes",
         "Missouri"
       ],
-      "modified": "2026-11-28",
-      "accrualPeriodicity": "irregular",
+      "modified": "R/P1D",
+      "accrualPeriodicity": "R/P1D",
       "publisher": {
         "@type": "org:Organization",
         "name": "Govbot",
@@ -1775,6 +1791,7 @@
       "landingPage": "http://www.moga.mo.gov/",
       "references": [
         "https://github.com/govbot-history/mo-legislation-data",
+        "https://github.com/govbot-data/mo-2027",
         "https://github.com/govbot-archive/mo-2025",
         "https://github.com/govbot-archive/mo-2025s1",
         "https://github.com/govbot-archive/mo-2025s2",
@@ -1786,6 +1803,13 @@
           "title": "govbot-history/mo-legislation-data",
           "description": "git repository (history)",
           "accessURL": "https://github.com/govbot-history/mo-legislation-data",
+          "format": "git"
+        },
+        {
+          "@type": "dcat:Distribution",
+          "title": "govbot-data/mo-2027",
+          "description": "git repository (session)",
+          "accessURL": "https://github.com/govbot-data/mo-2027",
           "format": "git"
         },
         {
@@ -1825,13 +1849,9 @@
           "people"
         ],
         "repos": [
-          "govbot-history/mo-legislation-data",
-          "govbot-archive/mo-2025",
-          "govbot-archive/mo-2025s1",
-          "govbot-archive/mo-2025s2",
-          "govbot-archive/mo-2026"
+          "govbot-data/mo-2027"
         ],
-        "coverage": "earlier-sessions",
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:mo/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -1928,6 +1948,7 @@
       "references": [
         "https://github.com/govbot-history/ms-legislation-data",
         "https://github.com/govbot-data/ms-20262e",
+        "https://github.com/govbot-data/ms-20263e",
         "https://github.com/govbot-archive/ms-2025",
         "https://github.com/govbot-archive/ms-20251e",
         "https://github.com/govbot-archive/ms-2026",
@@ -1946,6 +1967,13 @@
           "title": "govbot-data/ms-20262e",
           "description": "git repository (session)",
           "accessURL": "https://github.com/govbot-data/ms-20262e",
+          "format": "git"
+        },
+        {
+          "@type": "dcat:Distribution",
+          "title": "govbot-data/ms-20263e",
+          "description": "git repository (session)",
+          "accessURL": "https://github.com/govbot-data/ms-20263e",
           "format": "git"
         },
         {
@@ -1985,7 +2013,8 @@
           "people"
         ],
         "repos": [
-          "govbot-data/ms-20262e"
+          "govbot-data/ms-20262e",
+          "govbot-data/ms-20263e"
         ],
         "coverage": "current-session",
         "x-filesystem-path": "country:us/state:ms/sessions/{session}/bills/{bill_id}/metadata.json"
@@ -2250,15 +2279,15 @@
     {
       "identifier": "legislation-nh",
       "title": "New Hampshire legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the New Hampshire General Court, gathered by the Open States scrapers and published by Govbot as git repositories (earlier sessions; no session after them has its own repo yet).",
+      "description": "Bills, sponsors, actions and roll-call votes from the New Hampshire General Court, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
         "votes",
         "New Hampshire"
       ],
-      "modified": "2026-11-28",
-      "accrualPeriodicity": "irregular",
+      "modified": "R/P1D",
+      "accrualPeriodicity": "R/P1D",
       "publisher": {
         "@type": "org:Organization",
         "name": "Govbot",
@@ -2277,6 +2306,7 @@
       "landingPage": "http://gencourt.state.nh.us",
       "references": [
         "https://github.com/govbot-history/nh-legislation-data",
+        "https://github.com/govbot-data/nh-2027",
         "https://github.com/govbot-archive/nh-2025",
         "https://github.com/govbot-archive/nh-2026"
       ],
@@ -2286,6 +2316,13 @@
           "title": "govbot-history/nh-legislation-data",
           "description": "git repository (history)",
           "accessURL": "https://github.com/govbot-history/nh-legislation-data",
+          "format": "git"
+        },
+        {
+          "@type": "dcat:Distribution",
+          "title": "govbot-data/nh-2027",
+          "description": "git repository (session)",
+          "accessURL": "https://github.com/govbot-data/nh-2027",
           "format": "git"
         },
         {
@@ -2311,11 +2348,9 @@
           "people"
         ],
         "repos": [
-          "govbot-history/nh-legislation-data",
-          "govbot-archive/nh-2025",
-          "govbot-archive/nh-2026"
+          "govbot-data/nh-2027"
         ],
-        "coverage": "earlier-sessions",
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:nh/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -3032,15 +3067,15 @@
     {
       "identifier": "legislation-sc",
       "title": "South Carolina legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the South Carolina Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (earlier sessions; no session after them has its own repo yet).",
+      "description": "Bills, sponsors, actions and roll-call votes from the South Carolina Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
         "votes",
         "South Carolina"
       ],
-      "modified": "2026-11-28",
-      "accrualPeriodicity": "irregular",
+      "modified": "R/P1D",
+      "accrualPeriodicity": "R/P1D",
       "publisher": {
         "@type": "org:Organization",
         "name": "Govbot",
@@ -3059,6 +3094,7 @@
       "landingPage": "http://www.scstatehouse.gov/",
       "references": [
         "https://github.com/govbot-history/sc-legislation-data",
+        "https://github.com/govbot-data/sc-2027-2028",
         "https://github.com/govbot-archive/sc-2025-2026"
       ],
       "distribution": [
@@ -3067,6 +3103,13 @@
           "title": "govbot-history/sc-legislation-data",
           "description": "git repository (history)",
           "accessURL": "https://github.com/govbot-history/sc-legislation-data",
+          "format": "git"
+        },
+        {
+          "@type": "dcat:Distribution",
+          "title": "govbot-data/sc-2027-2028",
+          "description": "git repository (session)",
+          "accessURL": "https://github.com/govbot-data/sc-2027-2028",
           "format": "git"
         },
         {
@@ -3085,25 +3128,24 @@
           "people"
         ],
         "repos": [
-          "govbot-history/sc-legislation-data",
-          "govbot-archive/sc-2025-2026"
+          "govbot-data/sc-2027-2028"
         ],
-        "coverage": "earlier-sessions",
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:sc/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
     {
       "identifier": "legislation-sd",
       "title": "South Dakota legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the South Dakota State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (earlier sessions; no session after them has its own repo yet).",
+      "description": "Bills, sponsors, actions and roll-call votes from the South Dakota State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
         "votes",
         "South Dakota"
       ],
-      "modified": "2026-11-28",
-      "accrualPeriodicity": "irregular",
+      "modified": "R/P1D",
+      "accrualPeriodicity": "R/P1D",
       "publisher": {
         "@type": "org:Organization",
         "name": "Govbot",
@@ -3122,6 +3164,7 @@
       "landingPage": "http://www.sdlegislature.gov/",
       "references": [
         "https://github.com/govbot-history/sd-legislation-data",
+        "https://github.com/govbot-data/sd-2027",
         "https://github.com/govbot-archive/sd-2025",
         "https://github.com/govbot-archive/sd-2025s",
         "https://github.com/govbot-archive/sd-2026"
@@ -3132,6 +3175,13 @@
           "title": "govbot-history/sd-legislation-data",
           "description": "git repository (history)",
           "accessURL": "https://github.com/govbot-history/sd-legislation-data",
+          "format": "git"
+        },
+        {
+          "@type": "dcat:Distribution",
+          "title": "govbot-data/sd-2027",
+          "description": "git repository (session)",
+          "accessURL": "https://github.com/govbot-data/sd-2027",
           "format": "git"
         },
         {
@@ -3164,12 +3214,9 @@
           "people"
         ],
         "repos": [
-          "govbot-history/sd-legislation-data",
-          "govbot-archive/sd-2025",
-          "govbot-archive/sd-2025s",
-          "govbot-archive/sd-2026"
+          "govbot-data/sd-2027"
         ],
-        "coverage": "earlier-sessions",
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:sd/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -3261,8 +3308,8 @@
         "votes",
         "Texas"
       ],
-      "modified": "2026-11-28",
-      "accrualPeriodicity": "irregular",
+      "modified": "R/P1D",
+      "accrualPeriodicity": "R/P1D",
       "publisher": {
         "@type": "org:Organization",
         "name": "Govbot",
@@ -3401,15 +3448,15 @@
     {
       "identifier": "legislation-ut",
       "title": "Utah legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Utah State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (earlier sessions; no session after them has its own repo yet).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Utah State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
         "votes",
         "Utah"
       ],
-      "modified": "2026-11-28",
-      "accrualPeriodicity": "irregular",
+      "modified": "R/P1D",
+      "accrualPeriodicity": "R/P1D",
       "publisher": {
         "@type": "org:Organization",
         "name": "Govbot",
@@ -3428,6 +3475,7 @@
       "landingPage": "http://le.utah.gov/",
       "references": [
         "https://github.com/govbot-history/ut-legislation-data",
+        "https://github.com/govbot-data/ut-2027",
         "https://github.com/govbot-archive/ut-2025",
         "https://github.com/govbot-archive/ut-2025s1",
         "https://github.com/govbot-archive/ut-2025s2",
@@ -3439,6 +3487,13 @@
           "title": "govbot-history/ut-legislation-data",
           "description": "git repository (history)",
           "accessURL": "https://github.com/govbot-history/ut-legislation-data",
+          "format": "git"
+        },
+        {
+          "@type": "dcat:Distribution",
+          "title": "govbot-data/ut-2027",
+          "description": "git repository (session)",
+          "accessURL": "https://github.com/govbot-data/ut-2027",
           "format": "git"
         },
         {
@@ -3478,13 +3533,9 @@
           "people"
         ],
         "repos": [
-          "govbot-history/ut-legislation-data",
-          "govbot-archive/ut-2025",
-          "govbot-archive/ut-2025s1",
-          "govbot-archive/ut-2025s2",
-          "govbot-archive/ut-2026"
+          "govbot-data/ut-2027"
         ],
-        "coverage": "earlier-sessions",
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:ut/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -3694,15 +3745,15 @@
     {
       "identifier": "legislation-wa",
       "title": "Washington legislation",
-      "description": "Bills, sponsors, actions and roll-call votes from the Washington State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (earlier sessions; no session after them has its own repo yet).",
+      "description": "Bills, sponsors, actions and roll-call votes from the Washington State Legislature, gathered by the Open States scrapers and published by Govbot as git repositories (the current session; earlier sessions are separate repositories, listed under distribution, and Govbot Desktop reads them too once they are downloaded).",
       "keyword": [
         "legislation",
         "bills",
         "votes",
         "Washington"
       ],
-      "modified": "2026-11-28",
-      "accrualPeriodicity": "irregular",
+      "modified": "R/P1D",
+      "accrualPeriodicity": "R/P1D",
       "publisher": {
         "@type": "org:Organization",
         "name": "Govbot",
@@ -3720,7 +3771,8 @@
       "license": "https://creativecommons.org/publicdomain/zero/1.0/",
       "landingPage": "http://www.leg.wa.gov",
       "references": [
-        "https://github.com/govbot-history/wa-legislation-data"
+        "https://github.com/govbot-history/wa-legislation-data",
+        "https://github.com/govbot-data/wa-2027-2028"
       ],
       "distribution": [
         {
@@ -3728,6 +3780,13 @@
           "title": "govbot-history/wa-legislation-data",
           "description": "git repository (history)",
           "accessURL": "https://github.com/govbot-history/wa-legislation-data",
+          "format": "git"
+        },
+        {
+          "@type": "dcat:Distribution",
+          "title": "govbot-data/wa-2027-2028",
+          "description": "git repository (session)",
+          "accessURL": "https://github.com/govbot-data/wa-2027-2028",
           "format": "git"
         }
       ],
@@ -3739,9 +3798,9 @@
           "people"
         ],
         "repos": [
-          "govbot-history/wa-legislation-data"
+          "govbot-data/wa-2027-2028"
         ],
-        "coverage": "earlier-sessions",
+        "coverage": "current-session",
         "x-filesystem-path": "country:us/state:wa/sessions/{session}/bills/{bill_id}/metadata.json"
       }
     },
@@ -3897,8 +3956,8 @@
         "votes",
         "Wyoming"
       ],
-      "modified": "2026-11-28",
-      "accrualPeriodicity": "irregular",
+      "modified": "R/P1D",
+      "accrualPeriodicity": "R/P1D",
       "publisher": {
         "@type": "org:Organization",
         "name": "Govbot",

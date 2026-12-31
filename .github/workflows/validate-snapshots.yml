@@ -36,7 +36,7 @@ jobs:
             "pipeline-manager:actions/pipeline-manager"
             # dashboards/ (ready-made) and the SDK are run through `govbot dash check` by tests/dash_check.rs
             "govbot:actions/govbot actions/pipeline-manager/jurisdictions.yml actions/pipeline-manager/archive-repos.json dashboards apps/desktop/dashboards/sdk"
-            "format:actions/format"
+            "format:actions/format actions/substance/build.py"
             "scrape:actions/scrape"
             "state-auditor:actions/state-auditor actions/pipeline-manager/jurisdictions.py"
             "extract:actions/extract"
@@ -122,6 +122,7 @@ jobs:
           python3 test_moved.py
           python3 test_jurisdictions.py
           python3 test_archive_repos.py
+          python3 ../openstates-scrape-audits/test_daily_digest.py
           python3 archive_repos.py --check
           python3 ../../scripts/build_catalog.py --check
 

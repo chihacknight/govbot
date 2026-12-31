@@ -345,6 +345,46 @@ class VoteLogTests(Tmp):
         self.assertEqual(got[1]["dedupe_key"], il_2)
         self.assertEqual(got[5]["start_date"], "2026-06-22T21:40:00+00:00")
 
+    def add_votes_noting(self, votes, seen=SEEN_1):
+        findings = []
+        L.append_votes(self.bill, [L.vote_event_line(v, seen) for v in votes], None, findings=findings)
+        return findings
+
+    def test_a_key_renamed_on_the_same_website_is_noted(self):
+        # The case the reader would split: a new key of the same form on an identical vote.
+        self.assertEqual(self.add_votes_noting([vote(dedupe_key="http://ilga.gov/v/10400HB1_1.pdf")]), [])
+        found = self.add_votes_noting([vote(dedupe_key="https://ilga.gov/v/10400HB1_1.pdf")], seen=SEEN_2)
+        self.assertEqual([(f["kind"], f["old_key"], f["new_key"], f["bill"]) for f in found],
+                         [("renamed_key", "http://ilga.gov/v/10400HB1_1.pdf", "https://ilga.gov/v/10400HB1_1.pdf", "SF0001")])
+        # Once logged under its new key, the vote matches itself: noted once.
+        self.assertEqual(self.add_votes_noting([vote(dedupe_key="https://ilga.gov/v/10400HB1_1.pdf")], seen="2026-09-30T10:00:00+00:00"), [])
+
+    def test_two_real_votes_with_identical_substance_are_not_a_rename(self):
+        # Both keys are still in tonight's scrape: two PDFs, not one renamed.
+        a, b = "https://ilga.gov/v/10400HB1_1.pdf", "https://ilga.gov/v/10400HB1_2.pdf"
+        self.assertEqual(self.add_votes_noting([vote(dedupe_key=a)]), [])
+        self.assertEqual(self.add_votes_noting([vote(dedupe_key=a), vote(dedupe_key=b)], seen=SEEN_2), [])
+
+    def test_a_key_that_now_names_another_vote_is_noted(self):
+        # NY's key holds "Vote N", the vote's place among the day's: if it moved, one key
+        # would name another day's vote, with another motion and counts.
+        key = "https://nyassembly.gov/leg/?bn=A01260&term=2025&Floor%26nbspVotes=Y&default_fld=&leg_video=Assembly Vote - Vote 2"
+        self.add_votes_noting([vote(dedupe_key=key, motion="Third Reading", start="2026-01-12T00:00:00-05:00")])
+        moved = vote(dedupe_key=key, motion="Motion to Amend", start="2026-01-13T00:00:00-05:00", counts=(("yes", 80), ("no", 60)))
+        found = self.add_votes_noting([moved], seen=SEEN_2)
+        self.assertEqual([(f["kind"], f["was"], f["now"]) for f in found],
+                         [("key_names_another_vote", "2026-01-12 Third Reading", "2026-01-13 Motion to Amend")])
+
+    def test_ordinary_nights_note_nothing(self):
+        pdf = "https://ilga.gov/v/10400HB1_1.pdf"
+        self.assertEqual(self.add_votes_noting([vote(motion="Executive", dedupe_key=pdf), vote(motion="Other", dedupe_key="https://ilga.gov/v/10400HB1_2.pdf")]), [])
+        # Corrections as they come (IL renamed the motion; others fix counts or the date, one
+        # at a time; across 35 states' logs only CA's moved positions changed all three),
+        # a new vote, and NC's form change.
+        self.assertEqual(self.add_votes_noting([vote(motion="Do Pass", dedupe_key=pdf, start="2026-02-18T18:10:05+00:00"),
+                                                vote(motion="Third", dedupe_key="https://ilga.gov/v/10400HB1_3.pdf"),
+                                                vote(motion="Other", dedupe_key="[H]-2")], seen=SEEN_2), [])
+
     def test_two_roll_calls_on_one_motion_are_two_votes(self):
         # PA HB 1549: roll calls 649 and 650 on the same tabling motion, same time.
         self.add_votes([vote(counts=(("yes", 15), ("no", 8))), vote(counts=(("yes", 11), ("no", 14)), result="fail")])

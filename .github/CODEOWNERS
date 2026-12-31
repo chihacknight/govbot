@@ -1,0 +1,11 @@
+# Data pipeline: changes here need review from its owner before they merge.
+/actions/scrape/ @tamara-builds
+/actions/format/ @tamara-builds
+/actions/extract/ @tamara-builds
+/actions/substance/ @tamara-builds
+/actions/pipeline-manager/ @tamara-builds
+/actions/openstates-scrape-audits/ @tamara-builds
+/actions/state-auditor/ @tamara-builds
+/.github/workflows/daily-scraper-error-digest.yml @tamara-builds
+/.github/workflows/weekly-scraper-audit.yml @tamara-builds
+/.github/CODEOWNERS @tamara-builds

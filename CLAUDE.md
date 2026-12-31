@@ -219,7 +219,12 @@ subjects, sources) keeps last night's value, listed in `.windycivi/errors/kept_e
 description changes are the same action (`merge_actions`); (c) a field empty tonight on more than
 50% of the ≥20 bills that had it prints a `::warning::` and writes
 `.windycivi/errors/field_regressions.json` (one entry per field: state, night, field,
-bills_lost, bills_had) for the daily audit; the run goes on. Votes are deduped by roll-call `identifier` + date + motion (VA and MT reuse one
+bills_lost, bills_had) for the daily audit; the run goes on; (d) signs that a state's vote
+`dedupe_key` stopped meaning one roll call (renamed on the same website, or now naming another
+vote: `log_jsonl.vote_key_finding`) print a `::warning::` and go to
+`.windycivi/errors/vote_key_changes.json` for 7 days (50 per kind per night, plus a count), which
+the daily digest reads from every session's data repo. Votes are
+deduped by `dedupe_key` (not CA's), else roll-call `identifier` + day + motion (VA and MT reuse one
 identifier across different votes), else date + motion + chamber + counts; there is no "newer than the newest vote" gate any more (it silently lost late
 votes). Line schemas: `actions/format/schemas/action_log.schema.json` /
 `vote_event_log.schema.json` (copies in `/schemas`). Full reference: "Action and vote

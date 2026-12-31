@@ -31,6 +31,10 @@ KNOWN_SETTINGS = {
     "known_ongoing_days": (30, "Items open longer than this move to 'known ongoing' in the weekly summary."),
     "missed_run_note": ("", "Words added to a missed or stuck run, e.g. 'Ida offline?'."),
     "report_proxy_use": (False, "List this repo's runs and hours through the proxy (time, not cost)."),
+    # Patched scrapers (jurisdictions.yml `patch:`): when a stage is ready to move.
+    "patch_clean_days": (3, "Days with a clean scheduled run on our fix (stage running-patched) before it's ready for upstream."),
+    "patch_back_days": (7, "Days at stage back (the default image again) before it needs you: one compared run, then "
+                           "delete the entry."),
     # Stage C (quiet in session) and stage B (the session list): read and checked now.
     "quiet_days": (14, "Stage C: days in session without new bills before it's flagged."),
     "second_count": (None, "Stage B: an independent bill count, {source, url}."),
@@ -40,6 +44,9 @@ RUNNER_GROUP = {"github": "runner-github", "proxy": "runner-proxy", "self-hosted
 META_KEYS = {"why", "groups", "sessions"}
 
 
+MINIMUM = {"patch_clean_days": 1}  # 0 clean days would mean "ready" before any run on our fix
+
+
 def _type_ok(name, value):
     default = KNOWN_SETTINGS[name][0]
     if default is None:
@@ -47,7 +54,7 @@ def _type_ok(name, value):
     if isinstance(default, bool):
         return isinstance(value, bool)
     if isinstance(default, int):
-        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        return isinstance(value, int) and not isinstance(value, bool) and value >= MINIMUM.get(name, 0)
     return isinstance(value, type(default))
 
 

@@ -29,4 +29,8 @@ pub enum Error {
 
     #[error("Git error: {0}")]
     Git(#[from] git2::Error),
+
+    /// Data repos (owner/name) that could not be cloned, each with git's reason.
+    #[error("not downloaded: {}", .0.iter().map(|(repo, e)| format!("{repo} ({})", e.message())).collect::<Vec<_>>().join("; "))]
+    NotDownloaded(Vec<(String, git2::Error)>),
 }

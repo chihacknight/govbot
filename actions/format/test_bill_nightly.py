@@ -11,10 +11,16 @@ path main.py takes.
 import contextlib
 import io
 import json
+import os
+import re
 import tempfile
 import unittest
+from unittest import mock
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from handlers import bill as H
+from postprocessors.cleanup_placeholders import cleanup_placeholders
 from utils import bill_guards as G
 from utils.io_utils import load_json_files
 from utils.process_utils import process_and_save
@@ -55,15 +61,17 @@ class Nights(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def night(self, *bills):
-        """One night's scrape: write the bill files, run the formatter on them. A str is
-        written as is (a file that isn't JSON)."""
+    def night(self, *bills, votes=()):
+        """One night's scrape: write the bill (and vote) files, run the formatter on them. A str
+        bill is written as is (a file that isn't JSON)."""
         first_seen = NIGHTS[self.night_no]
         self.night_no += 1
         scrape = self.root / f"scrape{self.night_no}"
         scrape.mkdir()
         for n, b in enumerate(bills):
             (scrape / f"bill_{n}.json").write_text(b if isinstance(b, str) else json.dumps(b))
+        for n, v in enumerate(votes):
+            (scrape / f"vote_event_{n}.json").write_text(json.dumps(v))
         with contextlib.redirect_stdout(io.StringIO()) as out:
             ts = read_latest_timestamps(self.repo)
             files = load_json_files(scrape, self.errors / "event_archive", self.errors, ts)
@@ -72,6 +80,7 @@ class Nights(unittest.TestCase):
                 self.repo / ".windycivi" / "new_sessions_added.txt", self.repo, ts, self.repo,
                 first_seen=first_seen,
             )
+            cleanup_placeholders(self.repo, first_seen=first_seen)  # as main.py does after it
         return out.getvalue()
 
     def bill_dir(self, identifier="HB69"):
@@ -190,6 +199,97 @@ class EveryBillEveryNight(Nights):
         self.assertEqual((self.bill_dir() / "metadata.json").stat().st_mtime_ns, mtime)
 
 
+class ContentStamp(Nights):
+    """_processing.content_latest_update: a field the substance builder reads changed (handlers/bill.py,
+    CONTENT_FIELDS), with or without a new action. Extract rebuilds the bill's substance.jsonl when it moves."""
+
+    DOC = [{"note": "Committee Report SCR 24-4", "links": [{"url": "https://x/HB69/scr.pdf"}]}]
+
+    def test_a_new_document_with_no_new_action_stamps_the_bill(self):
+        # MP HB 24-1: the fix adds committee reports, no new action
+        self.night(bill())
+        before = self.meta()["_processing"]
+        self.night(bill(documents=self.DOC))
+        after = self.meta()["_processing"]
+        self.assertIn("content_latest_update", after)
+        self.assertEqual(after["logs_latest_update"], before["logs_latest_update"])  # its meaning is unchanged
+        self.assertEqual(len(self.log()), 1)
+
+    def test_each_field_the_builder_reads_stamps(self):
+        changes = {"title": "A bill, corrected", "other_titles": [{"title": "Short title"}], "subject": ["Tax"],
+                   "abstracts": [{"abstract": "A summary", "note": ""}], "citations": [{"citation": "27:25-27"}],
+                   "versions": bill()["versions"] + [{"note": "Amended", "links": [{"url": "https://x/2.pdf"}]}],
+                   "documents": self.DOC}
+        self.assertEqual(set(changes), set(H.CONTENT_FIELDS))
+        bills = [bill(f"HB{n}") for n in range(len(changes))]
+        self.night(*bills)
+        self.night(*[dict(b, **{f: v}) for b, (f, v) in zip(bills, changes.items())])
+        for n in range(len(changes)):
+            self.assertIn("content_latest_update", self.meta(f"HB{n}")["_processing"], list(changes)[n])
+
+    def test_a_new_bill_and_an_unchanged_bill_get_no_stamp(self):
+        # the first night after this was added: no bill has the stamp, none gets it, nothing is rebuilt
+        self.night(bill())
+        self.assertNotIn("content_latest_update", self.meta()["_processing"])
+        self.night(bill())
+        self.assertNotIn("content_latest_update", self.meta()["_processing"])
+
+    def test_an_unchanged_night_after_a_change_writes_nothing(self):
+        self.night(bill())
+        self.night(bill(documents=self.DOC))
+        before = self.snapshot()
+        self.night(bill(documents=self.DOC))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_field_the_builder_doesnt_read_gets_no_stamp(self):
+        self.night(bill())
+        self.night(bill(sponsorships=[{"name": "Rep. B", "primary": True}], extras={"x": 1}))
+        self.assertNotIn("content_latest_update", self.meta()["_processing"])
+
+    def test_a_field_kept_by_the_guard_is_no_change(self):
+        self.night(bill(documents=self.DOC))
+        self.night(bill(documents=[]))  # scraper lost it tonight: last night's stays
+        self.assertNotIn("content_latest_update", self.meta()["_processing"])
+
+    def test_the_same_other_titles_in_a_new_order_get_no_stamp(self):
+        # usa-119 HR1: Congress's scraper returns the same three titles in another order most nights
+        titles = [{"title": "Short title"}, {"title": "Official title"}, {"title": "Popular title"}]
+        self.night(bill(other_titles=titles))
+        self.night(bill(other_titles=titles[::-1]))
+        self.assertNotIn("content_latest_update", self.meta()["_processing"])
+        self.night(bill(other_titles=titles[1:] + [{"title": "A new title"}]))
+        self.assertIn("content_latest_update", self.meta()["_processing"])
+
+    def test_versions_keep_their_order(self):
+        two = bill()["versions"] + [{"note": "Amended", "links": [{"url": "https://x/HB69/2.pdf"}]}]
+        self.night(bill(versions=two))
+        self.night(bill(versions=two[::-1]))
+        self.assertIn("content_latest_update", self.meta()["_processing"])
+
+    def test_two_copies_of_a_bill_in_one_scrape_are_stamped_once(self):
+        # leftovers of a failed scrape: two different copies of one bill, every night. Each is compared with the
+        # bill as it was before the run, so only the night the content really changed stamps it
+        other = [{"note": "Fiscal Note", "links": [{"url": "https://x/HB69/fn.pdf"}]}]
+        stamps = iter(f"2026-12-0{n}T12:00:00Z" for n in range(1, 10))
+        with mock.patch.object(H, "get_current_timestamp", lambda: next(stamps)):
+            self.night(bill(documents=other))
+            self.night(bill(documents=other), bill(documents=self.DOC))  # the copy read last is metadata.json
+            before = self.meta()
+            # stamped tonight only if the copy read last differs from last night's bill
+            self.assertEqual("content_latest_update" in before["_processing"], before["documents"] != other)
+            self.night(bill(documents=other), bill(documents=self.DOC))
+            self.night(bill(documents=other), bill(documents=self.DOC))
+        self.assertEqual(self.meta(), before)  # same content, same stamp: not rebuilt every night
+
+    def test_the_list_is_what_the_builder_reads(self):
+        src = (Path(__file__).resolve().parents[1] / "substance" / "build.py").read_text()
+        reads = set(re.findall(r'md\.get\("([a-z_]+)"', src))
+        loop = re.search(r'for fname in \(([^)]*)\)', src).group(1)
+        reads |= set(re.findall(r'"([a-z_]+)"', loop))
+        reads -= {"_processing", "identifier"}  # format's own stamps; the bill's folder
+        self.assertEqual(reads, set(H.CONTENT_FIELDS))
+
+
 class KeepNonEmpty(Nights):
     """Guard (a)."""
 
@@ -283,6 +383,248 @@ class Regression(Nights):
         out = self.night(*self.bills(19, empty=19))
         self.assertNotIn("::warning::", out)
         self.assertFalse((self.errors / G.REGRESSION_FILE).exists())
+
+
+class VoteKeys(Nights):
+    """Guard (d): the writer's vote key findings, kept VOTE_KEY_NIGHTS days."""
+
+    def finish(self, night, findings):
+        guards = G.BillGuards(self.errors, "il", night)
+        guards.vote_keys.extend(findings)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            guards.finish()
+        path = self.errors / G.VOTE_KEY_FILE
+        return out.getvalue(), json.loads(path.read_text()) if path.exists() else None
+
+    def days_ago(self, n, hour=10):
+        return (datetime.now(timezone.utc) - timedelta(days=n)).replace(hour=hour, minute=0, second=0, microsecond=0).isoformat()
+
+    def renamed(self, bill):
+        return {"kind": "renamed_key", "bill": bill, "id": "x", "old_key": "http://a/1", "new_key": "https://a/1"}
+
+    def test_findings_warn_and_stay_a_week(self):
+        first = self.days_ago(6)
+        out, report = self.finish(first, [self.renamed("HB1")])
+        self.assertIn("::warning::Vote keys: 1 IL vote(s) tonight show renamed_key", out)
+        self.assertEqual(report, [{**self.renamed("HB1"), "state": "il", "night": first}])
+        # A re-run of the same scrape replaces its own entries, not doubles them.
+        self.assertEqual(self.finish(first, [self.renamed("HB1")])[1], report)
+        # Another run the same day (IL's are started by hand) keeps the first one's.
+        same_day = self.days_ago(6, hour=18)
+        self.assertEqual(len(self.finish(same_day, [self.renamed("HB2")])[1]), 2)
+        # So does re-formatting an older scrape, and a quiet night.
+        self.assertEqual(len(self.finish(self.days_ago(9), [])[1]), 2)
+        out, report = self.finish(self.days_ago(0), [])
+        self.assertNotIn("::warning::", out)
+        self.assertEqual(len(report), 2)
+
+    def test_old_findings_age_out(self):
+        self.finish(self.days_ago(8), [self.renamed("HB1")])
+        self.assertIsNone(self.finish(self.days_ago(0), [])[1])
+
+    def test_a_state_wide_rename_keeps_50_and_counts_the_rest(self):
+        night = self.days_ago(0)
+        out, report = self.finish(night, [self.renamed(f"HB{n}") for n in range(1, 1201)])
+        self.assertIn("1200 IL vote(s) tonight show renamed_key", out)
+        self.assertEqual(len(report), G.VOTE_KEY_CAP + 1)
+        self.assertIn({"kind": "renamed_key", "more": 1150, "state": "il", "night": night}, report)
+
+    def test_the_nightly_writes_what_the_vote_writer_found(self):
+        # The whole path: vote files in a scrape -> append_votes -> guards.finish().
+        def vote(key):
+            return {"identifier": "", "motion_text": "Do Pass", "start_date": "2026-01-14", "result": "pass",
+                    "organization": UPPER, "legislative_session": "2026", "bill_identifier": "HB69",
+                    "dedupe_key": key, "counts": [{"option": "yes", "value": 3}], "votes": []}
+        self.night(bill(), votes=[vote("http://ga.gov/v/1")])
+        self.night(bill(), votes=[vote("https://ga.gov/v/1")])
+        [found] = json.loads((self.errors / G.VOTE_KEY_FILE).read_text())
+        self.assertEqual((found["kind"], found["bill"], found["old_key"]), ("renamed_key", "HB69", "http://ga.gov/v/1"))
+
+
+def _case_sensitive_disk() -> bool:
+    """macOS disks ignore case: there "SJRes204" and "SJRES204" are one folder, so
+    the tests that need both run only where case matters (the Linux CI runner, or
+    a case-sensitive disk image locally)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "a").mkdir()
+        return not (Path(tmp) / "A").exists()
+
+
+CASE_SENSITIVE = _case_sensitive_disk()
+
+
+class VotesFindTheirBill(Nights):
+    """A vote is filed under the bill whose identifier matches ignoring case and
+    spaces. U.S. Senate roll calls name "SJRes 204", the bill scraper "SJRES 204":
+    109 placeholder folders in usa-119 on 2026-12-12, 14 votes in them and not in
+    their bill."""
+
+    def vote(self, bill_identifier, identifier="us-2026-upper-292", start="2026-12-03T23:27:00+00:00", yes=36):
+        return {"identifier": identifier, "motion_text": "On the Motion to Proceed", "start_date": start,
+                "result": "fail", "organization": UPPER, "legislative_session": "2026",
+                "bill_identifier": bill_identifier, "counts": [{"option": "yes", "value": yes}], "votes": []}
+
+    def folders(self):
+        bills = self.repo / "country:us" / "state:ga" / "sessions" / "2026" / "bills"
+        return sorted(os.listdir(bills))  # the names as written, whatever the disk does with case
+
+    def votes(self, folder):
+        path = self.bill_dir(folder) / "vote_event_logs.jsonl"
+        return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
+
+    def test_mixed_case_vote_goes_to_the_bill(self):
+        out = self.night(bill("SJRES 204"), votes=[self.vote("SJRes 204")])
+        self.assertEqual(self.folders(), ["SJRES204"])
+        [line] = self.votes("SJRES204")
+        self.assertEqual(line["vote_event"]["bill_identifier"], "SJRes 204")  # the scrape's own words, kept
+        self.assertFalse((self.bill_dir("SJRES204") / "placeholder.json").exists())
+        self.assertIn("1 vote(s) filed under a bill whose identifier differs only in case or spaces", out)
+
+    def test_spaces_are_ignored_too(self):
+        self.night(bill("HCONRES 14"), votes=[self.vote("H CON RES 14")])
+        self.assertEqual(self.folders(), ["HCONRES14"])
+        self.assertEqual(len(self.votes("HCONRES14")), 1)
+
+    def test_a_vote_with_no_bill_is_still_a_placeholder(self):
+        self.night(bill("SJRES 204"), votes=[self.vote("SJRes 999", identifier="us-2026-upper-300")])
+        self.assertEqual(self.folders(), ["SJRES204", "SJRes999"])
+        placeholder = json.loads((self.bill_dir("SJRes999") / "placeholder.json").read_text())
+        self.assertEqual(placeholder, {"identifier": "SJRes 999", "placeholder": True})
+        self.assertEqual(len(self.votes("SJRes999")), 1)
+        self.assertEqual(self.votes("SJRES204"), [])
+
+    def test_the_bills_own_spelling_and_the_mixed_case_one_are_one_vote_log(self):
+        # Votes naming the bill both ways on one night: one log, one call to the log
+        # rules, so the vote isn't logged twice.
+        self.night(bill("SJRES 204"), votes=[self.vote("SJRes 204"), self.vote("SJRES 204")])
+        self.assertEqual(self.folders(), ["SJRES204"])
+        self.assertEqual(len(self.votes("SJRES204")), 1)
+
+    def test_a_bill_new_tonight_gets_its_vote(self):
+        # Votes are filed after every bill of the scrape is written, whatever the
+        # order of the files.
+        self.night(bill("HB69"))
+        self.night(bill("HB69"), bill("SRES 12"), votes=[self.vote("SRes 12", identifier="us-2026-upper-5")])
+        self.assertEqual(self.folders(), ["HB69", "SRES12"])
+        self.assertEqual(len(self.votes("SRES12")), 1)
+
+    def test_the_next_night_adds_nothing(self):
+        self.night(bill("SJRES 204"), votes=[self.vote("SJRes 204")])
+        log = (self.bill_dir("SJRES204") / "vote_event_logs.jsonl").read_bytes()
+        self.night(bill("SJRES 204"), votes=[self.vote("SJRes 204")])
+        self.assertEqual((self.bill_dir("SJRES204") / "vote_event_logs.jsonl").read_bytes(), log)
+        self.assertEqual(self.folders(), ["SJRES204"])
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_two_bills_differing_only_in_case_are_never_merged(self):
+        self.night(bill("HB 1"), bill("Hb 1"), votes=[self.vote("hB 1", identifier="ga-1")])
+        self.assertEqual(self.folders(), ["HB1", "Hb1", "hB1"])
+        self.assertEqual(self.votes("HB1"), [])
+        self.assertEqual(self.votes("Hb1"), [])
+        self.assertEqual(len(self.votes("hB1")), 1)
+        self.assertTrue((self.bill_dir("hB1") / "placeholder.json").exists())
+        # An exact match is still an exact match.
+        self.night(bill("HB 1"), bill("Hb 1"), votes=[self.vote("Hb 1", identifier="ga-2")])
+        self.assertEqual(len(self.votes("Hb1")), 1)
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_after_the_fix_votes_go_to_the_bill_not_the_old_placeholder(self):
+        # usa-119 as it is: a placeholder folder from earlier nights beside the real
+        # bill. Tonight's votes go to the bill: one only the placeholder had (the 14),
+        # and one the bill has 12 h early (the 101; Congress's AM/PM fix), which is
+        # logged as a correction of the bill's line. The old folder holds no votes
+        # here, so the cleanup just removes it.
+        self.night(bill("SJRES 204"), votes=[self.vote("SJRES 204", identifier="us-2026-upper-286",
+                                                       start="2026-12-02T07:44:00+00:00")])
+        [early] = self.votes("SJRES204")
+        ghost = self.bill_dir("SJRes204")
+        ghost.mkdir()
+        (ghost / "placeholder.json").write_text(json.dumps({"identifier": "SJRes 204", "placeholder": True}))
+        self.night(bill("SJRES 204"), votes=[
+            self.vote("SJRes 204"),
+            self.vote("SJRes 204", identifier="us-2026-upper-286", start="2026-12-02T19:44:00+00:00"),
+        ])
+        lines = self.votes("SJRES204")
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(lines[1]["id"], early["id"])  # a correction keeps the id
+        self.assertEqual(lines[1]["vote_event"]["start_date"], "2026-12-02T19:44:00+00:00")
+        self.assertEqual(lines[2]["vote_event"]["identifier"], "us-2026-upper-292")
+        self.assertEqual(self.folders(), ["SJRES204"])
+
+    def tracking(self):
+        path = self.errors / "orphaned_placeholders_tracking.json"
+        return json.loads(path.read_text()) if path.exists() else None
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_a_vote_before_its_bill_is_folded_in_when_the_bill_comes(self):
+        # Night 1: a vote for "SJRes 999" and no bill, so a placeholder folder.
+        self.night(bill("HB69"), votes=[self.vote("SJRes 999")])
+        self.assertEqual(self.folders(), ["HB69", "SJRes999"])
+        self.assertEqual(list(self.tracking()), ["SJRes999"])
+        # Night 2: the bill comes, spelled "SJRES 999", and the vote again. One log,
+        # with the vote's first_seen from night 1; the placeholder folder is gone and
+        # no longer tracked as an orphan.
+        out = self.night(bill("HB69"), bill("SJRES 999"), votes=[self.vote("SJRes 999")])
+        self.assertEqual(self.folders(), ["HB69", "SJRES999"])
+        [line] = self.votes("SJRES999")
+        self.assertEqual(line["first_seen"], NIGHTS[0])
+        self.assertEqual(self.tracking(), {})
+        self.assertIn("Folded SJRes999 into SJRES999", out)
+        # Night 3: nothing changes.
+        before = self.snapshot()
+        self.night(bill("HB69"), bill("SJRES 999"), votes=[self.vote("SJRes 999")])
+        self.assertEqual(self.snapshot(), before)
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_a_vote_only_the_placeholder_has_is_moved_with_its_first_seen(self):
+        self.night(bill("HB69"), votes=[self.vote("SJRes 999")])
+        ghost_line = self.votes("SJRes999")[0]
+        self.night(bill("HB69"), bill("SJRES 999"))  # the vote isn't in tonight's scrape
+        self.assertEqual(self.folders(), ["HB69", "SJRES999"])
+        self.assertEqual(self.votes("SJRES999"), [ghost_line])
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_a_vote_that_changed_tonight_keeps_tonights_version(self):
+        self.night(bill("HB69"), votes=[self.vote("SJRes 999", yes=36)])
+        self.night(bill("HB69"), bill("SJRES 999"), votes=[self.vote("SJRes 999", yes=37)])
+        [line] = self.votes("SJRES999")
+        self.assertEqual(line["vote_event"]["counts"], [{"option": "yes", "value": 37}])
+        self.assertEqual(line["first_seen"], NIGHTS[1])  # a correction is news
+        self.assertEqual(self.folders(), ["HB69", "SJRES999"])
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_a_newer_version_in_the_placeholder_is_appended_as_a_correction(self):
+        # The bill's spelling had the vote first; later nights put a corrected version
+        # in a placeholder folder (usa-119 before this fix).
+        self.night(bill("SJRES 999"), votes=[self.vote("SJRES 999", yes=36)])
+        [old] = self.votes("SJRES999")
+        ghost = self.bill_dir("SJRes999")
+        ghost.mkdir()
+        (ghost / "placeholder.json").write_text(json.dumps({"identifier": "SJRes 999", "placeholder": True}))
+        newer = {**old, "id": "x", "first_seen": NIGHTS[1],
+                 "vote_event": {**old["vote_event"], "counts": [{"option": "yes", "value": 37}]}}
+        (ghost / "vote_event_logs.jsonl").write_text(json.dumps(newer) + "\n")
+        self.night(bill("SJRES 999"))
+        lines = self.votes("SJRES999")
+        self.assertEqual(lines[0], old)
+        self.assertEqual(lines[1], {**newer, "id": old["id"]})
+        self.assertEqual(self.folders(), ["SJRES999"])
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_a_placeholder_with_other_files_is_left(self):
+        self.night(bill("HB69"), votes=[self.vote("SJRes 999")])
+        (self.bill_dir("SJRes999") / "notes.txt").write_text("?")
+        out = self.night(bill("HB69"), bill("SJRES 999"), votes=[self.vote("SJRes 999")])
+        self.assertEqual(self.folders(), ["HB69", "SJRES999", "SJRes999"])
+        self.assertIn("SJRes999 matches SJRES999 but holds other files", out)
+        self.assertEqual(list(self.tracking()), ["SJRes999"])
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_an_ambiguous_placeholder_stays_an_orphan(self):
+        self.night(bill("HB 1"), bill("Hb 1"), votes=[self.vote("hB 1", identifier="ga-1")])
+        self.night(bill("HB 1"), bill("Hb 1"))
+        self.assertEqual(self.folders(), ["HB1", "Hb1", "hB1"])
+        self.assertEqual(self.tracking()["hB1"]["occurrence_count"], 2)
 
 
 if __name__ == "__main__":

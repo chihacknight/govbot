@@ -466,6 +466,47 @@ def _find_vote(existing: list[dict[str, Any]], vote: dict[str, Any]) -> Optional
     return None
 
 
+def vote_key_finding(
+    existing: list[dict[str, Any]],
+    vote: dict[str, Any],
+    match: Optional[dict[str, Any]],
+    tonight_keys: frozenset = frozenset(),
+) -> Optional[dict[str, Any]]:
+    """A sign that a state's dedupe_key stopped meaning one roll call, or None. `match` is
+    what _find_vote found for `vote` in `existing`; `tonight_keys` are the keys in tonight's
+    scrape of the bill. Two signs, each seen once (the next night the key matches its own line):
+    - "renamed_key": a new key of the same form as a logged one, on an identical vote, and
+      the old key is gone from tonight's scrape. The scraper renamed its keys on the same
+      website (http to https, a path change), and readers would read the vote twice
+      (different keys of one form are two votes). Two real votes with identical substance
+      would both be in tonight's scrape, so they are not taken for a rename.
+    - "key_names_another_vote": the key matched a logged vote of another day, motion and
+      counts. The key is a place in a list that moved (CA's "#6"; NY's holds "Vote N", the
+      vote's place among the day's), and the correction merges two votes. A move within
+      one day is not caught: a same-day motion and count change is also how real
+      corrections look (IL renamed motions, NY fixed member lists).
+    """
+    key = _dedupe_key(vote)
+    if not key:
+        return None
+    if match is None:
+        substance = vote_substance(vote)
+        for line in existing:
+            other = line.get("vote_event") or {}
+            other_key = _dedupe_key(other)
+            if other_key and other_key != key and other_key not in tonight_keys \
+                    and _key_form(other_key) == _key_form(key) and vote_substance(other) == substance:
+                return {"kind": "renamed_key", "id": line.get("id"), "old_key": other_key, "new_key": key}
+        return None
+    other = match.get("vote_event") or {}
+    day = lambda v: str(v.get("start_date") or "")[:10]
+    counts = lambda v: sorted(json.dumps(c, sort_keys=True) for c in v.get("counts") or [])
+    if _dedupe_key(other) == key and day(other) != day(vote) and _squash(other.get("motion_text")) != _squash(vote.get("motion_text")) and counts(other) != counts(vote):
+        return {"kind": "key_names_another_vote", "id": match.get("id"), "key": key,
+                "was": f"{day(other)} {_squash(other.get('motion_text'))}", "now": f"{day(vote)} {_squash(vote.get('motion_text'))}"}
+    return None
+
+
 def _vote_identity(vote: dict[str, Any]) -> Optional[tuple]:
     key = _dedupe_key(vote)
     if key:
@@ -510,23 +551,33 @@ def read_votes(path: Union[str, Path]) -> list[dict[str, Any]]:
     return votes
 
 
-def append_votes(bill_dir: Union[str, Path], new_lines: Iterable[dict[str, Any]], state: Optional[str] = None) -> int:
+def append_votes(
+    bill_dir: Union[str, Path],
+    new_lines: Iterable[dict[str, Any]],
+    state: Optional[str] = None,
+    findings: Optional[list[dict[str, Any]]] = None,
+) -> int:
     """Append new votes and corrections to the bill's vote_event_logs.jsonl.
 
     `new_lines` is every vote tonight's scrape holds for the bill, in one call
     (see select_new_votes for why). A vote whose last line matches tonight's
     scrape is skipped; one that changed is appended again under the same id (a
-    correction). Returns how many lines were added.
+    correction). Returns how many lines were added. Signs that a dedupe_key changed
+    meaning (vote_key_finding) go to `findings` when given.
     """
-    return _append_votes_at(Path(bill_dir) / VOTE_EVENT_LOG_FILE, new_lines, state=state)
+    return _append_votes_at(Path(bill_dir) / VOTE_EVENT_LOG_FILE, new_lines, state=state, findings=findings)
 
 
 def _append_votes_at(
-    path: Path, new_lines: Iterable[dict[str, Any]], keep_order: bool = False, state: Optional[str] = None
+    path: Path,
+    new_lines: Iterable[dict[str, Any]],
+    keep_order: bool = False,
+    state: Optional[str] = None,
+    findings: Optional[list[dict[str, Any]]] = None,
 ) -> int:
     existing = read_lines(path)
     taken = {line.get("id") for line in existing}
-    to_add = select_new_votes(existing, taken, new_lines, state)
+    to_add = select_new_votes(existing, taken, new_lines, state, findings=findings)
     _append(path, to_add, "vote_event", keep_order)
     return len(to_add)
 
@@ -582,6 +633,7 @@ def select_new_votes(
     new_lines: Iterable[dict[str, Any]],
     state: Optional[str] = None,
     skipped: Optional[list[dict[str, Any]]] = None,
+    findings: Optional[list[dict[str, Any]]] = None,
 ) -> list[dict[str, Any]]:
     """The lines of `new_lines` that are new votes or corrections of a vote in
     `existing` (the file's lines, in file order). `new_lines` is everything one
@@ -599,16 +651,22 @@ def select_new_votes(
        matches an earlier one: a real revert (DE SB 315 pass -> fail -> pass).
        Only one correction per vote per night.
     A version `SCRAPER_FAILURES[state]` flags is treated as not scraped; those go
-    to `skipped` when given."""
+    to `skipped` when given. Signs that a dedupe_key changed meaning
+    (vote_key_finding) go to `findings`, with the bill, when given."""
     new_lines = list(new_lines)
     test = SCRAPER_FAILURES.get(state or "")
     # Which logged vote each of tonight's versions is, and tonight's substances.
     tonight = [(_find_vote(existing, l["vote_event"]), vote_substance(l["vote_event"])) for l in new_lines]
+    tonight_keys = frozenset(_dedupe_key(l["vote_event"]) for l in new_lines) - {""}
     to_add: list[dict[str, Any]] = []
     for line in new_lines:
         vote = line["vote_event"]
         lines = existing + to_add
         match = _find_vote(lines, vote)
+        if findings is not None:
+            finding = vote_key_finding(lines, vote, match, tonight_keys)
+            if finding is not None:
+                findings.append({**finding, "bill": line.get("bill_id")})
         last = None
         if match is not None:
             last = next(l for l in reversed(lines) if l.get("id") == match["id"])

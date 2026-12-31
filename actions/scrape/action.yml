@@ -101,6 +101,37 @@ runs:
         restore-keys: |
           cache-scrapes-${{ inputs.state }}-${{ steps.cache-stamp.outputs.day }}-
 
+    # Our patched images (ghcr.io/govbot-openstates-scrapers/openstates-scrapers, pinned by
+    # digest in jurisdictions.yml) are a private package, so pulling one needs a login.
+    # Two things must be in place for it to work:
+    #   1. the workflow grants `packages: read` (the scrape templates do), and
+    #   2. this scraper repo has the Read role under the package's "Manage Actions access"
+    #      (package settings on GitHub; set by hand per repo, there is no API for it).
+    # The login goes into a config folder of this job's own (DOCKER_CONFIG under
+    # RUNNER_TEMP), not the runner's ~/.docker: on Ida the job's token never touches her
+    # own Docker settings, and the folder is deleted at the end of the action. A failed
+    # login is a warning, not a failure: scrape.sh already tolerates a failed pull and
+    # runs a cached copy of the image if the runner has one (that is how MA ran on Ida
+    # before this step existed); with no cached copy the scrape itself fails visibly.
+    # Every other image (openstates/scrapers on Docker Hub) skips this step.
+    - name: Log in to ghcr.io (our patched images only)
+      if: inputs.use-scrape-cache != 'true' && startsWith(inputs.docker-image, 'ghcr.io/')
+      shell: bash
+      env:
+        GHCR_TOKEN: ${{ inputs.github-token }}
+      run: |
+        set -euo pipefail
+        DOCKER_CONFIG="${RUNNER_TEMP}/docker-config-ghcr"
+        mkdir -p "${DOCKER_CONFIG}"
+        chmod 700 "${DOCKER_CONFIG}"
+        echo "DOCKER_CONFIG=${DOCKER_CONFIG}" >> "${GITHUB_ENV}"
+        export DOCKER_CONFIG
+        if printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin; then
+          echo "✅ Logged in to ghcr.io for ${GITHUB_REPOSITORY}"
+        else
+          echo "::warning title=ghcr login failed::${GITHUB_REPOSITORY} could not log in to ghcr.io. It needs packages: read in its workflow and the Read role in the package's Manage Actions access. The scrape will use a cached copy of the image if this runner has one."
+        fi
+
     - name: Scrape data with Docker (resilient)
       if: inputs.use-scrape-cache != 'true'
       shell: bash
@@ -710,3 +741,10 @@ runs:
         path: ${{ github.workspace }}/audit-summary.json
         retention-days: 30
         if-no-files-found: warn
+
+    # Remove this job's ghcr login (see "Log in to ghcr.io"). Runs even after a failed
+    # step, so a self-hosted runner never keeps the job's token on disk.
+    - name: Remove the ghcr login
+      if: always() && startsWith(inputs.docker-image, 'ghcr.io/')
+      shell: bash
+      run: rm -rf "${RUNNER_TEMP}/docker-config-ghcr"

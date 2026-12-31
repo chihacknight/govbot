@@ -15,7 +15,7 @@ this run still had fallback bills, so no flatline. The gap: a per-run
 failure masked by a successful fallback was invisible everywhere except the
 raw Action log.
 
-Two checks, run nightly for every CURRENTLY ACTIVE (non-paused) state --
+Three checks, run nightly for every CURRENTLY ACTIVE (non-paused) state --
 paused states have no fresh runs to check, so including them would only add
 stale noise:
 
@@ -54,6 +54,14 @@ actions/scrape-maps/), hence the explicit
 pipeline-manager is reading its config (jurisdictions.yml)
 for the active/paused state list, via the relative path below, not shared
 ownership of any file here.
+
+  3. Vote keys: the formatter's findings that a state's vote `dedupe_key` stopped
+     meaning one roll call (keys renamed on the same website, or a key that now names
+     another vote: actions/format/utils/bill_guards.py guard (d)). Readers count votes
+     by dedupe_key, so either one miscounts votes until the rule learns the new keys.
+     Read from every session's data repo (manual ones too: IL's runs are started by
+     hand) and every running old repo, from the committed
+     `.windycivi/errors/vote_key_changes.json`; findings from the last 2 nights.
 
 Usage: python3 daily-scraper-error-digest.py [--report-file path.md]
 """
@@ -98,6 +106,9 @@ BENIGN_FAILURE_PREFIXES = ("NONE", "S1_", "S2_")
 # Deliberately generous -- the point is to catch a run that's stuck, not to
 # police normal multi-hour scrapes (today's usa run alone took 2h22m).
 STUCK_RUN_HOURS = 20
+
+# Written by the formatter (actions/format/utils/bill_guards.py, guard (d)), kept 7 nights.
+VOTE_KEY_FILE = ".windycivi/errors/vote_key_changes.json"
 
 
 def fetch_raw_json(org: str, repo: str, path: str) -> dict | None:
@@ -198,6 +209,38 @@ def check_failure_signal(scraper: str, now: datetime) -> dict | None:
     }
 
 
+def check_vote_keys(data_repo: str, now: datetime) -> dict | None:
+    """The last 2 nights' vote key findings in a data repo: {"kinds": {kind: n}, "example": entry}."""
+    org, repo = data_repo.split("/", 1)
+    entries = fetch_raw_json(org, repo, VOTE_KEY_FILE)
+    if not isinstance(entries, list):
+        return None
+    recent = []
+    for e in entries:
+        try:
+            night = datetime.fromisoformat(str(e["night"])[:10]).date()
+        except (TypeError, KeyError, ValueError):
+            continue
+        if (now.date() - night).days <= 2:
+            recent.append(e)
+    if not recent:
+        return None
+    kinds: dict[str, int] = {}
+    for e in recent:
+        # The formatter keeps 50 per kind per night and counts the rest in a "more" entry.
+        n = e.get("more") if isinstance(e.get("more"), int) else 1
+        kinds[str(e.get("kind"))] = kinds.get(str(e.get("kind")), 0) + n
+    example = next((e for e in recent if "more" not in e), recent[0])
+    return {"kinds": kinds, "example": example}
+
+
+def load_data_repos() -> list[tuple[str, str]]:
+    """[(label, owner/data-repo)] the formatter writes to: every session pair's, whatever
+    its schedule (IL 104th is manual), and each running old repo's."""
+    return sorted((r["label"], r["data"]) for code, repos in state_repos().items() for r in repos
+                  if r["data"] and (r["label"] != code or r["running"]))
+
+
 def check_runner_signal(scraper: str, now: datetime) -> dict | None:
     url = (
         f"{GITHUB_API}/repos/{scraper}/actions/workflows/"
@@ -239,6 +282,7 @@ def main():
 
     failure_findings = {}
     runner_findings = {}
+    vote_key_findings = {}
 
     for i, (code, scraper) in enumerate(active_scrapers, 1):
         print(f"[{i}/{len(active_scrapers)}] {code} ({scraper})...", file=sys.stderr)
@@ -248,6 +292,12 @@ def main():
         runner_issue = check_runner_signal(scraper, now)
         if runner_issue:
             runner_findings[code] = runner_issue
+
+    data_repos = load_data_repos()
+    for label, data_repo in data_repos:
+        keys = check_vote_keys(data_repo, now)
+        if keys:
+            vote_key_findings[label] = keys
 
     lines = [f"# Daily scraper-error digest -- {today_str}", ""]
     labels = [code for code, _ in active_scrapers]
@@ -272,6 +322,22 @@ def main():
                 lines.append(f"- 🕐 **{code}**: still `{d['status']}` after {d['hours_running']}h -- {d['html_url']}")
             else:
                 lines.append(f"- ❌ **{code}**: {d['conclusion']} -- {d['html_url']}")
+    else:
+        lines.append("None.")
+    lines.append("")
+
+    lines.append(f"## Vote keys that changed meaning ({len(vote_key_findings)})")
+    lines.append("")
+    lines.append(f"Read from {len(data_repos)} data repos (every session's, manual ones too).")
+    lines.append("")
+    if vote_key_findings:
+        for code, d in sorted(vote_key_findings.items()):
+            kinds = ", ".join(f"{n} {kind}" for kind, n in sorted(d["kinds"].items()))
+            e = d["example"]
+            lines.append(f"- 🔑 **{code}**: {kinds}; e.g. {e.get('bill')} `{e.get('id')}` "
+                         f"({e.get('old_key') or e.get('was')} -> {e.get('new_key') or e.get('now')})")
+        lines.append("  - Teach the vote rule (`_find_vote` / `logs_jsonl.rs` `vote_identity`) the new keys, "
+                     "and check `.windycivi/errors/vote_key_changes.json` in the data repo.")
     else:
         lines.append("None.")
     lines.append("")

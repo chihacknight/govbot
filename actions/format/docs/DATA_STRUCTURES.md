@@ -203,6 +203,7 @@ The primary data structure for all bills. Includes all bill information plus pro
   ],
   "_processing": {
     "logs_latest_update": "ISO 8601 datetime",
+    "content_latest_update": "ISO 8601 datetime (optional)",
     "text_extraction_latest_update": "ISO 8601 datetime (optional)"
   }
 }
@@ -382,7 +383,11 @@ a roll call; IL's is the roll call's PDF), the same key; two different keys of o
 or neither a URL) are two votes (IL HB 4340: two committee roll call PDFs on one day with
 equal counts), while a key that changed form is a rename (NC moved `[H]-285` to the
 transcript's URL) and the other rules decide. CA's key is the vote's
-place on the bill's page (`#0`, `#1`...), which moves, so it is not used. Otherwise the same
+place on the bill's page (`#0`, `#1`...), which moves, so it is not used. NY's holds
+"Vote N", the vote's place among the day's votes, and could move the same way (not seen
+yet). The writer notes both risks, a key renamed on the same website (which the rule would
+split) and a key that now names another vote, in `.windycivi/errors/vote_key_changes.json`
+for the daily digest. Otherwise the same
 roll-call `identifier`, day and motion when both have an identifier (the identifier alone
 isn't enough: VA puts the bill's document number on every procedural entry, MT gives a
 committee vote and the floor vote one id; the day, not the time, since Congress corrected a
@@ -673,12 +678,18 @@ All processed data includes `_processing` fields to track when updates occurred.
 {
   "_processing": {
     "logs_latest_update": "ISO 8601 datetime",
+    "content_latest_update": "ISO 8601 datetime (optional)",
     "text_extraction_latest_update": "ISO 8601 datetime (optional)"
   }
 }
 ```
 
 - **logs_latest_update**: When log files were last created/updated
+- **content_latest_update**: The last night a field the substance builder reads (title, other_titles, subject,
+  abstracts, citations, versions, documents) changed from the bill as it was before the night's run, with or
+  without a new action (other_titles compared without regard to order). Absent until one does. Extract
+  rebuilds the bill's `substance.jsonl` when it differs from `text_extraction_from_content_update`, the one it
+  recorded at the bill's last extraction
 - **text_extraction_latest_update**: When bill text was last extracted
 
 ### Action-Level Processing
