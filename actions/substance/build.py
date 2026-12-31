@@ -485,6 +485,18 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             s = spec["source"]
             add(line(bill_key, s, rows[s], id=f"{s}:subject", status="have", label=spec["label"], by_settings=True, read_from="data",
                      how="copied", items=list(val), not_checked=["not_compared_with_state"]))
+        elif fname == "citations":
+            # one line: the bill's cites, each once (NY repeats them once per print), in the order given; `types`
+            # keeps only those citation_types (e.g. ["proposed"]: the laws a bill would change, not a chapter law)
+            s = spec["source"]
+            kept = [c for c in val if isinstance(c, dict) and (c.get("citation") or "").strip()
+                    and ("types" not in spec or c.get("citation_type") in spec["types"])]
+            cites = list(dict.fromkeys(c["citation"].strip() for c in kept))
+            if cites:
+                pubs = sorted({c["publication"] for c in kept if c.get("publication")})  # of the cites kept only
+                add(line(bill_key, s, rows[s], id=f"{s}:citations", status="have", label=spec["label"], by_settings=True,
+                         read_from="data", how="copied", items=cites, not_checked=["not_compared_with_state"],
+                         state_note="; ".join(x for x in (spec.get("note"), ("published in " + ", ".join(pubs)) if pubs else None) if x) or None))
         elif fname == "abstracts":
             for i, a in enumerate(val):
                 sp = spec.get("by_note", {}).get(a.get("note", ""), spec) if "by_note" in spec else spec
