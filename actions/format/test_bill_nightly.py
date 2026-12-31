@@ -470,7 +470,7 @@ class VotesFindTheirBill(Nights):
 
     def votes(self, folder):
         path = self.bill_dir(folder) / "vote_event_logs.jsonl"
-        return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
+        return [json.loads(l) for l in path.read_text(encoding="utf-8").split("\n") if l] if path.exists() else []
 
     def test_mixed_case_vote_goes_to_the_bill(self):
         out = self.night(bill("SJRES 204"), votes=[self.vote("SJRes 204")])
@@ -609,6 +609,44 @@ class VotesFindTheirBill(Nights):
         self.assertEqual(lines[0], old)
         self.assertEqual(lines[1], {**newer, "id": old["id"]})
         self.assertEqual(self.folders(), ["SJRES999"])
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_a_line_break_character_in_a_vote_is_not_a_new_line(self):
+        # U+2028, U+2029 and U+0085 are written as they are, and str.splitlines() splits
+        # on them: the night the bill came, the format stopped, and again every night.
+        for n, char in enumerate("\u2028\u2029\u0085"):
+            vote = {**self.vote(f"SJRes {n}"), "motion_text": f"On the Motion{char}to Proceed"}
+            self.night(bill("HB69"), votes=[vote])
+            [ghost] = self.votes(f"SJRes{n}")
+            self.night(bill("HB69"), bill(f"SJRES {n}"), votes=[vote])
+            [line] = self.votes(f"SJRES{n}")
+            self.assertEqual(line["first_seen"], ghost["first_seen"])
+            self.assertEqual(line["vote_event"]["motion_text"], vote["motion_text"])
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_a_vote_corrected_in_the_placeholder_keeps_one_id(self):
+        # Logged on night 1, corrected on night 2; the bill comes on night 3 without it.
+        self.night(bill("HB69"), votes=[self.vote("SJRes 999", yes=36)])
+        self.night(bill("HB69"), votes=[self.vote("SJRes 999", yes=37)])
+        ghost_lines = self.votes("SJRes999")
+        self.assertEqual(len({line["id"] for line in ghost_lines}), 1)
+        self.assertEqual(len(ghost_lines), 2)
+        self.night(bill("HB69"), bill("SJRES 999"))
+        self.assertEqual(self.votes("SJRES999"), ghost_lines)
+
+    @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
+    def test_a_corrected_vote_whose_id_the_bill_uses_gets_one_new_id(self):
+        # The id is the vote's time and result, so another vote of the bill can have it.
+        self.night(bill("HB69"), votes=[self.vote("SJRes 999", yes=36)])
+        self.night(bill("HB69"), votes=[self.vote("SJRes 999", yes=37)])
+        ghost_id = self.votes("SJRes999")[0]["id"]
+        other = {**self.vote("SJRES 999", identifier="us-2026-upper-300", yes=50), "motion_text": "On Passage"}
+        self.night(bill("HB69"), bill("SJRES 999"), votes=[other])
+        lines = self.votes("SJRES999")
+        self.assertEqual([line["vote_event"]["counts"][0]["value"] for line in lines], [50, 36, 37])
+        self.assertEqual(lines[0]["id"], ghost_id)
+        self.assertEqual(lines[1]["id"], lines[2]["id"])
+        self.assertNotEqual(lines[1]["id"], ghost_id)
 
     @unittest.skipUnless(CASE_SENSITIVE, "needs a disk where case matters")
     def test_a_placeholder_with_other_files_is_left(self):

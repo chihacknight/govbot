@@ -815,7 +815,7 @@ def legacy_jsonl_to_lines(
     file, so its id is the filename the old writer would have given it.
     """
     try:
-        raw_lines = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+        raw_lines = read_lines(path)
     except Exception:
         return None
     out = []
