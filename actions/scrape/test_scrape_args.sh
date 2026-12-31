@@ -13,7 +13,15 @@ mkdir -p "$TMP/bin"
 cat > "$TMP/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 # fake docker: `pull` succeeds; `run` logs its arguments after the image name.
-[ "$1" = "pull" ] && exit 0
+# FAKE_PULL=refused: every pull is refused, as ghcr.io does without the Read role.
+# FAKE_IMAGE=cached: the image is already on this machine.
+refused() { echo "Error response from daemon: Head \"https://ghcr.io/v2/x/manifests/y\": denied" >&2; }
+case "$1" in
+  pull) [ "${FAKE_PULL:-}" = refused ] && { refused; exit 1; }; exit 0 ;;
+  image) [ "${FAKE_PULL:-}" != refused ] || [ "${FAKE_IMAGE:-}" = cached ]; exit ;;
+esac
+# `run` pulls an image that isn't here by itself, and is refused the same way.
+[ "${FAKE_PULL:-}" = refused ] && [ "${FAKE_IMAGE:-}" != cached ] && { refused; exit 125; }
 shift  # run
 host_data=""; args=()
 while [ $# -gt 0 ]; do
@@ -55,9 +63,12 @@ if [ "$has_votes" = yes ]; then
   echo "  objects:"
   echo "    vote_event: 5"
 fi
-exit 0
+exit "${FAKE_RUN_EXIT:-0}"
 FAKE
 chmod +x "$TMP/bin/docker"
+# No 20 s wait between attempts; the auto-save's own sleeps stay real.
+printf '#!/usr/bin/env bash\n[ "$1" = 20 ] || exec /bin/sleep "$@"\n' > "$TMP/bin/sleep"
+chmod +x "$TMP/bin/sleep"
 
 run_case() {  # <name> <state> <session> <scrapers> -> sets RC, ARGS, SUMMARY
   local d="$TMP/$1"; mkdir -p "$d/work" "$d/out"
@@ -142,6 +153,47 @@ expect "docker args" "$ARGS" "va bills --scrape --fastmode"
 echo "VA with a session and its csv_bills scraper (jurisdictions.yml)"
 run_case va-2027 va 2027 "csv_bills"
 expect "docker args" "$ARGS" "va csv_bills session=2027 --scrape --fastmode"
+
+# The last word on whether the job is red: action.yml's own step, run on a case's results
+# with the nightly release's older data in place, as the steps before it leave it.
+awk '/- name: Fail action if scrape failed/ { on = 1; next }
+     on && /^    - name:/ { exit }
+     on && body { sub(/^        /, ""); print }
+     on && /^      run: \|/ { body = 1 }' "$HERE/action.yml" |
+  sed 's/\${{ inputs.state }}/ma/g' > "$TMP/fail_step.sh"
+job_result() {  # <case name> -> green or red
+  local d="$TMP/$1"
+  [ -f "$d/out/scrape-snapshot-nightly.tgz" ] || echo "older data" > "$d/out/scrape-snapshot-nightly.tgz"
+  if env GITHUB_WORKSPACE="$d/out" bash "$TMP/fail_step.sh" > "$d/fail_step.log" 2>&1; then echo green; else echo red; fi
+}
+expect "the step was found in action.yml" "$(grep -c 'exit 1' "$TMP/fail_step.sh" | sed 's/^[1-9][0-9]*$/yes/')" yes
+
+echo "the image can't be pulled and isn't on this machine: no scrape ran, so the job is red"
+export FAKE_PULL=refused
+run_case no-image ma 194th "bills votes"
+expect "exit 1" "$RC" 1
+expect "no scrape" "$ARGS" ""
+expect "failure type" "$(jq -r .failure_type "$SUMMARY")" "I1_NO_IMAGE"
+expect "the reason is in the summary" "$(jq -r .error_summary "$SUMMARY" | grep -c 'could not pull openstates/scrapers:latest.*denied')" 1
+expect "not called a block by the state's site" "$(jq -r .is_active_block "$SUMMARY")" false
+expect "job, with the nightly release's older data" "$(job_result no-image)" red
+
+echo "the image can't be pulled but is on this machine: it is used (MA on Ida, before the login)"
+export FAKE_IMAGE=cached
+run_case cached-image ma 194th "bills votes"
+unset FAKE_PULL FAKE_IMAGE
+expect "exit 0" "$RC" 0
+expect "one scrape" "$ARGS" "ma bills session=194th votes session=194th --scrape --fastmode"
+expect "failure type" "$(jq -r .failure_type "$SUMMARY")" "NONE"
+expect "a warning says so" "$(grep -c '^::warning.*could not pull' "$TMP/cached-image/stdout.log")" 1
+expect "job" "$(job_result cached-image)" green
+
+echo "a failed scrape with the image in hand still falls back to older data"
+export FAKE_BILLS=0 FAKE_RUN_EXIT=1
+run_case scrape-failed ma 194th ""
+unset FAKE_BILLS FAKE_RUN_EXIT
+expect "exit 1" "$RC" 1
+expect "job" "$(job_result scrape-failed)" green
 
 echo "unsafe values are refused before docker runs"
 run_case bad-session tx '90R;rm -rf /' ""

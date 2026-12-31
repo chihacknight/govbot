@@ -220,8 +220,25 @@ fi
 
 for i in 1 2 3; do
   echo "::group::📥 docker pull ${DOCKER_IMAGE}"
-  docker pull ${DOCKER_IMAGE} || true
+  PULL_LOG="_working/docker-pull.log"
+  if docker pull ${DOCKER_IMAGE} 2>&1 | tee "$PULL_LOG"; then PULLED=true; else PULLED=false; fi
   echo "::endgroup::"
+  # A failed pull is fine when the image is already on this machine (that is how MA ran on
+  # Ida before the ghcr.io login). Without it nothing can run: say why, and let the job go
+  # red (action.yml) rather than pass on the nightly release's older data.
+  FAILURE_TYPE_OVERRIDE=""
+  if [ "$PULLED" = "false" ]; then
+    # The reason without the registry URL, which would push it out of the 200-character summary.
+    PULL_ERROR="could not pull ${DOCKER_IMAGE%%@*}: $(tail -n 1 "$PULL_LOG" | sed 's/Head "[^"]*": //')"
+    if docker image inspect ${DOCKER_IMAGE} >/dev/null 2>&1; then
+      echo "::warning title=docker pull failed::${PULL_ERROR}. Using the copy already on this machine."
+    else
+      FAILURE_TYPE_OVERRIDE="I1_NO_IMAGE"
+      echo "ERROR: ${PULL_ERROR}" | tee -a "$SCRAPE_LOG"
+      sleep 20
+      continue
+    fi
+  fi
   if docker run \
       --dns 8.8.8.8 --dns 1.1.1.1 \
       -v "$(pwd)/_working/_data":/opt/openstates/openstates/_data \

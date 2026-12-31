@@ -497,6 +497,13 @@ runs:
           exit 0
         fi
 
+        # The scraper's Docker image couldn't be pulled and wasn't on the runner: no scrape
+        # ran at all, and none will until that is fixed, so older data must not hide it.
+        if [ "$FAILURE_TYPE" = "I1_NO_IMAGE" ]; then
+          echo "::error::${{ inputs.state }} was not scraped: no Docker image ($FAILURE_TYPE$ERROR_SUFFIX). For a ghcr.io image, check this repo's Read role under the package's Manage Actions access."
+          exit 1
+        fi
+
         # Out of session (S1, S2): benign, no alert needed.
         if [[ "$FAILURE_TYPE" == S1_* ]] || [[ "$FAILURE_TYPE" == S2_* ]]; then
           echo "ℹ️ Legislature out of session ($FAILURE_TYPE) — using fallback data"
