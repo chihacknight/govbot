@@ -155,7 +155,23 @@ def safe_filename(url, note, ext):
     if v:
         name, e = fn.rsplit(".", 1)
         fn = f"{name}_{v}.{e}"
-    return fn
+    return cap_filename(fn)
+
+
+NAME_MAX, TEXT_SUFFIX = 255, "_extracted.txt"
+
+
+def cap_filename(fn):
+    """Same as actions/extract/utils/text_extraction.py cap_filename: a name too long for the filesystem (it or
+    its extracted text's name over NAME_MAX bytes) is cut, with 12 hex digits of its sha256; others are kept."""
+    name, dot, ext = fn.rpartition(".")
+    if not dot:
+        name, ext = fn, ""
+    if len((name + TEXT_SUFFIX).encode("utf-8")) <= NAME_MAX and len(fn.encode("utf-8")) <= NAME_MAX:
+        return fn
+    tag = "_" + hashlib.sha256(fn.encode("utf-8")).hexdigest()[:12]
+    room = NAME_MAX - max(len(TEXT_SUFFIX), len(dot + ext)) - len(tag)
+    return f"{name.encode('utf-8')[:room].decode('utf-8', 'ignore')}{tag}{dot}{ext}"
 
 
 def text_name(fn, ext):

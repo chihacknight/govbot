@@ -4,6 +4,7 @@ Text extraction orchestrator - coordinates extraction from XML, HTML, and PDF fi
 This module imports specialized extractors and provides high-level orchestration functions.
 """
 
+import hashlib
 import re
 import time
 import random
@@ -59,7 +60,28 @@ def create_safe_filename(
         name, ext = filename.rsplit(".", 1)
         filename = f"{name}_{safe_version}.{ext}"
 
-    return filename
+    return cap_filename(filename)
+
+
+# A file name's limit on every filesystem extract runs on (NAME_MAX), in bytes. The extracted text's name is the
+# original's with "_extracted.txt" in place of ".<ext>", so that one is the longer.
+NAME_MAX = 255
+TEXT_SUFFIX = "_extracted.txt"
+
+
+def cap_filename(filename: str) -> str:
+    """The name as it is if it and its extracted text's name fit in NAME_MAX bytes (so every file already held
+    keeps its name); else its stem cut to fit, with '_' and 12 hex digits of the full name's sha256, so two long
+    names that share a start stay apart. Same as actions/substance/build.py cap_filename."""
+    name, dot, ext = filename.rpartition(".")
+    if not dot:
+        name, ext = filename, ""
+    if len((name + TEXT_SUFFIX).encode("utf-8")) <= NAME_MAX and len(filename.encode("utf-8")) <= NAME_MAX:
+        return filename
+    tag = "_" + hashlib.sha256(filename.encode("utf-8")).hexdigest()[:12]
+    room = NAME_MAX - max(len(TEXT_SUFFIX), len(dot + ext)) - len(tag)
+    stem = name.encode("utf-8")[:room].decode("utf-8", "ignore")
+    return f"{stem}{tag}{dot}{ext}"
 
 
 def download_congress_gov_content(url: str) -> bytes:
