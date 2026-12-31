@@ -280,7 +280,7 @@
     "source": "state_statutes",
     "label": "statutes it codifies",
     "types": ["final"],
-    "note": "the New Jersey Statutes sections an enacted law is codified at (enacted bills only)"
+    "note": "the New Jersey Statutes sections an enacted law is codified at (enacted bills only). Some lists are partial: the Legislature ends them with 'et al', and the full text is in metadata.json's extras.codification"
    }
   },
   "version_sources": [],
