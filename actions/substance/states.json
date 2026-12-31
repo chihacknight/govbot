@@ -201,6 +201,15 @@
    "other_titles": {
     "source": "state_title",
     "label": "official title"
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "legislative subjects (CRS)"
+   },
+   "abstracts": {
+    "source": "state_summary",
+    "label": "CRS summary",
+    "label_from_note": true
    }
   },
   "version_sources": [],
