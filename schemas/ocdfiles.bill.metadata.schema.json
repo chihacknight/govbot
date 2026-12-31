@@ -166,7 +166,7 @@
         },
         "substance_rebuild": {
           "type": "string",
-          "description": "Two-branch repos: the rebuild token(s) from states.json this bill's substance.jsonl was last built under ('all:<token> <state>:<token>', those set); extract rebuilds the bill when this run's differs"
+          "description": "Two-branch repos: the rebuild token(s) from states.json this bill's substance.jsonl was last built under ('all:<token> <state>:<token>', those set; a session's own token as '<state>/<session>:<token>'); extract rebuilds the bill when this run's differs"
         },
         "text_extraction_unavailable": {
           "type": "object",

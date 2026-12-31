@@ -28,7 +28,9 @@ A bill extract would skip whose recorded token isn't this run's is rebuilt only:
 `files` and its substance.jsonl built again, nothing downloaded and its extraction stamps left as they are. The
 token is read from this run's own checkout, the one whose builder and settings build the bill, so a run started
 before a merge records the old token, and the next run rebuilds what it built. No token anywhere is "": bills that
-never recorded one aren't rebuilt for it.
+never recorded one aren't rebuilt for it. A token is a string (every session of the state) or {session: token}, with
+"*" for the sessions not named: {"*": "<the string it was>", "222": "<new>"} rebuilds session 222 only, recorded as
+'nj/222:<new>'. A session with no token of its own, and no "*", has none.
 
 Every CHECKPOINT_SECONDS (the old background loop's 30 minutes) the flush is followed by scripts/save.sh, which
 pushes `files` before main and main only if `files` went through. The action's last step runs save.sh once more.
@@ -60,17 +62,41 @@ UNBUILT = "extract-unbuilt.txt"  # in the view's folder: the metadata.json files
 BILL_RE = re.compile(r"^country:us/state:([^/]+)/sessions/([^/]+)/bills/([^/]+)$")
 
 
+def _token_value(v, where: str):
+    """A token as states.json gives it: a string, or {session or "*": string}; nothing is ""."""
+    if isinstance(v, dict):
+        bad = [k for k, x in v.items() if not isinstance(x, str)]
+        if bad:
+            raise ValueError(f"states.json {where}: every per-session token must be a string ({bad})")
+        return {str(k): x for k, x in v.items()}
+    if v is not None and not isinstance(v, str):
+        raise ValueError(f"states.json {where}: a token is a string or {{session: token}}, not {v!r}")
+    return v or ""
+
+
 def rebuild_tokens(path: Path = None) -> dict:
-    """{state: its rebuild token, "": the token for every state} from states.json ("" where there is none)."""
+    """{state: its rebuild token, "": the token for every state} from states.json ("" where there is none). A token
+    is a string or {session: string, "*": string for the sessions not named}."""
     s = json.loads(Path(path or STATES_JSON).read_text(encoding="utf-8"))
-    tokens = {st: str(v.get("rebuild") or "") for st, v in s.items() if not st.startswith("_") and isinstance(v, dict)}
-    tokens[""] = str(s.get("_rebuild") or "")
+    tokens = {st: _token_value(v.get("rebuild"), f"{st}.rebuild")
+              for st, v in s.items() if not st.startswith("_") and isinstance(v, dict)}
+    tokens[""] = _token_value(s.get("_rebuild"), "_rebuild")
     return tokens
 
 
-def rebuild_token(tokens: dict, st: str) -> str:
-    """The token a bill of this state is built under: 'all:<every state's>' and '<st>:<its own>', those set."""
-    return " ".join(f"{k}:{v}" for k, v in (("all", tokens.get("", "")), (st, tokens.get(st, ""))) if v)
+def rebuild_token(tokens: dict, st: str, session: str = "") -> str:
+    """The token a bill of this state and session is built under: 'all:<every state's>' and '<st>:<its own>', those
+    set; a session's own token (not "*") is named with it: 'all/<session>:...', '<st>/<session>:...'."""
+    parts = []
+    for scope, v in (("all", tokens.get("", "")), (st, tokens.get(st, ""))):
+        if isinstance(v, dict):
+            if session in v:
+                scope, v = f"{scope}/{session}", v[session]
+            else:
+                v = v.get("*", "")
+        if v:
+            parts.append(f"{scope}:{v}")
+    return " ".join(parts)
 
 
 def recorded_token(metadata_file: Path) -> str:
@@ -107,7 +133,8 @@ class TwoBranch:
         return bill
 
     def token_for(self, metadata_file: Path) -> str:
-        return rebuild_token(self.tokens, BILL_RE.match(self.rel(metadata_file)).group(1))
+        st, session, _ = BILL_RE.match(self.rel(metadata_file)).groups()
+        return rebuild_token(self.tokens, st, session)
 
     def needs_rebuild(self, metadata_file: Path) -> bool:
         """Built under another token than this run's (or none, once a token is set): its settings changed."""

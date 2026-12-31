@@ -706,6 +706,24 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.processing("HB1")["substance_rebuild"], "all:2027-03-01-builder fl:2027-02-01-fl-settings")
         self.assertEqual(len(self.site.asked), asked)
 
+    def test_a_token_for_some_sessions_rebuilds_those_only(self):
+        self.ok(self.extract(**self.tokens()))
+        out = self.ok(self.extract(**self.tokens(fl="t1")))
+        self.assertEqual(out.count("rebuilding its substance only"), 2, out)
+        main = git(self.repo.bare, "rev-parse", "main")
+        # another session's token, "*" kept as the string it was: nothing rebuilt here
+        out = self.ok(self.extract(**self.tokens(fl={"*": "t1", "2025": "t2"})))
+        self.assertNotIn("rebuilding", out)
+        self.assertEqual(git(self.repo.bare, "rev-parse", "main"), main)
+        # this session's: rebuilt once, recorded with the session
+        env = self.tokens(fl={"*": "t1", "2025": "t2", SESS: "t2"})
+        out = self.ok(self.extract(**env))
+        self.assertIn(f"HB1: substance settings changed (fl/{SESS}:t2) - rebuilding its substance only", out)
+        self.assertEqual({self.processing(b)["substance_rebuild"] for b in ("HB1", "HB2")}, {f"fl/{SESS}:t2"})
+        out = self.ok(self.extract(**env))
+        self.assertEqual(out.count("Already extracted - skipping"), 2, out)
+        self.assertNotIn("rebuilding", out)
+
     def test_a_bill_extracted_for_another_reason_records_the_token_and_isnt_rebuilt_again(self):
         self.ok(self.extract(**self.tokens()))
         self.push_from_ws("HB2", "updated")
@@ -721,7 +739,7 @@ class EndToEnd(unittest.TestCase):
         self.ok(self.extract(**self.tokens()))
         fails_second = self.root / "builder-fails-second"
         count = self.root / "builds"
-        write(fails_second, f'#!/bin/sh\necho x >> "{count}"\n[ "$(wc -l < "{count}")" -eq 2 ] && exit 1\nexec "{sys.executable}" "$@"\n')
+        write(fails_second, f'#!/bin/sh\necho x >> "{count}"\n[ "$(wc -l < "{count}")" -eq 2 ] && exit 1\nexec "{os.environ.get('SUBSTANCE_PYTHON') or sys.executable}" "$@"\n')
         fails_second.chmod(0o755)
         env = self.tokens(fl="t1")
         rc, out, last = self.extract(EXTRACT_BUILD_EVERY="1", SUBSTANCE_PYTHON=str(fails_second), **env)
@@ -901,6 +919,24 @@ class RebuildTokens(unittest.TestCase):
         self.assertEqual(rebuild_token(tokens, "ny"), "all:b1")
         self.assertEqual(rebuild_token({"": "", "nj": "n1"}, "nj"), "nj:n1")
         self.assertEqual(rebuild_token({"": ""}, "fl"), "")
+
+    def test_tokens_for_some_sessions(self):
+        from utils.two_branch import rebuild_tokens, rebuild_token
+        tokens = {"": "b1", "nj": {"*": "n1", "222": "n2"}, "ny": {"2025-2026": "y1"}}
+        self.assertEqual(rebuild_token(tokens, "nj", "222"), "all:b1 nj/222:n2")
+        self.assertEqual(rebuild_token(tokens, "nj", "221"), "all:b1 nj:n1")  # "*": as the string was
+        self.assertEqual(rebuild_token(tokens, "ny", "2025-2026"), "all:b1 ny/2025-2026:y1")
+        self.assertEqual(rebuild_token(tokens, "ny", "2027-2028"), "all:b1")  # no "*": none of its own
+        self.assertEqual(rebuild_token({"": {"119": "u1"}}, "usa", "119"), "all/119:u1")
+        self.assertEqual(rebuild_token({"": "", "nj": "n1"}, "nj", "222"), "nj:n1")  # a string: every session
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "states.json"
+            write(p, json.dumps({"nj": {"rebuild": {"*": "n1", "222": "n2"}}}))
+            self.assertEqual(rebuild_tokens(p), {"": "", "nj": {"*": "n1", "222": "n2"}})
+            for bad in ({"nj": {"rebuild": {"222": 5}}}, {"nj": {"rebuild": 5}}, {"_rebuild": ["x"]}):
+                write(p, json.dumps(bad))
+                with self.assertRaises(ValueError):
+                    rebuild_tokens(p)
 
     def test_the_real_states_json_reads(self):
         from utils.two_branch import rebuild_tokens
