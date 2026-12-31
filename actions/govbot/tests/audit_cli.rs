@@ -703,3 +703,34 @@ fn a_roll_call_logged_twice_counts_once_on_the_scorecard() {
     let missed = croke["attendance"]["missed_votes"].as_array().unwrap();
     assert_eq!(missed.len(), 1, "the committee vote once, as corrected: {croke}");
 }
+
+#[test]
+fn a_session_in_a_jurisdictions_second_repo_has_its_bills_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    // il-legislation holds the 103rd and il-104th the 104th: two repos, one session each.
+    // il_workspace gives the 104th its HB1, scored.
+    il_workspace(dir.path(), vec![person("ocd-person/h", "Margaret Croke", "Croke", "lower", "12")], "lower", "2026-05-29", &[("Croke", "yes")]);
+    let repos = dir.path().join("govbot_data").join("repos");
+    bill(&repos, "HB2", &[("Margaret Croke", true)]);
+    for id in ["HB7", "HB8"] {
+        let m = serde_json::json!({"legislative_session": "103rd", "identifier": id, "title": "T", "classification": ["bill"], "sponsorships": [], "actions": []});
+        write(&repos.join(d(&format!("il-legislation/country:us/state:il/sessions/103rd/bills/{id}/metadata.json"))), &m.to_string());
+    }
+    write(&dir.path().join("ws").join(d("country:us/state:il/sessions/103rd/tags/housing.tag.json")),
+        r#"{"tag_config":{"threshold":0.5},"bills":{"HB7":{"score":{"final_score":0.9}}},"scored_bills":["HB7"]}"#);
+    // The old repo also still holds a copy of the 104th, with a folder the live repo dropped.
+    // It is shadowed by il-104th, so neither counted nor read. A stray file is not a bill.
+    for id in ["HB1", "HCA14"] {
+        let m = serde_json::json!({"legislative_session": "104th", "identifier": id, "title": "OLD", "classification": ["bill"], "sponsorships": [], "actions": []});
+        write(&repos.join(d(&format!("il-legislation/country:us/state:il/sessions/104th/bills/{id}/metadata.json"))), &m.to_string());
+    }
+    write(&repos.join(d("il-104th/country:us/state:il/sessions/104th/bills/.DS_Store")), "x");
+    let a = run_audit(dir.path(), &["--state", "il", "--lower", "12", "--tags", "housing"]);
+    let coverage = &a["coverage"];
+    let read: Vec<(&str, u64, u64)> = coverage["read"].as_array().unwrap().iter()
+        .map(|r| (r["session"].as_str().unwrap(), r["scored"].as_u64().unwrap(), r["bills"].as_u64().unwrap()))
+        .collect();
+    assert_eq!(read, [("il/103rd", 1, 2), ("il/104th", 1, 2)], "{coverage}");
+    assert_eq!(coverage["bills_scanned"], 4);
+    assert_eq!(coverage["tagged_fraction"], 0.5);
+}
