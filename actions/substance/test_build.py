@@ -100,6 +100,38 @@ class AnyRepo(unittest.TestCase):
         self.assertEqual((text[0]["source"], text[0]["extractor"]["tool_used"]), ("pdf_text", "pdfplumber"))
         self.assertTrue(json.load(open(f"{self.out}/fl.checks.json"))["ok"])
 
+    def test_an_empty_field_is_none_for_this_bill_only_where_the_map_says_we_collect_it(self):
+        # quirks #4, #8, #148, #465: a field read (here the defaults: no settings) but not collected stayed
+        # "none for this bill", which said the state has none
+        for st in ("pa", "ia"):
+            self.assertNotIn(st, json.load(open(f"{HERE}/states.json")))
+            make_bill(self.repo, st, "2025-2026", "HB1")
+        d = f"{self.repo}/country:us/state:ia/sessions/2025-2026/bills/HB2"
+        make_bill(self.repo, "ia", "2025-2026", "HB2")
+        md = json.load(open(f"{d}/metadata.json"))
+        md["subject"] = ["Taxation"]
+        write(f"{d}/metadata.json", json.dumps(md))
+        commit_all(self.repo)
+        for st in ("pa", "ia"):
+            r = self.build(st)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        by = lambda st, bill: {l["source"]: l for l in self.lines(st, "2025-2026", bill) if l["id"].endswith(":status")}
+        pa, ia = by("pa", "HB1"), by("ia", "HB1")
+        # PA tags: published, not collected (the map), so not "none"; where to get them is said
+        self.assertEqual(pa["state_tags"]["status"], "not_collected")
+        self.assertIn("topic", pa["state_tags"]["where_to_get_it"])
+        # IA summaries: collected for some bills, the state has them for every bill: not collected for this one
+        self.assertEqual(ia["state_summary"]["status"], "not_collected")
+        self.assertIn("EXPLANATION", ia["state_summary"]["where_to_get_it"])
+        # IA tags: the map says we collect them, so an empty field is the bill's: none for this bill
+        self.assertEqual(ia["state_tags"]["status"], "none_for_this_bill")
+        self.assertIsNone(ia["state_tags"]["where_to_get_it"])
+        # and a bill with the data still says have
+        tags = [l for l in self.lines("ia", "2025-2026", "HB2") if l["source"] == "state_tags"]
+        self.assertEqual([l["status"] for l in tags], ["have"])
+        for st in ("pa", "ia"):
+            self.assertTrue(json.load(open(f"{self.out}/{st}.checks.json"))["ok"])
+
     def test_no_settings_never_says_a_filled_field_is_missing(self):
         # review finding 1: fl and az had "not_collected" titles and "none_for_this_bill" summaries next to a
         # metadata.json that has them

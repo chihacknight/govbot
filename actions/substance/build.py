@@ -309,7 +309,10 @@ RUN_NOT_CHECKED = []
 
 def status_line(bill, source, row, looked=False, by_settings=None):
     """No bill-level evidence for this source: say why, from the source map.
-    looked: this program checked this bill for it (a field or a block of text), so absence is the bill's.
+    looked: this program read a field of this bill for it (the settings' fields, or the defaults with none). That
+    changes how the line says it was checked, not the status: an empty field is the bill's absence only where the
+    map says we collect the source, and there the map already gives none_for_this_bill. Where it says we don't (or
+    only for some of the bills the state has it for), the status stays not_collected, with where to get it.
     by_settings (default: looked): a setting decided this line (see line())."""
     ex = (row.get("exists") or "").lower()
     coll = (row.get("collected_now") or "").lower()
@@ -329,8 +332,6 @@ def status_line(bill, source, row, looked=False, by_settings=None):
         st = "none_for_this_bill"
     else:
         st = "not_collected"
-    if looked and st == "not_collected":
-        st = "none_for_this_bill"
     note = row.get("state_quirk") or None
     if st == "none_for_this_bill" and row.get("coverage"):
         note = f"Published for: {row['coverage']}." + (f" {note}" if note else "")
