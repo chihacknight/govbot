@@ -162,6 +162,7 @@ def main(
         print(f"Events linked to bills: {event_stats['linked']}")
         print(f"Events failed: {event_stats['failed']}")
         print(f"Events waiting for their bill: {event_stats['no_bill_found']}")
+        print(f"Events naming no bill: {event_stats['no_bill_reference']}")
         if event_stats["failed"]:
             print(
                 f"⚠️  {event_stats['failed']} events found their bill but weren't saved "

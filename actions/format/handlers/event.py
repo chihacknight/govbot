@@ -15,6 +15,23 @@ def clean_event_name(name: str) -> str:
     return re.sub(r"[^\w]+", "_", name.lower()).strip("_")[:40]
 
 
+def event_file_name(data: dict[str, Any]) -> str:
+    """The event's file name: {time}_{name cut at 40}_{8 hex of sha1(full name)}.json. The saved file and the
+    waiting copy in errors/event_archive/ both use it, so one event is one file however many nights it's scraped.
+
+    The cut name alone isn't unique: on usa-119 ("Committee on Energy and Natural Resources Hearings Held -
+    S 1234 ...") 766 events gave only 425 names, and which event won each name depended on the file order. The
+    hash of the full name gives each event its own file while no two share both date and name (none of
+    usa-119's 766 do)."""
+    timestamp = format_timestamp(data.get("start_date") or "")
+    # format_timestamp gives None (not "unknown") for a date it can't read.
+    if not timestamp or timestamp == "unknown":
+        timestamp = "unknown"
+    event_name = data.get("name", "event")
+    name_hash = hashlib.sha1(str(event_name).encode("utf-8")).hexdigest()[:8]
+    return f"{timestamp}_{clean_event_name(str(event_name))}_{name_hash}.json"
+
+
 def handle_event(
     state_abbr: str,
     data: dict[str, any],
@@ -67,9 +84,6 @@ def handle_event(
             "events", current_dt, latest_timestamps["events"], latest_timestamps
         )
 
-    event_name = data.get("name", "event")
-    short_name = clean_event_name(event_name)
-
     # Use provided session_id if available (from event linking), otherwise get from data
     if session_id is None:
         session_id = data.get("legislative_session", "unknown-session")
@@ -87,12 +101,7 @@ def handle_event(
 
     events_folder.mkdir(parents=True, exist_ok=True)
 
-    # The short name is cut at 40 characters, so on its own it isn't unique: on usa-119
-    # ("Committee on Energy and Natural Resources Hearings Held - S 1234 ...") 766 events
-    # gave only 425 names, and which event won each name depended on the file order.
-    # A hash of the full name keeps every event, and the same name every night.
-    name_hash = hashlib.sha1(str(event_name).encode("utf-8")).hexdigest()[:8]
-    output_file = events_folder / f"{timestamp}_{short_name}_{name_hash}.json"
+    output_file = events_folder / event_file_name(data)
     with open(output_file, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
 

@@ -35,7 +35,7 @@ Complete specification of all data formats produced by the Windy Civi legislativ
 │   ├── errors/                              # Processing errors & quality monitoring
 │   │   ├── missing_session/                 # Bills without session info
 │   │   ├── text_extraction_errors/          # Text extraction failures
-│   │   ├── event_archive/                   # Events pending bill linkage
+│   │   ├── event_archive/                   # Events waiting for their bill, or naming none
 │   │   ├── event_failed/                    # Tonight's events that found their bill but weren't saved
 │   │   └── orphaned_placeholders_tracking.json
 │   ├── bill_session_mapping.json            # Bill-to-session mappings
@@ -474,7 +474,11 @@ publishes about who voted how is substance, and readers take the last line per `
 
 ## 📅 Event (`events/*.json`)
 
-Legislative events (committee hearings, etc.) are saved in the session's `events/` directory.
+Legislative events (committee hearings, etc.) are saved in the session's `events/` directory: OpenStates'
+scraped event as the scraper wrote it, without `_id` and `scraped_at` (main.sh strips both, so a file only
+changes when the event does). The schema is [`schemas/event.schema.json`](../schemas/event.schema.json),
+written from usa-119's 766 events (2027-01-01). Today usa is the only jurisdiction whose scrape has events
+(committee hearings, from each bill's BILLSTATUS page).
 
 ### Filename Format
 
@@ -482,95 +486,101 @@ Legislative events (committee hearings, etc.) are saved in the session's `events
 {ISO8601_timestamp}_{slugified_name}_{name_hash}.json
 ```
 
-Example: `20251202T050000Z_committee_on_energy_and_natural_resource_3f9a1c2e.json`
+Example: `20250611T040000Z_subcommittee_hearings_held_hr_3619_econo_d2f1ce7d.json`
 
-The slugified name is cut at 40 characters, so it isn't unique on its own (on usa, every
-hearing of one committee on one day shares it). `name_hash` is the first 8 hex characters of
-the SHA-1 of the event's full `name`, so each event keeps its own file, under the same name
-every night. An event is saved to the session of the first bill in its agenda that this repo
-holds. An event naming several bills is saved once, under that first bill's session only (the
-other bills' sessions don't get a copy). One whose bill isn't here yet waits in
-`.windycivi/errors/event_archive/`. One that
-found its bill but couldn't be saved is listed in `.windycivi/errors/event_failed/` (tonight's
-failures only), counted in the run's summary, and flagged with an error annotation.
+The slugified name is cut at 40 characters, so it isn't unique on its own (on usa, every hearing of one
+committee on one day shares it). `name_hash` is the first 8 hex characters of the SHA-1 of the event's full
+`name`. So each event has its own file, under the same name every night, as long as no two events share both
+date and name (none of usa-119's 766 do; two that did would share one file).
 
-### Schema
+### Which session, and which bill
 
-```json
-{
-  "name": "string (required)",
-  "description": "string",
-  "start_date": "ISO 8601 datetime (required)",
-  "end_date": "ISO 8601 datetime (optional)",
-  "location": {
-    "name": "string",
-    "note": "string"
-  },
-  "status": "string (confirmed/tentative/cancelled)",
-  "classification": "string",
-  "media": [
-    {
-      "name": "string",
-      "type": "string",
-      "links": [
-        {
-          "url": "string (required)",
-          "media_type": "string"
-        }
-      ]
-    }
-  ],
-  "agenda": [
-    {
-      "description": "string",
-      "order": "integer",
-      "subjects": ["array of strings"],
-      "related_entities": [
-        {
-          "entity_type": "bill",
-          "entity_id": "string",
-          "note": "string"
-        }
-      ]
-    }
-  ],
-  "participants": [
-    {
-      "name": "string",
-      "entity_type": "person",
-      "note": "string"
-    }
-  ]
-}
-```
+An event is linked through `agenda[].related_entities[]` entries with `entity_type: "bill"`: their `name`
+("HR 3619"), with the spaces removed, is the bill's folder name (`bills/HR3619`). (`bill_id` is OpenStates'
+pseudo id, `~{"identifier": "HR 3619"}`, not a folder name.) The event is saved under the session of the first
+such bill this repo holds. An event naming several bills is saved once, under that first bill's session only
+(the other bills' sessions don't get a copy).
+
+- An event whose bill isn't here yet waits in `.windycivi/errors/event_archive/`, named like its saved file
+  (date, name, hash), so the same event is one copy however many nights it waits. It is saved on the night
+  its bill arrives. The run's summary counts these as "waiting for their bill".
+- An event that names no bill stays in `event_archive/` too, and is counted as "naming no bill".
+- An event that found its bill but couldn't be saved is listed in `.windycivi/errors/event_failed/` (tonight's
+  failures only), with its error. It's counted in the run's summary and flagged with an error annotation. It
+  doesn't fail the run.
+- Events without a `legislative_session` (usa's have none) aren't filed in `errors/missing_session/`: the
+  archive holds them until they're linked.
+
+### Known gap: a corrected date or name leaves the old file
+
+The file name comes from the event's date and name. If the source corrects either, tonight's event is saved
+under a new name, and the old file stays, with the old date or name. Format doesn't remove it. A bill
+scraped tonight doesn't mean all its events were: a jurisdiction can scrape events separately from bills, so
+removing files on that guess could lose real events. Read each file's own `start_date` and `name`. Where two
+files name the same bill and committee on nearby dates, the newer one may be a correction of the older.
 
 ### Example
 
+`20250611T040000Z_subcommittee_hearings_held_hr_3619_econo_d2f1ce7d.json` (usa-119):
+
 ```json
 {
-  "name": "Committee Hearing on Healthcare Reform",
-  "description": "Discussion of proposed amendments to the Affordable Care Act",
-  "start_date": "2025-04-20T10:00:00+00:00",
-  "end_date": "2025-04-20T14:00:00+00:00",
-  "location": {
-    "name": "Room 216, Hart Senate Office Building"
-  },
+  "name": "Subcommittee Hearings Held - HR 3619 - Economic Opportunity Subcommittee",
+  "all_day": false,
+  "start_date": "2025-06-11T04:00:00+00:00",
+  "end_date": "",
   "status": "confirmed",
-  "classification": "committee-meeting",
+  "classification": "event",
+  "description": "",
+  "upstream_id": "",
+  "location": {
+    "name": "Washington, DC 20004",
+    "note": "",
+    "coordinates": null
+  },
+  "media": [],
+  "documents": [],
+  "links": [],
+  "participants": [
+    {
+      "name": "Economic Opportunity Subcommittee",
+      "entity_type": "organization",
+      "note": "participant",
+      "organization_id": "~{\"name\": \"Economic Opportunity Subcommittee\"}"
+    }
+  ],
   "agenda": [
     {
-      "description": "Opening statements",
-      "order": 1,
-      "subjects": ["Healthcare"],
+      "description": "Associated Bills",
+      "classification": [],
       "related_entities": [
         {
+          "name": "HR 3619",
           "entity_type": "bill",
-          "entity_id": "S 567",
-          "note": "Primary bill under discussion"
+          "note": "consideration",
+          "bill_id": "~{\"identifier\": \"HR 3619\"}"
         }
-      ]
+      ],
+      "subjects": [],
+      "media": [],
+      "notes": [],
+      "order": 0,
+      "extras": {}
     }
-  ]
+  ],
+  "sources": [
+    {
+      "url": "https://www.govinfo.gov/bulkdata/BILLSTATUS/119/hr/BILLSTATUS-119hr3619.xml",
+      "note": ""
+    }
+  ],
+  "extras": {},
+  "jurisdiction": {
+    "id": "ocd-jurisdiction/country:us/government",
+    "name": "United States",
+    "classification": "country",
+    "division_id": "ocd-division/country:us"
+  }
 }
 ```
 

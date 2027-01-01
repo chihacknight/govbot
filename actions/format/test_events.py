@@ -17,11 +17,16 @@ from unittest import mock
 from pathlib import Path
 
 from postprocessors.event_bill_linker import link_events_to_bills_pipeline
+try:
+    import jsonschema  # CI installs it (validate-snapshots.yml); the Pipfile doesn't
+except ImportError:
+    jsonschema = None
 from utils.io_utils import load_json_files
 from utils.process_utils import process_and_save
 from utils.timestamp_tracker import read_latest_timestamps
 
 SESSIONS = {"119": {"name": "119th Congress", "date_folder": "2025-2027"}}
+SCHEMA = json.loads((Path(__file__).parent / "schemas" / "event.schema.json").read_text())
 
 
 def bill(identifier):
@@ -37,16 +42,23 @@ def bill(identifier):
 
 
 def event(bill_name, committee="Committee on Energy and Natural Resources", date="2025-12-02T05:00:00+00:00"):
-    # usa's shape: no legislative_session, the bill named in the agenda, and a name longer
-    # than the 40 characters the file name keeps.
+    # usa's shape (a real usa-119 file, shortened): no legislative_session, the bill named in the agenda, and
+    # a name longer than the 40 characters the file name keeps.
+    related = [{"name": bill_name, "entity_type": "bill", "note": "consideration",
+                "bill_id": "~" + json.dumps({"identifier": bill_name})}] if bill_name else []
     return {
         "name": f"{committee} Hearings Held - {bill_name} - {committee}",
-        "start_date": date,
-        "status": "confirmed",
-        "classification": "event",
-        "agenda": [{"description": "Associated Bills", "related_entities": [
-            {"name": bill_name, "entity_type": "bill", "note": "consideration"}]}],
-        "sources": [{"url": "https://example.org"}],
+        "all_day": False, "start_date": date, "end_date": "", "status": "confirmed", "classification": "event",
+        "description": "", "upstream_id": "", "location": {"name": "Washington, DC 20004", "note": "", "coordinates": None},
+        "media": [], "documents": [], "links": [],
+        "participants": [{"name": committee, "entity_type": "organization", "note": "participant",
+                          "organization_id": "~" + json.dumps({"name": committee})}],
+        "agenda": [{"description": "Associated Bills", "classification": [], "related_entities": related,
+                    "subjects": [], "media": [], "notes": [], "order": 0, "extras": {}}],
+        "sources": [{"url": "https://example.org", "note": ""}],
+        "extras": {},
+        "jurisdiction": {"id": "ocd-jurisdiction/country:us/government", "name": "United States",
+                         "classification": "country", "division_id": "ocd-division/country:us"},
     }
 
 
@@ -111,6 +123,37 @@ class Events(unittest.TestCase):
         stats = self.night([bill("HR1")], [event("HR 1"), event("HR 99")])
         self.assertEqual((stats["linked"], stats["no_bill_found"]), (1, 1))
         self.assertEqual(len(list((self.errors / "event_archive").glob("*.json"))), 1)
+
+    def test_a_waiting_event_is_one_copy_over_three_nights_then_saved_once(self):
+        """Review #649, 2: the waiting copy was named by the scraper's uuid, new each night, so the count went
+        1, 2, 3, and "linked" counted every copy when the bill came."""
+        for night in range(3):
+            stats = self.night([bill("HR1")], [event("HR 99")])
+            self.assertEqual((stats["linked"], stats["no_bill_found"]), (0, 1), night)
+            self.assertEqual(len(list((self.errors / "event_archive").glob("*.json"))), 1, night)
+            self.assertFalse(list(self.errors.glob("missing_session/*.json")), night)
+        stats = self.night([bill("HR1"), bill("HR99")], [event("HR 99")])
+        self.assertEqual((stats["linked"], stats["no_bill_found"]), (1, 0))
+        self.assertFalse(list((self.errors / "event_archive").glob("*.json")))
+        self.assertEqual(len(list(self.events_dir().glob("*.json"))), 1)
+
+    def test_an_event_naming_no_bill_is_counted_and_kept_once(self):
+        for night in range(2):
+            stats = self.night([bill("HR1")], [event("")])
+            self.assertEqual(stats["no_bill_reference"], 1, night)
+            self.assertEqual(len(list((self.errors / "event_archive").glob("*.json"))), 1, night)
+
+    @unittest.skipIf(jsonschema is None, "needs jsonschema")
+    def test_saved_events_match_the_schema(self):
+        """Review #649, 1: the saved files have a schema (schemas/event.schema.json); all 766 usa-119 files
+        were validated against it on 2027-01-01."""
+        self.night([bill("HR1"), bill("S3")], [event("HR 1"), event("S 3")])
+        saved = list(self.events_dir().glob("*.json"))
+        self.assertEqual(len(saved), 2)
+        for p in saved:
+            jsonschema.validate(json.loads(p.read_text()), SCHEMA)
+        with self.assertRaises(jsonschema.ValidationError):  # the scraper's ids must be gone
+            jsonschema.validate(dict(event("HR 1"), _id="x"), SCHEMA)
 
     def test_a_failure_is_counted_and_recorded_not_silent(self):
         with mock.patch("postprocessors.helpers.run_handle_event.handle_event", side_effect=OSError("disk full")):

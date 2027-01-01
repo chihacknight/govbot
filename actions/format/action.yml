@@ -208,6 +208,7 @@ runs:
         EVENTS_LINKED=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Events linked to bills: \K\d+' || echo "0")
         EVENTS_FAILED=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Events failed: \K\d+' || echo "0")
         EVENTS_WAITING=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Events waiting for their bill: \K\d+' || echo "0")
+        EVENTS_NO_BILL=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Events naming no bill: \K\d+' || echo "0")
 
         # Create GitHub Actions summary
         echo "## 📊 Scrape & Format Summary for $STATE" >> $GITHUB_STEP_SUMMARY
@@ -221,6 +222,7 @@ runs:
         echo "| Events Linked to Bills | $EVENTS_LINKED |" >> $GITHUB_STEP_SUMMARY
         echo "| Events Failed | $EVENTS_FAILED |" >> $GITHUB_STEP_SUMMARY
         echo "| Events Waiting for Their Bill | $EVENTS_WAITING |" >> $GITHUB_STEP_SUMMARY
+        echo "| Events Naming No Bill | $EVENTS_NO_BILL |" >> $GITHUB_STEP_SUMMARY
         echo "" >> $GITHUB_STEP_SUMMARY
         # A failed event doesn't fail the run (the night's bills still commit), but it
         # must not look green either: an error annotation on the run, and the status line.
