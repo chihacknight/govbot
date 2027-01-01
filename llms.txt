@@ -117,9 +117,12 @@ https://raw.githubusercontent.com/govbot-archive/wy-2026/HEAD/country:us/state:w
 from the states. If a path doesn't resolve, fetch the repo's `data.json` and follow the
 pattern it gives.
 
-**Where the original documents are.** The PDFs and web pages as the states sent them, and the text read
-from them, are in each bill's `files/` folder. In an older repo that folder is on `main`, next to
-`metadata.json`. In a fresh repo (`.windycivi/layout` says `two_branch`) `main` holds the data and each
+**Where the original documents are.** We keep the files the jurisdiction's site lists as versions of each
+session's bills (mostly bill texts; some lists also hold amendments, committee reports, vote records or
+letters), as the jurisdiction sent them (PDFs, XML and web pages). They, and the text read from them, are in
+each bill's `files/` folder. Other documents a bill only links to aren't saved yet. In an older repo that
+folder is on `main`, next to `metadata.json`.
+In a fresh repo (`.windycivi/layout` says `two_branch`) `main` holds the data and each
 bill's `substance.jsonl` only, and the `files/` folders are in `refs/govbot/files` at the same paths (not a
 branch, so a clone doesn't download them): `https://raw.githubusercontent.com/{repo}/refs/govbot/files/{path}`
 for one file (for a permanent link, put the commit `git ls-remote https://github.com/{repo} refs/govbot/files`
