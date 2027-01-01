@@ -690,9 +690,10 @@ class Seed(Repo):
         git(self.scraper, "config", "user.name", "test")
         git(self.scraper, "config", "user.email", "test@example.invalid")
 
-    def scrape_night(self, votes, when, read_in=None):
+    def scrape_night(self, votes, when, read_in=None, id_rule=None):
         """One scrape: the scraper's commit at `when`, then main's nightly (findings off) with first_seen = its %cI,
-        reading the files in `read_in` order (file numbers; default: by name)."""
+        reading the files in `read_in` order (file numbers; default: by name), with the writer's id rule `id_rule`
+        (default: today's)."""
         folder = self.scraper / "_data" / "nj"
         folder.mkdir(parents=True, exist_ok=True)
         for f in folder.glob("*.json"):
@@ -705,7 +706,8 @@ class Seed(Repo):
         git(self.scraper, "push", "-q", "origin", "main")
         seen = git(self.scraper, "log", "-1", "--format=%cI")
         order = [votes[n] for n in read_in] if read_in else votes
-        L.append_votes(self.bill(), [L.vote_event_line(v, seen) for v in order], "nj")  # main: no findings
+        with R._id_rule(id_rule or L._unique_id):
+            L.append_votes(self.bill(), [L.vote_event_line(v, seen) for v in order], "nj")  # main: no findings
         (self.repo / ".windycivi").mkdir(exist_ok=True)  # what action.yml records after each run
         (self.repo / ".windycivi" / "last-processed-sha").write_text(
             git(self.scraper, "log", "-1", "--format=%H", "--", "_data/nj/") + "\n")
@@ -734,6 +736,41 @@ class Seed(Repo):
         # Nothing is left: the pair is in a manifest, the seed finds only what the file already holds.
         again = R.run(self.repo, None, seed_from=self.scraper)
         self.assertEqual((again["accepted"], again["pending"], again["seed"]["new_pairs"]), ([], 0, 0))
+
+    def test_a_night_logged_by_the_writer_before_685_is_reproduced_by_its_id_rule(self):
+        # NJ's A1662 shape: another vote of the day holds the plain id, so the old key K got plain~h. On the
+        # rename night the writer before #685 gave K's dated key plain~h again: the same id as K's line. Today's
+        # writer gives it a free id, so only the old rule reproduces the logged bytes.
+        old, other = R._unique_id_before_685, "S1379_upper_Second_reading"
+        self.scrape_night([vote(other, motion="Second reading"), vote(NJ)], "2026-12-10T10:00:00+00:00", id_rule=old)
+        self.scrape_night([vote(other, motion="Second reading"), vote(NJ_D)], "2026-12-16T00:43:28+00:00", id_rule=old)
+        self.publish()
+        ids = [l["id"] for l in self.log()]
+        self.assertEqual((len(ids), ids[2] == ids[1], ids[0] == ids[1]), (3, True, False))  # the shared id
+        with R._id_rule(L._unique_id):  # what today's writer would have logged instead: another id
+            today = L.select_new_votes(self.log()[:2], set(ids[:2]), [
+                L.vote_event_line(vote(other, motion="Second reading"), "2026-12-16T00:43:28+00:00"),
+                L.vote_event_line(vote(NJ_D), "2026-12-16T00:43:28+00:00")])
+        self.assertNotEqual(today[0]["id"], ids[2])
+        dry = R.run(self.repo, None, seed_from=self.scraper)
+        [n] = dry["seed"]["nights"]
+        self.assertEqual((n["differences"], n["lines_reproduced"], n["bills_by_id_rule"], dry["seed"]["stopped"]),
+                         ([], 1, {"before_685": 1}, None))
+        self.assertEqual([(p["old_key"], p["new_key"]) for p in dry["seed"]["pairs"]], [(NJ, NJ_D)])
+        self.assertIn("by the writer's id rule: before_685 1", R.summary(dry))
+        self.assertIs(L._unique_id, R.ID_RULES[0][1])  # the replay put the writer's rule back
+
+    def test_a_night_no_id_rule_reproduces_stops_the_seed(self):
+        self.scrape_night([vote(NJ)], "2026-12-10T10:00:00+00:00")
+        self.scrape_night([vote(NJ_D)], "2026-12-16T00:43:28+00:00")
+        path = self.bill() / L.VOTE_EVENT_LOG_FILE
+        lines = L.read_lines(path)
+        lines[1]["id"] = "an id no rule makes"
+        path.write_text("".join(L.dumps(l) + "\n" for l in lines), encoding="utf-8")
+        self.publish()
+        dry = R.run(self.repo, None, seed_from=self.scraper)
+        self.assertEqual((len(dry["seed"]["nights"][0]["differences"]), dry["seed"]["nights"][0]["bills_by_id_rule"]), (1, {}))
+        self.assertIsNotNone(dry["seed"]["stopped"])
 
     def test_a_seed_that_finds_no_night_warns_unless_a_night_is_named(self):
         nc_old, nc_new = "[S]-401", "https://www.ncleg.gov/Legislation/Votes/RollCallVoteTranscript/2025/S/401"

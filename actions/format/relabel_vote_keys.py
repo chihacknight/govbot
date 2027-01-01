@@ -111,6 +111,7 @@ nightly's format run is green and that the logs it wrote read.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import itertools
 import json
 import os
@@ -491,11 +492,37 @@ def _raw_lines(path: Path) -> list[bytes]:
     return [r for r in path.read_bytes().split(b"\n") if r.strip()] if path.exists() else []
 
 
+def _unique_id_before_685(line: dict[str, Any], taken: set, identity: Any) -> None:
+    """The writer's id rule before #685 (merged 2027-01-01T14:18:06Z): the plain id if free, else it plus "~" and
+    the hash of `identity`, even when that id is taken too (two identical new votes then shared one). Every rename
+    night logged so far was written by it."""
+    if line["id"] in taken:
+        line["id"] = f"{line['id']}~{L._short_hash(identity)}"
+    taken.add(line["id"])
+
+
+# The writer's id rules, tried in this order when a night is replayed: the bytes show which one logged it.
+ID_RULES = (("current", L._unique_id), ("before_685", _unique_id_before_685))
+
+
+@contextlib.contextmanager
+def _id_rule(rule: Any):
+    """select_new_votes with `rule` as the writer's _unique_id, for a replay only."""
+    saved = L._unique_id
+    L._unique_id = rule
+    try:
+        yield
+    finally:
+        L._unique_id = saved
+
+
 def seed_night(repo: Path, state: str, night: str, sha: str, votes: list[tuple[str, dict]]) -> dict[str, Any]:
     """Replay one night's scrape through the nightly's own select_new_votes, filed into bills as format's
     file_votes files them, and check it reproduces that night's logged lines byte for byte. Returns the
     report: "pairs" (renames-file lines, marked "source": "seed" and the scrape commit), "differences"
-    (none, or the pairs aren't to be trusted) and counts."""
+    (none, or the pairs aren't to be trusted) and counts. Each bill is replayed with the writer's current id rule,
+    then with the one from before #685 (ID_RULES): a bill counts as reproduced only when one of them gives the
+    logged bytes exactly, and "bills_by_id_rule" says which."""
     want = _instant(night)
     sessions = {p.name for p in repo.glob("country:*/state:*/sessions/*") if p.is_dir()}
     by_bill: dict[Path, list] = {}
@@ -514,6 +541,7 @@ def seed_night(repo: Path, state: str, night: str, sha: str, votes: list[tuple[s
     findings: list[dict[str, Any]] = []
     replayed = set()
     reproduced = reordered = 0
+    by_rule: Counter = Counter()
     for bill_dir, datas in sorted(by_target.items()):
         path = bill_dir / L.VOTE_EVENT_LOG_FILE
         lines, raw = L.read_lines(path), _raw_lines(path)
@@ -525,26 +553,35 @@ def seed_night(repo: Path, state: str, night: str, sha: str, votes: list[tuple[s
         stamp = lines[start].get("first_seen") if end > start else night
         existing = lines[:start]
 
-        def replay(order: list[dict]) -> tuple[list[bytes], list[dict[str, Any]], list[dict[str, Any]]]:
+        def replay(order: list[dict], rule: Any) -> tuple[list[bytes], list[dict[str, Any]], list[dict[str, Any]]]:
             tonight = [L.vote_event_line(json.loads(json.dumps(d)), stamp) for d in order]
             found: list[dict[str, Any]] = []
-            added = L.order_batch(L.select_new_votes(existing, {l.get("id") for l in existing}, tonight, state,
-                                                     findings=found), "vote_event")
+            with _id_rule(rule):
+                added = L.order_batch(L.select_new_votes(existing, {l.get("id") for l in existing}, tonight, state,
+                                                         findings=found), "vote_event")
             return [L.dumps(line).encode("utf-8") for line in added], found, tonight
 
         bill = "/".join(bill_dir.relative_to(repo).parts)
         replayed.add(bill)
-        got, found, tonight = replay(datas)
-        if got != raw[start:end] and len(datas) <= MAX_REORDER:
-            # The nightly read the scrape in os.listdir order (the runner disk's hash order, not recorded), and
-            # which of two new votes gets the plain id and which "~hash" follows it. Another order of this
-            # bill's votes that gives the logged bytes exactly is that night's.
-            for order in itertools.permutations(datas):
-                tried = replay(list(order))
-                if tried[0] == raw[start:end]:
-                    got, found, tonight = tried
-                    reordered += 1
-                    break
+        first = None
+        for name, rule in ID_RULES:
+            got, found, tonight = replay(datas, rule)
+            if got != raw[start:end] and len(datas) <= MAX_REORDER:
+                # The nightly read the scrape in os.listdir order (the runner disk's hash order, not recorded),
+                # and which of two new votes gets the plain id and which "~hash" follows it. Another order of
+                # this bill's votes that gives the logged bytes exactly is that night's.
+                for order in itertools.permutations(datas):
+                    tried = replay(list(order), rule)
+                    if tried[0] == raw[start:end]:
+                        got, found, tonight = tried
+                        reordered += 1
+                        break
+            if got == raw[start:end]:
+                by_rule[name] += 1
+                break
+            first = first or (got, found, tonight)
+        else:
+            got, found, tonight = first  # no rule reproduces it: report the current rule's replay
         if got != raw[start:end]:
             differences.append({"path": bill, "logged": end - start, "replayed": len(got),
                                 "first_difference": next((i for i, (a, b) in enumerate(zip(got, raw[start:end])) if a != b),
@@ -576,6 +613,7 @@ def seed_night(repo: Path, state: str, night: str, sha: str, votes: list[tuple[s
         pairs.append(e)
     return {"night": G._utc(night), "scrape_commit": sha, "votes_in_scrape": len(votes), "votes_skipped": skipped,
             "bills_replayed": len(replayed), "lines_reproduced": reproduced, "bills_in_another_file_order": reordered,
+            "bills_by_id_rule": dict(sorted(by_rule.items())),
             "differences": differences,
             "pairs": pairs}
 
@@ -889,11 +927,11 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
         if state is None:
             raise SystemExit("--seed-from: the repo must hold exactly one state")
         asked = nights or sorted({p["night"] for p in from_log if _triple(p) not in known})
-        if not asked and not nights and not noted_lines:
+        if not asked:
             # The log-only replay finds only the applied rules' nights: an opt-in rule's night must be named.
-            report["seed_warning"] = ("the log-only replay found no night to seed, no --night was given and the "
-                                      "renames file has no pairs, so nothing was seeded; an opt-in rule's night "
-                                      "must be named (NC's: --night 2026-11-28T16:32:02Z)")
+            report["seed_warning"] = ("the log-only replay found no night to seed and no --night was given, so "
+                                      "nothing was seeded; an opt-in rule's night must be named (NC's: "
+                                      "--night 2026-11-28T16:32:02Z)")
             print(f"WARNING: --seed-from: {report['seed_warning']}", file=sys.stderr)
         # A night already relabelled can't be replayed (its lines changed), and needs no seed: its pairs were
         # added to the renames file in the same commit.
@@ -1039,7 +1077,8 @@ def summary(report: dict[str, Any]) -> str:
         for n in sd["nights"]:
             out.append(f"  seed {n['night']} from {n['scrape_commit'][:12]}: {n['votes_in_scrape']:,} votes in the scrape, "
                        f"{n['bills_replayed']:,} bills replayed, {n['lines_reproduced']:,} logged lines reproduced byte for byte "
-                       f"({n['bills_in_another_file_order']:,} bill(s) in another file order), "
+                       f"({n['bills_in_another_file_order']:,} bill(s) in another file order; by the writer's id rule: "
+                       + (", ".join(f"{k} {v:,}" for k, v in n.get("bills_by_id_rule", {}).items()) or "none") + "), "
                        f"{len(n['differences'])} bill(s) differ, {n['pairs']:,} pair(s)")
         out.append(f"  seed: {'STOPPED: ' + sd['stopped'] if sd['stopped'] else 'ok'}; {sd.get('new_pairs', 0):,} new pair(s)")
     left = report.get("log_only_not_noted") or []
