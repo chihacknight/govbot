@@ -24,7 +24,7 @@ from collections import defaultdict
 
 import cause as cause_mod
 import settings as settings_mod
-from fetch import patch_fetched
+from fetch import RELABELS_DIR, RENAMES_FILE, RENAMES_READ, patch_fetched
 
 LIMIT_LINE = ("Limit: these checks catch what *we* lose (runs, updates, bills), not what the OpenStates "
               "scraper never collects. A quiet line means \"no problem this auditor can detect\", never \"verified\".")
@@ -737,7 +737,7 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
                   evidence=ida_waiting[0][2], check="whether Ida is on and her runners (ida-1…ida-4) are online")
 
     _patched(repos, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, report)
-    _vote_key_renames(repos, items, unreadable, candidate)
+    _vote_key_renames(repos, items, unreadable, candidate, report)
 
     # Items: open, keep, clear, reopen as the same item.
     for k in list(items):
@@ -1064,49 +1064,60 @@ def _patched(repos, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, 
                  check="write it (sources, dates, known gaps), as govbot-data/ma-194th's")
 
 
-RENAMES_READ = "vote-key renames"  # fetch.RENAMES_READ: how a failed read starts the repo's error line
+def _plural(n, word):
+    return f"{n:,} {word}" + ("" if n == 1 else "s")
 
 
-def _vote_key_renames(repos, items, unreadable, candidate):
-    """One item per data repo with likely vote-key renames pending (format, #684): a pair in its
-    .windycivi/vote_key_renames.jsonl that no manifest in .windycivi/relabels/ lists. The scraper renamed a roll
-    call's key, so format logged the same vote again under the new one and readers read it twice, until the one-time
-    relabel of that repo, which runs on Tamara's OK. Open while any is pending, so the same pairs the next night are
-    the same item, not a new one; it clears only when none is pending, and one back within same_item_within_runs runs
-    is "Back" (the general rule). A file not read today keeps its item as it was; no renames file is no item."""
+def _vote_key_renames(repos, items, unreadable, candidate, report):
+    """Needs you for a data repo with likely vote-key renames pending (format, #684): a pair in its RENAMES_FILE that
+    no manifest in RELABELS_DIR lists. The scraper renamed a roll call's key, so format logged the same vote again
+    under the new one and readers read it twice, until the one-time relabel of that repo, which runs on Tamara's OK.
+    Two items, one at a time: `vote_keys:` while plain pairs are pending (ambiguous groups named in its line), and
+    `vote_keys_ambiguous:` while only ambiguous groups are (a person decides), so plain pairs coming back after that
+    post as new or Back. Open while any is pending, so the same pairs the next night are the same item; it clears only
+    when none is, and one back within same_item_within_runs runs is "Back" (the general rule). A read that failed, or
+    the renames file gone while an item is open (it is never removed, so that isn't a relabel), keeps the item as it
+    was; no renames file and no item open is nothing."""
     for r in repos:
         key, name = r["scraper"], r["name"]
         if key in unreadable:  # its run history wasn't read: its items are kept (the general rule)
             continue
-        k = f"vote_keys:{key}"
-        if any(e.startswith(RENAMES_READ) for e in r.get("errors") or []):  # named in "Couldn't read"
-            if k in items:
+        keys = (f"vote_keys:{key}", f"vote_keys_ambiguous:{key}")
+        vk = r.get("vote_key_renames")
+        failed = any(e.startswith(RENAMES_READ) for e in r.get("errors") or [])  # named in "Couldn't read"
+        if failed or vk is None:
+            kept = [k for k in keys if k in items]
+            if not failed and kept:
+                report["unreadable"].append(f"{name}: {RENAMES_READ}: {RENAMES_FILE} is gone from {r['data']}, though "
+                                            f"it's never removed and an item is open: kept as it was")
+            for k in kept:
                 candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
             continue
-        vk = r.get("vote_key_renames") or {}
         pending, unsure = vk.get("pending") or {}, vk.get("ambiguous") or {}
         if not pending and not unsure:
             continue
         n = sum(sum(by_rule.values()) for by_rule in pending.values())
         groups = sum(unsure.values())  # per group (path, old_key, night), not per candidate line
         rules = sorted({rule for by_rule in pending.values() for rule in by_rule})
-        done = f"; {vk['relabelled']:,} of {vk['pairs']:,} relabelled" if vk.get("relabelled") else ""
+        done = f"; {vk['relabelled']:,} of {vk['pairs']:,} decided or relabelled" if vk.get("relabelled") else ""
         decide = ("an ambiguous group's lines: its `new_keys` are the candidates; decide which one is the old vote and "
                   "which are roll calls of their own, and the relabel lists them all")
+        evidence = f"https://github.com/{r['data']}/blob/HEAD/{RENAMES_FILE}"
+        since = min(list(pending) + list(unsure))
         if n:
-            what = (f"{name}: {n:,} likely vote-key renames (the same vote logged again under a new key, so readers "
-                    f"read it twice){done}; a relabel OK is waiting"
-                    + (f"; {groups:,} ambiguous (a person decides)" if groups else ""))
-            check = (f"the pairs in that file ({', '.join(rules)}: old_key → new_key, one roll call) that no manifest in "
-                     f".windycivi/relabels/ lists; the one-time relabel of {r['data']} fixes them, on Tamara's OK"
-                     + (f"; for {decide}" if groups else ""))
+            candidate(keys[0], repo=key, name=name, kind="vote_key_renames", since=since, count=n + groups,
+                      what=f"{name}: {_plural(n, 'likely vote-key rename')} (the same vote logged again under a new key, "
+                           f"so readers read it twice){done}; a relabel OK is waiting"
+                           + (f"; {groups:,} ambiguous (a person decides)" if groups else ""),
+                      evidence=evidence,
+                      check=f"the pairs in that file ({', '.join(rules)}: old_key → new_key, one roll call) that no "
+                            f"manifest in {RELABELS_DIR}/ lists; the one-time relabel of {r['data']} fixes them, on "
+                            f"Tamara's OK" + (f"; for {decide}" if groups else ""))
         else:
-            what = (f"{name}: {groups:,} ambiguous likely vote-key renames (two or more new keys could be the one old "
-                    f"vote){done}; a person decides")
-            check = f"{decide}, in {r['data']}, on Tamara's OK"
-        candidate(k, repo=key, name=name, kind="vote_key_renames", since=min(list(pending) + list(unsure)),
-                  count=n + groups, what=what,
-                  evidence=f"https://github.com/{r['data']}/blob/HEAD/.windycivi/vote_key_renames.jsonl", check=check)
+            candidate(keys[1], repo=key, name=name, kind="vote_key_ambiguous", since=since, count=groups,
+                      what=f"{name}: {_plural(groups, 'ambiguous likely vote-key rename')} (two or more new keys could "
+                           f"be the one old vote){done}; a person decides",
+                      evidence=evidence, check=f"{decide}, in {r['data']}, on Tamara's OK")
 
 
 def _note(sources, name, cfg):

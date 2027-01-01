@@ -176,53 +176,64 @@ RENAMES_FILE = ".windycivi/vote_key_renames.jsonl"
 RELABELS_DIR = ".windycivi/relabels"
 RELABEL_MANIFEST = re.compile(r"\d{4}-\d{2}-\d{2}-vote-keys-[0-9a-f]{7,40}\.jsonl")
 RENAMES_READ = "vote-key renames"  # how a read that failed starts its error line (judge keeps the item as it was)
+RELABELS_NOTE = "vote-key relabels"  # a file in RELABELS_DIR that isn't read: named, and the item is judged as usual
+MAX_MANIFESTS = 200  # more than this is a ValueError, not hundreds of calls on the token's rate limit
+RENAME_RULE = re.compile(r"[a-z_]{1,40}")  # a rule goes into the posted line: never a mention, link or long text
+RENAME_VOTES = ("identical", "differs", "ambiguous")
+
+
+def _cap(value, n=40):
+    """A value from a data repo, as an error line shows it: its repr, cut to n characters."""
+    text = repr(value)
+    return text if len(text) <= n else text[:n] + "…"
 
 
 def _jsonl(text, where, fields):
     """The (path, old_key, new_key) of each line, and the line. Raises ValueError, naming the file and line, on a line
-    that isn't a JSON object with those as strings: a broken file is named, never read as fewer pairs."""
+    that isn't a JSON object with those as strings: a broken file is named, never read as fewer pairs. Lines end at
+    "\n" only (format writes with ensure_ascii=False, so a key may hold U+2028 or U+0085, which splitlines() splits)."""
     out = []
-    for n, line in enumerate(text.splitlines(), 1):
+    for n, line in enumerate(text.split("\n"), 1):
         if not line.strip():
             continue
         try:
             e = json.loads(line)
         except ValueError as err:
-            raise ValueError(f"{where} line {n}: not JSON ({err})") from None
+            raise ValueError(f"{where} line {n}: not JSON ({_cap(str(err), 80)})") from None
         if not isinstance(e, dict):
             raise ValueError(f"{where} line {n}: not a JSON object")
         bad = [f for f in fields if not isinstance(e.get(f), str) or not e[f]]
         if bad:
             raise ValueError(f"{where} line {n}: no {', '.join(bad)}")
-        out.append(((e["path"], e["old_key"], e["new_key"]), e))
+        out.append((n, (e["path"], e["old_key"], e["new_key"]), e))
     return out
-
-
-RENAME_VOTES = ("identical", "differs", "ambiguous")
 
 
 def pending_renames(renames_text, manifests):
     """{"pending": {night: {rule: n}}, "ambiguous": {night: groups}, "pairs": n, "relabelled": n} from
     vote_key_renames.jsonl's text and the manifests' texts ({file name: text}). A pair is its (path, old_key,
-    new_key); pending = in the renames file and in no manifest. `night` is the UTC time format first noted the pair
-    (the scrape's commit time). An "ambiguous" pair (two or more new keys could be the one old vote) has a line per
+    new_key); pending = in the renames file and in no manifest ("relabelled": the pairs a manifest lists, relabelled
+    or, for an ambiguous candidate, decided and kept). `night` is the UTC time format first noted the pair (the
+    scrape's commit time). An "ambiguous" pair (two or more new keys could be the one old vote) has a line per
     candidate; they're counted per group, (path, old_key, night), not per line, in "ambiguous" and not in "pending":
     a person decides those. A group is pending while any of its candidates is (the decision lists every candidate in
     a manifest: the old vote relabelled, the others kept as their own roll calls). `new_keys` and `new_id` aren't
-    read (new_id is only a hint)."""
+    read (new_id is only a hint). Errors give the line number and capped values, never a raw value."""
     pairs = {}
-    for ident, e in _jsonl(renames_text, RENAMES_FILE, ("path", "old_key", "new_key", "rule", "vote", "night")):
+    for n, ident, e in _jsonl(renames_text, RENAMES_FILE, ("path", "old_key", "new_key", "rule", "vote", "night")):
+        if not RENAME_RULE.fullmatch(e["rule"]):
+            raise ValueError(f"{RENAMES_FILE} line {n}: unknown rule {_cap(e['rule'])}")
         if e["vote"] not in RENAME_VOTES:
-            raise ValueError(f"{RENAMES_FILE}: {e['path']} {e['old_key']}: unknown vote {e['vote']!r}")
+            raise ValueError(f"{RENAMES_FILE} line {n}: unknown vote {_cap(e['vote'])}")
         try:
             t = dt.datetime.fromisoformat(e["night"].replace("Z", "+00:00"))
-        except ValueError:
-            raise ValueError(f"{RENAMES_FILE}: {e['path']} {e['old_key']}: unreadable night {e['night']!r}") from None
-        pairs.setdefault(ident, (_iso((t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).astimezone(dt.timezone.utc)),
-                                 e["rule"], e["vote"] == "ambiguous"))
+            night = _iso((t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).astimezone(dt.timezone.utc))
+        except (ValueError, OverflowError):
+            raise ValueError(f"{RENAMES_FILE} line {n}: unreadable night {_cap(e['night'])}") from None
+        pairs.setdefault(ident, (night, e["rule"], e["vote"] == "ambiguous"))
     done = set()
     for name, text in sorted(manifests.items()):
-        done |= {ident for ident, _ in _jsonl(text, f"{RELABELS_DIR}/{name}", ("path", "old_key", "new_key"))}
+        done |= {ident for _, ident, _ in _jsonl(text, f"{RELABELS_DIR}/{name}", ("path", "old_key", "new_key"))}
     pending, groups = {}, set()
     for ident, (night, rule, ambiguous) in pairs.items():
         if ident in done:
@@ -239,17 +250,25 @@ def pending_renames(renames_text, manifests):
 
 
 def _read_renames(api, data):
-    """The data repo's pending likely renames, or None when it has no renames file. 1 call for a repo without one
-    (most); with one, 1 more for the relabels listing and 1 per manifest. A manifest named otherwise isn't read."""
-    text = _maybe(api.raw, data, RENAMES_FILE)
-    if text is None:
-        return None
-    listing = _maybe(api.get, f"repos/{data}/contents/{RELABELS_DIR}")
-    if listing is not None and not isinstance(listing, list):
-        raise ValueError(f"{RELABELS_DIR} is not a folder")
-    names = sorted(e["name"] for e in listing or [] if isinstance(e, dict) and e.get("type") == "file"
-                   and RELABEL_MANIFEST.fullmatch(str(e.get("name"))))
-    return pending_renames(text, {n: api.raw(data, f"{RELABELS_DIR}/{n}") for n in names})
+    """(the data repo's pending likely renames or None when it has no renames file, the .jsonl files in RELABELS_DIR
+    not named as a manifest). 1 call for a repo without the file (most); with it, 1 more for the relabels listing and
+    1 per manifest (at most MAX_MANIFESTS). OverflowError and RecursionError (a night out of range, JSON nested too
+    deep) become a ValueError, so a broken file is named and never stops the audit."""
+    try:
+        text = _maybe(api.raw, data, RENAMES_FILE)
+        if text is None:
+            return None, []
+        listing = _maybe(api.get, f"repos/{data}/contents/{RELABELS_DIR}")
+        if listing is not None and not isinstance(listing, list):
+            raise ValueError(f"{RELABELS_DIR} is not a folder")
+        files = [str(e.get("name")) for e in listing or [] if isinstance(e, dict) and e.get("type") == "file"]
+        names = sorted(n for n in files if RELABEL_MANIFEST.fullmatch(n))
+        if len(names) > MAX_MANIFESTS:
+            raise ValueError(f"{len(names)} manifests in {RELABELS_DIR} (over {MAX_MANIFESTS}): not read")
+        ignored = sorted(n for n in files if n.endswith(".jsonl") and not RELABEL_MANIFEST.fullmatch(n))
+        return pending_renames(text, {n: api.raw(data, f"{RELABELS_DIR}/{n}") for n in names}), ignored
+    except (OverflowError, RecursionError) as e:
+        raise ValueError(f"{type(e).__name__} reading it") from None
 
 
 def _maybe(fn, *args):
@@ -368,7 +387,11 @@ def fetch_repo(api, repo, now, since, known_ids):
         r["new_bills_seen"] = json.loads(lts).get("new_bills_seen") or {}
     # No renames file (a 404) or no relabels folder is none; a line that isn't what format or the relabel writes, or
     # a read that failed, is named in errors, and the repo's item is kept as it was.
-    r["vote_key_renames"] = attempt(RENAMES_READ, lambda: _read_renames(api, data))
+    got = attempt(RENAMES_READ, lambda: _read_renames(api, data))
+    if got is not None:
+        r["vote_key_renames"], ignored = got
+        r["errors"] += [f"{RELABELS_NOTE}: {RELABELS_DIR}/{_cap(n, 80)} not read (a manifest is named "
+                        f"<YYYY-MM-DD>-vote-keys-<commit7>.jsonl), so it relabels nothing" for n in ignored]
     fsince = _iso(now - dt.timedelta(days=3))[:10]
     fruns = attempt("format runs", lambda: api.get_pages(
         f"repos/{data}/actions/workflows/format.yml/runs?created=>={fsince}", "workflow_runs", max_pages=1))
