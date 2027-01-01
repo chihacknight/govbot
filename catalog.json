@@ -376,40 +376,31 @@
           "data_json": "https://raw.githubusercontent.com/govbot-data/fl-2025/HEAD/data.json"
         },
         {
-          "repo": "govbot-data/fl-2025a",
-          "status": "session",
+          "repo": "govbot-archive/fl-2025a",
+          "status": "archive",
           "sessions": [
             "2025A"
           ],
-          "browse": "https://github.com/govbot-data/fl-2025a",
-          "data_json": "https://raw.githubusercontent.com/govbot-data/fl-2025a/HEAD/data.json"
+          "browse": "https://github.com/govbot-archive/fl-2025a",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/fl-2025a/HEAD/data.json"
         },
         {
-          "repo": "govbot-data/fl-2025b",
-          "status": "session",
+          "repo": "govbot-archive/fl-2025b",
+          "status": "archive",
           "sessions": [
             "2025B"
           ],
-          "browse": "https://github.com/govbot-data/fl-2025b",
-          "data_json": "https://raw.githubusercontent.com/govbot-data/fl-2025b/HEAD/data.json"
+          "browse": "https://github.com/govbot-archive/fl-2025b",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/fl-2025b/HEAD/data.json"
         },
         {
-          "repo": "govbot-data/fl-2025c",
-          "status": "session",
+          "repo": "govbot-archive/fl-2025c",
+          "status": "archive",
           "sessions": [
             "2025C"
           ],
-          "browse": "https://github.com/govbot-data/fl-2025c",
-          "data_json": "https://raw.githubusercontent.com/govbot-data/fl-2025c/HEAD/data.json"
-        },
-        {
-          "repo": "govbot-data/fl-2026e",
-          "status": "session",
-          "sessions": [
-            "2026E"
-          ],
-          "browse": "https://github.com/govbot-data/fl-2026e",
-          "data_json": "https://raw.githubusercontent.com/govbot-data/fl-2026e/HEAD/data.json"
+          "browse": "https://github.com/govbot-archive/fl-2025c",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/fl-2025c/HEAD/data.json"
         },
         {
           "repo": "govbot-archive/fl-2026",
@@ -428,6 +419,15 @@
           ],
           "browse": "https://github.com/govbot-archive/fl-2026d",
           "data_json": "https://raw.githubusercontent.com/govbot-archive/fl-2026d/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-archive/fl-2026e",
+          "status": "archive",
+          "sessions": [
+            "2026E"
+          ],
+          "browse": "https://github.com/govbot-archive/fl-2026e",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/fl-2026e/HEAD/data.json"
         },
         {
           "repo": "govbot-archive/fl-2026f",
