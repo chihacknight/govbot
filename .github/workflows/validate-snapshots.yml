@@ -367,6 +367,7 @@ jobs:
         run: |
           cd actions/format
           python3 test_log_jsonl.py
+          python3 test_other_titles.py
           python3 test_backfill_logs.py
           python3 test_bill_nightly.py
           python3 test_events.py
