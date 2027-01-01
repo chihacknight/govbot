@@ -245,9 +245,8 @@ the first. Tests: `cd actions/format && python3 test_log_jsonl.py && python3 tes
 `actions/govbot/tests/logs_layout_snaps.rs`.
 
 **Data repo layouts (originals).** A repo is in one of two layouts, and `.windycivi/layout` says which.
-Without that file it is the old layout (the govbot-history repos; extract refuses it, retired 2027-01-01):
-each bill's `files/` folder (the documents as the state sent them, and their `*_extracted.txt`) is on `main`,
-under the bill. A fresh repo has the file,
+Without that file it is the old layout (the govbot-history repos): each bill's `files/` folder (the documents as
+the state sent them, and their `*_extracted.txt`) is on `main`, under the bill. A fresh repo has the file,
 containing `two_branch`: `main` holds the data and each bill's `substance.jsonl` and never an original,
 and the originals sit in `refs/govbot/files` at the same paths (`.../bills/<bill>/files/...`). That ref
 isn't a branch, so no clone or checkout downloads it. It is only ever added to, never merged into `main`,
