@@ -608,5 +608,40 @@
     "end": "Strike-throughs indicate|Bill Status\\s+\\|"
    }
   ]
+ },
+ "al": {
+  "checked_on": "2026rs",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "short title",
+    "note": "Alabama's title is the one-sentence short title ('Motor vehicles; suspension of driver license ...'); the long title ('Relating to ...; to amend Section ...') is only in the bill text."
+   },
+   "abstracts": {
+    "by_note": {
+     "full subject": {
+      "source": "state_tags",
+      "label": "subject category, in full (OpenStates labels it an abstract; its 'subject' field keeps only the part before the first comma)"
+     }
+    }
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^(?!(Introduced|Engrossed|Enrolled)$)(?!Act \\d)",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^Fiscal Note",
+    "source": "fiscal_note"
+   },
+   {
+    "match": "^Budget Isolation Resolution",
+    "skip": true,
+    "why": "a procedural resolution letting a chamber take up the bill before the budget, not what the bill says"
+   }
+  ]
  }
 }
