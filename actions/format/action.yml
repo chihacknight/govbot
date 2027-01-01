@@ -205,6 +205,10 @@ runs:
         VOTES_SAVED=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Vote events saved: \K\d+' || echo "0")
         PLACEHOLDERS_CLEANED=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Placeholders cleaned: \K\d+' || echo "0")
         ORPHANS_FOUND=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Orphaned bills found: \K\d+' || echo "0")
+        EVENTS_LINKED=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Events linked to bills: \K\d+' || echo "0")
+        EVENTS_FAILED=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Events failed: \K\d+' || echo "0")
+        EVENTS_WAITING=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Events waiting for their bill: \K\d+' || echo "0")
+        EVENTS_NO_BILL=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Events naming no bill: \K\d+' || echo "0")
 
         # Create GitHub Actions summary
         echo "## 📊 Scrape & Format Summary for $STATE" >> $GITHUB_STEP_SUMMARY
@@ -215,8 +219,19 @@ runs:
         echo "| Vote Events Saved | $VOTES_SAVED |" >> $GITHUB_STEP_SUMMARY
         echo "| Placeholders Cleaned | $PLACEHOLDERS_CLEANED |" >> $GITHUB_STEP_SUMMARY
         echo "| Orphaned Bills Found | $ORPHANS_FOUND |" >> $GITHUB_STEP_SUMMARY
+        echo "| Events Linked to Bills | $EVENTS_LINKED |" >> $GITHUB_STEP_SUMMARY
+        echo "| Events Failed | $EVENTS_FAILED |" >> $GITHUB_STEP_SUMMARY
+        echo "| Events Waiting for Their Bill | $EVENTS_WAITING |" >> $GITHUB_STEP_SUMMARY
+        echo "| Events Naming No Bill | $EVENTS_NO_BILL |" >> $GITHUB_STEP_SUMMARY
         echo "" >> $GITHUB_STEP_SUMMARY
-        echo "✅ **Status:** Complete" >> $GITHUB_STEP_SUMMARY
+        # A failed event doesn't fail the run (the night's bills still commit), but it
+        # must not look green either: an error annotation on the run, and the status line.
+        if [ "$EVENTS_FAILED" -gt 0 ]; then
+          echo "::error title=Events failed::$EVENTS_FAILED events found their bill but weren't saved (see .windycivi/errors/event_failed/)"
+          echo "⚠️ **Status:** Complete, but $EVENTS_FAILED events failed (see \`.windycivi/errors/event_failed/\`)" >> $GITHUB_STEP_SUMMARY
+        else
+          echo "✅ **Status:** Complete" >> $GITHUB_STEP_SUMMARY
+        fi
 
     - name: Generate DCAT data.json
       if: steps.check-new-data.outputs.data-is-new == 'true'

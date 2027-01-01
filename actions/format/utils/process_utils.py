@@ -86,6 +86,11 @@ def process_and_save(
 
     for filename, data in data:
         session = data.get("legislative_session")
+        if not session and filename.startswith("event_"):
+            # An event without a session (usa's have none) is already in errors/event_archive/
+            # (load_json_files), where the linker finds its bill's session. A copy in
+            # missing_session/ too, under the scraper's uuid name, would be left behind once linked.
+            continue
         if not session:
             print(f"⚠️ Skipping {filename}, missing legislative_session")
             record_error_file(

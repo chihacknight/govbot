@@ -363,12 +363,13 @@ jobs:
           # (utils/process_utils.py imports it); version as in Pipfile.
           pip install jsonschema click==8.1.7
 
-      - name: Log writer, backfill and nightly bill tests
+      - name: Log writer, backfill, nightly bill and event tests
         run: |
           cd actions/format
           python3 test_log_jsonl.py
           python3 test_backfill_logs.py
           python3 test_bill_nightly.py
+          python3 test_events.py
 
       - name: Validate snapshots against schemas
         run: |

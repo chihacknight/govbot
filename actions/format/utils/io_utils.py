@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 from typing import Union
 from utils.file_utils import record_error_file
+from handlers.event import event_file_name
 from utils.timestamp_tracker import (
     is_newer_than_latest,
     LatestTimestamps,
@@ -17,6 +18,8 @@ def load_json_files(
     latest_timestamps: LatestTimestamps,
 ):
     events_ts = latest_timestamps["events"]
+    EVENT_ARCHIVE_FOLDER = Path(EVENT_ARCHIVE_FOLDER)
+    DATA_NOT_PROCESSED_FOLDER = Path(DATA_NOT_PROCESSED_FOLDER)
 
     # invalid_json lists tonight's unreadable files only. Every file in the scrape is read
     # every night (nothing is skipped before parsing), so a file that is fixed or gone is no
@@ -52,7 +55,9 @@ def load_json_files(
 
                 all_data.append((filename, data))
 
-                # Archive event_*.json files
+                # Archive event_*.json files, named by date and name (not the scraper's
+                # file name, a new uuid each night), so an event waiting for its bill is
+                # one copy however many nights it waits.
                 if filename.startswith("event_"):
                     EVENT_ARCHIVE_FOLDER.mkdir(parents=True, exist_ok=True)
                     missing_event_file = (
@@ -61,7 +66,7 @@ def load_json_files(
                     if missing_event_file.exists():
                         missing_event_file.unlink()
 
-                    archive_path = EVENT_ARCHIVE_FOLDER / filename
+                    archive_path = EVENT_ARCHIVE_FOLDER / event_file_name(data)
                     with open(archive_path, "w", encoding="utf-8") as archive_f:
                         json.dump(data, archive_f, indent=2)
 

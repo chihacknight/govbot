@@ -131,9 +131,10 @@ def main(
     )
 
     # 5. Link archived event logs to state sessions and save
+    event_stats = None
     if event_archive_folder.exists():
         print("Linking event references to related bills...")
-        link_events_to_bills_pipeline(
+        event_stats = link_events_to_bills_pipeline(
             state_abbr,
             event_archive_folder,
             repo_root,
@@ -155,6 +156,18 @@ def main(
     print(f"Placeholders cleaned: {cleanup_stats['placeholders_deleted']}")
     if cleanup_stats["orphans_found"] > 0:
         print(f"⚠️  Orphaned bills found: {cleanup_stats['orphans_found']} (see report)")
+    if event_stats:
+        # The action reads these lines for the run's summary. A failed event doesn't fail
+        # the run (tonight's bills still land), but the summary and an annotation say so.
+        print(f"Events linked to bills: {event_stats['linked']}")
+        print(f"Events failed: {event_stats['failed']}")
+        print(f"Events waiting for their bill: {event_stats['no_bill_found']}")
+        print(f"Events naming no bill: {event_stats['no_bill_reference']}")
+        if event_stats["failed"]:
+            print(
+                f"⚠️  {event_stats['failed']} events found their bill but weren't saved "
+                "(see .windycivi/errors/event_failed/)"
+            )
 
 
 if __name__ == "__main__":
