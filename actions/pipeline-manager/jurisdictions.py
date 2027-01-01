@@ -600,11 +600,12 @@ def seed_data_repo(pair, old, now=None, raw=None):
             f"their action and vote logs (with their `first_seen` dates) carry on here. Everything\n"
             f"after that commit comes from this pair's own scraper. The full earlier git history\n"
             f"stays in `{source}`.\n\n"
-            f"Its originals ({originals} files: the bill texts (versions) as the jurisdiction sent them, and\n"
-            f"the text read from them) are in `refs/govbot/files` at the same paths, never on `main`; it isn't a\n"
-            f"branch, so a clone doesn't download them (`git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`\n"
-            f"does). Documents a bill only links to (committee reports, vote PDFs and the like) aren't saved\n"
-            f"yet. Each bill's\n"
+            f"Its originals ({originals} files: the files the jurisdiction's site lists as versions of this\n"
+            f"session's bills (mostly bill texts; some lists also hold amendments, committee reports, vote records\n"
+            f"or letters), as the jurisdiction sent them (PDFs, XML and web pages), and the text read from them)\n"
+            f"are in `refs/govbot/files` at the same paths, never on `main`; it isn't a branch, so a clone doesn't\n"
+            f"download them (`git fetch --depth 1 origin refs/govbot/files:refs/govbot/files` does). Other\n"
+            f"documents a bill only links to aren't saved yet. Each bill's\n"
             f"`substance.jsonl` ({built} bills) was built from them by govbot's substance builder: those files\n"
             f"are new here, not copied.\n")
         def staged_originals():
