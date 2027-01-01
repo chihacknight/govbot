@@ -431,8 +431,8 @@ class VoteKeys(Nights):
         night = self.days_ago(0)
         found = [self.likely(f"HB{n}") for n in range(1, 61)] + [self.likely("SB1", "added_part"), self.renamed("HB9999")]
         out, report = self.finish(night, found)
-        self.assertEqual(out.count("likely vote-key renames"), 1)
-        self.assertIn("::warning::At least 61 likely vote-key renames in IL tonight (61 new in .windycivi/vote_key_renames.jsonl); "
+        self.assertEqual(out.count("likely renamed vote(s)"), 1)
+        self.assertIn("::warning::At least 61 likely renamed vote(s) in IL tonight (61 new line(s) in .windycivi/vote_key_renames.jsonl); "
                       "the one-time relabel (not built yet) will fix them", out)
         # Their own kind: main's renamed_key findings keep their own 50.
         self.assertIn({**self.renamed("HB9999"), "state": "il", "night": night}, report)
@@ -454,7 +454,7 @@ class VoteKeys(Nights):
         # A re-run of that scrape, a re-format of it later, and quiet nights add nothing and remove nothing (no
         # expiry: the pair is pending until the relabel lists it).
         out, _ = self.finish(self.days_ago(30), [self.likely(f"HB{n}") for n in range(1, 61)])
-        self.assertIn("(0 new in", out)
+        self.assertIn("(0 new line(s) in", out)
         self.finish(self.days_ago(1), [self.likely("HB1")])
         self.finish(self.days_ago(0), [])
         self.assertEqual((self.errors.parent / G.RENAMES_FILE).read_bytes(), raw)
@@ -497,21 +497,34 @@ class VoteKeys(Nights):
                 after = path.read_text()
                 self.assertTrue(after.startswith(content) and after.endswith("\n"))
                 # HB1 is known (from the good line), HB2 is appended on a line of its own.
-                self.assertIn("(1 new in", out)
+                self.assertIn("(1 new line(s) in", out)
                 self.assertEqual(json.loads(after.splitlines()[-1])["bill"], "HB2")
+
+    def test_a_key_with_a_unicode_line_separator_stays_one_line(self):
+        # json.dumps(ensure_ascii=False) writes U+2028 and U+0085 raw; str.splitlines() would split the line there,
+        # skip both halves and append the pair again every night.
+        odd = {**self.likely("HB1"), "new_key": "K_2026-02-05\u2028\u0085x"}
+        self.finish(self.days_ago(1), [odd])
+        raw = (self.errors.parent / G.RENAMES_FILE).read_bytes()
+        out, _ = self.finish(self.days_ago(0), [odd])
+        self.assertIn("(0 new line(s) in", out)
+        self.assertNotIn("doesn't read as a pair", out)
+        self.assertEqual((self.errors.parent / G.RENAMES_FILE).read_bytes(), raw)
 
     def test_a_pair_with_ambiguous_keys_is_one_line_per_candidate(self):
         both = ["K_2026-02-05", "K_2026-02-05_2"]
         found = [{**self.likely("HB1"), "new_key": k, "new_keys": both, "vote": "ambiguous"} for k in both]
         out, _ = self.finish(self.days_ago(0), found)
-        self.assertIn("2 of them are ambiguous", out)
+        # One vote, two candidate keys: the warning counts votes.
+        self.assertIn("At least 1 likely renamed vote(s)", out)
+        self.assertIn("1 of them are ambiguous (2 candidate keys", out)
         self.assertEqual([(e["new_key"], e["new_keys"], e["vote"]) for e in self.renames()], [(k, both, "ambiguous") for k in both])
         # Main's per-kind line leaves likely_rename to its own line.
         self.assertNotIn("show likely_rename", out)
 
     def test_no_likely_rename_no_file(self):
         out, _ = self.finish(self.days_ago(0), [self.renamed("HB1")])
-        self.assertNotIn("likely vote-key renames", out)
+        self.assertNotIn("likely renamed vote", out)
         self.assertFalse((self.errors.parent / G.RENAMES_FILE).exists())
 
     def test_old_findings_age_out(self):

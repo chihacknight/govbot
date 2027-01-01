@@ -217,12 +217,15 @@ class BillGuards:
             # One line per repo per night, not one per vote: a rename is one event for the whole state. "At
             # least": the two rules don't catch every rename (NC's form change with a clock fix, PR's renames
             # that also changed motion_classification).
+            # Count votes, not lines: an ambiguous vote has a line per candidate key.
+            groups = {(f.get("path"), f.get("old_key")) for f in likely if f.get("vote") == "ambiguous"}
             unsure = sum(1 for f in likely if f.get("vote") == "ambiguous")
-            print(f"::warning::At least {len(likely)} likely vote-key renames in {self.state.upper()} tonight "
-                  f"({added} new in .windycivi/{RENAMES_FILE}); the one-time relabel (not built yet) will fix "
-                  f"them. Until then readers read each of those votes twice."
-                  + (f" {unsure} of them are ambiguous (two or more new keys could be the one old vote): a person "
-                     f"decides those." if unsure else ""))
+            votes = len(likely) - unsure + len(groups)
+            print(f"::warning::At least {votes} likely renamed vote(s) in {self.state.upper()} tonight "
+                  f"({added} new line(s) in .windycivi/{RENAMES_FILE}); the one-time relabel (not built yet) will "
+                  f"fix them. Until then readers read each of those votes twice."
+                  + (f" {len(groups)} of them are ambiguous ({unsure} candidate keys: two or more new keys could be "
+                     f"the one old vote); a person decides those." if groups else ""))
         _write_or_remove(self.vote_key_path, self._vote_key_entries())
         return {"kept": dict(self.lost), "regressions": found, "vote_keys": list(self.vote_keys)}
 
@@ -239,7 +242,12 @@ class BillGuards:
         except FileNotFoundError:
             text = ""
         bad = 0
-        for n, raw in enumerate(text.splitlines(), 1):
+        # Split on "\n" only, as log_jsonl.read_lines: str.splitlines() also splits on U+2028, U+0085 and others,
+        # which json.dumps(ensure_ascii=False) writes raw inside a key.
+        rows = text.split("\n")
+        if rows and rows[-1] == "":
+            rows.pop()  # after the final newline
+        for n, raw in enumerate(rows, 1):
             try:
                 e = json.loads(raw)
             except ValueError:

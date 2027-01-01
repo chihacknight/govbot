@@ -6,6 +6,7 @@
 
 import copy
 import json
+import time
 import os
 import tempfile
 import unittest
@@ -550,6 +551,25 @@ class VoteLogTests(Tmp):
         L.append_votes(self.bill, [L.vote_event_line(v, SEEN_2) for v in (vote(dedupe_key=self.NJ, rows=[]), vote(dedupe_key=self.NJ_D))],
                        "tn", findings=findings)
         self.assertEqual(self.likely(findings), [("added_day", "identical", self.NJ, self.NJ_D)])
+
+    def test_a_night_that_renames_every_key_of_a_big_bill_is_quick(self):
+        # Congress and budget bills can hold hundreds of votes; a night over the time limit commits nothing.
+        # 500 votes, every key renamed (https, and NJ's added day), findings on: a small multiple of findings off.
+        def v(key, i):
+            return {"dedupe_key": key, "motion_text": f"m{i}", "start_date": "2026-02-17T10:00:00+00:00", "organization": "o",
+                    "counts": [{"option": "yes", "value": i}], "votes": [{"voter_name": "A", "option": "yes"}], "identifier": ""}
+        for old, new in ((lambda i: f"http://x.gov/v?id={i}", lambda i: f"https://x.gov/v?id={i}"),
+                         (lambda i: f"K{i}_upper_M", lambda i: f"K{i}_upper_M_2026-02-17"),
+                         (lambda i: f"K_upper_M{i}", lambda i: f"K_upper_M{i}_2026-02-17")):
+            took = {}
+            for findings in (None, []):
+                (self.bill / L.VOTE_EVENT_LOG_FILE).unlink(missing_ok=True)
+                L.append_votes(self.bill, [L.vote_event_line(v(old(i), i), SEEN_1) for i in range(500)])
+                t = time.perf_counter()
+                L.append_votes(self.bill, [L.vote_event_line(v(new(i), i), SEEN_2) for i in range(500)], findings=findings)
+                took[findings is None] = time.perf_counter() - t
+            with self.subTest(new=new(1)):
+                self.assertLess(took[False], max(5 * took[True], 2.0), took)
 
     def test_a_logged_line_without_an_id_doesnt_stop_the_writer(self):
         # ND/TN's failure table looks up each of tonight's versions' logged version. A logged line with no id that

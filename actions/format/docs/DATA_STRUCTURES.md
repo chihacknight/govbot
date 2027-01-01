@@ -402,7 +402,8 @@ night's new keys could each be the old vote renamed but for the other (NJ's A407
 became both `…_2026-03-23` and `…_2026-03-23_2`, identical). An ambiguous pair has one line per candidate, each
 listing every candidate in `new_keys` (otherwise `new_keys` is `[new_key]`); the relabel leaves them alone, and a
 person decides which is the old vote and which a second roll call. The new line is the first line under
-`new_key` with that `night` as its `first_seen`; `new_id` is only a hint, since main's ids leave the key out and
+`new_key` whose `first_seen` is that `night`, compared as times (one file can hold both `+00:00` and `Z`
+stamps); `new_id` is only a hint, since main's ids leave the key out and
 a new line's id can equal an old one's (38 of NJ 222's 1,813). Otherwise the same
 roll-call `identifier`, day and motion when both have an identifier (the identifier alone
 isn't enough: VA puts the bill's document number on every procedural entry, MT gives a
