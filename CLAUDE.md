@@ -202,7 +202,10 @@ OpenStates fixes it; details in Tamara's private notes). An action the scraper r
 "(H) 1st Reading") is appended under the paired action's `id` when the previous scrape
 (`metadata.json`) and tonight's have the same count on that date + chamber with unchanged
 actions in the same order (`find_rewordings`). Readers take the last line per `id`; an action
-keeps its first line's `first_seen`, a vote its correction's. A vote is also one vote with an
+keeps its first line's `first_seen`, a vote its correction's. A wording the source goes back to
+(A, B, A) is appended again under the same `id` when no file of the bill in tonight's scrape has
+the id's last wording; that line's `first_seen` is the night it came back, and it must not be
+removed as a duplicate. A vote is also one vote with an
 earlier line under another id when both carry the same `dedupe_key` (not CA's, a list
 position), or the same identifier, day and motion; different keys of one form (same website,
 or neither a URL) are two votes even under one id; a key that changed form (NC `[H]-285` to a
