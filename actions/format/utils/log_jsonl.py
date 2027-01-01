@@ -35,7 +35,8 @@ One line, vote_event_logs.jsonl:
   suffix.
 - `first_seen` is when the scrape that first contained the entry was committed to
   the raw scraper repo, not the formatter's run time, so a backfill from the raw
-  history gets the right date. null when unknown (converted entries we have no
+  history gets the right date; on a line repeating a wording the source went back
+  to, the night it came back. null when unknown (converted entries we have no
   record for).
 - `chamber` is the plain value from the "~{"classification": "lower"}" string
   beside it, for readers that can't decode that.

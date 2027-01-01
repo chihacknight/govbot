@@ -31,8 +31,10 @@ folds in the old logs/*.json files the raw history doesn't cover.
 Re-runs: the last scrape replayed is recorded in
 <report-dir>/log_backfill-<state>.json (not in the repo). A second run resumes
 after it, so it never replays a scrape twice (replaying a corrected vote's
-history again would append its corrections again). Without that file the repo
-must have no .jsonl logs yet. Nothing is written until the whole replay
+history again would append its corrections again, and an action's old wordings
+would be appended again as current). For the same reason, don't resume a backfill
+over scrapes the nightly formatter already wrote: their old wordings would go in
+after the current ones. Without that file the repo must have no .jsonl logs yet. Nothing is written until the whole replay
 succeeds.
 
 Git is read with `git cat-file --batch`. Raw filenames are per-scrape UUIDs, so

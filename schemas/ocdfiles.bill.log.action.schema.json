@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/chihacknight/govbot/actions/format/schemas/action_log.schema.json",
   "title": "Action log line",
-  "description": "One line of a bill's action_logs.jsonl (bills/{bill_id}/action_logs.jsonl): one action, appended the first time the pipeline saw it. The file is append-only; lines are never edited or reordered.",
+  "description": "One line of a bill's action_logs.jsonl (bills/{bill_id}/action_logs.jsonl): one action, appended the first time the pipeline saw it, and again, under the same id, when the source goes back to a wording already in the file (its first_seen is then the night it came back). The file is append-only; lines are never edited or reordered, and a repeated line must not be dropped as a duplicate: the line before it would become the current wording again.",
   "type": "object",
   "required": [
     "id",
@@ -14,7 +14,7 @@
   "properties": {
     "id": {
       "type": "string",
-      "description": "Stable id within this bill's file: the old per-entry filename without .json (e.g. '20250114T210515Z.classification.introduction.upper'), with a '~<hash>' suffix when two different entries would otherwise share it. A later line may repeat an id: in action_logs.jsonl a new wording of the same action (same date and chamber), in vote_event_logs.jsonl a correction of the vote. The last line for an id is current; earlier lines are the history."
+      "description": "Stable id within this bill's file: the old per-entry filename without .json (e.g. '20250114T210515Z.classification.introduction.upper'), with a '~<hash>' suffix when two different entries would otherwise share it. A later line may repeat an id: in action_logs.jsonl a new wording of the same action (same date and chamber), or a wording the source went back to, in vote_event_logs.jsonl a correction of the vote. The last line for an id is current; earlier lines are the history."
     },
     "first_seen": {
       "type": [
@@ -22,7 +22,7 @@
         "null"
       ],
       "format": "date-time",
-      "description": "When the raw scrape that first contained this entry was committed to the scraper repo (git commit time, ISO 8601). Filter on this for 'what is new since yesterday'. null for entries converted from the old layout with no record of when they were first seen."
+      "description": "When the raw scrape that first contained this entry was committed to the scraper repo (git commit time, ISO 8601); on a line repeating a wording the source went back to, the night it came back. For 'what is new since yesterday', filter on the first first_seen of each id, not on every line's. null for entries converted from the old layout with no record of when they were first seen."
     },
     "chamber": {
       "type": [

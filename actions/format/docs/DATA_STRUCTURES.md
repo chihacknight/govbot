@@ -345,7 +345,10 @@ wording that no file of the bill in tonight's scrape has. The repeated line's
 `first_seen` is the night the wording came back. Both wordings in tonight's scrape
 (in one file, or in two copies of the bill left by a failed scrape) add nothing, so
 a night run twice adds nothing. Don't remove a repeated line as a duplicate: the
-line before it would become the current wording again.
+line before it would become the current wording again. A source that switches
+back and forth (A, B, A, B: mi SB0855–SB0874) adds a line every night it switches,
+and the bill counts as changed each time; that's intended, as the log follows the
+source.
 
 **Every bill, every night.** Each bill in the scrape is processed every night, and
 every scraped action is checked against the bill's `action_logs.jsonl` (not against
