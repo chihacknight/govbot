@@ -12,9 +12,18 @@ import json, os, re
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+# Keys in a state's entry that are extract's, not the builder's: a rebuild token alone is no settings.
+EXTRACT_KEYS = ("rebuild",)
+
+
+def settings_from(states, st):
+    """The state's settings in a states.json's contents, without extract's keys; {} when that leaves none."""
+    return {k: v for k, v in (states.get(st) or {}).items() if k not in EXTRACT_KEYS}
+
+
 def settings(st):
-    """The state's settings from states.json, or {} when it has none."""
-    return json.load(open(f"{HERE}/states.json")).get(st) or {}
+    """The state's settings from states.json, or {} when it has none (an entry with only a rebuild token is none)."""
+    return settings_from(json.load(open(f"{HERE}/states.json")), st)
 
 
 # A state with no settings: OpenStates' standard fields, read as their names say (state_settings_unchecked on
