@@ -72,18 +72,22 @@ country:us/state:{code}/sessions/{session}/bills/{bill_id}/metadata.json
 - `{bill_id}` is the bill number as the government writes it, e.g. `HB0001`, `SB0813`.
 - `metadata.json` is the bill's full record.
 - Beside it, the bill's activity log, one JSON object per line (append-only, oldest
-  first, so the last lines are the newest activity):
+  first; the last line per `id` is current):
   - `action_logs.jsonl`: every action. Each line has `action.occurred_at` (when it
-    happened, per the government), `first_seen` (when Govbot first recorded it;
-    filter on this for "what's new since yesterday"), a plain `chamber`, and the
-    bill's official `sources`. When the government rewords an action it already
-    published, the new wording is a later line with the same `id`.
+    happened, per the government), `first_seen` (when Govbot first recorded that
+    line), a plain `chamber`, and the bill's official `sources`. When the government
+    rewords an action it already published, or goes back to a wording already in
+    the file, that wording is a later line with the same `id`, dated the night it
+    appeared. "What's new since yesterday" = ids whose first line's `first_seen` is
+    after yesterday.
   - `vote_event_logs.jsonl`: every roll call (`vote_event`, with `result`,
     `counts` and each member's vote). A correction repeats the same `id` on a
     later line.
   - In both files the last line for an `id` is current (its wording or version);
-    earlier lines are the history. A reworded action isn't new: use the first
-    line's `first_seen` for it. A corrected vote is: use the correction's.
+    earlier lines are the history. A later line of an action id is a rewording or a
+    wording the source went back to, not a new action: use the id's first line's
+    `first_seen` for it. A corrected vote is news: use the correction's. Don't drop
+    a repeated line as a duplicate.
   - **Count a roll call once.** The same roll call can sit under more than one `id`:
     an id ending in `~` and eight hex characters (e.g. `…pass.lower~77326a2d`) is often a
     later scrape of a roll call whose first id already exists, but not always: a

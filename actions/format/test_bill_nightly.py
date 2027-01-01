@@ -223,6 +223,13 @@ class EveryBillEveryNight(Nights):
         self.assertFalse(self.bill_dir("HB70").exists())
         self.assertTrue(any((self.errors / "missing_session").iterdir()))
 
+    def test_a_file_the_loop_sets_aside_isnt_read_before_it(self):
+        # review of ff1841ecf, 3: the pre-pass read files the loop files away (a session not in the mapping, or not
+        # the expected one), so a malformed one (actions that aren't objects) stopped the night before any bill
+        self.night(bill("HB70", legislative_session="1999", actions=["not an action"]), bill())
+        self.assertEqual([l["action"]["description"] for l in self.log()], ["Introduced"])
+        self.assertTrue(any((self.errors / "unknown_session").iterdir()))
+
     def test_a_plain_rewording_is_logged_as_before(self):
         # A -> B (no flip back): one correction, as before this change, and nothing more on the next night.
         self.night(bill(actions=[action("(H) First Reading")]))

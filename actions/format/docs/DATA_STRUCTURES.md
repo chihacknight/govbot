@@ -290,7 +290,8 @@ removed. So:
 
 - `git diff` of a night's commit lists exactly the bills with new activity, and the
   added lines are exactly the new entries.
-- The last lines of a file are the newest activity on that bill.
+- The last line per `id` is its current wording; a later line of an action id is a
+  rewording or a wording the source went back to.
 - "What's new since yesterday" = ids whose first line's `first_seen` is after yesterday
   (votes: any line's, since a correction is news). A later line of an action id is a
   rewording or a wording the source went back to, not a new action.
