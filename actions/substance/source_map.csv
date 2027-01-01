@@ -82,7 +82,7 @@ dc,state_statutes,no,n/a,n/a,,no,,,no,
 dc,state_summary,unsure,unsure,json,unsure,no,,LIMS API LegislationDetails.shortDescription / additionalInformation (key),no,
 dc,sponsor_statement,yes,sponsor,pdf,some (~38%: 333 of 875 B26 Introduction PDFs open with a letter),yes,"versions (""Introduction"", PDF)",PDF only,yes,"The introducer's transmittal letter (Mayor or Councilmember, ""Dear Chairman Mendelson: ..."") is the first pages of the Introduction ""version""."
 dc,fiscal_note,yes,fiscal_office,pdf,bills out of committee,partly,"documents (""Committee Markup"", PDF)",PDF only,no,"The CFO fiscal impact statement is an attachment inside the committee report, not its own document."
-dc,committee_report,yes,committee,pdf,"bills out of committee (in Council Period 26, as of 2026-11-25: ~12% have ""Committee Markup"")",partly,"documents (""Committee Markup""; hearing notices)",PDF only,no,
+dc,committee_report,yes,committee,pdf,"bills out of committee (in Council Period 26, ~19% of all its bills and resolutions had ""Committee Markup"")",partly,"documents (""Committee Markup""; hearing notices)",PDF only,no,
 dc,state_text,no,n/a,n/a,,no,,,no,
 dc,pdf_text,yes,legislature,pdf,"every bill, every version",yes,"versions (Introduction, Engrossment, Enrollment, Signed Act)",PDF only,no,
 dc,amendment_text,yes,legislature,pdf,amended bills,yes,"documents (""Amendment (Mendelson)"", ""Amendment in the Nature of a Substitute"")",PDF only,no,
@@ -145,7 +145,7 @@ hi,amendment_summary,yes,committee,html; pdf,bills amended in committee,stopped,
 ia,state_title,yes,legislature,data; html,every bill,yes,title,OpenStates title,no,
 ia,state_tags,yes,legislature,html,"most (98.4% in 2025-2026, as of 2026-11-25)",yes,subject,OpenStates subject,no,
 ia,state_statutes,yes,legislature,html,every bill that amends the Code (per version),no,citations (Acts chapters only),POST https://www.legis.iowa.gov/legislation/BillBook action=getSectionsAffectedInfo,no,
-ia,state_summary,yes,nonpartisan_staff,html; pdf,every bill (a few without),partly,versions (inside the text); abstracts 0%,bill text HTML (EXPLANATION section),yes,"IA EXPLANATION starts ""The inclusion of this explanation does not constitute agreement with the explanation's substance by the members of the general assembly""."
+ia,state_summary,yes,nonpartisan_staff,html; pdf,"every bill but simple and concurrent resolutions and a few study bills (in 2025-2026, 4,212 of 4,312 bills had an EXPLANATION; the 100 without were all 91 simple and concurrent resolutions and 9 study bills)",partly,versions (inside the text); abstracts 0%,bill text HTML (EXPLANATION section),yes,"IA EXPLANATION starts ""The inclusion of this explanation does not constitute agreement with the explanation's substance by the members of the general assembly""."
 ia,sponsor_statement,yes,agency,pdf,"some (Background Statements, department-requested bills)",yes,"documents (""Background Statement"")",PDF only,no,
 ia,fiscal_note,yes,fiscal_office,pdf,some (bills with fiscal impact),yes,"documents (""Fiscal note <date>"")",PDF only,no,
 ia,committee_report,no,n/a,n/a,,no,,,no,
