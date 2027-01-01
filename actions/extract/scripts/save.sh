@@ -20,7 +20,7 @@
 #   substance.jsonl and .windycivi/; .extraction_unavailable.json rebuilt from the merged marks (it's rebuilt after
 #   every merge, conflict or not). Any other conflict, including a file deleted on one side (a bill removed
 #   from main while extract ran) or a metadata.json extract's stamp can't be put back in (jq fails: the server's
-#   file doesn't parse), stops the save with the merge aborted: a merge is never left open, and an
+#   file doesn't parse or is empty), stops the save with the merge aborted: a merge is never left open, and an
 #   open one is never committed. A merge this script started and couldn't end (killed) is marked in .git, and
 #   the next save aborts it; any other open merge stops the save.
 #
@@ -101,12 +101,14 @@ resolve() {
     esac
     case "$f" in
       */metadata.json)
-        ours=$(git show ":2:$f" | jq -c "._processing // {} | $EXTRACT_KEYS | with_entries(select(.value != null))")
+        # -e: jq exits non-zero when it prints nothing (an empty file), not only when the JSON doesn't parse
+        ours=$(git show ":2:$f" | jq -e -c "._processing // {} | $EXTRACT_KEYS | with_entries(select(.value != null))") ||
+          unresolved "couldn't read extract's stamp from our $f: jq failed"
         git checkout --theirs -- "$f"
         if [ "$ours" != "{}" ]; then  # extract's keys are ours as a whole: one we removed stays removed
-          # A jq that fails (the server's file doesn't parse, a full disk) stops the save: the stamp is never lost
-          # silently. Its output goes in .git, never in the tree, so no half-written file can be staged.
-          if ! jq --argjson ours "$ours" '._processing = (((._processing // {}) | del(.text_extraction_latest_update, .text_extraction_from_logs_update, .text_extraction_from_content_update, .text_extraction_unavailable, .substance_rebuild, .substance_rebuild_failed)) + $ours)' "$f" > "$JQ_OUT"; then
+          # A jq that fails (the server's file doesn't parse, or is empty: -e) stops the save: the stamp is never
+          # lost silently. Its output goes in .git, never in the tree, so no half-written file can be staged.
+          if ! jq -e --argjson ours "$ours" '._processing = (((._processing // {}) | del(.text_extraction_latest_update, .text_extraction_from_logs_update, .text_extraction_from_content_update, .text_extraction_unavailable, .substance_rebuild, .substance_rebuild_failed)) + $ours)' "$f" > "$JQ_OUT"; then
             rm -f "$JQ_OUT"
             unresolved "couldn't put extract's stamp back in $f: jq failed"
           fi
