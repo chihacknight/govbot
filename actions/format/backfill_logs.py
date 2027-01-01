@@ -130,6 +130,7 @@ class BillLog:
         self.action_seen = {L.action_key(line.get("action") or {}) for line in actions}
         self.action_ids = {line.get("id") for line in actions}
         self.action_id_of = {L.action_key(line.get("action") or {}): line.get("id") for line in actions}
+        self.action_latest = L.latest_keys(actions)
         # The bill's actions in the last scrape that had it, and that file's blob:
         # find_rewordings() compares tonight's actions with these, as the nightly
         # writer compares with metadata.json.
@@ -233,7 +234,8 @@ class Replay:
         rewordings = L.find_rewordings(log.prev_actions, actions)
         lines = [L.action_line(a, identifier, sources, session, first_seen) for a in actions]
         ids_before = len(log.action_ids)
-        added = L.select_new_actions(log.action_seen, log.action_ids, lines, rewordings, log.action_id_of)
+        added = L.select_new_actions(log.action_seen, log.action_ids, lines, rewordings, log.action_id_of,
+                                     log.action_latest)
         log.new_actions.extend(L.order_batch(added, "action"))
         log.prev_actions = actions
         self.stats["actions_added"] += len(added)

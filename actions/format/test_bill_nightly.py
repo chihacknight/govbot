@@ -165,6 +165,42 @@ class EveryBillEveryNight(Nights):
         self.assertEqual(log[1]["first_seen"], NIGHTS[1])
         self.assertEqual(self.meta()["actions"][0]["description"], "(H) 1st Reading")
 
+    def test_a_wording_the_source_goes_back_to_is_logged_once_as_current(self):
+        # usa-119 H.J.Res. 223: "Passed Senate ... Consent." (12-22) -> "... Consent. (consideration: CR S6841)"
+        # (12-29) -> the first wording again (12-31). Readers take the last line per id, which stayed on the
+        # middle wording: the flip back was never logged, since its wording was already in the file.
+        a, b = "Passed Senate without amendment by Unanimous Consent.", \
+            "Passed Senate without amendment by Unanimous Consent. (consideration: CR S6841)"
+        self.night(bill(actions=[action(a)]))
+        self.night(bill(actions=[action(b)]))
+        self.night(bill(actions=[action(a)]))
+        log = self.log()
+        self.assertEqual([l["action"]["description"] for l in log], [a, b, a])
+        self.assertEqual(len({l["id"] for l in log}), 1)  # one action, corrected twice
+        self.assertEqual(log[2]["first_seen"], NIGHTS[2])
+        before = self.snapshot()
+        self.night(bill(actions=[action(a)]))  # and then nothing more
+        self.assertEqual([l["action"]["description"] for l in self.log()], [a, b, a])
+        self.assertEqual(
+            {k: v for k, v in self.snapshot().items() if k.endswith(".jsonl")},
+            {k: v for k, v in before.items() if k.endswith(".jsonl")})
+
+    def test_both_wordings_in_tonights_scrape_add_nothing(self):
+        # The last line's wording is still in the scrape, so it stays current: nothing to correct.
+        self.night(bill(actions=[action("(H) First Reading")]))
+        self.night(bill(actions=[action("(H) 1st Reading")]))
+        self.night(bill(actions=[action("(H) First Reading"), action("(H) 1st Reading")]))
+        self.assertEqual([l["action"]["description"] for l in self.log()], ["(H) First Reading", "(H) 1st Reading"])
+
+    def test_a_plain_rewording_is_logged_as_before(self):
+        # A -> B (no flip back): one correction, as before this change, and nothing more on the next night.
+        self.night(bill(actions=[action("(H) First Reading")]))
+        self.night(bill(actions=[action("(H) 1st Reading")]))
+        self.night(bill(actions=[action("(H) 1st Reading")]))
+        log = self.log()
+        self.assertEqual([l["action"]["description"] for l in log], ["(H) First Reading", "(H) 1st Reading"])
+        self.assertEqual(log[0]["id"], log[1]["id"])
+
     def test_rewording_already_in_the_log_keeps_its_stamp(self):
         # WY HB0144: the backfill logged the rewording; metadata.json still had the
         # old wording. Tonight it takes the new wording and keeps the old stamp.

@@ -158,5 +158,39 @@ class BackfillTest(unittest.TestCase):
         self.assertFalse(self.reports.exists())
 
 
+
+class BackfillFlipBackTest(BackfillTest):
+    """The backfill uses the nightly writer's rule: a wording the source goes back to is logged once as a
+    correction (A -> B -> A -> A gives three lines, one id), as the nightly writer does (test_bill_nightly)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        root = Path(self._tmp.name)
+        self.raw, self.repo, self.reports = root / "raw", root / "repo", root / "reports"
+        self.bills = self.repo / "country:us" / "state:zz" / "sessions" / "2026" / "bills"
+        (self.bills / "SB1").mkdir(parents=True)
+        (self.bills / "SB1" / "metadata.json").write_text("{}")
+        self.raw.mkdir()
+        self.git("init", "-q")
+        a, b = ("Passed Senate.", "2026-01-04"), ("Passed Senate. (CR S6841)", "2026-01-04")
+        for night, wording in zip(NIGHTS, (a, b, a, a)):
+            self.commit_scrape(night, [bill("SB 1", [wording])])
+
+    def test_replay(self):
+        done = self.run_backfill()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        acts = lines(self.bills / "SB1" / "action_logs.jsonl")
+        self.assertEqual([(a["action"]["description"], when(a["first_seen"])) for a in acts],
+                         [("Passed Senate.", when(NIGHTS[0])), ("Passed Senate. (CR S6841)", when(NIGHTS[1])),
+                          ("Passed Senate.", when(NIGHTS[2]))])
+        self.assertEqual(len({a["id"] for a in acts}), 1)
+        report = json.loads((self.reports / "log_backfill-zz.json").read_text())
+        self.assertEqual(report["action_corrections"], 2)
+
+    # The parent's other tests are about its own scrapes.
+    test_votes_are_checked_one_scrape_at_a_time = None
+    test_refuses_repo_with_logs_and_no_cursor = None
+    test_dry_run_writes_nothing = None
+
 if __name__ == "__main__":
     unittest.main()
