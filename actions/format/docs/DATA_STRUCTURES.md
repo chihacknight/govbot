@@ -291,7 +291,9 @@ removed. So:
 - `git diff` of a night's commit lists exactly the bills with new activity, and the
   added lines are exactly the new entries.
 - The last lines of a file are the newest activity on that bill.
-- "What's new since yesterday" = lines whose `first_seen` is after yesterday.
+- "What's new since yesterday" = ids whose first line's `first_seen` is after yesterday
+  (votes: any line's, since a correction is news). A later line of an action id is a
+  rewording or a wording the source went back to, not a new action.
 
 Written by `actions/format/utils/log_jsonl.py`; line schemas in
 `actions/format/schemas/action_log.schema.json` and `vote_event_log.schema.json`.
@@ -346,7 +348,7 @@ wording that no file of the bill in tonight's scrape has. The repeated line's
 (in one file, or in two copies of the bill left by a failed scrape) add nothing, so
 a night run twice adds nothing. Don't remove a repeated line as a duplicate: the
 line before it would become the current wording again. A source that switches
-back and forth (A, B, A, B: mi SB0855–SB0874) adds a line every night it switches,
+back and forth (A, B, A, B) adds a line every night it switches,
 and the bill counts as changed each time; that's intended, as the log follows the
 source.
 

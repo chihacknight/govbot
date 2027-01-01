@@ -160,7 +160,7 @@ Formatted metadata is saved to `country:us/state:xx/sessions/`, organized by ses
 Each bill directory contains:
 
 - `metadata.json` – structured information about the bill **with `_processing` timestamps**
-- `action_logs.jsonl` – every action on the bill, one JSON object per line, appended the night it was first seen (`first_seen`); the last lines are the newest
+- `action_logs.jsonl` – every action on the bill, one JSON object per line, appended the night it was first seen (`first_seen`); a rewording, or a wording the source went back to, repeats the action's `id` on a later line, dated the night it appeared. The last line per `id` is current; for what's new, read each `id`'s first `first_seen`
 - `vote_event_logs.jsonl` – every roll call, one per line; a correction repeats the vote's `id` on a later line
 - (a repo not yet converted to this layout has a `logs/` folder with one file per action or vote instead)
 - `files/` – original documents and extracted text

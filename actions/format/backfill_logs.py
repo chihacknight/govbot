@@ -272,7 +272,7 @@ class Replay:
         log.new_actions.extend(L.order_batch(added, "action"))
         log.prev_actions = actions
         self.stats["actions_added"] += len(added)
-        # A new action adds an id; a rewording reuses one.
+        # A new action adds an id; a rewording, or a wording the source goes back to, reuses one.
         self.stats["action_corrections"] += len(added) - (len(log.action_ids) - ids_before)
         self.stats["action_rewordings_unpaired"] += rewordings.unpaired
         return log
@@ -412,6 +412,11 @@ def main() -> int:
                 elif replay.wants(blob):
                     [(_, raw)] = blobs.read_many([blob])
                     replay.apply_bill_file(blob, replay.parse(name, raw, committed_at), committed_at, tonight)
+            # A bill with more than one file tonight: its last file isn't the whole scrape, so it mustn't be
+            # skipped as "already replayed" next time (wants()). Alone, it could restore a wording the other hid.
+            for bill_dir in tonight:
+                if replay.bills.get(bill_dir) is not None:
+                    replay.bills[bill_dir].prev_blob = None
             replay.apply_votes([f for f in files if not f[1].startswith("bill_")], committed_at, blobs)
             replay.stats["scrapes_replayed"] += 1
             if n % 10 == 0 or n == len(commits):

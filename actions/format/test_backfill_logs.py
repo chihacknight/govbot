@@ -212,6 +212,21 @@ class BackfillTwoCopiesTest(Replays):
     def test_the_new_copy_read_first(self):
         self.replay([bill("SB 1", [self.new]), bill("SB 1", [self.old])])
 
+    def test_the_copy_left_alone_next_night_is_replayed(self):
+        # review of 380037c43, 3: after a night with copies X [new] then Y [old], the log stays on the new wording
+        # and Y was the bill's last file. A later scrape holding only Y (the same blob) was skipped as replayed, so
+        # the backfill stayed on the new wording where the nightly writer appends the old one again.
+        self.commit_scrape(NIGHTS[0], [bill("SB 1", [self.old])])
+        self.commit_scrape(NIGHTS[1], [bill("SB 1", [self.new])])
+        self.commit_scrape(NIGHTS[2], [bill("SB 1", [self.new]), bill("SB 1", [self.old])], ["bill_2a.json", "bill_2b.json"])
+        self.commit_scrape(NIGHTS[3], [bill("SB 1", [self.old])], ["bill_3b.json"])
+        done = self.run_backfill()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        acts = lines(self.bills / "SB1" / "action_logs.jsonl")
+        self.assertEqual([(a["action"]["description"], when(a["first_seen"])) for a in acts],
+                         [(self.old[0], when(NIGHTS[0])), (self.new[0], when(NIGHTS[1])), (self.old[0], when(NIGHTS[3]))])
+        self.assertEqual(len({a["id"] for a in acts}), 1)
+
     def test_the_old_copy_read_first(self):
         self.replay([bill("SB 1", [self.old]), bill("SB 1", [self.new])])
 
