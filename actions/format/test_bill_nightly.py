@@ -418,6 +418,15 @@ class VoteKeys(Nights):
         self.assertNotIn("::warning::", out)
         self.assertEqual(len(report), 2)
 
+    def test_likely_renames_get_one_line_per_night(self):
+        likely = [{**self.renamed(f"HB{n}"), "rule": "added_day", "vote": "identical"} for n in range(1, 3886)]
+        out, report = self.finish(self.days_ago(0), likely + [self.renamed("HB9999")])
+        self.assertEqual(out.count("likely vote-key renames"), 1)
+        self.assertIn("::warning::3885 likely vote-key renames in IL tonight; relabel to fix", out)
+        self.assertIn("3886 IL vote(s) tonight show renamed_key", out)
+        out, _ = self.finish(self.days_ago(0, hour=18), [self.renamed("HB1")])
+        self.assertNotIn("likely vote-key renames", out)
+
     def test_old_findings_age_out(self):
         self.finish(self.days_ago(8), [self.renamed("HB1")])
         self.assertIsNone(self.finish(self.days_ago(0), [])[1])

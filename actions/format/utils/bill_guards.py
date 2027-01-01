@@ -26,6 +26,10 @@ return a bill with a field empty that was filled the night before. Two guards:
     per night, plus one {"kind", "more": n} entry for the rest (a state-wide rename
     would otherwise commit thousands). Readers count votes
     by dedupe_key, so either one miscounts until the rule learns the new keys.
+    A renamed_key with a "rule" (added_day, added_part) and a "vote" (identical,
+    differs) is a likely rename (NJ's dated keys, PR's "-000N"): the log is written
+    as before, and one ::warning:: line per night gives their count, for a one-time
+    relabel of the repo's log.
 
 Guard (b), whitespace-only description changes, is in merge_actions
 (processing_tracker.py), which matches actions the way the action log does.
@@ -182,6 +186,12 @@ class BillGuards:
                 f"::warning::Vote keys: {n} {self.state.upper()} vote(s) tonight show {kind} "
                 f"(see .windycivi/errors/{VOTE_KEY_FILE}). Votes may be counted twice or merged."
             )
+        likely = sum(1 for f in self.vote_keys if f.get("kind") == "renamed_key" and f.get("rule"))
+        if likely:
+            # One line per repo per night, not one per vote: a rename is one event for the whole state.
+            print(f"::warning::{likely} likely vote-key renames in {self.state.upper()} tonight; relabel to fix "
+                  f"(see .windycivi/errors/{VOTE_KEY_FILE}: renamed_key with a \"rule\"). Until then readers "
+                  f"read each of those votes twice.")
         _write_or_remove(self.vote_key_path, self._vote_key_entries())
         return {"kept": dict(self.lost), "regressions": found, "vote_keys": list(self.vote_keys)}
 

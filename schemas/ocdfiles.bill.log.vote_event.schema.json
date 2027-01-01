@@ -40,13 +40,6 @@
         "null"
       ],
       "description": "The bill identifier (e.g. SF0001)"
-    },
-    "scraped_dedupe_key": {
-      "type": [
-        "string",
-        "null"
-      ],
-      "description": "Set only on a vote the formatter matched to a logged one after the scraper renamed its key by adding to it (New Jersey's keys gained the vote's day in 2026-12; Puerto Rico's '#29083' became '#29083-0003'). It holds the key the scraper gives the vote now; vote_event.dedupe_key on the same line keeps the key the vote was first logged under. Written on the night of the rename (one line under the vote's id, even when nothing else changed) and on every later correction of that vote. Identify a vote by vote_event.dedupe_key, as before: this field is a record of the scraper's key, not an identity."
     }
   },
   "additionalProperties": false,

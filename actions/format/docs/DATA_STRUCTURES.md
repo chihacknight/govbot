@@ -376,37 +376,13 @@ three guards (`utils/bill_guards.py`, `merge_actions` in `utils/processing_track
 ```
 
 `vote_event` is the OpenStates vote event as published (minus the scraper's `_id`
-and `scraped_at`), except on a vote whose key the scraper renamed (below): there
-`vote_event.dedupe_key` keeps the key the vote was first logged under, and the line's own
-`scraped_dedupe_key` holds the scraper's key now. `scraped_dedupe_key` is there only on
-those lines; identify a vote by `vote_event.dedupe_key`, as before.
+and `scraped_at`).
 
 **Same vote:** when both carry the scraper's `dedupe_key` (Open States' own identity for
 a roll call; IL's is the roll call's PDF), the same key; two different keys of one form (the same website,
 or neither a URL) are two votes (IL HB 4340: two committee roll call PDFs on one day with
 equal counts), while a key that changed form is a rename (NC moved `[H]-285` to the
-transcript's URL) and the other rules decide. Two renames within a form are known, and the writer takes them
-for the same vote (2027-01):
-- a key that is a logged key plus a part starting with a separator (PR, 2026-12-29: `…measures#29083` became
-  `…#29083-0003`; never the other way), on an identical vote, when the old key is gone from that night's scrape,
-  every line under it is of the vote's day, and no other vote of the night is identical to it. Neighbouring roll calls, whose keys
-  differ in the middle (RI's `votereport.asp?id=22710` and `22716`, PA's committee `rollcallid=1628` and
-  `1629`), stay two votes;
-- a key that gained (or lost) the vote's own day (NJ, 2026-12: `S1379_upper_Reported_favorably_out_of_committee_SLA`
-  became `…_SLA_2026-02-05`), corrected or not, when every line under the old key is of that day (NJ's undated key
-  sometimes named roll calls of two days, S3612 on 06-24 and 06-28, and those stay two votes), the old key is
-  gone from that night's scrape, and no other vote of the night is the logged vote under another key (NJ's `_2`
-  twins, as in A6319).
-
-Both need the whole night's scrape, so they don't apply when old lines are converted one at a time
-(`convert_bill`) or in `cleanup_placeholders`. A matched rename is recorded: that night one line goes under the
-old vote's id, even when nothing else changed, with `vote_event.dedupe_key` kept as logged and the scraper's key
-in `scraped_dedupe_key`. Later nights match the scraper's key to that line first, so a later correction goes
-under the same id and key, and readers, which identify a vote by `vote_event.dedupe_key`, read one vote. (Not
-taken: keeping the scraper's new key in `vote_event`, which readers would read as a second vote until they knew
-the rule.)
-
-CA's key is the vote's
+transcript's URL) and the other rules decide. CA's key is the vote's
 place on the bill's page (`#0`, `#1`...), which moves, so it is not used. NY's holds
 "Vote N", the vote's place among the day's votes, and could move the same way (not seen
 yet). The writer notes both risks, a key renamed on the same website (which the rule would
@@ -418,7 +394,7 @@ committee vote and the floor vote one id; the day, not the time, since Congress 
 Senate vote from 09:40 to 21:40); otherwise same `start_date`, motion, chamber and counts
 (date + motion + chamber alone is not unique: PA HB 1549 had two roll calls on one motion
 at the same moment). Readers apply the same rule (`vote_identity` in
-`actions/govbot/src/logs_jsonl.rs`), except the writer-only renames above (recorded so readers needn't know them), so a correction an older writer logged under a second
+`actions/govbot/src/logs_jsonl.rs`), so a correction an older writer logged under a second
 id (IL's 2026-12-05 re-scrape renamed committee motions, "Executive" to "Do Pass", 7,082
 roll calls) is still read once, as its newest version.
 

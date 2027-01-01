@@ -308,103 +308,6 @@ class VoteLogTests(Tmp):
         self.assertEqual(self.add_votes([vote(dedupe_key=url)], seen=SEEN_2), 1)
         self.assertEqual(len({l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}), 1)
 
-    # NJ's scraper added the vote's day to its keys in 2026-12.
-    NJ_KEY = "S1379_upper_Reported_favorably_out_of_committee_SLA"
-
-    def log(self):
-        return lines(self.bill / L.VOTE_EVENT_LOG_FILE)
-
-    def shown(self):
-        return L.read_votes(self.bill / L.VOTE_EVENT_LOG_FILE)
-
-    def test_a_key_that_gained_the_votes_day_is_the_same_vote_recorded_once(self):
-        self.assertEqual(self.add_votes_noting([vote(dedupe_key=self.NJ_KEY, start="2026-02-05")]), [])
-        dated = vote(dedupe_key=self.NJ_KEY + "_2026-02-05", start="2026-02-05")
-        self.assertEqual(self.add_votes_noting([dated], seen=SEEN_2), [])  # not a renamed_key finding either
-        first, rec = self.log()
-        self.assertEqual(rec["id"], first["id"])  # one line under the old id records the rename
-        self.assertEqual(rec["vote_event"]["dedupe_key"], self.NJ_KEY)  # the logged key, for readers
-        self.assertEqual(rec["scraped_dedupe_key"], self.NJ_KEY + "_2026-02-05")
-        self.assertEqual(self.add_votes([dated], seen="2026-09-30T10:00:00+00:00"), 0)  # re-runs add nothing
-        self.assertEqual(len(self.shown()), 1)  # today's readers: one vote
-
-    def test_a_corrected_vote_under_its_dated_key_is_a_correction_of_the_logged_vote(self):
-        self.add_votes([vote(dedupe_key=self.NJ_KEY, start="2026-02-05")])
-        fixed = vote(dedupe_key=self.NJ_KEY + "_2026-02-05", start="2026-02-05", counts=(("yes", 21), ("no", 10)))
-        self.assertEqual(self.add_votes([fixed], seen=SEEN_2), 1)
-        got = self.log()
-        self.assertEqual(got[0]["id"], got[1]["id"])  # under the old id
-        self.assertEqual(got[1]["vote_event"]["dedupe_key"], self.NJ_KEY)
-        self.assertEqual(got[1]["scraped_dedupe_key"], self.NJ_KEY + "_2026-02-05")
-        self.assertEqual(self.add_votes([fixed], seen="2026-09-30T10:00:00+00:00"), 0)
-        again = vote(dedupe_key=self.NJ_KEY + "_2026-02-05", start="2026-02-05", counts=(("yes", 22), ("no", 9)))
-        self.assertEqual(self.add_votes([again], seen="2026-10-01T10:00:00+00:00"), 1)  # a later correction
-        got = self.log()
-        self.assertEqual(len({l["id"] for l in got}), 1)
-        self.assertEqual(got[-1]["vote_event"]["dedupe_key"], self.NJ_KEY)
-        [shown] = self.shown()  # today's readers: one vote, the newest version
-        self.assertEqual(shown["counts"][0]["value"], 22)
-
-    def test_a_dated_key_isnt_taken_for_the_logged_vote_when_a_twin_of_tonight_is(self):
-        # S1: the log holds K = X; tonight K_D = Y (other members) and K_D_2 = X, in either order. Y is a new roll
-        # call; X is the logged vote under K_D_2.
-        X = vote(dedupe_key=self.NJ_KEY, start="2026-02-05")
-        other_rows = [{"option": "yes", "voter_name": "Cole", "voter_id": '~{"name": "Cole"}', "note": ""}]
-        for order in (1, -1):
-            with self.subTest(order=order):
-                self.tearDown(); self.setUp()
-                self.add_votes([X])
-                tonight = [vote(dedupe_key=self.NJ_KEY + "_2026-02-05", start="2026-02-05", rows=other_rows),
-                           vote(dedupe_key=self.NJ_KEY + "_2026-02-05_2", start="2026-02-05")][::order]
-                self.add_votes(tonight, seen=SEEN_2)
-                self.assertEqual(len(self.shown()), 2)  # both roll calls, Y not lost
-                self.assertEqual(self.add_votes(tonight, seen="2026-09-30T10:00:00+00:00"), 0)
-
-    def test_a_dated_key_isnt_a_rename_while_the_old_key_is_still_scraped(self):
-        # S2: the log holds K = X; tonight K = X and K_D = Y: two roll calls.
-        other_rows = [{"option": "yes", "voter_name": "Cole", "voter_id": '~{"name": "Cole"}', "note": ""}]
-        self.add_votes([vote(dedupe_key=self.NJ_KEY, start="2026-02-05")])
-        tonight = [vote(dedupe_key=self.NJ_KEY, start="2026-02-05"),
-                   vote(dedupe_key=self.NJ_KEY + "_2026-02-05", start="2026-02-05", rows=other_rows)]
-        self.assertEqual(self.add_votes(tonight, seen=SEEN_2), 1)
-        self.assertEqual(len(self.shown()), 2)
-
-    def test_a6319s_shape_a_dated_key_and_its_numbered_twin(self):
-        # A6319: the log holds K_D = X; tonight K_D = X and K_D_2 = Y. K_D matches itself; K_D_2 (other
-        # members) is a new vote.
-        other_rows = [{"option": "yes", "voter_name": "Cole", "voter_id": '~{"name": "Cole"}', "note": ""}]
-        self.add_votes([vote(dedupe_key=self.NJ_KEY + "_2026-01-12", start="2026-01-12")])
-        tonight = [vote(dedupe_key=self.NJ_KEY + "_2026-01-12", start="2026-01-12"),
-                   vote(dedupe_key=self.NJ_KEY + "_2026-01-12_2", start="2026-01-12", rows=other_rows)]
-        self.assertEqual(self.add_votes(tonight, seen=SEEN_2), 1)
-        self.assertEqual(len(self.shown()), 2)
-        self.assertNotIn("scraped_dedupe_key", self.log()[-1])
-
-    def test_an_undated_key_that_named_votes_of_two_days_stays_apart_from_the_dated_keys(self):
-        # NJ S3612: the undated key named a roll call of 06-24 and one of 06-28 (logged as a correction).
-        self.add_votes([vote(dedupe_key=self.NJ_KEY, start="2026-06-24")])
-        self.add_votes([vote(dedupe_key=self.NJ_KEY, start="2026-06-28", counts=(("yes", 30), ("no", 2)))], seen=SEEN_2)
-        both = [vote(dedupe_key=self.NJ_KEY + "_2026-06-24", start="2026-06-24"),
-                vote(dedupe_key=self.NJ_KEY + "_2026-06-28", start="2026-06-28", counts=(("yes", 30), ("no", 2)))]
-        self.assertEqual(self.add_votes(both, seen="2026-09-30T10:00:00+00:00"), 2)
-        got = lines(self.bill / L.VOTE_EVENT_LOG_FILE)
-        self.assertEqual(len({l["id"] for l in got}), 3)  # the old key's vote, and each dated key its own
-
-    def test_a_dated_key_with_no_undated_twin_of_its_day_is_a_new_vote(self):
-        self.add_votes([vote(dedupe_key=self.NJ_KEY, start="2026-02-05")])
-        new = [vote(dedupe_key="A100_lower_Passed_3RDG_2026-03-01", start="2026-03-01", motion="3rd reading"),
-               vote(dedupe_key=self.NJ_KEY + "_2026-03-01", start="2026-03-01")]  # the same key, another day
-        self.assertEqual(self.add_votes(new, seen=SEEN_2), 2)
-        self.assertEqual(len({l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}), 3)
-
-    def test_a_key_that_gained_another_day_than_the_votes_is_matched_only_when_identical(self):
-        self.add_votes([vote(dedupe_key=self.NJ_KEY, start="2026-02-05")])
-        self.assertEqual(self.add_votes([vote(dedupe_key=self.NJ_KEY + "_2026-02-06", start="2026-02-05")], seen=SEEN_2), 1)
-        self.assertEqual(self.log()[-1]["scraped_dedupe_key"], self.NJ_KEY + "_2026-02-06")  # a recorded rename
-        fixed = vote(dedupe_key=self.NJ_KEY + "_2026-02-07", start="2026-02-05", counts=(("yes", 21), ("no", 10)))
-        self.assertEqual(self.add_votes([fixed], seen="2026-09-30T10:00:00+00:00"), 1)  # a new vote
-        self.assertEqual(len({l["id"] for l in self.log()}), 2)
-
     def test_a_key_that_is_a_place_in_a_list_is_not_an_identity(self):
         # CA AB 1685: "#6" was one vote on 06-30 and another on 08-03, after the list moved.
         ca = "http://leginfo.legislature.ca.gov/faces/billVotesClient.xhtml?bill_id=202520260AB1685#6"
@@ -448,91 +351,13 @@ class VoteLogTests(Tmp):
         return findings
 
     def test_a_key_renamed_on_the_same_website_is_noted(self):
-        # A rename that doesn't add to the key (http to https) isn't taken for one: readers would read the
-        # vote twice, and the digest says so.
+        # The case the reader would split: a new key of the same form on an identical vote.
         self.assertEqual(self.add_votes_noting([vote(dedupe_key="http://ilga.gov/v/10400HB1_1.pdf")]), [])
         found = self.add_votes_noting([vote(dedupe_key="https://ilga.gov/v/10400HB1_1.pdf")], seen=SEEN_2)
         self.assertEqual([(f["kind"], f["old_key"], f["new_key"], f["bill"]) for f in found],
                          [("renamed_key", "http://ilga.gov/v/10400HB1_1.pdf", "https://ilga.gov/v/10400HB1_1.pdf", "SF0001")])
         # Once logged under its new key, the vote matches itself: noted once.
         self.assertEqual(self.add_votes_noting([vote(dedupe_key="https://ilga.gov/v/10400HB1_1.pdf")], seen="2026-09-30T10:00:00+00:00"), [])
-
-    def test_neighbouring_keys_of_votes_logged_on_different_nights_stay_two_votes(self):
-        # PA HB 2189: committee rollcallid=1628 logged in July, 1629 first on 12-16, identical, 1628 not in
-        # that night's scrape. Couldn't be checked at the source, so it stays two; so does "id=2271" -> "id=22710".
-        pa = "https://www.palegis.us/house/committees/roll-call-votes/vote-list/vote-summary?committeecode=26&rollcallid={}&sessYr=2025&sessInd=0#HB 2189"
-        self.add_votes([vote(dedupe_key=pa.format(1628))])
-        self.assertEqual(self.add_votes([vote(dedupe_key=pa.format(1629))], seen=SEEN_2), 1)
-        self.tearDown(); self.setUp()
-        self.add_votes([vote(dedupe_key="https://status.rilegislature.gov/votereport.asp?id=2271")])
-        self.assertEqual(self.add_votes([vote(dedupe_key="https://status.rilegislature.gov/votereport.asp?id=22710")], seen=SEEN_2), 1)
-
-    def test_a_rename_the_rule_declines_is_still_noted(self):
-        # The old key's lines are of two days (it named two votes): no match, and the finding says so.
-        old = "https://ilga.gov/v/10400HB1_1.pdf"
-        self.add_votes([vote(dedupe_key=old, start="2026-02-16T18:10:05+00:00")])
-        self.add_votes([vote(dedupe_key=old)], seen=SEEN_2)
-        found = self.add_votes_noting([vote(dedupe_key=old + "#2")], seen="2026-09-30T10:00:00+00:00")
-        self.assertEqual([(f["kind"], f["old_key"]) for f in found], [("renamed_key", old)])
-        self.assertEqual(len({l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}), 2)
-
-    def test_a_key_renamed_within_its_fragment_is_the_same_vote_and_later_corrections_follow_it(self):
-        # PR, 2026-12-29: "...measures#29083" became "...measures#29083-0003".
-        base = "https://public.senado.evotepr.com/api/reports/measures#29083"
-        self.add_votes([vote(dedupe_key=base)])
-        self.assertEqual(self.add_votes([vote(dedupe_key=base + "-0003")], seen=SEEN_2), 1)  # the record
-        self.assertEqual(self.add_votes([vote(dedupe_key=base + "-0003")], seen="2026-09-30T10:00:00+00:00"), 0)
-        # night 3: a correction under the new key goes under the old id, with the logged key
-        fixed = vote(dedupe_key=base + "-0003", counts=(("yes", 21), ("no", 10)))
-        self.assertEqual(self.add_votes([fixed], seen="2026-10-01T10:00:00+00:00"), 1)
-        got = self.log()
-        self.assertEqual(len({l["id"] for l in got}), 1)
-        self.assertEqual({l["vote_event"]["dedupe_key"] for l in got}, {base})
-        [shown] = self.shown()
-        self.assertEqual(shown["counts"][0]["value"], 21)
-        self.assertEqual(self.add_votes([fixed], seen="2026-10-02T10:00:00+00:00"), 0)
-
-    def test_a_renamed_vote_whose_counts_changed_too_is_a_new_vote(self):
-        base = "https://public.senado.evotepr.com/api/reports/measures#29084"
-        self.add_votes([vote(dedupe_key=base)])
-        self.assertEqual(self.add_votes([vote(dedupe_key=base + "-0004", counts=(("yes", 21), ("no", 10)))], seen=SEEN_2), 1)
-        self.assertEqual(len({l["id"] for l in self.log()}), 2)
-
-    def test_a_key_that_got_shorter_is_not_a_rename(self):
-        self.add_votes([vote(dedupe_key="A1_x-2")])
-        self.assertEqual(self.add_votes([vote(dedupe_key="A1_x")], seen=SEEN_2), 1)
-        self.assertEqual(len({l["id"] for l in self.log()}), 2)
-
-    def test_the_conversion_path_takes_no_rename(self):
-        # convert_bill replays old lines one at a time: without a whole scrape, the guards can't run.
-        path = self.bill / L.VOTE_EVENT_LOG_FILE
-        base = "https://public.senado.evotepr.com/api/reports/measures#29083"
-        self.assertEqual(L._append_votes_each(path, [L.vote_event_line(vote(dedupe_key=k), SEEN_1) for k in (base, base + "-0003")]), 2)
-        self.assertEqual(len({l["id"] for l in self.log()}), 2)
-
-    def test_two_real_roll_calls_with_identical_substance_stay_two_votes(self):
-        # RI: votereport.asp?id=22710 and 22716, checked at the source; PA's neighbouring rcNum the same shape.
-        for a, b in (("https://status.rilegislature.gov/votereport.asp?id=22710", "https://status.rilegislature.gov/votereport.asp?id=22716"),
-                     ("https://www.palegis.us/house/roll-calls/summary?sessYr=2025&sessInd=0&rcNum=412#HB 1095",
-                      "https://www.palegis.us/house/roll-calls/summary?sessYr=2025&sessInd=0&rcNum=413#HB 1095")):
-            with self.subTest(a=a):
-                self.tearDown(); self.setUp()
-                # both in tonight's scrape
-                self.assertEqual(self.add_votes([vote(dedupe_key=a), vote(dedupe_key=b)]), 2)
-                # logged before under their own keys, and only one of them in tonight's scrape: each its own
-                self.assertEqual(self.add_votes([vote(dedupe_key=a)], seen=SEEN_2), 0)
-                self.assertEqual(self.add_votes([vote(dedupe_key=b)], seen="2026-09-30T10:00:00+00:00"), 0)
-                # the first logged, the second new tonight and the first missing from this scrape: still two
-                self.tearDown(); self.setUp()
-                self.add_votes([vote(dedupe_key=a)])
-                self.add_votes([vote(dedupe_key=a), vote(dedupe_key=b)], seen=SEEN_2)
-                self.assertEqual(self.add_votes([vote(dedupe_key=b)], seen="2026-09-30T10:00:00+00:00"), 0)
-                self.assertEqual(len({l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}), 2)
-
-    def test_two_new_votes_identical_to_one_old_one_are_not_folded_into_it(self):
-        old = "https://ilga.gov/v/10400HB1_1.pdf"
-        self.add_votes([vote(dedupe_key=old)])
-        self.assertEqual(self.add_votes([vote(dedupe_key=old + "#a"), vote(dedupe_key=old + "#b")], seen=SEEN_2), 2)
 
     def test_two_real_votes_with_identical_substance_are_not_a_rename(self):
         # Both keys are still in tonight's scrape: two PDFs, not one renamed.
@@ -559,6 +384,108 @@ class VoteLogTests(Tmp):
         self.assertEqual(self.add_votes_noting([vote(motion="Do Pass", dedupe_key=pdf, start="2026-02-18T18:10:05+00:00"),
                                                 vote(motion="Third", dedupe_key="https://ilga.gov/v/10400HB1_3.pdf"),
                                                 vote(motion="Other", dedupe_key="[H]-2")], seen=SEEN_2), [])
+
+    # Likely renames (2027-01): noted for the one-time relabel; the log is written as main writes it.
+    NJ = "S1379_upper_Reported_favorably_out_of_committee_SLA"
+    NJ_D = NJ + "_2026-02-17"  # the vote's own start day
+    PR = "https://public.senado.evotepr.com/api/reports/measures#29083"
+    X = [{"option": "yes", "voter_name": "Anderson", "voter_id": "a", "note": ""}]
+    Y = [{"option": "yes", "voter_name": "Cole", "voter_id": "c", "note": ""}]
+    FIX = (("yes", 21), ("no", 10))
+
+    def likely(self, found):
+        return [(f["rule"], f["vote"], f["old_key"], f["new_key"]) for f in found if f.get("rule")]
+
+    def test_a_key_that_gained_the_votes_day_is_a_likely_rename(self):
+        self.add_votes_noting([vote(dedupe_key=self.NJ)])
+        found = self.add_votes_noting([vote(dedupe_key=self.NJ_D)], seen=SEEN_2)
+        self.assertEqual(self.likely(found), [("added_day", "identical", self.NJ, self.NJ_D)])
+        self.assertEqual(found[0]["id"], lines(self.bill / L.VOTE_EVENT_LOG_FILE)[0]["id"])
+        # Logged as main logs it: a second line under its new key, read as a second vote until the relabel.
+        self.assertEqual(len(lines(self.bill / L.VOTE_EVENT_LOG_FILE)), 2)
+        self.assertEqual(len(L.read_votes(self.bill / L.VOTE_EVENT_LOG_FILE)), 2)
+        # Once logged, the new key matches its own line: noted once.
+        self.assertEqual(self.add_votes_noting([vote(dedupe_key=self.NJ_D)], seen="2026-09-30T10:00:00+00:00"), [])
+
+    def test_a_dated_key_on_a_corrected_vote_is_a_likely_rename_that_differs(self):
+        self.add_votes_noting([vote(dedupe_key=self.NJ)])
+        found = self.add_votes_noting([vote(dedupe_key=self.NJ_D, counts=self.FIX)], seen=SEEN_2)
+        self.assertEqual(self.likely(found), [("added_day", "differs", self.NJ, self.NJ_D)])
+
+    def test_a_key_that_lost_a_day_is_not_a_likely_rename(self):
+        # It could be an undated key that names a vote of another day.
+        self.add_votes_noting([vote(dedupe_key=self.NJ_D)])
+        self.assertEqual(self.likely(self.add_votes_noting([vote(dedupe_key=self.NJ)], seen=SEEN_2)), [])
+
+    def test_a_dated_key_isnt_a_likely_rename_while_the_old_key_is_still_scraped(self):
+        self.add_votes_noting([vote(dedupe_key=self.NJ, rows=self.X)])
+        found = self.add_votes_noting([vote(dedupe_key=self.NJ, rows=self.X), vote(dedupe_key=self.NJ_D, rows=self.Y)], seen=SEEN_2)
+        self.assertEqual(self.likely(found), [])
+
+    def test_of_a_dated_key_and_its_numbered_twin_only_the_one_identical_to_the_logged_vote_is_likely(self):
+        # NJ's `_2` twins (A6319): the old vote comes back under one key, a new roll call under the other.
+        for order in ((self.NJ_D, self.Y, self.NJ_D + "_2", self.X), (self.NJ_D + "_2", self.X, self.NJ_D, self.Y)):
+            with self.subTest(order=order[0][-14:]):
+                (self.bill / L.VOTE_EVENT_LOG_FILE).unlink(missing_ok=True)
+                self.add_votes_noting([vote(dedupe_key=self.NJ, rows=self.X)])
+                tonight = [vote(dedupe_key=order[0], rows=order[1]), vote(dedupe_key=order[2], rows=order[3])]
+                found = self.add_votes_noting(tonight, seen=SEEN_2)
+                self.assertEqual(self.likely(found), [("added_part", "identical", self.NJ, self.NJ_D + "_2")])
+                self.assertEqual(len(lines(self.bill / L.VOTE_EVENT_LOG_FILE)), 3)  # as main
+                # The night after, both keys match their own lines.
+                self.assertEqual(self.add_votes_noting(tonight, seen="2026-09-30T10:00:00+00:00"), [])
+
+    def test_an_old_key_of_two_days_is_no_likely_rename(self):
+        # NJ's undated key sometimes named roll calls of two days (S3612, 06-24 and 06-28).
+        self.add_votes_noting([vote(dedupe_key=self.NJ)])
+        self.add_votes_noting([vote(dedupe_key=self.NJ, start="2026-02-20T10:00:00+00:00", counts=self.FIX)], seen=SEEN_2)
+        self.assertEqual({l["vote_event"]["start_date"][:10] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}, {"2026-02-17", "2026-02-20"})
+        self.assertEqual(self.likely(self.add_votes_noting([vote(dedupe_key=self.NJ_D)], seen="2026-09-30T10:00:00+00:00")), [])
+
+    def test_a_key_that_gained_a_separated_part_is_a_likely_rename(self):
+        self.add_votes_noting([vote(dedupe_key=self.PR)])
+        found = self.add_votes_noting([vote(dedupe_key=self.PR + "-0003")], seen=SEEN_2)
+        self.assertEqual(self.likely(found), [("added_part", "identical", self.PR, self.PR + "-0003")])
+
+    def test_a_scrape_that_holds_the_renamed_key_twice_is_still_a_likely_rename(self):
+        self.add_votes_noting([vote(dedupe_key=self.PR)])
+        found = self.add_votes_noting([vote(dedupe_key=self.PR + "-0003"), vote(dedupe_key=self.PR + "-0003")], seen=SEEN_2)
+        self.assertEqual(self.likely(found), [("added_part", "identical", self.PR, self.PR + "-0003")])
+
+    def test_a_separated_part_on_a_changed_vote_is_no_likely_rename(self):
+        self.add_votes_noting([vote(dedupe_key=self.PR)])
+        self.assertEqual(self.add_votes_noting([vote(dedupe_key=self.PR + "-0003", counts=self.FIX)], seen=SEEN_2), [])
+
+    def test_two_new_keys_identical_to_one_old_vote_are_no_likely_rename(self):
+        self.add_votes_noting([vote(dedupe_key=self.PR)])
+        found = self.add_votes_noting([vote(dedupe_key=self.PR + "-0003"), vote(dedupe_key=self.PR + "-0004")], seen=SEEN_2)
+        self.assertEqual(self.likely(found), [])
+
+    def test_neighbouring_roll_calls_are_no_likely_rename(self):
+        # Keys that differ in the middle, or a digit more: RI 22710/22716 (checked at the source), PA's committee
+        # rollcallid=1628/1629, id=2271/22710. Main's own renamed_key check still applies to them, as before.
+        ri = "https://status.rilegislature.gov/votereport.asp?id="
+        pa = "https://www.palegis.us/house/committees/roll-call-votes/vote-summary?rollcallid="
+        for old, new in ((ri + "22710", ri + "22716"), (pa + "1628", pa + "1629"), (ri + "2271", ri + "22710")):
+            with self.subTest(new=new[-12:]):
+                (self.bill / L.VOTE_EVENT_LOG_FILE).unlink(missing_ok=True)
+                self.add_votes_noting([vote(dedupe_key=old)])
+                self.assertEqual(self.likely(self.add_votes_noting([vote(dedupe_key=new)], seen=SEEN_2)), [])
+                both = self.add_votes_noting([vote(dedupe_key=old), vote(dedupe_key=new)], seen="2026-09-30T10:00:00+00:00")
+                self.assertEqual(self.likely(both), [])
+
+    def test_the_log_is_main_s_whatever_is_noted(self):
+        # The same nights with findings on and off write the same bytes.
+        nights = [[vote(dedupe_key=self.NJ)], [vote(dedupe_key=self.NJ_D, counts=self.FIX)],
+                  [vote(dedupe_key=self.PR)], [vote(dedupe_key=self.PR + "-0003"), vote(dedupe_key=self.PR + "-0003")]]
+        written = []
+        for noting in (True, False):
+            (self.bill / L.VOTE_EVENT_LOG_FILE).unlink(missing_ok=True)
+            for i, night in enumerate(nights):
+                seen = f"2026-09-{10 + i}T10:00:00+00:00"
+                L.append_votes(self.bill, [L.vote_event_line(v, seen) for v in night], None, findings=[] if noting else None)
+            written.append((self.bill / L.VOTE_EVENT_LOG_FILE).read_bytes())
+        self.assertEqual(written[0], written[1])
 
     def test_two_roll_calls_on_one_motion_are_two_votes(self):
         # PA HB 1549: roll calls 649 and 650 on the same tabling motion, same time.
