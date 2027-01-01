@@ -156,7 +156,7 @@ def process_and_save(
             event_count += 1
         elif result == "vote_event":
             vote_event_count += 1
-    vote_event.file_votes(pending_votes, STATE_ABBR, findings=guards.vote_keys)
+    vote_event.file_votes(pending_votes, STATE_ABBR, findings=guards.vote_keys, relabelled=guards.relabelled)
     guards.finish()
     write_latest_timestamp_file(output_folder, latest_timestamps)
     print("\n✅ File processing complete.")

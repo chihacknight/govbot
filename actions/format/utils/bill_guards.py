@@ -36,6 +36,16 @@ return a bill with a field empty that was filled the night before. Two guards:
     old vote) has a line per candidate, all in "new_keys"; a person decides those.
     `night` is always a UTC stamp. The log itself is written as before; one
     ::warning:: line per night gives the count (main's per-kind line leaves it out).
+    After the one-time relabel, an old key that comes back would be read twice again:
+    once per run the relabels manifests (.windycivi/relabels/*.jsonl, their
+    "relabelled" lines) give (path, old_key) -> new_key, and a vote logged tonight
+    under such an old key is a "relabelled_key_returned" finding (with "vote"
+    identical or differs against the new key's newest line, or "no_line"), and one
+    line in .windycivi/vote_key_returns.jsonl (RETURNS_FILE): path, bill, session,
+    state, old_key, new_key, night (UTC), the new line's id and vote; deduped by
+    (path, old_key, new_key, night), append-only, with the renames file's guards.
+    A later manifest line for the same triple whose night is at or after the
+    return's settles it (the state auditor reads that). The log is written as before.
 
 Guard (b), whitespace-only description changes, is in merge_actions
 (processing_tracker.py), which matches actions the way the action log does.
@@ -85,6 +95,59 @@ VOTE_KEY_NIGHTS = 7  # how long a vote key finding stays in the file
 VOTE_KEY_CAP = 50  # findings kept per kind per night; the rest are counted in one "more" entry
 RENAMES_FILE = "vote_key_renames.jsonl"  # in .windycivi/, beside errors/: kept until the relabel, not an error
 RENAME_FIELDS = ("path", "bill", "session", "old_key", "new_key", "new_keys", "rule", "vote", "night", "old_ids", "new_id")
+RELABELS_DIR = "relabels"  # in .windycivi/: the one-time relabel's manifests (actions/format/relabel_vote_keys.py)
+RETURNS_FILE = "vote_key_returns.jsonl"  # in .windycivi/: relabelled old keys that came back, kept until settled
+RETURN_FIELDS = ("path", "bill", "session", "old_key", "new_key", "night", "id", "vote")
+RETURNED = "relabelled_key_returned"
+
+
+def _jsonl_rows(text: str) -> list[str]:
+    """`text`'s lines, split on "\n" only, as log_jsonl.read_lines: str.splitlines() also splits on U+2028, U+0085
+    and others, which json.dumps(ensure_ascii=False) writes raw inside a key."""
+    rows = text.split("\n")
+    if rows and rows[-1] == "":
+        rows.pop()  # after the final newline
+    return rows
+
+
+def read_relabelled(folder: Path) -> dict[str, dict[str, str]]:
+    """{bill path: {old_key: new_key}} from the relabels manifests' "relabelled" lines, the manifests read by name
+    (so by date), a later line winning. A chain (K -> N relabelled, later N -> M) gives every old key its final
+    key: K -> M and N -> M; a loop stops at the last key before it comes round again. A line or file that doesn't
+    read is skipped with a ::warning::, never fatal: the night's data still gets committed."""
+    out: dict[str, dict[str, str]] = {}
+    bad = 0
+    for manifest in sorted(Path(folder).glob("*.jsonl")) if Path(folder).is_dir() else []:
+        try:
+            text = manifest.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            print(f"::warning::{RELABELS_DIR}/{manifest.name} doesn't read; skipped, so a relabelled key that comes back "
+                  f"there goes unseen until it's fixed")
+            continue
+        for n, raw in enumerate(_jsonl_rows(text), 1):
+            try:
+                e = json.loads(raw)
+            except ValueError:
+                e = None
+            if not isinstance(e, dict):
+                bad += 1
+                if bad <= 5:
+                    print(f"::warning::{RELABELS_DIR}/{manifest.name} line {n} doesn't read ({raw[:60]!r}); skipped")
+                continue
+            if e.get("action") == "relabelled" and all(isinstance(e.get(k), str) and e.get(k) for k in ("path", "old_key", "new_key")):
+                out.setdefault(e["path"], {})[e["old_key"]] = e["new_key"]
+    if bad > 5:
+        print(f"::warning::{RELABELS_DIR}: {bad} lines don't read in all")
+    for olds in out.values():
+        final = {}
+        for old in olds:
+            prev, key, seen = old, olds[old], {old}
+            while key in olds and key not in seen:
+                seen.add(key)
+                prev, key = key, olds[key]
+            final[old] = prev if key in seen else key
+        olds.update(final)
+    return out
 
 
 def is_empty(value: Any) -> bool:
@@ -133,6 +196,9 @@ class BillGuards:
         self.regression_path = Path(errors_folder) / REGRESSION_FILE
         self.vote_key_path = Path(errors_folder) / VOTE_KEY_FILE
         self.renames_path = Path(errors_folder).parent / RENAMES_FILE
+        self.returns_path = Path(errors_folder).parent / RETURNS_FILE
+        # Once per run: the relabelled old keys, for the writer to flag one that comes back (append_votes).
+        self.relabelled = read_relabelled(Path(errors_folder).parent / RELABELS_DIR)
         self.vote_keys: list[dict[str, Any]] = []  # filled by append_votes
         # The scrape's commit time names the night, so a re-run of the same
         # scrape writes the same files.
@@ -209,8 +275,8 @@ class BillGuards:
             )
         _write_or_remove(self.regression_path, found)
 
-        # likely_rename has its own line below.
-        for kind, n in sorted(Counter(f["kind"] for f in self.vote_keys if f["kind"] != "likely_rename").items()):
+        # likely_rename and relabelled_key_returned have their own lines below.
+        for kind, n in sorted(Counter(f["kind"] for f in self.vote_keys if f["kind"] not in ("likely_rename", RETURNED)).items()):
             print(
                 f"::warning::Vote keys: {n} {self.state.upper()} vote(s) tonight show {kind} "
                 f"(see .windycivi/errors/{VOTE_KEY_FILE}). Votes may be counted twice or merged."
@@ -231,8 +297,22 @@ class BillGuards:
                   f"read each of those votes twice."
                   + (f" {len(groups)} of them are ambiguous ({unsure} candidate keys: two or more new keys could be "
                      f"the one old vote); a person decides those." if groups else ""))
+        returned = [f for f in self.vote_keys if f.get("kind") == RETURNED]
+        if returned:
+            back = self._append_new(self.returns_path, RETURNS_FILE, [self._return_entry(f) for f in returned],
+                                    lambda e: (e.get("path"), e.get("old_key"), e.get("new_key"), e.get("night")))
+            print(f"::warning::{len(returned)} relabelled old vote key(s) came back in {self.state.upper()} tonight "
+                  f"({back} new line(s) in .windycivi/{RETURNS_FILE}). Readers read each of those votes twice "
+                  f"until a person settles it (relabel it again, or keep it).")
         _write_or_remove(self.vote_key_path, self._vote_key_entries())
         return {"kept": dict(self.lost), "regressions": found, "vote_keys": list(self.vote_keys)}
+
+    def _return_entry(self, f: dict[str, Any]) -> dict[str, Any]:
+        entry = {**{k: f.get(k) for k in RETURN_FIELDS}, "state": self.state}
+        path = str(entry["path"] or "")
+        entry["session"] = path.split("/sessions/", 1)[1].split("/", 1)[0] if "/sessions/" in path else None
+        entry["night"] = _utc(f.get("first_seen"), self.night, self.started)
+        return entry
 
     def _record_renames(self, likely: list[dict[str, Any]]) -> int:
         """Append tonight's likely renames not already in RENAMES_FILE; returns how many. The file is only
@@ -241,18 +321,29 @@ class BillGuards:
         A line that doesn't read (blank, torn, not an object) is skipped with a ::warning::, never fatal: the
         night's data still gets committed, and the line stays for a person to fix. An append after a file that
         doesn't end in a newline starts on a fresh line, as log_jsonl._append does."""
+        entries = []
+        for f in likely:
+            entry = {**{k: f.get(k) for k in RENAME_FIELDS}, "state": self.state}
+            path = str(entry["path"] or "")
+            entry["session"] = path.split("/sessions/", 1)[1].split("/", 1)[0] if "/sessions/" in path else None
+            entry["night"] = _utc(f.get("first_seen"), self.night, self.started)
+            entries.append(entry)
+        return self._append_new(self.renames_path, RENAMES_FILE, entries,
+                                lambda e: (e.get("path"), e.get("old_key"), e.get("new_key")))
+
+    @staticmethod
+    def _append_new(path: Path, name: str, entries: list[dict[str, Any]], ident: Any) -> int:
+        """Append the `entries` whose ident(entry) isn't in the file at `path` yet (nor earlier in `entries`); returns
+        how many. The file is only appended to. A line that doesn't read (blank, torn, not an object) is skipped with
+        a ::warning::, never fatal, and stays for a person to fix. An append after a file that doesn't end in a
+        newline starts on a fresh line, as log_jsonl._append does."""
         known = set()
         try:
-            text = self.renames_path.read_text(encoding="utf-8")
+            text = path.read_text(encoding="utf-8")
         except FileNotFoundError:
             text = ""
         bad = 0
-        # Split on "\n" only, as log_jsonl.read_lines: str.splitlines() also splits on U+2028, U+0085 and others,
-        # which json.dumps(ensure_ascii=False) writes raw inside a key.
-        rows = text.split("\n")
-        if rows and rows[-1] == "":
-            rows.pop()  # after the final newline
-        for n, raw in enumerate(rows, 1):
+        for n, raw in enumerate(_jsonl_rows(text), 1):
             try:
                 e = json.loads(raw)
             except ValueError:
@@ -260,24 +351,19 @@ class BillGuards:
             if not isinstance(e, dict):
                 bad += 1
                 if bad <= 5:
-                    print(f"::warning::{RENAMES_FILE} line {n} doesn't read as a pair ({raw[:60]!r}); skipped, please fix it")
+                    print(f"::warning::{name} line {n} doesn't read as a pair ({raw[:60]!r}); skipped, please fix it")
                 continue
-            known.add((e.get("path"), e.get("old_key"), e.get("new_key")))
+            known.add(ident(e))
         if bad > 5:
-            print(f"::warning::{RENAMES_FILE}: {bad} lines don't read as pairs in all")
+            print(f"::warning::{name}: {bad} lines don't read as pairs in all")
         new = []
-        for f in likely:
-            entry = {**{k: f.get(k) for k in RENAME_FIELDS}, "state": self.state}
-            path = str(entry["path"] or "")
-            entry["session"] = path.split("/sessions/", 1)[1].split("/", 1)[0] if "/sessions/" in path else None
-            entry["night"] = _utc(f.get("first_seen"), self.night, self.started)
-            ident = (entry["path"], entry["old_key"], entry["new_key"])
-            if ident not in known:
-                known.add(ident)
+        for entry in entries:
+            if ident(entry) not in known:
+                known.add(ident(entry))
                 new.append(entry)
         if new:
-            self.renames_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.renames_path, "a", encoding="utf-8") as out:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "a", encoding="utf-8") as out:
                 if text and not text.endswith("\n"):
                     out.write("\n")
                 out.writelines(json.dumps(e, ensure_ascii=False, sort_keys=True) + "\n" for e in new)

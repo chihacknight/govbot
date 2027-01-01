@@ -624,6 +624,125 @@ class VoteKeys(Nights):
         self.assertEqual((found["kind"], found["bill"], found["old_key"]), ("renamed_key", "HB69", "http://ga.gov/v/1"))
 
 
+
+class RelabelledKeyReturns(Nights):
+    """After the one-time relabel, an old key that comes back is flagged: a finding and a line in
+    .windycivi/vote_key_returns.jsonl. The log is written as main writes it."""
+
+    K, N = "S1270_upper_SBA", "S1270_upper_SBA_2026-01-14"
+    PATH = "country:us/state:ga/sessions/2026/bills/HB69"
+
+    def vote(self, key, yes=3):
+        return {"identifier": "", "motion_text": "Do Pass", "start_date": "2026-01-14", "result": "pass",
+                "organization": UPPER, "legislative_session": "2026", "bill_identifier": "HB69",
+                "dedupe_key": key, "counts": [{"option": "yes", "value": yes}], "votes": []}
+
+    def manifest(self, *lines, name="2026-12-02-vote-keys-abc1234.jsonl", raw=""):
+        folder = self.repo / ".windycivi" / G.RELABELS_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("".join(json.dumps(l) + "\n" for l in lines) + raw, encoding="utf-8")
+
+    def relabelled(self, old=None, new=None, path=None, action="relabelled"):
+        return {"path": path or self.PATH, "old_key": old or self.K, "new_key": new or self.N, "action": action,
+                "night": "2026-12-01T10:00:00Z"}
+
+    def returns(self):
+        path = self.repo / ".windycivi" / G.RETURNS_FILE
+        return [json.loads(l) for l in path.read_text(encoding="utf-8").split("\n") if l] if path.exists() else []
+
+    def findings(self):
+        path = self.errors / G.VOTE_KEY_FILE
+        return [f for f in json.loads(path.read_text()) if f.get("kind") == G.RETURNED] if path.exists() else []
+
+    def vote_log(self):
+        return (self.bill_dir() / "vote_event_logs.jsonl").read_bytes()
+
+    def test_a_relabelled_old_key_that_comes_back_is_flagged_and_logged_as_main_logs_it(self):
+        self.night(bill(), votes=[self.vote(self.N)])  # after the relabel: the vote reads under N
+        self.manifest(self.relabelled())
+        out = self.night(bill(), votes=[self.vote(self.N), self.vote(self.K)])  # the scraper sends K again
+        self.assertIn("::warning::1 relabelled old vote key(s) came back in GA tonight (1 new line(s) in "
+                      ".windycivi/vote_key_returns.jsonl)", out)
+        self.assertNotIn("show relabelled_key_returned", out)  # not on main's per-kind line too
+        [line] = self.returns()
+        logged = [json.loads(l) for l in self.vote_log().decode().split("\n") if l]
+        self.assertEqual(line, {"bill": "HB69", "id": logged[-1]["id"], "new_key": self.N, "night": "2026-12-02T10:00:00Z",
+                                "old_key": self.K, "path": self.PATH, "session": "2026", "state": "ga", "vote": "identical"})
+        self.assertEqual(list(line), sorted(line))
+        [found] = self.findings()
+        self.assertEqual({k: found[k] for k in ("kind", "path", "bill", "old_key", "new_key", "id", "vote", "state")},
+                         {"kind": G.RETURNED, "path": self.PATH, "bill": "HB69", "old_key": self.K, "new_key": self.N,
+                          "id": logged[-1]["id"], "vote": "identical", "state": "ga"})
+        # The same scrape again: K matches its own line, nothing is logged, nothing new is flagged.
+        self.night(bill(), votes=[self.vote(self.N), self.vote(self.K)])
+        self.assertEqual(len(self.returns()), 1)
+        # A correction under K is logged under K's id and flagged again, on its own night, as "differs".
+        self.night(bill(), votes=[self.vote(self.N), self.vote(self.K, yes=4)])
+        self.assertEqual([(r["night"], r["vote"]) for r in self.returns()],
+                         [("2026-12-02T10:00:00Z", "identical"), ("2026-12-04T10:00:00Z", "differs")])
+        # Main's writer, no manifest: the same nights give the same log bytes.
+        mine = self.vote_log()
+        other = Nights("setUp"); other.setUp()
+        try:
+            for votes in ([self.vote(self.N)], [self.vote(self.N), self.vote(self.K)], [self.vote(self.N), self.vote(self.K)],
+                          [self.vote(self.N), self.vote(self.K, yes=4)]):
+                other.night(bill(), votes=votes)
+            self.assertEqual((other.bill_dir() / "vote_event_logs.jsonl").read_bytes(), mine)
+            self.assertFalse((other.repo / ".windycivi" / G.RETURNS_FILE).exists())
+        finally:
+            other.tearDown()
+
+    def test_no_manifest_no_return_and_only_relabelled_lines_of_this_bill_count(self):
+        self.night(bill(), votes=[self.vote(self.N)])
+        self.night(bill(), votes=[self.vote(self.N), self.vote(self.K)])
+        self.assertEqual((self.returns(), self.findings()), ([], []))  # no manifest: nothing
+        self.manifest(self.relabelled(action="kept"), self.relabelled(action="declined"),
+                      self.relabelled(path="country:us/state:ga/sessions/2026/bills/HB70"),
+                      self.relabelled(old="Other_key"))
+        self.night(bill(), votes=[self.vote(self.N), self.vote(self.K, yes=5)])
+        self.assertEqual(self.returns(), [])
+
+    def test_a_return_with_no_line_under_the_new_key(self):
+        self.manifest(self.relabelled())
+        self.night(bill(), votes=[self.vote(self.K)])
+        self.assertEqual([r["vote"] for r in self.returns()], ["no_line"])
+
+    def test_manifests_read_by_name_a_later_line_wins_and_bad_ones_never_stop_the_night(self):
+        folder = self.repo / ".windycivi" / G.RELABELS_DIR
+        self.manifest(self.relabelled(new="first"), name="2026-12-01-vote-keys-aaaaaaa.jsonl")
+        self.manifest(self.relabelled(), name="2026-12-02-vote-keys-bbbbbbb.jsonl", raw="not json\n[1]\n")
+        (folder / "2026-12-03-vote-keys-ccccccc.jsonl").write_bytes(b"\xff\xfe not utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            got = G.read_relabelled(folder)
+        self.assertEqual(got, {self.PATH: {self.K: self.N}})
+        self.assertIn("2026-12-02-vote-keys-bbbbbbb.jsonl line 2 doesn't read", out.getvalue())
+        self.assertIn("2026-12-03-vote-keys-ccccccc.jsonl doesn't read", out.getvalue())
+        self.assertEqual(G.read_relabelled(self.repo / "nowhere"), {})
+        self.night(bill(), votes=[self.vote(self.K)])  # the night still runs and flags it
+        self.assertEqual(len(self.returns()), 1)
+
+    def test_a_chain_reports_the_final_key_and_a_loop_ends(self):
+        M = self.N + "_2"
+        self.manifest(self.relabelled(), name="2026-12-01-vote-keys-aaaaaaa.jsonl")
+        self.manifest(self.relabelled(old=self.N, new=M), name="2026-12-02-vote-keys-bbbbbbb.jsonl")
+        folder = self.repo / ".windycivi" / G.RELABELS_DIR
+        self.assertEqual(G.read_relabelled(folder), {self.PATH: {self.K: M, self.N: M}})
+        self.night(bill(), votes=[self.vote(M), self.vote(self.K)])
+        self.assertEqual([(r["old_key"], r["new_key"], r["vote"]) for r in self.returns()], [(self.K, M, "identical")])
+        # A loop ends: each key stops at the last one before it comes round again.
+        self.manifest(self.relabelled(old=M, new=self.K), name="2026-12-03-vote-keys-ccccccc.jsonl")
+        self.assertEqual(G.read_relabelled(folder), {self.PATH: {self.K: M, self.N: self.K, M: self.N}})
+
+    def test_the_returns_file_keeps_a_bad_line_and_starts_a_fresh_one_after_a_missing_newline(self):
+        self.manifest(self.relabelled())
+        path = self.repo / ".windycivi" / G.RETURNS_FILE
+        path.write_text('{"torn', encoding="utf-8")
+        out = self.night(bill(), votes=[self.vote(self.K)])
+        self.assertIn("vote_key_returns.jsonl line 1 doesn't read", out)
+        raw = path.read_text(encoding="utf-8").split("\n")
+        self.assertEqual((raw[0], json.loads(raw[1])["old_key"], raw[2]), ('{"torn', self.K, ""))
+
+
 def _case_sensitive_disk() -> bool:
     """macOS disks ignore case: there "SJRes204" and "SJRES204" are one folder, so
     the tests that need both run only where case matters (the Linux CI runner, or
