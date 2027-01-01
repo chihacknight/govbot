@@ -16,6 +16,11 @@ Per state:
   `govbot-openstates-scrapers/<st>-<id>-scraper` + `govbot-data/<st>-<id>` (the id lower-cased;
   characters outside `[a-z0-9._-]` become `-`). `schedule` defaults to the state's `scrape_cron`;
   `manual` = no schedule. Anything else on a session overrides the state's settings.
+  `seed: true` starts a new data repo from the session's folder in the state's old data repo
+  (`SEED.md` records the commit); `seed_from: govbot-archive/<repo>` (or a `govbot-history/` repo)
+  seeds from that repo instead, for a session the old data repo doesn't hold. The tool never writes
+  to a seed source. `apply` seeds when it creates the data repo; for a data repo that already exists
+  and is still empty, `python3 jurisdictions.py seed --session <key>` does it.
 - **`old_repos:`** the one-repo-per-state pair from before the 2026-11 reorg: `history` (moved to
   `govbot-history`, read-only) or `manual` (still running in the live orgs, managed by hand: dc gu
   mi mp nj oh pa usa vi).

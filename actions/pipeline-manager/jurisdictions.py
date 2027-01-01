@@ -62,6 +62,9 @@ FORK_BRANCH = re.compile(r"([A-Za-z0-9-]+/[A-Za-z0-9._-]+):([A-Za-z0-9._/-]+)")
 GITHUB_REF = re.compile(r"([A-Za-z0-9-]+/[A-Za-z0-9._-]+)#([0-9]+)")
 COMMIT = re.compile(r"[0-9a-f]{7,40}")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+# seed_from: a session's seed source other than its state's old data repo. Only a read-only org: the tool never
+# writes to a seed source (it joins `old`). E.g. MO 2025, whose only copy is in govbot-archive.
+SEED_SOURCE = re.compile(r"(govbot-history|govbot-archive)/[A-Za-z0-9._-]+")
 OUR_PACKAGE = "ghcr.io/govbot-openstates-scrapers/openstates-scrapers"  # private; see actions/scrape/action.yml
 PINNED = re.compile(re.escape(OUR_PACKAGE) + r"@sha256:[0-9a-f]{64}")
 PATCH_NOTICE = MARKER_OPEN + " locale.patch_notice " + MARKER_CLOSE  # in the data repo's README template
@@ -95,6 +98,16 @@ def load_pairs(config):
         for kind in ("scraper", "data"):
             if entry["old_repos"].get(kind):  # a history state's scraper may be gone (renamed to a pair's)
                 old.add(entry["old_repos"][kind].lower())
+        for sess in entry.get("sessions") or []:
+            src = sess.get("seed_from")
+            if src is not None:
+                where = f"{st} {sess.get('id')}"
+                if not isinstance(src, str) or not SEED_SOURCE.fullmatch(src):
+                    raise ConfigError(f"❌ {where}: seed_from must be a govbot-history/ or govbot-archive/ repo, "
+                                      f"not {src!r}")
+                if sess.get("seed") is not True:
+                    raise ConfigError(f"❌ {where}: seed_from needs seed: true")
+                old.add(src.lower())  # a seed source is read, never written
     pairs, seen = [], set()
     for st, entry in config["states"].items():
         for sess in entry.get("sessions") or []:
@@ -102,7 +115,7 @@ def load_pairs(config):
             where = f"{st} {sid}"
             if not SESSION_ID.match(sid):
                 raise ConfigError(f"❌ {where}: session id has characters a repo name can't hold")
-            unknown = set(sess) - OVERRIDABLE - {"id", "schedule", "seed", "patch"}
+            unknown = set(sess) - OVERRIDABLE - {"id", "schedule", "seed", "seed_from", "patch"}
             if unknown:
                 raise ConfigError(f"❌ {where}: unknown session fields {sorted(unknown)}")
             s = {**defaults, **{k: v for k, v in entry.items() if k in OVERRIDABLE},
@@ -148,8 +161,8 @@ def load_pairs(config):
                 "schedule": schedule, "settings": s,
                 "repo_secrets": entry.get("repo_secrets") or [],
                 # seed: true = start the data repo from this session's folder in the state's
-                # old data repo (history), so its bills and logs (first_seen) carry on.
-                "seed_from": entry["old_repos"]["data"] if sess.get("seed") else None,
+                # old data repo (history), or in seed_from, so its bills and logs (first_seen) carry on.
+                "seed_from": (sess.get("seed_from") or entry["old_repos"]["data"]) if sess.get("seed") else None,
                 "patch": patch,
                 "scraper_full": scraper_full, "data_full": data_full, "data_org": orgs["data"],
             })
@@ -580,15 +593,17 @@ def seed_data_repo(pair, old, now=None, raw=None):
             parts.append(part)
         bills = sum(1 for _ in (dst / rel / "bills").glob("*/metadata.json"))
         when = now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        history = source.lower().startswith("govbot-history/")
         (dst / "SEED.md").write_text(
-            f"# Seeded from history\n\n"
+            f"# Seeded from {'history' if history else source.split('/')[0]}\n\n"
             f"`{rel}/` ({bills} bills, {copied} files) was copied unchanged on {when} from\n"
             f"[`{source}`](https://github.com/{source}) at commit\n"
             f"[`{sha}`](https://github.com/{source}/tree/{sha}), so this session's bills and\n"
             f"their action and vote logs (with their `first_seen` dates) carry on here. Everything\n"
-            f"after that commit comes from this pair's own scraper. The full earlier git history\n"
-            f"stays in `{source}`.\n\n"
-            f"Its originals ({originals} files: the documents as the state sent them, and the text read from\n"
+            f"after that commit comes from this pair's own scraper. "
+            + (f"The full earlier git history\nstays in `{source}`.\n\n" if history else
+               f"Where that copy came from is in\n`{source}`'s PROVENANCE.md.\n\n")
+            + f"Its originals ({originals} files: the documents as the state sent them, and the text read from\n"
             f"them) are in `refs/govbot/files` at the same paths, never on `main`; it isn't a branch, so a\n"
             f"clone doesn't download them (`git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`\n"
             f"does). Each bill's\n"

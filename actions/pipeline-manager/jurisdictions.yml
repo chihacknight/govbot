@@ -451,9 +451,15 @@ states:
     - id: '2025'
       schedule: manual
       runner: github
+      seed: true
+      seed_from: govbot-archive/mo-2025
       # Catch-up (2026-12-06): archived (govbot-archive/mo-2025) from the July 2025 snapshot; 7 bills
-      # behind (the September 2025 veto session). One last scrape for a correction commit to the
-      # archive repo. No seed: mo-legislation-data doesn't hold 2025.
+      # behind (the September 2025 veto session). Plan A (2027-01-01): seed this pair from the archive
+      # copy (mo-legislation-data doesn't hold 2025; the archive is read-only, HEAD d22029b2), load the
+      # 2026-12-10 re-scrape (Ida, with our House-archive patch), format, then a correction commit to the
+      # archive repo. No new scrape: since 2026-12 the House's 2025 bill list
+      # (documents.house.mo.gov/xml/251-BillList.xml) returns an error page, so the stock scraper
+      # fails on it; don't dispatch this scraper repo.
       # runner: github is a test: no address block is recorded for MO's proxy. It goes back to
       # the proxy only if a GitHub run with a cold cache proves one.
     - id: '2027'

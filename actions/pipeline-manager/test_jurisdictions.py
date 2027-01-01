@@ -164,7 +164,8 @@ class Tool(unittest.TestCase):
         self.assertNotIn("schedule:", scrape)
 
     def test_no_delete_code(self):
-        src = (HERE / "jurisdictions.py").read_text()
+        # The org name govbot-archive may appear (a seed_from source, read only); no other "archive".
+        src = (HERE / "jurisdictions.py").read_text().replace("govbot-archive", "")
         for needle in ("repo delete", '"delete"', "-X DELETE", "method=\"DELETE\"", "delete_repo",
                        "archive"):
             self.assertNotIn(needle, src)
@@ -509,6 +510,31 @@ class Tool(unittest.TestCase):
             self.assertEqual(git("show", "main:.windycivi/layout", cwd=dst_bare), "two_branch\n")
             self.assertTrue(git("for-each-ref", "refs/govbot/files", cwd=dst_bare).strip())
 
+    def test_seed_from_an_archive_repo_says_so_in_seed_md(self):
+        # seed_from (MO 2025): the same seed, from a govbot-archive copy; SEED.md names it and points to its
+        # PROVENANCE.md, since an archive copy doesn't hold the earlier git history
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            pair, git, src_bare, dst_bare, tree, log = self._seed_fixture(base, marker=True)
+            arch = base / "govbot-archive/ma-194th.git"; arch.parent.mkdir(parents=True)
+            src_bare.rename(arch)
+            pair = {**pair, "seed_from": "govbot-archive/ma-194th"}
+            saved = tool.GITHUB
+            tool.GITHUB = "file://" + str(base)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertTrue(tool.seed_data_repo(pair, {"govbot-archive/ma-194th"}, now="2027-01-01"))
+            finally:
+                tool.GITHUB = saved
+            self.assertEqual(git("show", "main:country:us/state:ma/sessions/194th/bills/HB1/metadata.json", cwd=dst_bare),
+                             '{"identifier": "HB1"}')
+            self.assertTrue(log()[0].startswith("Seed country:us/state:ma/sessions/194th from govbot-archive/ma-194th@"))
+            seed_md = git("show", "main:SEED.md", cwd=dst_bare)
+            self.assertTrue(seed_md.startswith("# Seeded from govbot-archive\n"), seed_md)
+            self.assertIn("[`govbot-archive/ma-194th`](https://github.com/govbot-archive/ma-194th) at commit", seed_md)
+            self.assertIn("`govbot-archive/ma-194th`'s PROVENANCE.md", seed_md)
+            self.assertNotIn("full earlier git history", seed_md)
+
     def test_seed_never_finishes_into_a_folder_something_else_wrote(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -569,13 +595,38 @@ class Tool(unittest.TestCase):
     def test_seed_flag_is_read_from_the_file(self):
         pairs, _ = tool.load_pairs(NEW)
         seeded = sorted(p["key"] for p in pairs if p["seed_from"])
-        # The catch-up pairs whose session no old data repo holds (HI 2025, MO 2025, NJ 221) start
-        # empty (MO 2025S1 did too, until it was archived). DE 153 and SC 2025-2026 were seeded too,
-        # until they were archived.
+        # The catch-up pairs whose session no old data repo holds (HI 2025, NJ 221) start empty (MO 2025S1
+        # did too, until it was archived). MO 2025 seeds from its archive copy (seed_from). DE 153 and
+        # SC 2025-2026 were seeded too, until they were archived.
         self.assertEqual(seeded, ["ak-34", "ca-20252026", "ia-2025-2026", "il-104th",
-                                  "ma-194th", "nc-2025", "ne-109", "nh-2026", "ny-2025-2026",
+                                  "ma-194th", "mo-2025", "nc-2025", "ne-109", "nh-2026", "ny-2025-2026",
                                   "pr-2025-2028", "ri-2026", "va-2026s1", "wi-2025"])
-        self.assertTrue(all(p["seed_from"].startswith("govbot-history/") for p in pairs if p["seed_from"]))
+        sources = {p["key"]: p["seed_from"] for p in pairs if p["seed_from"]}
+        self.assertEqual(sources.pop("mo-2025"), "govbot-archive/mo-2025")
+        self.assertTrue(all(s.startswith("govbot-history/") for s in sources.values()))
+
+    def test_seed_from(self):
+        def cfg(**sess):
+            c = yaml.safe_load((HERE / "jurisdictions.yml").read_text())
+            c["states"]["mo"]["sessions"] = [{"id": "2025", **sess}]
+            return c
+        pairs, old = tool.load_pairs(cfg(seed=True, seed_from="govbot-archive/mo-2025"))
+        mo = next(p for p in pairs if p["key"] == "mo-2025")
+        self.assertEqual(mo["seed_from"], "govbot-archive/mo-2025")
+        self.assertIn("govbot-archive/mo-2025", old)  # the tool never writes to a seed source
+        with self.assertRaises(SystemExit):
+            tool.check_target("govbot-archive/mo-2025", old)
+        pairs, _ = tool.load_pairs(cfg(seed=True))  # without seed_from: the old data repo, as before
+        self.assertEqual(next(p for p in pairs if p["key"] == "mo-2025")["seed_from"],
+                         "govbot-history/mo-legislation-data")
+        for bad, says in (({"seed_from": "govbot-archive/mo-2025"}, "needs seed: true"),
+                          ({"seed": False, "seed_from": "govbot-archive/mo-2025"}, "needs seed: true"),
+                          ({"seed": True, "seed_from": "govbot-data/mo-2025"}, "govbot-history/ or govbot-archive/"),
+                          ({"seed": True, "seed_from": "govbot-archive/mo-2025\n"}, "govbot-history/ or govbot-archive/"),
+                          ({"seed": True, "seed_from": ["govbot-archive/mo-2025"]}, "govbot-history/ or govbot-archive/")):
+            with self.assertRaises(tool.ConfigError) as e:
+                tool.load_pairs(cfg(**bad))
+            self.assertIn(says, str(e.exception))
 
     def test_apply_needs_named_sessions(self):
         with self.assertRaises(SystemExit):

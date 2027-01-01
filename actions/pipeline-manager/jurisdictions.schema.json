@@ -81,6 +81,7 @@
                 "id": {"type": "string", "pattern": "^[A-Za-z0-9._-]+$", "description": "OpenStates session identifier, exactly as in scrapers/<st>/__init__.py."},
                 "schedule": {"anyOf": [{"$ref": "#/$defs/cron"}, {"const": "manual"}]},
                 "seed": {"type": "boolean", "description": "On creation, copy this session's folder (bills + logs) from the state's old data repo into the new one, with a provenance note (SEED.md)."},
+                "seed_from": {"type": "string", "pattern": "^(govbot-history|govbot-archive)/[A-Za-z0-9._-]+$", "description": "With seed: true, the repo to seed from instead of the state's old data repo: a govbot-history or govbot-archive repo holding this session's folder (e.g. MO 2025's archive copy). The tool never writes to it."},
                 "scrapers": {"$ref": "#/$defs/scrapers"},
                 "runner": {"$ref": "#/$defs/runner"},
                 "extract_runner": {"$ref": "#/$defs/runner"},
