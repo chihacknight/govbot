@@ -948,8 +948,8 @@ PATCH_ITEM_FACTS = {"pr_closed": ("pr",), "back": ("pr", "latest"), "rebase": ("
 
 def checked_state(p):
     """Whether a patch entry records its fix as checked (rules.md, Tamara 2027-01-01, replacing 3 clean days): it ran in
-    the live pipeline and the case it fixes occurred, the output matched a written expectation, and a second scheduled
-    run changed nothing new. The auditor can't judge that, so it's judged by hand and recorded in the entry (`checked`,
+    the live pipeline (scheduled or started by hand) and the case it fixes occurred, the output matched a written
+    expectation, and a second run changed nothing new. The auditor can't judge that, so it's judged by hand and recorded in the entry (`checked`,
     `checked_commit`, `checked_notes`). "yes" while checked_commit is the entry's fix_commit (either may be
     abbreviated); "stale" once fix_commit moved on (the fix changed, or a re-pin or rebase whose record wasn't moved);
     "no" with none recorded."""

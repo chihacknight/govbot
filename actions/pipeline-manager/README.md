@@ -76,8 +76,8 @@ patch:
 ```
 
 **Checked** (Tamara, 2027-01-01; it replaced 3 clean days): a fix is ready for our own issue, then the upstream
-PR, once it ran in the live pipeline and the case it fixes occurred in a run, the output was checked against a
-written expectation (what should change, what shouldn't), and a second scheduled run changed nothing new. That's
+PR, once it ran in the live pipeline (scheduled or started by hand) and the case it fixes occurred in a run, the output was checked against a
+written expectation (what should change, what shouldn't), and a second run changed nothing new. That's
 judged by hand and recorded with the three `checked` fields. It follows the fix's code, not the image: after a re-pin
 or rebase that leaves the fix's code as it was, move `checked_commit` to the new `fix_commit`; after a change to the
 fix, check it again. The state auditor shows ready for upstream only while `checked_commit` is `fix_commit`.

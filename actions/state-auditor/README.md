@@ -99,7 +99,7 @@ this auditor can detect", never "verified".
   - **ready for upstream**: stage running-patched whose entry records it as **checked** (Tamara, 2027-01-01; it
     replaced 3 clean days): `checked` (the date), `checked_commit` and `checked_notes` (the written expectation and
     the runs). That's judged by hand: it ran in the live pipeline and the case it fixes occurred, the output matched
-    the expectation, and a second scheduled run changed nothing new. The auditor can't tell, so it only reads the
+    the expectation, and a second run changed nothing new (a live run, scheduled or started by hand). The auditor can't tell, so it only reads the
     record: ready while `checked_commit` is `fix_commit` (either abbreviated); once `fix_commit` moves on, the section
     says ⚠️ check it again (or move `checked_commit` if the fix's code is the same), and it isn't ready;
   - **ready to go back**: our PR merged and in `openstates/scrapers:latest`;
