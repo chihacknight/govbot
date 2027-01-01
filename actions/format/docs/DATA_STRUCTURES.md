@@ -455,9 +455,10 @@ so a bill is never split across layouts.
 
 ### Where the originals are: one branch or two
 
-Separate from the logs layout above. Each bill's `files/` folder holds the bill texts' originals (each version,
-as the jurisdiction sent it) and the text extracted from them; documents a bill only links to (committee reports,
-vote PDFs and the like) aren't saved yet. In an older repo it is on `main`, under the bill. A fresh repo has
+Separate from the logs layout above. Each bill's `files/` folder holds the files the jurisdiction's site lists
+as versions of this session's bills (mostly bill texts; some lists also hold amendments, committee reports, vote
+records or letters), as the jurisdiction sent them (PDFs, XML and web pages), and the text extracted from them.
+Other documents a bill only links to aren't saved yet. In an older repo it is on `main`, under the bill. A fresh repo has
 `.windycivi/layout` containing `two_branch`: `main` holds the data and each bill's `substance.jsonl` and no
 original, and the `files/` folders are in `refs/govbot/files` at the same paths: a ref that isn't a branch, so a
 clone doesn't download it. It is only added to, never merged into `main`, and pushed before `main`. A repo has

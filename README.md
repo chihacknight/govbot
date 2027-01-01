@@ -137,7 +137,7 @@ Each session has its own repo. The root of that repo IS the dataset — no wrapp
     └── errors/                            # Text-extraction failures, missing-session bills, orphan tracking
 ```
 
-**The originals.** The bill texts (each version, as a PDF, XML or web page) are kept byte for byte as the jurisdiction sent them, but not on `main`: they're in `refs/govbot/files`, at the same paths, so a normal clone stays small. One file: `https://raw.githubusercontent.com/govbot-data/{repo}/refs/govbot/files/{path}`. All of them: `git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`. Each repo's README explains this. (The govbot-archive and govbot-history repos keep them on `main`, in each bill's `files/` folder.) Documents a bill only links to (committee reports, vote PDFs and the like) aren't saved yet.
+**The originals.** We keep the files the jurisdiction's site lists as versions of this session's bills (mostly bill texts; some lists also hold amendments, committee reports, vote records or letters), as the jurisdiction sent them (PDFs, XML and web pages), but not on `main`: they're in `refs/govbot/files`, at the same paths, so a normal clone stays small. One file: `https://raw.githubusercontent.com/govbot-data/{repo}/refs/govbot/files/{path}`. All of them: `git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`. Each repo's README explains this. (The govbot-archive and govbot-history repos keep them on `main`, in each bill's `files/` folder.) Other documents a bill only links to aren't saved yet.
 
 Federal and state jurisdictions share one path pattern (`state:usa` for federal), so downstream tooling doesn't need special-casing.
 
