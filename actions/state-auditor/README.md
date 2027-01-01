@@ -25,7 +25,7 @@ this auditor can detect", never "verified".
 | Did it update the data | Each run's `audit-summary-…` artifact (kept 30 days) | See below |
 | Fallback | `.windycivi/warning_history.json` | Only without an artifact, and only when one run finished that UTC day (it keeps one entry per day) |
 | New bills | The data repo's `.windycivi/latest_timestamp_seen.txt` (`new_bills_seen`) and its `format.yml` runs | A day without an entry is "no new bills (format ran)" only if format ran |
-| Likely vote-key renames | The data repo's `.windycivi/vote_key_renames.jsonl` (format's, #684) and the relabel manifests in `.windycivi/relabels/` | See the rules below. 1 call for a repo without the file; with it, 1 more for the listing and 1 per manifest (at most 200) |
+| Likely vote-key renames | The data repo's `.windycivi/vote_key_renames.jsonl` (format's, #684) and the relabel manifests in `.windycivi/relabels/` | See the rules below. 1 call for a repo without the file; with it, 1 more for the listing and 1 per manifest (at most 200; 20 MB a file, 50 MB a repo) |
 | Per-state settings | `audit-settings.yml` (this folder has the starting copy) | See `settings.py`: `KNOWN_SETTINGS` lists every setting |
 | What it knew yesterday | `state.json`, committed by the calling workflow | Each run judged once; open items and when they started |
 | Patched and local scrapers | `jurisdictions.yml`'s `patch:` and `local_reason:` (through `load_pairs`) | The weekly "Patched scrapers" section and its items, below |
@@ -95,20 +95,41 @@ this auditor can detect", never "verified".
 - **Heads-up** (daily log): the same bill skipped 3 scheduled runs in a row.
 - **Likely vote-key renames** (format, #684): the scraper renamed a roll call's key (NJ added the vote's day, PR a
   `-000N`), so format logged the same vote again under the new key and readers read it twice, until a one-time
-  relabel of that repo on Tamara's OK. A pair (path, old_key, new_key) is pending while no manifest
-  (`<YYYY-MM-DD>-vote-keys-<commit7>.jsonl`) lists it. One item per repo while any is pending ("NJ 222: 12 likely
-  vote-key renames … a relabel OK is waiting"): posted with the oldest pending night as its start, and, as every
-  item, it keeps its first start while it's open. The same pairs the next night are the same item, and a manifest
-  covering some lowers the count ("N of M decided or relabelled"). An `ambiguous` pair (two or more new keys could be
-  the one old vote; one line per candidate) is counted per group (path, old_key, night) and shown apart ("…; 1
-  ambiguous (a person decides)"); the group waits until a manifest lists every candidate. With only groups left it's
-  its own item ("a person decides"), so plain pairs coming back after that post as new or "Back". It clears only
-  when none is pending; back within 2 runs is "Back". No renames file and no item open is nothing; no `relabels/`
-  folder is no manifests. A line that isn't what format or the relabel writes (a `rule` outside `[a-z_]{1,40}`, a
-  `vote` outside identical/differs/ambiguous, a night that doesn't read), a failed read, over 200 manifests, or the
-  renames file gone while an item is open (it's never removed, so that's no relabel) is named in "Couldn't read"
-  and keeps the item as it was. Errors give line numbers and values cut to 40 characters. A `.jsonl` in
-  `relabels/` named otherwise is named there too and isn't read, so it can never clear pairs.
+  relabel of that repo (#688) on Tamara's OK. Each manifest line (`<YYYY-MM-DD>-vote-keys-<commit7>.jsonl`) has an
+  `action`: `relabelled`, `kept` (a person decided it's no rename: the new key stays a roll call of its own) or
+  `declined`. A kept or declined line has a `reason` code (kept's default is `person_separate`); a relabelled line's
+  isn't read, nor any other field (a note, ids, commits). Each pair (path, old_key, new_key) in the renames
+  file is one of:
+  - **done**: a `relabelled` or `kept` line lists it (either wins over a decline, in any manifest and any order);
+  - **pending**: no manifest line lists it and it isn't ambiguous: a relabel OK is waiting;
+  - **for a person to decide**: only declined lines list it (counted under the last reason in manifest order:
+    manifests by name, so by the date in it, two of one day by the commit part of the name; lines in file order),
+    or it's `ambiguous` (two or more new keys could be the one old vote; one line per candidate). An ambiguous group
+    (path, old_key, night) is done only when every candidate is relabelled or kept; until then its open candidates
+    count as pairs, so pending, done and a person's add up to the pairs in the file.
+
+  Each reason is posted in plain words: "where the old key named two roll calls", "in 1 ambiguous group, where two
+  new keys could be the one old vote", and words for each of #688's other codes; a code without words shows as
+  written in backticks. At most 5 reasons are named (the most pairs first), then "and N other reasons".
+  One item per repo: while any pair is pending, "NJ 222: 12 likely vote-key renames … a relabel OK is waiting", with
+  the pairs for a person named apart ("; 7 more for a person to decide (5 where the old key named two roll calls;
+  2 in 1 ambiguous group, where two new keys could be the one old vote)"); with only those left, its own item that
+  never asks for a relabel OK ("NJ 222: 7 likely vote-key renames for a person to decide (…); 1,806 of 1,813
+  relabelled", "relabelled or kept" once any are kept), so plain pairs coming back after that post as new or "Back".
+  Its link goes to `relabels/` once any manifest exists, else to the renames file; its check names only the sources
+  that apply (the declined lines, the ambiguous groups). Rules are posted as code (`` `added_day` ``). It's posted
+  with the oldest night as its start and, as every item, keeps its first start while it's open; the same pairs the
+  next night are the same item, and a manifest covering some lowers the count. It clears only when none is left;
+  back within 2 runs is "Back". No renames file and no item open is nothing; no `relabels/` folder is no manifests.
+  A line that isn't what format or the relabel writes (a `rule` or `reason` outside `[a-z_]{1,40}`, a `vote` outside
+  identical/differs/ambiguous, an `action` missing or other than relabelled/kept/declined, a kept or declined line
+  without a reason code, a night that doesn't read), a
+  failed read, over 200 manifests, a file over 20 MB or the renames file and manifests together over 50 MB (checked
+  from the listing's sizes before any manifest is downloaded, and again on each read, which stops past the limit),
+  or the renames file gone while an item is open (it's never removed, so that's no
+  relabel) is named in "Couldn't read" and keeps the item as it was. Errors give line numbers and values cut to 40
+  characters inside backticks. A `.jsonl` in `relabels/` named otherwise is named there too (the first 5, then "and
+  N more") and isn't read, so it can never clear pairs.
 - **Patched scrapers** (`jurisdictions.yml`'s `patch:`: our fix of an OpenStates scraper runs until upstream
   releases it; each stage move is Tamara's edit to that file). Checked daily; the section is in the Sunday summary only, with each session's
   stage, days in it, whether it's checked, the PR, the patched files and PROVENANCE.md, and a "Staying local" line from
