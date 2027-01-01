@@ -2052,13 +2052,15 @@ class VoteKeyRenames(unittest.TestCase):
     def jsonl(entries):
         return "".join(json.dumps(e, sort_keys=True) + "\n" for e in entries)
 
-    def fetched(self, renames=None, manifests=None, listing=None, fail=()):
+    def fetched(self, renames=None, manifests=None, listing=None, fail=(), returns=None):
         """fetch.fetch_repo with a stand-in API: only the data repo's two places answer; every other read is a 404.
-        Returns (vote_key_renames, its errors, the calls to the data repo); self._limits holds each read's max_bytes."""
+        Returns (vote_key_renames, its errors, the calls to the data repo); self._limits holds each read's max_bytes.
+        With returns (vote_key_returns.jsonl's text), self._returns is what fetch read of it, self._returns_calls
+        the calls for it."""
         import fetch
         from github_api import ApiError
-        calls, limits = [], []
-        self._limits = limits
+        calls, limits, returns_calls = [], [], []
+        self._limits, self._returns_calls = limits, returns_calls
 
         class Api:
             def get(self, path):
@@ -2082,6 +2084,10 @@ class VoteKeyRenames(unittest.TestCase):
                         raise ApiError(502, "Bad Gateway")
                     if path == fetch.RENAMES_FILE and renames is not None:
                         return renames
+                    if path == fetch.RETURNS_FILE:
+                        returns_calls.append(max_bytes)
+                        if returns is not None:
+                            return returns
                     name = path.rsplit("/", 1)[-1]
                     if path.startswith(fetch.RELABELS_DIR + "/") and name in (manifests or {}):
                         return manifests[name]
@@ -2089,7 +2095,7 @@ class VoteKeyRenames(unittest.TestCase):
         r = fetch.fetch_repo(Api(), {"name": "NJ 222", "scraper": "org/nj-222-scraper", "data": "data/nj-222",
                                      "kind": "pair", "state": "nj", "session": "222"}, NOW, "2026-12-01", set())
         calls = [c for c in calls if "vote_key_renames" in c or "relabels" in c]  # this read's calls only
-        self._last = r["errors"]
+        self._last, self._returns = r["errors"], r["vote_key_returns"]
         return r["vote_key_renames"], [e for e in r["errors"] if e.startswith(fetch.RENAMES_READ)], calls
 
     def fetched_errors(self, renames, manifests):
@@ -2684,6 +2690,205 @@ class VoteKeyRenames(unittest.TestCase):
         self.assertEqual((list(s2["items"]), rep["cleared_today"]), (["vote_keys:org/nj-222-scraper"], []))
         _, rep = audit([broken], now=at("2026-12-17T20:00:00"))  # with no item open: none opened
         self.assertEqual(rep["new_items"], [])
+
+
+class VoteKeyReturns(unittest.TestCase):
+    """An old vote key that came back after the relabel (format, #699 at 548c389, BillGuards' RETURNS_FILE): a line in
+    the data repo's .windycivi/vote_key_returns.jsonl that no relabelled or kept manifest line for the same (path,
+    old_key, new_key), with the return's night or later, settles. One Needs-you line per repo while any is open."""
+    # A real line, as Pipeline gave it (keys sorted)
+    REAL = {"bill": "S1270", "id": "20260624T040000Z.vote_event.pass.upper~519077d8",
+            "new_key": "S1270_upper_SBA_2026-06-24", "night": "2027-01-06T10:00:00Z", "old_key": "S1270_upper_SBA",
+            "path": "country:us/state:nj/sessions/222/bills/S1270", "session": "222", "state": "nj",
+            "vote": "identical"}
+    NIGHT = REAL["night"]
+    M1 = "2027-01-07-vote-keys-abc1234.jsonl"
+
+    def setUp(self):
+        self.vk = VoteKeyRenames()
+
+    @staticmethod
+    def ret(n, night=NIGHT, vote="identical", **kw):
+        e = {"bill": f"S{n}", "id": f"ocd-vote/{n}~1", "new_key": f"S{n}_SBA_2026-06-24", "night": night,
+             "old_key": f"S{n}_SBA", "path": f"country:us/state:nj/sessions/222/bills/S{n}", "session": "222",
+             "state": "nj", "vote": vote}
+        e.update(kw)
+        return e
+
+    @staticmethod
+    def settle(ret, action="relabelled", night=None, **kw):
+        # A manifest line for the return's triple, as the stacked tool on #693 writes it (with the return's night)
+        e = {**{k: ret[k] for k in ("path", "old_key", "new_key")}, "action": action,
+             **({"reason": "person_separate"} if action in ("kept", "declined") else {}),
+             "rule": "added_day", "vote": "identical", "night": ret["night"] if night is None else night,
+             "commit_before": "abc1234"}
+        e.update(kw)
+        return e
+
+    def read(self, returns, manifests=None, renames=None):
+        import fetch
+        self.vk.fetched(renames, manifests, returns=returns)
+        return self.vk._returns, [e for e in self.vk._last if e.startswith(fetch.RETURNS_READ)]
+
+    def nj(self, vr, runs_end="2027-01-06T05:00:00", days=4, **kw):
+        return repo("NJ 222", daily(1, days, lambda k: fresh(), end=runs_end), session="222", state="nj",
+                    vote_key_returns=vr, **kw)
+
+    def test_the_real_line_is_open_until_settled(self):
+        vr, errors = self.read(self.vk.jsonl([self.REAL]))
+        self.assertEqual((vr, errors), ({"open": {"identical": 1}, "since": self.NIGHT, "examples": [
+            {"bill": "S1270", "old_key": "S1270_upper_SBA", "new_key": "S1270_upper_SBA_2026-06-24",
+             "vote": "identical", "night": self.NIGHT}], "returns": 1, "settled": 0}, []))
+        _, rep = audit([self.nj(vr)], now=at("2027-01-06T20:00:00"))
+        item = rep["new_items"][0]
+        self.assertEqual((item["kind"], item["what"], item["since"], item["evidence"]),
+                         ("vote_key_returns", "NJ 222: 1 old vote key came back after the relabel, for a person to "
+                          "decide (1 the same vote)", self.NIGHT,
+                          "https://github.com/data/nj-222/blob/HEAD/.windycivi/vote_key_returns.jsonl"))
+        self.assertIn("e.g. `'S1270'`: `'S1270_upper_SBA'` → `'S1270_upper_SBA_2026-06-24'` (the same vote, "
+                      "2027-01-06): decide whether it's the relabelled roll call logged again or a roll call of its "
+                      "own", item["check"])
+        self.assertIn("NJ 222: 1 old vote key came back after the relabel", render.needs_you(rep))
+        self.assertNotIn("relabel OK", item["what"] + item["check"])  # a person decides; no relabel OK is asked
+
+    def test_settled_by_a_relabelled_or_kept_line_with_the_returns_night_or_later(self):
+        r = self.REAL
+        cases = [([self.settle(r)], 0),  # the same night: settled
+                 ([self.settle(r, night="2027-01-07T10:00:00Z")], 0),  # later: settled
+                 ([self.settle(r, action="kept")], 0),
+                 ([self.settle(r, night="2026-12-16T00:43:28Z")], 1),  # the relabel's own line (earlier): open
+                 ([self.settle(r, night="2027-01-06T09:59:59Z")], 1),  # a second earlier: open
+                 ([self.settle(r, action="declined")], 1),  # declined settles nothing
+                 ([{k: v for k, v in self.settle(r).items() if k != "night"}], 1),  # no night: nothing
+                 ([self.settle(r, night="last week")], 1),
+                 ([self.settle(r, night="2026-12-16T00:43:28Z"), self.settle(r)], 0)]  # the later line settles
+        for lines, still in cases:
+            vr, errors = self.read(self.vk.jsonl([r]), {self.M1: self.vk.jsonl(lines)})
+            self.assertEqual((sum(vr["open"].values()), vr["settled"], errors), (still, 1 - still, []), lines)
+        # The same keys back again after a settled return: the later return is open
+        again = dict(r, night="2027-01-09T10:00:00Z")
+        vr, _ = self.read(self.vk.jsonl([r, again]), {self.M1: self.vk.jsonl([self.settle(r)])})
+        self.assertEqual((vr["open"], vr["since"], vr["returns"], vr["settled"]),
+                         ({"identical": 1}, "2027-01-09T10:00:00Z", 2, 1))
+
+    def test_a_key_relabelled_twice_is_settled_only_by_its_own_triple(self):
+        # K → N → M: the return names M, and only a (path, K, M) line with its night or later settles it
+        k, n, m = "S5_SBA", "S5_SBA_2026-06-24", "S5_SBA_2026-06-24_2"
+        ret = self.ret(5, old_key=k, new_key=m)
+        late = "2027-01-08T10:00:00Z"
+        chain = [self.settle(ret, new_key=n, night=late), self.settle(ret, old_key=n, new_key=m, night=late)]
+        vr, errors = self.read(self.vk.jsonl([ret]), {self.M1: self.vk.jsonl(chain)})
+        self.assertEqual((vr["open"], errors), ({"identical": 1}, []))
+        early = chain + [self.settle(ret, night="2026-12-16T00:43:28Z")]
+        vr, _ = self.read(self.vk.jsonl([ret]), {self.M1: self.vk.jsonl(early)})
+        self.assertEqual(vr["open"], {"identical": 1})  # its own triple, but earlier: open
+        vr, _ = self.read(self.vk.jsonl([ret]), {self.M1: self.vk.jsonl(chain + [self.settle(ret)])})
+        self.assertEqual((vr["open"], vr["settled"]), ({}, 1))
+
+    def test_counts_by_vote_in_plain_words_at_most_five_examples_values_in_code(self):
+        lines = ([self.ret(n) for n in range(4)] + [self.ret(n, vote="differs") for n in range(4, 6)]
+                 + [self.ret(6, vote="no_line")])
+        vr, _ = self.read(self.vk.jsonl(lines + lines[:2]))  # the same return twice counts once
+        self.assertEqual((vr["open"], vr["returns"], len(vr["examples"])),
+                         ({"identical": 4, "differs": 2, "no_line": 1}, 7, 5))
+        _, rep = audit([self.nj(vr)], now=at("2027-01-06T20:00:00"))
+        item = rep["new_items"][0]
+        self.assertEqual(item["what"], "NJ 222: 7 old vote keys came back after the relabel, for a person to decide "
+                         "(4 the same vote, 2 different, 1 nothing under the new key to compare)")
+        self.assertEqual(item["check"].count(" → "), 6)  # 5 examples, and the file's "old_key → new_key"
+        self.assertIn(" and 2 more: decide", item["check"])
+        import re
+        odd = [self.ret(6, vote="no_line", old_key="@someone [x](http://e) `k`", bill="<b>")]
+        vr, _ = self.read(self.vk.jsonl(odd))
+        _, rep = audit([self.nj(vr)], now=at("2027-01-06T20:00:00"))
+        posted = render.needs_you(rep)
+        self.assertIn("`'@someone [x](http://e) k'`", posted)
+        self.assertNotIn("@", re.sub(r"`[^`]*`", "", posted))
+
+    def test_clears_when_every_return_is_settled(self):
+        lines = self.vk.jsonl([self.REAL, self.ret(1)])
+        vr, _ = self.read(lines)
+        s1, _ = audit([self.nj(vr)], now=at("2027-01-06T20:00:00"))
+        self.assertEqual(list(s1["items"]), ["vote_key_returns:org/nj-222-scraper"])
+        part, _ = self.read(lines, {self.M1: self.vk.jsonl([self.settle(self.REAL)])})
+        s2, rep2 = audit([self.nj(part, runs_end="2027-01-07T05:00:00", days=5)], now=at("2027-01-07T20:00:00"), state=s1)
+        self.assertEqual((s2["items"]["vote_key_returns:org/nj-222-scraper"]["count"], rep2["new_items"]), (1, []))
+        both = {self.M1: self.vk.jsonl([self.settle(self.REAL), self.settle(self.ret(1), action="kept")])}
+        done, _ = self.read(lines, both)
+        s3, rep3 = audit([self.nj(done, runs_end="2027-01-08T05:00:00", days=6)], now=at("2027-01-08T20:00:00"), state=s2)
+        self.assertEqual((s3["items"], [c["kind"] for c in rep3["cleared_today"]]), ({}, ["vote_key_returns"]))
+        self.assertIsNone(render.needs_you(rep3))
+
+    def test_a_bad_line_is_named_and_keeps_the_item(self):
+        good = self.vk.jsonl([self.REAL])
+        cases = [(good + "{not json\n", "line 2: not JSON"),
+                 (good + json.dumps(dict(self.REAL, vote="same")) + "\n", "line 2: unknown vote `'same'`"),
+                 (good + json.dumps(dict(self.REAL, night="2027-01-06 10:00")) + "\n",
+                  "line 2: unreadable night `'2027-01-06 10:00'`"),
+                 (good + json.dumps(dict(self.REAL, night="2027-01-06T10:00:00+00:00")) + "\n", "line 2: unreadable night"),
+                 (good + json.dumps(dict(self.REAL, night="2027-13-06T10:00:00Z")) + "\n", "line 2: unreadable night"),
+                 (good + json.dumps({k: v for k, v in self.REAL.items() if k != "old_key"}) + "\n", "line 2: no old_key"),
+                 (good + "[1]\n", "line 2: not a JSON object")]
+        for text, why in cases:
+            vr, errors = self.read(text)
+            self.assertIsNone(vr, why)
+            self.assertEqual(len(errors), 1, why)
+            self.assertIn(f"vote-key returns: .windycivi/vote_key_returns.jsonl {why}", errors[0])
+        vr, _ = self.read(good)
+        s1, _ = audit([self.nj(vr)], now=at("2027-01-06T20:00:00"))
+        s2, rep = audit([self.nj(None, runs_end="2027-01-07T05:00:00", days=5, errors=errors)],
+                        now=at("2027-01-07T20:00:00"), state=s1)
+        self.assertEqual((list(s2["items"]), rep["cleared_today"]), (["vote_key_returns:org/nj-222-scraper"], []))
+        self.assertIn(f"NJ 222: {errors[0]}", rep["unreadable"])
+
+    def test_a_missing_last_newline_reads_the_same(self):
+        text = self.vk.jsonl([self.REAL, self.ret(1)])
+        self.assertEqual(self.read(text.rstrip("\n")), self.read(text))
+        self.assertEqual(self.read(text)[0]["returns"], 2)
+        # A key holding U+2028 stays one line (lines end at "\n" only)
+        vr, errors = self.read(self.vk.jsonl([self.ret(1, new_key="S1_SBA\u2028x")]))
+        self.assertEqual((vr["returns"], errors), (1, []))
+
+    def test_no_file_is_nothing_and_a_file_gone_keeps_an_open_item(self):
+        import fetch
+        vr, errors = self.read(None)
+        self.assertEqual((vr, errors, self.vk._returns_calls), (None, [], [fetch.MAX_FILE_BYTES]))
+        _, rep = audit([self.nj(None)], now=at("2027-01-06T20:00:00"))
+        self.assertEqual((rep["new_items"], rep["unreadable"]), ([], []))
+        s1, _ = audit([self.nj(self.read(self.vk.jsonl([self.REAL]))[0])], now=at("2027-01-06T20:00:00"))
+        s2, rep = audit([self.nj(None, runs_end="2027-01-07T05:00:00", days=5)], now=at("2027-01-07T20:00:00"), state=s1)
+        self.assertEqual(list(s2["items"]), ["vote_key_returns:org/nj-222-scraper"])
+        self.assertIn("NJ 222: vote-key returns: .windycivi/vote_key_returns.jsonl is gone from data/nj-222, though "
+                      "it's never removed and an item is open: kept as it was", rep["unreadable"])
+
+    def test_manifests_are_read_once_and_the_limits_hold(self):
+        import fetch
+        from unittest import mock
+        r = self.REAL
+        renames = self.vk.jsonl([self.vk.pair(1)])
+        m = {self.M1: self.vk.jsonl([self.settle(r)])}
+        # With the renames file: the manifests it read settle the return and aren't read again
+        _, _, calls = self.vk.fetched(renames, m, returns=self.vk.jsonl([r]))
+        self.assertEqual((self.vk._returns["settled"], calls),
+                         (1, [fetch.RENAMES_FILE, f"repos/data/nj-222/contents/{fetch.RELABELS_DIR}",
+                              f"{fetch.RELABELS_DIR}/{self.M1}"]))
+        # Without it (a returns file only): the returns read lists and reads them itself
+        vr, errors = self.read(self.vk.jsonl([r]), m)
+        self.assertEqual((vr["settled"], errors), (1, []))
+        # A bad manifest line is named for the returns too
+        vr, errors = self.read(self.vk.jsonl([r]), {self.M1: self.vk.jsonl([dict(self.settle(r), action="x")])})
+        self.assertIsNone(vr)
+        self.assertIn("unknown action `'x'`", errors[0])
+        # Every returns read asks for at most MAX_FILE_BYTES, and a longer one is refused
+        self.assertEqual(set(self.vk._returns_calls), {fetch.MAX_FILE_BYTES})
+        with mock.patch.object(fetch, "MAX_FILE_BYTES", 100):
+            vr, errors = self.read("\n" * 101)
+            self.assertIsNone(vr)
+            self.assertIn(".windycivi/vote_key_returns.jsonl is 101 bytes (over 100): not read", errors[0])
+        with mock.patch.object(fetch, "MAX_FILE_BYTES", 100), mock.patch.object(fetch, "MAX_REPO_BYTES", 150):
+            vr, errors = self.read("\n" * 60, {self.M1: "\n" * 60}, renames="\n" * 60)
+            self.assertIsNone(vr)
+            self.assertIn("the returns file, renames file and manifests are over 150 bytes: not read", errors[0])
 
 
 if __name__ == "__main__":
