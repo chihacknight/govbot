@@ -551,6 +551,9 @@ states:
     - working
     scraper_labels:
     - working
+    # Every nc session needs 2025's docker_image and patch: until upstream lists the 2027-2028
+    # Session in openstates/scrapers:latest. OpenStates' session check covers the whole
+    # jurisdiction, so any NC session on its own image stops before scraping (the 2027 pair too).
     sessions:
     - id: '2025'
       seed: true
@@ -571,8 +574,10 @@ states:
       # _id and scraped_at differ). The voters part: the same 2,343 bills and 783 votes; only `votes`
       # differs, on 124 House roll calls that gain the two members listed as Unaffiliated (govbot-notes
       # claude-chats/patched-scrapers/nc-unaffiliated-stage1-2027-01-01.md).
-      # Rollback: remove docker_image and patch: (back to openstates/scrapers:latest) once upstream
-      # lists the 2027-2028 Session; before that, a rollback means the nightly fallback again.
+      # Rollback: back to openstates/scrapers:latest (remove docker_image and patch:) only once both
+      # fixes are merged and released upstream. If the session entry lands first, rebuild with the
+      # voters fix alone; going back early drops the Unaffiliated members again. Before upstream
+      # lists the 2027-2028 Session, OpenStates' own image means the nightly fallback again.
       docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:3f3b376c0c647e1938a20a7b26a43be600ba38817796c55dea881300c6eda756
       patch:
         stage: running-patched
