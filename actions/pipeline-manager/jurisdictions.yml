@@ -187,6 +187,31 @@ states:
       # the state's 2520-minute limit. Daily until the session is archived (12-06 rule). If a run
       # outlasts a day, the next one waits for it (concurrency group `scrape`, cancel-in-progress
       # false).
+    - id: '2025'
+      schedule: manual
+      # Never held (2027-01-01, Tamara: "no reason to wait"): the 2025 Regular Session (2025-03-04 to
+      # 05-02), over. One run on Ida (the state's runner), then archived the usual way. No `seed:
+      # true`: no old data repo holds it.
+    - id: 2025A
+      schedule: manual
+      # Never held (2027-01-01, Tamara: "no reason to wait"): the 2025 Special Session A (from
+      # 2025-01-27), over. One run on Ida (the state's runner), then archived the usual way. No `seed:
+      # true`: no old data repo holds it.
+    - id: 2025B
+      schedule: manual
+      # Never held (2027-01-01, Tamara: "no reason to wait"): the 2025 Special Session B (from
+      # 2025-01-27), over. One run on Ida (the state's runner), then archived the usual way. No `seed:
+      # true`: no old data repo holds it.
+    - id: 2025C
+      schedule: manual
+      # Never held (2027-01-01, Tamara: "no reason to wait"): the 2025 Special Session C (from
+      # 2025-02-11), over. One run on Ida (the state's runner), then archived the usual way. No `seed:
+      # true`: no old data repo holds it.
+    - id: 2026E
+      schedule: manual
+      # Never held (2027-01-01, Tamara: "no reason to wait"): the 2026 Special Session E (2026-05-12
+      # to 05-29), over. One run on Ida (the state's runner), then archived the usual way. No `seed:
+      # true`: no old data repo holds it.
     old_repos:
       status: history
       scraper: govbot-history/fl-legislation-scraper
