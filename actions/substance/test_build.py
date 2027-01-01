@@ -419,6 +419,11 @@ class NewRepoSettings(unittest.TestCase):
         self.assertEqual(by("committee_report"), [("not_collected", None)])
         self.assertEqual([s for s, _ in by("pdf_text")], ["link_only"])
 
+    def test_vt_a_bill_with_no_proposal_of_amendment_says_amendments_not_collected(self):
+        # its own chamber's committee amendments are only in the journals, so "none for this bill" would be false
+        ls, by = self.run_one("vt", "2025-2026", "H118", versions=["As IntroducedOpens in a new window"])
+        self.assertEqual(by("amendment_text"), [("not_collected", None)])
+
     def test_vt_weekend_adjournment_resolutions_are_an_expected_repeat(self):
         text = ("Joint resolution relating to weekend adjournment on January %d, 2027. Resolved by the Senate and House "
                 "of Representatives: that when the two Houses adjourn on Friday, they adjourn to Tuesday next.")

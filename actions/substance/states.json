@@ -516,7 +516,7 @@
     "by_note": {
      "summary": {
       "source": "state_summary",
-      "label": "measure summary (OpenStates drops its plain-language 'Digest' sentence; the text keeps Oregon's HTML markup: words in brackets and italics are deleted, words in bold are new)"
+      "label": "measure summary (OpenStates drops its plain-language 'Digest' sentence; the text keeps Oregon's HTML tags: words inside [<i>...</i>] are deleted, words inside <b>...</b> are new)"
      }
     }
    }
